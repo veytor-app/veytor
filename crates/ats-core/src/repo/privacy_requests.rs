@@ -7,6 +7,7 @@ use sqlx::postgres::PgRow;
 use uuid::Uuid;
 
 use crate::db::DbError;
+use crate::fast_apply::ExportCompleteness;
 use crate::ids::{AiAuditEntryId, BusinessUnitId, CandidateId, UserId};
 use crate::privacy::audit::ReceivedVia;
 use crate::privacy::requests::{
@@ -506,4 +507,41 @@ pub async fn schedule_erasure(
         .await?
         .map(read)
         .transpose()
+}
+
+/// Records whether the completed export `id` left anything out.
+pub(crate) async fn set_completeness(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    id: Uuid,
+    completeness: ExportCompleteness,
+) -> Result<(), DbError> {
+    const SET: &str = "UPDATE privacy_requests SET completeness = $4
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3 AND kind = 'export'";
+    sqlx::query(&tenant_sql(SET))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(id)
+        .bind(completeness.as_str())
+        .execute(tx.conn())
+        .await?;
+    Ok(())
+}
+
+pub(crate) async fn set_response(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    id: Uuid,
+    response: &str,
+) -> Result<(), DbError> {
+    const SET: &str = "UPDATE privacy_requests SET response = $4
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3";
+    sqlx::query(&tenant_sql(SET))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(id)
+        .bind(response)
+        .execute(tx.conn())
+        .await?;
+    Ok(())
 }

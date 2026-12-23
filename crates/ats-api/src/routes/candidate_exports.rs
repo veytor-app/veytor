@@ -5,9 +5,10 @@ use ats_core::ids::CandidateId;
 use ats_core::portal::PortalAccess;
 use ats_core::privacy::ExportAudience;
 use ats_core::privacy::audit::{Actor, TraceId};
-use ats_core::privacy::registry::{self, CandidateRef, ExportFor, PrivacyError};
+use ats_core::privacy::registry::{self, CandidateRef, ExportContext, ExportFor, PrivacyError};
 use ats_core::privacy::requests::RequestedBy;
 use ats_core::repo;
+use ats_core::storage::ConfiguredStore;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use axum::http::header::{CACHE_CONTROL, CONTENT_DISPOSITION};
@@ -248,6 +249,15 @@ pub async fn portal_export(
         Actor::Candidate(ctx.principal.candidate_id),
         ExportFor::NewRequest,
         TraceId::parse(trace_id(&request_id)),
+        &ExportContext {
+            keys: &state.digest_keys,
+            store: state
+                .storage
+                .as_ref()
+                .map(ConfiguredStore::store)
+                .as_deref(),
+            clock: state.clock.as_ref(),
+        },
     )
     .await
     .map_err(|error| match error {
@@ -329,6 +339,15 @@ pub async fn staff_export(
         Actor::User(user_id),
         target,
         TraceId::parse(trace_id(&request_id)),
+        &ExportContext {
+            keys: &state.digest_keys,
+            store: state
+                .storage
+                .as_ref()
+                .map(ConfiguredStore::store)
+                .as_deref(),
+            clock: state.clock.as_ref(),
+        },
     )
     .await
     .map_err(|error| match error {

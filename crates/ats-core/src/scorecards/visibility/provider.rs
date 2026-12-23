@@ -11,7 +11,9 @@ use crate::db::DbError;
 use crate::ids::{ApplicationId, PipelineStageId};
 use crate::portal::{PortalAccess, PortalPrincipal};
 use crate::privacy::ExportAudience;
-use crate::privacy::registry::{CandidateDataProvider, CandidateRef, ExportSection, PrivacyError};
+use crate::privacy::registry::{
+    CandidateDataProvider, CandidateRef, CurrentKeys, ExportSection, PrivacyError,
+};
 use crate::repo::{self, from_micros, tenant_sql};
 use crate::storage::{BoxFuture, ObjectKey};
 use crate::tenancy::TenantTx;
@@ -213,6 +215,7 @@ impl CandidateDataProvider for Scorecards {
         tx: &'a mut TenantTx,
         reference: &'a CandidateRef,
         audience: &'a ExportAudience,
+        _current: &'a CurrentKeys,
     ) -> BoxFuture<'a, Result<ExportSection, PrivacyError>> {
         Box::pin(async move {
             let section = match audience {
@@ -234,6 +237,7 @@ impl CandidateDataProvider for Scorecards {
         &'a self,
         tx: &'a mut TenantTx,
         reference: &'a CandidateRef,
+        _current: &'a CurrentKeys,
     ) -> BoxFuture<'a, Result<Vec<ObjectKey>, PrivacyError>> {
         Box::pin(async move {
             let unit = reference.business_unit_id;

@@ -150,6 +150,11 @@ async fn applications_export_includes_only_the_candidates_stage_history_and_surv
         Actor::Candidate(reference.candidate_id),
         ats_core::privacy::registry::ExportFor::NewRequest,
         None,
+        &registry::ExportContext {
+            keys: &ats_core::testing::digest_keys(),
+            store: None,
+            clock: &clock,
+        },
     )
     .await
     .unwrap();
@@ -183,7 +188,7 @@ async fn applications_export_includes_only_the_candidates_stage_history_and_surv
     ] {
         let mut tx = testing::tenant_tx(&pool, organization).await;
         let section = provider
-            .export(&mut tx, &candidate_ref, &audience)
+            .export(&mut tx, &candidate_ref, &audience, &Default::default())
             .await
             .unwrap();
         assert_eq!(section["applications"], json!([]));
@@ -198,7 +203,7 @@ async fn applications_export_includes_only_the_candidates_stage_history_and_surv
         .unwrap();
     assert!(
         provider
-            .erase(&mut tx, &reference)
+            .erase(&mut tx, &reference, &Default::default())
             .await
             .unwrap()
             .is_empty()
@@ -307,7 +312,7 @@ async fn providers_clear_personal_data_and_keep_the_counted_records() {
     for provider in PROVIDERS {
         assert!(
             provider
-                .erase(&mut tx, &reference)
+                .erase(&mut tx, &reference, &Default::default())
                 .await
                 .unwrap()
                 .is_empty()

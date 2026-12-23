@@ -1,0 +1,244 @@
+//! The candidate data provider: what a confirmed candidate's export lists and what their erasure
+//! removes (§§5.5, 5.7).
+
+use ats_core::ids::CandidateId;
+use ats_core::portal::PortalAccess;
+use ats_core::privacy::audit::Actor;
+use ats_core::privacy::erasure::{Erasure, ErasureStatus, Requester, UNCONFIRMED_PHONE_NOTICE};
+use ats_core::privacy::registry::{self, CandidateRef, ExportContext, ExportFor, PrivacyError};
+use ats_core::privacy::requests::RequestedBy;
+use ats_core::privacy::{ExportAudience, registry::PROVIDERS};
+use ats_core::secret::Secret;
+use ats_core::storage::{ContentKind, LocalFsObjectStore, ObjectKey, ObjectStore};
+use serde_json::{Value, json};
+
+use super::*;
+
+/// A confirmed candidate of [`EMAIL`] with one submission and its resume.
+async fn confirmed(fixture: &Fixture) -> CandidateId {
+    let submission = fixture.submit("New Person", 'a').await;
+    let proof = fixture.session(submission).await;
+    fixture.confirm(&proof, submission).await.unwrap();
+    CandidateId::from_uuid(
+        fixture
+            .scalar(
+                "SELECT candidate_id FROM application_submissions WHERE candidate_id IS NOT NULL",
+            )
+            .await,
+    )
+}
+
+impl Fixture {
+    fn reference(&self, candidate: CandidateId, at: Timestamp) -> CandidateRef {
+        CandidateRef {
+            business_unit_id: self.unit,
+            candidate_id: candidate,
+            at,
+        }
+    }
+
+    /// The candidate's own export, `waited` after the session was authenticated.
+    async fn export(
+        &self,
+        candidate: CandidateId,
+        waited: Duration,
+    ) -> Result<Value, PrivacyError> {
+        let (_, token) = testing::insert_portal_session(
+            &self.pool,
+            self.org,
+            self.unit,
+            candidate,
+            "export@example.test",
+            self.clock_now(),
+        )
+        .await;
+        let principal =
+            ats_core::portal::sessions::authenticate(&self.pool, &self.keys, &token, &self.clock)
+                .await
+                .unwrap()
+                .unwrap();
+        let mut tx = principal
+            .begin(&self.pool, PortalAccess::Write, &self.clock)
+            .await
+            .unwrap()
+            .unwrap();
+        self.clock.advance(waited);
+        let root = std::env::temp_dir();
+        let store = LocalFsObjectStore::new(
+            root,
+            Secret::new(vec![7; 32]),
+            1024,
+            Arc::new(ManualClock::new(self.clock_now())),
+        );
+        let stored: String = self
+            .scalar("SELECT object_key FROM candidate_documents")
+            .await;
+        let name = stored.rsplit('/').next().unwrap();
+        let key = ObjectKey::for_organization(self.org.as_uuid(), "resumes", name).unwrap();
+        // A second export in one test finds the object already stored.
+        let _ = store
+            .put(
+                &key,
+                &testing::erasure::pdf_with("resume"),
+                ContentKind::Pdf,
+            )
+            .await;
+        let result = registry::export(
+            &mut tx,
+            &self.reference(candidate, self.clock_now()),
+            &ExportAudience::Candidate(principal),
+            RequestedBy::Candidate,
+            Actor::Candidate(candidate),
+            ExportFor::NewRequest,
+            None,
+            &ExportContext {
+                keys: &self.keys,
+                store: Some(&store),
+                clock: &self.clock,
+            },
+        )
+        .await;
+        if result.is_ok() {
+            tx.commit().await.unwrap();
+        }
+        result
+    }
+
+    async fn erase(&self, candidate: CandidateId) {
+        // Past any legal hold.
+        let at = "2040-01-01T00:00:00Z".parse().unwrap();
+        let mut tx = testing::tenant_tx(&self.pool, self.org).await;
+        let receipt = Erasure::new(self.pool.clone(), self.keys.clone())
+            .erase(
+                &mut tx,
+                &self.reference(candidate, at),
+                Requester::Staff(self.actor),
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(receipt.status, ErasureStatus::Completed);
+        tx.commit().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn an_export_lists_submissions_and_files_without_digests_or_disqualification() {
+    let fixture = fixture().await;
+    let candidate = confirmed(&fixture).await;
+
+    let document = fixture.export(candidate, Duration::ZERO).await.unwrap();
+
+    assert_eq!(document["status"], "complete");
+    assert_eq!(document["omitted"], json!([]));
+    let submission = &document["application_submissions"][0];
+    assert_eq!(submission["reference"], "ABCD1234");
+    assert_eq!(submission["confirmed_via"], "email_link");
+    assert_eq!(submission["submitted_contact"]["email"], EMAIL);
+    let file = &document["files"][0];
+    assert_eq!(file["kind"], "resume");
+    assert!(file["url"].as_str().unwrap().contains("/v1/files/"));
+    assert!(file["submission_confirmed_at"].is_string());
+    assert!(file.get("object_key").is_none());
+    let text = document.to_string();
+    for hidden in ["digest", "disqualifying", "knockout", "object_key"] {
+        assert!(!text.contains(hidden), "{hidden}");
+    }
+    let completeness: String = fixture
+        .scalar("SELECT completeness FROM privacy_requests WHERE kind = 'export'")
+        .await;
+    assert_eq!(completeness, "complete");
+}
+
+#[tokio::test]
+async fn a_submission_confirmed_under_a_previous_address_is_left_out_and_said_so() {
+    let fixture = fixture().await;
+    let candidate = confirmed(&fixture).await;
+    fixture
+        .run(&format!(
+            "UPDATE candidates SET email = 'changed@example.test' WHERE id = '{}'",
+            candidate.as_uuid()
+        ))
+        .await;
+
+    let document = fixture.export(candidate, Duration::ZERO).await.unwrap();
+
+    assert_eq!(document["application_submissions"], json!([]));
+    assert_eq!(document["files"], json!([]));
+    assert_eq!(document["status"], "partial");
+    assert_eq!(
+        document["omitted"],
+        json!([{
+            "section": "application_submissions",
+            "count": 1,
+            "reason": "confirmed_under_previous_address",
+        }])
+    );
+    let completeness: String = fixture
+        .scalar("SELECT completeness FROM privacy_requests WHERE kind = 'export'")
+        .await;
+    assert_eq!(completeness, "partial");
+}
+
+#[tokio::test]
+async fn a_session_that_expires_before_the_export_holds_the_candidate_exports_nothing() {
+    let fixture = fixture().await;
+    let candidate = confirmed(&fixture).await;
+
+    let result = fixture
+        .export(candidate, Duration::from_secs(48 * 3600))
+        .await;
+
+    assert!(matches!(result, Err(PrivacyError::NotFound)));
+    assert_eq!(fixture.count("privacy_requests").await, 0);
+}
+
+#[tokio::test]
+async fn an_erasure_removes_the_candidates_records_and_the_unconfirmed_ones_under_their_email() {
+    let fixture = fixture().await;
+    let candidate = confirmed(&fixture).await;
+    let waiting = fixture.submit("New Person", 'b').await;
+    fixture.session(waiting).await;
+    let other = fixture
+        .submit_with("other@example.test", "Other Person", 'c', &[], Vec::new())
+        .await;
+    let phone = fixture
+        .store_submission(
+            Key::Phone("+5511999990000", LinkToken::generate()),
+            "Phone Person",
+            'd',
+            &[],
+            Vec::new(),
+        )
+        .await
+        .0;
+
+    fixture.erase(candidate).await;
+
+    let left: Vec<Uuid> = vec![other.as_uuid(), phone.as_uuid()];
+    let stayed: i64 = fixture
+        .scalar(&format!(
+            "SELECT count(*) FROM application_submissions WHERE id IN ('{}', '{}')",
+            left[0], left[1]
+        ))
+        .await;
+    assert_eq!(stayed, 2);
+    assert_eq!(fixture.count("application_submissions").await, 2);
+    assert_eq!(fixture.count("candidate_documents").await, 0);
+    assert_eq!(fixture.count("application_confirmation_sessions").await, 0);
+    // The confirmed resume and the unconfirmed one.
+    assert_eq!(fixture.count("object_deletions").await, 2);
+    let response: String = fixture
+        .scalar("SELECT response FROM privacy_requests WHERE kind = 'erasure'")
+        .await;
+    assert_eq!(response, UNCONFIRMED_PHONE_NOTICE);
+}
+
+#[test]
+fn one_provider_claims_both_tables() {
+    let claimants = PROVIDERS
+        .iter()
+        .filter(|provider| provider.tables().contains(&"application_submissions"))
+        .count();
+    assert_eq!(claimants, 1);
+}

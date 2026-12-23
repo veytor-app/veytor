@@ -6,8 +6,7 @@ use ats_core::fast_apply::{
     SubmittedContact,
 };
 use ats_core::ids::{BusinessUnitId, OrganizationId, UserId};
-use ats_core::privacy::registry::{self, CandidateRef, PROVIDERS};
-use ats_core::testing::{self, TestDatabase, pipeline::insert_application, tenant_tx};
+use ats_core::testing::{self, TestDatabase, pipeline::insert_application};
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
@@ -308,41 +307,6 @@ async fn the_ledger_accepts_the_application_form_source() {
         WHERE $4::uuid IS NOT NULL AND $5::uuid IS NOT NULL";
     let mut tx = scoped(&pool, t.org).await;
     assert_eq!(run(&mut tx, grant, &t, Uuid::new_v4()).await.unwrap(), 1);
-}
-
-#[tokio::test]
-async fn an_export_or_erasure_fails_closed_while_nothing_handles_a_fast_apply_record() {
-    let (_database, pool) = database().await;
-    let t = tenant(&pool, "closed").await;
-    let provider = PROVIDERS
-        .iter()
-        .find(|provider| provider.tables().contains(&"candidate_documents"))
-        .unwrap();
-    let reference = CandidateRef {
-        business_unit_id: t.unit,
-        candidate_id: ats_core::ids::CandidateId::from_uuid(t.candidate),
-        at: AT.parse().unwrap(),
-    };
-
-    let mut tx = tenant_tx(&pool, t.org).await;
-    assert!(
-        provider
-            .erase(&mut tx, &reference)
-            .await
-            .unwrap()
-            .is_empty()
-    );
-    tx.commit().await.unwrap();
-    let mut insert = scoped(&pool, t.org).await;
-    run(&mut insert, DOCUMENT, &t, Uuid::new_v4())
-        .await
-        .unwrap();
-    insert.commit().await.unwrap();
-    let mut tx = tenant_tx(&pool, t.org).await;
-    assert!(matches!(
-        provider.erase(&mut tx, &reference).await,
-        Err(registry::PrivacyError::Database(_))
-    ));
 }
 
 /// Whether a value reads as one of the JSON column types.

@@ -47,12 +47,8 @@ pub(crate) async fn queue_object(
     Ok(())
 }
 
-/// Deletes the unconfirmed submission `id`, which the caller holds `FOR UPDATE`.
-pub(crate) async fn unconfirmed(
-    tx: &mut TenantTx,
-    id: Uuid,
-    now: Timestamp,
-) -> Result<(), DbError> {
+/// Deletes every link, session, challenge, and sendable email that names submission `id`.
+pub(crate) async fn credentials(tx: &mut TenantTx, id: Uuid) -> Result<(), DbError> {
     let organization = tx.organization_id().as_uuid();
     for statement in CREDENTIALS {
         sqlx::query(&tenant_sql(statement))
@@ -61,6 +57,17 @@ pub(crate) async fn unconfirmed(
             .execute(tx.conn())
             .await?;
     }
+    Ok(())
+}
+
+/// Deletes the unconfirmed submission `id`, which the caller holds `FOR UPDATE`.
+pub(crate) async fn unconfirmed(
+    tx: &mut TenantTx,
+    id: Uuid,
+    now: Timestamp,
+) -> Result<(), DbError> {
+    credentials(tx, id).await?;
+    let organization = tx.organization_id().as_uuid();
     let object_key: Option<String> = sqlx::query_scalar(&tenant_sql(DELETE_ROW))
         .bind(organization)
         .bind(id)
