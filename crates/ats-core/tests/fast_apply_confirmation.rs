@@ -1,6 +1,7 @@
 //! Confirming a submission through its email link (career-site-and-fast-apply §§7.6, 7.8).
 
 use std::net::{IpAddr, Ipv4Addr};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ats_core::ai::ManualClock;
@@ -9,6 +10,15 @@ use ats_core::candidates::identity::DigestKeys;
 use ats_core::country_packs::CountryCode;
 use ats_core::country_packs::privacy::{NoticeKind, NoticeLocale, Purpose};
 use ats_core::db;
+use ats_core::email::{
+    BoxFuture, EmailError, EmailSender, Mailbox, OutboundEmail, SentEmail, SmtpSender,
+};
+use ats_core::fast_apply::delivery::ConfirmationMail;
+use ats_core::pipeline::applications::{self, Move, MoveItem};
+use ats_core::repo::candidates::CreatedBy;
+use ats_core::testing::mailpit::Mailpit;
+use ats_core::testing::until_waiters_on;
+
 use ats_core::fast_apply::confirmation::{ConfirmError, Confirmation, Confirming, ConsentResult};
 use ats_core::fast_apply::intake::{self, NewSubmission};
 use ats_core::fast_apply::session::{self, EmailProof};
@@ -16,11 +26,14 @@ use ats_core::fast_apply::{
     ContactKeyKind, DocumentContentKind, PendingConsent, ShownPrivacyNotice, SubmissionSource,
     SubmissionUpload, SubmittedContact,
 };
-use ats_core::ids::{ApplicationSubmissionId, BusinessUnitId, JobId, OrganizationId, UserId};
+use ats_core::ids::{
+    ApplicationId, ApplicationSubmissionId, BusinessUnitId, CandidateId, JobId, OrganizationId,
+    PipelineStageId, UserId,
+};
 use ats_core::jobs::{DisqualifyingAnswer, KnockoutQuestion};
 use ats_core::testing::{self, TestDatabase, pipeline::insert_application};
 use jiff::Timestamp;
-use sqlx::PgPool;
+use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 const AT: &str = "2026-01-01T09:00:00Z";
@@ -36,6 +49,9 @@ struct Fixture {
     job: JobId,
     clock: ManualClock,
     queue: testing::pipeline::TestStageEntryQueue,
+    actor: UserId,
+    interview_stage: Uuid,
+    existing_application: Uuid,
 }
 
 fn now() -> Timestamp {
@@ -58,19 +74,21 @@ async fn fixture() -> Fixture {
         now(),
     )
     .await;
-    let job = insert_application(&pool, org, unit, candidate, actor, now())
-        .await
-        .job_id;
+    let inserted = insert_application(&pool, org, unit, candidate, actor, now()).await;
+    let job = inserted.job_id;
     let queue = testing::pipeline::stage_entry_queue(&pool).await;
     let fixture = Fixture {
         database,
         pool,
-        keys: DigestKeys::parse_for_tests("AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=").unwrap(),
+        keys: testing::digest_keys(),
         org,
         unit,
         job: JobId::from_uuid(job),
         clock: ManualClock::new(now()),
         queue,
+        actor,
+        interview_stage: inserted.interview_stage_id,
+        existing_application: inserted.application_id,
     };
     fixture
         .run(&format!(
@@ -535,4 +553,361 @@ async fn two_confirmations_of_the_same_new_email_create_one_candidate() {
     assert_eq!(created, 1);
     assert_eq!(fixture.count("applications").await, 2);
     assert_eq!(fixture.count("candidate_documents").await, 2);
+}
+
+/// A transaction that holds the lock of `sql`, so that a racing request stops at that point.
+async fn hold(fixture: &Fixture, sql: &str) -> (Transaction<'static, Postgres>, i32) {
+    let mut tx = fixture.pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let pid = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query(sql).execute(&mut *tx).await.unwrap();
+    (tx, pid)
+}
+
+fn lock_submission(id: ApplicationSubmissionId) -> String {
+    format!(
+        "SELECT 1 FROM application_submissions WHERE id = '{}' FOR UPDATE",
+        id.as_uuid()
+    )
+}
+
+/// An email link session and an ordinary email portal session of one submission's email.
+#[derive(Debug, Clone, Copy)]
+enum SessionKind {
+    Confirmation,
+    Portal,
+}
+
+const SESSION_KINDS: [SessionKind; 2] = [SessionKind::Confirmation, SessionKind::Portal];
+
+/// A submission under the existing candidate's email and a session of `kind` that may
+/// confirm it.
+async fn pending(kind: SessionKind) -> (Fixture, ApplicationSubmissionId, EmailProof) {
+    let fixture = fixture().await;
+    let submission = fixture
+        .submit_with(
+            "existing@example.test",
+            "Existing Person",
+            'a',
+            &[],
+            Vec::new(),
+        )
+        .await;
+    let proof = match kind {
+        SessionKind::Confirmation => fixture.session(submission).await,
+        SessionKind::Portal => {
+            let candidate: Uuid = fixture.scalar("SELECT id FROM candidates").await;
+            let (_, token) = testing::insert_portal_session(
+                &fixture.pool,
+                fixture.org,
+                fixture.unit,
+                CandidateId::from_uuid(candidate),
+                "portal@example.test",
+                now(),
+            )
+            .await;
+            EmailProof::Portal(token)
+        }
+    };
+    (fixture, submission, proof)
+}
+
+async fn sign_out(fixture: &Fixture, proof: &EmailProof) {
+    let (portal, confirmation) = match proof {
+        EmailProof::Portal(token) => (Some(token), None),
+        EmailProof::Confirmation(token) => (None, Some(token)),
+    };
+    session::sign_out(&fixture.pool, portal, confirmation, fixture.clock_now())
+        .await
+        .unwrap();
+}
+
+async fn assert_nothing_confirmed(fixture: &Fixture) {
+    assert_eq!(fixture.count("candidate_documents").await, 0);
+    assert_eq!(fixture.count("privacy_consents").await, 0);
+    assert_eq!(fixture.count("applications").await, 1);
+    let confirmed: i64 = fixture
+        .scalar("SELECT count(*) FROM application_submissions WHERE confirmed_at IS NOT NULL")
+        .await;
+    assert_eq!(confirmed, 0);
+}
+
+#[tokio::test]
+async fn a_session_revoked_while_the_confirmation_waits_confirms_nothing() {
+    for kind in SESSION_KINDS {
+        let (fixture, submission, proof) = pending(kind).await;
+        let (held, pid) = hold(&fixture, &lock_submission(submission)).await;
+
+        let (result, ()) = tokio::join!(fixture.confirm(&proof, submission), async {
+            until_waiters_on(&fixture.pool, pid, 1).await;
+            sign_out(&fixture, &proof).await;
+            held.commit().await.unwrap();
+        });
+
+        assert!(
+            matches!(result, Err(ConfirmError::Unauthenticated)),
+            "{kind:?}: {result:?}"
+        );
+        assert_nothing_confirmed(&fixture).await;
+    }
+}
+
+#[tokio::test]
+async fn a_session_that_expires_while_the_confirmation_waits_confirms_nothing() {
+    for kind in SESSION_KINDS {
+        let (fixture, submission, proof) = pending(kind).await;
+        let (held, pid) = hold(&fixture, &lock_submission(submission)).await;
+
+        let (result, ()) = tokio::join!(fixture.confirm(&proof, submission), async {
+            until_waiters_on(&fixture.pool, pid, 1).await;
+            fixture.clock.advance(Duration::from_secs(24 * 60 * 60));
+            held.commit().await.unwrap();
+        });
+
+        assert!(
+            matches!(result, Err(ConfirmError::Unauthenticated)),
+            "{kind:?}: {result:?}"
+        );
+        assert_nothing_confirmed(&fixture).await;
+    }
+}
+
+#[tokio::test]
+async fn a_confirmation_that_holds_its_session_commits_before_a_revocation() {
+    for kind in SESSION_KINDS {
+        let (fixture, submission, proof) = pending(kind).await;
+        // The documents are written after the session is locked.
+        let (held, pid) = hold(&fixture, "LOCK TABLE candidate_documents IN SHARE MODE").await;
+
+        let (result, (), ()) = tokio::join!(
+            fixture.confirm(&proof, submission),
+            async {
+                until_waiters_on(&fixture.pool, pid, 1).await;
+                sign_out(&fixture, &proof).await;
+            },
+            async {
+                until_waiters_on(&fixture.pool, pid, 2).await;
+                held.commit().await.unwrap();
+            }
+        );
+
+        result.unwrap_or_else(|error| panic!("{kind:?}: {error:?}"));
+        assert_eq!(fixture.count("candidate_documents").await, 1);
+    }
+}
+
+#[tokio::test]
+async fn a_revoked_or_expired_session_lists_nothing() {
+    for kind in SESSION_KINDS {
+        let (fixture, _, proof) = pending(kind).await;
+        let listed = session::list(&fixture.pool, &fixture.keys, &proof, fixture.clock_now())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(listed.items.len(), 1, "{kind:?}");
+
+        let later = now()
+            .checked_add(jiff::SignedDuration::from_hours(24))
+            .unwrap();
+        let expired = session::list(&fixture.pool, &fixture.keys, &proof, later)
+            .await
+            .unwrap();
+        assert!(expired.is_none(), "{kind:?}");
+
+        sign_out(&fixture, &proof).await;
+        let revoked = session::list(&fixture.pool, &fixture.keys, &proof, fixture.clock_now())
+            .await
+            .unwrap();
+        assert!(revoked.is_none(), "{kind:?}");
+    }
+}
+
+const CLOSE_JOB: &str = "UPDATE jobs SET status = 'closed', closed_at = now()";
+
+#[tokio::test]
+async fn a_closure_that_wins_leaves_no_attachment() {
+    let (fixture, submission, proof) = pending(SessionKind::Confirmation).await;
+    let (held, pid) = hold(&fixture, CLOSE_JOB).await;
+
+    let (result, ()) = tokio::join!(fixture.confirm(&proof, submission), async {
+        until_waiters_on(&fixture.pool, pid, 1).await;
+        held.commit().await.unwrap();
+    });
+
+    assert!(
+        matches!(result, Err(ConfirmError::JobState(_))),
+        "{result:?}"
+    );
+    assert_eq!(fixture.count("candidate_documents").await, 0);
+    assert_eq!(fixture.count("application_submissions").await, 0);
+}
+
+#[tokio::test]
+async fn a_confirmation_that_wins_commits_before_the_closure() {
+    let (fixture, submission, proof) = pending(SessionKind::Confirmation).await;
+    let (held, pid) = hold(&fixture, "LOCK TABLE candidate_documents IN SHARE MODE").await;
+
+    let (result, (), ()) = tokio::join!(
+        fixture.confirm(&proof, submission),
+        async {
+            until_waiters_on(&fixture.pool, pid, 1).await;
+            fixture.run(CLOSE_JOB).await;
+        },
+        async {
+            until_waiters_on(&fixture.pool, pid, 2).await;
+            held.commit().await.unwrap();
+        }
+    );
+
+    result.unwrap();
+    assert_eq!(fixture.count("candidate_documents").await, 1);
+}
+
+/// Staff move the existing application to the interview stage.
+async fn move_to_interview(fixture: &Fixture, from: Uuid) {
+    let mut tx = testing::tenant_tx(&fixture.pool, fixture.org).await;
+    applications::move_stage(
+        &mut tx,
+        fixture.unit,
+        Move {
+            job: None,
+            to_stage: PipelineStageId::from_uuid(fixture.interview_stage),
+            items: vec![MoveItem {
+                application: ApplicationId::from_uuid(fixture.existing_application),
+                from_stage: PipelineStageId::from_uuid(from),
+            }],
+            moved_by: CreatedBy::User(fixture.actor),
+            trace_id: None,
+            at: now(),
+        },
+        &fixture.queue,
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_resubmission_and_a_pipeline_move_keep_the_stage_the_pipeline_set_in_both_orders() {
+    for confirmation_first in [true, false] {
+        let (fixture, submission, proof) = pending(SessionKind::Confirmation).await;
+        let from: Uuid = fixture
+            .scalar("SELECT current_stage_id FROM applications")
+            .await;
+        let (held, pid) = hold(&fixture, "SELECT 1 FROM applications FOR UPDATE").await;
+        let confirm = async {
+            if !confirmation_first {
+                until_waiters_on(&fixture.pool, pid, 1).await;
+            }
+            fixture.confirm(&proof, submission).await
+        };
+        let movement = async {
+            if confirmation_first {
+                until_waiters_on(&fixture.pool, pid, 1).await;
+            }
+            move_to_interview(&fixture, from).await;
+        };
+
+        let (result, (), ()) = tokio::join!(confirm, movement, async {
+            until_waiters_on(&fixture.pool, pid, 2).await;
+            held.commit().await.unwrap();
+        });
+
+        result.unwrap();
+        let stage: Uuid = fixture
+            .scalar("SELECT current_stage_id FROM applications")
+            .await;
+        assert_eq!(stage, fixture.interview_stage);
+        assert_eq!(fixture.count("candidate_documents").await, 1);
+    }
+}
+
+#[tokio::test]
+async fn a_session_of_one_organization_reaches_no_submission_of_another() {
+    let (fixture, submission, proof) = pending(SessionKind::Confirmation).await;
+    let (other, other_submission, other_proof) = pending(SessionKind::Confirmation).await;
+
+    let crossed = fixture.confirm(&proof, other_submission).await;
+    assert!(
+        matches!(crossed, Err(ConfirmError::NotFound)),
+        "{crossed:?}"
+    );
+    let unknown = other.confirm(&proof, submission).await;
+    assert!(
+        matches!(unknown, Err(ConfirmError::Unauthenticated)),
+        "{unknown:?}"
+    );
+    assert_nothing_confirmed(&fixture).await;
+    assert_nothing_confirmed(&other).await;
+    other.confirm(&other_proof, other_submission).await.unwrap();
+}
+
+/// Sends through Mailpit and keeps the Message-ID of each accepted email.
+struct Sent {
+    smtp: SmtpSender,
+    message_ids: Mutex<Vec<String>>,
+}
+
+impl EmailSender for Sent {
+    fn send(&self, email: OutboundEmail) -> BoxFuture<'_, Result<SentEmail, EmailError>> {
+        Box::pin(async move {
+            let sent = self.smtp.send(email).await?;
+            self.message_ids
+                .lock()
+                .unwrap()
+                .push(sent.message_id.clone());
+            Ok(sent)
+        })
+    }
+}
+
+#[tokio::test]
+async fn the_link_in_the_delivered_email_opens_the_session_and_confirms_nothing() {
+    let fixture = fixture().await;
+    let mailpit = Mailpit::from_env();
+    let sender = Arc::new(Sent {
+        smtp: SmtpSender::new(
+            &mailpit.smtp_settings(),
+            Mailbox::new("no-reply@veytor.test").unwrap(),
+        )
+        .unwrap(),
+        message_ids: Mutex::new(Vec::new()),
+    });
+    let submission = fixture.submit("New Person", 'a').await;
+    let mail = ConfirmationMail::new(
+        fixture.pool.clone(),
+        fixture.keys.clone(),
+        sender.clone(),
+        ORIGIN.to_owned(),
+        Arc::new(ManualClock::new(now()).holding_every_sleep()),
+        Duration::from_secs(5),
+        Duration::from_secs(10),
+    );
+
+    assert_eq!(mail.drain().await.unwrap(), 1);
+
+    let message_id = sender.message_ids.lock().unwrap()[0].clone();
+    let message = mailpit
+        .find_by_message_id(&message_id, Duration::from_secs(10))
+        .await;
+    let prefix = format!("{ORIGIN}/privacy/confirmation/confirm#token=");
+    let token = message
+        .text
+        .split_whitespace()
+        .find_map(|word| word.strip_prefix(&prefix))
+        .expect("the text body holds the confirmation link");
+    let token = LinkToken::parse(token).unwrap();
+    let proof = EmailProof::Confirmation(
+        session::redeem(&fixture.pool, &token, &fixture.clock)
+            .await
+            .unwrap(),
+    );
+    assert_eq!(fixture.count("candidate_documents").await, 0);
+    fixture.confirm(&proof, submission).await.unwrap();
 }
