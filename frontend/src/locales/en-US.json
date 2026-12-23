@@ -2486,6 +2486,7 @@
     },
     "phone": {
       "help": "No code?",
+      "otherHelp": "Other ways to get help",
       "policy": "General response policy for this unit (days) — data access {{exportDays}}, erasure {{erasureDays}}, review or dispute {{reviewDays}}.",
       "answerHelp": "Sign in with an email link to see the deadline for your request and read the answer, or ask the organization.",
       "channel": "Received via",

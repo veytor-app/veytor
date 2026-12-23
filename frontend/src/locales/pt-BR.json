@@ -2486,6 +2486,7 @@
     },
     "phone": {
       "help": "Não recebeu o código?",
+      "otherHelp": "Outras formas de obter ajuda",
       "policy": "Política geral de resposta desta unidade (em dias) — acesso aos dados {{exportDays}}, exclusão {{erasureDays}}, revisão ou contestação {{reviewDays}}.",
       "answerHelp": "Entre com um link por e-mail para ver o prazo da sua solicitação e ler a resposta ou consulte a organização.",
       "channel": "Canal de recebimento",
