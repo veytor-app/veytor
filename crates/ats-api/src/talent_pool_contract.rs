@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use crate::error::ProblemDetails;
 use crate::resume_matching_contract::DistanceUnit;
-use crate::routes::jobs::{FindingBody, SalaryPeriodName};
+use crate::routes::jobs::{RuleCategoryName, SalaryPeriodName, SeverityName};
 
 macro_rules! names {
     ($($(#[$meta:meta])* $name:ident { $($variant:ident,)* })*) => {$(
@@ -77,6 +77,7 @@ pub struct TalentLocationFilter {
 #[serde(deny_unknown_fields)]
 pub struct TalentCompensationFilter {
     /// Minor units of `currency`.
+    #[schema(minimum = 0, maximum = 100000000000_i64)]
     pub max_cents: i64,
     pub currency: String,
     pub period: SalaryPeriodName,
@@ -208,10 +209,42 @@ pub struct TalentSearchItem {
     pub justification: MatchJustification,
 }
 
+/// A guardrail finding on a search: the members of a job's finding, plus what only a search has.
+#[derive(Serialize, ToSchema)]
+pub struct TalentSearchFinding {
+    pub rule_id: String,
+    pub severity: SeverityName,
+    pub category: RuleCategoryName,
+    /// `compliance.<rule_id>`.
+    pub code: String,
+    /// Absent for the findings that follow no single law, such as
+    /// `talent_search.experience_cap`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub legal_reference: Option<String>,
+    /// Such as `/semantic_text` or `/filter/skills/0/name`.
+    pub pointer: String,
+    /// UTF-16 code unit offset of the match in the submitted text. Absent for a finding on a
+    /// filter value.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub start: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub end: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub excerpt: Option<String>,
+    /// The words of a plain-words query that a filter value came from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub source_text: Option<String>,
+}
+
 #[derive(Serialize, ToSchema)]
 pub struct TalentSearchResult {
     pub semantic: TalentSemanticUse,
-    pub findings: Vec<FindingBody>,
+    pub findings: Vec<TalentSearchFinding>,
     #[schema(maximum = 200)]
     pub total: u32,
     pub items: Vec<TalentSearchItem>,

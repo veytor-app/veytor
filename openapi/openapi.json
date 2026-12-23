@@ -5385,6 +5385,16 @@
             "description": "A stable code the frontend translates, such as `tax_id.invalid_checksum`. Absent when the\nerror has none.",
             "type": "string"
           },
+          "end": {
+            "description": "UTF-16 code unit offset just past the refused part.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "key_kind": {
+            "$ref": "#/components/schemas/TalentKeyKind",
+            "description": "The kind of identity key that the part reads as."
+          },
           "message": {
             "description": "`en-US`, safe to show to an end user. Never echoes the submitted value.",
             "type": "string"
@@ -5392,6 +5402,16 @@
           "pointer": {
             "description": "JSON Pointer (RFC 6901) to the field in the request body. `\"\"` is the whole body.",
             "type": "string"
+          },
+          "rule_id": {
+            "description": "The guardrail rule that the part breaks.",
+            "type": "string"
+          },
+          "start": {
+            "description": "UTF-16 code unit offset in the submitted text where the refused part starts. Absent, as\nare the members below, unless the error locates a part of a text. The text itself is\nnever returned.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [
@@ -12619,6 +12639,8 @@
           "max_cents": {
             "description": "Minor units of `currency`.",
             "format": "int64",
+            "maximum": 100000000000,
+            "minimum": 0,
             "type": "integer"
           },
           "period": {
@@ -12898,6 +12920,58 @@
         ],
         "type": "object"
       },
+      "TalentSearchFinding": {
+        "description": "A guardrail finding on a search: the members of a job's finding, plus what only a search has.",
+        "properties": {
+          "category": {
+            "$ref": "#/components/schemas/RuleCategoryName"
+          },
+          "code": {
+            "description": "`compliance.<rule_id>`.",
+            "type": "string"
+          },
+          "end": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "excerpt": {
+            "type": "string"
+          },
+          "legal_reference": {
+            "description": "Absent for the findings that follow no single law, such as\n`talent_search.experience_cap`.",
+            "type": "string"
+          },
+          "pointer": {
+            "description": "Such as `/semantic_text` or `/filter/skills/0/name`.",
+            "type": "string"
+          },
+          "rule_id": {
+            "type": "string"
+          },
+          "severity": {
+            "$ref": "#/components/schemas/SeverityName"
+          },
+          "source_text": {
+            "description": "The words of a plain-words query that a filter value came from.",
+            "type": "string"
+          },
+          "start": {
+            "description": "UTF-16 code unit offset of the match in the submitted text. Absent for a finding on a\nfilter value.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rule_id",
+          "severity",
+          "category",
+          "code",
+          "pointer"
+        ],
+        "type": "object"
+      },
       "TalentSearchItem": {
         "properties": {
           "candidate": {
@@ -12983,7 +13057,7 @@
         "properties": {
           "findings": {
             "items": {
-              "$ref": "#/components/schemas/FindingBody"
+              "$ref": "#/components/schemas/TalentSearchFinding"
             },
             "type": "array"
           },

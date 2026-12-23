@@ -4916,10 +4916,26 @@ export interface components {
              *     error has none.
              */
             code?: string;
+            /**
+             * Format: int32
+             * @description UTF-16 code unit offset just past the refused part.
+             */
+            end?: number;
+            /** @description The kind of identity key that the part reads as. */
+            key_kind?: components["schemas"]["TalentKeyKind"];
             /** @description `en-US`, safe to show to an end user. Never echoes the submitted value. */
             message: string;
             /** @description JSON Pointer (RFC 6901) to the field in the request body. `""` is the whole body. */
             pointer: string;
+            /** @description The guardrail rule that the part breaks. */
+            rule_id?: string;
+            /**
+             * Format: int32
+             * @description UTF-16 code unit offset in the submitted text where the refused part starts. Absent, as
+             *     are the members below, unless the error locates a part of a text. The text itself is
+             *     never returned.
+             */
+            start?: number;
         };
         /**
          * Format: binary
@@ -7353,6 +7369,32 @@ export interface components {
             status: components["schemas"]["RediscoveryRunStatus"];
             trigger: components["schemas"]["RediscoveryTrigger"];
         };
+        /** @description A guardrail finding on a search: the members of a job's finding, plus what only a search has. */
+        TalentSearchFinding: {
+            category: components["schemas"]["RuleCategoryName"];
+            /** @description `compliance.<rule_id>`. */
+            code: string;
+            /** Format: int32 */
+            end?: number;
+            excerpt?: string;
+            /**
+             * @description Absent for the findings that follow no single law, such as
+             *     `talent_search.experience_cap`.
+             */
+            legal_reference?: string;
+            /** @description Such as `/semantic_text` or `/filter/skills/0/name`. */
+            pointer: string;
+            rule_id: string;
+            severity: components["schemas"]["SeverityName"];
+            /** @description The words of a plain-words query that a filter value came from. */
+            source_text?: string;
+            /**
+             * Format: int32
+             * @description UTF-16 code unit offset of the match in the submitted text. Absent for a finding on a
+             *     filter value.
+             */
+            start?: number;
+        };
         TalentSearchItem: {
             candidate: components["schemas"]["CandidateContact"];
             justification: components["schemas"]["MatchJustification"];
@@ -7381,7 +7423,7 @@ export interface components {
             semantic_text: string;
         };
         TalentSearchResult: {
-            findings: components["schemas"]["FindingBody"][];
+            findings: components["schemas"]["TalentSearchFinding"][];
             items: components["schemas"]["TalentSearchItem"][];
             next_cursor: string | null;
             semantic: components["schemas"]["TalentSemanticUse"];

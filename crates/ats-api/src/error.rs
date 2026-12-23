@@ -29,6 +29,7 @@ use ats_core::storage::{BackendFailure, StorageError};
 use crate::health::Check;
 use crate::request_id::RequestId;
 use crate::safe_cause::SafeCause;
+use crate::talent_pool_contract::TalentKeyKind;
 
 /// The media type of every error response.
 pub const PROBLEM_JSON: &str = "application/problem+json";
@@ -57,6 +58,24 @@ pub struct FieldError {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub code: Option<String>,
+    /// UTF-16 code unit offset in the submitted text where the refused part starts. Absent, as
+    /// are the members below, unless the error locates a part of a text. The text itself is
+    /// never returned.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub start: Option<u32>,
+    /// UTF-16 code unit offset just past the refused part.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub end: Option<u32>,
+    /// The kind of identity key that the part reads as.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub key_kind: Option<TalentKeyKind>,
+    /// The guardrail rule that the part breaks.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub rule_id: Option<String>,
 }
 
 impl FieldError {
@@ -65,6 +84,10 @@ impl FieldError {
             pointer: pointer.into(),
             message: message.into(),
             code: None,
+            start: None,
+            end: None,
+            key_kind: None,
+            rule_id: None,
         }
     }
 
@@ -78,6 +101,10 @@ impl FieldError {
             pointer: pointer.into(),
             message: message.into(),
             code: Some(code.into()),
+            start: None,
+            end: None,
+            key_kind: None,
+            rule_id: None,
         }
     }
 }

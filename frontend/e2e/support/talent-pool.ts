@@ -94,7 +94,19 @@ export const naturalSearchFixture: Schema["NaturalSearchResult"] = {
     unparsed: ["who like mentoring"],
     notes: [{ code: "radius_clamped", pointer: "/filter/location/radius" }],
   },
-  result: talentSearchFixture,
+  result: {
+    ...talentSearchFixture,
+    findings: [
+      {
+        rule_id: "talent_search.country_without_place",
+        severity: "warn",
+        category: "national_origin_or_citizenship",
+        code: "compliance.talent_search.country_without_place",
+        pointer: "/filter/location/country_code",
+        source_text: "American",
+      },
+    ],
+  },
 };
 
 export const talentLookupFixture: Schema["TalentKeyLookupResult"] = {
@@ -134,9 +146,27 @@ export const jobPreferencesFixture: Schema["JobPreferences"] = {
   contract_types: [],
 };
 
-function problem(status: number, type: string): Response {
+/** A query that holds a phone number: where it is, never what it says. */
+export const talentKeyInQueryFixture: Schema["ProblemDetails"] = {
+  type: "https://example.test/problems/validation-failed",
+  title: "validation-failed",
+  status: 422,
+  detail: "One or more fields are not valid.",
+  errors: [
+    {
+      pointer: "/semantic_text",
+      message: "Remove the contact detail from the search, or look it up.",
+      code: "talent_search.query_holds_identity_key",
+      key_kind: "phone",
+      start: 5,
+      end: 20,
+    },
+  ],
+};
+
+function problem(status: number, type: string, body: object = {}): Response {
   return Response.json(
-    { type: `https://example.test/problems/${type}`, title: type, status },
+    { type: `https://example.test/problems/${type}`, title: type, status, ...body },
     { status, headers: { "content-type": "application/problem+json" } },
   );
 }
@@ -148,6 +178,9 @@ export function talentPoolFixture() {
       case `POST ${poolPath}/search`: {
         const search: Schema["TalentSearchRequest"] = await request.json();
         const empty = search.semantic_text === "" && Object.values(search.filter).every((value) => !value?.toString());
+        if (search.semantic_text.includes("+1")) {
+          return problem(422, "validation-failed", talentKeyInQueryFixture);
+        }
         return empty ? problem(422, "validation-failed") : Response.json(talentSearchFixture);
       }
       case `POST ${poolPath}/natural-search`:

@@ -32,3 +32,21 @@ test("a plain-words search returns the filter to show as chips, and a key is loo
   });
   expect(lookup.data?.items.map((item) => item.key)).toEqual(["phone"]);
 });
+
+test("a key in a query is refused with its place, not its text", async () => {
+  const result = await client().POST(search, {
+    params,
+    body: { semantic_text: "java +1 512 555 0100", filter: {} },
+  });
+  expect(result.response.status).toBe(422);
+  expect(result.error?.errors).toMatchObject([{ key_kind: "phone", start: 5, end: 20 }]);
+  expect(JSON.stringify(result.error)).not.toContain("555");
+});
+
+test("a country read from the query carries the words it came from", async () => {
+  const natural = await client().POST("/v1/business-units/{business_unit_id}/talent-pool/natural-search", {
+    params,
+    body: { query: "American rust engineers" },
+  });
+  expect(natural.data?.result.findings[0]?.source_text).toBe("American");
+});
