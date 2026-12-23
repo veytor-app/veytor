@@ -109,6 +109,9 @@ pub struct PublicJob {
     /// The `form_revision` of the application form, so the page and the form agree.
     pub form_revision: String,
     pub summary: PublicJobSummary,
+    pub organization_slug: String,
+    /// The logo of the unit's published career site.
+    pub logo_url: Option<String>,
     pub description: String,
     pub requirements: Vec<PublicRequirement>,
 }
@@ -238,6 +241,8 @@ pub async fn get_open(
         return Err(PublicError::NotFound);
     };
     Ok(PublicJob {
+        organization_slug: row.organization_slug,
+        logo_url: row.logo_url,
         form_revision: keys.form_revision(organization_id, &form.knockout_questions),
         description: row.description,
         requirements: row

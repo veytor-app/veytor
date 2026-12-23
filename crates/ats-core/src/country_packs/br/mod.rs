@@ -20,8 +20,8 @@ use super::messaging::{MessageFiles, MessageKind};
 use super::privacy::NoticeLocale;
 use super::privacy::PrivacyProfile;
 use super::{
-    ContractType, CountryCode, CountryPack, PackId, PhonePlan, TaxId, TaxIdError, TaxIdKind,
-    TaxIdSubject,
+    ContractType, CountryCode, CountryPack, EmploymentType, PackId, PhonePlan, TaxId, TaxIdError,
+    TaxIdKind, TaxIdSubject,
 };
 use crate::jobs::JobLanguage;
 use crate::messaging::ChannelKind;
@@ -47,22 +47,27 @@ static CONTRACT_TYPES: [ContractType; 5] = [
     ContractType {
         id: "clt",
         label: "CLT employment",
+        employment_type: EmploymentType::FullTime,
     },
     ContractType {
         id: "pj",
         label: "Contractor company (PJ)",
+        employment_type: EmploymentType::Contractor,
     },
     ContractType {
         id: "temporary",
         label: "Temporary work (Lei 6.019/1974)",
+        employment_type: EmploymentType::Temporary,
     },
     ContractType {
         id: "internship",
         label: "Internship (Lei 11.788/2008)",
+        employment_type: EmploymentType::Intern,
     },
     ContractType {
         id: "apprentice",
         label: "Apprenticeship (Lei 10.097/2000)",
+        employment_type: EmploymentType::Other,
     },
 ];
 

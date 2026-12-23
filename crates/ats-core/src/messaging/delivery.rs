@@ -180,6 +180,20 @@ async fn claim(
         .recipient_address
         .ok_or_else(|| invalid("recipient"))?;
 
+    let account_id = facts.account_id.map(ChannelAccountId::from_uuid);
+    // A disabled account claims nothing (ADR 0018 A4). The sweep expires its open sessions and
+    // skips their messages; what an ended session still owes is skipped here, or it would be
+    // enqueued again for good.
+    if let Some(id) = account_id
+        && !sessions::lock_active_account(tx, id).await?
+    {
+        if !owed {
+            return done(Outcome::Nothing);
+        }
+        let reason = Some("session_ended");
+        sessions::set_delivery(tx, held.unit, message, "skipped", reason, None).await?;
+        return done(Outcome::Skipped);
+    }
     let Some(channel) = settings
         .channels
         .iter()
@@ -187,14 +201,8 @@ async fn claim(
     else {
         return done(Outcome::Retry);
     };
-    // A disabled account claims nothing; the sweep expires its sessions (ADR 0018 A4).
-    let account = match facts.account_id.map(ChannelAccountId::from_uuid) {
-        Some(id) => {
-            if !sessions::lock_active_account(tx, id).await? {
-                return done(Outcome::Nothing);
-            }
-            Some(account(tx, settings, id).await?)
-        }
+    let account = match account_id {
+        Some(id) => Some(account(tx, settings, id).await?),
         None => None,
     };
     let address_hash = facts
@@ -209,6 +217,10 @@ async fn claim(
         {
             sessions::set_delivery(tx, held.unit, message, "skipped", Some("suppressed"), None)
                 .await?;
+            // A stop that reached the number outside this session ends it too.
+            if held.status.is_open() {
+                end(tx, &held, SessionStatus::OptedOut, None, now).await?;
+            }
             return done(Outcome::Skipped);
         }
     }

@@ -81,6 +81,8 @@ typed_ids! {
     InboundEmailReceiptId;
     /// One submission of the public application form.
     ApplicationSubmissionId;
+    /// A referral link of one user to one job.
+    ReferralLinkId;
     /// One row of the consent ledger (`privacy_consents`): a grant, a withdrawal, or an expiry.
     ConsentId;
     /// One row of the compliance audit trail (`audit_logs`).

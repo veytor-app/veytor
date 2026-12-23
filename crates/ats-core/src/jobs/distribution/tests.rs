@@ -1,0 +1,254 @@
+use proptest::option;
+use proptest::prelude::*;
+use serde_json::Value;
+
+use super::*;
+use crate::ids::JobId;
+use crate::jobs::JobLanguage;
+use crate::jobs::public::{PublicContractType, PublicJobSummary, PublicLocation};
+
+const ORIGIN: &str = "https://jobs.example.test";
+
+fn job() -> PublicJob {
+    PublicJob {
+        form_revision: "revision".to_owned(),
+        summary: PublicJobSummary {
+            id: JobId::from_uuid(uuid::Uuid::from_u128(1)),
+            title: "Backend Engineer".to_owned(),
+            language: JobLanguage::parse("en-US").unwrap(),
+            business_unit_display_name: "Northstar".to_owned(),
+            location: PublicLocation {
+                country_code: "US".to_owned(),
+                subdivision_code: Some("US-TX".to_owned()),
+                city: Some("Austin".to_owned()),
+            },
+            workplace_type: WorkplaceType::parse("onsite").unwrap(),
+            contract_type: Some(PublicContractType {
+                id: "full_time".to_owned(),
+                label: "Full-time employee".to_owned(),
+            }),
+            salary: Some(PublicSalary {
+                min_minor_units: 9_000_000,
+                max_minor_units: 12_000_005,
+                currency: "USD".to_owned(),
+                period: SalaryPeriod::Year,
+            }),
+            department: None,
+            career_site_slug: None,
+            opened_at: "2026-01-01T09:00:00Z".parse().unwrap(),
+        },
+        organization_slug: "northstar".to_owned(),
+        logo_url: None,
+        description: "Build services.\nRun them.\n\n- Rust\n- SQL".to_owned(),
+        requirements: Vec::new(),
+    }
+}
+
+#[test]
+fn an_onsite_job_has_the_members_of_the_spec() {
+    let id = "00000000-0000-0000-0000-000000000001";
+    assert_eq!(
+        job_posting(&job(), ORIGIN),
+        json!({
+            "@context": "https://schema.org/",
+            "@type": "JobPosting",
+            "title": "Backend Engineer",
+            "description": "<p>Build services.<br>Run them.</p><ul><li>Rust</li><li>SQL</li></ul>",
+            "datePosted": "2026-01-01T09:00:00Z",
+            "employmentType": "FULL_TIME",
+            "hiringOrganization": { "@type": "Organization", "name": "Northstar" },
+            "jobLocation": { "@type": "Place", "address": {
+                "@type": "PostalAddress",
+                "addressLocality": "Austin",
+                "addressRegion": "US-TX",
+                "addressCountry": "US",
+            } },
+            "baseSalary": {
+                "@type": "MonetaryAmount",
+                "currency": "USD",
+                "value": {
+                    "@type": "QuantitativeValue",
+                    "minValue": "90000.00",
+                    "maxValue": "120000.05",
+                    "unitText": "YEAR",
+                },
+            },
+            "identifier": { "@type": "PropertyValue", "name": "Northstar", "value": id },
+            "directApply": true,
+            "url": format!("{ORIGIN}/careers/northstar/jobs/{id}"),
+        })
+    );
+}
+
+#[test]
+fn a_remote_job_names_the_country_of_its_applicants_instead_of_a_place() {
+    let mut job = job();
+    job.summary.workplace_type = WorkplaceType::parse("remote").unwrap();
+    job.summary.salary = None;
+    job.summary.contract_type = None;
+    job.logo_url = Some("https://cdn.example.test/logo.png".to_owned());
+    let posting = job_posting(&job, ORIGIN);
+    assert_eq!(posting["jobLocationType"], "TELECOMMUTE");
+    assert_eq!(
+        posting["applicantLocationRequirements"],
+        json!({ "@type": "Country", "name": "US" })
+    );
+    assert_eq!(
+        posting["hiringOrganization"]["logo"],
+        "https://cdn.example.test/logo.png"
+    );
+    for absent in ["jobLocation", "baseSalary", "employmentType"] {
+        assert!(posting.get(absent).is_none(), "{absent}");
+    }
+}
+
+#[test]
+fn every_contract_type_of_every_pack_has_an_employment_type() {
+    let known = [
+        "FULL_TIME",
+        "PART_TIME",
+        "CONTRACTOR",
+        "TEMPORARY",
+        "INTERN",
+        "OTHER",
+    ];
+    for country in CountryCode::all() {
+        for kind in CountryPackRegistry::contract_types(country) {
+            let mut job = job();
+            job.summary.location.country_code = country.as_str().to_owned();
+            job.summary.contract_type = Some(PublicContractType {
+                id: kind.id.to_owned(),
+                label: kind.label.to_owned(),
+            });
+            let posting = job_posting(&job, ORIGIN);
+            let mapped = posting["employmentType"].as_str();
+            assert!(
+                mapped.is_some_and(|value| known.contains(&value)),
+                "{country} {}",
+                kind.id
+            );
+        }
+    }
+}
+
+#[test]
+fn amounts_keep_the_decimal_places_of_the_currency() {
+    assert_eq!(major_units(0, 2), "0.00");
+    assert_eq!(major_units(5, 3), "0.005");
+    assert_eq!(major_units(1500, 0), "1500");
+    assert_eq!(major_units(i64::MAX, 4), "922337203685477.5807");
+}
+
+/// Text with the characters that matter to HTML, XML, and `script` elements.
+fn text() -> impl Strategy<Value = String> {
+    let part = prop_oneof![
+        any::<char>().prop_map(String::from),
+        Just("</script>".to_owned()),
+        Just("<!--".to_owned()),
+        Just("]]>".to_owned()),
+        Just("&amp;".to_owned()),
+        Just("\"'<>&".to_owned()),
+        Just("\u{0}\u{b}\u{fffe}".to_owned()),
+        Just("\u{2028}\u{2029}".to_owned()),
+        Just("\n\n- ".to_owned()),
+        Just("\r\n".to_owned()),
+    ];
+    proptest::collection::vec(part, 0..24).prop_map(|parts| parts.concat())
+}
+
+/// The script-context escaping the job page applies (spec §7.7).
+fn embedded(posting: &Value) -> String {
+    serde_json::to_string(posting)
+        .unwrap()
+        .replace('<', "\\u003c")
+        .replace('>', "\\u003e")
+        .replace('&', "\\u0026")
+        .replace('\u{2028}', "\\u2028")
+        .replace('\u{2029}', "\\u2029")
+}
+
+/// The text of the description's HTML, with one line for each line of a block.
+fn read_back(html: &str) -> Vec<String> {
+    let mut text = html.to_owned();
+    for tag in ["<br>", "</p>", "</li>"] {
+        text = text.replace(tag, "\n");
+    }
+    for tag in ["<p>", "<ul>", "</ul>", "<li>"] {
+        text = text.replace(tag, "");
+    }
+    assert!(!text.contains(['<', '>', '"', '\'']), "unescaped: {text:?}");
+    let text = text
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&amp;", "&");
+    text.split_terminator('\n').map(str::to_owned).collect()
+}
+
+fn shown_lines(description: &str) -> Vec<String> {
+    xml_text(description)
+        .replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .split('\n')
+        .filter(|line| {
+            !line
+                .chars()
+                .all(|c| (c.is_whitespace() && c != '\u{85}') || c == '\u{FEFF}')
+        })
+        .map(|line| line.strip_prefix("- ").unwrap_or(line).to_owned())
+        .collect()
+}
+
+proptest! {
+    #[test]
+    fn the_posting_reads_back_equal_and_never_leaves_its_script_element(
+        title in text(),
+        description in text(),
+        name in text(),
+        city in option::of(text()),
+        salary in option::of((0..=i64::MAX, 0..=i64::MAX, prop::sample::select(
+            Currency::all().collect::<Vec<_>>()
+        ))),
+    ) {
+        let mut job = job();
+        job.summary.title = title.clone();
+        job.summary.business_unit_display_name = name.clone();
+        job.summary.location.city = city.clone();
+        job.description = description.clone();
+        job.summary.salary = salary.map(|(min, max, currency)| PublicSalary {
+            min_minor_units: min,
+            max_minor_units: max,
+            currency: currency.as_str().to_owned(),
+            period: SalaryPeriod::Month,
+        });
+        let posting = job_posting(&job, ORIGIN);
+
+        let embedded = embedded(&posting);
+        let lower = embedded.to_lowercase();
+        prop_assert!(!lower.contains("</script"));
+        prop_assert!(!lower.contains("<!--"));
+        let read: Value = serde_json::from_str(&embedded).unwrap();
+        prop_assert_eq!(&read, &posting);
+
+        prop_assert_eq!(read["title"].as_str().unwrap(), xml_text(&title));
+        prop_assert_eq!(read["hiringOrganization"]["name"].as_str().unwrap(), xml_text(&name));
+        prop_assert_eq!(
+            read["jobLocation"]["address"]["addressLocality"].as_str().map(str::to_owned),
+            city.as_deref().map(xml_text)
+        );
+        prop_assert_eq!(
+            read_back(read["description"].as_str().unwrap()),
+            shown_lines(&description)
+        );
+        if let Some((min, max, currency)) = salary {
+            let scale = currency.minor_unit_exponent();
+            for (member, amount) in [("minValue", min), ("maxValue", max)] {
+                let decimal = read["baseSalary"]["value"][member].as_str().unwrap();
+                let places = decimal.split_once('.').map_or(0, |(_, places)| places.len());
+                prop_assert_eq!(places, usize::from(scale));
+                prop_assert_eq!(decimal.replace('.', "").parse::<i64>().unwrap(), amount);
+            }
+        }
+    }
+}

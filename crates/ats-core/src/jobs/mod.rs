@@ -11,6 +11,7 @@
 //! panic message can (spec §4).
 
 pub mod architect;
+pub mod distribution;
 pub mod drafts;
 pub mod guardrail;
 pub mod public;

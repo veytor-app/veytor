@@ -114,7 +114,8 @@ exit 0
 <         "scorecards.read_all",
 <         "screening.read",
 <         "screening.manage",
-<         "career_site.manage"
+<         "career_site.manage",
+<         "referrals.create"
 <       ]
 <     },
 <     "organization": [
@@ -185,7 +186,8 @@ exit 0
 <         "scorecards.read_all",
 <         "screening.read",
 <         "screening.manage",
-<         "career_site.manage"
+<         "career_site.manage",
+<         "referrals.create"
 <       ]
 <     },
 <     "organization": [
@@ -669,6 +671,20 @@ exit 0
 <         "admin"
 <       ],
 <       "scope": "business_unit"
+<     },
+<     {
+<       "api_key_grants": [],
+<       "business_unit_roles": [
+<         "recruiter",
+<         "hiring_manager",
+<         "interviewer"
+<       ],
+<       "id": "referrals.create",
+<       "organization_roles": [
+<         "owner",
+<         "admin"
+<       ],
+<       "scope": "business_unit"
 <     }
 <   ]
 < }
@@ -906,7 +922,8 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <         "interviews.feedback.write",
 <         "scorecards.read_all",
 <         "screening.read",
-<         "career_site.manage"
+<         "career_site.manage",
+<         "referrals.create"
 <       ]
 <     },
 <     "organization": [
@@ -1608,7 +1625,8 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <       "<id-8>": [
 <         "business_unit.read",
 <         "jobs.read",
-<         "interviews.feedback.write"
+<         "interviews.feedback.write",
+<         "referrals.create"
 <       ]
 <     },
 <     "organization": [
@@ -1801,7 +1819,8 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <         "scorecards.read_all",
 <         "screening.read",
 <         "screening.manage",
-<         "career_site.manage"
+<         "career_site.manage",
+<         "referrals.create"
 <       ]
 <     },
 <     "organization": [
@@ -3752,7 +3771,8 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <       "<id-9>": [
 <         "business_unit.read",
 <         "jobs.read",
-<         "interviews.feedback.write"
+<         "interviews.feedback.write",
+<         "referrals.create"
 <       ]
 <     },
 <     "organization": [
