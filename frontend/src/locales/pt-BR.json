@@ -276,7 +276,8 @@
     "settingsSso": "Login único",
     "settingsPrivacy": "Privacidade",
     "settingsLicense": "Licença",
-    "settingsMcp": "MCP e webhooks"
+    "settingsMcp": "MCP e webhooks",
+    "referrals": "Indicações"
   },
   "shell": {
     "home": "Início do Veytor",
@@ -2948,6 +2949,31 @@
         "description": "Remova os seus dados pessoais desta organização. Explicamos o que é removido e o que é mantido, e pedimos a sua confirmação, antes de qualquer ação.",
         "action": "Ver a exclusão"
       }
+    }
+  },
+  "referrals": {
+    "description": "Seus links pessoais para vagas abertas nesta unidade de negócio. As candidaturas de um link contam depois que a pessoa candidata as confirma.",
+    "loading": "Carregando seus links de indicação",
+    "loadFailed": "Não foi possível carregar seus links de indicação.",
+    "retry": "Tentar novamente",
+    "more": "Carregar mais",
+    "copy": "Copiar",
+    "copyFor": "Copiar o link de indicação de {{title}}",
+    "copyLink": "Copiar o link de indicação",
+    "copied": "Copiado",
+    "failed": "Não foi possível copiar. Selecione o link e copie.",
+    "get": "Obter link de indicação",
+    "getFailed": "Não foi possível criar o link de indicação. Tente novamente.",
+    "jobNotOpen": "Esta vaga não está mais aberta, então não há novo link de indicação.",
+    "columns": {
+      "job": "Vaga",
+      "status": "Situação",
+      "applications": "Candidaturas",
+      "link": "Endereço"
+    },
+    "empty": {
+      "title": "Nenhum link de indicação ainda",
+      "description": "Abra uma vaga publicada e escolha Obter link de indicação."
     }
   }
 }

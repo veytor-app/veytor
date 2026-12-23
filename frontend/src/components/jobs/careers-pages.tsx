@@ -20,6 +20,7 @@ import {
   publicCareerSites,
   publicJobQueryOptions,
 } from "@/lib/jobs/careers";
+import { jsonLd } from "@/lib/json-ld";
 
 import { useJobLabels } from "./job-labels";
 import { JobLocation } from "./job-location";
@@ -129,6 +130,11 @@ export function CareersJob({
 
   const page = (
     <div className="grid gap-6" data-testid="careers-job">
+      {job.posting_json_ld ? (
+        <script type="application/ld+json" data-testid="careers-json-ld">
+          {jsonLd(job.posting_json_ld)}
+        </script>
+      ) : null}
       <Button asChild size="sm" variant="ghost" className="-ms-2 w-fit">
         {published ? (
           <Link

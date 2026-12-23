@@ -276,7 +276,8 @@
     "settingsSso": "Single sign-on",
     "settingsPrivacy": "Privacy",
     "settingsLicense": "License",
-    "settingsMcp": "MCP and webhooks"
+    "settingsMcp": "MCP and webhooks",
+    "referrals": "Referrals"
   },
   "shell": {
     "home": "Veytor home",
@@ -2948,6 +2949,31 @@
         "description": "Remove your personal data from this organization. We explain what is removed and what is kept, and ask you to confirm, before anything happens.",
         "action": "Review erasure"
       }
+    }
+  },
+  "referrals": {
+    "description": "Your personal links to open jobs in this business unit. Applications from a link count once the applicant confirms them.",
+    "loading": "Loading your referral links",
+    "loadFailed": "Your referral links could not be loaded.",
+    "retry": "Try again",
+    "more": "Load more",
+    "copy": "Copy",
+    "copyFor": "Copy the referral link for {{title}}",
+    "copyLink": "Copy the referral link",
+    "copied": "Copied",
+    "failed": "Could not copy. Select the link and copy it.",
+    "get": "Get referral link",
+    "getFailed": "The referral link could not be created. Try again.",
+    "jobNotOpen": "This job is no longer open, so it has no new referral link.",
+    "columns": {
+      "job": "Job",
+      "status": "Status",
+      "applications": "Applications",
+      "link": "Link"
+    },
+    "empty": {
+      "title": "No referral links yet",
+      "description": "Open a published job and choose Get referral link."
     }
   }
 }
