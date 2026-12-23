@@ -1319,7 +1319,8 @@
         },
         "jobs": {
           "read": "View jobs",
-          "manage": "Manage jobs"
+          "manage": "Manage jobs",
+          "approve": "Approve jobs"
         },
         "candidates": {
           "read": "View candidates",
@@ -1335,6 +1336,40 @@
         },
         "license": {
           "read": "View the license status"
+        },
+        "privacy": {
+          "read": "View the privacy audit trail and registers",
+          "manage": "Erase personal data and verify the AI audit chain"
+        },
+        "sso": {
+          "manage": "Manage single sign-on"
+        },
+        "applications": {
+          "read": "View applications",
+          "manage": "Manage applications"
+        },
+        "scorecards": {
+          "read_all": "View all scorecards"
+        },
+        "career_site": {
+          "manage": "Manage the career site"
+        },
+        "messaging": {
+          "manage": "Manage messaging accounts"
+        },
+        "screening": {
+          "read": "View screening sessions"
+        },
+        "offers": {
+          "read": "View offers",
+          "manage": "Manage offers",
+          "approve": "Approve offers"
+        },
+        "webhooks": {
+          "manage": "Manage webhooks"
+        },
+        "mcp_keys": {
+          "manage_own": "Manage own MCP keys"
         }
       },
       "inactive": "Inactive",
