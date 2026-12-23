@@ -391,6 +391,21 @@ WHERE /*tenant*/organization_id = $1 AND account_id = $2 AND address_hash = $3
         .await?)
 }
 
+/// The session `session`, read before any lock.
+pub(crate) async fn session_subject(
+    tx: &mut TenantTx,
+    session: Uuid,
+) -> Result<Option<SessionSubject>, DbError> {
+    const SUBJECT: &str = "SELECT id, business_unit_id, job_id, application_id, candidate_id
+FROM messaging_sessions
+WHERE /*tenant*/organization_id = $1 AND id = $2";
+    Ok(sqlx::query_as(&tenant_sql(SUBJECT))
+        .bind(tx.organization_id().as_uuid())
+        .bind(session)
+        .fetch_optional(tx.conn())
+        .await?)
+}
+
 /// The state of a session as its row lock reads it.
 #[derive(sqlx::FromRow)]
 pub(crate) struct LockedSession {
@@ -1004,4 +1019,133 @@ ON CONFLICT DO NOTHING";
         .execute(tx.conn())
         .await?;
     Ok(())
+}
+
+/// The inbound messages a turn job works on: the counted ones and a resume reply, oldest first,
+/// with whether each is the resume reply.
+pub(crate) async fn turn_inputs(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    session: Uuid,
+    turn: i32,
+) -> Result<Vec<(Uuid, bool)>, DbError> {
+    const INPUTS: &str = "SELECT id, role = 'resume_reply' FROM messaging_messages
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND session_id = $3
+    AND turn = $4 AND direction = 'inbound' AND (counted OR role = 'resume_reply')
+ORDER BY created_at, id";
+    Ok(sqlx::query_as(&tenant_sql(INPUTS))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(session)
+        .bind(turn)
+        .fetch_all(tx.conn())
+        .await?)
+}
+
+/// Gives the turn's execution to a new claim of `lease`; an earlier one loses it.
+pub(crate) async fn claim_turn(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    session: Uuid,
+    lease: Duration,
+) -> Result<Uuid, DbError> {
+    const CLAIM: &str = "UPDATE messaging_sessions SET turn_claim_token = gen_random_uuid(),
+    turn_claimed_until = clock_timestamp() + $4 * interval '1 second'
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+RETURNING turn_claim_token";
+    Ok(sqlx::query_scalar(&tenant_sql(CLAIM))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(session)
+        .bind(lease.as_secs_f64())
+        .fetch_one(tx.conn())
+        .await?)
+}
+
+/// Ends the claim of `token`; `false` when it is no longer this execution's or its lease ran out.
+pub(crate) async fn release_turn(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    session: Uuid,
+    token: Uuid,
+) -> Result<bool, DbError> {
+    const RELEASE: &str = "UPDATE messaging_sessions SET turn_claim_token = NULL,
+    turn_claimed_until = NULL
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+    AND turn_claim_token = $4 AND turn_claimed_until > clock_timestamp()";
+    let released = sqlx::query(&tenant_sql(RELEASE))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(session)
+        .bind(token)
+        .execute(tx.conn())
+        .await?;
+    Ok(released.rows_affected() == 1)
+}
+
+/// Why the sweep looks at a session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Due {
+    /// Its reply deadline passed.
+    NoReply,
+    /// Its channel account is disabled.
+    AccountDisabled,
+    /// A turn job claimed its turn and never decided.
+    LostTurn,
+}
+
+/// Up to `limit` open sessions that meet `due` at `now`.
+pub(crate) async fn due_sessions(
+    tx: &mut TenantTx,
+    due: Due,
+    now: Timestamp,
+    limit: i64,
+) -> Result<Vec<SessionSubject>, DbError> {
+    macro_rules! sweep {
+        ($condition:literal) => {
+            concat!(
+                "SELECT s.id, s.business_unit_id, s.job_id, s.application_id, s.candidate_id
+FROM messaging_sessions s
+WHERE /*tenant*/s.organization_id = $1
+    AND s.status IN ('initiated', 'awaiting_consent', 'in_question_loop')
+    AND ",
+                $condition,
+                " ORDER BY s.started_at, s.id LIMIT $3"
+            )
+        };
+    }
+    let query = match due {
+        Due::NoReply => sweep!("s.reply_due_at <= to_timestamp($2::float8 / 1000000)"),
+        Due::AccountDisabled => sweep!(
+            "$2::float8 IS NOT NULL AND EXISTS (SELECT 1 FROM messaging_channel_accounts a
+    WHERE a.organization_id = s.organization_id AND a.id = s.account_id AND a.status <> 'active')"
+        ),
+        Due::LostTurn => sweep!("s.turn_claimed_until <= to_timestamp($2::float8 / 1000000)"),
+    };
+    Ok(sqlx::query_as(&tenant_sql(query))
+        .bind(tx.organization_id().as_uuid())
+        .bind(micros(now))
+        .bind(limit)
+        .fetch_all(tx.conn())
+        .await?)
+}
+
+/// Up to `limit` messages left deliverable and untouched since `before`.
+pub(crate) async fn stale_deliveries(
+    tx: &mut TenantTx,
+    before: Timestamp,
+    limit: i64,
+) -> Result<Vec<Uuid>, DbError> {
+    const STALE: &str = "SELECT id FROM messaging_messages
+WHERE /*tenant*/organization_id = $1 AND direction = 'outbound'
+    AND updated_at < to_timestamp($2::float8 / 1000000)
+    AND (delivery_status = 'pending'
+        OR (delivery_status = 'sending' AND claimed_until < clock_timestamp()))
+ORDER BY updated_at, id LIMIT $3";
+    Ok(sqlx::query_scalar(&tenant_sql(STALE))
+        .bind(tx.organization_id().as_uuid())
+        .bind(micros(before))
+        .bind(limit)
+        .fetch_all(tx.conn())
+        .await?)
 }

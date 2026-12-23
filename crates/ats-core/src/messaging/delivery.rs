@@ -401,7 +401,7 @@ async fn fail(
     Ok(())
 }
 
-async fn end(
+pub(super) async fn end(
     tx: &mut TenantTx,
     held: &Held,
     status: SessionStatus,

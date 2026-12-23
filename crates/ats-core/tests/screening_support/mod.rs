@@ -38,9 +38,19 @@ fn secret_keys() -> SecretKeys {
 pub struct RecordingQueue {
     pub fail: bool,
     pub enqueued: Mutex<Vec<MessageDeliveryInput>>,
+    /// The messages that still have a task.
+    pub live: Mutex<Vec<Uuid>>,
 }
 
 impl MessageDeliveryQueue for RecordingQueue {
+    fn is_live<'a>(
+        &'a self,
+        _connection: &'a mut PgConnection,
+        input: &'a MessageDeliveryInput,
+    ) -> Pin<Box<dyn Future<Output = Result<bool, DbError>> + Send + 'a>> {
+        Box::pin(async move { Ok(self.live.lock().unwrap().contains(&input.message_id)) })
+    }
+
     fn enqueue<'a>(
         &'a self,
         _connection: &'a mut PgConnection,

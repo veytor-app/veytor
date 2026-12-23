@@ -95,9 +95,9 @@ pub(super) struct Held {
     pack: &'static dyn CountryPack,
     organization_name: String,
     pub(super) job_title: String,
-    questions: Vec<Value>,
+    pub(super) questions: Vec<Value>,
     notices: Value,
-    prompts: Vec<sessions::OutboundRow>,
+    pub(super) prompts: Vec<sessions::OutboundRow>,
     pub(super) row: Flags,
 }
 
@@ -553,7 +553,11 @@ fn stored_as(held: &Held, decision: Decision, follow_up_pending: bool) -> Stored
     }
 }
 
-async fn deliver(tx: &mut TenantTx, services: &Services<'_>, message: Uuid) -> Result<(), DbError> {
+pub(super) async fn deliver(
+    tx: &mut TenantTx,
+    services: &Services<'_>,
+    message: Uuid,
+) -> Result<(), DbError> {
     let input = MessageDeliveryInput {
         organization_id: tx.organization_id().as_uuid(),
         message_id: message,
@@ -561,7 +565,7 @@ async fn deliver(tx: &mut TenantTx, services: &Services<'_>, message: Uuid) -> R
     services.delivery.enqueue(tx.conn(), &input).await
 }
 
-async fn enqueue_turn(
+pub(super) async fn enqueue_turn(
     tx: &mut TenantTx,
     services: &Services<'_>,
     held: &Held,
@@ -598,7 +602,7 @@ pub(super) async fn audit(
 }
 
 /// The pack's message of `kind` with its values filled; `{link}` stays a placeholder.
-fn message_text(held: &Held, kind: MessageKind) -> Result<String, DbError> {
+pub(super) fn message_text(held: &Held, kind: MessageKind) -> Result<String, DbError> {
     let text = held
         .pack
         .messaging_files()
@@ -616,15 +620,15 @@ fn message_text(held: &Held, kind: MessageKind) -> Result<String, DbError> {
 }
 
 /// A message of the session that is not a repeated opening.
-struct Outgoing<'a> {
-    role: &'static str,
-    turn: i32,
-    question_id: Option<Uuid>,
-    body: &'a str,
+pub(super) struct Outgoing<'a> {
+    pub(super) role: &'static str,
+    pub(super) turn: i32,
+    pub(super) question_id: Option<Uuid>,
+    pub(super) body: &'a str,
 }
 
 /// Writes one `pending` message of the session and enqueues its delivery.
-async fn send(
+pub(super) async fn send(
     tx: &mut TenantTx,
     services: &Services<'_>,
     held: &Held,
@@ -718,9 +722,21 @@ async fn choose(
         body: &body,
     };
     send(tx, services, held, message, now).await?;
+    ask(tx, services, held, 0, progress.turn, now).await
+}
+
+/// Sends the question at `index` of the session's snapshot as the prompt of `turn`.
+pub(super) async fn ask(
+    tx: &mut TenantTx,
+    services: &Services<'_>,
+    held: &Held,
+    index: usize,
+    turn: i32,
+    now: Timestamp,
+) -> Result<(), DbError> {
     let question = held
         .questions
-        .first()
+        .get(index)
         .ok_or_else(|| invalid("question set"))?;
     let question_id = question["id"]
         .as_str()
@@ -731,7 +747,7 @@ async fn choose(
     let body = format!("{}\n\n{text}", message_text(held, MessageKind::Prompt)?);
     let message = Outgoing {
         role: "question",
-        turn: progress.turn,
+        turn,
         question_id,
         body: &body,
     };

@@ -35,6 +35,9 @@ CREATE TABLE messaging_sessions (
     turn integer NOT NULL DEFAULT 0 CHECK (turn >= 0),
     current_question_index smallint CHECK (current_question_index BETWEEN 0 AND 9),
     follow_up_pending boolean NOT NULL DEFAULT false,
+    -- The execution claim of the turn job (ADR 0018 A3).
+    turn_claim_token uuid,
+    turn_claimed_until timestamptz,
     resume_pending boolean NOT NULL DEFAULT false,
     contact_permission jsonb CHECK (jsonb_typeof(contact_permission) = 'object'),
     last_inbound_at timestamptz,

@@ -64,6 +64,13 @@ pub trait MessageDeliveryQueue: Send + Sync {
         connection: &'a mut PgConnection,
         input: &'a MessageDeliveryInput,
     ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>>;
+
+    /// Whether a `messaging.deliver` task of this message is pending, running, or retrying.
+    fn is_live<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        input: &'a MessageDeliveryInput,
+    ) -> Pin<Box<dyn Future<Output = Result<bool, DbError>> + Send + 'a>>;
 }
 
 /// The identity of one screening turn to handle (async screening spec §7.9). The job runs for
