@@ -61,7 +61,7 @@ use crate::common::{self, AuthApp, TestResponse};
 
 /// The steps of the pass, in order: one documented operation each, its path as documented. A
 /// step's request fills the path's parameters from what the caller's earlier steps created.
-pub const SWITCH_STEPS: [(&str, &str); 70] = [
+pub const SWITCH_STEPS: [(&str, &str); 74] = [
     ("get", "/v1/organization"),
     ("patch", "/v1/organization"),
     ("get", "/v1/me"),
@@ -94,6 +94,10 @@ pub const SWITCH_STEPS: [(&str, &str); 70] = [
     (
         "post",
         "/v1/business-units/{business_unit_id}/jobs/{job_id}/architect",
+    ),
+    (
+        "put",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/screening-questions",
     ),
     (
         "post",
@@ -204,6 +208,9 @@ pub const SWITCH_STEPS: [(&str, &str); 70] = [
     ("put", "/v1/sso/oidc"),
     ("delete", "/v1/sso/oidc"),
     ("post", "/v1/auth/sso/start"),
+    ("post", "/v1/messaging/accounts"),
+    ("patch", "/v1/messaging/accounts/{account_id}"),
+    ("post", "/v1/messaging/accounts/{account_id}/disable"),
     ("post", "/v1/ai-audit-logs/verify"),
     ("post", "/v1/portal/links"),
     ("post", "/v1/portal/sessions"),
@@ -332,6 +339,7 @@ struct Caller {
     /// The job's pending approval, as the last submission returned it.
     approval: Option<String>,
     api_key: Option<String>,
+    account: Option<String>,
     /// The career site revision the manual save made.
     revision: Option<String>,
     invitation: Option<String>,
@@ -567,6 +575,7 @@ impl SwitchApp {
         state.email = app.email.clone();
         state.background = app.background.clone();
         state.secrets = Some(common::test_secret_keys());
+        state.screening_hash_key = Some(ats_core::testing::screening_hash_key());
         let router = ats_api::app::router(state, ats_api::app::LayerConfig::default());
         Self {
             pool,
@@ -723,6 +732,7 @@ impl Caller {
             ("{opening_id}", &self.target_opening, "target opening"),
             ("{revision_id}", &self.revision, "revision"),
             ("{api_key_id}", &self.api_key, "API key"),
+            ("{account_id}", &self.account, "messaging account"),
             ("{invitation_id}", &self.invitation, "invitation"),
             ("{user_id}", &self.invitee, "invitee"),
             ("{id}", &self.request, "privacy request"),
@@ -847,6 +857,7 @@ async fn run_switch_pass(
             target_opening: None,
             approval: None,
             api_key: None,
+            account: None,
             revision: None,
             invitation: None,
             invitation_token: None,
@@ -958,6 +969,7 @@ async fn switch(
         ("post", "/v1/business-units/{business_unit_id}/archive")
         | ("post", "/v1/business-units/{business_unit_id}/unarchive")
         | ("post", "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/export")
+        | ("post", "/v1/messaging/accounts/{account_id}/disable")
         | ("post", "/v1/invitations/{invitation_id}/resend")
         | ("post", "/v1/users/{user_id}/deactivate")
         | ("post", "/v1/users/{user_id}/reactivate")
@@ -1112,6 +1124,31 @@ async fn switch(
         ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/architect") => (
             Auth::Staff,
             Some(json!({ "brief": "Draft this switched job" })),
+            200,
+        ),
+        ("put", "/v1/business-units/{business_unit_id}/jobs/{job_id}/screening-questions") => (
+            Auth::Staff,
+            Some(json!({ "questions": [{
+                "text": format!("Switch question {n} {}?", caller.index),
+                "criteria": [{ "text": "Gives a reason" }],
+            }] })),
+            200,
+        ),
+        ("post", "/v1/messaging/accounts") => (
+            Auth::Staff,
+            Some(json!({
+                "kind": "whatsapp",
+                "display_name": format!("Switch account {n} {}", caller.index),
+                "sender_id": format!("1{n:06}{}", caller.index),
+                "provider_account_id": format!("2{n:06}{}", caller.index),
+                "access_secret": format!("switch-token-{n}-{}", caller.index),
+                "webhook_secret": format!("switch-secret-{n}-{}", caller.index),
+            })),
+            201,
+        ),
+        ("patch", "/v1/messaging/accounts/{account_id}") => (
+            Auth::Staff,
+            Some(json!({ "display_name": format!("Switched account {n} {}", caller.index) })),
             200,
         ),
         ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/submit")
@@ -1767,6 +1804,27 @@ async fn switch(
                 .to_owned();
             stored = Some(("llm_usage_records", "id", record));
         }
+        ("put", "/v1/business-units/{business_unit_id}/jobs/{job_id}/screening-questions") => {
+            let job = Caller::id(&caller.job, "job");
+            assert_eq!(json["job_id"], job.as_str(), "{what}");
+            caller
+                .created
+                .insert(json["id"].as_str().expect("a set ID").to_owned());
+            stored = Some(("screening_question_sets", "job_id", job));
+        }
+        ("post", "/v1/messaging/accounts") => {
+            let id = json["id"].as_str().expect("an account ID").to_owned();
+            assert_eq!(json["status"], "active", "{what}");
+            caller.created.insert(id.clone());
+            caller.account = Some(id.clone());
+            stored = Some(("messaging_channel_accounts", "id", id));
+        }
+        ("patch", "/v1/messaging/accounts/{account_id}")
+        | ("post", "/v1/messaging/accounts/{account_id}/disable") => {
+            let account = Caller::id(&caller.account, "messaging account");
+            assert_eq!(json["id"], account.as_str(), "{what}");
+            stored = Some(("messaging_channel_accounts", "id", account));
+        }
         ("post", "/v1/invitations") => {
             let id = json["id"].as_str().expect("an invitation ID").to_owned();
             assert_eq!(json["email"], caller.invited_email.as_str(), "{what}");
@@ -2231,6 +2289,50 @@ async fn switch(
             let new_ids: BTreeSet<&String> =
                 stored_ids.iter().filter(|id| *id != &original).collect();
             assert_eq!(new_ids.len(), 1, "exactly one opening ID is new: {what}");
+        }
+        ("put", "/v1/business-units/{business_unit_id}/jobs/{job_id}/screening-questions") => {
+            let row = one_row(
+                &app.pool,
+                "screening_question_sets",
+                "job_id",
+                &Caller::id(&caller.job, "job"),
+                &what,
+            )
+            .await;
+            assert_eq!(row["organization_id"], own_id.as_str(), "{what}");
+            let expected = format!("Switch question {n} {}?", caller.index);
+            assert_eq!(row["questions"][0]["text"], expected.as_str(), "{what}");
+        }
+        ("post", "/v1/messaging/accounts") | ("patch", "/v1/messaging/accounts/{account_id}") => {
+            let row = one_row(
+                &app.pool,
+                "messaging_channel_accounts",
+                "id",
+                &Caller::id(&caller.account, "messaging account"),
+                &what,
+            )
+            .await;
+            let prefix = if method == "post" {
+                "Switch account"
+            } else {
+                "Switched account"
+            };
+            let expected = format!("{prefix} {n} {}", caller.index);
+            assert_eq!(row["display_name"], expected.as_str(), "{what}");
+            // The secrets are stored as ciphertext only.
+            assert!(!row.to_string().contains("switch-token"), "{what}");
+            assert!(!row.to_string().contains("switch-secret"), "{what}");
+        }
+        ("post", "/v1/messaging/accounts/{account_id}/disable") => {
+            let row = one_row(
+                &app.pool,
+                "messaging_channel_accounts",
+                "id",
+                &Caller::id(&caller.account, "messaging account"),
+                &what,
+            )
+            .await;
+            assert_eq!(row["status"], "disabled", "{what}");
         }
         ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/architect") => {
             // The proposal is stored nowhere on the job: its content is the pre-draft one.
