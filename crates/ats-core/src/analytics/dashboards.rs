@@ -87,6 +87,14 @@ impl Scope {
         }
     }
 
+    pub(super) fn organization(&self) -> Uuid {
+        self.organization
+    }
+
+    pub(super) fn units(&self) -> Vec<Uuid> {
+        self.units.clone()
+    }
+
     /// Binds `$1` to `$5`.
     pub(super) fn bind<'q, T>(&self, query: Query<'q, T>) -> Query<'q, T> {
         query
@@ -262,13 +270,6 @@ WHERE /*tenant*/j.organization_id = $1 AND j.business_unit_id = ANY($2) AND j.id
 ORDER BY b.category = 'hired', b.position"#
 );
 
-/// A bar of a job's funnel with what the drill-down needs of its stage.
-pub(super) struct JobBar {
-    pub(super) bar: FunnelBar,
-    pub(super) position: String,
-    pub(super) hired: bool,
-}
-
 type JobBarRow = (
     Option<Uuid>,
     Option<String>,
@@ -280,11 +281,11 @@ type JobBarRow = (
 );
 
 /// The funnel of one job of the units; `NotFound` when the job is not one of them.
-pub(super) async fn job_bars(
+async fn job_bars(
     snapshot: &mut AnalyticsSnapshot,
     scope: &Scope,
     job: JobId,
-) -> Result<Vec<JobBar>, AnalyticsError> {
+) -> Result<Vec<FunnelBar>, AnalyticsError> {
     let rows: Vec<JobBarRow> = scope
         .bind(sqlx::query_as(JOB_FUNNEL))
         .bind(job.as_uuid())
@@ -294,23 +295,17 @@ pub(super) async fn job_bars(
         return Err(AnalyticsError::NotFound);
     }
     let mut bars = Vec::with_capacity(rows.len());
-    for (id, default_key, label, position, category, reached, rate) in rows {
+    for (id, default_key, label, _, _, reached, rate) in rows {
         // A job without stages has one row of nulls.
-        let (Some(id), Some(position), Some(category), Some(reached)) =
-            (id, position, category, reached)
-        else {
+        let (Some(id), Some(reached)) = (id, reached) else {
             continue;
         };
-        bars.push(JobBar {
-            bar: FunnelBar {
-                key: default_key.unwrap_or_else(|| id.to_string()),
-                stage_id: Some(id),
-                label,
-                reached,
-                passthrough_rate: decimal(rate)?,
-            },
-            position,
-            hired: category == "hired",
+        bars.push(FunnelBar {
+            key: default_key.unwrap_or_else(|| id.to_string()),
+            stage_id: Some(id),
+            label,
+            reached,
+            passthrough_rate: decimal(rate)?,
         });
     }
     Ok(bars)
@@ -465,11 +460,7 @@ async fn jobs_funnel(
     let funnel = match job {
         Some(job) => Widget::Funnel {
             key: "funnel".to_owned(),
-            bars: job_bars(snapshot, scope, job)
-                .await?
-                .into_iter()
-                .map(|bar| bar.bar)
-                .collect(),
+            bars: job_bars(snapshot, scope, job).await?,
         },
         None => cohort_widgets(snapshot, scope).await?.funnel,
     };

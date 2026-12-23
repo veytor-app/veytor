@@ -7,10 +7,11 @@ use jiff::Timestamp;
 use jiff::civil::date;
 use uuid::Uuid;
 
-use super::dashboards::{ORGANIZATION_BARS, Query, Scope, job_bars};
+use super::dashboards::{ORGANIZATION_BARS, Query, Scope};
 use super::period::midnight;
 use super::sql::stages;
 use super::{AnalyticsError, AnalyticsSnapshot, Dashboard, DashboardRequest};
+use crate::ids::JobId;
 use crate::repo::applications::Cursor;
 
 /// The application sources a breakdown row can name.
@@ -184,6 +185,48 @@ fn funnel_selection(
     Ok(selection)
 }
 
+/// The stages that are the bars of a job's funnel, in its order: what a drill-down needs of
+/// them, without counting the bars. No row when the job is not one of the units'.
+pub(super) const JOB_STAGES: &str = "
+SELECT s.id, s.default_key, s.position, s.category
+FROM jobs j
+LEFT JOIN pipeline_stages s ON s.organization_id = $1 AND s.business_unit_id = j.business_unit_id
+    AND s.job_id = j.id
+    AND (s.category = 'hired' OR (s.category = 'active' AND s.archived_at IS NULL))
+WHERE /*tenant*/j.organization_id = $1 AND j.business_unit_id = ANY($2) AND j.id = $3
+ORDER BY s.category = 'hired', s.position";
+
+/// The key and the threshold of each bar of a job's funnel.
+async fn job_thresholds(
+    snapshot: &mut AnalyticsSnapshot,
+    scope: &Scope,
+    job: JobId,
+) -> Result<Vec<(String, Threshold)>, AnalyticsError> {
+    type Stage = (Option<Uuid>, Option<String>, Option<String>, Option<String>);
+    let rows: Vec<Stage> = sqlx::query_as(JOB_STAGES)
+        .bind(scope.organization())
+        .bind(scope.units())
+        .bind(job.as_uuid())
+        .fetch_all(snapshot.statement("drilldown"))
+        .await?;
+    if rows.is_empty() {
+        return Err(AnalyticsError::NotFound);
+    }
+    Ok(rows
+        .into_iter()
+        // A job without stages has one row of nulls.
+        .filter_map(|(id, default_key, position, category)| {
+            let (id, position, category) = (id?, position?, category?);
+            let threshold = if category == "hired" {
+                Threshold::Hired
+            } else {
+                Threshold::Position(position)
+            };
+            Some((default_key.unwrap_or_else(|| id.to_string()), threshold))
+        })
+        .collect())
+}
+
 async fn selection(
     snapshot: &mut AnalyticsSnapshot,
     scope: &Scope,
@@ -195,22 +238,12 @@ async fn selection(
         (Dashboard::Executive | Dashboard::JobsFunnel, "funnel") => {
             let measure = request.measure.unwrap_or(Measure::Reached);
             match request.filters.job {
-                Some(job) if dashboard == Dashboard::JobsFunnel => {
-                    let bars = job_bars(snapshot, scope, job).await?;
-                    funnel_selection(
-                        bars.into_iter().map(|b| {
-                            let threshold = if b.hired {
-                                Threshold::Hired
-                            } else {
-                                Threshold::Position(b.position)
-                            };
-                            (b.bar.key, threshold)
-                        }),
-                        bar,
-                        measure,
-                        Some(job.as_uuid()),
-                    )
-                }
+                Some(job) if dashboard == Dashboard::JobsFunnel => funnel_selection(
+                    job_thresholds(snapshot, scope, job).await?.into_iter(),
+                    bar,
+                    measure,
+                    Some(job.as_uuid()),
+                ),
                 _ => funnel_selection(
                     ORGANIZATION_BARS
                         .into_iter()
