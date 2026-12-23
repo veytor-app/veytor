@@ -463,7 +463,7 @@ pub struct JobList {
 pub struct CriterionRequest {
     /// Assigned when missing; keep it to keep the criterion's identity.
     #[serde(default)]
-    #[schema(value_type = Option<String>, format = "uuid", nullable = false)]
+    #[schema(value_type = Option<String>, format = "uuid")]
     pub id: Option<Uuid>,
     /// 1 to 120 characters after trimming.
     pub name: String,
@@ -490,7 +490,7 @@ pub struct RequirementsRequest {
 pub struct KnockoutQuestionRequest {
     /// Assigned when missing.
     #[serde(default)]
-    #[schema(value_type = Option<String>, format = "uuid", nullable = false)]
+    #[schema(value_type = Option<String>, format = "uuid")]
     pub id: Option<Uuid>,
     /// 1 to 300 characters after trimming.
     pub question: String,
@@ -503,7 +503,7 @@ pub struct KnockoutQuestionRequest {
 pub struct ScorecardAttributeRequest {
     /// Assigned when missing.
     #[serde(default)]
-    #[schema(value_type = Option<String>, format = "uuid", nullable = false)]
+    #[schema(value_type = Option<String>, format = "uuid")]
     pub id: Option<Uuid>,
     /// 1 to 120 characters after trimming.
     pub name: String,
@@ -530,7 +530,7 @@ pub struct ScorecardTemplateRequest {
 pub struct OpeningRequest {
     /// An opening of the job, to keep it; without one, a new `open` opening.
     #[serde(default)]
-    #[schema(value_type = Option<String>, format = "uuid", nullable = false)]
+    #[schema(value_type = Option<String>, format = "uuid")]
     pub id: Option<Uuid>,
     /// `YYYY-MM-DD`, or `null`.
     #[serde(default)]
@@ -991,6 +991,18 @@ pub async fn create_job(
     scope: BusinessUnitScope,
     ApiJson(request): ApiJson<CreateJob>,
 ) -> Result<(StatusCode, Json<JobBody>), ApiError> {
+    let body = create_draft(&state, &scope, request, trace_id(&request_id)).await?;
+    Ok((StatusCode::CREATED, Json(body)))
+}
+
+/// Creates a draft job of the scope's unit: the one operation of `createJob` and of the
+/// `ats_create_job_draft` tool (ADR 0020 B2).
+pub(crate) async fn create_draft(
+    state: &AppState,
+    scope: &BusinessUnitScope,
+    request: CreateJob,
+    trace_id: &str,
+) -> Result<JobBody, ApiError> {
     let unit = scope.business_unit.id;
     scope.ctx.require_in(unit, UnitPermission::JobsManage)?;
     let country = CountryCode::parse(&scope.business_unit.country_code)
@@ -1070,16 +1082,40 @@ pub async fn create_job(
             actor: actor(&scope.ctx),
             subject: Subject::Job(job.id),
             event: AuditEvent::JobCreated,
-            trace_id: TraceId::parse(trace_id(&request_id)),
+            trace_id: TraceId::parse(trace_id),
             occurred_at: now,
         },
     )
     .await?;
     let job_id = job.id;
-    let body = with_openings(&mut tx, &scope, job).await?;
+    let body = with_openings(&mut tx, scope, job).await?;
     tx.commit().await?;
     tracing::info!(job_id = %job_id, business_unit_id = %unit, "job created");
-    Ok((StatusCode::CREATED, Json(body)))
+    Ok(body)
+}
+
+/// The bodies of `jobs`, in their order, with each unit's openings and pending approvals.
+pub(crate) async fn bodies(tx: &mut TenantTx, jobs: Vec<Job>) -> Result<Vec<JobBody>, ApiError> {
+    let mut units: BTreeMap<ats_core::ids::BusinessUnitId, Vec<JobId>> = BTreeMap::new();
+    for job in &jobs {
+        units.entry(job.business_unit_id).or_default().push(job.id);
+    }
+    let mut openings: BTreeMap<JobId, Vec<Opening>> = BTreeMap::new();
+    let mut pending = Vec::new();
+    for (unit, ids) in units {
+        for opening in repo::jobs::openings(tx, unit, &ids).await? {
+            openings.entry(opening.job_id).or_default().push(opening);
+        }
+        pending.extend(repo::job_workflow::pending_of(tx, unit, &ids).await?);
+    }
+    Ok(jobs
+        .into_iter()
+        .map(|job| {
+            let openings = openings.remove(&job.id).unwrap_or_default();
+            let pending = pending.iter().find(|approval| approval.job_id == job.id);
+            body(job, &openings, pending)
+        })
+        .collect())
 }
 
 /// List a business unit's jobs.

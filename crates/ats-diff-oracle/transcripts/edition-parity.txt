@@ -131,6 +131,7 @@ exit 0
 <       "sso.manage",
 <       "messaging.manage",
 <       "license.read",
+<       "mcp_keys.manage_own",
 <       "webhooks.manage"
 <     ]
 <   },
@@ -200,6 +201,7 @@ exit 0
 <       "sso.manage",
 <       "messaging.manage",
 <       "license.read",
+<       "mcp_keys.manage_own",
 <       "webhooks.manage"
 <     ]
 <   },
@@ -414,6 +416,19 @@ exit 0
 <       ],
 <       "business_unit_roles": [],
 <       "id": "license.read",
+<       "organization_roles": [
+<         "owner",
+<         "admin"
+<       ],
+<       "scope": "organization"
+<     },
+<     {
+<       "api_key_grants": [],
+<       "business_unit_roles": [
+<         "recruiter",
+<         "hiring_manager"
+<       ],
+<       "id": "mcp_keys.manage_own",
 <       "organization_roles": [
 <         "owner",
 <         "admin"
@@ -885,7 +900,8 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <     "organization": [
 <       "organization.read",
 <       "users.read",
-<       "roles.read"
+<       "roles.read",
+<       "mcp_keys.manage_own"
 <     ]
 <   },
 <   "user": {
@@ -1790,6 +1806,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <       "sso.manage",
 <       "messaging.manage",
 <       "license.read",
+<       "mcp_keys.manage_own",
 <       "webhooks.manage"
 <     ]
 <   },
@@ -4047,7 +4064,536 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "type": "urn:talvoro:problem:validation-failed"
 < }
 
-## 100. the owner creates a webhook endpoint
+## 100. the owner creates an MCP key
+
+> POST /v1/me/mcp-keys
+> cookie: session
+> {
+>   "current_password": "parity owner long password",
+>   "expires_at": "<timestamp>",
+>   "name": "Parity agent"
+> }
+< 201 application/json
+< {
+<   "created_at": "<timestamp>",
+<   "display_prefix": "<api-key>",
+<   "expires_at": "<timestamp>",
+<   "id": "<id-77>",
+<   "key": "<api-key>",
+<   "name": "Parity agent"
+< }
+
+## 101. the MCP client initializes
+
+> POST /mcp
+> authorization: Bearer <api-key>
+> (no Origin)
+> {
+>   "id": 1,
+>   "jsonrpc": "2.0",
+>   "method": "initialize",
+>   "params": {
+>     "protocolVersion": "2025-11-25"
+>   }
+> }
+< 200 application/json
+< {
+<   "id": 1,
+<   "jsonrpc": "2.0",
+<   "result": {
+<     "capabilities": {
+<       "tools": {
+<         "listChanged": false
+<       }
+<     },
+<     "instructions": "Tools of the Veytor applicant tracking system: ats_list_open_jobs and ats_create_job_draft. You act as the person whose key you use. A decision at a human gate is recorded as that person, so only the person makes it.",
+<     "protocolVersion": "2025-11-25",
+<     "serverInfo": {
+<       "name": "veytor",
+<       "version": "0.1.0"
+<     }
+<   }
+< }
+
+## 102. the MCP client pings
+
+> POST /mcp
+> authorization: Bearer <api-key>
+> (no Origin)
+> {
+>   "id": 1,
+>   "jsonrpc": "2.0",
+>   "method": "ping",
+>   "params": {}
+> }
+< 200 application/json
+< {
+<   "id": 1,
+<   "jsonrpc": "2.0",
+<   "result": {}
+< }
+
+## 103. the MCP client lists the tools
+
+> POST /mcp
+> authorization: Bearer <api-key>
+> (no Origin)
+> {
+>   "id": 1,
+>   "jsonrpc": "2.0",
+>   "method": "tools/list",
+>   "params": {}
+> }
+< 200 application/json
+< {
+<   "id": 1,
+<   "jsonrpc": "2.0",
+<   "result": {
+<     "tools": [
+<       {
+<         "annotations": {
+<           "readOnlyHint": true
+<         },
+<         "description": "List open jobs, latest opened first.",
+<         "inputSchema": {
+<           "$schema": "https://json-schema.org/draft/2020-12/schema",
+<           "additionalProperties": false,
+<           "description": "The arguments of `ats_list_open_jobs`.",
+<           "properties": {
+<             "business_unit_id": {
+<               "description": "Only the jobs of this business unit. Without it, every unit where you may read jobs.",
+<               "format": "uuid",
+<               "type": [
+<                 "string",
+<                 "null"
+<               ]
+<             },
+<             "cursor": {
+<               "description": "The `next_cursor` of the previous page.",
+<               "type": [
+<                 "string",
+<                 "null"
+<               ]
+<             },
+<             "limit": {
+<               "description": "1 to 50. Default 20.",
+<               "format": "int32",
+<               "maximum": 50,
+<               "minimum": 1,
+<               "type": [
+<                 "integer",
+<                 "null"
+<               ]
+<             }
+<           },
+<           "type": "object"
+<         },
+<         "name": "ats_list_open_jobs"
+<       },
+<       {
+<         "annotations": {
+<           "destructiveHint": false,
+<           "readOnlyHint": false
+<         },
+<         "description": "Create a draft job in a business unit. Only `title` and `business_unit_id` are required. A draft is not published: a person submits and approves it.",
+<         "inputSchema": {
+<           "$schema": "https://json-schema.org/draft/2020-12/schema",
+<           "additionalProperties": false,
+<           "description": "A new draft job. Completeness is checked at submission.",
+<           "properties": {
+<             "autopilot_mode": {
+<               "description": "Only `off` exists.",
+<               "type": [
+<                 "string",
+<                 "null"
+<               ]
+<             },
+<             "business_unit_id": {
+<               "description": "The business unit that gets the job.",
+<               "format": "uuid",
+<               "type": "string"
+<             },
+<             "contract_type": {
+<               "description": "A contract type ID of the pack of `location_country_code`.",
+<               "type": [
+<                 "string",
+<                 "null"
+<               ]
+<             },
+<             "currency": {
+<               "description": "ISO 4217. Default: the business unit's currency.",
+<               "type": [
+<                 "string",
+<                 "null"
+<               ]
+<             },
+<             "department": {
+<               "description": "1 to 80 characters after trimming.",
+<               "maxLength": 80,
+<               "minLength": 1,
+<               "type": [
+<                 "string",
+<                 "null"
+<               ]
+<             },
+<             "description": {
+<               "description": "Plain text, at most 20,000 characters.",
+<               "type": [
+<                 "string",
+<                 "null"
+<               ]
+<             },
+<             "knockout_questions": {
+<               "description": "At most 10.",
+<               "items": {
+<                 "additionalProperties": false,
+<                 "description": "A knockout question as a request gives it.",
+<                 "properties": {
+<                   "disqualifying_answer": {
+<                     "description": "The answer to a knockout question that does not meet the requirement.",
+<                     "enum": [
+<                       "yes",
+<                       "no"
+<                     ],
+<                     "type": "string"
+<                   },
+<                   "id": {
+<                     "description": "Assigned when missing.",
+<                     "format": "uuid",
+<                     "type": [
+<                       "string",
+<                       "null"
+<                     ]
+<                   },
+<                   "question": {
+<                     "description": "1 to 300 characters after trimming.",
+<                     "type": "string"
+<                   }
+<                 },
+<                 "required": [
+<                   "question",
+<                   "disqualifying_answer"
+<                 ],
+<                 "type": "object"
+<               },
+<               "type": [
+<                 "array",
+<                 "null"
+<               ]
+<             },
+<             "language": {
+<               "oneOf": [
+<                 {
+<                   "type": "null"
+<                 },
+<                 {
+<                   "description": "Default `en-US`.",
+<                   "enum": [
+<                     "en-US",
+<                     "pt-BR"
+<                   ],
+<                   "type": "string"
+<                 }
+<               ]
+<             },
+<             "location_city": {
+<               "description": "1 to 120 characters after trimming.",
+<               "type": [
+<                 "string",
+<                 "null"
+<               ]
+<             },
+<             "location_country_code": {
+<               "description": "ISO 3166-1 alpha-2, uppercase. Default: the business unit's country.",
+<               "type": [
+<                 "string",
+<                 "null"
+<               ]
+<             },
+<             "location_subdivision_code": {
+<               "description": "ISO 3166-2, a subdivision of `location_country_code`, such as `US-CO`.",
+<               "type": [
+<                 "string",
+<                 "null"
+<               ]
+<             },
+<             "openings": {
+<               "description": "1 to 100 openings. Default: one opening without a target start date.",
+<               "items": {
+<                 "additionalProperties": false,
+<                 "description": "One opening of a job, as a request gives it.",
+<                 "properties": {
+<                   "id": {
+<                     "description": "An opening of the job, to keep it; without one, a new `open` opening.",
+<                     "format": "uuid",
+<                     "type": [
+<                       "string",
+<                       "null"
+<                     ]
+<                   },
+<                   "target_start_date": {
+<                     "description": "`YYYY-MM-DD`, or `null`.",
+<                     "format": "date",
+<                     "type": [
+<                       "string",
+<                       "null"
+<                     ]
+<                   }
+<                 },
+<                 "type": "object"
+<               },
+<               "type": [
+<                 "array",
+<                 "null"
+<               ]
+<             },
+<             "requirements_json": {
+<               "oneOf": [
+<                 {
+<                   "type": "null"
+<                 },
+<                 {
+<                   "additionalProperties": false,
+<                   "description": "The job's weighted criteria: 0 to 20 while a draft.",
+<                   "properties": {
+<                     "criteria": {
+<                       "items": {
+<                         "additionalProperties": false,
+<                         "description": "A weighted criterion as a request gives it.",
+<                         "properties": {
+<                           "description": {
+<                             "description": "At most 500 characters.",
+<                             "type": "string"
+<                           },
+<                           "id": {
+<                             "description": "Assigned when missing; keep it to keep the criterion's identity.",
+<                             "format": "uuid",
+<                             "type": [
+<                               "string",
+<                               "null"
+<                             ]
+<                           },
+<                           "must_have": {
+<                             "type": "boolean"
+<                           },
+<                           "name": {
+<                             "description": "1 to 120 characters after trimming.",
+<                             "type": "string"
+<                           },
+<                           "weight": {
+<                             "description": "1 to 100. The weights of a job's criteria sum to exactly 100.",
+<                             "format": "int64",
+<                             "type": "integer"
+<                           }
+<                         },
+<                         "required": [
+<                           "name",
+<                           "weight"
+<                         ],
+<                         "type": "object"
+<                       },
+<                       "type": "array"
+<                     }
+<                   },
+<                   "type": "object"
+<                 }
+<               ]
+<             },
+<             "salary_max_cents": {
+<               "format": "int64",
+<               "type": [
+<                 "integer",
+<                 "null"
+<               ]
+<             },
+<             "salary_min_cents": {
+<               "description": "Minor units of `currency`. Both bounds or neither; `0 ≤ min ≤ max ≤ 100000000000`.",
+<               "format": "int64",
+<               "type": [
+<                 "integer",
+<                 "null"
+<               ]
+<             },
+<             "salary_period": {
+<               "oneOf": [
+<                 {
+<                   "type": "null"
+<                 },
+<                 {
+<                   "description": "Required with a salary, and only with one.",
+<                   "enum": [
+<                     "year",
+<                     "month",
+<                     "week",
+<                     "day",
+<                     "hour"
+<                   ],
+<                   "type": "string"
+<                 }
+<               ]
+<             },
+<             "scorecard_template": {
+<               "oneOf": [
+<                 {
+<                   "type": "null"
+<                 },
+<                 {
+<                   "additionalProperties": false,
+<                   "description": "The scorecard template: at most 20 attributes.",
+<                   "properties": {
+<                     "attributes": {
+<                       "items": {
+<                         "additionalProperties": false,
+<                         "description": "A scorecard attribute as a request gives it.",
+<                         "properties": {
+<                           "criterion_id": {
+<                             "description": "`null`, or the ID of a criterion of this job.",
+<                             "format": "uuid",
+<                             "type": [
+<                               "string",
+<                               "null"
+<                             ]
+<                           },
+<                           "description": {
+<                             "description": "At most 500 characters.",
+<                             "type": "string"
+<                           },
+<                           "id": {
+<                             "description": "Assigned when missing.",
+<                             "format": "uuid",
+<                             "type": [
+<                               "string",
+<                               "null"
+<                             ]
+<                           },
+<                           "name": {
+<                             "description": "1 to 120 characters after trimming.",
+<                             "type": "string"
+<                           }
+<                         },
+<                         "required": [
+<                           "name"
+<                         ],
+<                         "type": "object"
+<                       },
+<                       "type": "array"
+<                     }
+<                   },
+<                   "type": "object"
+<                 }
+<               ]
+<             },
+<             "title": {
+<               "description": "1 to 200 characters after trimming.",
+<               "type": "string"
+<             },
+<             "workplace_type": {
+<               "oneOf": [
+<                 {
+<                   "type": "null"
+<                 },
+<                 {
+<                   "description": "Default `onsite`.",
+<                   "enum": [
+<                     "onsite",
+<                     "hybrid",
+<                     "remote"
+<                   ],
+<                   "type": "string"
+<                 }
+<               ]
+<             }
+<           },
+<           "required": [
+<             "title",
+<             "business_unit_id"
+<           ],
+<           "type": "object"
+<         },
+<         "name": "ats_create_job_draft"
+<       }
+<     ]
+<   }
+< }
+
+## 104. the MCP client asks for more jobs than a page holds
+
+> POST /mcp
+> authorization: Bearer <api-key>
+> (no Origin)
+> {
+>   "id": 1,
+>   "jsonrpc": "2.0",
+>   "method": "tools/call",
+>   "params": {
+>     "arguments": {
+>       "limit": 51
+>     },
+>     "name": "ats_list_open_jobs"
+>   }
+> }
+< 200 application/json
+< {
+<   "id": 1,
+<   "jsonrpc": "2.0",
+<   "result": {
+<     "content": [
+<       {
+<         "text": "{\"detail\":\"One or more fields are invalid. See errors for details.\",\"errors\":[{\"message\":\"This value is missing or has the wrong type.\",\"pointer\":\"/limit\"}],\"instance\":\"/mcp\",\"status\":422,\"title\":\"Validation Failed\",\"trace_id\":\"<id-78>\",\"type\":\"urn:talvoro:problem:validation-failed\"}",
+<         "type": "text"
+<       }
+<     ],
+<     "isError": true,
+<     "structuredContent": {
+<       "detail": "One or more fields are invalid. See errors for details.",
+<       "errors": [
+<         {
+<           "message": "This value is missing or has the wrong type.",
+<           "pointer": "/limit"
+<         }
+<       ],
+<       "instance": "/mcp",
+<       "status": 422,
+<       "title": "Validation Failed",
+<       "trace_id": "<id-78>",
+<       "type": "urn:talvoro:problem:validation-failed"
+<     }
+<   }
+< }
+
+## 105. the MCP client calls an unknown tool
+
+> POST /mcp
+> authorization: Bearer <api-key>
+> (no Origin)
+> {
+>   "id": 1,
+>   "jsonrpc": "2.0",
+>   "method": "tools/call",
+>   "params": {
+>     "name": "ats_drop_database"
+>   }
+> }
+< 200 application/json
+< {
+<   "error": {
+<     "code": -32602,
+<     "data": {
+<       "pointer": "/params/name"
+<     },
+<     "message": "Invalid params"
+<   },
+<   "id": 1,
+<   "jsonrpc": "2.0"
+< }
+
+## 106. the owner revokes the MCP key
+
+> DELETE /v1/me/mcp-keys/<id-77>
+> cookie: session
+< 204 -
+
+## 107. the owner creates a webhook endpoint
 
 > POST /v1/webhook-endpoints
 > cookie: session
@@ -4066,7 +4612,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "events": [
 <     "job.approval_requested"
 <   ],
-<   "id": "<id-77>",
+<   "id": "<id-79>",
 <   "secret": "<webhook-secret>",
 <   "secret_rotated_at": "<timestamp>",
 <   "updated_at": "<timestamp>",

@@ -3869,6 +3869,31 @@
         ],
         "type": "object"
       },
+      "CreateMcpKey": {
+        "additionalProperties": false,
+        "description": "A new MCP key.",
+        "properties": {
+          "current_password": {
+            "description": "The signed-in user's password.",
+            "type": "string"
+          },
+          "expires_at": {
+            "description": "An RFC 3339 timestamp after now and at most 90 days ahead.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "name": {
+            "description": "1 to 80 characters after trimming. Names need not be unique.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "expires_at",
+          "current_password"
+        ],
+        "type": "object"
+      },
       "CreateMessagingAccount": {
         "additionalProperties": false,
         "description": "An account to create.",
@@ -4069,6 +4094,43 @@
         ],
         "type": "object"
       },
+      "CreatedMcpKey": {
+        "description": "A created MCP key with the full key, shown this once.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "display_prefix": {
+            "description": "`tlv_<key_id>`: identifies the key and cannot authenticate.",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "key": {
+            "description": "`tlv_<key_id>_<secret>`, returned only in this response.",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "display_prefix",
+          "expires_at",
+          "created_at",
+          "key"
+        ],
+        "type": "object"
+      },
       "CreatedMessagingAccount": {
         "allOf": [
           {
@@ -4129,7 +4191,10 @@
           "id": {
             "description": "Assigned when missing; keep it to keep the criterion's identity.",
             "format": "uuid",
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "must_have": {
             "type": "boolean"
@@ -5865,6 +5930,95 @@
         ],
         "type": "string"
       },
+      "JsonRpcError": {
+        "properties": {
+          "code": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "data": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "type": "object"
+      },
+      "JsonRpcMessage": {
+        "description": "A JSON-RPC 2.0 message from the client.",
+        "properties": {
+          "id": {
+            "description": "A string of at most 128 characters or a 64-bit integer; absent on a notification.",
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "jsonrpc": {
+            "description": "`2.0`.",
+            "type": "string"
+          },
+          "method": {
+            "description": "Absent on a response of the client.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "params": {
+            "type": [
+              "object",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "jsonrpc"
+        ],
+        "type": "object"
+      },
+      "JsonRpcResponse": {
+        "description": "A JSON-RPC 2.0 response: `result` or `error`, never both.",
+        "properties": {
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/JsonRpcError"
+              }
+            ]
+          },
+          "id": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "jsonrpc": {
+            "type": "string"
+          },
+          "result": {
+            "type": [
+              "object",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "jsonrpc"
+        ],
+        "type": "object"
+      },
       "KeyConflict": {
         "description": "One key of a write that another candidate holds (ADR 0010 section 3).",
         "properties": {
@@ -5922,7 +6076,10 @@
           "id": {
             "description": "Assigned when missing.",
             "format": "uuid",
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "question": {
             "description": "1 to 300 characters after trimming.",
@@ -6178,6 +6335,85 @@
         },
         "required": [
           "country_code"
+        ],
+        "type": "object"
+      },
+      "McpKeyBody": {
+        "description": "An MCP key of the signed-in user.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "display_prefix": {
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "last_used_at": {
+            "description": "Recorded at most once per minute; `null` until the key is first used.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "revoked_at": {
+            "description": "`null` until the key is revoked.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "display_prefix",
+          "created_at",
+          "expires_at"
+        ],
+        "type": "object"
+      },
+      "McpKeyList": {
+        "properties": {
+          "items": {
+            "description": "Newest first, revoked and expired keys included.",
+            "items": {
+              "$ref": "#/components/schemas/McpKeyBody"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "McpKeyUser": {
+        "description": "The user an MCP key acts as.",
+        "properties": {
+          "display_name": {
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "display_name"
         ],
         "type": "object"
       },
@@ -6800,7 +7036,10 @@
           "id": {
             "description": "An opening of the job, to keep it; without one, a new `open` opening.",
             "format": "uuid",
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "target_start_date": {
             "description": "`YYYY-MM-DD`, or `null`.",
@@ -6855,6 +7094,47 @@
           "slug",
           "name",
           "created_at"
+        ],
+        "type": "object"
+      },
+      "OrganizationMcpKeyBody": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/McpKeyBody"
+          },
+          {
+            "properties": {
+              "user": {
+                "$ref": "#/components/schemas/McpKeyUser"
+              }
+            },
+            "required": [
+              "user"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "An MCP key of the organization."
+      },
+      "OrganizationMcpKeyList": {
+        "properties": {
+          "items": {
+            "description": "Newest first.",
+            "items": {
+              "$ref": "#/components/schemas/OrganizationMcpKeyBody"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "description": "Pass it as `cursor` for the next page; `null` on the last page.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
         ],
         "type": "object"
       },
@@ -8423,7 +8703,7 @@
             "type": "array"
           },
           "code": {
-            "description": "Which rule or limit was hit: on `webhook-url-rejected` the URL rule, and on some\n`conflict` responses a stable code such as `webhooks.limit`.",
+            "description": "The cause, on a problem type that has more than one, such as `password-required`; on\n`webhook-url-rejected`, the URL rule.",
             "type": "string"
           },
           "conflicts": {
@@ -9735,7 +10015,10 @@
           "id": {
             "description": "Assigned when missing.",
             "format": "uuid",
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "name": {
             "description": "1 to 120 characters after trimming.",
@@ -11587,6 +11870,131 @@
         "summary": "Liveness: the process is up.",
         "tags": [
           "health"
+        ]
+      }
+    },
+    "/mcp": {
+      "post": {
+        "description": "One JSON-RPC 2.0 message per request (Streamable HTTP, stateless). Authenticate with an MCP\nkey in `Authorization: Bearer`, or with a session. Methods: `initialize`,\n`notifications/initialized`, `ping`, `tools/list`, and `tools/call`. The tools are in\n`openapi/mcp-tools.json`. At most 120 `tools/call` requests per minute per key or user.",
+        "operationId": "mcp",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JsonRpcMessage"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JsonRpcResponse"
+                }
+              }
+            },
+            "description": "The JSON-RPC response. A tool's failure is a result with `isError`."
+          },
+          "202": {
+            "description": "A notification or a response of the client was accepted."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "MCP Protocol Version: the `MCP-Protocol-Version` header names an unsupported version."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: no valid MCP key or session."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Scope Required: an API key without `mcp:invoke`; or CSRF Rejected: `Origin` is not the public origin."
+          },
+          "406": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Acceptable: `Accept` does not allow `application/json`."
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Payload Too Large: the body is over 1 MiB."
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unsupported Media Type: the body is not `application/json`."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate Limited: too many tool calls.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the next call.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "Call the MCP server.",
+        "tags": [
+          "mcp"
         ]
       }
     },
@@ -21291,6 +21699,166 @@
         ]
       }
     },
+    "/v1/mcp-keys": {
+      "get": {
+        "description": "Needs `api_keys.manage`.",
+        "operationId": "listMcpKeys",
+        "parameters": [
+          {
+            "description": "The `next_cursor` of the previous page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrganizationMcpKeyList"
+                }
+              }
+            },
+            "description": "A page of keys."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed Request: `cursor` is not one this API returned."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: no live user session."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: the caller lacks `api_keys.manage`."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "List the organization's MCP keys.",
+        "tags": [
+          "mcp-keys"
+        ]
+      }
+    },
+    "/v1/mcp-keys/{mcp_key_id}": {
+      "delete": {
+        "description": "Idempotent. Needs `api_keys.manage`.",
+        "operationId": "revokeMcpKey",
+        "parameters": [
+          {
+            "description": "The key's ID.",
+            "in": "path",
+            "name": "mcp_key_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Revoked, now or before."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: no live user session."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: the caller lacks `api_keys.manage`; or CSRF Rejected."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found: no MCP key with this ID in the caller's organization."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A database lock wait timed out. Retry the request.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Revoke any MCP key of the organization.",
+        "tags": [
+          "mcp-keys"
+        ]
+      }
+    },
     "/v1/me": {
       "get": {
         "description": "The user, their organization, the business units they can read, their permissions, and the\nbuild's edition.",
@@ -21330,6 +21898,265 @@
         "summary": "The signed-in user.",
         "tags": [
           "auth"
+        ]
+      }
+    },
+    "/v1/me/mcp-keys": {
+      "get": {
+        "description": "Needs `mcp_keys.manage_own`.",
+        "operationId": "listMyMcpKeys",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpKeyList"
+                }
+              }
+            },
+            "description": "Your keys."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: no live user session."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: the caller lacks `mcp_keys.manage_own` or is an API key."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "List your MCP keys.",
+        "tags": [
+          "mcp-keys"
+        ]
+      },
+      "post": {
+        "description": "The key acts as the signed-in user, on `/mcp` only, until it expires or is revoked. Returns\nthe full key in this response only. Needs `mcp_keys.manage_own` and the current password; a\nwrong one counts toward the sign-in limits. The user is told by email.",
+        "operationId": "createMcpKey",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateMcpKey"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedMcpKey"
+                }
+              }
+            },
+            "description": "Created. The only response that carries the full key."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: no live user session; or Invalid Credentials: the current password is wrong."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: the caller lacks `mcp_keys.manage_own`, is an API key, or has no password (`code` `password-required`); or CSRF Rejected."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Conflict: 5 live keys already (`code` `mcp_keys.limit`)."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed. Codes: `name.invalid_length`, `name.control_characters`, `expires_at.invalid`, `expires_at.in_past`, `expires_at.too_far`; or a field is missing, unknown, or of the wrong type."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate Limited: too many failed password attempts. The password was not checked.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the limit resets.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A database lock wait timed out. Retry the request.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Create an MCP key.",
+        "tags": [
+          "mcp-keys"
+        ]
+      }
+    },
+    "/v1/me/mcp-keys/{mcp_key_id}": {
+      "delete": {
+        "description": "Idempotent. Needs `mcp_keys.manage_own`.",
+        "operationId": "revokeMyMcpKey",
+        "parameters": [
+          {
+            "description": "The key's ID.",
+            "in": "path",
+            "name": "mcp_key_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Revoked, now or before."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: no live user session."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: the caller lacks `mcp_keys.manage_own` or is an API key; or CSRF Rejected."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found: you have no MCP key with this ID."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A database lock wait timed out. Retry the request.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Revoke one of your MCP keys.",
+        "tags": [
+          "mcp-keys"
         ]
       }
     },

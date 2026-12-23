@@ -30,7 +30,8 @@ function PublicSite() {
       document.documentElement.lang = previous;
     };
   }, [language]);
-  if (!site.isSuccess || site.isFetching)
+  // A background refetch keeps the page, with its scroll position and open questions.
+  if (!site.isSuccess)
     return (
       <div className="mx-auto max-w-4xl p-6">
         <CareersStatus query={site} />
@@ -90,7 +91,7 @@ function PublicRoles({
       preview={false}
       language={language}
     >
-      {!query.isSuccess || query.isFetching ? <CareersStatus query={query} /> : undefined}
+      {!query.isSuccess || query.isPlaceholderData ? <CareersStatus query={query} /> : undefined}
     </RolesBoard>
   );
 }
