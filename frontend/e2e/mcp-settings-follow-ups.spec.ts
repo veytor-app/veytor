@@ -93,7 +93,7 @@ test("a create submitted offline is not sent again after reconnect", async ({ ac
       await page.getByTestId("mcp-key-create-submit").click();
       await expect(page.getByTestId("mcp-key-created-value")).toHaveValue(REDACTED);
       await page.getByTestId("mcp-key-created-done").click();
-      await expect(page.getByTestId("mcp-key-row")).toHaveCount(1);
+      await expect(page.getByTestId("mcp-keys-table").getByTestId("mcp-key-row")).toHaveCount(1);
       expect(answers).toEqual([201]);
     });
 
