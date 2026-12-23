@@ -286,7 +286,10 @@ async fn the_table_says_a_live_candidate_has_a_name_and_a_key_and_an_anonymized_
             format!(", now(), {linkedin}"),
         ),
         (", anonymized_at, full_name", ", now(), 'A'".to_owned()),
-        (", anonymized_at, postal_code", ", now(), '94103'".to_owned()),
+        (
+            ", anonymized_at, postal_code",
+            ", now(), '94103'".to_owned(),
+        ),
         (
             ", anonymized_at, tax_id_kind, tax_id_digest",
             format!(", now(), 'cpf', {digest}"),
