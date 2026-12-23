@@ -988,6 +988,62 @@ fn requirement(
             "/v1/api-keys/{key}",
             None,
         ),
+        ("get", "/v1/webhook-endpoints") => (
+            Organization(OrgPermission::WebhooksManage),
+            "GET",
+            "/v1/webhook-endpoints",
+            None,
+        ),
+        ("post", "/v1/webhook-endpoints") => (
+            Organization(OrgPermission::WebhooksManage),
+            "POST",
+            "/v1/webhook-endpoints",
+            Some(
+                json!({ "url": "https://hooks.example.com/matrix", "events": ["job.approval_requested"] }),
+            ),
+        ),
+        ("get", "/v1/webhook-endpoints/{endpoint_id}") => (
+            Organization(OrgPermission::WebhooksManage),
+            "GET",
+            "/v1/webhook-endpoints/{wh}",
+            None,
+        ),
+        ("patch", "/v1/webhook-endpoints/{endpoint_id}") => (
+            Organization(OrgPermission::WebhooksManage),
+            "PATCH",
+            "/v1/webhook-endpoints/{wh}",
+            Some(json!({ "description": "Matrix" })),
+        ),
+        ("delete", "/v1/webhook-endpoints/{endpoint_id}") => (
+            Organization(OrgPermission::WebhooksManage),
+            "DELETE",
+            "/v1/webhook-endpoints/{whd}",
+            None,
+        ),
+        ("post", "/v1/webhook-endpoints/{endpoint_id}/rotate-secret") => (
+            Organization(OrgPermission::WebhooksManage),
+            "POST",
+            "/v1/webhook-endpoints/{wh}/rotate-secret",
+            None,
+        ),
+        ("post", "/v1/webhook-endpoints/{endpoint_id}/test") => (
+            Organization(OrgPermission::WebhooksManage),
+            "POST",
+            "/v1/webhook-endpoints/{wh}/test",
+            None,
+        ),
+        ("get", "/v1/webhook-endpoints/{endpoint_id}/deliveries") => (
+            Organization(OrgPermission::WebhooksManage),
+            "GET",
+            "/v1/webhook-endpoints/{wh}/deliveries",
+            None,
+        ),
+        ("post", "/v1/webhook-endpoints/{endpoint_id}/deliveries/{delivery_id}/redeliver") => (
+            Organization(OrgPermission::WebhooksManage),
+            "POST",
+            "/v1/webhook-endpoints/{wh}/deliveries/{wd}/redeliver",
+            None,
+        ),
         _ => return None,
     })
 }
@@ -1208,6 +1264,36 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
     .expect("store LLM credentials");
     tx.commit().await.expect("commit");
 
+    // A webhook endpoint with a finished delivery to redeliver, and another one to delete.
+    let [webhook, deleted_webhook, event, delivery] = [(); 4].map(|()| uuid::Uuid::new_v4());
+    let mut tx = ats_core::testing::tenant_tx(&app.pool, tenant.id).await;
+    let creator = tenant.users[0].id.as_uuid();
+    let endpoint = "INSERT INTO webhook_endpoints (id, organization_id, url, events, \
+        secret_ciphertext, secret_rotated_at, created_by, created_at, updated_by, updated_at) \
+        VALUES ($1, talvoro_current_organization(), 'https://hooks.example.com/matrix', \
+        ARRAY['job.approval_requested'], '\\x00', now(), $2, now(), $2, now())";
+    let finished = "INSERT INTO webhook_deliveries (id, organization_id, endpoint_id, event_id, \
+        status, attempts, created_at) \
+        VALUES ($1, talvoro_current_organization(), $2, \
+        (SELECT id FROM webhook_events LIMIT 1), 'succeeded', 1, now())";
+    for (sql, first, second) in [
+        (endpoint, webhook, creator),
+        (endpoint, deleted_webhook, creator),
+        (
+            "INSERT INTO webhook_events (id, organization_id, type, data, created_at) \
+             SELECT $1, talvoro_current_organization(), 'webhook.test', '{}', now() \
+             WHERE $2::uuid IS NOT NULL",
+            event,
+            creator,
+        ),
+        (finished, delivery, webhook),
+    ] {
+        ats_core::testing::try_execute(&mut tx, sql, first, second)
+            .await
+            .expect("insert the webhook fixtures");
+    }
+    tx.commit().await.expect("commit");
+
     let pipeline_placeholders = |text: &str| {
         text.replace("{pj}", &pipeline.job_id.to_string())
             .replace("{pa}", &pipeline.application_id.to_string())
@@ -1244,6 +1330,9 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
             .replace("{revoked}", &invitations[1])
             .replace("{review}", &review)
             .replace("{key}", &tenant.api_key.to_string())
+            .replace("{wh}", &webhook.to_string())
+            .replace("{whd}", &deleted_webhook.to_string())
+            .replace("{wd}", &delivery.to_string())
             .replace("{account}", &account.to_string())
             .replace("{rev}", &revision.to_string());
         let body = body.map(|body| {

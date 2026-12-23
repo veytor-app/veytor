@@ -7,8 +7,16 @@ import { USER_CONTENT } from "./user-content";
  * A job's location (job requisitions spec §5.1): the city and the subdivision code as entered, and
  * the country's name from the locale bundles.
  */
-export function JobLocation({ location, testId }: { location: Job["location"]; testId: string }) {
-  const countryName = useCountryName();
+export function JobLocation({
+  location,
+  testId,
+  locale,
+}: {
+  location: Job["location"];
+  testId: string;
+  locale?: Job["language"];
+}) {
+  const countryName = useCountryName(locale);
   return (
     <span className="flex flex-wrap items-baseline gap-x-2" data-testid={testId}>
       {location.city ? (

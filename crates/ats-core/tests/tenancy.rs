@@ -153,7 +153,10 @@ async fn every_tenant_table_has_forced_row_level_security_and_the_policy() {
             "stage_automation_runs",
             "stage_transitions",
             "upload_orphans",
-            "users"
+            "users",
+            "webhook_deliveries",
+            "webhook_endpoints",
+            "webhook_events"
         ]
     );
     let organizations_policy: String = sqlx::query_scalar(

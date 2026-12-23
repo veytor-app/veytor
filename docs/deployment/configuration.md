@@ -153,6 +153,21 @@ transaction. At three seconds of lag or three seconds without a successful poll,
 boards enter delayed mode. Check long-running writing transactions and poller
 connectivity before increasing stream limits.
 
+## Webhooks
+
+Signed webhooks need `SECRETS_ENCRYPTION_KEYS`: without it, creating an endpoint or rotating its
+secret fails with `503 encryption-not-configured`. The worker sends the requests, so its network
+decides what an endpoint can reach. An unreadable value stops the process at startup.
+
+| Variable | Default | Meaning |
+| :--- | :--- | :--- |
+| `WEBHOOK_ALLOW_HTTP` | `false` | `true` also accepts `http` endpoint URLs. |
+| `WEBHOOK_ALLOWED_CIDRS` | empty | Comma-separated blocks of non-public addresses that endpoints may use, such as intranet services. |
+| `WEBHOOK_DENIED_CIDRS` | empty | Comma-separated blocks that are always refused, even when public. It wins over the allowed list. |
+
+Veytor also refuses an endpoint on the host and port of `PUBLIC_ORIGIN`. It cannot know every
+service your network exposes: list the ones the worker can reach in `WEBHOOK_DENIED_CIDRS`.
+
 ## Screening hash key
 
 `SCREENING_HASH_KEY` holds 32 independent random bytes encoded in standard base64

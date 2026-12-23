@@ -395,16 +395,16 @@ A provider of the candidate data registry (ATS-002 S7) claims `resume_fingerprin
 
 ## 9. Slices and acceptance criteria
 
-Each slice is one ticket and one pull request. Order: **S1 → (S2, S3, S4) → S5**. Backend engineers take S1 to S3; the frontend engineer takes S4 as soon as S1 is merged (S1 delivers the dashboard contract and four dashboards; S2's two dashboards arrive as an additive contract change, and S4 finishes after S2), and S5 after S3.
+Each slice is one ticket and one pull request. Order: **S1 → (S3, S4) → S5**, and **S2 after S4**; S2 is scheduled after v1. Backend engineers take S1 and S3; the frontend engineer takes S4 as soon as S1 is merged (S1 delivers the dashboard contract and four dashboards, which are all S4 ships), and S5 after S3. S2 adds its two dashboards as an additive contract change, with their pages.
 
-"Backend" below means the slice adds no page. Every slice that adds or changes an API operation regenerates `openapi/openapi.json` and `frontend/src/lib/api-types.gen.ts`, so it changes `frontend/` and passes the full gate, existing E2E suite included (§10).
+"Backend" below means the slice adds no page; S2 has a backend part and a UI part. Every slice that adds or changes an API operation regenerates `openapi/openapi.json` and `frontend/src/lib/api-types.gen.ts`, so it changes `frontend/` and passes the full gate, existing E2E suite included (§10).
 
 | Slice | Size (changed lines, estimate) | Depends on | Waits for |
 | :--- | :--- | :--- | :--- |
 | S1 Analytics engine, dashboard API contract, four dashboards, drill-down, and the reference fold | 2,400 | ATS-004 S1 (`applications`, `stage_transitions`, stage categories); ATS-003 S3 (`job_approvals`) | ADR: A1, A2 |
-| S2 Interviews & SLA and Offers dashboards, offer acceptance, and job board attribution | 1,500 | S1; ATS-004 S3 (scorecard statuses); ATS-012 S3 (`scheduling_links`, `scheduled_events`); ATS-015 S2 (`job_offers` with answers); ATS-005 S3 (`source_detail`) | — |
+| S2 Interviews & SLA and Offers dashboards with their pages, offer acceptance, and job board attribution | 2,100 | S1; S4; ATS-004 S3 (scorecard statuses); ATS-012 S3 (`scheduling_links`, `scheduled_events`); ATS-015 S2 (`job_offers` with answers); ATS-005 S3 (`source_detail`) | — |
 | S3 Synthetic detector, suspected spam clusters, and the bulk review API | 2,400 | ATS-004 S1 (bulk move); ATS-005 S2 (public intake and confirmation); ATS-006 S1 (resume source text) | ADR: A3, A4, A5, A6 |
-| S4 Dashboard pages and drill-down | 2,200 | S1, S2 (the contracts it builds on) | — |
+| S4 Dashboard pages and drill-down (the four dashboards of S1) | 1,800 | S1 (the contract it builds on) | — |
 | S5 Spam banner and review pages | 1,100 | S3; ATS-004 S4 (the board page) | — |
 
 ### Files and tables shared with epics in flight
@@ -414,7 +414,7 @@ Engineers on other epics change these at the same time; each slice rebases on `m
 | Slice | Shared with ATS-003 S3 to S7; ATS-004 S1 to S8; ATS-005; ATS-006; ATS-007; ATS-008; ATS-011; ATS-012; ATS-015; ATS-021; ATS-023 |
 | :--- | :--- |
 | S1 | Tables read only: `jobs`, `job_openings`, `job_approvals`, `pipeline_stages`, `applications`, `stage_transitions`, `candidates`, `privacy_consents`, `privacy_requests`, `object_deletions`. Files: the role matrix and its snapshot (`crates/ats-core/src/auth/permissions.rs`; ATS-004, ATS-005, ATS-008, ATS-011, ATS-012, ATS-015, ATS-021 add permissions), the problem types (`crates/ats-api/src/error.rs`), the API router, the cross-tenant proptest harness (`crates/ats-api/tests/isolation/`), the route coverage test, `openapi/openapi.json`, `frontend/src/lib/api-types.gen.ts`, and a new file in `migrations/` only if A1 adds indexes on `stage_transitions` or `applications` (the pipeline volume run is then repeated, pipeline spec §7.4). |
-| S2 | Tables read only: `scorecard_submissions` (through the pipeline's counts-and-statuses repository, `crates/ats-core/src/pipeline/` or its scorecards module; ATS-004 S3, S5 edit it), `scheduling_links`, `scheduled_events`, `job_offers`, `offer_approvals`, `applications.source_detail`. Files: `crates/ats-core/src/analytics/` (S1), `openapi/openapi.json`, `frontend/src/lib/api-types.gen.ts`, a new file in `migrations/` only if A1 adds indexes. |
+| S2 | Tables read only: `scorecard_submissions` (through the pipeline's counts-and-statuses repository, `crates/ats-core/src/pipeline/` or its scorecards module; ATS-004 S3, S5 edit it), `scheduling_links`, `scheduled_events`, `job_offers`, `offer_approvals`, `applications.source_detail`. Files: `crates/ats-core/src/analytics/` (S1), `openapi/openapi.json`, `frontend/src/lib/api-types.gen.ts`, a new file in `migrations/` only if A1 adds indexes; the `analytics` route and its components (S4), the locale bundles, `frontend/e2e/analytics-dashboards.spec.ts`. |
 | S3 | Tables: `application_submissions` and the public intake function (the mark of §8.3, the submission erasure and purge paths that now also delete it; ATS-005 S2 creates it, ATS-021 S2 adds `network_country_code` in the same function), the confirmation function (ATS-005 S2) and the parse-success path (ATS-006 S1, S2) that enqueue `spam.detect`, `applications` and `stage_transitions` (through the bulk move only; ATS-004 S2, S6, S7, ATS-005 S2, ATS-015 S1 edit the move function), `audit_logs`. Files: the bulk move function in `crates/ats-core/src/pipeline/` (A4 may add a multi-job entry point), `crates/ats-workers/src/lib.rs` (`spam.detect`, `spam.network_marks_sweep`; ATS-002 S7, ATS-004 S2, ATS-006, ATS-012, ATS-015, ATS-021 add jobs), the provider list (`crates/ats-core/src/privacy/registry.rs`), the `AuditEvent` enum, the role matrix, startup configuration (`SPAM_NETWORK_KEY`), `docs/deployment/`, the cross-tenant proptest harness, `openapi/openapi.json`, `frontend/src/lib/api-types.gen.ts`, a new file in `migrations/`. |
 | S4 | Files: the router tree (a new `analytics` route), the header navigation, the locale bundles, the application drawer link (ATS-004 S4 board components), a chart component if none exists (A5 of this spec does not decide it; a new chart dependency goes to the CTO first). |
 | S5 | Files: the board page of ATS-004 S4 (`frontend/src/routes/_app/jobs/`; ATS-004 S5, S8, ATS-005 S5, ATS-006 S5, ATS-011, ATS-012 S5, ATS-015 S5 add to it), the router tree (`spam-review` route), the header navigation, the locale bundles, the E2E fixtures (`frontend/e2e/fixtures/`, resume PDFs). |
@@ -432,9 +432,9 @@ Depends on: ATS-004 S1, ATS-003 S3. Delivers the dashboard contract that S4 buil
 7. **Performance:** each S1 dashboard and a drill-down page meet the budgets of §10 on the pipeline volume dataset; the board's own budgets still hold while 5 sessions read dashboards (the shared volume harness gains the scenario).
 8. Cross-tenant proptest over the new routes (another organization's job or unit: `404`; a unit of the caller's organization without the permission: `403`); route coverage.
 
-### S2. Interviews & SLA and Offers dashboards, offer acceptance, and job board attribution (backend; full gate)
+### S2. Interviews & SLA and Offers dashboards, offer acceptance, and job board attribution (backend and frontend; full gate)
 
-Depends on: S1, ATS-004 S3, ATS-012 S3, ATS-015 S2, ATS-005 S3.
+Depends on: S1, S4 (the pages it extends), ATS-004 S3, ATS-012 S3, ATS-015 S2, ATS-005 S3.
 
 1. The `interviews` dashboard of §7.6 with `feedback_sla_hours` (1 to 336, default 48), reading scorecards through the counts-and-statuses repository only (the pipeline spec's source test still passes unchanged).
 2. The `offers` dashboard of §7.7, with expiry derived at `as_of` (tests with the injectable clock: an offer just before and just after `expires_at`, a revived offer, a withdrawn one).
@@ -442,6 +442,8 @@ Depends on: S1, ATS-004 S3, ATS-012 S3, ATS-015 S2, ATS-005 S3.
 4. The drill-down of §7.9 for the offer funnel and `job_boards`.
 5. `ReferenceNaiveAnalyticsFold` extended to every S2 metric; the differential proptest covers them (events cancelled and rescheduled, links expired, submissions on the SLA boundary, offers in all seven statuses with revisions).
 6. Performance budgets of §10 for both dashboards; cross-tenant proptest; route coverage.
+7. **Pages:** the Interviews & SLA and Offers tabs on `/analytics` (the former with the `feedback_sla_hours` filter in the URL), the `offer_acceptance_rate` KPI on the Executive tab, the `job_boards` breakdown on the Sourcing tab, and the drill-down of item 4 in the modal, all under the rules of S4 items 2 to 6.
+8. **Playwright E2E:** `frontend/e2e/analytics-dashboards.spec.ts` (S4) gains, in its history, an approved, sent, and accepted offer and a declined one, scheduled interviews with feedback inside and outside the SLA, and job board applications; it checks the exact counts and rates of the two new tabs, the offer acceptance KPI, the job board breakdown, and their drill-down. In `en-US` and `pt-BR`, Light and Dark.
 
 ### S3. Synthetic detector, suspected spam clusters, and the bulk review API (backend; full gate)
 
@@ -459,7 +461,7 @@ Depends on: ATS-004 S1, ATS-005 S2, ATS-006 S1.
 
 ### S4. Dashboard pages and drill-down (frontend)
 
-Depends on: S1 and S2 (the contracts it builds on). It starts once S1 is merged.
+Depends on: S1 (the contract it builds on). It ships the pages of the four dashboards of S1: Executive, Jobs & Funnel Conversion, Sourcing & Channel Attribution, and Talent Pool & Privacy Health. The Interviews & SLA and Offers tabs, the offer acceptance KPI, and the job board breakdown come with S2.
 
 1. `/analytics` with one tab per dashboard the caller can read (Talent Pool & Privacy Health only with `privacy.read`), the period picker (presets 30, 90, 365 days, and a custom range of at most 366 days), the business unit filter, and a job filter on Jobs & Funnel; filters live in the URL.
 2. Each widget kind of §7.2 rendered by `kind`, labels translated by `key`; decimal strings formatted with `Intl.NumberFormat` from the string, never through a float that changes the second decimal; `null` shown as "—" with an explanation; the `retention_backlog` and `object_deletion_backlog` warnings.
@@ -467,7 +469,7 @@ Depends on: S1 and S2 (the contracts it builds on). It starts once S1 is merged.
 4. **Drill-down modal** on every funnel bar and drillable cell: the count, the paged list with infinite scroll, the funnel's "moved on" and "did not move on" toggle, each row linking to the application drawer; keyboard accessible, focus returned to the bar on close.
 5. Charts accessible: each chart has a table view, colors from the semantic tokens only, and the values readable without color.
 6. Every interactive element has a deterministic `data-testid` (REL-07).
-7. **Playwright E2E** (`frontend/e2e/analytics-dashboards.spec.ts`): in a fresh organization, the test builds a known history through the API (two jobs, applications from three sources, moves through the stages, hires, a rejection, an approved, sent, and accepted offer, and a declined one); **deterministic KPIs**: each dashboard shows the exact counts and rates the test computed, including the funnel passthrough rates; **funnel drill-down**: clicking the `interview` bar opens the modal with exactly the applications that reached it, and "did not move on" lists the rest; the data refreshes after a new move without a reload. In `en-US` and `pt-BR`, Light and Dark.
+7. **Playwright E2E** (`frontend/e2e/analytics-dashboards.spec.ts`): in a fresh organization, the test builds a known history through the API (two jobs, applications from three sources, moves through the stages, hires, and a rejection); **deterministic KPIs**: each dashboard shows the exact counts and rates the test computed, including the funnel passthrough rates; **funnel drill-down**: clicking the `interview` bar opens the modal with exactly the applications that reached it, and "did not move on" lists the rest; the data refreshes after a new move without a reload. In `en-US` and `pt-BR`, Light and Dark.
 
 ### S5. Spam banner and review pages (frontend)
 
@@ -490,14 +492,14 @@ Gate mode: every slice runs the full gate. A slice without pages still changes `
 - **Differential test** (S1, S2): generated histories are written to PostgreSQL and folded by `ReferenceNaiveAnalyticsFold`; every metric of every dashboard matches to 2 decimal places, `null` included; failing cases shrink to a minimal history.
 - **Cross-tenant `proptest`** (S1 to S3).
 - **Performance** (S1, S2), on the pipeline spec's reference dataset (§7.9 there) with a period of 366 days and every unit: each dashboard read p95 ≤ 1,000 ms measured alone; a drill-down page p95 ≤ 300 ms; the board's budgets still met while 5 sessions read dashboards in a closed loop.
-- **Playwright E2E**, each in `en-US` and `pt-BR`, Light and Dark: **deterministic KPIs and funnel drill-down** (S4); **the spam cluster banner and the bulk review** (S5).
+- **Playwright E2E**, each in `en-US` and `pt-BR`, Light and Dark: **deterministic KPIs and funnel drill-down** (S4, extended by S2); **the spam cluster banner and the bulk review** (S5).
 
 | Slice | `FEATURE_MAP.md` row (Feature) | E2E spec or test command | Gate mode |
 | :--- | :--- | :--- | :--- |
 | ATS-016 S1 | Analytics engine and dashboard API: `analytics.read`, the dashboard contract, the Executive, Jobs & Funnel Conversion, Sourcing & Channel Attribution, and Talent Pool & Privacy Health dashboards, exact `time_to_hire`, `time_to_fill`, and `stage_passthrough_rate`, drill-down, `ReferenceNaiveAnalyticsFold` | `cargo test -p ats-core -p ats-api` (funnel bounds proptest, PostgreSQL against `ReferenceNaiveAnalyticsFold` to 2 decimals, drill-down totals, masking, cross-tenant proptest, volume scenario) | Full (existing E2E suite) |
-| ATS-016 S2 | Interviews & SLA and Offers dashboards, exact `offer_acceptance_rate` with derived expiry, feedback SLA, job board attribution, their drill-down | `cargo test -p ats-core -p ats-api` (differential test over interviews, scorecard statuses, and offers; expiry with the injectable clock; funnel bounds proptest) | Full (existing E2E suite) |
+| ATS-016 S2 | Interviews & SLA and Offers dashboards, exact `offer_acceptance_rate` with derived expiry, feedback SLA, job board attribution, their drill-down and pages | `cargo test -p ats-core -p ats-api` (differential test over interviews, scorecard statuses, and offers; expiry with the injectable clock; funnel bounds proptest); `frontend/e2e/analytics-dashboards.spec.ts` | Full (UI) |
 | ATS-016 S3 | Synthetic detector: SimHash near-duplicate resumes, network and application bursts, suspected spam clusters, the board banner summary, and the one-click bulk review through the pipeline's bulk move, never an automatic rejection | `cargo test -p ats-core -p ats-api -p ats-workers` (SimHash and Hamming threshold proptest, clustering rules, never-auto-reject source test, network bucket canary, review races, erasure) | Full (existing E2E suite) |
-| ATS-016 S4 | Dashboard pages: six dashboards with filters in the URL, refresh every 60 seconds, accessible charts, and the drill-down modal on every funnel bar | `frontend/e2e/analytics-dashboards.spec.ts` | Full (UI) |
+| ATS-016 S4 | Dashboard pages: four dashboards (Executive, Jobs & Funnel Conversion, Sourcing & Channel Attribution, Talent Pool & Privacy Health) with filters in the URL, refresh every 60 seconds, accessible charts, and the drill-down modal on every funnel bar | `frontend/e2e/analytics-dashboards.spec.ts` | Full (UI) |
 | ATS-016 S5 | Spam review pages: the spam cluster banner on the board, the clusters list, and the cluster page with select, reject selected, and not spam | `frontend/e2e/spam-clusters.spec.ts` | Full (UI) |
 
 ## 11. Decisions

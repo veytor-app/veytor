@@ -30,6 +30,7 @@ pub mod storage;
 pub mod tenancy;
 #[cfg(feature = "test-support")]
 pub mod testing;
+pub mod webhooks;
 
 pub fn edition_name() -> &'static str {
     "Veytor Community Edition"

@@ -329,10 +329,11 @@ pub async fn submit_job(
     Path((_, raw_id)): Path<(String, String)>,
 ) -> Result<Json<JobBody>, ApiError> {
     let id = job_id(&raw_id)?;
+    let webhooks = state.webhook_queue().await?;
     let mut tx = scope.ctx.tenant_write_committed().await?;
     require_manage(&mut tx, &scope, id).await?;
     let ctx = context(&state, &request_id, &scope);
-    let done = workflow::submit(&mut tx, &ctx, id)
+    let done = workflow::submit(&mut tx, &ctx, id, webhooks)
         .await
         .map_err(conflict)?;
     respond(tx, &scope, done, "submit").await

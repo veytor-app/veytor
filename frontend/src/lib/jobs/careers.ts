@@ -19,22 +19,24 @@ export const careersCountriesQueryOptions = () => countriesQueryOptions(publicCl
 const JOBS_PATH = "/v1/public/organizations/{organization_slug}/jobs";
 const publicCache = { gcTime: 0, staleTime: 0 } as const;
 
-export function careersQueryOptions(organizationSlug: string) {
+export function careersQueryOptions(organizationSlug: string, site?: string, country?: string, department?: string) {
+  const filters = { career_site: site, country_code: country, department };
+
   return queryOptions({
     ...publicCache,
-    queryKey: [...CAREERS_QUERY_KEY, organizationSlug, "list"],
+    queryKey: [...CAREERS_QUERY_KEY, organizationSlug, "list", site, country, department],
     queryFn: async ({ signal }) => {
       const items: PublicJobSummary[] = [];
       const path = { organization_slug: organizationSlug };
-      const first = await publicClient.GET(JOBS_PATH, { params: { path }, signal });
+      const first = await publicClient.GET(JOBS_PATH, { params: { path, query: filters }, signal });
       items.push(...first.items);
       let cursor = first.next_cursor;
       while (cursor) {
-        const page = await publicClient.GET(JOBS_PATH, { params: { path, query: { cursor } }, signal });
+        const page = await publicClient.GET(JOBS_PATH, { params: { path, query: { ...filters, cursor } }, signal });
         items.push(...page.items);
         cursor = page.next_cursor;
       }
-      return { organization: first.organization, items };
+      return { organization: first.organization, items, facets: first.facets };
     },
   });
 }
@@ -46,6 +48,30 @@ export function publicJobQueryOptions(organizationSlug: string, jobId: string) {
     queryFn: ({ signal }) =>
       publicClient.GET(`${JOBS_PATH}/{job_id}`, {
         params: { path: { organization_slug: organizationSlug, job_id: jobId } },
+        signal,
+      }),
+  });
+}
+
+export function publicCareerSites(organizationSlug: string) {
+  return queryOptions({
+    ...publicCache,
+    queryKey: [...CAREERS_QUERY_KEY, organizationSlug, "sites"],
+    queryFn: ({ signal }) =>
+      publicClient.GET("/v1/public/organizations/{organization_slug}/career-sites", {
+        params: { path: { organization_slug: organizationSlug } },
+        signal,
+      }),
+  });
+}
+
+export function publicCareerSite(organizationSlug: string, site: string) {
+  return queryOptions({
+    ...publicCache,
+    queryKey: [...CAREERS_QUERY_KEY, organizationSlug, "site", site],
+    queryFn: ({ signal }) =>
+      publicClient.GET("/v1/public/organizations/{organization_slug}/career-sites/{career_site_slug}", {
+        params: { path: { organization_slug: organizationSlug, career_site_slug: site } },
         signal,
       }),
   });

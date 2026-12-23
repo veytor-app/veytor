@@ -37,6 +37,8 @@ pub fn user_holds(
         OrgPermission::MessagingManage => owner_or_admin,
         // Enterprise license spec §7.1.
         OrgPermission::LicenseRead => owner_or_admin,
+        // MCP and webhooks spec §7.1.
+        OrgPermission::WebhooksManage => owner_or_admin,
     }
 }
 
@@ -91,6 +93,7 @@ pub fn admin_key_holds(permission: OrgPermission) -> bool {
             OrgPermission::ApiKeysManage
                 | OrgPermission::LlmCredentialsManage
                 | OrgPermission::PrivacyManage
+                | OrgPermission::WebhooksManage
                 | OrgPermission::MessagingManage
         )
 }

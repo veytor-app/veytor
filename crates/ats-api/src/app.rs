@@ -30,7 +30,11 @@ use ats_core::privacy::jobs::DEFAULT_RETENTION_SWEEP_SCHEDULE;
 use ats_core::secret::Secret;
 use ats_core::secrets::SecretKeys;
 use ats_core::storage::{ConfiguredStore, StorageError, StorageSettings};
+use ats_core::webhooks::WebhookQueue;
+use ats_core::webhooks::settings::WebhookSettings;
 use ats_workers::stage_entry::{StageEntryJob, StageEntrySettings};
+use ats_workers::webhook_transport::HttpWebhookTransport;
+use ats_workers::webhooks::{DispatchQueue, WebhookWorkerSettings};
 use ats_workers::{WorkerError, WorkerSettings, Workers};
 use axum::Router;
 use axum::extract::{DefaultBodyLimit, MatchedPath, Request};
@@ -75,6 +79,8 @@ pub struct ApiConfig {
     /// provider keys (ADR 0003 §6). `None` when unset: the API still starts, and storing such a
     /// secret fails with `503 encryption-not-configured`.
     pub secrets: Option<Arc<SecretKeys>>,
+    /// `WEBHOOK_ALLOW_HTTP`, `WEBHOOK_ALLOWED_CIDRS`, `WEBHOOK_DENIED_CIDRS`.
+    pub webhooks: WebhookSettings,
     /// Stable independent screening hash key (ADR 0018 A6). Without it, account-secret writes are disabled.
     pub screening_hash_key: Option<HashKey>,
     /// Transactional email (`EMAIL_BACKEND`, `EMAIL_FROM`, `SMTP_*`, `RESEND_*`). `None` when
@@ -217,6 +223,7 @@ impl ApiConfig {
             llm_credentials_fallback: CredentialsFallback::from_lookup(&lookup)?,
             llm_private_endpoints: PrivateEndpoints::from_lookup(&lookup)?,
             secrets: SecretKeys::from_lookup(&lookup)?.map(Arc::new),
+            webhooks: WebhookSettings::from_lookup(&lookup)?,
             screening_hash_key: HashKey::from_lookup(&lookup)?,
             email: EmailSettings::from_lookup(&lookup)?,
             email_send_deadline: {
@@ -326,6 +333,9 @@ pub struct AppState {
     privacy_notice_recovery_origin: Option<String>,
     pub(crate) deliver_notice: Option<ats_core::privacy::jobs::DeliverNoticeJob>,
     stage_entry: Arc<OnceCell<Arc<dyn StageEntryDispatch>>>,
+    webhook_queue: Arc<OnceCell<Arc<dyn WebhookQueue>>>,
+    /// What webhook endpoints this deployment accepts.
+    pub webhooks: Arc<WebhookSettings>,
     /// Encrypts stored third-party secrets (`SECRETS_ENCRYPTION_KEYS`). `None` when unset: then
     /// no BYOK key can be stored (`503 encryption-not-configured`).
     pub secrets: Option<Arc<SecretKeys>>,
@@ -408,6 +418,8 @@ impl AppState {
             privacy_notice_recovery_origin: None,
             deliver_notice: None,
             stage_entry: Arc::new(OnceCell::new()),
+            webhook_queue: Arc::new(OnceCell::new()),
+            webhooks: Arc::new(WebhookSettings::default()),
             secrets: None,
             screening_hash_key: None,
             lock_timeout: DatabaseSettings::DEFAULT_LOCK_TIMEOUT,
@@ -455,6 +467,27 @@ impl AppState {
             })
             .await?;
         Ok(queue.as_ref())
+    }
+
+    /// Production takes the queue from its running worker; a directly composed router registers
+    /// its producer on first use.
+    pub(crate) async fn webhook_queue(&self) -> Result<&dyn WebhookQueue, ApiError> {
+        let queue = self
+            .webhook_queue
+            .get_or_try_init(|| async {
+                DispatchQueue::build(self.pool.clone())
+                    .await
+                    .map(|queue| Arc::new(queue) as Arc<dyn WebhookQueue>)
+                    .map_err(ApiError::internal)
+            })
+            .await?;
+        Ok(queue.as_ref())
+    }
+
+    /// Uses the configured webhook rules instead of the defaults.
+    pub fn with_webhooks(mut self, webhooks: WebhookSettings) -> Self {
+        self.webhooks = Arc::new(webhooks);
+        self
     }
 
     /// What sends the privacy notice emails (consent and privacy spec §7.12): `None` without an
@@ -615,6 +648,8 @@ pub enum StartupError {
     Serve(#[source] std::io::Error),
     #[error(transparent)]
     Workers(#[from] WorkerError),
+    #[error(transparent)]
+    WebhookTls(#[from] ats_workers::webhook_transport::TlsSetupError),
     #[error("cannot set up the object store")]
     Storage(#[source] StorageError),
     #[error("cannot set up the email sender")]
@@ -827,6 +862,7 @@ impl PreparedApi {
         state.storage = storage;
         state.email = email;
         state.secrets = config.secrets.clone();
+        state.webhooks = Arc::new(config.webhooks.clone());
         state.screening_hash_key = config.screening_hash_key.clone();
         // The live board: its cursor key, its limits, and a one-connection pool for the
         // poller so streams and refetches cannot starve it (ADR 0009 §2).
@@ -901,6 +937,14 @@ impl PreparedApi {
             notice_dispatcher: self.state.notice_dispatcher(),
             phone_notices: self.state.phone_notice_lane(),
             stage_entry: Some(self.state.stage_entry_settings()),
+            webhooks: Some(WebhookWorkerSettings {
+                keys: self.state.secrets.clone(),
+                settings: self.state.webhooks.clone(),
+                lock_timeout: self.state.lock_timeout,
+                transport: Arc::new(HttpWebhookTransport::new(
+                    self.state.webhooks.addresses.clone(),
+                )?),
+            }),
         };
         let workers = match Workers::start_with(self.state.pool.clone(), settings).await {
             Ok(workers) => workers,
@@ -910,6 +954,10 @@ impl PreparedApi {
             }
         };
         self.state.deliver_notice = workers.deliver_notice().cloned();
+        self.state.webhook_queue = Arc::new(OnceCell::new_with(Some(Arc::new(
+            workers.webhook_queue().clone(),
+        )
+            as Arc<dyn WebhookQueue>)));
         if let Some(queue) = workers.stage_entry() {
             self.state.stage_entry = Arc::new(OnceCell::new_with(Some(
                 Arc::new(queue.clone()) as Arc<dyn StageEntryDispatch>

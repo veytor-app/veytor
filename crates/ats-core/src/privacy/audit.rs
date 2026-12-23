@@ -17,7 +17,8 @@ use crate::extensions::compliance::Pack;
 use crate::ids::{
     AiAuditEntryId, ApiKeyId, AuditLogId, BusinessUnitId, CandidateId, CareerSiteRevisionId,
     ChannelAccountId, ConsentId, JobApprovalId, JobId, JobOfferId, JobOpeningId, OrganizationId,
-    PortalLinkId, PortalSessionId, StageAutomationRunId, UserId,
+    PortalLinkId, PortalSessionId, StageAutomationRunId, UserId, WebhookDeliveryId,
+    WebhookEndpointId,
 };
 use crate::jobs::JobStatus;
 use crate::privacy::requests::{IdentityConfirmedVia, RequestKind};
@@ -133,10 +134,16 @@ pub enum AuditAction {
     CareerSiteRevisionCreated,
     CareerSitePublished,
     CareerSiteAiGenerated,
+    WebhookEndpointCreated,
+    WebhookEndpointUpdated,
+    WebhookEndpointDeleted,
+    WebhookEndpointSecretRotated,
+    WebhookEndpointTestSent,
+    WebhookDeliveryRedelivered,
 }
 
 impl AuditAction {
-    pub const ALL: [Self; 67] = [
+    pub const ALL: [Self; 73] = [
         Self::CandidateCreated,
         Self::CandidateUpdated,
         Self::CandidateContactKeyChanged,
@@ -204,6 +211,12 @@ impl AuditAction {
         Self::OfferRecalled,
         Self::OfferReopened,
         Self::OfferWithdrawn,
+        Self::WebhookEndpointCreated,
+        Self::WebhookEndpointUpdated,
+        Self::WebhookEndpointDeleted,
+        Self::WebhookEndpointSecretRotated,
+        Self::WebhookEndpointTestSent,
+        Self::WebhookDeliveryRedelivered,
     ];
 
     /// The stable name, such as `consent.granted`.
@@ -276,6 +289,12 @@ impl AuditAction {
             Self::OfferRecalled => "offer.recalled",
             Self::OfferReopened => "offer.reopened",
             Self::OfferWithdrawn => "offer.withdrawn",
+            Self::WebhookEndpointCreated => "webhook_endpoint.created",
+            Self::WebhookEndpointUpdated => "webhook_endpoint.updated",
+            Self::WebhookEndpointDeleted => "webhook_endpoint.deleted",
+            Self::WebhookEndpointSecretRotated => "webhook_endpoint.secret_rotated",
+            Self::WebhookEndpointTestSent => "webhook_endpoint.test_sent",
+            Self::WebhookDeliveryRedelivered => "webhook_delivery.redelivered",
         }
     }
 
@@ -353,6 +372,8 @@ pub enum Subject {
     Job(JobId),
     /// A business unit, such as its retention setting.
     BusinessUnit(BusinessUnitId),
+    /// A webhook endpoint (MCP and webhooks spec §7.5).
+    WebhookEndpoint(WebhookEndpointId),
     /// A messaging channel account (async screening spec §7.3).
     MessagingAccount(ChannelAccountId),
 }
@@ -364,6 +385,7 @@ impl Subject {
             Self::Organization(_) => "organization",
             Self::Job(_) => "job",
             Self::BusinessUnit(_) => "business_unit",
+            Self::WebhookEndpoint(_) => "webhook_endpoint",
             Self::MessagingAccount(_) => "messaging_account",
         }
     }
@@ -374,6 +396,7 @@ impl Subject {
             Self::Organization(id) => id.as_uuid(),
             Self::Job(id) => id.as_uuid(),
             Self::BusinessUnit(id) => id.as_uuid(),
+            Self::WebhookEndpoint(id) => id.as_uuid(),
             Self::MessagingAccount(id) => id.as_uuid(),
         }
     }
@@ -897,11 +920,31 @@ pub enum AuditEvent {
         previous: i64,
         today_ceiling: i64,
     },
+    WebhookEndpointCreated,
+    /// The names of the changed fields, never a value.
+    WebhookEndpointUpdated {
+        fields: Vec<&'static str>,
+    },
+    WebhookEndpointDeleted,
+    WebhookEndpointSecretRotated,
+    WebhookEndpointTestSent {
+        delivery_id: WebhookDeliveryId,
+    },
+    WebhookDeliveryRedelivered {
+        delivery_id: WebhookDeliveryId,
+        redelivery_of: WebhookDeliveryId,
+    },
 }
 
 impl AuditEvent {
     pub fn action(&self) -> AuditAction {
         match self {
+            Self::WebhookEndpointCreated => AuditAction::WebhookEndpointCreated,
+            Self::WebhookEndpointUpdated { .. } => AuditAction::WebhookEndpointUpdated,
+            Self::WebhookEndpointDeleted => AuditAction::WebhookEndpointDeleted,
+            Self::WebhookEndpointSecretRotated => AuditAction::WebhookEndpointSecretRotated,
+            Self::WebhookEndpointTestSent { .. } => AuditAction::WebhookEndpointTestSent,
+            Self::WebhookDeliveryRedelivered { .. } => AuditAction::WebhookDeliveryRedelivered,
             Self::CandidateCreated => AuditAction::CandidateCreated,
             Self::JobCreated => AuditAction::JobCreated,
             Self::MessagingAccountCreated { .. } => AuditAction::MessagingAccountCreated,
@@ -984,6 +1027,15 @@ impl AuditEvent {
     /// The `details` column.
     pub fn details(&self) -> Value {
         match self {
+            Self::WebhookEndpointCreated
+            | Self::WebhookEndpointDeleted
+            | Self::WebhookEndpointSecretRotated => json!({}),
+            Self::WebhookEndpointUpdated { fields } => json!({ "fields": fields }),
+            Self::WebhookEndpointTestSent { delivery_id } => json!({ "delivery_id": delivery_id }),
+            Self::WebhookDeliveryRedelivered {
+                delivery_id,
+                redelivery_of,
+            } => json!({ "delivery_id": delivery_id, "redelivery_of": redelivery_of }),
             Self::CandidateCreated | Self::JobCreated | Self::MessagingAccountDisabled => {
                 json!({})
             }
