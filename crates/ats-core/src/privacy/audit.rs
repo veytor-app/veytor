@@ -114,6 +114,10 @@ pub enum AuditAction {
     CodeChannelCeilingChanged,
     /// A `privacy.manage` user raised today's code send ceiling; it adds to recovery only.
     CodeChannelCeilingRaisedToday,
+    /// A user created an MCP key (MCP spec §7.3).
+    McpKeyCreated,
+    /// An MCP key was revoked: by its user, an administrator, or an account recovery.
+    McpKeyRevoked,
     CareerSiteRevisionCreated,
     CareerSitePublished,
     CareerSiteAiGenerated,
@@ -126,7 +130,7 @@ pub enum AuditAction {
 }
 
 impl AuditAction {
-    pub const ALL: [Self; 65] = [
+    pub const ALL: [Self; 67] = [
         Self::CandidateCreated,
         Self::CandidateUpdated,
         Self::CandidateContactKeyChanged,
@@ -186,6 +190,8 @@ impl AuditAction {
         Self::CareerSiteAiGenerated,
         Self::CodeChannelCeilingChanged,
         Self::CodeChannelCeilingRaisedToday,
+        Self::McpKeyCreated,
+        Self::McpKeyRevoked,
         Self::WebhookEndpointCreated,
         Self::WebhookEndpointUpdated,
         Self::WebhookEndpointDeleted,
@@ -256,6 +262,8 @@ impl AuditAction {
             Self::CareerSiteAiGenerated => "career_site.ai_generated",
             Self::CodeChannelCeilingChanged => "code_channel.ceiling_changed",
             Self::CodeChannelCeilingRaisedToday => "code_channel.ceiling_raised_today",
+            Self::McpKeyCreated => "mcp_key.created",
+            Self::McpKeyRevoked => "mcp_key.revoked",
             Self::WebhookEndpointCreated => "webhook_endpoint.created",
             Self::WebhookEndpointUpdated => "webhook_endpoint.updated",
             Self::WebhookEndpointDeleted => "webhook_endpoint.deleted",
@@ -283,6 +291,12 @@ impl fmt::Display for AuditAction {
 pub enum Actor {
     User(UserId),
     ApiKey(ApiKeyId),
+    /// A user through `/mcp`: with their MCP key, or `None` for a session call from the
+    /// playground (ADR 0020 B6). Stored as the user, plus how they came.
+    UserViaMcp {
+        user: UserId,
+        api_key_id: Option<ApiKeyId>,
+    },
     /// A candidate, through the privacy portal.
     Candidate(CandidateId),
     /// Veytor itself, such as a request nobody signed in to make, or a job.
@@ -292,7 +306,7 @@ pub enum Actor {
 impl Actor {
     pub fn kind(self) -> &'static str {
         match self {
-            Self::User(_) => "user",
+            Self::User(_) | Self::UserViaMcp { .. } => "user",
             Self::ApiKey(_) => "api_key",
             Self::Candidate(_) => "candidate",
             Self::System => "system",
@@ -301,7 +315,7 @@ impl Actor {
 
     pub fn id(self) -> Option<Uuid> {
         match self {
-            Self::User(id) => Some(id.as_uuid()),
+            Self::User(id) | Self::UserViaMcp { user: id, .. } => Some(id.as_uuid()),
             Self::ApiKey(id) => Some(id.as_uuid()),
             Self::Candidate(id) => Some(id.as_uuid()),
             Self::System => None,
@@ -309,7 +323,14 @@ impl Actor {
     }
 
     pub fn to_json(self) -> Value {
-        json!({ "kind": self.kind(), "id": self.id() })
+        let mut value = json!({ "kind": self.kind(), "id": self.id() });
+        if let Self::UserViaMcp { api_key_id, .. } = self {
+            value["via"] = json!("mcp");
+            if let Some(key) = api_key_id {
+                value["via_api_key_id"] = json!(key.as_uuid());
+            }
+        }
+        value
     }
 
     pub fn from_json(value: &Value) -> Option<Self> {
@@ -320,7 +341,17 @@ impl Actor {
                 .and_then(|id| Uuid::try_parse(id).ok())
         };
         match value.get("kind")?.as_str()? {
-            "user" => Some(Self::User(UserId::from_uuid(id()?))),
+            "user" => {
+                let user = UserId::from_uuid(id()?);
+                if value.get("via").and_then(Value::as_str) != Some("mcp") {
+                    return Some(Self::User(user));
+                }
+                let api_key_id = match value.get("via_api_key_id") {
+                    Some(key) => Some(ApiKeyId::from_uuid(Uuid::try_parse(key.as_str()?).ok()?)),
+                    None => None,
+                };
+                Some(Self::UserViaMcp { user, api_key_id })
+            }
             "api_key" => Some(Self::ApiKey(ApiKeyId::from_uuid(id()?))),
             "candidate" => Some(Self::Candidate(CandidateId::from_uuid(id()?))),
             "system" => Some(Self::System),
@@ -343,6 +374,8 @@ pub enum Subject {
     WebhookEndpoint(WebhookEndpointId),
     /// A messaging channel account (async screening spec §7.3).
     MessagingAccount(ChannelAccountId),
+    /// A user, such as the owner of an MCP key.
+    User(UserId),
 }
 
 impl Subject {
@@ -354,6 +387,7 @@ impl Subject {
             Self::BusinessUnit(_) => "business_unit",
             Self::WebhookEndpoint(_) => "webhook_endpoint",
             Self::MessagingAccount(_) => "messaging_account",
+            Self::User(_) => "user",
         }
     }
 
@@ -365,6 +399,7 @@ impl Subject {
             Self::BusinessUnit(id) => id.as_uuid(),
             Self::WebhookEndpoint(id) => id.as_uuid(),
             Self::MessagingAccount(id) => id.as_uuid(),
+            Self::User(id) => id.as_uuid(),
         }
     }
 
@@ -855,6 +890,16 @@ pub enum AuditEvent {
         previous: i64,
         today_ceiling: i64,
     },
+    /// An MCP key was created; the subject is its user.
+    McpKeyCreated {
+        api_key_id: ApiKeyId,
+    },
+    /// An MCP key was revoked; the subject is its user. `revoked_by` names the administrator
+    /// when someone other than the user revoked it.
+    McpKeyRevoked {
+        api_key_id: ApiKeyId,
+        revoked_by: Option<UserId>,
+    },
     WebhookEndpointCreated,
     /// The names of the changed fields, never a value.
     WebhookEndpointUpdated {
@@ -948,6 +993,8 @@ impl AuditEvent {
             Self::CodeChannelCeilingRaisedToday { .. } => {
                 AuditAction::CodeChannelCeilingRaisedToday
             }
+            Self::McpKeyCreated { .. } => AuditAction::McpKeyCreated,
+            Self::McpKeyRevoked { .. } => AuditAction::McpKeyRevoked,
         }
     }
 
@@ -1253,6 +1300,19 @@ impl AuditEvent {
                 previous,
                 today_ceiling,
             } => json!({ "previous": previous, "today_ceiling": today_ceiling }),
+            Self::McpKeyCreated { api_key_id } => {
+                json!({ "api_key_id": api_key_id.as_uuid() })
+            }
+            Self::McpKeyRevoked {
+                api_key_id,
+                revoked_by,
+            } => {
+                let mut details = json!({ "api_key_id": api_key_id.as_uuid() });
+                if let Some(user) = revoked_by {
+                    details["revoked_by"] = json!(user.as_uuid());
+                }
+                details
+            }
             Self::BusinessUnitRetentionChanged {
                 previous_days,
                 retention_days,
@@ -1371,6 +1431,14 @@ mod tests {
         for actor in [
             Actor::User(UserId::new()),
             Actor::ApiKey(ApiKeyId::new()),
+            Actor::UserViaMcp {
+                user: UserId::new(),
+                api_key_id: Some(ApiKeyId::new()),
+            },
+            Actor::UserViaMcp {
+                user: UserId::new(),
+                api_key_id: None,
+            },
             Actor::Candidate(CandidateId::new()),
             Actor::System,
         ] {
@@ -1409,6 +1477,9 @@ mod tests {
             let events = [
                 AuditEvent::CandidateCreated,
                 AuditEvent::JobCreated,
+                AuditEvent::McpKeyCreated { api_key_id: ApiKeyId::new() },
+                AuditEvent::McpKeyRevoked { api_key_id: ApiKeyId::new(), revoked_by: Some(UserId::new()) },
+                AuditEvent::McpKeyRevoked { api_key_id: ApiKeyId::new(), revoked_by: None },
                 AuditEvent::CareerSiteRevisionCreated { revision_id: CareerSiteRevisionId::new(), kind: RevisionKind::Refine },
                 AuditEvent::CareerSitePublished { revision_id: CareerSiteRevisionId::new(), previous_revision_id: None },
                 AuditEvent::CareerSiteAiGenerated { provider: Some("fake"), model: Some("fake-model".to_owned()), usage_record_id: Uuid::new_v4(), outcome: "success" },

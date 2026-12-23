@@ -211,7 +211,7 @@ export function SiteRenderer({
     <article
       lang={language}
       style={style}
-      className="bg-[var(--career-surface)] break-words text-[var(--career-ink)] [--border:color-mix(in_srgb,var(--career-ink)_25%,var(--career-surface))] [--muted-foreground:var(--career-ink)] [--background:var(--career-surface)] [--foreground:var(--career-ink)] [--card:var(--career-surface)] [--card-foreground:var(--career-ink)] [--secondary:var(--career-surface)] [--secondary-foreground:var(--career-ink)] [--input:var(--career-control-border)] [--ring:var(--career-primary)]"
+      className="bg-[var(--career-surface)] break-words text-[var(--career-ink)] [--border:color-mix(in_srgb,var(--career-ink)_25%,var(--career-surface))] [--muted-foreground:var(--career-ink)] [--background:var(--career-surface)] [--foreground:var(--career-ink)] [--card:var(--career-surface)] [--card-foreground:var(--career-ink)] [--secondary:var(--career-surface)] [--secondary-foreground:var(--career-ink)] [--input:var(--career-control-border)] [--ring:var(--career-primary)] [&_h3]:font-[family-name:var(--career-heading)]"
       data-testid="career-site-renderer"
     >
       <div className={standalone ? "@container mx-auto min-h-dvh max-w-4xl" : "@container"}>
@@ -296,7 +296,7 @@ export function SiteRenderer({
                           >
                             <blockquote className="text-lg whitespace-pre-line">{item.quote}</blockquote>
                             <figcaption className="mt-3 text-sm">
-                              {item.author_name} · {item.author_role}
+                              {[item.author_name, item.author_role].filter(Boolean).join(" · ")}
                             </figcaption>
                           </figure>
                         ))}

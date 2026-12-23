@@ -124,6 +124,21 @@ pub enum ApiError {
     /// unit (spec §4).
     #[error("forbidden")]
     Forbidden,
+    /// MCP key creation by a user who signs in without a password (MCP spec §7.3).
+    #[error("password required")]
+    PasswordRequired,
+    /// The user already has the most live MCP keys (MCP spec §5.1).
+    #[error("too many MCP keys")]
+    McpKeyLimit,
+    /// A valid API key without the `mcp:invoke` scope on `/mcp` (MCP spec §6.1).
+    #[error("scope required")]
+    ScopeRequired,
+    /// An `MCP-Protocol-Version` the server does not support (MCP spec §6.2).
+    #[error("unsupported MCP protocol version")]
+    McpProtocolVersion,
+    /// The `Accept` header allows no response the route can send.
+    #[error("not acceptable")]
+    NotAcceptable,
     /// The request needs an Enterprise feature and this is the Community build (ADR 0003 §5).
     #[error("enterprise feature")]
     EnterpriseFeature,
@@ -312,7 +327,11 @@ impl ApiError {
             Self::SsoNotAvailable => &SSO_NOT_AVAILABLE,
             Self::SsoProviderUnavailable => &SSO_PROVIDER_UNAVAILABLE,
             Self::CsrfRejected => &CSRF_REJECTED,
-            Self::Forbidden => &FORBIDDEN,
+            Self::Forbidden | Self::PasswordRequired => &FORBIDDEN,
+            Self::McpKeyLimit => &CONFLICT,
+            Self::ScopeRequired => &SCOPE_REQUIRED,
+            Self::McpProtocolVersion => &MCP_PROTOCOL_VERSION,
+            Self::NotAcceptable => &NOT_ACCEPTABLE,
             Self::EnterpriseFeature => &ENTERPRISE_FEATURE,
             Self::InvalidToken => &INVALID_TOKEN,
             Self::Conflict { .. } => &CONFLICT,
@@ -364,8 +383,32 @@ impl ApiError {
             Self::JobStateConflict { status } => job_state_detail(*status),
             Self::JobTransitionConflict { status } => job_transition_detail(*status),
             Self::OpeningStateConflict { status } => opening_state_detail(*status),
+            Self::PasswordRequired => "Creating an MCP key needs a password on this account.",
+            Self::McpKeyLimit => "You already have 5 live MCP keys. Revoke one first.",
             _ => self.kind().detail,
         }
+    }
+
+    /// The `code` member, for a problem type with more than one cause.
+    fn code(&self) -> Option<&'static str> {
+        match self {
+            Self::PasswordRequired => Some("password-required"),
+            Self::McpKeyLimit => Some("mcp_keys.limit"),
+            Self::WebhookLimit => Some("webhooks.limit"),
+            Self::WebhookUrlRejected { rule } => Some(rule.as_str()),
+            _ => None,
+        }
+    }
+
+    /// The Problem Details object of this error, built as the response body is: a tool error of
+    /// `/mcp` carries it.
+    pub(crate) fn problem_value(
+        &self,
+        instance: &str,
+        trace_id: Option<&str>,
+    ) -> serde_json::Value {
+        serde_json::from_slice(&problem_bytes(self, Some(instance), trace_id))
+            .expect("Problem Details always serialize")
     }
 
     fn retry_after(&self) -> Option<Duration> {
@@ -554,6 +597,12 @@ kinds! {
         "Single sign-on is unavailable for this organization and email domain.";
     SSO_PROVIDER_UNAVAILABLE: "sso-provider-unavailable", BAD_GATEWAY, "SSO Provider Unavailable",
         "The organization's identity provider is unavailable. Try again later.";
+    SCOPE_REQUIRED: "scope-required", FORBIDDEN, "Scope Required",
+        "This API key does not have the mcp:invoke scope. Use an MCP key.";
+    MCP_PROTOCOL_VERSION: "mcp-protocol-version", BAD_REQUEST, "Unsupported MCP Protocol Version",
+        "Use protocol version 2025-06-18 or 2025-11-25.";
+    NOT_ACCEPTABLE: "not-acceptable", NOT_ACCEPTABLE, "Not Acceptable",
+        "This resource answers with application/json only.";
     CSRF_REJECTED: "csrf-rejected", FORBIDDEN, "CSRF Rejected",
         "The request did not come from this application's origin.";
     FORBIDDEN: "forbidden", FORBIDDEN, "Forbidden",
@@ -642,6 +691,11 @@ pub struct ProblemDetails<'a> {
     status: u16,
     /// An `en-US` explanation that is safe to show to an end user.
     detail: &'a str,
+    /// The cause, on a problem type that has more than one, such as `password-required`; on
+    /// `webhook-url-rejected`, the URL rule.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    code: Option<&'a str>,
     /// The request path.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
@@ -650,11 +704,6 @@ pub struct ProblemDetails<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     trace_id: Option<&'a str>,
-    /// Which rule or limit was hit: on `webhook-url-rejected` the URL rule, and on some
-    /// `conflict` responses a stable code such as `webhooks.limit`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schema(nullable = false)]
-    code: Option<&'a str>,
     /// The invalid fields. Only on `validation-failed`.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
@@ -691,25 +740,16 @@ impl IntoResponse for ApiError {
     }
 }
 
-fn render(
-    error: &ApiError,
-    instance: Option<&str>,
-    trace_id: Option<&str>,
-    mut headers: HeaderMap,
-) -> Response {
+fn problem_bytes(error: &ApiError, instance: Option<&str>, trace_id: Option<&str>) -> Vec<u8> {
     let kind = error.kind();
     let body = ProblemDetails {
         problem_type: kind.problem_type,
         title: kind.title,
         status: kind.status.as_u16(),
         detail: error.detail(),
+        code: error.code(),
         instance,
         trace_id,
-        code: match error {
-            ApiError::WebhookLimit => Some("webhooks.limit"),
-            ApiError::WebhookUrlRejected { rule } => Some(rule.as_str()),
-            _ => None,
-        },
         errors: match error {
             ApiError::Validation(errors) | ApiError::JobNotReady(errors) => Some(errors),
             _ => None,
@@ -723,7 +763,7 @@ fn render(
             _ => None,
         },
     };
-    let bytes = match error {
+    match error {
         ApiError::ApplicationExists { application_id } => {
             serde_json::to_vec(&crate::pipeline_contract::PipelineIntakeConflict {
                 problem: body,
@@ -750,7 +790,17 @@ fn render(
         }
         _ => serde_json::to_vec(&body),
     }
-    .expect("Problem Details always serialize");
+    .expect("Problem Details always serialize")
+}
+
+fn render(
+    error: &ApiError,
+    instance: Option<&str>,
+    trace_id: Option<&str>,
+    mut headers: HeaderMap,
+) -> Response {
+    let kind = error.kind();
+    let bytes = problem_bytes(error, instance, trace_id);
     headers.remove(CONTENT_LENGTH);
     headers.insert(CONTENT_TYPE, HeaderValue::from_static(PROBLEM_JSON));
     if matches!(error, ApiError::PortalSessionChanged) {

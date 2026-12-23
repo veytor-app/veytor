@@ -57,20 +57,21 @@ FROM api_keys
     };
 }
 
-const GET: &str = select_key!("WHERE /*tenant*/organization_id = $1 AND id = $2");
+const GET: &str =
+    select_key!("WHERE /*tenant*/organization_id = $1 AND id = $2 AND kind = 'organization'");
 
 const LOCK: &str = select_key!(
-    "WHERE /*tenant*/organization_id = $1 AND id = $2
+    "WHERE /*tenant*/organization_id = $1 AND id = $2 AND kind = 'organization'
 FOR UPDATE"
 );
 
 const SHARE: &str = select_key!(
-    "WHERE /*tenant*/organization_id = $1 AND id = $2
+    "WHERE /*tenant*/organization_id = $1 AND id = $2 AND kind = 'organization'
 FOR SHARE"
 );
 
 const LIST: &str = select_key!(
-    "WHERE /*tenant*/organization_id = $1
+    "WHERE /*tenant*/organization_id = $1 AND kind = 'organization'
 ORDER BY created_at DESC, id"
 );
 
@@ -78,6 +79,7 @@ const NAME_TAKEN: &str = "\
 SELECT EXISTS (
     SELECT 1 FROM api_keys
     WHERE /*tenant*/organization_id = $1 AND name = $2 AND revoked_at IS NULL
+      AND kind = 'organization'
 )";
 
 const INSERT: &str = "\
@@ -91,7 +93,8 @@ INSERT INTO api_keys (
 
 const REVOKE: &str = "\
 UPDATE api_keys SET revoked_at = to_timestamp($3::float8 / 1000000)
-WHERE /*tenant*/organization_id = $1 AND id = $2 AND revoked_at IS NULL";
+WHERE /*tenant*/organization_id = $1 AND id = $2 AND revoked_at IS NULL
+  AND kind = 'organization'";
 
 fn read(row: &PgRow) -> Result<ApiKey, DbError> {
     let optional = |column: &str| -> Result<Option<Timestamp>, DbError> {

@@ -91,7 +91,7 @@ export function RequestCompletion({
           if (!mutation.isPending) setOpen(value);
         }}
       >
-        <DialogContent>
+        <DialogContent className="gap-4 p-6">
           <DialogTitle>{action}</DialogTitle>
           <DialogDescription>
             {t(erase ? "privacy.staffRecord.eraseWarning" : "privacy.staffRecord.downloadWarning")}

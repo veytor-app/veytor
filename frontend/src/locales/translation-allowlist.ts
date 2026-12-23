@@ -9,6 +9,7 @@ export const IDENTICAL_TRANSLATION_ALLOWLIST: readonly string[] = [
   "locale.en-US",
   "locale.pt-BR",
   // The US Employer Identification Number and the Brazilian CNPJ are named by their acronyms in both languages.
+  "settings.webhooks.title",
   "settings.businessUnits.taxIdKinds.ein",
   "settings.businessUnits.taxIdKinds.cnpj",
   // LLM provider brand names.
