@@ -1359,6 +1359,17 @@
         },
         "screening": {
           "read": "View screening sessions"
+        },
+        "offers": {
+          "read": "View offers",
+          "manage": "Manage offers",
+          "approve": "Approve offers"
+        },
+        "webhooks": {
+          "manage": "Manage webhooks"
+        },
+        "mcp_keys": {
+          "manage_own": "Manage own MCP keys"
         }
       },
       "inactive": "Inactive",

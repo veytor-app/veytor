@@ -1359,6 +1359,17 @@
         },
         "screening": {
           "read": "Ver sessões de triagem"
+        },
+        "offers": {
+          "read": "Ver propostas",
+          "manage": "Gerenciar propostas",
+          "approve": "Aprovar propostas"
+        },
+        "webhooks": {
+          "manage": "Gerenciar webhooks"
+        },
+        "mcp_keys": {
+          "manage_own": "Gerenciar as próprias chaves MCP"
         }
       },
       "inactive": "Inativo",
