@@ -122,8 +122,7 @@ impl Gate<'_> {
     async fn read(
         &self,
     ) -> Result<(Option<repository::DeliveryRow>, Option<EndpointRow>), DbError> {
-        let mut tx =
-            TenantTx::begin_read_committed(&self.dispatcher.pool, self.scope).await?;
+        let mut tx = TenantTx::begin_read_committed(&self.dispatcher.pool, self.scope).await?;
         let delivery = repository::get_delivery(&mut tx, self.delivery).await?;
         let endpoint = repository::get_endpoint(
             &mut tx,
@@ -245,7 +244,10 @@ impl Dispatcher {
                 .ok_or(DispatchError::Secret)?
                 .decrypt(
                     &claimed.endpoint.secret_ciphertext,
-                    &secret_context(organization, WebhookEndpointId::from_uuid(claimed.endpoint.id)),
+                    &secret_context(
+                        organization,
+                        WebhookEndpointId::from_uuid(claimed.endpoint.id),
+                    ),
                 )
                 .map_err(|_| DispatchError::Secret)?;
             signature(secret.expose(), self.clock.now().as_second(), &body)
@@ -275,7 +277,9 @@ impl Dispatcher {
             return Ok(None);
         };
         let due = delivery.status == "pending"
-            && delivery.next_attempt_at.is_some_and(|at| timestamp(at) <= now)
+            && delivery
+                .next_attempt_at
+                .is_some_and(|at| timestamp(at) <= now)
             && delivery.claimed_until.is_none_or(|at| timestamp(at) <= now);
         if !due {
             return Ok(None);
@@ -287,11 +291,9 @@ impl Dispatcher {
         }
         let token = Uuid::new_v4();
         let attempt = repository::claim(&mut tx, id, token, after(now, CLAIM), now).await?;
-        let endpoint = repository::get_endpoint(
-            &mut tx,
-            WebhookEndpointId::from_uuid(delivery.endpoint_id),
-        )
-        .await?;
+        let endpoint =
+            repository::get_endpoint(&mut tx, WebhookEndpointId::from_uuid(delivery.endpoint_id))
+                .await?;
         let event = repository::get_event(&mut tx, delivery.event_id).await?;
         let (Some(endpoint), Some(event)) = (endpoint, event) else {
             return Ok(None);

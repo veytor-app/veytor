@@ -29,8 +29,7 @@ use crate::routes::{
     code_channel, compliance_exports, countries, erasure, files, invitations, job_workflow, jobs,
     license, llm_credentials, organization, password_reset, phone_enrollment, pipeline, portal,
     portal_codes, privacy_requests, public_jobs, recorded_requests, recovery_code, roles,
-    scorecards, sso, users,
-    webhooks,
+    scorecards, sso, users, webhooks,
 };
 
 /// The fixed parts of the document. The version is the API contract's version, written here by

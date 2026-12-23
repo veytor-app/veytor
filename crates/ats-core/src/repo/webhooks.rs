@@ -7,9 +7,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::db::DbError;
-use crate::ids::{
-    BusinessUnitId, UserId, WebhookDeliveryId, WebhookEndpointId, WebhookEventId,
-};
+use crate::ids::{BusinessUnitId, UserId, WebhookDeliveryId, WebhookEndpointId, WebhookEventId};
 use crate::repo::{from_micros, micros, tenant_sql};
 use crate::tenancy::TenantTx;
 

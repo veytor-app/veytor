@@ -28,9 +28,9 @@ use ats_core::privacy::erasure::Erasure;
 use ats_core::privacy::jobs::DEFAULT_RETENTION_SWEEP_SCHEDULE;
 use ats_core::secret::Secret;
 use ats_core::secrets::SecretKeys;
+use ats_core::storage::{ConfiguredStore, StorageError, StorageSettings};
 use ats_core::webhooks::WebhookQueue;
 use ats_core::webhooks::settings::WebhookSettings;
-use ats_core::storage::{ConfiguredStore, StorageError, StorageSettings};
 use ats_workers::stage_entry::{StageEntryJob, StageEntrySettings};
 use ats_workers::webhook_transport::HttpWebhookTransport;
 use ats_workers::webhooks::{DispatchQueue, WebhookWorkerSettings};
@@ -925,9 +925,10 @@ impl PreparedApi {
             }
         };
         self.state.deliver_notice = workers.deliver_notice().cloned();
-        self.state.webhook_queue = Arc::new(OnceCell::new_with(Some(
-            Arc::new(workers.webhook_queue().clone()) as Arc<dyn WebhookQueue>,
-        )));
+        self.state.webhook_queue = Arc::new(OnceCell::new_with(Some(Arc::new(
+            workers.webhook_queue().clone(),
+        )
+            as Arc<dyn WebhookQueue>)));
         if let Some(queue) = workers.stage_entry() {
             self.state.stage_entry = Arc::new(OnceCell::new_with(Some(
                 Arc::new(queue.clone()) as Arc<dyn StageEntryDispatch>

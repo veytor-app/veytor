@@ -28,8 +28,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// The most of a response body that is read, then discarded.
 const MAX_RESPONSE_BYTES: usize = 4096;
 
-pub type Resolved<'a> =
-    Pin<Box<dyn Future<Output = std::io::Result<Vec<IpAddr>>> + Send + 'a>>;
+pub type Resolved<'a> = Pin<Box<dyn Future<Output = std::io::Result<Vec<IpAddr>>> + Send + 'a>>;
 
 /// Name resolution, asked once per attempt.
 pub trait Resolver: Send + Sync {
@@ -138,8 +137,8 @@ impl HttpWebhookTransport {
         if !attempt.target.https() {
             return Ok(Box::new(connected));
         }
-        let name = ServerName::try_from(attempt.target.host().to_owned())
-            .map_err(|_| SendError::Tls)?;
+        let name =
+            ServerName::try_from(attempt.target.host().to_owned()).map_err(|_| SendError::Tls)?;
         let stream = self
             .tls
             .connect(name, connected)

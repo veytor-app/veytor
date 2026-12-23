@@ -226,7 +226,10 @@ async fn the_secret_is_shown_once_stored_encrypted_and_rotated() {
     let world = World::new().await;
     let created = world.endpoint(URL).await;
     let secret = created["secret"].as_str().unwrap();
-    assert!(secret.starts_with("whsec_") && secret.len() == 58, "{secret}");
+    assert!(
+        secret.starts_with("whsec_") && secret.len() == 58,
+        "{secret}"
+    );
 
     let read = world.ok("GET", &path(&created), None).await;
     assert!(read.get("secret").is_none());
@@ -277,13 +280,17 @@ async fn refused_requests_store_nothing() {
         (ORIGIN, "own_origin"),
     ] {
         let body = json!({ "url": url, "events": ["job.approval_requested"] });
-        let response = world.call("POST", "/v1/webhook-endpoints", Some(body)).await;
+        let response = world
+            .call("POST", "/v1/webhook-endpoints", Some(body))
+            .await;
         assert_eq!(response.status, 422, "{url}: {}", response.text);
         assert_eq!(response.json()["code"], rule, "{url}");
     }
     for events in [json!([]), json!(["webhook.test"])] {
         let body = json!({ "url": URL, "events": events });
-        let response = world.call("POST", "/v1/webhook-endpoints", Some(body)).await;
+        let response = world
+            .call("POST", "/v1/webhook-endpoints", Some(body))
+            .await;
         assert_eq!(response.status, 422, "{}", response.text);
     }
 
@@ -309,7 +316,9 @@ async fn refused_requests_store_nothing() {
     for _ in 0..10 {
         world.endpoint(URL).await;
     }
-    let eleventh = world.call("POST", "/v1/webhook-endpoints", Some(body)).await;
+    let eleventh = world
+        .call("POST", "/v1/webhook-endpoints", Some(body))
+        .await;
     assert_eq!(eleventh.status, 409, "{}", eleventh.text);
     assert_eq!(eleventh.json()["code"], "webhooks.limit");
 }
@@ -327,14 +336,7 @@ async fn only_an_owner_or_admin_of_the_organization_manages_endpoints() {
     )
     .await;
     let member = common::session_for(&world.app.pool, world.organization, member).await;
-    let denied = call(
-        &world.router,
-        "GET",
-        "/v1/webhook-endpoints",
-        &member,
-        None,
-    )
-    .await;
+    let denied = call(&world.router, "GET", "/v1/webhook-endpoints", &member, None).await;
     assert_eq!(denied.status, 403, "{}", denied.text);
 
     let (other, _) = testing::create_organization(&world.app.pool, "other").await;
@@ -425,9 +427,7 @@ async fn a_rolled_back_submission_writes_nothing() {
         trace_id: None,
         now: ats_core::ai::Clock::now(world.app.clock.as_ref()),
     };
-    let id = ats_core::ids::JobId::from_uuid(
-        Uuid::parse_str(job["id"].as_str().unwrap()).unwrap(),
-    );
+    let id = ats_core::ids::JobId::from_uuid(Uuid::parse_str(job["id"].as_str().unwrap()).unwrap());
     workflow::submit(&mut tx, &ctx, id, &queue).await.unwrap();
     // The transaction fails after the emit.
     drop(tx);
@@ -536,16 +536,56 @@ async fn each_outcome_retries_or_fails_as_specified() {
     let endpoint = world.endpoint(URL).await;
     for (outcome, status, error, wait) in [
         (response(204, None), "succeeded", Value::Null, None),
-        (response(408, None), "pending", json!("http_status"), Some(60)),
-        (response(429, Some("3600")), "pending", json!("http_status"), Some(3600)),
-        (response(429, Some("999999")), "pending", json!("http_status"), Some(21600)),
+        (
+            response(408, None),
+            "pending",
+            json!("http_status"),
+            Some(60),
+        ),
+        (
+            response(429, Some("3600")),
+            "pending",
+            json!("http_status"),
+            Some(3600),
+        ),
+        (
+            response(429, Some("999999")),
+            "pending",
+            json!("http_status"),
+            Some(21600),
+        ),
         (response(400, None), "failed", json!("http_status"), None),
         (response(302, None), "failed", json!("redirect"), None),
-        (Outcome::Failed(SendError::Timeout), "pending", json!("timeout"), Some(60)),
-        (Outcome::Failed(SendError::Connect), "pending", json!("connect"), Some(60)),
-        (Outcome::Failed(SendError::Dns), "pending", json!("dns"), Some(60)),
-        (Outcome::Failed(SendError::Tls), "pending", json!("tls"), Some(60)),
-        (Outcome::Failed(SendError::BlockedAddress), "failed", json!("blocked_address"), None),
+        (
+            Outcome::Failed(SendError::Timeout),
+            "pending",
+            json!("timeout"),
+            Some(60),
+        ),
+        (
+            Outcome::Failed(SendError::Connect),
+            "pending",
+            json!("connect"),
+            Some(60),
+        ),
+        (
+            Outcome::Failed(SendError::Dns),
+            "pending",
+            json!("dns"),
+            Some(60),
+        ),
+        (
+            Outcome::Failed(SendError::Tls),
+            "pending",
+            json!("tls"),
+            Some(60),
+        ),
+        (
+            Outcome::Failed(SendError::BlockedAddress),
+            "failed",
+            json!("blocked_address"),
+            None,
+        ),
     ] {
         let sent = world
             .ok("POST", &format!("{}/test", path(&endpoint)), None)

@@ -452,9 +452,9 @@ impl Workers {
         };
         let webhook_queue = webhooks::DispatchQueue::build(pool.clone()).await?;
         let webhook_handles = match settings.webhooks {
-            Some(webhooks) => Some(
-                webhooks::start(pool, webhooks, settings.clock, webhook_queue.clone()).await?,
-            ),
+            Some(webhooks) => {
+                Some(webhooks::start(pool, webhooks, settings.clock, webhook_queue.clone()).await?)
+            }
             None => None,
         };
         let mut handles = vec![

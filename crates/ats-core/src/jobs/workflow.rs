@@ -26,11 +26,11 @@ use crate::jobs::drafts::JobIssue;
 use crate::jobs::guardrail::{ComplianceReport, JobGuardrail};
 use crate::jobs::{ApprovalDecision, JobContent, JobStatus, OpeningStatus};
 use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject, TraceId};
-use crate::webhooks::{self, GateEvent, WebhookQueue};
 use crate::repo;
 use crate::repo::candidates::CreatedBy;
 use crate::repo::jobs::{Job, Opening};
 use crate::tenancy::TenantTx;
+use crate::webhooks::{self, GateEvent, WebhookQueue};
 
 pub mod openings;
 #[path = "../repo/job_workflow.rs"]

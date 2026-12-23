@@ -139,7 +139,8 @@ impl WebhookSettings {
             return Err(UrlRule::Length);
         }
         let url = Url::parse(raw).map_err(|_| UrlRule::Scheme)?;
-        let scheme_accepted = url.scheme() == "https" || (self.allow_http && url.scheme() == "http");
+        let scheme_accepted =
+            url.scheme() == "https" || (self.allow_http && url.scheme() == "http");
         if !scheme_accepted || host_of(&url).is_empty() {
             return Err(UrlRule::Scheme);
         }

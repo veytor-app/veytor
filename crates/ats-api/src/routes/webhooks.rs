@@ -7,9 +7,7 @@ use ats_core::ids::{UserId, WebhookDeliveryId, WebhookEndpointId};
 use ats_core::privacy::audit::TraceId;
 use ats_core::repo::webhooks::{DeliveryRow, EndpointRow, timestamp};
 use ats_core::secret::Secret;
-use ats_core::webhooks::endpoints::{
-    self, Context, EndpointChange, EndpointError, NewEndpoint,
-};
+use ats_core::webhooks::endpoints::{self, Context, EndpointChange, EndpointError, NewEndpoint};
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -198,11 +196,7 @@ fn manager(ctx: &AuthContext) -> Result<UserId, ApiError> {
     ctx.user_id().ok_or(ApiError::Forbidden)
 }
 
-fn context(
-    state: &AppState,
-    request_id: &Option<Extension<RequestId>>,
-    by: UserId,
-) -> Context {
+fn context(state: &AppState, request_id: &Option<Extension<RequestId>>, by: UserId) -> Context {
     Context {
         by,
         trace_id: TraceId::parse(trace_id(request_id)),
@@ -529,9 +523,9 @@ pub async fn list_webhook_deliveries(
     let id = endpoint_id(&raw)?;
     let Query(query) = query.map_err(|_| ApiError::MalformedRequest)?;
     let status = query.status.as_deref();
-    if status.is_some_and(|status| {
-        !["pending", "succeeded", "failed", "cancelled"].contains(&status)
-    }) {
+    if status
+        .is_some_and(|status| !["pending", "succeeded", "failed", "cancelled"].contains(&status))
+    {
         return Err(ApiError::MalformedRequest);
     }
     let before = query
