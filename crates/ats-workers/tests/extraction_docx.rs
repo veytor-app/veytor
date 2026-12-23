@@ -2,6 +2,7 @@
 
 use std::io::Write as _;
 
+use ats_core::resumes::{HiddenTextLimit, PageSpan};
 use ats_workers::extraction::{ExtractError, docx};
 use zip::write::SimpleFileOptions;
 
@@ -468,4 +469,83 @@ fn a_text_box_is_read_as_far_as_it_shows() {
         "Seen\nBoxed\nOver"
     );
     assert_eq!(source_text(&text_box((20_000, 5000), "")), "Seen");
+}
+
+fn limits(parts: &[(&str, &str)], body: &str) -> Vec<HiddenTextLimit> {
+    let document = format!(
+        r#"<w:document xmlns:w="{W}" {NAMESPACES} {DRAWING} xmlns:v="urn:schemas-microsoft-com:vml"><w:body>{body}</w:body></w:document>"#
+    );
+    let mut all = vec![("word/document.xml", document.as_str())];
+    all.extend_from_slice(parts);
+    docx::extract(&package(&all)).unwrap().unchecked
+}
+
+/// Spec §6.2: the closed list of DOCX limits.
+#[test]
+fn each_limit_is_reported_with_its_code() {
+    use HiddenTextLimit::{
+        EmbeddedFont, MultiShapeCover, PictureBackground, UnplacedLine, VmlShape,
+    };
+    let text = paragraph(&run("", "Seen"));
+    assert_eq!(limits(&[], &text), Vec::new());
+
+    let picture = r#"<pic:pic><pic:blipFill/></pic:pic>"#;
+    let under = text.clone() + &paragraph(&band(1, 600, picture));
+    assert_eq!(limits(&[], &under), [PictureBackground]);
+    let pattern = paragraph(&format!(
+        r#"<w:pPr><w:shd w:val="pct50" w:color="000000" w:fill="FFFFFF"/></w:pPr>{}"#,
+        run("", "Seen")
+    ));
+    assert_eq!(limits(&[], &pattern), [PictureBackground]);
+
+    // Two shapes that only together cover the first line.
+    let left = anchored(0, (1000, 1440), (600, 260), &rectangle("FFFFFF", 100_000));
+    let right = anchored(0, (1600, 1440), (9000, 260), &rectangle("FFFFFF", 100_000));
+    let covered = paragraph(&run("", "Seen words")) + &paragraph(&(left + &right));
+    assert_eq!(limits(&[], &covered), [MultiShapeCover]);
+
+    let vml = text.clone() + &paragraph("<w:r><w:pict><v:shape/></w:pict></w:r>");
+    assert_eq!(limits(&[], &vml), [VmlShape]);
+
+    let table = format!(
+        r#"<w:fonts xmlns:w="{W}"><w:font w:name="Own"><w:embedRegular/></w:font></w:fonts>"#
+    );
+    assert_eq!(
+        limits(&[("word/fontTable.xml", &table)], &text),
+        [EmbeddedFont]
+    );
+
+    let floating = format!(
+        r#"<w:tbl><w:tblPr><w:tblpPr w:tblpY="200"/></w:tblPr><w:tr><w:tc>{text}</w:tc></w:tr></w:tbl>"#
+    );
+    assert_eq!(limits(&[], &floating), [UnplacedLine]);
+    let odd = anchored(0, (6000, 9000), (100, 100), picture)
+        .replace(r#"relativeFrom="page""#, r#"relativeFrom="insideMargin""#);
+    assert_eq!(
+        limits(&[], &(text.clone() + &paragraph(&odd))),
+        [UnplacedLine]
+    );
+}
+
+#[test]
+fn a_solid_shading_is_painted_in_its_pattern_colour() {
+    // Black text on what looks like a white fill, painted black by the solid pattern.
+    let solid =
+        r#"<w:color w:val="000000"/><w:shd w:val="solid" w:color="000000" w:fill="FFFFFF"/>"#;
+    assert_hidden(&paragraph(&run(solid, "Secret")));
+}
+
+/// Spec §5.1: one page for DOCX, in UTF-16 offsets.
+#[test]
+fn the_page_map_has_one_page() {
+    let body = paragraph(&run("", "a\u{1F600}")) + &paragraph(&run("", "b"));
+    let extraction = docx::extract(&package(&[("word/document.xml", &document(&body))])).unwrap();
+    assert_eq!(
+        extraction.page_map,
+        [PageSpan {
+            page: 1,
+            start: 0,
+            end: 5
+        }]
+    );
 }

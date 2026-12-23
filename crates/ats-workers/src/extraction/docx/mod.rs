@@ -5,8 +5,8 @@ use std::collections::HashMap;
 use std::io::{Cursor, Read};
 
 use ats_core::resumes::{
-    MIN_CONTRAST_RATIO, MIN_COVERED_OPACITY, MIN_EFFECTIVE_SIZE_PT, MIN_HORIZONTAL_SCALE,
-    MIN_OPACITY,
+    HiddenTextLimit, MIN_CONTRAST_RATIO, MIN_COVERED_OPACITY, MIN_EFFECTIVE_SIZE_PT,
+    MIN_HORIZONTAL_SCALE, MIN_OPACITY, PageSpan,
 };
 use roxmltree::{Document, Node};
 use zip::ZipArchive;
@@ -84,8 +84,11 @@ pub fn extract(bytes: &[u8]) -> Result<Extraction, ExtractError> {
         .map(|styles| Styles::read(styles, &theme))
         .unwrap_or_default();
     let settings = settings.as_deref().map(parse).transpose()?;
-    let page = settings
-        .filter(|settings| child(settings.root_element(), "displayBackgroundShape").is_some())
+    let settings_shown = settings
+        .as_ref()
+        .is_some_and(|settings| child(settings.root_element(), "displayBackgroundShape").is_some());
+    let page = Some(())
+        .filter(|()| settings_shown)
         .and_then(|_| page_background(document.root_element(), &theme))
         .unwrap_or(WHITE);
 
@@ -104,9 +107,44 @@ pub fn extract(bytes: &[u8]) -> Result<Extraction, ExtractError> {
         shapes: Vec::new(),
         boxes: 0,
         characters: 0,
+        unchecked: Vec::new(),
     };
     reader.blocks(body, &mut flow, None, 0)?;
-    emit(&reader.items, &reader.shapes, page)
+    if fonts
+        .as_deref()
+        .is_some_and(|fonts| fonts.contains(":embed"))
+    {
+        note(&mut reader.unchecked, HiddenTextLimit::EmbeddedFont);
+    }
+    if settings_shown && child(document.root_element(), "background").is_some_and(has_elements) {
+        note(&mut reader.unchecked, HiddenTextLimit::PictureBackground);
+    }
+    if styles_document
+        .as_ref()
+        .is_some_and(|styles| styles.descendants().any(is_pattern))
+    {
+        note(&mut reader.unchecked, HiddenTextLimit::PictureBackground);
+    }
+    emit(&reader.items, &reader.shapes, page, reader.unchecked)
+}
+
+fn note(limits: &mut Vec<HiddenTextLimit>, limit: HiddenTextLimit) {
+    if !limits.contains(&limit) {
+        limits.push(limit);
+    }
+}
+
+fn has_elements(node: Node<'_, '_>) -> bool {
+    !elements(node).is_empty()
+}
+
+/// Whether this is a shading that paints a pattern, which is no one colour.
+fn is_pattern(node: Node<'_, '_>) -> bool {
+    is_w(node, "shd")
+        && !matches!(
+            value(node, "val"),
+            None | Some("clear" | "solid" | "nil" | "none")
+        )
 }
 
 /// The sections of the body in order: each ends at the paragraph that holds its properties,
@@ -145,15 +183,57 @@ fn sections(body: Node<'_, '_>) -> Vec<Section> {
 
 /// The second pass: with every line and shape placed, judges what lies under and over each
 /// piece and collects the text.
-fn emit(items: &[Item], shapes: &[Shape], page: Rgb) -> Result<Extraction, ExtractError> {
+fn emit(
+    items: &[Item],
+    shapes: &[Shape],
+    page: Rgb,
+    mut unchecked: Vec<HiddenTextLimit>,
+) -> Result<Extraction, ExtractError> {
     let mut text = Collector::default();
     for item in items {
         match item {
-            Item::Piece(piece) => text.push(&piece.text, !shows(piece, shapes, page))?,
+            Item::Piece(piece) => {
+                let shown = shows(piece, shapes, page);
+                if shown && !piece.text.trim().is_empty() {
+                    for limit in limits_at(piece, shapes) {
+                        note(&mut unchecked, limit);
+                    }
+                }
+                text.push(&piece.text, !shown)?;
+            }
             Item::EndLine => text.end_line(),
         }
     }
-    text.finish()
+    let mut extraction = text.finish()?;
+    let end = extraction.source_text.encode_utf16().count();
+    extraction.page_map = vec![PageSpan {
+        page: 1,
+        start: 0,
+        end: u32::try_from(end).map_err(|_| ExtractError::TooLarge)?,
+    }];
+    extraction.unchecked = unchecked;
+    Ok(extraction)
+}
+
+/// The limits the shapes around a visible line bring.
+fn limits_at(piece: &Piece, shapes: &[Shape]) -> impl Iterator<Item = HiddenTextLimit> {
+    let near = || {
+        shapes
+            .iter()
+            .filter(|shape| shape.page == piece.page && shape.area.overlaps(piece.line))
+    };
+    let picture = near().any(|shape| shape.color.is_none() && (shape.behind || shape.z > piece.z));
+    let buried = piece.line.buried(
+        near()
+            .filter(|shape| !shape.behind && shape.z > piece.z && shape.alpha >= COVERS)
+            .map(|shape| shape.area),
+    );
+    [
+        picture.then_some(HiddenTextLimit::PictureBackground),
+        buried.then_some(HiddenTextLimit::MultiShapeCover),
+    ]
+    .into_iter()
+    .flatten()
 }
 
 /// Whether a reader sees `piece`: not covered, and in contrast with what is under it.
@@ -277,6 +357,17 @@ fn value<'a>(node: Node<'a, '_>, name: &str) -> Option<&'a str> {
 /// The fill of the `w:shd` in a properties element, its theme fill first.
 fn shading(properties: Option<Node<'_, '_>>, theme: &Theme) -> Option<Rgb> {
     let shade = child(properties?, "shd")?;
+    // A solid pattern paints its colour over the whole fill.
+    if value(shade, "val") == Some("solid") {
+        return theme
+            .resolve(
+                value(shade, "themeColor"),
+                value(shade, "themeTint"),
+                value(shade, "themeShade"),
+            )
+            .or_else(|| value(shade, "color").and_then(Rgb::parse))
+            .or(Some(BLACK));
+    }
     theme
         .resolve(
             value(shade, "themeFill"),
@@ -613,6 +704,7 @@ struct Reader<'a> {
     boxes: usize,
     /// The characters laid out, so that the limit stops the first pass too.
     characters: usize,
+    unchecked: Vec<HiddenTextLimit>,
 }
 
 impl Reader<'_> {
@@ -628,6 +720,12 @@ impl Reader<'_> {
             return Err(ExtractError::Unreadable);
         }
         for node in elements(node) {
+            if is_pattern(node) {
+                note(&mut self.unchecked, HiddenTextLimit::PictureBackground);
+            }
+            if is_w(node, "tblpPr") {
+                note(&mut self.unchecked, HiddenTextLimit::UnplacedLine);
+            }
             if is_w(node, "p") {
                 self.paragraph_block(node, flow, cell, depth)?;
             } else if is_w(node, "tr") {
@@ -742,6 +840,19 @@ impl Reader<'_> {
         depth: usize,
     ) -> Result<(), ExtractError> {
         let paragraph = self.paragraph(node, cell);
+        if let Some(properties) = child(node, "pPr") {
+            if child(properties, "shd").is_some_and(is_pattern) {
+                note(&mut self.unchecked, HiddenTextLimit::PictureBackground);
+            }
+            // A frame placed by coordinates is not where the flow puts it.
+            if child(properties, "framePr").is_some_and(|frame| {
+                ["x", "y", "xAlign", "yAlign"]
+                    .iter()
+                    .any(|name| value(frame, name).is_some())
+            }) {
+                note(&mut self.unchecked, HiddenTextLimit::UnplacedLine);
+            }
+        }
         self.squeezed = self.squeezed_regions(node, &paragraph);
         let properties = paragraph.properties;
         if properties.page_break_before == Some(true) {
@@ -922,6 +1033,12 @@ impl Reader<'_> {
         open: &mut Open<'n, 'input>,
         flow: &mut Flow,
     ) -> Result<(), ExtractError> {
+        if child(node, "rPr")
+            .and_then(|properties| child(properties, "shd"))
+            .is_some_and(is_pattern)
+        {
+            note(&mut self.unchecked, HiddenTextLimit::PictureBackground);
+        }
         let effective = self.effective(node, &open.paragraph);
         let squeezed = child(node, "rPr")
             .and_then(|properties| child(properties, "fitText"))
@@ -979,6 +1096,7 @@ impl Reader<'_> {
                     self.drawing(content, open, flow);
                 } else if is_w(content, "pict") {
                     // A VML text box is read where it is met.
+                    note(&mut self.unchecked, HiddenTextLimit::VmlShape);
                     open.boxes.extend(
                         content
                             .descendants()
@@ -1029,7 +1147,11 @@ impl Reader<'_> {
                 anchor,
                 fill,
                 text_boxes,
+                unplaced,
             } = drawing::read(node, flow, &self.theme);
+            if unplaced {
+                note(&mut self.unchecked, HiddenTextLimit::UnplacedLine);
+            }
             if let (Some(anchor), Some(fill)) = (anchor, fill) {
                 self.shapes.push(Shape {
                     page: flow.page,

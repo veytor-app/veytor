@@ -1,6 +1,7 @@
 //! What both extractors give, and the character rules of every format (spec §6.2).
 
 use ats_core::ai::sanitize::is_removed;
+use ats_core::resumes::{HiddenTextLimit, PageSpan};
 
 /// The most characters read from one document, hidden ones included (ADR 0016 A1).
 pub const MAX_CHARACTERS: usize = 200_000;
@@ -25,6 +26,10 @@ pub struct Extraction {
     pub hidden_text_removed: usize,
     /// Those characters, in reading order: the excerpt of the `hidden_text` warning.
     pub hidden_text: String,
+    /// The span of each page in `source_text`, in UTF-16 units.
+    pub page_map: Vec<PageSpan>,
+    /// The limits of the hidden text rules the document uses, each once.
+    pub unchecked: Vec<HiddenTextLimit>,
 }
 
 /// Collects the runs of a document into an [`Extraction`], within the character limit.

@@ -27,7 +27,51 @@ impl Rect {
         self.x0 <= other.x0 && self.y0 <= other.y0 && self.x1 >= other.x1 && self.y1 >= other.y1
     }
 
-    fn overlaps(self, other: Self) -> bool {
+    /// What of `self` lies outside `other`, as rectangles.
+    fn without(self, other: Self) -> Vec<Self> {
+        if !self.overlaps(other) {
+            return vec![self];
+        }
+        let (top, bottom) = (self.y0.max(other.y0), self.y1.min(other.y1));
+        [
+            Self { y1: top, ..self },
+            Self { y0: bottom, ..self },
+            Self {
+                x1: other.x0,
+                y0: top,
+                y1: bottom,
+                ..self
+            },
+            Self {
+                x0: other.x1,
+                y0: top,
+                y1: bottom,
+                ..self
+            },
+        ]
+        .into_iter()
+        .filter(|part| part.x0 < part.x1 && part.y0 < part.y1)
+        .collect()
+    }
+
+    /// Whether `areas` together leave nothing of `self` showing.
+    pub(super) fn buried(self, areas: impl Iterator<Item = Self>) -> bool {
+        /// Past this many fragments, the answer is taken to be no.
+        const MAX_PARTS: usize = 64;
+        let mut left = vec![self];
+        for area in areas {
+            left = left
+                .into_iter()
+                .flat_map(|part| part.without(area))
+                .collect();
+            if left.is_empty() || left.len() > MAX_PARTS {
+                break;
+            }
+        }
+        left.is_empty()
+    }
+
+    pub(super) fn overlaps(self, other: Self) -> bool {
         self.x0 < other.x1 && other.x0 < self.x1 && self.y0 < other.y1 && other.y0 < self.y1
     }
 }

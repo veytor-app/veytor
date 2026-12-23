@@ -18,6 +18,8 @@ pub(super) struct Drawing<'a, 'input> {
     pub(super) anchor: Option<Anchor>,
     pub(super) fill: Option<Fill>,
     pub(super) text_boxes: Vec<TextBox<'a, 'input>>,
+    /// Whether the estimate cannot place it, or a part of it.
+    pub(super) unplaced: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -127,6 +129,10 @@ pub(super) fn read<'a, 'input>(
         anchor,
         fill: None,
         text_boxes: Vec::new(),
+        unplaced: ["positionH", "positionV"]
+            .iter()
+            .filter_map(|axis| named(node, axis))
+            .any(|position| !is_placed(position)),
     };
     for graphic in data.into_iter().flat_map(elements) {
         match graphic.tag_name().name() {
@@ -136,15 +142,30 @@ pub(super) fn read<'a, 'input>(
                 drawing.text_boxes.extend(text_box(graphic, area));
             }
             // A group or a canvas: its text boxes are read at the place of the whole.
-            _ => drawing.text_boxes.extend(
-                graphic
-                    .descendants()
-                    .filter(|node| node.tag_name().name() == "wsp")
-                    .filter_map(|shape| text_box(shape, area)),
-            ),
+            "wgp" | "wpc" => {
+                drawing.unplaced = true;
+                drawing.text_boxes.extend(
+                    graphic
+                        .descendants()
+                        .filter(|node| node.tag_name().name() == "wsp")
+                        .filter_map(|shape| text_box(shape, area)),
+                );
+            }
+            // A chart or a diagram holds no body text.
+            _ => {}
         }
     }
     drawing
+}
+
+/// Whether [`offset`] knows what this position is relative to.
+fn is_placed(position: Node<'_, '_>) -> bool {
+    let relative = matches!(
+        position.attribute("relativeFrom"),
+        Some("page" | "margin" | "column" | "paragraph" | "line" | "character")
+    );
+    let aligned = named(position, "align").and_then(|node| node.text());
+    relative && !matches!(aligned, Some("inside" | "outside"))
 }
 
 fn picture(node: Node<'_, '_>) -> Fill {
