@@ -13,6 +13,7 @@
 mod digest;
 mod linkedin;
 mod phone;
+mod resolve;
 mod tax_id;
 #[cfg(test)]
 mod tests;
@@ -20,6 +21,7 @@ mod tests;
 pub use digest::{Digest, DigestKeys, KEY_VARIABLE, KeyError};
 pub use linkedin::{LinkedinError, normalize_linkedin_url};
 pub use phone::{PhoneError, normalize_phone};
+pub use resolve::{Decision, Holder, IdentityValues, identity_mismatch, resolve};
 pub use tax_id::{PersonTaxId, normalize_person_tax_id};
 
 use crate::country_packs::{CountryCode, CountryPackRegistry, TaxIdSubject};

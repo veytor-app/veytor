@@ -307,7 +307,7 @@ fn read(row: PgRow) -> Result<Job, DbError> {
             autopilot_mode: AutopilotMode::parse(&text("autopilot_mode")?)
                 .ok_or_else(|| unknown("jobs.autopilot_mode"))?,
         },
-        created_by: CreatedBy::from_json(&text("created_by")?)
+        created_by: CreatedBy::staff_from_json(&text("created_by")?)
             .ok_or_else(|| unknown("jobs.created_by"))?,
         created_at: from_micros(row.try_get("created_at")?),
         updated_at: from_micros(row.try_get("updated_at")?),

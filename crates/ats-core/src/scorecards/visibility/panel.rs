@@ -128,6 +128,7 @@ pub async fn set(
     let actor = match change.requested_by {
         CreatedBy::User(user) => Actor::User(user),
         CreatedBy::ApiKey(key) => Actor::ApiKey(key),
+        CreatedBy::Candidate(candidate) => Actor::Candidate(candidate),
     };
     repo::audit_logs::append(
         tx,

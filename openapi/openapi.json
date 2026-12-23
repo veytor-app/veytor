@@ -1921,6 +1921,12 @@
             },
             "type": "array"
           },
+          "application_submissions": {
+            "items": {
+              "$ref": "#/components/schemas/ExportSubmission"
+            },
+            "type": "array"
+          },
           "applications": {
             "items": {
               "$ref": "#/components/schemas/ExportApplication"
@@ -1953,6 +1959,12 @@
             "format": "date-time",
             "type": "string"
           },
+          "omitted": {
+            "items": {
+              "$ref": "#/components/schemas/ExportOmission"
+            },
+            "type": "array"
+          },
           "requests": {
             "items": {
               "$ref": "#/components/schemas/ExportRequest"
@@ -1961,6 +1973,10 @@
           },
           "scorecards": {
             "$ref": "#/components/schemas/ScorecardExport"
+          },
+          "status": {
+            "description": "`complete`, or `partial` when `omitted` says what was left out.",
+            "type": "string"
           },
           "version": {
             "format": "int32",
@@ -1979,7 +1995,10 @@
           "requests",
           "files",
           "applications",
-          "scorecards"
+          "scorecards",
+          "application_submissions",
+          "status",
+          "omitted"
         ],
         "type": "object"
       },
@@ -4633,6 +4652,10 @@
               "null"
             ]
           },
+          "notice": {
+            "description": "What this erasure does not reach. The same sentence whatever the data.",
+            "type": "string"
+          },
           "request_id": {
             "description": "The erasure request in the privacy request register.",
             "format": "uuid",
@@ -4644,7 +4667,8 @@
         },
         "required": [
           "request_id",
-          "status"
+          "status",
+          "notice"
         ],
         "type": "object"
       },
@@ -4808,6 +4832,22 @@
           "eu_ai_act"
         ],
         "type": "string"
+      },
+      "ExportAnswer": {
+        "properties": {
+          "answer": {
+            "description": "`yes` or `no`.",
+            "type": "string"
+          },
+          "question": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "question",
+          "answer"
+        ],
+        "type": "object"
       },
       "ExportApplication": {
         "properties": {
@@ -5013,6 +5053,10 @@
             "minimum": 0,
             "type": "integer"
           },
+          "submission_confirmed_at": {
+            "format": "date-time",
+            "type": "string"
+          },
           "url": {
             "description": "Signed URL valid for one hour.",
             "type": "string"
@@ -5022,7 +5066,8 @@
           "kind",
           "size_bytes",
           "url",
-          "expires_at"
+          "expires_at",
+          "submission_confirmed_at"
         ],
         "type": "object"
       },
@@ -5077,6 +5122,29 @@
           "version",
           "locale",
           "sha256"
+        ],
+        "type": "object"
+      },
+      "ExportOmission": {
+        "properties": {
+          "count": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "reason": {
+            "description": "`confirmed_under_previous_address`.",
+            "type": "string"
+          },
+          "section": {
+            "description": "`application_submissions`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "section",
+          "count",
+          "reason"
         ],
         "type": "object"
       },
@@ -5197,6 +5265,95 @@
           "from_stage",
           "to_stage",
           "moved_at"
+        ],
+        "type": "object"
+      },
+      "ExportSubmission": {
+        "description": "One application the candidate sent through a public form and confirmed.",
+        "properties": {
+          "answers": {
+            "items": {
+              "$ref": "#/components/schemas/ExportAnswer"
+            },
+            "type": "array"
+          },
+          "confirmed_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "confirmed_via": {
+            "description": "`email_link` or `phone_code`.",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "job_title": {
+            "type": "string"
+          },
+          "privacy_notice": {
+            "$ref": "#/components/schemas/ExportNoticeIdentity"
+          },
+          "purposes": {
+            "description": "Purposes the person ticked on the form and the confirmation granted.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "reference": {
+            "type": "string"
+          },
+          "submitted_contact": {
+            "$ref": "#/components/schemas/ExportSubmittedContact"
+          }
+        },
+        "required": [
+          "reference",
+          "job_title",
+          "created_at",
+          "confirmed_at",
+          "confirmed_via",
+          "submitted_contact",
+          "answers",
+          "privacy_notice",
+          "purposes"
+        ],
+        "type": "object"
+      },
+      "ExportSubmittedContact": {
+        "properties": {
+          "country_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "full_name": {
+            "type": "string"
+          },
+          "linkedin_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "full_name"
         ],
         "type": "object"
       },
@@ -7595,7 +7752,8 @@
             },
             "required": [
               "history",
-              "automation_runs"
+              "automation_runs",
+              "intake"
             ],
             "type": "object"
           }
@@ -8268,6 +8426,10 @@
           {
             "$ref": "#/components/schemas/PortalCodeUnits",
             "description": "Several units hold the number: choose one."
+          },
+          {
+            "$ref": "#/components/schemas/ApplicationConfirmation",
+            "description": "The code of an application: it is confirmed, and no portal session opens."
           }
         ]
       },
@@ -8539,7 +8701,7 @@
               },
               {
                 "$ref": "#/components/schemas/PrivacyRequestCompleteness",
-                "description": "Set on a completed export. Null otherwise."
+                "description": "Set on a completed export. Null otherwise. Absent in a phone session."
               }
             ]
           },
@@ -15411,7 +15573,7 @@
     },
     "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents": {
       "get": {
-        "description": "Fast Apply contract preview. Requires candidates.read.",
+        "description": "Requires `candidates.read`.",
         "operationId": "listCandidateDocuments",
         "parameters": [
           {
@@ -15485,15 +15647,15 @@
             "description": "Internal Error: the server could not complete the request."
           }
         },
+        "summary": "A candidate's documents, newest first.",
         "tags": [
           "candidates"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents/{document_id}/download": {
       "post": {
-        "description": "Fast Apply contract preview. Requires candidates.read.",
+        "description": "Requires `candidates.read`, and a viewer who is not masked.",
         "operationId": "downloadCandidateDocument",
         "parameters": [
           {
@@ -15584,12 +15746,22 @@
               }
             },
             "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable: object storage is not configured."
           }
         },
+        "summary": "A signed URL that reads one document for 5 minutes.",
         "tags": [
           "candidates"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/erasure": {
@@ -18425,7 +18597,7 @@
     },
     "/v1/business-units/{business_unit_id}/jobs/{job_id}/intake-drops": {
       "get": {
-        "description": "Fast Apply contract preview. Requires applications.read.",
+        "description": "Requires `applications.read`.",
         "operationId": "getJobIntakeDrops",
         "parameters": [
           {
@@ -18499,10 +18671,10 @@
             "description": "Internal Error: the server could not complete the request."
           }
         },
+        "summary": "How many submissions to a job were dropped, and whether today's email ceiling was reached.",
         "tags": [
           "fast-apply"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings": {
@@ -23392,7 +23564,6 @@
     },
     "/v1/portal/application-confirmations": {
       "post": {
-        "description": "Fast Apply contract preview. Requires Origin.",
         "operationId": "redeemApplicationConfirmation",
         "requestBody": {
           "content": {
@@ -23409,7 +23580,7 @@
             "description": "The confirmation session is open. Nothing is confirmed.",
             "headers": {
               "Set-Cookie": {
-                "description": "The `__Host-` confirmation session cookie.",
+                "description": "The `__Host-talvoro_confirmation` session cookie.",
                 "schema": {
                   "type": "string"
                 }
@@ -23424,7 +23595,17 @@
                 }
               }
             },
-            "description": "Invalid-token."
+            "description": "Invalid Token: the link is unknown, expired, or used."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: the request carries an `Authorization` header."
           },
           "403": {
             "content": {
@@ -23434,7 +23615,17 @@
                 }
               }
             },
-            "description": "Forbidden."
+            "description": "CSRF Rejected: `Origin` is missing or not the public origin. The link still works."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed."
           },
           "500": {
             "content": {
@@ -23445,17 +23636,27 @@
               }
             },
             "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable."
           }
         },
+        "summary": "Open the session of an application's confirmation link. It confirms nothing.",
         "tags": [
           "fast-apply"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/portal/application-submissions": {
       "get": {
-        "description": "Fast Apply contract preview. Requires a confirmation session, or a portal session opened by an email link.",
+        "description": "Requires a confirmation session, or a portal session opened by an email link.",
         "operationId": "listApplicationSubmissions",
         "responses": {
           "200": {
@@ -23466,7 +23667,7 @@
                 }
               }
             },
-            "description": "Success."
+            "description": "The unconfirmed submissions, newest first."
           },
           "401": {
             "content": {
@@ -23476,7 +23677,7 @@
                 }
               }
             },
-            "description": "Unauthenticated."
+            "description": "Unauthenticated: no such session, or it ended, or its candidate no longer holds the proven email."
           },
           "500": {
             "content": {
@@ -23487,17 +23688,27 @@
               }
             },
             "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable."
           }
         },
+        "summary": "List the applications waiting for confirmation under the proven email.",
         "tags": [
           "fast-apply"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/portal/application-submissions/{submission_id}/confirmation": {
       "post": {
-        "description": "Fast Apply contract preview. Requires a confirmation session, or a portal session opened by an email link. Requires Origin.",
+        "description": "Requires a confirmation session, or a portal session opened by an email link. Idempotent.",
         "operationId": "confirmApplicationSubmission",
         "parameters": [
           {
@@ -23519,7 +23730,7 @@
                 }
               }
             },
-            "description": "Success."
+            "description": "Confirmed."
           },
           "401": {
             "content": {
@@ -23539,7 +23750,7 @@
                 }
               }
             },
-            "description": "Forbidden."
+            "description": "CSRF Rejected: `Origin` is missing or not the public origin."
           },
           "404": {
             "content": {
@@ -23549,7 +23760,7 @@
                 }
               }
             },
-            "description": "Not found."
+            "description": "Unknown, older than 48 hours, or made under another email or unit."
           },
           "409": {
             "content": {
@@ -23559,7 +23770,7 @@
                 }
               }
             },
-            "description": "Submission-cap or job-state-conflict."
+            "description": "submission-cap or job-state-conflict. The submission is deleted."
           },
           "500": {
             "content": {
@@ -23570,12 +23781,22 @@
               }
             },
             "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable. Nothing was done; retry."
           }
         },
+        "summary": "Confirm one application with the email it was made under.",
         "tags": [
           "fast-apply"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/portal/capabilities": {
@@ -23893,7 +24114,7 @@
     },
     "/v1/portal/codes/verify": {
       "post": {
-        "description": "A correct code for a number that one candidate holds opens a portal session and sets the\n`__Host-talvoro_portal` cookie. For a number held in several units it opens none and lists the\nunits, each with a selection token. Every failure is the same `422 code.invalid`: a wrong,\nexpired, used, exhausted, revoked, throttled or unknown code, and one that was never sent.\n\nContract preview: the code of a Fast Apply submission confirms it, answers with `ApplicationConfirmation`, and sets no portal cookie.",
+        "description": "A correct code for a number that one candidate holds opens a portal session and sets the\n`__Host-talvoro_portal` cookie. For a number held in several units it opens none and lists the\nunits, each with a selection token. Every failure is the same `422 code.invalid`: a wrong,\nexpired, used, exhausted, revoked, throttled or unknown code, and one that was never sent.",
         "operationId": "verifyPortalCode",
         "requestBody": {
           "content": {
@@ -23914,7 +24135,7 @@
                 }
               }
             },
-            "description": "Signed in (the overview, with the cookie), or the units to choose from (no cookie).",
+            "description": "Signed in (the overview, with the cookie), the units to choose from, or the confirmation of an application (no cookie).",
             "headers": {
               "Set-Cookie": {
                 "description": "The `__Host-talvoro_portal` session cookie, when signed in.",
@@ -23943,6 +24164,16 @@
               }
             },
             "description": "CSRF Rejected: `Origin` is missing or not the public origin."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "submission-cap or job-state-conflict, for the code of an application. The submission is deleted."
           },
           "422": {
             "content": {
@@ -24978,14 +25209,14 @@
     },
     "/v1/portal/sessions/current": {
       "delete": {
-        "description": "Ends the current portal session and clears the cookie. Without a valid portal session it\nstill returns `204` and clears the cookie; a staff session is never touched. The request must\ncarry `Origin` equal to the public origin.",
+        "description": "Ends every applicant session the request's cookies name, the portal's and the confirmation's,\nand clears both cookies. Without a valid session it still returns `204`; a staff session is\nnever touched. The request must carry `Origin` equal to the public origin.",
         "operationId": "deleteCurrentPortalSession",
         "responses": {
           "204": {
-            "description": "Signed out, or there was no portal session. The cookie is cleared.",
+            "description": "Signed out, or there was no applicant session. Both cookies are cleared.",
             "headers": {
               "Set-Cookie": {
-                "description": "Clears the `__Host-talvoro_portal` cookie.",
+                "description": "Clears the `__Host-talvoro_portal` and `__Host-talvoro_confirmation` cookies.",
                 "schema": {
                   "type": "string"
                 }
@@ -25000,7 +25231,7 @@
                 }
               }
             },
-            "description": "CSRF Rejected: `Origin` is missing or not the public origin. The session is kept."
+            "description": "CSRF Rejected: `Origin` is missing or not the public origin. The sessions are kept."
           },
           "500": {
             "content": {
@@ -25020,10 +25251,10 @@
                 }
               }
             },
-            "description": "Service Unavailable: the session could not be checked in time: the candidate's record stayed locked by another change, or too many portal requests are in progress. The session and the cookie are kept; retry the request."
+            "description": "Service Unavailable: too many portal requests are in progress. The sessions and cookies are kept; retry the request."
           }
         },
-        "summary": "Sign out of the privacy portal.",
+        "summary": "Sign out of the privacy portal and of the application confirmation page.",
         "tags": [
           "portal"
         ]
@@ -25131,7 +25362,7 @@
     },
     "/v1/privacy/application-submission-erasures": {
       "post": {
-        "description": "Fast Apply contract preview. Requires a user session with organization-wide privacy.manage.",
+        "description": "Phone submissions are not selected: a number can be shared, so they expire on their own.",
         "operationId": "eraseApplicationSubmissions",
         "requestBody": {
           "content": {
@@ -25152,7 +25383,7 @@
                 }
               }
             },
-            "description": "Success."
+            "description": "How many submissions were deleted."
           },
           "401": {
             "content": {
@@ -25162,7 +25393,7 @@
                 }
               }
             },
-            "description": "Unauthenticated."
+            "description": "A staff session is required."
           },
           "403": {
             "content": {
@@ -25172,7 +25403,7 @@
                 }
               }
             },
-            "description": "Forbidden."
+            "description": "Requires a user with organization-wide privacy.manage."
           },
           "422": {
             "content": {
@@ -25202,13 +25433,13 @@
                 }
               }
             },
-            "description": "Retryable: service unavailable."
+            "description": "Retryable: too many erasures are in progress."
           }
         },
+        "summary": "Delete the unconfirmed submissions a person sent under an email, in every unit.",
         "tags": [
           "privacy"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/privacy/code-channel": {
@@ -25437,7 +25668,7 @@
     },
     "/v1/privacy/confirmation-emails": {
       "get": {
-        "description": "Fast Apply contract preview. Requires privacy.read.",
+        "description": "Requires `privacy.read`.",
         "operationId": "getConfirmationEmails",
         "responses": {
           "200": {
@@ -25481,13 +25712,13 @@
             "description": "Internal Error: the server could not complete the request."
           }
         },
+        "summary": "Today's confirmation emails against the organization's daily ceiling.",
         "tags": [
           "privacy"
-        ],
-        "x-contract-only": true
+        ]
       },
       "put": {
-        "description": "Fast Apply contract preview. Requires privacy.manage.",
+        "description": "Requires `privacy.manage`.",
         "operationId": "updateConfirmationEmails",
         "requestBody": {
           "content": {
@@ -25551,18 +25782,19 @@
             "description": "Internal Error: the server could not complete the request."
           }
         },
+        "summary": "Change the daily confirmation email ceiling, from 100 to 100,000.",
         "tags": [
           "privacy"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/public/organizations/{organization_slug}/application-codes": {
       "post": {
-        "description": "Fast Apply contract preview. Public. Requires Origin.",
+        "description": "Public: no credential. The answer has the same form whether or not a code is sent.",
         "operationId": "requestApplicationCode",
         "parameters": [
           {
+            "description": "The organization's slug.",
             "in": "path",
             "name": "organization_slug",
             "required": true,
@@ -25592,6 +25824,16 @@
             },
             "description": "Accepted. The same shape in every case."
           },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: the request carries an `Authorization` header."
+          },
           "403": {
             "content": {
               "application/problem+json": {
@@ -25600,7 +25842,7 @@
                 }
               }
             },
-            "description": "Forbidden."
+            "description": "CSRF Rejected."
           },
           "422": {
             "content": {
@@ -25610,7 +25852,7 @@
                 }
               }
             },
-            "description": "Validation failed."
+            "description": "Validation Failed."
           },
           "429": {
             "content": {
@@ -25620,12 +25862,14 @@
                 }
               }
             },
-            "description": "Rate limited.",
+            "description": "Rate Limited.",
             "headers": {
               "Retry-After": {
-                "description": "When the client may retry.",
+                "description": "Seconds until the limit resets.",
                 "schema": {
-                  "type": "string"
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
                 }
               }
             }
@@ -25641,10 +25885,10 @@
             "description": "Internal Error: the server could not complete the request."
           }
         },
+        "summary": "Send a new code for a phone submission.",
         "tags": [
           "fast-apply"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/public/organizations/{organization_slug}/career-sites": {
@@ -25934,10 +26178,11 @@
     },
     "/v1/public/organizations/{organization_slug}/jobs/{job_id}/application-form": {
       "get": {
-        "description": "Fast Apply contract preview. Public.",
+        "description": "Public: no credential. A job in any status but `open`, another organization's job, an unknown\njob, and an unknown organization all get the same `404`.",
         "operationId": "getApplicationForm",
         "parameters": [
           {
+            "description": "The organization's slug.",
             "in": "path",
             "name": "organization_slug",
             "required": true,
@@ -25946,6 +26191,7 @@
             }
           },
           {
+            "description": "The job's ID.",
             "in": "path",
             "name": "job_id",
             "required": true,
@@ -25955,7 +26201,7 @@
             }
           },
           {
-            "description": "en-US when absent.",
+            "description": "The notices' language. en-US when absent.",
             "in": "query",
             "name": "locale",
             "required": false,
@@ -25973,7 +26219,7 @@
                 }
               }
             },
-            "description": "Success."
+            "description": "The form."
           },
           "404": {
             "content": {
@@ -25983,7 +26229,7 @@
                 }
               }
             },
-            "description": "Not found."
+            "description": "Not Found: the same answer whatever the cause."
           },
           "500": {
             "content": {
@@ -25996,18 +26242,19 @@
             "description": "Internal Error: the server could not complete the request."
           }
         },
+        "summary": "The application form of an open job.",
         "tags": [
           "fast-apply"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/public/organizations/{organization_slug}/jobs/{job_id}/applications": {
       "post": {
-        "description": "Fast Apply contract preview. Public. Requires Origin.",
+        "description": "Public: no credential. The request must carry `Origin` equal to the public origin. Every\n`202` has the same form, whatever exists.",
         "operationId": "submitApplication",
         "parameters": [
           {
+            "description": "The organization's slug.",
             "in": "path",
             "name": "organization_slug",
             "required": true,
@@ -26016,6 +26263,7 @@
             }
           },
           {
+            "description": "The job's ID.",
             "in": "path",
             "name": "job_id",
             "required": true,
@@ -26046,6 +26294,16 @@
             },
             "description": "Accepted. The same shape in every case."
           },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: the request carries an `Authorization` header."
+          },
           "403": {
             "content": {
               "application/problem+json": {
@@ -26054,7 +26312,7 @@
                 }
               }
             },
-            "description": "Forbidden."
+            "description": "CSRF Rejected."
           },
           "404": {
             "content": {
@@ -26064,7 +26322,7 @@
                 }
               }
             },
-            "description": "Not found."
+            "description": "Not Found."
           },
           "409": {
             "content": {
@@ -26074,7 +26332,7 @@
                 }
               }
             },
-            "description": "Notice-changed or form-changed."
+            "description": "`notice-changed` or `form-changed`. Nothing was stored."
           },
           "413": {
             "content": {
@@ -26084,7 +26342,7 @@
                 }
               }
             },
-            "description": "Payload too large."
+            "description": "Payload Too Large."
           },
           "422": {
             "content": {
@@ -26094,7 +26352,7 @@
                 }
               }
             },
-            "description": "Validation-failed or unsupported-file."
+            "description": "`validation-failed` or `unsupported-file`."
           },
           "429": {
             "content": {
@@ -26104,12 +26362,14 @@
                 }
               }
             },
-            "description": "Rate limited.",
+            "description": "Rate Limited: 10 applications per address per hour.",
             "headers": {
               "Retry-After": {
-                "description": "When the client may retry.",
+                "description": "Seconds until the limit resets.",
                 "schema": {
-                  "type": "string"
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
                 }
               }
             }
@@ -26132,13 +26392,13 @@
                 }
               }
             },
-            "description": "Retryable: service unavailable."
+            "description": "Service Unavailable. Nothing was stored; retry later."
           }
         },
+        "summary": "Apply for an open job.",
         "tags": [
           "fast-apply"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/roles": {
@@ -27680,10 +27940,6 @@
     {
       "description": "Pipeline stages, applications, and stage moves.",
       "name": "pipeline"
-    },
-    {
-      "description": "Fast Apply contract preview.",
-      "name": "fast-apply"
     }
   ]
 }

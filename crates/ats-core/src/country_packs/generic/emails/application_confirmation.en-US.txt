@@ -1,0 +1,12 @@
+Confirm your application for {job_title}
+---
+Hello,
+
+We received an application for {job_title} at {unit_name}. Its reference is {reference}.
+
+{purposes}
+
+Open this link to see the application and confirm it:
+{link}
+
+Nothing is submitted and no consent is recorded until you confirm. This link works once and expires on {expires} (UTC). If you did not apply, you can ignore this email.

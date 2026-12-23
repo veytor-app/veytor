@@ -134,7 +134,12 @@ export function pipelineFixture(applicationCount = 1, screeningCount = 0) {
   const applications = new Map<string, Application>([
     [
       application.id,
-      { ...application, automation_runs: [], history: [transition(null, ids.applied, null, initialTime)] },
+      {
+        ...application,
+        automation_runs: [],
+        intake: null,
+        history: [transition(null, ids.applied, null, initialTime)],
+      },
     ],
   ]);
   for (let index = 1; index < applicationCount + screeningCount; index++) {
@@ -144,6 +149,7 @@ export function pipelineFixture(applicationCount = 1, screeningCount = 0) {
     applications.set(item.id, {
       ...item,
       automation_runs: [],
+      intake: null,
       history: [transition(null, destination, null, item.created_at)],
     });
   }
@@ -187,7 +193,7 @@ export function pipelineFixture(applicationCount = 1, screeningCount = 0) {
   function cardsIn(stageId: string): Card[] {
     return [...applications.values()]
       .filter((application) => application.stage_id === stageId)
-      .map(({ history: _, automation_runs: _runs, ...card }) => card)
+      .map(({ history: _, automation_runs: _runs, intake: _intake, ...card }) => card)
       .sort((left, right) => comparePositions(position(left), position(right)));
   }
 
@@ -311,7 +317,12 @@ export function pipelineFixture(applicationCount = 1, screeningCount = 0) {
         if (!first) return problem(409, "pipeline-not-ready");
         const enteredAt = tick();
         const newCard = card(nextId(), body.candidate_id, first.id, enteredAt);
-        const created = { ...newCard, automation_runs: [], history: [transition(null, first.id, null, enteredAt)] };
+        const created = {
+          ...newCard,
+          automation_runs: [],
+          intake: null,
+          history: [transition(null, first.id, null, enteredAt)],
+        };
         applications.set(created.id, created);
         return Response.json(created satisfies Application, { status: 201 });
       }
@@ -378,7 +389,7 @@ export function pipelineFixture(applicationCount = 1, screeningCount = 0) {
     if (candidateId && method === "GET") {
       const result = [...applications.values()]
         .filter((application) => application.candidate.id === candidateId)
-        .map(({ history: _, automation_runs: _runs, ...card }) => card);
+        .map(({ history: _, automation_runs: _runs, intake: _intake, ...card }) => card);
       return Response.json({ items: result } satisfies Schema["CandidateApplications"]);
     }
 

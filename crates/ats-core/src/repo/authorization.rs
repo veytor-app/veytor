@@ -19,7 +19,7 @@ use crate::tenancy::TenantTx;
 /// other; it cannot grant a lock that should not be held.
 fn authorization_key(user_id: UserId) -> i64 {
     let mut hasher = Sha256::new();
-    hasher.update(b"talvoro.authorization.v1\0");
+    hasher.update(b"veytor.authorization.v1\0");
     hasher.update(user_id.as_uuid().as_bytes());
     let digest = hasher.finalize();
     i64::from_be_bytes(digest[..8].try_into().expect("eight bytes"))

@@ -7,6 +7,7 @@
 
 use argon2::password_hash::rand_core::{OsRng, RngCore};
 use jiff::{SignedDuration, Timestamp};
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::auth::link_token::LinkToken;
@@ -74,7 +75,7 @@ pub struct SignInRequest {
 /// the row to `now` first. `false` when the bucket is empty; the row is then unchanged, so a
 /// refused request spends nothing. One statement, so parallel requests cannot pass the bucket.
 pub(crate) async fn take_issue_token(
-    tx: &mut SystemTx,
+    conn: &mut PgConnection,
     organization: OrganizationId,
     digest: &Digest,
     lane: BucketLane,
@@ -97,7 +98,7 @@ RETURNING 1";
         .bind(digest.as_bytes())
         .bind(lane.as_str())
         .bind(micros(now))
-        .fetch_optional(tx.conn())
+        .fetch_optional(conn)
         .await?;
     Ok(taken.is_some())
 }
@@ -111,52 +112,141 @@ RETURNING 1";
 pub async fn issue_sign_in(pool: &sqlx::PgPool, request: SignInRequest) -> Result<Issued, DbError> {
     let token = LinkToken::generate();
     let mut tx = SystemTx::begin_read_committed(pool).await?;
-    let locked: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock_shared($1)")
-        .bind(number_locks::key_of(&request.digest))
-        .fetch_one(tx.conn())
-        .await?;
-    if !locked
-        || !take_issue_token(
-            &mut tx,
-            request.organization,
-            &request.digest,
-            BucketLane::Public,
-            request.now,
-        )
-        .await?
+    if !admit(
+        tx.conn(),
+        request.organization,
+        &request.digest,
+        request.now,
+    )
+    .await?
     {
         tx.rollback().await?;
         return Ok(Issued::Decoy { token });
     }
-    let id = Uuid::new_v4();
-    let mut nonce = [0u8; 16];
-    OsRng.fill_bytes(&mut nonce);
-    let expires = request
-        .now
-        .checked_add(CHALLENGE_LIFETIME)
-        .unwrap_or(Timestamp::MAX);
-    sqlx::query(
-        "INSERT INTO identity_challenges
-    (id, organization_id, purpose, phone_digest, token_sha256, code_nonce, locale,
-     created_at, expires_at)
-VALUES ($1, $2, 'portal_sign_in', $3, $4, $5, $6,
-        to_timestamp($7::float8 / 1000000), to_timestamp($8::float8 / 1000000))",
-    )
-    .bind(id)
-    .bind(request.organization.as_uuid())
-    .bind(request.digest.as_bytes())
-    .bind(&token.hash()[..])
-    .bind(&nonce[..])
-    .bind(request.locale.as_str())
-    .bind(micros(request.now))
-    .bind(micros(expires))
-    .execute(tx.conn())
-    .await?;
+    let challenge = NewChallenge {
+        organization: request.organization,
+        digest: &request.digest,
+        submission_id: None,
+        token: &token,
+        locale: request.locale,
+        now: request.now,
+    };
+    let id = insert(tx.conn(), &challenge).await?;
     tx.commit().await?;
     Ok(Issued::Stored {
         challenge_id: id,
         token,
     })
+}
+
+/// A request for a `submission_confirm` code (career site spec §7.6).
+pub(crate) struct SubmissionCode<'a> {
+    pub organization: OrganizationId,
+    /// The digest of the submitted number.
+    pub digest: &'a Digest,
+    pub submission_id: Uuid,
+    pub token: &'a LinkToken,
+    pub locale: NoticeLocale,
+    pub now: Timestamp,
+}
+
+/// Stores a challenge for the submission and retires its earlier ones, when the request is inside
+/// the limits; otherwise changes nothing and returns `None`. The caller's transaction holds the
+/// submission row, which it takes before any challenge row.
+pub(crate) async fn issue_submission_confirm(
+    conn: &mut PgConnection,
+    request: &SubmissionCode<'_>,
+) -> Result<Option<Uuid>, DbError> {
+    // A guess locks its challenge and then the number's budget row, so the challenges this one
+    // may retire are locked before the budget row too (ADR 0014 A2).
+    sqlx::query(
+        "SELECT id FROM identity_challenges
+         WHERE organization_id = $1 AND submission_id = $2 AND used_at IS NULL
+         ORDER BY id FOR UPDATE",
+    )
+    .bind(request.organization.as_uuid())
+    .bind(request.submission_id)
+    .execute(&mut *conn)
+    .await?;
+    if !admit(conn, request.organization, request.digest, request.now).await? {
+        return Ok(None);
+    }
+    sqlx::query(
+        "UPDATE identity_challenges SET used_at = to_timestamp($3::float8 / 1000000)
+         WHERE organization_id = $1 AND submission_id = $2 AND used_at IS NULL",
+    )
+    .bind(request.organization.as_uuid())
+    .bind(request.submission_id)
+    .bind(micros(request.now))
+    .execute(&mut *conn)
+    .await?;
+    let challenge = NewChallenge {
+        organization: request.organization,
+        digest: request.digest,
+        submission_id: Some(request.submission_id),
+        token: request.token,
+        locale: request.locale,
+        now: request.now,
+    };
+    insert(conn, &challenge).await.map(Some)
+}
+
+/// The number lock, shared and without waiting, then one token of the issue bucket.
+async fn admit(
+    conn: &mut PgConnection,
+    organization: OrganizationId,
+    digest: &Digest,
+    now: Timestamp,
+) -> Result<bool, DbError> {
+    let locked: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock_shared($1)")
+        .bind(number_locks::key_of(digest))
+        .fetch_one(&mut *conn)
+        .await?;
+    Ok(locked && take_issue_token(conn, organization, digest, BucketLane::Public, now).await?)
+}
+
+struct NewChallenge<'a> {
+    organization: OrganizationId,
+    digest: &'a Digest,
+    submission_id: Option<Uuid>,
+    token: &'a LinkToken,
+    locale: NoticeLocale,
+    now: Timestamp,
+}
+
+async fn insert(conn: &mut PgConnection, challenge: &NewChallenge<'_>) -> Result<Uuid, DbError> {
+    let id = Uuid::new_v4();
+    let mut nonce = [0u8; 16];
+    OsRng.fill_bytes(&mut nonce);
+    let expires = challenge
+        .now
+        .checked_add(CHALLENGE_LIFETIME)
+        .unwrap_or(Timestamp::MAX);
+    let purpose = if challenge.submission_id.is_some() {
+        "submission_confirm"
+    } else {
+        "portal_sign_in"
+    };
+    sqlx::query(
+        "INSERT INTO identity_challenges
+    (id, organization_id, purpose, phone_digest, submission_id, token_sha256, code_nonce, locale,
+     created_at, expires_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
+        to_timestamp($9::float8 / 1000000), to_timestamp($10::float8 / 1000000))",
+    )
+    .bind(id)
+    .bind(challenge.organization.as_uuid())
+    .bind(purpose)
+    .bind(challenge.digest.as_bytes())
+    .bind(challenge.submission_id)
+    .bind(&challenge.token.hash()[..])
+    .bind(&nonce[..])
+    .bind(challenge.locale.as_str())
+    .bind(micros(challenge.now))
+    .bind(micros(expires))
+    .execute(conn)
+    .await?;
+    Ok(id)
 }
 
 /// The organization whose slug is `slug` (normalized by the caller), if any. A system-scope read

@@ -1,8 +1,7 @@
-//! ATS-002 I1 criterion 14 (ADR 0010 section 9): retention erases up to 100 candidates per
-//! transaction, so two batches can hold disjoint candidates (`SKIP LOCKED`) and still share phone
-//! numbers across units. A batch takes its candidate locks first and then the number locks of all
-//! its phones in ascending key order, so neither waits for the other in a cycle and neither rolls
-//! back.
+//! ATS-002 I1 criterion 14 (ADR 0010 section 9): two retention sweeps claim disjoint candidates
+//! (`SKIP LOCKED`) that share phone numbers across units. Each transaction erases one candidate
+//! (ADR 0014 A11), taking its candidate lock before its number lock, so neither sweep waits for
+//! the other in a cycle and neither rolls back.
 
 use ats_core::candidates::{CandidateDraft, ValidCandidate, ValidationContext, validate};
 use ats_core::country_packs::CountryCode;
@@ -69,9 +68,9 @@ fn number_locks_are_taken_in_one_ascending_order_whatever_the_candidate_order() 
     );
 }
 
-/// Two production sweeps lock disjoint candidates with the same numbers in opposing ID order.
+/// Two production sweeps claim disjoint candidates with the same numbers in opposing ID order.
 #[tokio::test]
-async fn two_overlapping_batches_sharing_numbers_in_different_orders_both_commit() {
+async fn two_overlapping_sweeps_sharing_numbers_in_different_orders_both_commit() {
     let test_db = TestDatabase::create().await;
     let pool = db::connect(&test_db.settings()).await.unwrap();
     db::migrate(&pool).await.unwrap();
@@ -136,11 +135,13 @@ async fn two_overlapping_batches_sharing_numbers_in_different_orders_both_commit
     testing::until_waiters_on_or_done(&pool, number_pid, 2, &mut second).await;
     number.commit().await.unwrap();
 
+    let mut anonymized = 0;
     for handle in [first, second] {
         let report = handle.await.unwrap().unwrap();
         assert_eq!(report.skipped_candidates, 0);
-        assert_eq!(report.retention_anonymized, 2);
+        anonymized += report.retention_anonymized;
     }
+    assert_eq!(anonymized, 4);
     let mut check = testing::tenant_tx(&pool, org).await;
     for (unit, id, _) in batch_a.into_iter().chain(batch_b) {
         let row = repo::candidates::get(&mut check, unit, id)
