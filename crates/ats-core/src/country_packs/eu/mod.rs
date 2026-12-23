@@ -21,12 +21,15 @@ use std::sync::LazyLock;
 use super::job_rules::{
     self, JobRuleFiles, PackJobRules, PayTransparencyRule, RangeRequired, RuleFile,
 };
+use super::messaging::{MessageFiles, MessageKind};
+use super::privacy::NoticeLocale;
 use super::privacy::PrivacyProfile;
 use super::{
     ContractType, CountryCode, CountryPack, PackId, PhonePlan, TaxId, TaxIdError, TaxIdKind,
     TaxIdSubject,
 };
 use crate::jobs::JobLanguage;
+use crate::messaging::ChannelKind;
 
 impl TaxIdKind {
     /// A European Union VAT identification number.
@@ -164,6 +167,112 @@ static PHONE_PLANS: LazyLock<std::collections::BTreeMap<CountryCode, super::phon
 
 pub(super) struct EuPack;
 
+/// The messages of the pack's screening conversations (async screening spec §6.3).
+static MESSAGES: MessageFiles = MessageFiles {
+    texts: &[
+        (
+            MessageKind::Opening,
+            NoticeLocale::EnUs,
+            include_str!("messaging/opening.en-US.txt"),
+        ),
+        (
+            MessageKind::Opening,
+            NoticeLocale::PtBr,
+            include_str!("messaging/opening.pt-BR.txt"),
+        ),
+        (
+            MessageKind::OpeningSms,
+            NoticeLocale::EnUs,
+            include_str!("messaging/opening_sms.en-US.txt"),
+        ),
+        (
+            MessageKind::OpeningSms,
+            NoticeLocale::PtBr,
+            include_str!("messaging/opening_sms.pt-BR.txt"),
+        ),
+        (
+            MessageKind::Prompt,
+            NoticeLocale::EnUs,
+            include_str!("messaging/prompt.en-US.txt"),
+        ),
+        (
+            MessageKind::Prompt,
+            NoticeLocale::PtBr,
+            include_str!("messaging/prompt.pt-BR.txt"),
+        ),
+        (
+            MessageKind::ConsentAck,
+            NoticeLocale::EnUs,
+            include_str!("messaging/consent_ack.en-US.txt"),
+        ),
+        (
+            MessageKind::ConsentAck,
+            NoticeLocale::PtBr,
+            include_str!("messaging/consent_ack.pt-BR.txt"),
+        ),
+        (
+            MessageKind::ConsentAckUnverifiedNumber,
+            NoticeLocale::EnUs,
+            include_str!("messaging/consent_ack_unverified_number.en-US.txt"),
+        ),
+        (
+            MessageKind::ConsentAckUnverifiedNumber,
+            NoticeLocale::PtBr,
+            include_str!("messaging/consent_ack_unverified_number.pt-BR.txt"),
+        ),
+        (
+            MessageKind::FollowUp,
+            NoticeLocale::EnUs,
+            include_str!("messaging/follow_up.en-US.txt"),
+        ),
+        (
+            MessageKind::FollowUp,
+            NoticeLocale::PtBr,
+            include_str!("messaging/follow_up.pt-BR.txt"),
+        ),
+        (
+            MessageKind::Closing,
+            NoticeLocale::EnUs,
+            include_str!("messaging/closing.en-US.txt"),
+        ),
+        (
+            MessageKind::Closing,
+            NoticeLocale::PtBr,
+            include_str!("messaging/closing.pt-BR.txt"),
+        ),
+        (
+            MessageKind::Resume,
+            NoticeLocale::EnUs,
+            include_str!("messaging/resume.en-US.txt"),
+        ),
+        (
+            MessageKind::Resume,
+            NoticeLocale::PtBr,
+            include_str!("messaging/resume.pt-BR.txt"),
+        ),
+        (
+            MessageKind::ContactAttestation,
+            NoticeLocale::EnUs,
+            include_str!("messaging/contact_attestation.en-US.txt"),
+        ),
+        (
+            MessageKind::ContactAttestation,
+            NoticeLocale::PtBr,
+            include_str!("messaging/contact_attestation.pt-BR.txt"),
+        ),
+    ],
+    stop_keywords: &[
+        (
+            NoticeLocale::EnUs,
+            include_str!("messaging/stop_keywords.en-US.txt"),
+        ),
+        (
+            NoticeLocale::PtBr,
+            include_str!("messaging/stop_keywords.pt-BR.txt"),
+        ),
+    ],
+};
+
 impl CountryPack for EuPack {
     fn job_rule_files(&self) -> &'static JobRuleFiles {
         &JOB_RULE_FILES
@@ -171,6 +280,15 @@ impl CountryPack for EuPack {
 
     fn job_rules(&self) -> &'static PackJobRules {
         &JOB_RULES
+    }
+
+    fn screening_channels(&self, _country: CountryCode) -> &'static [ChannelKind] {
+        static CHANNELS: [ChannelKind; 2] = [ChannelKind::Whatsapp, ChannelKind::Email];
+        &CHANNELS
+    }
+
+    fn messaging_files(&self) -> &'static MessageFiles {
+        &MESSAGES
     }
 
     fn pay_transparency(&self, country: CountryCode) -> PayTransparencyRule {

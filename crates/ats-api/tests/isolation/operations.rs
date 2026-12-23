@@ -170,6 +170,11 @@ fn readable_unit(own: &Tenant, caller: &User) -> Option<ats_core::ids::BusinessU
     }
 }
 
+/// The caller's organization's own channel account, as the path of an operation names it.
+fn own_account(own: &Tenant) -> Option<String> {
+    Some(own.account.to_string())
+}
+
 /// A token that names nothing.
 const UNKNOWN_TOKEN: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
@@ -1346,6 +1351,97 @@ fn plans(
         ("post", "/v1/ai-audit-logs/verify") => {
             vec![Plan::own("POST", "/v1/ai-audit-logs/verify", None)]
         }
+        // Jobs' screening questions (async screening spec §7.4): read, and replaced with a set that
+        // passes the guardrail, for the foreign job IDs of every kind.
+        (
+            "get" | "put",
+            "/v1/business-units/{business_unit_id}/jobs/{job_id}/screening-questions",
+        ) => {
+            let (verb, body) = if method == "get" {
+                ("GET", None)
+            } else {
+                (
+                    "PUT",
+                    Some(json!({ "questions": [{
+                    "text": "Why this role?",
+                    "criteria": [{ "text": "Gives a reason" }],
+                }] })),
+                )
+            };
+            let mut plans = per_job(verb, "/screening-questions", body.clone());
+            // The open job always exists and has a question set, even when the generated
+            // list of jobs is empty. Supply its actual foreign business unit as well.
+            plans.push(Plan::foreign(
+                verb,
+                format!(
+                    "/v1/business-units/{}/jobs/{}/screening-questions",
+                    target.open_job.unit, target.open_job.id
+                ),
+                body,
+            ));
+            plans
+        }
+        // Messaging accounts (async screening spec §7.3): the list and the creation take no ID
+        // of another organization (the creation also names the other organization's SMS account,
+        // which is refused and changes nothing there); the others are called with every foreign
+        // ID and with the other organization's account.
+        ("get", "/v1/messaging/accounts") => vec![Plan::own("GET", "/v1/messaging/accounts", None)],
+        ("post", "/v1/messaging/accounts") => vec![
+            // Refused for its missing app secret. The creations that succeed are the tenant
+            // switch steps, one per organization (at most one active account per kind).
+            Plan::own(
+                "POST",
+                "/v1/messaging/accounts",
+                Some(json!({
+                    "kind": "whatsapp",
+                    "display_name": format!("Isolation {n}"),
+                    "sender_id": format!("1{n}"),
+                    "provider_account_id": format!("2{n}"),
+                    "access_secret": format!("isolation-token-{n}"),
+                })),
+            ),
+            Plan::own(
+                "POST",
+                "/v1/messaging/accounts",
+                Some(json!({
+                    "kind": "sms",
+                    "display_name": "Taken over",
+                    "sender_id": "+15551230001",
+                    "provider_account_id": format!("AC{}", target.id.as_uuid().simple()),
+                    "access_secret": "taken-over",
+                })),
+            ),
+        ],
+        ("patch", "/v1/messaging/accounts/{account_id}") => {
+            let mut plans: Vec<Plan> = foreign_ids(target)
+                .into_iter()
+                .chain([target.account.to_string()])
+                .map(|id| {
+                    Plan::foreign(
+                        "PATCH",
+                        format!("/v1/messaging/accounts/{id}"),
+                        Some(json!({ "display_name": "Taken Over" })),
+                    )
+                })
+                .collect();
+            // Moving the caller's own account onto the other organization's provider account
+            // is refused and changes nothing there.
+            plans.extend(own_account(own).map(|id| {
+                Plan::own(
+                    "PATCH",
+                    format!("/v1/messaging/accounts/{id}"),
+                    Some(json!({
+                        "provider_account_id": format!("AC{}", target.id.as_uuid().simple()),
+                    })),
+                )
+            }));
+            plans
+        }
+        ("post", "/v1/messaging/accounts/{account_id}/disable") => foreign_ids(target)
+            .into_iter()
+            .chain([target.account.to_string()])
+            .map(|id| Plan::foreign("POST", format!("/v1/messaging/accounts/{id}/disable"), None))
+            .collect(),
         // Enterprise only: this build answers `403 enterprise-feature` before it reads anything,
         // so it changes no row. The Enterprise tests call it with the other organization's unit.
         ("post", "/v1/compliance-exports") => vec![Plan::own(
@@ -1992,14 +2088,17 @@ async fn send_as_key(app: &AuthApp, presented: &str, plan: &Plan) -> common::Tes
 
 /// Own-phase operations no API key can pass the permission check of (item 16): the
 /// permission is one `available_to_api_keys` is false for (`api_keys.manage`,
-/// `llm_credentials.manage`, `privacy.manage`), so every key answers `403 forbidden`
+/// `llm_credentials.manage`, `messaging.manage`, `privacy.manage`), so every key answers
+/// `403 forbidden`
 /// before any scope resolution. No pair of these operations is counted; their `403`
 /// is asserted separately in the own phase.
-const KEY_FORBIDDEN_EVERY_KEY: [(&str, &str); 9] = [
+const KEY_FORBIDDEN_EVERY_KEY: [(&str, &str); 11] = [
     ("delete", "/v1/llm-credentials"),
     ("get", "/v1/api-keys"),
     ("get", "/v1/llm-credentials"),
+    ("get", "/v1/messaging/accounts"),
     ("post", "/v1/ai-audit-logs/verify"),
+    ("post", "/v1/messaging/accounts"),
     ("post", "/v1/privacy/application-submission-erasures"),
     ("put", "/v1/llm-credentials"),
     ("put", "/v1/privacy/code-channel"),
@@ -2684,6 +2783,8 @@ fn every_documented_operation_has_a_request_builder() {
             transition_id: uuid::Uuid::new_v4(),
         },
         api_key: ats_core::ids::ApiKeyId::new(),
+        account: ats_core::ids::ChannelAccountId::new(),
+        question_sets: vec![ats_core::ids::ScreeningQuestionSetId::new()],
         career_site_slug: format!("site-{slug}"),
         career_site_revision: ats_core::ids::CareerSiteRevisionId::new(),
     };
