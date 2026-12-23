@@ -139,6 +139,10 @@ CREATE TABLE messaging_messages (
     -- result to be written.
     counted boolean NOT NULL DEFAULT false,
     held boolean NOT NULL DEFAULT false,
+    -- What binds a held message to a prompt, read again once the prompt's result is written: it
+    -- pressed a choice button of the session, or replies to the message with this keyed hash.
+    held_button boolean NOT NULL DEFAULT false,
+    reply_context_hash bytea CHECK (octet_length(reply_context_hash) = 32),
     created_at timestamptz NOT NULL,
     updated_at timestamptz NOT NULL,
     CHECK (CASE direction

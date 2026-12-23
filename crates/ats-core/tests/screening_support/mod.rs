@@ -172,6 +172,19 @@ impl Fixture {
         .await;
     }
 
+    /// Questions for the job of `application`, unless it has them.
+    pub async fn questions_once(&self, application: Uuid) {
+        let has = self
+            .count(&format!(
+                "SELECT count(*) FROM screening_question_sets s JOIN applications a
+                     ON a.job_id = s.job_id WHERE a.id = '{application}'"
+            ))
+            .await;
+        if has == 0 {
+            self.questions(application).await;
+        }
+    }
+
     pub async fn uuid(&self, sql: &str) -> Uuid {
         let mut tx = self.begin().await;
         sqlx::query_scalar(sql).fetch_one(&mut *tx).await.unwrap()

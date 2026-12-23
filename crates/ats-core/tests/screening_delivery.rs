@@ -4,18 +4,26 @@
 mod screening_support;
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use ats_core::ids::{CandidateId, OrganizationId};
 use ats_core::messaging::delivery::{Outcome, Settings, deliver};
 use ats_core::messaging::inbound::{Account, Content, InboundEvent, Received, Services, receive};
 use ats_core::messaging::session::Digit;
-use ats_core::messaging::{ChannelKind, MessagingChannel, SendFailure};
+use ats_core::messaging::{
+    AudioMedia, Capabilities, ChannelAccount, ChannelKind, MediaError, MediaRef, MessagingChannel,
+    OutboundMessage, SendFailure, SendResult, WindowDecision,
+};
+use ats_core::privacy::registry::{CandidateRef, PROVIDERS};
 use ats_core::queue::MessageDeliveryInput;
 use ats_core::secret::Secret;
+use ats_core::storage::BoxFuture;
 use ats_core::testing::fake_channel::{FakeChannel, RecordedBody};
 use ats_core::testing::tenant_tx;
 use jiff::Timestamp;
 use screening_support::{Fixture, PHONE, RecordingQueue, RecordingTurns};
+use sqlx::PgPool;
 use uuid::Uuid;
 
 struct World {
@@ -29,6 +37,11 @@ struct World {
 
 impl World {
     async fn start(kind: ChannelKind) -> Self {
+        Self::start_with(kind, false).await
+    }
+
+    /// `enrolled`: the candidate proved the number before the session started.
+    async fn start_with(kind: ChannelKind, enrolled: bool) -> Self {
         let fixture = Fixture::new().await;
         match kind {
             ChannelKind::Sms => fixture.sms_account().await,
@@ -39,6 +52,14 @@ impl World {
         if kind == ChannelKind::Whatsapp {
             fixture
                 .run("UPDATE jobs SET location_country_code = 'BR'")
+                .await;
+        }
+        if enrolled {
+            fixture
+                .run(
+                    "UPDATE candidates SET phone_enrolled_at = now(),
+                         phone_enrollment_seq = nextval('identity_order_seq')",
+                )
                 .await;
         }
         let queue = RecordingQueue::default();
@@ -66,7 +87,25 @@ impl World {
     }
 
     async fn deliver(&self, message: Uuid) -> Outcome {
-        let channels: [Arc<dyn MessagingChannel>; 1] = [Arc::new(self.channel.clone())];
+        self.deliver_on(message, &Instant::now).await
+    }
+
+    async fn deliver_on(
+        &self,
+        message: Uuid,
+        monotonic: &(dyn Fn() -> Instant + Send + Sync),
+    ) -> Outcome {
+        self.deliver_over(message, Arc::new(self.channel.clone()), monotonic)
+            .await
+    }
+
+    async fn deliver_over(
+        &self,
+        message: Uuid,
+        channel: Arc<dyn MessagingChannel>,
+        monotonic: &(dyn Fn() -> Instant + Send + Sync),
+    ) -> Outcome {
+        let channels = [channel];
         let settings = Settings {
             session: self.services(),
             channels: &channels,
@@ -74,7 +113,7 @@ impl World {
             public_origin: "https://jobs.example.test",
             reply_days: 7,
             lock_timeout: Duration::from_secs(5),
-            monotonic: &Instant::now,
+            monotonic,
         };
         let input = MessageDeliveryInput {
             organization_id: self.fixture.org.as_uuid(),
@@ -85,6 +124,16 @@ impl World {
 
     /// A reply sent now, as the provider stamps it.
     async fn reply(&self, id: &str, text: &str, button: Option<Digit>) -> Received {
+        self.reply_to(id, text, button, None).await
+    }
+
+    async fn reply_to(
+        &self,
+        id: &str,
+        text: &str,
+        button: Option<Digit>,
+        context: Option<&str>,
+    ) -> Received {
         let account = Account {
             id: ats_core::ids::ChannelAccountId::from_uuid(
                 self.fixture
@@ -92,6 +141,7 @@ impl World {
                     .await,
             ),
             channel: self.channel.kind(),
+            verification_revision: 1,
         };
         let now = Timestamp::now();
         let mut tx = tenant_tx(&self.fixture.pool, self.fixture.org).await;
@@ -105,7 +155,7 @@ impl World {
                 received_at: now,
                 precision: Duration::from_secs(1),
                 content: Content::Text(Secret::new(text.to_owned())),
-                context_id: None,
+                context_id: context.map(|id| Secret::new(id.to_owned())),
                 button_payload: button
                     .map(|digit| self.fixture.page_key.choice_payload(self.session, digit)),
             },
@@ -132,6 +182,49 @@ impl World {
              FROM messaging_messages WHERE id = '{id}'"
         ))
         .await
+    }
+
+    /// The provider has `message`, and the result of the send is not written yet.
+    async fn in_flight(&self, message: Uuid, claimed_ago: &str) {
+        self.fixture
+            .run(&format!(
+                "UPDATE messaging_messages SET delivery_status = 'sending', attempts = 1,
+                     claim_token = gen_random_uuid(),
+                     claimed_until = now() - interval '1 second',
+                     first_claimed_at = now() - interval '{claimed_ago}'
+                 WHERE id = '{message}'"
+            ))
+            .await;
+    }
+
+    /// An enrolled WhatsApp session whose first re-prompt is pending.
+    async fn reprompted() -> (Self, Uuid) {
+        let world = Self::start_with(ChannelKind::Whatsapp, true).await;
+        assert_eq!(world.deliver(world.opening).await, Outcome::Sent);
+        world.reply("wamid.what", "what?", None).await;
+        let reprompt = world.newest("opening").await;
+        assert_ne!(reprompt, world.opening);
+        (world, reprompt)
+    }
+
+    async fn stored(&self, message: Uuid) -> String {
+        self.text(&format!(
+            "SELECT role || ' ' || counted || ' ' || held FROM messaging_messages
+             WHERE id = '{message}'"
+        ))
+        .await
+    }
+
+    async fn openings(&self) -> i64 {
+        self.fixture
+            .count("SELECT count(*) FROM messaging_messages WHERE role = 'opening'")
+            .await
+    }
+
+    async fn grants(&self) -> i64 {
+        self.fixture
+            .count("SELECT count(*) FROM privacy_consents")
+            .await
     }
 
     async fn newest(&self, role: &str) -> Uuid {
@@ -404,4 +497,222 @@ async fn a_button_choice_that_beats_the_openings_result_is_applied_when_it_is_wr
     assert_eq!(world.deliver(world.opening).await, Outcome::Sent);
     assert_eq!(world.status().await, "in_question_loop");
     world.newest("question").await;
+}
+
+fn stored_id(received: Received) -> Uuid {
+    let Received::Stored(id) = received else {
+        panic!("the message is stored");
+    };
+    id
+}
+
+#[tokio::test]
+async fn a_held_one_that_nothing_binds_never_grants() {
+    for context in [None, Some("wamid.another")] {
+        let (world, reprompt) = World::reprompted().await;
+        world.in_flight(reprompt, "1 minute").await;
+        let one = stored_id(world.reply_to("wamid.one", "1", None, context).await);
+        assert_eq!(world.stored(one).await, "choice false true");
+
+        assert_eq!(world.deliver(reprompt).await, Outcome::Sent);
+
+        assert_eq!(world.grants().await, 0, "{context:?}");
+        assert_eq!(world.status().await, "awaiting_consent");
+        assert_eq!(world.stored(one).await, "ignored false false");
+        // As on arrival: the choice is asked again.
+        assert_eq!(world.openings().await, 3);
+    }
+}
+
+#[tokio::test]
+async fn a_bound_one_held_while_the_reprompt_is_unclaimed_keeps_its_choice() {
+    let (world, reprompt) = World::reprompted().await;
+    let one = stored_id(world.reply("wamid.one", "1", Some(Digit::One)).await);
+    assert_eq!(world.stored(one).await, "choice false true");
+
+    assert_eq!(world.deliver(reprompt).await, Outcome::Sent);
+
+    assert_eq!(world.status().await, "in_question_loop");
+    assert_eq!(world.stored(one).await, "choice true false");
+    assert_eq!(world.grants().await, 2);
+}
+
+#[tokio::test]
+async fn a_held_message_older_than_the_claim_belongs_to_the_previous_turn() {
+    let world = World::start(ChannelKind::Sms).await;
+    world.choose().await;
+    let question = world.newest("question").await;
+    // The claim is later than the reply: it cannot have seen the question.
+    world.in_flight(question, "-1 minute").await;
+    let early = stored_id(world.reply("SM.early", "Because.", None).await);
+
+    assert_eq!(world.deliver(question).await, Outcome::Sent);
+
+    assert_eq!(world.stored(early).await, "choice false false");
+    assert_eq!(
+        world
+            .text(&format!(
+                "SELECT (i.turn < q.turn)::text || ' ' || coalesce(i.body, '-')
+                 FROM messaging_messages i, messaging_messages q
+                 WHERE i.id = '{early}' AND q.id = '{question}'"
+            ))
+            .await,
+        "true Because."
+    );
+    assert!(world.turns.enqueued.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_held_yes_is_asked_again() {
+    let (world, reprompt) = World::reprompted().await;
+    world.in_flight(reprompt, "1 minute").await;
+    let yes = stored_id(world.reply("wamid.yes", "yes", None).await);
+
+    assert_eq!(world.deliver(reprompt).await, Outcome::Sent);
+
+    assert_eq!(world.stored(yes).await, "ignored false false");
+    assert_eq!(world.openings().await, 3);
+    assert_eq!(world.grants().await, 0);
+}
+
+#[tokio::test]
+async fn concurrent_deliveries_send_once() {
+    let world = World::start(ChannelKind::Sms).await;
+    let (first, second) = tokio::join!(world.deliver(world.opening), world.deliver(world.opening));
+    assert!(
+        [first, second].contains(&Outcome::Sent),
+        "{first:?} {second:?}"
+    );
+    assert_eq!(world.channel.sends().len(), 1);
+}
+
+#[tokio::test]
+async fn a_claim_too_old_to_send_sends_nothing() {
+    let world = World::start(ChannelKind::Sms).await;
+    // Every reading of this clock is a minute later than the one before.
+    let start = Instant::now();
+    let reads = AtomicU64::new(0);
+    let slow = || start + Duration::from_secs(60 * reads.fetch_add(1, Ordering::SeqCst));
+    let outcome = world.deliver_on(world.opening, &slow).await;
+    assert_eq!(outcome, Outcome::Retry);
+    assert!(world.channel.sends().is_empty());
+}
+
+#[tokio::test]
+async fn a_question_claimed_before_a_stop_is_sent_at_most_once() {
+    let world = World::start(ChannelKind::Sms).await;
+    world.choose().await;
+    let question = world.newest("question").await;
+    world.in_flight(question, "1 minute").await;
+    world.reply("SM.stop", "STOP", None).await;
+    assert_eq!(world.status().await, "opted_out");
+
+    assert_ne!(world.deliver(question).await, Outcome::Sent);
+    assert!(
+        world
+            .message(question)
+            .await
+            .starts_with("skipped:session_ended")
+    );
+    assert_eq!(world.channel.sends().len(), 1);
+}
+
+/// Erases the candidate while the provider takes the message.
+struct ErasesDuringSend {
+    inner: FakeChannel,
+    pool: PgPool,
+    org: OrganizationId,
+    reference: CandidateRef,
+}
+
+impl MessagingChannel for ErasesDuringSend {
+    fn kind(&self) -> ChannelKind {
+        self.inner.kind()
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        self.inner.capabilities()
+    }
+
+    fn send<'a>(
+        &'a self,
+        account: Option<&'a ChannelAccount>,
+        message: &'a OutboundMessage,
+        window: WindowDecision,
+    ) -> BoxFuture<'a, SendResult> {
+        Box::pin(async move {
+            let mut tx = tenant_tx(&self.pool, self.org).await;
+            let provider = PROVIDERS
+                .iter()
+                .find(|provider| provider.tables().contains(&"messaging_sessions"))
+                .unwrap();
+            provider.erase(&mut tx, &self.reference).await.unwrap();
+            tx.commit().await.unwrap();
+            self.inner.send(account, message, window).await
+        })
+    }
+
+    fn fetch_media<'a>(
+        &'a self,
+        account: &'a ChannelAccount,
+        media: &'a MediaRef,
+    ) -> BoxFuture<'a, Result<AudioMedia, MediaError>> {
+        self.inner.fetch_media(account, media)
+    }
+}
+
+#[tokio::test]
+async fn a_message_erased_during_its_send_is_audited_as_sent_after_erasure() {
+    let world = World::start(ChannelKind::Sms).await;
+    let reference = CandidateRef {
+        business_unit_id: world.fixture.unit,
+        candidate_id: CandidateId::from_uuid(world.fixture.uuid("SELECT id FROM candidates").await),
+        at: Timestamp::now(),
+    };
+    let channel = ErasesDuringSend {
+        inner: world.channel.clone(),
+        pool: world.fixture.pool.clone(),
+        org: world.fixture.org,
+        reference,
+    };
+
+    world
+        .deliver_over(world.opening, Arc::new(channel), &Instant::now)
+        .await;
+
+    assert_eq!(world.channel.sends().len(), 1);
+    assert_eq!(
+        world
+            .text("SELECT details::text FROM audit_logs WHERE action = 'messaging.message_sent'")
+            .await
+            .matches("sent_after_erasure")
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn a_retry_after_a_lost_result_and_an_enrollment_grants_nothing() {
+    let world = World::start(ChannelKind::Whatsapp).await;
+    // The provider took the opening and the result write was lost.
+    world.in_flight(world.opening, "1 minute").await;
+    let proof = format!(
+        "SELECT proof_issue_seq::text FROM messaging_messages WHERE id = '{}'",
+        world.opening
+    );
+    let before = world.text(&proof).await;
+    world
+        .fixture
+        .run(
+            "UPDATE candidates SET phone_enrolled_at = now(),
+                 phone_enrollment_seq = nextval('identity_order_seq')",
+        )
+        .await;
+
+    assert_eq!(world.deliver(world.opening).await, Outcome::Sent);
+    world.reply("wamid.one", "1", Some(Digit::One)).await;
+
+    assert_eq!(world.text(&proof).await, before);
+    assert_eq!(world.status().await, "in_question_loop");
+    assert_eq!(world.grants().await, 0);
 }

@@ -197,6 +197,17 @@ async fn export_lists_sessions_and_erasure_removes_their_content() {
             ),
         ]
     );
+    let ended: Vec<String> = sqlx::query_scalar(
+        "SELECT details::text FROM audit_logs WHERE action = 'screening.status_changed'",
+    )
+    .fetch_all(&mut *tx)
+    .await
+    .unwrap();
+    assert_eq!(ended.len(), 1, "{ended:?}");
+    for part in [&open.to_string(), "in_question_loop", "candidate_erased"] {
+        assert!(ended[0].contains(part), "{ended:?}");
+    }
+    assert!(!ended[0].contains("canary"), "{ended:?}");
     let (hashes, skipped): (i64, i64) = sqlx::query_as(
         "SELECT count(provider_message_hash),
              count(*) FILTER (WHERE delivery_status = 'skipped' AND outcome_code = 'candidate_erased')

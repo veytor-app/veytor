@@ -12,7 +12,7 @@ use ats_core::candidates::{CandidateDraft, ValidationContext, validate};
 use ats_core::country_packs::CountryCode;
 use ats_core::ids::{CandidateId, ChannelAccountId};
 use ats_core::messaging::delivery::{Settings, deliver};
-use ats_core::messaging::inbound::{Account, Content, InboundEvent, Services, receive};
+use ats_core::messaging::inbound::{Account, Content, InboundEvent, Received, Services, receive};
 use ats_core::messaging::operations::{cancel, confirm_recipient};
 use ats_core::messaging::session::{Digit, SessionEvent, SessionStatus, transition};
 use ats_core::messaging::turns::{handle, sweep};
@@ -47,6 +47,8 @@ enum Event {
         say: Say,
         /// Carries the session's choice button (WhatsApp).
         button: bool,
+        /// Replies to a message: an outbound one of the session by index, or an unknown one.
+        context: Option<u8>,
         /// Written before the session started: a late or replayed delivery.
         stale: bool,
     },
@@ -55,6 +57,8 @@ enum Event {
     Deliver,
     /// The next send fails.
     DeliverFailing,
+    /// The provider has the pending prompt and the result of its send is not written.
+    LeaveInFlight,
     RunTurns,
     CloseWindow,
     Sweep {
@@ -75,8 +79,9 @@ fn event() -> impl Strategy<Value = Event> {
         6 => Just(Say::Text),
     ];
     prop_oneof![
-        24 => (say, any::<bool>(), prop::bool::weighted(0.1))
-            .prop_map(|(say, button, stale)| Event::Reply { say, button, stale }),
+        24 => (say, any::<bool>(), prop::option::of(0_u8..6), prop::bool::weighted(0.1))
+            .prop_map(|(say, button, context, stale)| Event::Reply { say, button, context, stale }),
+        6 => Just(Event::LeaveInFlight),
         3 => Just(Event::Redeliver),
         24 => Just(Event::Deliver),
         3 => Just(Event::DeliverFailing),
@@ -112,8 +117,10 @@ struct World {
     channel: FakeChannel,
     kind: ChannelKind,
     session: Uuid,
-    last_reply: Option<(String, Say, bool, Timestamp)>,
+    last_reply: Option<(String, Say, bool, Option<String>, Timestamp)>,
     replies: u32,
+    /// The stored messages that were bound to an opening when they arrived.
+    bound: Vec<String>,
 }
 
 impl World {
@@ -160,6 +167,7 @@ impl World {
             session: started.session,
             last_reply: None,
             replies: 0,
+            bound: Vec::new(),
         }
     }
 
@@ -191,7 +199,14 @@ impl World {
         }
     }
 
-    async fn receive(&self, id: &str, say: Say, button: bool, at: Timestamp) {
+    async fn receive(
+        &mut self,
+        id: &str,
+        say: Say,
+        button: bool,
+        context: Option<&str>,
+        at: Timestamp,
+    ) {
         let account = Account {
             id: ChannelAccountId::from_uuid(
                 self.fixture
@@ -199,6 +214,7 @@ impl World {
                     .await,
             ),
             channel: self.kind,
+            verification_revision: 1,
         };
         let (text, digit) = match say {
             Say::One => ("1", Some(Digit::One)),
@@ -209,8 +225,26 @@ impl World {
         let button_payload = digit
             .filter(|_| button && self.kind == ChannelKind::Whatsapp)
             .map(|digit| self.fixture.page_key.choice_payload(self.session, digit));
+        let mut bound = button_payload.is_some();
+        if let Some(context) = context {
+            let hash = self.fixture.hash_key.message_id_digest(
+                self.fixture.org,
+                self.kind,
+                account.id,
+                context,
+            );
+            bound |= self
+                .fixture
+                .count(&format!(
+                    "SELECT count(*) FROM messaging_messages
+                     WHERE role = 'opening' AND provider_message_hash = '\\x{}'",
+                    hex::encode(hash)
+                ))
+                .await
+                > 0;
+        }
         let mut tx = tenant_tx(&self.fixture.pool, self.fixture.org).await;
-        receive(
+        let received = receive(
             &mut tx,
             &self.services(),
             account,
@@ -220,7 +254,7 @@ impl World {
                 received_at: at,
                 precision: Duration::from_secs(1),
                 content: Content::Text(Secret::new(text.to_owned())),
-                context_id: None,
+                context_id: context.map(|id| Secret::new(id.to_owned())),
                 button_payload,
             },
             Timestamp::now(),
@@ -228,6 +262,11 @@ impl World {
         .await
         .expect("receive");
         tx.commit().await.expect("commit");
+        if let Received::Stored(id) = received
+            && bound
+        {
+            self.bound.push(id.to_string());
+        }
     }
 
     async fn correct(&self, phone: &str) {
@@ -263,7 +302,15 @@ impl World {
 
     async fn apply(&mut self, event: &Event) {
         match *event {
-            Event::Reply { say, button, stale } => {
+            Event::Reply {
+                say,
+                button,
+                context,
+                stale,
+            } => {
+                // The fake channel numbers the messages it takes.
+                let context =
+                    context.map(|nth| format!("fake-{}-{}", self.kind, u32::from(nth) + 1));
                 self.replies += 1;
                 let id = format!("in-{}", self.replies);
                 let at = if stale {
@@ -271,18 +318,30 @@ impl World {
                 } else {
                     Timestamp::now()
                 };
-                self.receive(&id, say, button, at).await;
-                self.last_reply = Some((id, say, button, at));
+                self.receive(&id, say, button, context.as_deref(), at).await;
+                self.last_reply = Some((id, say, button, context, at));
             }
             Event::Redeliver => {
-                if let Some((id, say, button, at)) = &self.last_reply {
-                    self.receive(id, *say, *button, *at).await;
+                if let Some((id, say, button, context, at)) = self.last_reply.clone() {
+                    self.receive(&id, say, button, context.as_deref(), at).await;
                 }
             }
             Event::Deliver => self.deliver_all().await,
             Event::DeliverFailing => {
                 self.channel.fail_next(1, SendFailure::Retryable);
                 self.deliver_all().await;
+            }
+            Event::LeaveInFlight => {
+                self.fixture
+                    .run(
+                        "UPDATE messaging_messages SET delivery_status = 'sending',
+                             attempts = attempts + 1, claim_token = gen_random_uuid(),
+                             claimed_until = now() - interval '1 second',
+                             first_claimed_at = coalesce(first_claimed_at, clock_timestamp())
+                         WHERE delivery_status = 'pending' AND attempts < 4
+                             AND role IN ('opening', 'question', 'resume')",
+                    )
+                    .await;
             }
             Event::RunTurns => {
                 let jobs = self.turns.enqueued.lock().unwrap().clone();
@@ -492,6 +551,20 @@ async fn check(world: &World, before: &Snapshot, after: &Snapshot, event: &Event
     if world.kind == ChannelKind::Sms {
         assert_eq!(ledger, 0, "{what}");
     }
+    // A grant's evidence is a `1` that was bound to an opening: a button, or a reply to one.
+    let unbound = world
+        .fixture
+        .count(&format!(
+            "SELECT count(*) FROM privacy_consents c
+             WHERE c.source = 'screening' AND c.action = 'granted'
+                 AND NOT EXISTS (SELECT 1 FROM messaging_messages m
+                     WHERE m.id::text = c.evidence_message_id AND m.role = 'choice'
+                         AND m.id::text = ANY (string_to_array('{}', ',')))",
+            world.bound.join(",")
+        ))
+        .await;
+    assert_eq!(unbound, 0, "{what}");
+
     if after.unverified {
         let active = world
             .fixture

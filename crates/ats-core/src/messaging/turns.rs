@@ -145,7 +145,7 @@ async fn decide(
         ai_review_refusal: None,
         current_question_index: None,
         resume_pending: held.row.resume_pending,
-        last_inbound_at: now,
+        last_inbound_at: None,
         ended_at: None,
     };
     let next = match (held.status, resend, index) {

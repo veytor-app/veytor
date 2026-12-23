@@ -151,6 +151,9 @@ async fn claim(
     let facts = sessions::send_facts(tx, held.unit, held.id)
         .await?
         .ok_or_else(|| invalid("session"))?;
+    // The monotonic clock before the database clock: the time spent from here on, lock waits
+    // included, comes off the window (ADR 0018 A4).
+    let since = (settings.monotonic)();
     let now = sessions::database_now(tx).await?;
 
     // The two messages a session still owes once it has ended (spec §7.8).
@@ -233,7 +236,6 @@ async fn claim(
         recipient: Secret::new(recipient),
         body: body(settings, &held, &row)?,
     };
-    let since = (settings.monotonic)();
     let token = sessions::claim(tx, held.unit, message, CLAIM).await?;
     Ok(Guarded::Send(Box::new(Claimed {
         token,
@@ -349,6 +351,8 @@ async fn resume(
         .into_iter()
         .map(|name| fill(&format!("{{{name}}}"), &values))
         .collect();
+    // The reminder stands in for every prompt still waiting: the session has one open prompt.
+    sessions::skip_pending_prompts(tx, held.unit, held.id, now).await?;
     let message = Uuid::new_v4();
     sessions::insert_outbound(
         tx,
@@ -531,8 +535,7 @@ async fn record(
         audit(tx, &held, event, now).await?;
     }
     if is_prompt(&row.role) {
-        let mut held = inbound::load(tx, &subject).await?;
-        inbound::settle(tx, &settings.session, &mut held, now).await?;
+        inbound::settle(tx, &settings.session, &subject, now).await?;
     }
     Ok(Outcome::Sent)
 }

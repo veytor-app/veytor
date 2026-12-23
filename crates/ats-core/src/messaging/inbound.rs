@@ -39,6 +39,8 @@ pub struct Account {
     pub id: ChannelAccountId,
     /// `whatsapp` or `sms`.
     pub channel: ChannelKind,
+    /// The `verification_revision` the webhook was verified against.
+    pub verification_revision: i64,
 }
 
 /// What a message carries.
@@ -79,6 +81,9 @@ pub enum Received {
     NoSession,
     /// The provider delivered it before.
     Duplicate,
+    /// The account was disabled, or its verification material changed, after the webhook was
+    /// verified: nothing is written and the request is unauthorized (ADR 0018 A2).
+    AccountFenced,
     Stored(Uuid),
 }
 
@@ -138,8 +143,8 @@ fn is_sent(row: &sessions::OutboundRow) -> bool {
 /// Handles one inbound message in the caller's transaction, which the caller commits only on
 /// success. `now` is the database clock.
 ///
-/// Locks in the order candidate, job, application, session, then the number (for a grant) or the
-/// address (for a stop) last (ADR 0018 A4).
+/// Locks in the order candidate, application, job, session, account, then the number (for a
+/// grant) or the address (for a stop) last (ADR 0018 A2, A4).
 pub async fn receive(
     tx: &mut TenantTx,
     services: &Services<'_>,
@@ -158,7 +163,11 @@ pub async fn receive(
         Content::Text(text) => Some(text.expose().as_str()),
         Content::Audio | Content::Other => None,
     };
-    let Some(held) = lock(tx, account, &address_hash).await? else {
+    let held = lock(tx, account, &address_hash).await?;
+    if !sessions::lock_verified_account(tx, account.id, account.verification_revision).await? {
+        return Ok(Received::AccountFenced);
+    }
+    let Some(held) = held else {
         // Nothing of an unknown sender's message is kept, but a stop request is honoured.
         if text.is_some_and(|text| is_stop(text, CountryPackRegistry::packs())) {
             sessions::lock_address(tx, &address_hash).await?;
@@ -173,71 +182,29 @@ pub async fn receive(
             .message_id_digest(organization, account.channel, account.id, id)
     };
     let context = event.context_id.as_ref().map(|id| hash_of(id.expose()));
-    let named = |row: &&sessions::OutboundRow| {
-        context.is_some_and(|hash| row.provider_message_hash.as_deref() == Some(&hash[..]))
-    };
     // A quick-reply button of an opening carries the choice and binds it to the session.
     let pressed = event
         .button_payload
         .as_ref()
         .filter(|_| account.channel == ChannelKind::Whatsapp)
         .and_then(|payload| services.page_key.verify_choice(held.id, payload.expose()));
-    let opening_bound = pressed.is_some() || held.openings().any(|row| named(&row));
-    let current_is_opening = held.current().is_some_and(|row| row.role == "opening");
-    // Every opening asks the same choice, so a reply to an earlier one answers the current one.
-    let prompt_context =
-        if (opening_bound && current_is_opening) || held.current().filter(named).is_some() {
-            Some(PromptRef::Current)
-        } else {
-            (pressed.is_some() || held.prompts.iter().any(|row| named(&row)))
-                .then_some(PromptRef::Older)
-        };
-    let reply = text
-        .map(|text| session::classify_reply(text, stop_keywords(std::slice::from_ref(&held.pack))));
+    let reply = text.map(|text| classify(&held, text));
     let reply = match pressed {
         Some(digit) if reply != Some(Reply::Stop) => Some(Reply::Choice(digit)),
         _ => reply,
     };
-    let counted = sessions::counted(tx, held.unit, held.id, held.turn).await?;
-    let view = SessionView {
-        status: held.status,
-        channel: held.channel,
-        prompt: Prompt {
-            first_claimed_at: held
-                .current()
-                .and_then(|row| timestamp(row.first_claimed_at_micros)),
-            sent: held.current().is_some_and(is_sent),
-        },
-        opening_first_claimed_at: held
-            .openings()
-            .filter_map(|row| timestamp(row.first_claimed_at_micros))
-            .min(),
-        resume_pending: held.row.resume_pending,
-        reply_due_at: held.row.reply_due_at,
-        reprompts: u8::try_from(held.openings().count().saturating_sub(1)).unwrap_or(u8::MAX),
-        counted: u8::try_from(counted).unwrap_or(u8::MAX),
+    let binding = Binding {
+        button: pressed.is_some(),
+        context,
     };
-    let mut decision = session::decide(
-        &view,
-        &Inbound {
-            reply,
-            received_at: event.received_at,
-            precision: event.precision,
-            context: prompt_context,
-            opening_bound,
-        },
-        now,
-    );
-    // A candidate with a scheduled erasure can grant nothing: the `1` moves nothing (spec §6.2).
-    if matches!(decision, Decision::Choose(_))
-        && reply == Some(Reply::Choice(session::Digit::One))
-        && repo::privacy_requests::erasure_scheduled(tx, held.unit, held.candidate).await?
-    {
-        decision = Decision::Ignore { reprompt: false };
-    }
+    let view = view(tx, &held).await?;
+    let inbound = binding.inbound(&held, reply, event.received_at, event.precision);
+    let decision = session::decide(&view, &inbound, now);
+    let decision = refuse_scheduled(tx, &held, decision, reply).await?;
 
     let message = Uuid::new_v4();
     let stored = stored_as(&held, decision, held.row.follow_up_pending);
+    let on_hold = decision == Decision::Hold;
     let inserted = sessions::insert_inbound(
         tx,
         held.unit,
@@ -262,8 +229,10 @@ pub async fn receive(
             provider_message_hash: &hash_of(event.provider_message_id.expose()),
             received_at: event.received_at,
             counted: stored.counted,
-            held: decision == Decision::Hold,
+            held: on_hold,
             now,
+            held_button: on_hold && binding.button,
+            reply_context_hash: binding.context.as_ref().filter(|_| on_hold),
         },
     )
     .await?;
@@ -271,23 +240,134 @@ pub async fn receive(
         return Ok(Received::Duplicate);
     }
 
-    let mut progress = sessions::Progress {
+    let mut progress = progress(&held, Some(event.received_at.min(now)));
+    if decision == Decision::OptOut {
+        opt_out(tx, services, &held, &address_hash, now).await?;
+        progress.status = SessionStatus::OptedOut.as_str();
+        progress.resume_pending = false;
+        progress.ended_at = Some(now);
+    }
+    apply(tx, services, &held, decision, message, progress, now).await?;
+    let candidate = repo::candidates::get_for_update(tx, held.unit, held.candidate)
+        .await?
+        .ok_or_else(|| invalid("candidate"))?;
+    record_activity(tx, held.unit, &candidate, now)
+        .await
+        .map_err(|err| DbError::Query(Box::new(err)))?;
+    Ok(Received::Stored(message))
+}
+
+/// What binds a message to a prompt of the session.
+struct Binding {
+    /// It pressed a choice button of the session.
+    button: bool,
+    /// The keyed hash of the message it replies to.
+    context: Option<[u8; 32]>,
+}
+
+impl Binding {
+    /// What [`session::decide`] needs of the message, read against the prompts as they are now.
+    fn inbound(
+        &self,
+        held: &Held,
+        reply: Option<Reply>,
+        received_at: Timestamp,
+        precision: Duration,
+    ) -> Inbound {
+        let named = |row: &&sessions::OutboundRow| {
+            self.context
+                .is_some_and(|hash| row.provider_message_hash.as_deref() == Some(&hash[..]))
+        };
+        let opening_bound = self.button || held.openings().any(|row| named(&row));
+        let current_is_opening = held.current().is_some_and(|row| row.role == "opening");
+        // Every opening asks the same choice, so a reply to an earlier one answers the current
+        // one.
+        let context = if (opening_bound && current_is_opening)
+            || held.current().filter(named).is_some()
+        {
+            Some(PromptRef::Current)
+        } else {
+            (self.button || held.prompts.iter().any(|row| named(&row))).then_some(PromptRef::Older)
+        };
+        Inbound {
+            reply,
+            received_at,
+            precision,
+            context,
+            opening_bound,
+        }
+    }
+}
+
+fn classify(held: &Held, text: &str) -> Reply {
+    session::classify_reply(text, stop_keywords(std::slice::from_ref(&held.pack)))
+}
+
+/// What [`session::decide`] needs of the session.
+async fn view(tx: &mut TenantTx, held: &Held) -> Result<SessionView, DbError> {
+    let counted = sessions::counted(tx, held.unit, held.id, held.turn).await?;
+    Ok(SessionView {
+        status: held.status,
+        channel: held.channel,
+        prompt: Prompt {
+            first_claimed_at: held
+                .current()
+                .and_then(|row| timestamp(row.first_claimed_at_micros)),
+            sent: held.current().is_some_and(is_sent),
+        },
+        opening_first_claimed_at: held
+            .openings()
+            .filter_map(|row| timestamp(row.first_claimed_at_micros))
+            .min(),
+        resume_pending: held.row.resume_pending,
+        reply_due_at: held.row.reply_due_at,
+        reprompts: u8::try_from(held.openings().count().saturating_sub(1)).unwrap_or(u8::MAX),
+        counted: u8::try_from(counted).unwrap_or(u8::MAX),
+    })
+}
+
+/// A candidate with a scheduled erasure can grant nothing: the `1` moves nothing (spec §6.2).
+async fn refuse_scheduled(
+    tx: &mut TenantTx,
+    held: &Held,
+    decision: Decision,
+    reply: Option<Reply>,
+) -> Result<Decision, DbError> {
+    if matches!(decision, Decision::Choose(_))
+        && reply == Some(Reply::Choice(session::Digit::One))
+        && repo::privacy_requests::erasure_scheduled(tx, held.unit, held.candidate).await?
+    {
+        return Ok(Decision::Ignore { reprompt: false });
+    }
+    Ok(decision)
+}
+
+/// The session's fields as they are, before a message moves them.
+fn progress(held: &Held, last_inbound_at: Option<Timestamp>) -> sessions::Progress {
+    sessions::Progress {
         status: held.status.as_str(),
         turn: held.turn,
         ai_review: None,
         ai_review_refusal: None,
         current_question_index: None,
         resume_pending: held.row.resume_pending,
-        last_inbound_at: event.received_at.min(now),
+        last_inbound_at,
         ended_at: None,
-    };
+    }
+}
+
+/// Does what was decided about the stored message `message` and moves the session. The caller
+/// has already stopped the session of an [`Decision::OptOut`].
+async fn apply(
+    tx: &mut TenantTx,
+    services: &Services<'_>,
+    held: &Held,
+    decision: Decision,
+    message: Uuid,
+    mut progress: sessions::Progress,
+    now: Timestamp,
+) -> Result<(), DbError> {
     match decision {
-        Decision::OptOut => {
-            opt_out(tx, services, &held, &address_hash, now).await?;
-            progress.status = SessionStatus::OptedOut.as_str();
-            progress.resume_pending = false;
-            progress.ended_at = Some(now);
-        }
         Decision::Ignore { reprompt: true } => {
             progress.turn += 1;
             let prompt = Uuid::new_v4();
@@ -295,14 +375,17 @@ pub async fn receive(
             deliver(tx, services, prompt).await?;
         }
         Decision::Choose(choice) => {
-            choose(tx, services, &held, choice, message, &mut progress, now).await?;
+            choose(tx, services, held, choice, message, &mut progress, now).await?;
         }
         Decision::ResumeReply => {
             progress.resume_pending = false;
-            enqueue_turn(tx, services, &held, message).await?;
+            // A reminder not yet out has nothing left to ask for.
+            sessions::skip_pending_prompts(tx, held.unit, held.id, now).await?;
+            enqueue_turn(tx, services, held, message).await?;
         }
-        Decision::Answer => enqueue_turn(tx, services, &held, message).await?,
-        Decision::Ignore { reprompt: false }
+        Decision::Answer => enqueue_turn(tx, services, held, message).await?,
+        Decision::OptOut
+        | Decision::Ignore { reprompt: false }
         | Decision::Late
         | Decision::Hold
         | Decision::OverLimit => {}
@@ -313,7 +396,7 @@ pub async fn receive(
     if status_changed {
         audit(
             tx,
-            &held,
+            held,
             AuditEvent::ScreeningStatusChanged {
                 session_id: held.id,
                 from: held.status.as_str(),
@@ -324,13 +407,7 @@ pub async fn receive(
         )
         .await?;
     }
-    let candidate = repo::candidates::get_for_update(tx, held.unit, held.candidate)
-        .await?
-        .ok_or_else(|| invalid("candidate"))?;
-    record_activity(tx, held.unit, &candidate, now)
-        .await
-        .map_err(|err| DbError::Query(Box::new(err)))?;
-    Ok(Received::Stored(message))
+    Ok(())
 }
 
 /// Finds the open session of the address and takes its row locks; `None` when there is none,
@@ -348,7 +425,7 @@ async fn lock(
     Ok(held.status.is_open().then_some(held))
 }
 
-/// Locks the candidate, the job, the application, and the session, in that order, and reads the
+/// Locks the candidate, the application, the job, and the session, in that order, and reads the
 /// session in whatever status it is.
 pub(super) async fn load(
     tx: &mut TenantTx,
@@ -359,10 +436,10 @@ pub(super) async fn load(
     let locked = repo::candidates::get_for_update(tx, unit, candidate)
         .await?
         .ok_or_else(|| invalid("candidate"))?;
+    sessions::lock_application(tx, unit, subject.application_id).await?;
     let job = repo::jobs::get_for_share(tx, unit, JobId::from_uuid(subject.job_id))
         .await?
         .ok_or_else(|| invalid("job"))?;
-    sessions::lock_application(tx, unit, subject.application_id).await?;
     let row = sessions::lock_session(tx, unit, subject.id)
         .await?
         .ok_or_else(|| invalid("row"))?;
@@ -401,88 +478,57 @@ pub(super) async fn load(
     })
 }
 
-/// Settles the messages that waited for a prompt's send result, now written (spec §6.1, rule 3).
-/// The caller holds the session's locks and read `held` after the result.
+/// Settles the messages that waited for a prompt's send result, now written (spec §6.1, ADR 0018
+/// A3): each is decided again, as [`receive`] decides a message that arrives now. The caller
+/// holds the session's locks.
 pub(super) async fn settle(
     tx: &mut TenantTx,
     services: &Services<'_>,
-    held: &mut Held,
+    subject: &sessions::SessionSubject,
     now: Timestamp,
 ) -> Result<(), DbError> {
+    let held = load(tx, subject).await?;
     // The provider of WhatsApp stamps whole seconds.
     let precision = match held.channel {
         ChannelKind::Whatsapp => Duration::from_secs(1),
         ChannelKind::Sms | ChannelKind::Email => Duration::from_micros(1),
     };
-    for mut row in sessions::held(tx, held.unit, held.id).await? {
+    for row in sessions::held(tx, held.unit, held.id).await? {
+        // The message before may have moved the session.
+        let held = load(tx, subject).await?;
         let received_at =
             timestamp(Some(row.received_at_micros)).ok_or_else(|| invalid("timestamp"))?;
-        let claimed = held
-            .current()
-            .and_then(|prompt| timestamp(prompt.first_claimed_at_micros));
-        let seen = claimed.is_some_and(|at| received_at >= session::floor(at, precision));
-        if !held.status.is_open() || row.turn != held.turn || !seen {
-            row.role = "ignored".to_owned();
-            sessions::release(tx, held.unit, &row, false, true).await?;
+        let reply = row.body.as_deref().map(|text| classify(&held, text));
+        let binding = Binding {
+            button: row.held_button,
+            context: row
+                .reply_context_hash
+                .and_then(|hash| <[u8; 32]>::try_from(hash).ok()),
+        };
+        let mut view = view(tx, &held).await?;
+        // A reminder to reply claimed after the message arrived is not what it replies to.
+        view.resume_pending &= view
+            .prompt
+            .first_claimed_at
+            .is_some_and(|claimed| received_at >= session::floor(claimed, precision));
+        let inbound = binding.inbound(&held, reply, received_at, precision);
+        let decision = session::decide(&view, &inbound, now);
+        let decision = refuse_scheduled(tx, &held, decision, reply).await?;
+        if decision == Decision::Hold {
             continue;
         }
-        if held.status == SessionStatus::InQuestionLoop {
-            let counted = sessions::counted(tx, held.unit, held.id, held.turn).await?;
-            if counted >= i64::from(session::MAX_COUNTED_PER_ANSWER) {
-                row.role = "ignored".to_owned();
-                sessions::release(tx, held.unit, &row, false, false).await?;
-                continue;
-            }
-            sessions::release(tx, held.unit, &row, true, true).await?;
-            enqueue_turn(tx, services, held, row.id).await?;
-            continue;
-        }
-        let choice = match row
-            .body
-            .as_deref()
-            .map(|text| session::classify_reply(text, []))
-        {
-            Some(Reply::Choice(session::Digit::One)) if held.channel == ChannelKind::Whatsapp => {
-                Some(Choice::AiReview)
-            }
-            Some(Reply::Choice(_)) => Some(Choice::HumanReview),
-            _ => None,
+        let stored = stored_as(&held, decision, held.row.follow_up_pending);
+        let released = sessions::Released {
+            role: stored.role,
+            turn: stored.turn,
+            question_id: stored.question_id,
+            counted: stored.counted,
+            keep_body: decision != Decision::OverLimit,
         };
-        let refused = choice == Some(Choice::AiReview)
-            && repo::privacy_requests::erasure_scheduled(tx, held.unit, held.candidate).await?;
-        let Some(choice) = choice.filter(|_| !refused) else {
-            row.role = "ignored".to_owned();
-            sessions::release(tx, held.unit, &row, false, true).await?;
-            continue;
-        };
-        sessions::release(tx, held.unit, &row, true, true).await?;
-        let mut progress = sessions::Progress {
-            status: held.status.as_str(),
-            turn: held.turn,
-            ai_review: None,
-            ai_review_refusal: None,
-            current_question_index: None,
-            resume_pending: false,
-            last_inbound_at: received_at.min(now),
-            ended_at: None,
-        };
-        choose(tx, services, held, choice, row.id, &mut progress, now).await?;
-        let (status, turn) = (progress.status, progress.turn);
-        sessions::advance(tx, held.unit, held.id, progress).await?;
-        audit(
-            tx,
-            held,
-            AuditEvent::ScreeningStatusChanged {
-                session_id: held.id,
-                from: held.status.as_str(),
-                to: status,
-                end_reason: None,
-            },
-            now,
-        )
-        .await?;
-        held.status = SessionStatus::parse(status).ok_or_else(|| invalid("status"))?;
-        held.turn = turn;
+        sessions::release(tx, held.unit, row.id, released).await?;
+        // It moved `last_inbound_at` when it arrived.
+        let progress = progress(&held, None);
+        apply(tx, services, &held, decision, row.id, progress, now).await?;
     }
     Ok(())
 }

@@ -87,7 +87,7 @@ pub enum StartError {
 
 /// Starts a session in the caller's transaction, which the caller commits only on success.
 ///
-/// Locks in the order candidate, job, application, then the number (for a phone channel), and the
+/// Locks in the order candidate, application, job, then the number (for a phone channel), and the
 /// address last (ADR 0018 A4).
 pub async fn start(
     tx: &mut TenantTx,
@@ -105,12 +105,12 @@ pub async fn start(
     if candidate.anonymized_at.is_some() {
         return Err(StartError::Anonymized);
     }
-    let job = repo::jobs::get_for_share(tx, unit, JobId::from_uuid(job_id))
-        .await?
-        .ok_or(StartError::NotFound)?;
     if !sessions::lock_application(tx, unit, input.application).await? {
         return Err(StartError::NotFound);
     }
+    let job = repo::jobs::get_for_share(tx, unit, JobId::from_uuid(job_id))
+        .await?
+        .ok_or(StartError::NotFound)?;
     if let Some(open) = sessions::open_session(tx, unit, input.application).await? {
         return Err(StartError::AlreadyActive(open));
     }

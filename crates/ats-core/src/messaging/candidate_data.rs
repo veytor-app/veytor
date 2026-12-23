@@ -6,7 +6,10 @@ use std::collections::HashMap;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
+use super::session::{EndReason, SessionStatus};
+use crate::db::DbError;
 use crate::privacy::ExportAudience;
+use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject};
 use crate::privacy::registry::{CandidateDataProvider, CandidateRef, ExportSection, PrivacyError};
 use crate::repo::{self, from_micros};
 use crate::storage::{BoxFuture, ObjectKey};
@@ -83,13 +86,35 @@ impl CandidateDataProvider for Screenings {
         reference: &'a CandidateRef,
     ) -> BoxFuture<'a, Result<Vec<ObjectKey>, PrivacyError>> {
         Box::pin(async move {
-            repo::messaging_sessions::erase(
+            let ended = repo::messaging_sessions::erase(
                 tx,
                 reference.business_unit_id,
                 reference.candidate_id,
                 reference.at,
             )
             .await?;
+            for (session_id, from) in ended {
+                let from = SessionStatus::parse(&from)
+                    .ok_or_else(|| DbError::Query("an unknown session status".into()))?;
+                let event = AuditEvent::ScreeningStatusChanged {
+                    session_id,
+                    from: from.as_str(),
+                    to: SessionStatus::Expired.as_str(),
+                    end_reason: Some(EndReason::CandidateErased.as_str()),
+                };
+                repo::audit_logs::append(
+                    tx,
+                    &NewAuditEntry {
+                        business_unit_id: Some(reference.business_unit_id),
+                        actor: Actor::System,
+                        subject: Subject::Candidate(reference.candidate_id),
+                        event,
+                        trace_id: None,
+                        occurred_at: reference.at,
+                    },
+                )
+                .await?;
+            }
             Ok(Vec::new())
         })
     }

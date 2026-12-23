@@ -95,7 +95,11 @@ pub(crate) async fn erase(
     unit: BusinessUnitId,
     candidate: CandidateId,
     now: Timestamp,
-) -> Result<(), DbError> {
+) -> Result<Vec<(Uuid, String)>, DbError> {
+    const OPEN: &str = "SELECT id, status FROM messaging_sessions
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
+    AND ended_at IS NULL
+ORDER BY id FOR UPDATE";
     const SESSIONS: &str = "UPDATE messaging_sessions SET
     status = CASE WHEN ended_at IS NULL THEN 'expired' ELSE status END,
     end_reason = CASE WHEN ended_at IS NULL THEN 'candidate_erased' ELSE end_reason END,
@@ -104,12 +108,19 @@ pub(crate) async fn erase(
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3";
     const MESSAGES: &str = "UPDATE messaging_messages SET
     body = NULL, template = NULL, provider_message_hash = NULL, held = false,
+    held_button = false, reply_context_hash = NULL,
     delivery_status = CASE WHEN delivery_status IN ('pending', 'sending') THEN 'skipped'
         ELSE delivery_status END,
     outcome_code = CASE WHEN delivery_status IN ('pending', 'sending') THEN 'candidate_erased'
         ELSE outcome_code END,
     updated_at = to_timestamp($4::float8 / 1000000)
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3";
+    let ended: Vec<(Uuid, String)> = sqlx::query_as(&tenant_sql(OPEN))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(candidate.as_uuid())
+        .fetch_all(tx.conn())
+        .await?;
     // Sessions before messages: the lock order of spec §4.
     for statement in [SESSIONS, MESSAGES] {
         sqlx::query(&tenant_sql(statement))
@@ -120,7 +131,7 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id 
             .execute(tx.conn())
             .await?;
     }
-    Ok(())
+    Ok(ended)
 }
 
 /// What routing reads about an application.
@@ -508,6 +519,9 @@ pub(crate) struct NewInbound<'a> {
     pub counted: bool,
     pub held: bool,
     pub now: Timestamp,
+    /// The binding of a held message.
+    pub held_button: bool,
+    pub reply_context_hash: Option<&'a [u8; 32]>,
 }
 
 /// Stores the message; `false` when the provider's ID was stored before (spec §7.6).
@@ -519,10 +533,10 @@ pub(crate) async fn insert_inbound(
     const INSERT: &str = "INSERT INTO messaging_messages
     (id, organization_id, business_unit_id, session_id, candidate_id, channel, direction, role,
      turn, question_id, content_kind, body, provider_message_hash, received_at, counted, held,
-     created_at, updated_at)
+     created_at, updated_at, held_button, reply_context_hash)
 SELECT $4, $1, $2, $3, $5, $6, 'inbound', $7, $8, $9, $10, $11, $12,
     to_timestamp($13::float8 / 1000000), $14, $15,
-    to_timestamp($16::float8 / 1000000), to_timestamp($16::float8 / 1000000)
+    to_timestamp($16::float8 / 1000000), to_timestamp($16::float8 / 1000000), $17, $18
 WHERE EXISTS (SELECT 1 FROM messaging_sessions
     WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3)
 ON CONFLICT DO NOTHING";
@@ -543,6 +557,8 @@ ON CONFLICT DO NOTHING";
         .bind(new.counted)
         .bind(new.held)
         .bind(micros(new.now))
+        .bind(new.held_button)
+        .bind(new.reply_context_hash.map(|hash| hash.to_vec()))
         .execute(tx.conn())
         .await?;
     Ok(result.rows_affected() == 1)
@@ -634,7 +650,8 @@ pub(crate) struct Progress {
     pub ai_review_refusal: Option<&'static str>,
     pub current_question_index: Option<i16>,
     pub resume_pending: bool,
-    pub last_inbound_at: Timestamp,
+    /// Only an inbound message moves it.
+    pub last_inbound_at: Option<Timestamp>,
     /// Set when the status is terminal.
     pub ended_at: Option<Timestamp>,
 }
@@ -663,7 +680,7 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3";
         .bind(progress.ai_review_refusal)
         .bind(progress.current_question_index)
         .bind(progress.resume_pending)
-        .bind(micros(progress.last_inbound_at))
+        .bind(progress.last_inbound_at.map(micros))
         .bind(progress.ended_at.map(micros))
         .execute(tx.conn())
         .await?;
@@ -671,6 +688,26 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3";
 }
 
 /// Skips every message of the session that no delivery has claimed.
+pub(crate) async fn skip_pending_prompts(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    session: Uuid,
+    now: Timestamp,
+) -> Result<(), DbError> {
+    const SKIP: &str = "UPDATE messaging_messages SET delivery_status = 'skipped',
+    outcome_code = 'window_closed', updated_at = to_timestamp($4::float8 / 1000000)
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND session_id = $3
+    AND delivery_status = 'pending' AND role IN ('opening', 'question', 'follow_up', 'resume')";
+    sqlx::query(&tenant_sql(SKIP))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(session)
+        .bind(micros(now))
+        .execute(tx.conn())
+        .await?;
+    Ok(())
+}
+
 pub(crate) async fn skip_pending(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
@@ -741,6 +778,26 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3";
         .bind(session)
         .fetch_optional(tx.conn())
         .await?)
+}
+
+/// Locks the account `FOR SHARE`; `false` when it is not active or its verification material,
+/// routing identity or status changed since `revision` (ADR 0018 A2).
+pub(crate) async fn lock_verified_account(
+    tx: &mut TenantTx,
+    account: ChannelAccountId,
+    revision: i64,
+) -> Result<bool, DbError> {
+    const LOCK: &str = "SELECT status = 'active' AND verification_revision = $3
+FROM messaging_channel_accounts
+WHERE /*tenant*/organization_id = $1 AND id = $2
+FOR SHARE";
+    let verified: Option<bool> = sqlx::query_scalar(&tenant_sql(LOCK))
+        .bind(tx.organization_id().as_uuid())
+        .bind(account.as_uuid())
+        .bind(revision)
+        .fetch_optional(tx.conn())
+        .await?;
+    Ok(verified.unwrap_or(false))
 }
 
 /// Locks the account `FOR SHARE`; `false` when it is not active.
@@ -945,11 +1002,10 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3";
 #[derive(sqlx::FromRow)]
 pub(crate) struct HeldRow {
     pub id: Uuid,
-    pub turn: i32,
-    pub question_id: Option<Uuid>,
-    pub role: String,
     pub body: Option<String>,
     pub received_at_micros: i64,
+    pub held_button: bool,
+    pub reply_context_hash: Option<Vec<u8>>,
 }
 
 pub(crate) async fn held(
@@ -957,8 +1013,9 @@ pub(crate) async fn held(
     unit: BusinessUnitId,
     session: Uuid,
 ) -> Result<Vec<HeldRow>, DbError> {
-    const HELD: &str = "SELECT id, turn, question_id, role, body,
-    (extract(epoch FROM received_at) * 1000000)::bigint AS received_at_micros
+    const HELD: &str = "SELECT id, body,
+    (extract(epoch FROM received_at) * 1000000)::bigint AS received_at_micros,
+    held_button, reply_context_hash
 FROM messaging_messages
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND session_id = $3 AND held
 ORDER BY received_at, created_at, id";
@@ -970,27 +1027,35 @@ ORDER BY received_at, created_at, id";
         .await?)
 }
 
-/// Settles a held message as what it turned out to be. Without `keep_body` its text goes.
+/// What a held message turned out to be.
+pub(crate) struct Released {
+    pub role: &'static str,
+    pub turn: i32,
+    pub question_id: Option<Uuid>,
+    pub counted: bool,
+    /// Without it the text goes.
+    pub keep_body: bool,
+}
+
 pub(crate) async fn release(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
-    row: &HeldRow,
-    counted: bool,
-    keep_body: bool,
+    message: Uuid,
+    released: Released,
 ) -> Result<(), DbError> {
     const RELEASE: &str = "UPDATE messaging_messages SET held = false, counted = $4, role = $5,
     turn = $6, question_id = $7, body = CASE WHEN $8 THEN body END,
-    updated_at = clock_timestamp()
+    held_button = false, reply_context_hash = NULL, updated_at = clock_timestamp()
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3";
     sqlx::query(&tenant_sql(RELEASE))
         .bind(tx.organization_id().as_uuid())
         .bind(unit.as_uuid())
-        .bind(row.id)
-        .bind(counted)
-        .bind(&row.role)
-        .bind(row.turn)
-        .bind(row.question_id)
-        .bind(keep_body)
+        .bind(message)
+        .bind(released.counted)
+        .bind(released.role)
+        .bind(released.turn)
+        .bind(released.question_id)
+        .bind(released.keep_body)
         .execute(tx.conn())
         .await?;
     Ok(())

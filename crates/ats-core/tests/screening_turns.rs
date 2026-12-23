@@ -97,6 +97,7 @@ impl World {
                     .await,
             ),
             channel: ChannelKind::Whatsapp,
+            verification_revision: 1,
         };
         let now = Timestamp::now();
         let mut tx = tenant_tx(&self.fixture.pool, self.fixture.org).await;
@@ -298,4 +299,32 @@ async fn the_sweep_enqueues_a_delivery_that_has_no_task() {
     world.queue.live.lock().unwrap().clear();
     assert_eq!(world.sweep(later).await.deliveries, 1);
     assert_eq!(world.queue.enqueued.lock().unwrap().last(), Some(&message));
+}
+
+#[tokio::test]
+async fn a_window_that_closes_before_the_turn_runs_gives_a_resume() {
+    let world = World::in_loop().await;
+    world.reply("answer", "Because.", None).await;
+    world
+        .fixture
+        .run(
+            "UPDATE messaging_sessions
+             SET last_inbound_at = last_inbound_at - interval '25 hours'",
+        )
+        .await;
+
+    assert!(world.run(world.job(0)).await);
+    world.deliver_all().await;
+
+    assert_eq!(world.sent("resume").await, 1);
+    assert_eq!(
+        world
+            .fixture
+            .count(
+                "SELECT count(*) FROM messaging_messages
+                 WHERE role = 'question' AND outcome_code = 'window_closed'"
+            )
+            .await,
+        1
+    );
 }

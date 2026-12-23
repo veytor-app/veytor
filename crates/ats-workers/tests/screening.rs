@@ -118,6 +118,7 @@ impl World {
                     .await,
             ),
             channel: ChannelKind::Whatsapp,
+            verification_revision: 1,
         };
         let services = Services {
             hash_key: &self.fixture.hash_key,
