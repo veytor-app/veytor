@@ -22,7 +22,10 @@ export function ToolForm({
   onChange: (name: string, value: string) => void;
 }) {
   return (
-    <div className="grid gap-4 md:grid-cols-2" data-testid="mcp-tool-form">
+    <div
+      className="grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-[repeat(2,minmax(0,1fr))]"
+      data-testid="mcp-tool-form"
+    >
       {variant.fields.map((field) => (
         <Field key={field.name} field={field} value={values[field.name] ?? ""} onChange={onChange} />
       ))}
@@ -42,11 +45,22 @@ function Field({
   const { t } = useTranslation();
   const me = useMe();
   const testId = `mcp-arg-${field.name}`;
-  // Argument names and descriptions are the tool's own, from `tools/list`.
-  const label = field.required ? t("settings.mcp.playground.required", { name: field.name }) : field.name;
-  const hint = [field.kind === "strings" ? t("settings.mcp.playground.onePerLine") : null, field.description]
-    .filter(Boolean)
-    .join(" ");
+  // Argument names and descriptions are the tool's own, from `tools/list`, not app copy.
+  const label = (
+    <>
+      <span {...USER_CONTENT}>{field.name}</span>
+      {field.required ? (
+        <span className="text-muted-foreground font-normal">{t("settings.mcp.playground.required")}</span>
+      ) : null}
+    </>
+  );
+  const hint =
+    field.kind === "strings" || field.description ? (
+      <>
+        {field.kind === "strings" ? `${t("settings.mcp.playground.onePerLine")} ` : null}
+        {field.description ? <span {...USER_CONTENT}>{field.description}</span> : null}
+      </>
+    ) : undefined;
 
   const options: { value: string; label: string }[] | null =
     field.name === "business_unit_id"
@@ -60,8 +74,8 @@ function Field({
           : null;
 
   return (
-    <div className={field.kind === "json" || field.kind === "strings" ? "md:col-span-2" : "min-w-0"}>
-      <FieldShell testId={testId} label={label} hint={hint || undefined}>
+    <div className={field.kind === "json" || field.kind === "strings" ? "xl:col-span-2" : "min-w-0"}>
+      <FieldShell testId={testId} label={label} hint={hint}>
         {(control) => {
           if (options) {
             return (

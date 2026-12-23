@@ -1958,7 +1958,7 @@
         "tools": "Ferramentas",
         "readOnly": "Somente leitura",
         "writes": "Altera dados",
-        "required": "{{name}} (obrigatório)",
+        "required": "(obrigatório)",
         "unset": "Não definido",
         "onePerLine": "Um por linha.",
         "rawToggle": "JSON bruto",

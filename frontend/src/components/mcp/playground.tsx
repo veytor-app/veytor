@@ -68,7 +68,7 @@ export function Playground() {
         />
       ) : null}
       {tool ? (
-        <div className="grid gap-4 lg:grid-cols-[minmax(0,16rem)_minmax(0,1fr)]">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[minmax(0,16rem)_minmax(0,1fr)]">
           <ul className="flex flex-col gap-2" aria-label={t("settings.mcp.playground.tools")}>
             {tools.data?.map((candidate) => (
               <li key={candidate.name}>
@@ -283,7 +283,7 @@ function Outcome({ run }: { run: Run }) {
           {t("settings.mcp.playground.goToDecisions")}
         </a>
       ) : null}
-      <div className="grid gap-3 xl:grid-cols-2">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-3 2xl:grid-cols-2">
         <CodeBlock testId="mcp-rpc-request" label={t("settings.mcp.playground.request")}>
           {JSON.stringify(run.request, null, 2)}
         </CodeBlock>

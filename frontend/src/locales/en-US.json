@@ -1958,7 +1958,7 @@
         "tools": "Tools",
         "readOnly": "Read-only",
         "writes": "Changes data",
-        "required": "{{name}} (required)",
+        "required": "(required)",
         "unset": "Not set",
         "onePerLine": "One per line.",
         "rawToggle": "Raw JSON",

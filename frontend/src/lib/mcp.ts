@@ -153,7 +153,8 @@ function variantOf(schema: JsonObject, root: JsonObject, id: string): ToolVarian
       constants[name] = constant;
     }
   }
-  return { id, constants, fields };
+  // Required arguments come first; the others keep the schema's order.
+  return { id, constants, fields: fields.toSorted((a, b) => Number(b.required) - Number(a.required)) };
 }
 
 export function toolVariants(inputSchema: JsonObject): ToolVariant[] {
