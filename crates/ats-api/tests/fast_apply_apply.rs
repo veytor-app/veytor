@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use ats_api::app::{AppState, AuthConfig, LayerConfig};
 use ats_core::auth::OrgRole;
-use ats_core::identity::RecordingCodeChannel;
+use ats_core::identity::{CodeMessage, RecordingCodeChannel};
 use ats_core::storage::{ConfiguredStore, DEFAULT_MAX_OBJECT_BYTES, LocalFsObjectStore};
 use ats_core::testing;
 use axum::Router;
@@ -434,4 +434,38 @@ async fn an_email_application_is_confirmed_through_its_link_and_signed_out() {
         let replayed = f.portal(method, path, Some(&cookie), None).await;
         assert_eq!(replayed.status, 401, "{}", replayed.text);
     }
+}
+
+#[tokio::test]
+async fn a_phone_application_is_confirmed_by_its_code_without_a_portal_cookie() {
+    let f = fixture().await;
+    let mut input = f.input().await;
+    input.as_object_mut().unwrap().remove("email");
+    input["phone"] = json!("+14155550123");
+    let applied = f.apply(&input).await;
+    f.app.background.idle().await;
+    assert_eq!(applied.status, 202, "{}", applied.text);
+    let code = match &f.channel.sent()[0].message {
+        CodeMessage::Code { code, .. } => code.clone(),
+        other => panic!("unexpected message {other:?}"),
+    };
+    let proof = json!({
+        "challenge_token": applied.json()["challenge_token"],
+        "code": code,
+    });
+
+    let confirmed = f
+        .portal("POST", "/v1/portal/codes/verify", None, Some(proof.clone()))
+        .await;
+
+    assert_eq!(confirmed.status, 200, "{}", confirmed.text);
+    assert_eq!(confirmed.json()["consent"], "none_ticked");
+    assert!(!confirmed.headers.contains_key("set-cookie"));
+    assert_eq!(f.count("candidates").await, 1);
+    assert_eq!(f.count("applications").await, 1);
+    let replayed = f
+        .portal("POST", "/v1/portal/codes/verify", None, Some(proof))
+        .await;
+    assert_eq!(replayed.status, 422, "{}", replayed.text);
+    assert!(replayed.text.contains("code.invalid"), "{}", replayed.text);
 }

@@ -1,6 +1,6 @@
 //! Confirming a submission by the code sent to its phone (§§7.6, 7.8; ADR 0010 section 5).
 
-use ats_core::fast_apply::codes::SubmissionContacts;
+use ats_core::fast_apply::codes::{SubmissionContacts, confirmation_token_hash, resend};
 use ats_core::fast_apply::confirmation::phone::ByCode;
 use ats_core::identity::send::{Delivered, Sender, deliver};
 use ats_core::identity::verify::prove;
@@ -29,6 +29,11 @@ impl Fixture {
         else {
             panic!("no code was requested");
         };
+        let code = self.delivered_code(challenge).await;
+        (id, token, code)
+    }
+
+    async fn delivered_code(&self, challenge: Uuid) -> String {
         let channel = RecordingCodeChannel::new();
         let submissions = SubmissionContacts::new(self.pool.clone());
         let sender = Sender {
@@ -42,11 +47,34 @@ impl Fixture {
             deliver(&self.pool, &sender, challenge).await.unwrap(),
             Delivered::Sent
         );
-        let code = match &channel.sent().last().unwrap().message {
+        match &channel.sent().last().unwrap().message {
             CodeMessage::Code { code, .. } => code.clone(),
             other => panic!("unexpected message {other:?}"),
-        };
-        (id, token, code)
+        }
+    }
+
+    /// "Send a new code" for `submission`: the new request token and code.
+    async fn resend(&self, submission: ApplicationSubmissionId) -> (LinkToken, String) {
+        let confirmation = LinkToken::generate();
+        self.run(&format!(
+            "UPDATE application_submissions SET confirmation_token_sha256 = '{}'
+             WHERE id = '{}'",
+            confirmation_token_hash(confirmation.expose()),
+            submission.as_uuid()
+        ))
+        .await;
+        let requested = resend(
+            &self.pool,
+            self.org,
+            confirmation.expose(),
+            self.clock_now(),
+        )
+        .await
+        .unwrap();
+        let code = self
+            .delivered_code(requested.challenge_id().expect("a code is requested"))
+            .await;
+        (requested.token().clone(), code)
     }
 
     async fn by_code(&self, token: &LinkToken, code: &str) -> ByCode {
@@ -198,4 +226,111 @@ async fn a_number_another_unit_holds_creates_the_candidate_without_recording_con
 
     assert_eq!(confirmed.consent, ConsentResult::NotRecorded);
     assert_eq!(fixture.count("privacy_consents").await, 0);
+}
+
+#[tokio::test]
+async fn a_job_that_closed_refuses_the_code_and_keeps_nothing_that_was_submitted() {
+    let fixture = fixture().await;
+    let pending = vec![ticked(&fixture, Purpose::TalentPool).await];
+    let (_, token, code) = fixture.phone_submit("New Person", 'a', pending).await;
+    let candidates = fixture.count("candidates").await;
+    fixture.run(CLOSE_JOB).await;
+    let challenge = prove(
+        &fixture.pool,
+        &fixture.keys,
+        &token,
+        &code,
+        false,
+        &fixture.clock,
+    )
+    .await
+    .unwrap()
+    .expect("the code is right");
+
+    let refused = fixture.confirming().by_code(challenge).await;
+
+    assert!(
+        matches!(refused, Err(ConfirmError::JobState(_))),
+        "{refused:?}"
+    );
+    assert_eq!(fixture.count("candidates").await, candidates);
+    for table in [
+        "application_submissions",
+        "identity_challenges",
+        "candidate_documents",
+        "privacy_consents",
+    ] {
+        assert_eq!(fixture.count(table).await, 0, "{table}");
+    }
+    assert_eq!(fixture.count("object_deletions").await, 1);
+}
+
+#[tokio::test]
+async fn the_sixth_submission_confirmed_by_code_is_deleted_and_counted() {
+    let fixture = fixture().await;
+    for file in ['1', '2', '3', '4', '5'] {
+        let (_, token, code) = fixture.phone_submit("New Person", file, Vec::new()).await;
+        fixture.confirmed_by_code(&token, &code).await;
+        fixture.clock.advance(Duration::from_secs(24 * 3600));
+    }
+    let (_, token, code) = fixture.phone_submit("New Person", '6', Vec::new()).await;
+    let challenge = prove(
+        &fixture.pool,
+        &fixture.keys,
+        &token,
+        &code,
+        false,
+        &fixture.clock,
+    )
+    .await
+    .unwrap()
+    .expect("the code is right");
+
+    let refused = fixture.confirming().by_code(challenge).await;
+
+    assert!(
+        matches!(refused, Err(ConfirmError::SubmissionCap)),
+        "{refused:?}"
+    );
+    assert_eq!(fixture.count("application_submissions").await, 5);
+    let cap: i64 = fixture
+        .scalar("SELECT dropped_count FROM job_intake_drops WHERE reason = 'cap'")
+        .await;
+    assert_eq!(cap, 1);
+}
+
+/// ADR 0014 A2, the phone race: one record, one refusal, then an attach with a new code.
+#[tokio::test]
+async fn two_confirmations_of_one_new_phone_create_one_candidate_and_a_new_code_attaches() {
+    let fixture = fixture().await;
+    let (first, first_token, first_code) =
+        fixture.phone_submit("New Person", 'a', Vec::new()).await;
+    let (second, second_token, second_code) =
+        fixture.phone_submit("New Person", 'b', Vec::new()).await;
+    let candidates = fixture.count("candidates").await;
+
+    let (one, other) = tokio::join!(
+        fixture.by_code(&first_token, &first_code),
+        fixture.by_code(&second_token, &second_code)
+    );
+
+    let refused = match (&one, &other) {
+        (ByCode::Confirmed(_), ByCode::Invalid) => second,
+        (ByCode::Invalid, ByCode::Confirmed(_)) => first,
+        unexpected => panic!("unexpected {unexpected:?}"),
+    };
+    assert_eq!(fixture.count("candidates").await, candidates + 1);
+    assert_eq!(fixture.count("candidate_documents").await, 1);
+    let waiting: Uuid = fixture
+        .scalar("SELECT id FROM application_submissions WHERE confirmed_at IS NULL")
+        .await;
+    assert_eq!(waiting, refused.as_uuid());
+
+    // Past the number's send pause.
+    fixture.clock.advance(Duration::from_secs(3600));
+    let (token, code) = fixture.resend(refused).await;
+    fixture.confirmed_by_code(&token, &code).await;
+
+    assert_eq!(fixture.count("candidates").await, candidates + 1);
+    assert_eq!(fixture.count("candidate_documents").await, 2);
 }
