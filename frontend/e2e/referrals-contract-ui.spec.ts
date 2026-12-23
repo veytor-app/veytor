@@ -116,7 +116,6 @@ scenario("writes one JobPosting script that no value can close", async ({ page, 
   const posting = { "@type": "JobPosting", title: "</script><!-- Engineer & more" };
   const response = await careerSiteFixture({ published: true })(new Request(new URL(path, "http://fixture.test")));
   const job = { ...((await response.json()) as object), posting_json_ld: posting };
-  // biome-ignore lint/correctness/useHookAtTopLevel: This is a Playwright HTTP fixture, not a React hook.
   await useCareerSiteFixture(page, { published: true });
   await page.route("**/v1/countries", (route) => route.fulfill({ json: { countries: [] } }));
   await page.route(
