@@ -822,7 +822,9 @@ fn requirement(
             Organization(OrgPermission::WebhooksManage),
             "POST",
             "/v1/webhook-endpoints",
-            Some(json!({ "url": "https://hooks.example.com/matrix", "events": ["job.approval_requested"] })),
+            Some(
+                json!({ "url": "https://hooks.example.com/matrix", "events": ["job.approval_requested"] }),
+            ),
         ),
         ("get", "/v1/webhook-endpoints/{endpoint_id}") => (
             Organization(OrgPermission::WebhooksManage),

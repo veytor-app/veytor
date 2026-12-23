@@ -61,7 +61,7 @@ use crate::common::{self, AuthApp, TestResponse};
 
 /// The steps of the pass, in order: one documented operation each, its path as documented. A
 /// step's request fills the path's parameters from what the caller's earlier steps created.
-pub const SWITCH_STEPS: [(&str, &str); 66] = [
+pub const SWITCH_STEPS: [(&str, &str); 71] = [
     ("get", "/v1/organization"),
     ("patch", "/v1/organization"),
     ("get", "/v1/me"),
@@ -186,6 +186,11 @@ pub const SWITCH_STEPS: [(&str, &str); 66] = [
     ("post", "/v1/users/{user_id}/reactivate"),
     ("post", "/v1/api-keys"),
     ("delete", "/v1/api-keys/{api_key_id}"),
+    ("post", "/v1/webhook-endpoints"),
+    ("patch", "/v1/webhook-endpoints/{endpoint_id}"),
+    ("post", "/v1/webhook-endpoints/{endpoint_id}/rotate-secret"),
+    ("post", "/v1/webhook-endpoints/{endpoint_id}/test"),
+    ("delete", "/v1/webhook-endpoints/{endpoint_id}"),
     ("put", "/v1/llm-credentials"),
     ("delete", "/v1/llm-credentials"),
     ("put", "/v1/sso/oidc"),
@@ -283,6 +288,11 @@ pub const SWITCH_EXCLUSIONS: &[(&str, &str, &str)] = &[
         "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/consents/{purpose}/withdrawal",
         "Withdraws a consent for a candidate: the operations pass covers foreign IDs, recorded_withdrawal its write.",
     ),
+    (
+        "post",
+        "/v1/webhook-endpoints/{endpoint_id}/deliveries/{delivery_id}/redeliver",
+        "Needs a finished delivery: the operations pass covers foreign IDs, webhooks its write.",
+    ),
 ];
 
 /// The owner's passwords: at sign-up, after the change, and after the reset.
@@ -319,6 +329,7 @@ struct Caller {
     /// The job's pending approval, as the last submission returned it.
     approval: Option<String>,
     api_key: Option<String>,
+    webhook: Option<String>,
     invitation: Option<String>,
     invitation_token: Option<String>,
     invited_email: String,
@@ -707,6 +718,7 @@ impl Caller {
             ("{stage_id}", &self.stage, "stage"),
             ("{opening_id}", &self.target_opening, "target opening"),
             ("{api_key_id}", &self.api_key, "API key"),
+            ("{endpoint_id}", &self.webhook, "webhook endpoint"),
             ("{invitation_id}", &self.invitation, "invitation"),
             ("{user_id}", &self.invitee, "invitee"),
             ("{id}", &self.request, "privacy request"),
@@ -831,6 +843,7 @@ async fn run_switch_pass(
             target_opening: None,
             approval: None,
             api_key: None,
+            webhook: None,
             invitation: None,
             invitation_token: None,
             invited_email: format!("switch-invited-{n}-{index}@example.com"),
@@ -928,6 +941,20 @@ async fn switch(
             names.get_mut(&own_id).unwrap().0 = name.clone();
             (Auth::Staff, Some(json!({ "name": name })), 200)
         }
+        ("post", "/v1/webhook-endpoints") => (
+            Auth::Staff,
+            Some(json!({
+                "url": "https://hooks.example.com/switch",
+                "events": ["job.approval_requested"],
+            })),
+            201,
+        ),
+        ("patch", "/v1/webhook-endpoints/{endpoint_id}") => {
+            (Auth::Staff, Some(json!({ "description": "Switched" })), 200)
+        }
+        ("post", "/v1/webhook-endpoints/{endpoint_id}/rotate-secret") => (Auth::Staff, None, 200),
+        ("post", "/v1/webhook-endpoints/{endpoint_id}/test") => (Auth::Staff, None, 202),
+        ("delete", "/v1/webhook-endpoints/{endpoint_id}") => (Auth::Staff, None, 204),
         ("post", "/v1/business-units") => (
             Auth::Staff,
             Some(json!({ "name": format!("Switch {n} {}", caller.index), "country_code": "US" })),
@@ -1429,6 +1456,33 @@ async fn switch(
     // A deletion may leave no row.
     let mut may_be_gone = false;
     match (method, path) {
+        ("post", "/v1/webhook-endpoints") => {
+            let id = json["id"].as_str().expect("an endpoint ID").to_owned();
+            caller.created.insert(id.clone());
+            caller.webhook = Some(id.clone());
+            stored = Some(("webhook_endpoints", "id", id));
+        }
+        ("patch", "/v1/webhook-endpoints/{endpoint_id}")
+        | ("post", "/v1/webhook-endpoints/{endpoint_id}/rotate-secret") => {
+            let id = Caller::id(&caller.webhook, "webhook endpoint");
+            assert_eq!(json["id"], id.as_str(), "{what}");
+            stored = Some(("webhook_endpoints", "id", id));
+        }
+        ("post", "/v1/webhook-endpoints/{endpoint_id}/test") => {
+            let id = json["delivery_id"]
+                .as_str()
+                .expect("a delivery ID")
+                .to_owned();
+            caller.created.insert(id.clone());
+            stored = Some(("webhook_deliveries", "id", id));
+        }
+        ("delete", "/v1/webhook-endpoints/{endpoint_id}") => {
+            let id = Caller::id(&caller.webhook, "webhook endpoint");
+            let left = rows_where(&app.pool, "webhook_endpoints", "id", &id).await;
+            assert!(left.is_empty(), "the endpoint is deleted: {what}");
+            may_be_gone = true;
+            stored = Some(("webhook_endpoints", "id", id));
+        }
         ("post", "/v1/api-keys") => {
             let key = &json["api_key"];
             let id = key["id"].as_str().expect("an API key ID").to_owned();
