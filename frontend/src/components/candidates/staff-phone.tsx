@@ -156,7 +156,7 @@ export function StaffPhone({ candidate, writing }: { candidate: Candidate; writi
               <DialogDescription className="font-mono tabular-nums" dir="ltr">
                 {snapshot.candidate.phone}
               </DialogDescription>
-              <Label htmlFor="staff-phone-via">{t("candidates.notice.method")}</Label>
+              <Label htmlFor="staff-phone-via">{t("privacy.staffPhone.via")}</Label>
               <select
                 className="bg-background border-input h-9 rounded-md border px-3 text-sm"
                 id="staff-phone-via"

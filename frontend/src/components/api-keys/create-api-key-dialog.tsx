@@ -222,6 +222,7 @@ function CreateApiKeyForm({
   return (
     <DialogContent
       data-testid="api-key-create-dialog"
+      className="gap-4"
       onEscapeKeyDown={(event) => {
         if (dismissalLocked) {
           event.preventDefault();

@@ -566,6 +566,10 @@ for (const scenario of [
       await expect(complete).toHaveCount(0);
       await page.getByTestId("request-identity").click();
       await expect(page.getByRole("dialog")).toContainText(request.id);
+      await expect(page.getByRole("dialog")).toHaveCSS("padding", "24px");
+      await expect(page.getByRole("dialog")).toHaveCSS("row-gap", "16px");
+      await expect(page.getByTestId("request-via")).toHaveAccessibleName(app.t("privacy.staffPhone.via"));
+      await page.screenshot({ path: test.info().outputPath("identity-check-dialog.png"), animations: "disabled" });
       await page.getByTestId("request-via").selectOption("in_person");
       await expect(page.getByTestId("request-identity-checked")).not.toBeChecked();
       await page.getByTestId("request-identity-checked").click();
@@ -576,6 +580,9 @@ for (const scenario of [
       expect((await checked).ok()).toBe(true);
       await complete.click();
       await expect(page.getByRole("dialog")).toContainText(request.id);
+      await expect(page.getByRole("dialog")).toHaveCSS("padding", "24px");
+      await expect(page.getByRole("dialog")).toHaveCSS("row-gap", "16px");
+      await page.screenshot({ path: test.info().outputPath("export-dialog.png"), animations: "disabled" });
       const downloaded = page.waitForEvent("download");
       await page.getByTestId("request-complete-confirm").click();
       expect(JSON.parse(await readFile(await (await downloaded).path(), "utf8")).candidate.email).toBe(email);
