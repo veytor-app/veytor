@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { createI18n } from "@/lib/i18n";
 import enUS from "@/locales/en-US.json";
 import ptBR from "@/locales/pt-BR.json";
 import { IDENTICAL_TRANSLATION_ALLOWLIST, IDENTICAL_TRANSLATION_PREFIXES } from "@/locales/translation-allowlist";
@@ -111,6 +112,14 @@ describe("locale bundles", () => {
   it("namespace every key by area (i18n rule 4)", () => {
     const outside = [...english.keys()].filter((key) => !NAMESPACES.includes(key.split(".")[0] ?? ""));
     expect(outside).toEqual([]);
+  });
+
+  it("count zero stage automations in the plural in both locales", () => {
+    for (const locale of ["en-US", "pt-BR"] as const) {
+      const { t } = createI18n(locale);
+      const plural = t("pipeline.settings.automationCount_other", { count: 0 });
+      expect(t("pipeline.settings.automationCount", { count: 0 })).toBe(plural);
+    }
   });
 
   it("have no empty values", () => {

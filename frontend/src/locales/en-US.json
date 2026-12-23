@@ -1101,6 +1101,7 @@
       "after": "After {{stage}}",
       "automations": "Automations",
       "reloadAutomations": "Load saved automations",
+      "automationCount_zero": "{{count}} automations",
       "automationCount_one": "{{count}} automation",
       "automationCount_other": "{{count}} automations",
       "automationDescription": "Choose what should happen when future applications enter {{stage}}.",
