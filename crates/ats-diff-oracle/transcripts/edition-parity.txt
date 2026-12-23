@@ -4145,7 +4145,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "type": "urn:talvoro:problem:validation-failed"
 < }
 
-## 100. the owner creates a webhook endpoint
+## 104. the owner creates a webhook endpoint
 
 > POST /v1/webhook-endpoints
 > cookie: session
@@ -4164,7 +4164,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "events": [
 <     "job.approval_requested"
 <   ],
-<   "id": "<id-77>",
+<   "id": "<id-81>",
 <   "secret": "<webhook-secret>",
 <   "secret_rotated_at": "<timestamp>",
 <   "updated_at": "<timestamp>",
