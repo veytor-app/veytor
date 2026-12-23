@@ -9,9 +9,14 @@ use roxmltree::{Document, Node};
 use zip::ZipArchive;
 use zip::result::ZipError;
 
-use super::text::Collector;
-use super::{ExtractError, Extraction};
+mod compat;
 
+use compat::elements;
+
+use super::text::Collector;
+use super::ExtractError;
+
+pub use super::Extraction;
 pub use super::text::MAX_CHARACTERS;
 
 /// The most the parts of one package may expand to, together (ADR 0016 A1).
@@ -92,7 +97,7 @@ fn is_w(node: Node<'_, '_>, name: &str) -> bool {
 }
 
 fn child<'a, 'input>(node: Node<'a, 'input>, name: &str) -> Option<Node<'a, 'input>> {
-    node.children().find(|child| is_w(*child, name))
+    elements(node).into_iter().find(|child| is_w(*child, name))
 }
 
 fn value<'a>(node: Node<'a, '_>, name: &str) -> Option<&'a str> {
@@ -256,7 +261,7 @@ impl<'a> Styles<'a> {
             ),
             ..Styles::default()
         };
-        for node in root.children().filter(|node| is_w(*node, "style")) {
+        for node in elements(root).into_iter().filter(|node| is_w(*node, "style")) {
             let Some(id) = value(node, "styleId") else {
                 continue;
             };
@@ -317,7 +322,7 @@ impl Reader<'_> {
         if depth > MAX_DEPTH {
             return Err(ExtractError::Unreadable);
         }
-        for node in node.children().filter(Node::is_element) {
+        for node in elements(node) {
             if is_w(node, "p") {
                 let paragraph = self.paragraph(node, cell);
                 self.inline(node, &paragraph, depth + 1)?;
@@ -359,7 +364,7 @@ impl Reader<'_> {
         if depth > MAX_DEPTH {
             return Err(ExtractError::Unreadable);
         }
-        for node in node.children().filter(Node::is_element) {
+        for node in elements(node) {
             if is_w(node, "r") {
                 self.run(node, paragraph)?;
             } else if !["pPr", "del", "moveFrom"]
@@ -393,7 +398,7 @@ impl Reader<'_> {
             effective.vanish = Some(false);
         }
         let hidden = effective.hides(paragraph.background);
-        for content in node.children().filter(Node::is_element) {
+        for content in elements(node) {
             if is_w(content, "t") {
                 self.text.push(content.text().unwrap_or_default(), hidden)?;
             } else if is_w(content, "tab") {

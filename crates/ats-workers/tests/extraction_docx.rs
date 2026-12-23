@@ -163,3 +163,43 @@ fn a_hostile_or_broken_package_is_refused() {
     let empty = package(&[("word/document.xml", &document(""))]);
     assert_eq!(docx::extract(&empty).err(), Some(ExtractError::NoText));
 }
+
+const NAMESPACES: &str = concat!(
+    r#"xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" "#,
+    r#"xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" "#,
+    r#"xmlns:x="urn:example:future""#,
+);
+
+fn extract_body(root_attributes: &str, body: &str) -> docx::Extraction {
+    let document = format!(
+        r#"<w:document xmlns:w="{W}" {NAMESPACES} {root_attributes}><w:body>{body}</w:body></w:document>"#
+    );
+    docx::extract(&package(&[("word/document.xml", &document)])).unwrap()
+}
+
+/// ECMA-376 Part 3: only the branch Word renders is read.
+#[test]
+fn alternate_content_is_read_as_word_renders_it() {
+    let choice = |requires: &str, text: &str| {
+        format!(
+            r#"<mc:Choice Requires="{requires}">{}</mc:Choice>"#,
+            run("", text)
+        )
+    };
+    let fallback = |text: &str| format!("<mc:Fallback>{}</mc:Fallback>", run("", text));
+    let alternate =
+        |branches: String| paragraph(&format!("<mc:AlternateContent>{branches}</mc:AlternateContent>"));
+    let body = alternate(choice("x", "Unknown ") + &fallback("Fallback"))
+        + &alternate(choice("w14", "First") + &choice("w14", " Second") + &fallback(" Else"))
+        // Every namespace a choice requires must be understood.
+        + &alternate(choice("w14 x", "Half ") + &fallback("Both"));
+    assert_eq!(extract_body("", &body).source_text, "Fallback\nFirst\nBoth");
+}
+
+#[test]
+fn ignorable_content_is_dropped_unless_its_content_is_processed() {
+    let body = paragraph(&(run("", "Seen") + &format!("<x:note>{}</x:note>", run("", " dropped"))))
+        + &paragraph(&format!("<x:wrap>{}</x:wrap>", run("", "Processed")));
+    let attributes = r#"mc:Ignorable="x" mc:ProcessContent="x:wrap""#;
+    assert_eq!(extract_body(attributes, &body).source_text, "Seen\nProcessed");
+}
