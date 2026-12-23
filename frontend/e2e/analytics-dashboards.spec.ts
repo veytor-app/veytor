@@ -149,6 +149,19 @@ test("dashboards show the exact numbers of a known history, list the application
     await page.clock.runFor(61_000);
     await expect(page.getByTestId("analytics-reached-interview")).toHaveText("4");
 
+    // A refresh that fails keeps the last numbers and says that they are not current.
+    const executive = /\/v1\/analytics\/dashboards\/executive/;
+    app.monitor.expectErrorResponse({ url: executive, status: 503 });
+    await page.route(executive, (route) => route.fulfill({ status: 503 }));
+    await expect(async () => {
+      await page.clock.runFor(61_000);
+      await expect(page.getByTestId("analytics-stale")).toBeVisible({ timeout: 1_000 });
+    }).toPass();
+    await expect(page.getByTestId("analytics-reached-interview")).toHaveText("4");
+    await page.unroute(executive);
+    await page.getByTestId("analytics-stale-retry").click();
+    await expect(page.getByTestId("analytics-stale")).toBeHidden();
+
     for (const width of WIDTHS) {
       await page.setViewportSize({ width, height: 900 });
       await animationsFinished(page);

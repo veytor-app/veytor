@@ -186,7 +186,7 @@ export function FunnelCard({ widget, drill }: { widget: WidgetOf<"funnel">; dril
                 type="button"
                 onClick={(event) => open(bar, event.currentTarget)}
                 data-testid={`analytics-bar-${bar.key}`}
-                className="focus-visible:ring-ring/50 hover:bg-muted grid w-full cursor-pointer grid-cols-[minmax(6rem,10rem)_1fr_4rem] items-center gap-3 rounded-md p-1 text-left text-sm outline-none focus-visible:ring-[3px]"
+                className="focus-visible:ring-ring/50 hover:bg-muted grid w-full cursor-pointer grid-cols-[minmax(0,6rem)_1fr_2.5rem] items-center gap-2 sm:grid-cols-[minmax(6rem,10rem)_1fr_4rem] sm:gap-3 rounded-md p-1 text-left text-sm outline-none focus-visible:ring-[3px]"
               >
                 <span className="truncate" {...(bar.label ? USER_CONTENT : {})}>
                   {barLabel(t, bar)}
@@ -409,7 +409,7 @@ export function BreakdownCard({
                   drill({ bar: row.key, label: rowLabel(row), measure: "hires", opener: event.currentTarget })
                 }
                 data-testid={`analytics-bar-${widget.key}-${row.key}`}
-                className="focus-visible:ring-ring/50 hover:bg-muted grid w-full cursor-pointer grid-cols-[minmax(6rem,10rem)_1fr_4rem] items-center gap-3 rounded-md p-1 text-left text-sm outline-none focus-visible:ring-[3px]"
+                className="focus-visible:ring-ring/50 hover:bg-muted grid w-full cursor-pointer grid-cols-[minmax(0,6rem)_1fr_2.5rem] items-center gap-2 sm:grid-cols-[minmax(6rem,10rem)_1fr_4rem] sm:gap-3 rounded-md p-1 text-left text-sm outline-none focus-visible:ring-[3px]"
               >
                 <span className="truncate">{rowLabel(row)}</span>
                 <span aria-hidden="true" className="bg-muted h-5 rounded-sm">
@@ -456,7 +456,7 @@ export function SeriesCard({ widget }: { widget: WidgetOf<"series"> }) {
                   aria-hidden="true"
                   className={cn(
                     "block w-full rounded-t-sm",
-                    point.partial ? "border-chart-1 border border-b-0 border-dashed" : "bg-chart-1",
+                    point.partial ? "border-chart-1 bg-chart-1/30 border border-b-0 border-dashed" : "bg-chart-1",
                   )}
                   style={{ height: `${(point.value / max) * 100}%` }}
                 />
