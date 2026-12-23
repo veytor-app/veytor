@@ -239,6 +239,8 @@ pub struct Location {
     pub subdivision: Option<String>,
     /// 1 to 120 characters, trimmed.
     pub city: Option<String>,
+    /// Normalized by the pack of `country`.
+    pub postal_code: Option<String>,
 }
 
 /// A job's validated content: every field of spec §5.1 but the IDs, the status, and the

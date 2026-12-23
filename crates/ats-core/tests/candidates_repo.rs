@@ -55,6 +55,7 @@ fn draft(name: &str) -> CandidateDraft {
         phone_country_code: None,
         tax_id: None,
         linkedin_url: None,
+        postal_code: None,
         country_code: None,
         locale: None,
     }
@@ -601,6 +602,7 @@ async fn a_candidate_holds_each_key_alone_and_each_is_unique_per_unit() {
             KeyKind::LinkedinUrl,
             valid(CandidateDraft {
                 linkedin_url: Some("https://br.linkedin.com/in/Only-Profile/".to_owned()),
+                postal_code: None,
                 ..draft("Only Profile")
             }),
         ),
@@ -829,6 +831,7 @@ async fn lookup_by_key_is_exact_through_each_normalizer_and_follows_per_key_visi
         email: Some("Lookup.Me@example.com".to_owned()),
         phone: Some("+55 11 98765-4321".to_owned()),
         linkedin_url: Some("https://www.linkedin.com/in/lookup-me".to_owned()),
+        postal_code: None,
         country_code: Some("BR".to_owned()),
         tax_id: Some(ats_core::candidates::TaxIdInput::Value {
             kind: "cpf".to_owned(),

@@ -60,7 +60,7 @@ pub(crate) async fn anonymize(
 SET full_name = NULL, email = NULL, phone = NULL, phone_digest = NULL,
     phone_revision = phone_revision + (phone IS NOT NULL)::int,
     phone_enrolled_at = NULL, phone_enrollment_seq = NULL, tax_id_kind = NULL, tax_id_digest = NULL,
-    linkedin_url = NULL, country_code = NULL, locale = DEFAULT,
+    linkedin_url = NULL, postal_code = NULL, country_code = NULL, locale = DEFAULT,
     privacy_notice_status = NULL, privacy_notice_outcome = NULL, privacy_notice_due_at = NULL,
     privacy_notice_at = NULL, privacy_notice_address_kind = NULL,
     privacy_notice_address_digest = NULL, privacy_notice_reopened_at = NULL,
