@@ -275,7 +275,8 @@
     "settingsAi": "Provedor de IA",
     "settingsSso": "Login único",
     "settingsPrivacy": "Privacidade",
-    "settingsLicense": "Licença"
+    "settingsLicense": "Licença",
+    "settingsMcp": "MCP e webhooks"
   },
   "shell": {
     "home": "Início do Veytor",
@@ -1868,6 +1869,124 @@
           "enterprise_country_packs": "Pacotes de país Enterprise",
           "advanced_compliance_exports": "Exportações avançadas de conformidade"
         }
+      }
+    },
+    "mcp": {
+      "description": "Conecte agentes de IA ao Veytor com MCP e teste cada ferramenta aqui.",
+      "loading": "Carregando…",
+      "retry": "Tentar novamente",
+      "cancel": "Cancelar",
+      "done": "Concluir",
+      "copy": {
+        "copy": "Copiar",
+        "copied": "Copiado"
+      },
+      "errors": {
+        "failed": "A solicitação falhou. Tente novamente.",
+        "rateLimited": "Muitas solicitações. Tente novamente em {{seconds}} segundos."
+      },
+      "keys": {
+        "title": "Chaves MCP",
+        "description": "Uma chave age como você, com as suas permissões, somente no endpoint MCP. Ela expira em até 90 dias.",
+        "loadFailed": "Não foi possível carregar as chaves.",
+        "neverUsed": "Nunca",
+        "empty": {
+          "title": "Nenhuma chave MCP",
+          "description": "Crie uma chave para conectar um cliente MCP."
+        },
+        "columns": {
+          "name": "Nome",
+          "user": "Usuário",
+          "created": "Criada em",
+          "lastUsed": "Último uso",
+          "expires": "Expira em",
+          "status": "Situação",
+          "actions": "Ações"
+        },
+        "status": {
+          "active": "Ativa",
+          "revoked": "Revogada",
+          "expired": "Expirada"
+        },
+        "form": {
+          "title": "Criar chave MCP",
+          "description": "Dê o nome do cliente que vai usar esta chave.",
+          "name": "Nome",
+          "expiry": "Expira após",
+          "days": "{{days}} dias",
+          "password": "Sua senha",
+          "passwordHint": "Confirma que é você.",
+          "create": "Criar chave",
+          "creating": "Criando…"
+        },
+        "created": {
+          "title": "Copie sua chave agora",
+          "warning": "Esta é a única vez que a chave é exibida. Guarde-a em um local seguro.",
+          "label": "Chave MCP"
+        },
+        "errors": {
+          "wrongPassword": "A senha está incorreta.",
+          "passwordRequired": "Sua conta não tem senha, por isso não pode criar chaves MCP. Defina uma senha primeiro.",
+          "limit": "Você já tem 5 chaves ativas. Revogue uma primeiro.",
+          "unknownOutcome": "Não houve resposta, então a chave pode existir. Feche esta janela e revogue qualquer chave que você não reconheça antes de tentar novamente."
+        },
+        "revoke": {
+          "label": "Revogar {{name}}",
+          "title": "Revogar {{name}}?",
+          "description": "Os clientes que usam esta chave param de funcionar imediatamente.",
+          "confirm": "Revogar"
+        }
+      },
+      "allKeys": {
+        "title": "Todas as chaves MCP",
+        "empty": "Ninguém na organização tem uma chave MCP."
+      },
+      "connect": {
+        "title": "Conectar um cliente",
+        "description": "Adicione este servidor ao seu cliente MCP e substitua o marcador pela sua chave.",
+        "url": "URL do endpoint",
+        "snippet": "Configuração do cliente"
+      },
+      "playground": {
+        "title": "Área de testes",
+        "description": "As chamadas usam a sua sessão e alteram dados reais.",
+        "loadFailed": "Não foi possível carregar as ferramentas.",
+        "empty": {
+          "title": "Nenhuma ferramenta",
+          "description": "O servidor não publica ferramentas."
+        },
+        "tools": "Ferramentas",
+        "readOnly": "Somente leitura",
+        "writes": "Altera dados",
+        "required": "{{name}} (obrigatório)",
+        "unset": "Não definido",
+        "onePerLine": "Um por linha.",
+        "rawToggle": "JSON bruto",
+        "rawLabel": "Argumentos (JSON)",
+        "invalidJson": "Informe um objeto JSON.",
+        "run": "Executar ferramenta",
+        "running": "Executando…",
+        "runFailed": "A chamada não foi concluída. Uma alteração ainda pode ter sido feita: verifique antes de executar novamente.",
+        "confirm": {
+          "title": "Executar {{tool}}?",
+          "description": "Esta alteração é real. Ela é registrada como {{name}}."
+        },
+        "rpcError": "Erro de protocolo {{code}}.",
+        "result": "Resultado",
+        "request": "Requisição JSON-RPC",
+        "response": "Resposta JSON-RPC",
+        "goToDecisions": "Ver as decisões que aguardam você",
+        "problems": {
+          "validation-failed": "Alguns argumentos não são válidos",
+          "forbidden": "Você não tem permissão",
+          "not-found": "Não encontrado",
+          "conflict": "Conflito com o estado atual",
+          "rate-limited": "Muitas solicitações"
+        }
+      },
+      "decisions": {
+        "title": "Decisões que aguardam você",
+        "empty": "Nenhuma decisão aguarda a sua confirmação."
       }
     }
   },
