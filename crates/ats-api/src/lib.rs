@@ -15,6 +15,7 @@ pub mod openapi;
 pub mod pipeline_contract;
 pub mod referral_contract;
 pub mod request_id;
+pub mod resume_matching_contract;
 pub mod routes;
 pub mod safe_cause;
 pub mod screening;

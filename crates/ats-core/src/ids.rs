@@ -71,6 +71,14 @@ typed_ids! {
     CandidateId;
     /// A document of a candidate, such as a resume.
     CandidateDocumentId;
+    /// One parse of one candidate document.
+    ResumeParseId;
+    /// The current fit evaluation of one application.
+    FitEvaluationId;
+    /// One explanation of a fit evaluation.
+    FitExplanationId;
+    /// One message received by inbound email.
+    InboundEmailReceiptId;
     /// One submission of the public application form.
     ApplicationSubmissionId;
     /// A referral link of one user to one job.

@@ -1881,6 +1881,7 @@
       "loading": "Carregando…",
       "retry": "Tentar novamente",
       "cancel": "Cancelar",
+      "close": "Fechar",
       "done": "Concluir",
       "copy": {
         "copy": "Copiar",
@@ -1933,7 +1934,8 @@
           "wrongPassword": "A senha está incorreta.",
           "passwordRequired": "Sua conta não tem senha, por isso não pode criar chaves MCP. Defina uma senha primeiro.",
           "limit": "Você já tem 5 chaves ativas. Revogue uma primeiro.",
-          "unknownOutcome": "Não houve resposta, então a chave pode existir. Feche esta janela e revogue qualquer chave que você não reconheça antes de tentar novamente."
+          "unknownOutcome": "Não houve resposta, então a chave pode existir. Feche esta janela e revogue qualquer chave que você não reconheça antes de tentar novamente.",
+          "closedBeforeAnswer": "Nenhuma resposta havia chegado quando você fechou a janela, então a chave pode existir. Revogue qualquer chave que não reconheça antes de tentar de novo."
         },
         "revoke": {
           "label": "Revogar {{name}}",
@@ -1968,6 +1970,7 @@
         "onePerLine": "Um por linha.",
         "rawToggle": "JSON bruto",
         "rawLabel": "Argumentos (JSON)",
+        "gate": "Etapa de decisão",
         "invalidJson": "Informe um objeto JSON.",
         "run": "Executar ferramenta",
         "running": "Executando…",
@@ -2001,6 +2004,7 @@
       "loadFailed": "Não foi possível carregar os endpoints.",
       "retry": "Tentar novamente",
       "cancel": "Cancelar",
+      "close": "Fechar",
       "done": "Concluir",
       "edit": "Editar",
       "test": "Enviar evento de teste",
@@ -2083,6 +2087,10 @@
         "gone": "Este item não existe mais. Recarregue a página.",
         "stillPending": "Esta entrega ainda está pendente.",
         "failed": "A solicitação falhou. Confira a lista antes de tentar novamente."
+      },
+      "abandoned": {
+        "create": "Nenhuma resposta havia chegado quando você fechou a janela, então o endpoint pode existir. Se ele estiver na lista, troque o segredo para obter um novo.",
+        "save": "Nenhuma resposta havia chegado quando você fechou a janela, então a alteração pode ou não ter sido salva. Confira a lista."
       }
     }
   },
