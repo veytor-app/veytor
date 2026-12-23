@@ -65,6 +65,8 @@ pub const PROVIDERS: &[&dyn CandidateDataProvider] = &[
     &AiAudit,
     &PortalSignIn,
     &IdentityProofs,
+    // Before the documents and applications its rows refer to.
+    &crate::resumes::privacy::PROVIDER,
     // Before the applications its rows refer to.
     &crate::fast_apply::privacy::PROVIDER,
     &Applications,
