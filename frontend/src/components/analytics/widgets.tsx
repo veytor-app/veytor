@@ -37,7 +37,7 @@ const DRILL_BUTTON =
 export function NoValue() {
   const { t } = useTranslation();
   return (
-    <span data-testid="analytics-no-value" title={t("analytics.noValue")}>
+    <span data-testid="analytics-no-value" {...USER_CONTENT} title={t("analytics.noValue")}>
       <span aria-hidden="true">—</span>
       <span className="sr-only">{t("analytics.noValue")}</span>
     </span>
@@ -105,7 +105,7 @@ export function KpiCard({ widget }: { widget: WidgetOf<"kpi"> }) {
   const warns = BACKLOGS.includes(widget.key) && typeof value === "number" && value > 0;
   return (
     <Card widgetKey={widget.key} className={warns ? "border-warning" : undefined}>
-      <p data-testid={`analytics-value-${widget.key}`} className={cn(NUMBER, "text-2xl font-medium")}>
+      <p {...USER_CONTENT} data-testid={`analytics-value-${widget.key}`} className={cn(NUMBER, "text-2xl font-medium")}>
         {typeof value === "number" ? (
           formatCount(i18n.language, value)
         ) : value === null ? (
@@ -142,19 +142,23 @@ export function DurationCard({ widget }: { widget: WidgetOf<"duration"> }) {
       <dl className="flex flex-col gap-1">
         <div>
           <dt className="text-muted-foreground text-xs">{t("analytics.median")}</dt>
-          <dd data-testid={`analytics-median-${widget.key}`} className={cn(NUMBER, "text-2xl font-medium")}>
+          <dd
+            {...USER_CONTENT}
+            data-testid={`analytics-median-${widget.key}`}
+            className={cn(NUMBER, "text-2xl font-medium")}
+          >
             {show(widget.median)}
           </dd>
         </div>
         <div className="flex justify-between gap-2 text-sm">
           <dt className="text-muted-foreground">{t("analytics.mean")}</dt>
-          <dd data-testid={`analytics-mean-${widget.key}`} className={NUMBER}>
+          <dd {...USER_CONTENT} data-testid={`analytics-mean-${widget.key}`} className={NUMBER}>
             {show(widget.mean)}
           </dd>
         </div>
         <div className="flex justify-between gap-2 text-sm">
           <dt className="text-muted-foreground">{t("analytics.sample")}</dt>
-          <dd data-testid={`analytics-count-${widget.key}`} className={NUMBER}>
+          <dd {...USER_CONTENT} data-testid={`analytics-count-${widget.key}`} className={NUMBER}>
             {formatCount(i18n.language, widget.count)}
           </dd>
         </div>
@@ -193,14 +197,18 @@ export function FunnelCard({ widget, drill }: { widget: WidgetOf<"funnel">; dril
                     style={{ width: `${(bar.reached / max) * 100}%` }}
                   />
                 </span>
-                <span data-testid={`analytics-reached-${bar.key}`} className={cn(NUMBER, "text-right")}>
+                <span
+                  {...USER_CONTENT}
+                  data-testid={`analytics-reached-${bar.key}`}
+                  className={cn(NUMBER, "text-right")}
+                >
                   {formatCount(i18n.language, bar.reached)}
                 </span>
               </button>
               {index < widget.bars.length - 1 ? (
                 <p className="text-muted-foreground flex gap-2 py-0.5 pl-1 text-xs">
                   {t("analytics.passthrough")}
-                  <span data-testid={`analytics-rate-${bar.key}`} className={NUMBER}>
+                  <span {...USER_CONTENT} data-testid={`analytics-rate-${bar.key}`} className={NUMBER}>
                     {rate(bar.passthrough_rate)}
                   </span>
                 </p>
@@ -222,7 +230,7 @@ export function FunnelCard({ widget, drill }: { widget: WidgetOf<"funnel">; dril
             {widget.bars.map((bar, index) => (
               <TableRow key={bar.stage_id ?? bar.key}>
                 <TableCell {...(bar.label ? USER_CONTENT : {})}>{barLabel(t, bar)}</TableCell>
-                <TableCell className={cn(NUMBER, "text-end")}>
+                <TableCell {...USER_CONTENT} className={cn(NUMBER, "text-end")}>
                   <button
                     type="button"
                     className={DRILL_BUTTON}
@@ -232,7 +240,7 @@ export function FunnelCard({ widget, drill }: { widget: WidgetOf<"funnel">; dril
                     {formatCount(i18n.language, bar.reached)}
                   </button>
                 </TableCell>
-                <TableCell className={cn(NUMBER, "text-end")}>
+                <TableCell {...USER_CONTENT} className={cn(NUMBER, "text-end")}>
                   {index < widget.bars.length - 1 ? rate(bar.passthrough_rate) : null}
                 </TableCell>
               </TableRow>
@@ -366,6 +374,7 @@ export function BreakdownCard({
               {ordered.map((column) => (
                 <TableCell
                   key={column}
+                  {...(column === "status" ? {} : USER_CONTENT)}
                   data-testid={`analytics-value-${widget.key}-${row.key}-${column}`}
                   className={column === "status" ? undefined : cn(NUMBER, "text-end")}
                 >
@@ -409,7 +418,9 @@ export function BreakdownCard({
                     style={{ width: `${(Number(row.values.hires) / max) * 100}%` }}
                   />
                 </span>
-                <span className={cn(NUMBER, "text-right")}>{formatCount(i18n.language, Number(row.values.hires))}</span>
+                <span {...USER_CONTENT} className={cn(NUMBER, "text-right")}>
+                  {formatCount(i18n.language, Number(row.values.hires))}
+                </span>
               </button>
             </li>
           ))}
@@ -453,7 +464,7 @@ export function SeriesCard({ widget }: { widget: WidgetOf<"series"> }) {
             ))}
           </ul>
           {first && last ? (
-            <figcaption className={cn(NUMBER, "text-muted-foreground flex justify-between text-xs")}>
+            <figcaption {...USER_CONTENT} className={cn(NUMBER, "text-muted-foreground flex justify-between text-xs")}>
               <span>{formatDay(i18n.language, first.week_start)}</span>
               <span>{formatDay(i18n.language, last.week_start)}</span>
             </figcaption>
@@ -475,10 +486,12 @@ export function SeriesCard({ widget }: { widget: WidgetOf<"series"> }) {
             {widget.points.map((point) => (
               <TableRow key={point.week_start}>
                 <TableCell className={NUMBER}>
-                  {formatDay(i18n.language, point.week_start)}
+                  <span {...USER_CONTENT}>{formatDay(i18n.language, point.week_start)}</span>
                   {point.partial ? <span className="text-muted-foreground ml-2">{t("analytics.partial")}</span> : null}
                 </TableCell>
-                <TableCell className={cn(NUMBER, "text-end")}>{formatCount(i18n.language, point.value)}</TableCell>
+                <TableCell {...USER_CONTENT} className={cn(NUMBER, "text-end")}>
+                  {formatCount(i18n.language, point.value)}
+                </TableCell>
               </TableRow>
             ))}
           </TableBody>
