@@ -61,7 +61,7 @@ use crate::common::{self, AuthApp, TestResponse};
 
 /// The steps of the pass, in order: one documented operation each, its path as documented. A
 /// step's request fills the path's parameters from what the caller's earlier steps created.
-pub const SWITCH_STEPS: [(&str, &str); 89] = [
+pub const SWITCH_STEPS: [(&str, &str); 96] = [
     ("get", "/v1/organization"),
     ("patch", "/v1/organization"),
     ("get", "/v1/me"),
@@ -243,6 +243,14 @@ pub const SWITCH_STEPS: [(&str, &str); 89] = [
     ("post", "/v1/users/{user_id}/reactivate"),
     ("post", "/v1/api-keys"),
     ("delete", "/v1/api-keys/{api_key_id}"),
+    ("post", "/v1/me/mcp-keys"),
+    ("get", "/v1/me/mcp-keys"),
+    ("delete", "/v1/me/mcp-keys/{mcp_key_id}"),
+    // A second key, for the administrator's routes.
+    ("post", "/v1/me/mcp-keys"),
+    ("get", "/v1/mcp-keys"),
+    ("delete", "/v1/mcp-keys/{mcp_key_id}"),
+    ("post", "/mcp"),
     ("post", "/v1/webhook-endpoints"),
     ("patch", "/v1/webhook-endpoints/{endpoint_id}"),
     ("post", "/v1/webhook-endpoints/{endpoint_id}/rotate-secret"),
@@ -389,6 +397,7 @@ struct Caller {
     /// The job's pending approval, as the last submission returned it.
     approval: Option<String>,
     api_key: Option<String>,
+    mcp_key: Option<String>,
     webhook: Option<String>,
     account: Option<String>,
     /// The offer, and the revision and recipient tag its last submission returned.
@@ -788,6 +797,7 @@ impl Caller {
             ("{offer_id}", &self.offer, "offer"),
             ("{revision_id}", &self.revision, "revision"),
             ("{api_key_id}", &self.api_key, "API key"),
+            ("{mcp_key_id}", &self.mcp_key, "MCP key"),
             ("{endpoint_id}", &self.webhook, "webhook endpoint"),
             ("{account_id}", &self.account, "messaging account"),
             ("{invitation_id}", &self.invitation, "invitation"),
@@ -914,6 +924,7 @@ async fn run_switch_pass(
             target_opening: None,
             approval: None,
             api_key: None,
+            mcp_key: None,
             webhook: None,
             account: None,
             offer: None,
@@ -1049,7 +1060,25 @@ async fn switch(
         | ("post", "/v1/users/{user_id}/deactivate")
         | ("post", "/v1/users/{user_id}/reactivate")
         | ("post", "/v1/ai-audit-logs/verify") => (Auth::Staff, None, 200),
-        ("delete", "/v1/api-keys/{api_key_id}")
+        ("get", "/v1/me/mcp-keys") | ("get", "/v1/mcp-keys") => (Auth::Staff, None, 200),
+        ("post", "/v1/me/mcp-keys") => (
+            Auth::Staff,
+            Some(json!({
+                "name": "Tenant switch agent",
+                "current_password": PASSWORDS[0],
+                // Thirty days after the test clock's start.
+                "expires_at": "2026-12-30T10:00:00Z",
+            })),
+            201,
+        ),
+        ("post", "/mcp") => (
+            Auth::Staff,
+            Some(json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" })),
+            200,
+        ),
+        ("delete", "/v1/me/mcp-keys/{mcp_key_id}")
+        | ("delete", "/v1/mcp-keys/{mcp_key_id}")
+        | ("delete", "/v1/api-keys/{api_key_id}")
         | ("delete", "/v1/invitations/{invitation_id}")
         | ("delete", "/v1/llm-credentials")
         | ("delete", "/v1/auth/sessions/current") => (Auth::Staff, None, 204),
@@ -1665,6 +1694,24 @@ async fn switch(
         ("delete", "/v1/api-keys/{api_key_id}") => {
             stored = Some(("api_keys", "id", Caller::id(&caller.api_key, "API key")));
         }
+        ("post", "/v1/me/mcp-keys") => {
+            let id = json["id"].as_str().expect("an MCP key ID").to_owned();
+            caller.created.insert(id.clone());
+            caller.mcp_key = Some(id.clone());
+            stored = Some(("api_keys", "id", id));
+        }
+        ("get", "/v1/me/mcp-keys") | ("get", "/v1/mcp-keys") => {
+            let items = json["items"].as_array().expect("MCP keys");
+            let listed = Caller::id(&caller.mcp_key, "MCP key");
+            assert!(
+                items.iter().any(|key| key["id"] == listed.as_str()),
+                "{what}"
+            );
+        }
+        ("delete", "/v1/me/mcp-keys/{mcp_key_id}") | ("delete", "/v1/mcp-keys/{mcp_key_id}") => {
+            stored = Some(("api_keys", "id", Caller::id(&caller.mcp_key, "MCP key")));
+        }
+        ("post", "/mcp") => assert_eq!(json["result"], json!({}), "{what}"),
         ("get", "/v1/organization") | ("patch", "/v1/organization") => organization_is_own(&json),
         ("get", "/v1/me") => {
             assert_eq!(json["user"]["id"], caller.owner.to_string(), "{what}");
@@ -2821,6 +2868,20 @@ async fn switch(
             assert!(
                 !row["revoked_at"].is_null(),
                 "the API key is revoked: {what}"
+            );
+        }
+        ("delete", "/v1/me/mcp-keys/{mcp_key_id}") | ("delete", "/v1/mcp-keys/{mcp_key_id}") => {
+            let row = one_row(
+                &app.pool,
+                "api_keys",
+                "id",
+                &Caller::id(&caller.mcp_key, "MCP key"),
+                &what,
+            )
+            .await;
+            assert!(
+                !row["revoked_at"].is_null(),
+                "the MCP key is revoked: {what}"
             );
         }
         ("put", "/v1/llm-credentials") => {

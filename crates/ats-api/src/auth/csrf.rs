@@ -33,19 +33,19 @@ use std::sync::OnceLock;
 
 use axum::extract::{MatchedPath, Request, State};
 use axum::http::HeaderName;
-use axum::http::header::ORIGIN;
+use axum::http::header::{AUTHORIZATION, ORIGIN};
 use axum::http::{HeaderMap, Method};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 
 use crate::app::AppState;
-use crate::auth::{ResolvedBearer, resolve_bearer};
+use crate::auth::{ResolvedBearer, ResolvedMcpBearer, resolve_bearer, resolve_mcp_bearer};
 use crate::error::ApiError;
 
 /// Unsafe operations whose route accepts an API key as its principal (§7.1): every route
 /// that authenticates a session or a key through `AuthContext`, `BusinessUnitScope`, or
 /// `DeferredSession`. `(method, matched path)` pairs, as served.
-const KEY_ROUTES: [(&str, &str); 78] = [
+const KEY_ROUTES: [(&str, &str); 82] = [
     (
         "POST",
         "/v1/business-units/{business_unit_id}/applications/{application_id}/offers",
@@ -78,6 +78,10 @@ const KEY_ROUTES: [(&str, &str); 78] = [
         "POST",
         "/v1/business-units/{business_unit_id}/offers/{offer_id}/withdraw",
     ),
+    ("POST", "/mcp"),
+    ("POST", "/v1/me/mcp-keys"),
+    ("DELETE", "/v1/me/mcp-keys/{mcp_key_id}"),
+    ("DELETE", "/v1/mcp-keys/{mcp_key_id}"),
     ("POST", "/v1/webhook-endpoints"),
     ("PATCH", "/v1/webhook-endpoints/{endpoint_id}"),
     ("DELETE", "/v1/webhook-endpoints/{endpoint_id}"),
@@ -304,6 +308,9 @@ pub async fn require_origin(
         *request.method(),
         Method::POST | Method::PUT | Method::PATCH | Method::DELETE
     );
+    if unsafe_method && serves(&request) && matched_path(&request) == Some(MCP_PATH) {
+        return require_mcp_origin(state, request, next).await;
+    }
     if unsafe_method && serves(&request) {
         let key = if matched_path(&request)
             .is_some_and(|path| accepts_api_key(request.method().as_str(), path))
@@ -323,6 +330,30 @@ pub async fn require_origin(
             }
             Err(err) => return err.into_response(),
         }
+    }
+    next.run(request).await
+}
+
+/// The `/mcp` path, where both kinds of key authenticate.
+pub(crate) const MCP_PATH: &str = "/mcp";
+
+/// Steps 1 and 2 on `/mcp` (MCP spec §6.1). A request with an `Authorization` header needs no
+/// `Origin`, as agents send none, and authentication answers for a bad key; an `Origin` it does
+/// send must be the public one, so a page that rebinds a name to this server cannot use a key.
+/// That is safe without a key too: with this header nothing falls back to the session cookie.
+/// A request without it is a session's, and needs the public `Origin`.
+async fn require_mcp_origin(state: AppState, mut request: Request, next: Next) -> Response {
+    let headers = request.headers();
+    let matches = origin_matches(headers, state.auth.public_origin.as_deref());
+    let needs_origin = !headers.contains_key(AUTHORIZATION) || headers.contains_key(ORIGIN);
+    if needs_origin && !matches {
+        return ApiError::CsrfRejected.into_response();
+    }
+    match resolve_mcp_bearer(headers, &state).await {
+        Ok(bearer) => {
+            request.extensions_mut().insert(ResolvedMcpBearer(bearer));
+        }
+        Err(err) => return err.into_response(),
     }
     next.run(request).await
 }

@@ -1,6 +1,8 @@
 //! Shared helpers for the API integration tests.
 #![allow(dead_code)]
 
+pub mod held;
+pub mod mcp;
 pub mod portal;
 pub mod team;
 pub mod world;

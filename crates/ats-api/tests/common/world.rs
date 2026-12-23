@@ -180,6 +180,7 @@ pub struct Tenant {
     pub pending_approval: ats_core::ids::JobApprovalId,
     pub pipeline: testing::pipeline::PipelineApplicationFixture,
     pub api_key: ats_core::ids::ApiKeyId,
+    pub mcp_key: ats_core::ids::ApiKeyId,
     /// An SMS channel account, whose provider account ID is `AC` and the organization's ID.
     pub account: ats_core::ids::ChannelAccountId,
     pub question_sets: Vec<ats_core::ids::ScreeningQuestionSetId>,
@@ -194,6 +195,7 @@ impl Tenant {
         let mut ids = BTreeSet::from([
             self.id.to_string(),
             self.api_key.to_string(),
+            self.mcp_key.to_string(),
             self.account.to_string(),
         ]);
         ids.extend(self.question_sets.iter().map(|set| set.to_string()));
@@ -443,6 +445,18 @@ pub async fn create(pool: &PgPool, spec: &TenantSpec) -> Tenant {
     )
     .await
     .expect("seed API key");
+    let mcp_key = ats_core::ids::ApiKeyId::new();
+    ats_core::repo::mcp_keys::create(
+        &mut tx,
+        mcp_key,
+        &ats_core::auth::api_keys::ApiKeyToken::generate(),
+        "Isolation fixture",
+        users[0].id,
+        now,
+        now + jiff::SignedDuration::from_hours(24),
+    )
+    .await
+    .expect("seed MCP key");
     let account = ats_core::ids::ChannelAccountId::new();
     ats_core::repo::messaging_accounts::insert(
         &mut tx,
@@ -511,6 +525,7 @@ pub async fn create(pool: &PgPool, spec: &TenantSpec) -> Tenant {
         pending_approval,
         pipeline,
         api_key,
+        mcp_key,
         account,
         question_sets,
         career_site_slug,

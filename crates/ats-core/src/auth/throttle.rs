@@ -21,6 +21,7 @@ use sqlx::PgPool;
 
 use crate::ai::clock;
 use crate::db::DbError;
+use crate::ids::{ApiKeyId, UserId};
 
 /// The length of a throttling window.
 pub const WINDOW: Duration = Duration::from_secs(15 * 60);
@@ -141,6 +142,94 @@ WHERE key_hash = $1 AND window_start = to_timestamp($2)";
 const CLEAR: &str = "DELETE FROM login_throttle_windows WHERE key_hash = $1";
 
 const PURGE: &str = "DELETE FROM login_throttle_windows WHERE window_start < to_timestamp($1)";
+
+/// The most `tools/call` requests one MCP principal may make in one minute (MCP spec §6.2).
+pub const MCP_CALL_LIMIT: i32 = 120;
+/// The window of the MCP call limit.
+pub const MCP_CALL_WINDOW: Duration = Duration::from_secs(60);
+
+/// Who an MCP call is counted against: a key, or the user of a session call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum McpCaller {
+    Key(ApiKeyId),
+    Session(UserId),
+}
+
+impl McpCaller {
+    fn key(self) -> [u8; 32] {
+        let (kind, id) = match self {
+            Self::Key(id) => (b'k', id.as_uuid()),
+            Self::Session(id) => (b's', id.as_uuid()),
+        };
+        let mut hasher = Sha256::new();
+        hasher.update(b"talvoro.mcp-calls.v1\0");
+        hasher.update([kind]);
+        hasher.update(id.as_bytes());
+        hasher.finalize().into()
+    }
+}
+
+/// The `tools/call` limit, counted like the sign-in limits in fixed windows shared by every API
+/// process. Its rows use the same table, under their own key domain, so the same cleanup purges
+/// them.
+#[derive(Debug, Clone)]
+pub struct McpCallLimit {
+    pool: PgPool,
+}
+
+impl McpCallLimit {
+    pub fn new(pool: PgPool) -> Self {
+        Self { pool }
+    }
+
+    /// How long until `caller` may call again, or `None` when the current window has room.
+    /// Writes nothing, so a request over the limit is refused before its body is read.
+    pub async fn exhausted(
+        &self,
+        caller: McpCaller,
+        now: Timestamp,
+    ) -> Result<Option<Duration>, DbError> {
+        let start = mcp_window_start(now);
+        let calls: Option<i32> = sqlx::query_scalar(COUNT)
+            .bind(&caller.key()[..])
+            .bind(start.as_second())
+            .fetch_optional(&self.pool)
+            .await?;
+        Ok((calls.unwrap_or(0) >= MCP_CALL_LIMIT).then(|| mcp_retry_after(start, now)))
+    }
+
+    /// Counts one call, or reports how long until the next one: one atomic statement, so
+    /// concurrent calls never pass a full window.
+    pub async fn take(
+        &self,
+        caller: McpCaller,
+        now: Timestamp,
+    ) -> Result<Result<(), Duration>, DbError> {
+        let start = mcp_window_start(now);
+        let taken = LoginThrottle::new(self.pool.clone())
+            .take(&caller.key(), start, MCP_CALL_LIMIT)
+            .await?;
+        Ok(if taken {
+            Ok(())
+        } else {
+            Err(mcp_retry_after(start, now))
+        })
+    }
+}
+
+fn mcp_window_start(now: Timestamp) -> Timestamp {
+    let secs = now.as_second();
+    let window = MCP_CALL_WINDOW.as_secs() as i64;
+    Timestamp::from_second(secs - secs.rem_euclid(window)).expect("in range")
+}
+
+fn mcp_retry_after(start: Timestamp, now: Timestamp) -> Duration {
+    clock::until(now, clock::add(start, MCP_CALL_WINDOW))
+}
+
+const COUNT: &str = "\
+SELECT failures FROM login_throttle_windows
+WHERE key_hash = $1 AND window_start = to_timestamp($2)";
 
 /// The counters in PostgreSQL. The table holds no tenant data, so it needs no tenant scope.
 #[derive(Debug, Clone)]
