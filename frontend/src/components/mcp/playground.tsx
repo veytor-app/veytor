@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import type { ParseKeys } from "i18next";
 import { Play, Wrench } from "lucide-react";
@@ -128,7 +128,13 @@ function ToolRunner({ tool }: { tool: McpTool }) {
   const variant = variants.find((candidate) => candidate.id === variantId) ?? variants[0];
   const args = raw === null ? (variant ? toArguments(variant, values) : {}) : parseArguments(raw);
 
+  // The call and its outcome live in the mutation cache, per tool, not in this runner: selecting
+  // another tool neither loses a pending write nor offers to send it again. A change of the
+  // signed-in account clears the cache.
+  const mutationKey = ["mcp-run", tool.name];
   const mutation = useMutation({
+    mutationKey,
+    gcTime: Number.POSITIVE_INFINITY,
     mutationFn: async (callArguments: JsonObject): Promise<Run> => {
       const request = rpcRequest("tools/call", { name: tool.name, arguments: callArguments });
       return { request, response: await sendRpc(request) };
@@ -140,6 +146,13 @@ function ToolRunner({ tool }: { tool: McpTool }) {
       }
     },
   });
+
+  const call = useMutationState({
+    filters: { mutationKey, exact: true },
+    select: (entry) => entry.state,
+  }).at(-1);
+  const pending = call?.status === "pending";
+  const outcome = call?.data as Run | undefined;
 
   const toggleRaw = () => {
     if (!variant) {
@@ -175,11 +188,11 @@ function ToolRunner({ tool }: { tool: McpTool }) {
     });
   };
 
-  const error = mutation.error;
+  const error = call?.error;
   return (
     <div className="flex min-w-0 flex-col gap-4">
       {variants.length > 1 ? (
-        <FieldShell testId="mcp-variant" label="gate">
+        <FieldShell testId="mcp-variant" label={t("settings.mcp.playground.gate")}>
           {(control) => (
             <Select
               value={variantId}
@@ -241,19 +254,19 @@ function ToolRunner({ tool }: { tool: McpTool }) {
         </FieldShell>
       )}
       <div>
-        <Button type="button" onClick={run} disabled={!args || mutation.isPending} data-testid="mcp-run">
+        <Button type="button" onClick={run} disabled={!args || pending} data-testid="mcp-run">
           <Play size={16} strokeWidth={1.75} aria-hidden="true" />
-          {t(mutation.isPending ? "settings.mcp.playground.running" : "settings.mcp.playground.run")}
+          {t(pending ? "settings.mcp.playground.running" : "settings.mcp.playground.run")}
         </Button>
       </div>
-      {mutation.isError ? (
+      {call?.status === "error" ? (
         <ErrorText testId="mcp-run-error">
           {isApiError(error) && error.status === 429
             ? t("settings.mcp.errors.rateLimited", { seconds: error.retryAfterSeconds ?? 60 })
             : t("settings.mcp.playground.runFailed")}
         </ErrorText>
       ) : null}
-      {mutation.data ? <Outcome run={mutation.data} /> : null}
+      {outcome ? <Outcome run={outcome} /> : null}
       <ConfirmAction request={confirm} onClose={() => setConfirm(null)} />
     </div>
   );

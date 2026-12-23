@@ -14,6 +14,7 @@ import {
   createMcpKey,
   MAX_MCP_KEY_NAME_CHARS,
   MCP_KEY_LIFETIMES,
+  MCP_KEYS_QUERY_KEY,
   McpKeyCreateOutcomeUnknownError,
   mcpKeyExpiresAt,
 } from "@/lib/mcp-keys";
@@ -26,8 +27,18 @@ import { USER_CONTENT } from "./user-content";
 /**
  * Creates the caller's MCP key and shows it once. The full key lives only in this dialog's state.
  * While the create is pending or the key is on screen, only its own buttons close the dialog.
+ * Closing it before the answer arrived calls `onAbandon`: the key may exist, and a late one is
+ * dropped.
  */
-export function CreateMcpKeyDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function CreateMcpKeyDialog({
+  open,
+  onClose,
+  onAbandon,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onAbandon: () => void;
+}) {
   const [locked, setLocked] = useState(false);
   const close = () => {
     setLocked(false);
@@ -35,7 +46,7 @@ export function CreateMcpKeyDialog({ open, onClose }: { open: boolean; onClose: 
   };
   return (
     <Dialog open={open} onOpenChange={(next) => (next || locked ? undefined : close())}>
-      {open ? <CreateForm locked={locked} onLockedChange={setLocked} onDone={close} /> : null}
+      {open ? <CreateForm locked={locked} onLockedChange={setLocked} onDone={close} onAbandon={onAbandon} /> : null}
     </Dialog>
   );
 }
@@ -44,10 +55,12 @@ function CreateForm({
   locked,
   onLockedChange,
   onDone,
+  onAbandon,
 }: {
   locked: boolean;
   onLockedChange: (locked: boolean) => void;
   onDone: () => void;
+  onAbandon: () => void;
 }) {
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
@@ -85,7 +98,6 @@ function CreateForm({
         },
       ),
     gcTime: 0,
-    onError: () => onLockedChange(false),
   });
 
   const error = mutation.error;
@@ -123,7 +135,18 @@ function CreateForm({
   const submit = (event: FormEvent) => {
     event.preventDefault();
     onLockedChange(true);
-    mutation.mutate(undefined, { onSuccess: () => onLockedChange(true) });
+    // Callbacks of the call, not of the mutation: they do not run once this form is closed, so an
+    // abandoned request cannot unlock a later dialog.
+    mutation.mutate(undefined, { onError: () => onLockedChange(false) });
+  };
+
+  const cancel = () => {
+    if (mutation.isPending) {
+      // The server may still create the key, so read the list again now.
+      void queryClient.invalidateQueries({ queryKey: MCP_KEYS_QUERY_KEY });
+      onAbandon();
+    }
+    onDone();
   };
 
   const keepOpen = (event: Event) => {
@@ -133,7 +156,12 @@ function CreateForm({
   };
 
   return (
-    <DialogContent data-testid="mcp-key-create-dialog" onEscapeKeyDown={keepOpen} onInteractOutside={keepOpen}>
+    <DialogContent
+      className="gap-4"
+      data-testid="mcp-key-create-dialog"
+      onEscapeKeyDown={keepOpen}
+      onInteractOutside={keepOpen}
+    >
       <div className="flex flex-col gap-2 px-6 pt-6">
         <DialogTitle>{t(createdKey ? "settings.mcp.keys.created.title" : "settings.mcp.keys.form.title")}</DialogTitle>
         <DialogDescription>
@@ -208,8 +236,8 @@ function CreateForm({
           </FieldShell>
           {general ? <ErrorText testId="mcp-key-form-error">{general}</ErrorText> : null}
           <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="outline" disabled={mutation.isPending} onClick={onDone}>
-              {t("settings.mcp.cancel")}
+            <Button type="button" variant="outline" onClick={cancel} data-testid="mcp-key-create-cancel">
+              {t(mutation.isPending ? "settings.mcp.close" : "settings.mcp.cancel")}
             </Button>
             <Button
               type="submit"
