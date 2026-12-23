@@ -20,12 +20,16 @@ pub(super) struct Drawing<'a, 'input> {
     pub(super) text_boxes: Vec<TextBox<'a, 'input>>,
     /// Whether the estimate cannot place it, or a part of it.
     pub(super) unplaced: bool,
+    /// Whether it is a group or a canvas, whose shapes are not placed.
+    pub(super) grouped: bool,
 }
 
 #[derive(Clone, Copy)]
 pub(super) struct Anchor {
     pub(super) behind: bool,
     pub(super) z: i64,
+    /// Whether text does not flow around it, so that the two can overlap.
+    pub(super) overlaps: bool,
 }
 
 /// A fill that is not one colour (a picture, a gradient, a pattern) has no colour.
@@ -94,6 +98,7 @@ pub(super) fn read<'a, 'input>(
             .attribute("relativeHeight")
             .and_then(|v| v.parse().ok())
             .unwrap_or_default(),
+        overlaps: named(node, "wrapNone").is_some(),
     });
     let section = flow.section;
     let (x, y) = if anchor.is_none() {
@@ -133,6 +138,7 @@ pub(super) fn read<'a, 'input>(
             .iter()
             .filter_map(|axis| named(node, axis))
             .any(|position| !is_placed(position)),
+        grouped: false,
     };
     for graphic in data.into_iter().flat_map(elements) {
         match graphic.tag_name().name() {
@@ -144,6 +150,7 @@ pub(super) fn read<'a, 'input>(
             // A group or a canvas: its text boxes are read at the place of the whole.
             "wgp" | "wpc" => {
                 drawing.unplaced = true;
+                drawing.grouped = true;
                 drawing.text_boxes.extend(
                     graphic
                         .descendants()
@@ -203,7 +210,7 @@ fn color(holder: Node<'_, '_>, theme: &Theme) -> Option<Fill> {
     let node = elements(holder).into_iter().next()?;
     let mut color = match node.tag_name().name() {
         "srgbClr" => Rgb::parse(node.attribute("val")?)?,
-        "sysClr" => Rgb::parse(node.attribute("lastClr")?)?,
+        "sysClr" => paint::system(node.attribute("val"), node.attribute("lastClr"))?,
         "schemeClr" => theme.color(node.attribute("val")?)?,
         "prstClr" => match node.attribute("val")? {
             "white" => paint::WHITE,

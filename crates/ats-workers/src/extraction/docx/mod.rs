@@ -1,26 +1,27 @@
-//! DOCX extraction (spec §6.2, ADR 0016 A1). Package parts are read directly and only from
-//! memory: no relationship is followed, and a document type declaration is refused.
+//! DOCX extraction (spec §6.2, ADR 0016 A1). Package parts are read only from memory: internal
+//! relationships alone are followed, and a document type declaration is refused.
 
 use std::collections::HashMap;
-use std::io::{Cursor, Read};
 
 use ats_core::resumes::{
     HiddenTextLimit, MIN_CONTRAST_RATIO, MIN_COVERED_OPACITY, MIN_EFFECTIVE_SIZE_PT,
     MIN_HORIZONTAL_SCALE, MIN_OPACITY, PageSpan,
 };
 use roxmltree::{Document, Node};
-use zip::ZipArchive;
-use zip::result::ZipError;
 
 mod compat;
 mod drawing;
 mod layout;
+mod package;
 mod paint;
+mod table;
 
 use compat::elements;
-use drawing::{Drawing, TextBox};
-use layout::{Align, BODY_Z, Flow, Item, Line, Lines, Piece, Section, Shape};
-use paint::{BLACK, Paint, Rgb, Stop, Theme, WHITE};
+use drawing::{Drawing, Fill, TextBox};
+use layout::{Align, BODY_Z, Backing, Flow, Item, Line, Lines, Piece, Section, Shape};
+use package::{Package, target};
+use paint::{BLACK, Paint, Rgb, Shade, Stop, Theme, WHITE};
+use table::{Condition, Look, TableShading};
 
 use super::ExtractError;
 use super::text::Collector;
@@ -59,12 +60,17 @@ const W14: &str = "http://schemas.microsoft.com/office/word/2010/wordml";
 
 pub fn extract(bytes: &[u8]) -> Result<Extraction, ExtractError> {
     let mut package = Package::open(bytes)?;
-    let document = package.part("word/document.xml")?;
+    let main = package.relationships("")?;
+    let main = target(&main, "officeDocument").ok_or(ExtractError::Unreadable)?;
+    let document = package.part(main)?;
     let document = document.ok_or(ExtractError::Unreadable)?;
-    let styles = package.part("word/styles.xml")?;
-    let theme = package.part("word/theme/theme1.xml")?;
-    let settings = package.part("word/settings.xml")?;
-    let fonts = package.part("word/fontTable.xml")?;
+    let related = package.relationships(main)?;
+    let mut related_part =
+        |kind| target(&related, kind).map_or(Ok(None), |name| package.part(name));
+    let styles = related_part("styles")?;
+    let theme = related_part("theme")?;
+    let settings = related_part("settings")?;
+    let fonts = related_part("fontTable")?;
     let symbol_fonts = fonts
         .as_deref()
         .map(parse)
@@ -72,18 +78,24 @@ pub fn extract(bytes: &[u8]) -> Result<Extraction, ExtractError> {
         .map(|fonts| symbol_fonts(&fonts))
         .unwrap_or_default();
     let document = parse(&document)?;
-    let theme = theme
+    let settings = settings.as_deref().map(parse).transpose()?;
+    let mut theme = theme
         .as_deref()
         .map(parse)
         .transpose()?
         .map(|theme| Theme::read(&theme))
         .unwrap_or_default();
+    if let Some(mapping) = settings
+        .as_ref()
+        .and_then(|settings| child(settings.root_element(), "clrSchemeMapping"))
+    {
+        theme.map(mapping);
+    }
     let styles_document = styles.as_deref().map(parse).transpose()?;
     let styles = styles_document
         .as_ref()
         .map(|styles| Styles::read(styles, &theme))
         .unwrap_or_default();
-    let settings = settings.as_deref().map(parse).transpose()?;
     let settings_shown = settings
         .as_ref()
         .is_some_and(|settings| child(settings.root_element(), "displayBackgroundShape").is_some());
@@ -91,6 +103,9 @@ pub fn extract(bytes: &[u8]) -> Result<Extraction, ExtractError> {
         .filter(|()| settings_shown)
         .and_then(|_| page_background(document.root_element(), &theme))
         .unwrap_or(WHITE);
+    let picture_page =
+        settings_shown && child(document.root_element(), "background").is_some_and(has_elements);
+    let page = (!picture_page).then_some(page);
 
     let body = child(document.root_element(), "body").ok_or(ExtractError::Unreadable)?;
     let sections = sections(body);
@@ -100,6 +115,7 @@ pub fn extract(bytes: &[u8]) -> Result<Extraction, ExtractError> {
         theme,
         symbol_fonts,
         squeezed: Vec::new(),
+        table: None,
         sections,
         section: 0,
         frame: None,
@@ -116,7 +132,7 @@ pub fn extract(bytes: &[u8]) -> Result<Extraction, ExtractError> {
     {
         note(&mut reader.unchecked, HiddenTextLimit::EmbeddedFont);
     }
-    if settings_shown && child(document.root_element(), "background").is_some_and(has_elements) {
+    if picture_page {
         note(&mut reader.unchecked, HiddenTextLimit::PictureBackground);
     }
     if styles_document
@@ -186,15 +202,19 @@ fn sections(body: Node<'_, '_>) -> Vec<Section> {
 fn emit(
     items: &[Item],
     shapes: &[Shape],
-    page: Rgb,
+    page: Option<Rgb>,
     mut unchecked: Vec<HiddenTextLimit>,
 ) -> Result<Extraction, ExtractError> {
     let mut text = Collector::default();
     for item in items {
         match item {
             Item::Piece(piece) => {
-                let shown = shows(piece, shapes, page);
+                let background = background(piece, shapes, page);
+                let shown = shows(piece, shapes, background);
                 if shown && !piece.text.trim().is_empty() {
+                    if background == Backing::Mixed {
+                        note(&mut unchecked, HiddenTextLimit::PictureBackground);
+                    }
                     for limit in limits_at(piece, shapes) {
                         note(&mut unchecked, limit);
                     }
@@ -225,7 +245,7 @@ fn limits_at(piece: &Piece, shapes: &[Shape]) -> impl Iterator<Item = HiddenText
             .iter()
             .filter(|shape| shape.page == piece.page && shape.area.overlaps(piece.line))
     };
-    let picture = near().any(|shape| shape.color.is_none() && (shape.behind || shape.z > piece.z));
+    let picture = near().any(|shape| shape.color.is_none() && !shape.behind && shape.z > piece.z);
     let buried = piece.line.buried(
         near()
             .filter(|shape| !shape.behind && shape.z > piece.z && shape.alpha >= COVERS)
@@ -239,32 +259,70 @@ fn limits_at(piece: &Piece, shapes: &[Shape]) -> impl Iterator<Item = HiddenText
     .flatten()
 }
 
+/// What `piece` is drawn on: the page, then every shape under it in z order, then the fill of
+/// its text box, then its highlight or shading.
+fn background(piece: &Piece, shapes: &[Shape], page: Option<Rgb>) -> Backing {
+    if let Some(shade) = piece.shade {
+        return shade.map_or(Backing::Mixed, Backing::Uniform);
+    }
+    if piece.fill == Backing::Unjudged {
+        return Backing::Unjudged;
+    }
+    let mut under: Vec<&Shape> = shapes
+        .iter()
+        .filter(|shape| {
+            shape.page == piece.page
+                && shape.area.overlaps(piece.line)
+                && (shape.behind || shape.z < piece.z)
+        })
+        .collect();
+    under.sort_by_key(|shape| (!shape.behind, shape.z));
+    let below = under.into_iter().fold(page, |below, shape| match shape.color {
+        None if shape.alpha > 0.0 => None,
+        Some(color) if shape.area.contains(piece.line) => {
+            if shape.alpha >= 1.0 {
+                Some(color)
+            } else {
+                below.map(|below| color.over(below, shape.alpha))
+            }
+        }
+        _ => below,
+    });
+    match piece.fill {
+        Backing::Uniform(color) => Backing::Uniform(color),
+        Backing::Translucent(color, alpha) => below.map_or(Backing::Mixed, |below| {
+            Backing::Uniform(color.over(below, alpha))
+        }),
+        Backing::None => below.map_or(Backing::Mixed, Backing::Uniform),
+        other => other,
+    }
+}
+
 /// Whether a reader sees `piece`: not covered, and in contrast with what is under it.
-fn shows(piece: &Piece, shapes: &[Shape], page: Rgb) -> bool {
+/// Contrast is judged only on one uniform colour (spec §6.2).
+fn shows(piece: &Piece, shapes: &[Shape], background: Backing) -> bool {
     if piece.hidden {
         return false;
     }
-    let over: Vec<&Shape> = shapes
+    let mut veils: Vec<&Shape> = shapes
         .iter()
-        .filter(|shape| shape.page == piece.page && shape.area.contains(piece.line))
-        .collect();
-    let mut veils: Vec<&&Shape> = over
-        .iter()
-        .filter(|shape| !shape.behind && shape.z > piece.z)
+        .filter(|shape| {
+            shape.page == piece.page
+                && !shape.behind
+                && shape.z > piece.z
+                && shape.area.contains(piece.line)
+        })
         .collect();
     if veils.iter().any(|shape| shape.alpha >= COVERS) {
         return false;
     }
     veils.sort_by_key(|shape| shape.z);
-    let background = piece.shade.unwrap_or_else(|| {
-        over.iter()
-            .filter(|shape| shape.behind)
-            .fold(piece.fill.unwrap_or(page), |under, shape| {
-                shape
-                    .color
-                    .map_or(under, |color| color.over(under, shape.alpha))
-            })
-    });
+    let Backing::Uniform(background) = background else {
+        return piece
+            .paint
+            .as_ref()
+            .is_none_or(|paint| paint.iter().any(|stop| stop.alpha >= MIN_OPACITY));
+    };
     // `auto`: black on a light background and white on a dark one.
     let auto = if background.contrast(BLACK) >= background.contrast(WHITE) {
         BLACK
@@ -308,43 +366,6 @@ fn parse(xml: &str) -> Result<Document<'_>, ExtractError> {
     Document::parse(xml).map_err(|_| ExtractError::Unreadable)
 }
 
-struct Package<'a> {
-    archive: ZipArchive<Cursor<&'a [u8]>>,
-    /// What is left of [`MAX_EXPANDED_BYTES`].
-    budget: usize,
-}
-
-impl<'a> Package<'a> {
-    fn open(bytes: &'a [u8]) -> Result<Self, ExtractError> {
-        let archive = ZipArchive::new(Cursor::new(bytes)).map_err(|_| ExtractError::Unreadable)?;
-        Ok(Self {
-            archive,
-            budget: MAX_EXPANDED_BYTES,
-        })
-    }
-
-    /// A part as text; `None` when the package has no such part. The declared size is not
-    /// trusted: the budget bounds what is actually expanded.
-    fn part(&mut self, name: &str) -> Result<Option<String>, ExtractError> {
-        let file = match self.archive.by_name(name) {
-            Ok(file) => file,
-            Err(ZipError::FileNotFound) => return Ok(None),
-            Err(_) => return Err(ExtractError::Unreadable),
-        };
-        let mut content = Vec::new();
-        file.take(self.budget as u64 + 1)
-            .read_to_end(&mut content)
-            .map_err(|_| ExtractError::Unreadable)?;
-        self.budget = self
-            .budget
-            .checked_sub(content.len())
-            .ok_or(ExtractError::TooLarge)?;
-        String::from_utf8(content)
-            .map(Some)
-            .map_err(|_| ExtractError::Unreadable)
-    }
-}
-
 fn is_w(node: Node<'_, '_>, name: &str) -> bool {
     node.tag_name().namespace() == Some(W) && node.tag_name().name() == name
 }
@@ -358,8 +379,11 @@ fn value<'a>(node: Node<'a, '_>, name: &str) -> Option<&'a str> {
 }
 
 /// The fill of the `w:shd` in a properties element, its theme fill first.
-fn shading(properties: Option<Node<'_, '_>>, theme: &Theme) -> Option<Rgb> {
+fn shading(properties: Option<Node<'_, '_>>, theme: &Theme) -> Option<Shade> {
     let shade = child(properties?, "shd")?;
+    if is_pattern(shade) && value(shade, "val") != Some("solid") {
+        return Some(None);
+    }
     // A solid pattern paints its colour over the whole fill.
     if value(shade, "val") == Some("solid") {
         return theme
@@ -369,7 +393,8 @@ fn shading(properties: Option<Node<'_, '_>>, theme: &Theme) -> Option<Rgb> {
                 value(shade, "themeShade"),
             )
             .or_else(|| value(shade, "color").and_then(Rgb::parse))
-            .or(Some(BLACK));
+            .or(Some(BLACK))
+            .map(Some);
     }
     theme
         .resolve(
@@ -378,6 +403,7 @@ fn shading(properties: Option<Node<'_, '_>>, theme: &Theme) -> Option<Rgb> {
             value(shade, "themeFillShade"),
         )
         .or_else(|| value(shade, "fill").and_then(Rgb::parse))
+        .map(Some)
 }
 
 /// A `w14` text effect of a properties element.
@@ -396,9 +422,13 @@ struct RunProperties {
     /// `Some(None)` is `auto`.
     color: Option<Option<Rgb>>,
     half_points: Option<f64>,
+    /// The size of complex script text, and whether a run is such text.
+    complex_half_points: Option<f64>,
+    rtl: Option<bool>,
+    complex_script: Option<bool>,
     scale_percent: Option<f64>,
     highlight: Option<Option<Rgb>>,
-    shade: Option<Rgb>,
+    shade: Option<Shade>,
     text_fill: Option<Paint>,
     text_outline: Option<Paint>,
     /// The fonts of Latin and of other text: `w:ascii` and `w:hAnsi`.
@@ -431,6 +461,9 @@ impl RunProperties {
                     .or_else(|| value(color, "val").and_then(Rgb::parse))
             }),
             half_points: number("sz"),
+            complex_half_points: number("szCs"),
+            rtl: toggle("rtl"),
+            complex_script: toggle("cs"),
             scale_percent: number("w"),
             highlight: of("highlight").map(Rgb::highlight),
             shade: shading(Some(properties), theme),
@@ -452,6 +485,9 @@ impl RunProperties {
             spec_vanish: over.spec_vanish.or(self.spec_vanish),
             color: over.color.or(self.color),
             half_points: over.half_points.or(self.half_points),
+            complex_half_points: over.complex_half_points.or(self.complex_half_points),
+            rtl: over.rtl.or(self.rtl),
+            complex_script: over.complex_script.or(self.complex_script),
             scale_percent: over.scale_percent.or(self.scale_percent),
             highlight: over.highlight.or(self.highlight),
             shade: over.shade.or(self.shade),
@@ -594,7 +630,10 @@ struct Style<'a> {
     based_on: Option<&'a str>,
     run: RunProperties,
     paragraph: ParagraphProperties,
-    shade: Option<Rgb>,
+    shade: Option<Shade>,
+    /// What a table style shades, by condition, and its band sizes.
+    cells: HashMap<Condition, Shade>,
+    bands: (Option<usize>, Option<usize>),
 }
 
 #[derive(Default)]
@@ -639,14 +678,23 @@ impl<'a> Styles<'a> {
                 run: RunProperties::read(child(node, "rPr"), theme),
                 paragraph: ParagraphProperties::read(child(node, "pPr")),
                 shade: shading(child(node, "pPr"), theme),
+                cells: table_cells(node, theme),
+                bands: ["tblStyleRowBandSize", "tblStyleColBandSize"]
+                    .map(|name| {
+                        child(node, "tblPr")
+                            .and_then(|properties| child(properties, name))
+                            .and_then(|size| value(size, "val"))
+                            .and_then(|size| size.parse().ok())
+                    })
+                    .into(),
             };
             styles.by_id.insert(id, style);
         }
         styles
     }
 
-    /// A style with what it inherits: its run properties, paragraph properties and shading.
-    fn resolve(&self, id: Option<&str>) -> (RunProperties, ParagraphProperties, Option<Rgb>) {
+    /// A style and what it is based on, the style itself first.
+    fn chain(&self, id: Option<&str>) -> Vec<&Style<'a>> {
         let mut chain = Vec::new();
         let mut next = id;
         while let Some(style) = next.and_then(|id| self.by_id.get(id)) {
@@ -656,7 +704,12 @@ impl<'a> Styles<'a> {
             }
             next = style.based_on;
         }
-        chain.iter().rev().fold(
+        chain
+    }
+
+    /// A style with what it inherits: its run properties, paragraph properties and shading.
+    fn resolve(&self, id: Option<&str>) -> (RunProperties, ParagraphProperties, Option<Shade>) {
+        self.chain(id).iter().rev().fold(
             (RunProperties::default(), self.paragraph_defaults, None),
             |(run, paragraph, shade), style| {
                 (
@@ -673,7 +726,7 @@ impl<'a> Styles<'a> {
 struct Paragraph {
     run: RunProperties,
     properties: ParagraphProperties,
-    shade: Option<Rgb>,
+    shade: Option<Shade>,
 }
 
 /// A paragraph being laid out.
@@ -682,7 +735,7 @@ struct Open<'a, 'input> {
     lines: Lines,
     line: Line,
     /// Its text boxes, read after it, each with the depth of its layer.
-    boxes: Vec<(TextBox<'a, 'input>, i64, Option<Rgb>)>,
+    boxes: Vec<(TextBox<'a, 'input>, i64, Backing)>,
 }
 
 /// A frame of exact height, shared by the paragraphs with the same frame properties.
@@ -698,6 +751,8 @@ struct Reader<'a> {
     symbol_fonts: Vec<String>,
     /// The `w:fitText` regions of the current paragraph that are too narrow to read.
     squeezed: Vec<String>,
+    /// The shading of the table being read, and the index of its next row.
+    table: Option<(TableShading<Shade>, usize)>,
     sections: Vec<Section>,
     section: usize,
     frame: Option<Frame>,
@@ -711,12 +766,53 @@ struct Reader<'a> {
 }
 
 impl Reader<'_> {
+    /// The shading the style of a table gives its cells.
+    fn table_shading(&self, table: Node<'_, '_>) -> TableShading<Shade> {
+        let properties = child(table, "tblPr");
+        let style = properties
+            .and_then(|properties| child(properties, "tblStyle"))
+            .and_then(|style| value(style, "val"));
+        let chain = self.styles.chain(style);
+        let mut shades = HashMap::new();
+        for style in chain.iter().rev() {
+            shades.extend(style.cells.iter().map(|(condition, shade)| (*condition, *shade)));
+        }
+        if let Some(shade) = shading(properties, &self.theme) {
+            shades.insert(Condition::Whole, shade);
+        }
+        let look = properties.and_then(|properties| child(properties, "tblLook"));
+        let bits = look
+            .and_then(|look| value(look, "val"))
+            .and_then(|bits| u32::from_str_radix(bits, 16).ok())
+            .unwrap_or_default();
+        let flag = |name, bit: u32| {
+            look.and_then(|look| value(look, name))
+                .map_or(bits & bit != 0, |set| !matches!(set, "0" | "false" | "off"))
+        };
+        TableShading {
+            shades,
+            look: Look {
+                first_row: flag("firstRow", 0x20),
+                last_row: flag("lastRow", 0x40),
+                first_column: flag("firstColumn", 0x80),
+                last_column: flag("lastColumn", 0x100),
+                row_bands: look.is_some() && !flag("noHBand", 0x200),
+                column_bands: look.is_some() && !flag("noVBand", 0x400),
+            },
+            band: (
+                chain.iter().find_map(|style| style.bands.0).unwrap_or(1),
+                chain.iter().find_map(|style| style.bands.1).unwrap_or(1),
+            ),
+            rows: rows(table).len(),
+        }
+    }
+
     /// Body content, down to its paragraphs. `cell` is the shading of the enclosing table cell.
     fn blocks(
         &mut self,
         node: Node<'_, '_>,
         flow: &mut Flow,
-        cell: Option<Rgb>,
+        cell: Option<Shade>,
         depth: usize,
     ) -> Result<(), ExtractError> {
         if depth > MAX_DEPTH {
@@ -734,6 +830,11 @@ impl Reader<'_> {
             } else if is_w(node, "tr") {
                 self.frame = None;
                 self.row(node, flow, cell, depth + 1)?;
+            } else if is_w(node, "tbl") {
+                let table = (self.table_shading(node), 0);
+                let outer = self.table.replace(table);
+                self.blocks(node, flow, cell, depth + 1)?;
+                self.table = outer;
             } else {
                 self.blocks(node, flow, cell, depth + 1)?;
             }
@@ -746,9 +847,13 @@ impl Reader<'_> {
         &mut self,
         node: Node<'_, '_>,
         flow: &mut Flow,
-        cell: Option<Rgb>,
+        cell: Option<Shade>,
         depth: usize,
     ) -> Result<(), ExtractError> {
+        let row = self.table.as_mut().map(|(_, next)| {
+            *next += 1;
+            *next - 1
+        });
         let height = child(node, "trPr").and_then(|properties| child(properties, "trHeight"));
         let exact = height.is_some_and(|height| value(height, "hRule") == Some("exact"));
         let height = height
@@ -765,7 +870,8 @@ impl Reader<'_> {
         let share = flow.width / cells.len().max(1) as f64;
         let (top, mut left) = (flow.y, flow.left);
         let (mut bottom, mut page) = (flow.y, flow.page);
-        for node in cells {
+        let columns = cells.len();
+        for (column, node) in cells.into_iter().enumerate() {
             let width = child(node, "tcPr")
                 .and_then(|properties| child(properties, "tcW"))
                 .filter(|width| value(*width, "type") != Some("pct"))
@@ -781,7 +887,14 @@ impl Reader<'_> {
                 clip: [flow.clip, clip].into_iter().flatten().reduce(f64::min),
                 ..*flow
             };
-            let fill = shading(child(node, "tcPr"), &self.theme).or(cell);
+            let styled = self
+                .table
+                .as_ref()
+                .zip(row)
+                .and_then(|((table, _), row)| table.of(row, column, columns));
+            let fill = shading(child(node, "tcPr"), &self.theme)
+                .or(styled)
+                .or(cell);
             self.blocks(node, &mut inner, fill, depth + 1)?;
             left += width;
             bottom = bottom.max(inner.y);
@@ -796,7 +909,7 @@ impl Reader<'_> {
         Ok(())
     }
 
-    fn paragraph(&self, node: Node<'_, '_>, cell: Option<Rgb>) -> Paragraph {
+    fn paragraph(&self, node: Node<'_, '_>, cell: Option<Shade>) -> Paragraph {
         let properties = child(node, "pPr");
         let style = properties
             .and_then(|properties| child(properties, "pStyle"))
@@ -839,7 +952,7 @@ impl Reader<'_> {
         &mut self,
         node: Node<'_, '_>,
         flow: &mut Flow,
-        cell: Option<Rgb>,
+        cell: Option<Shade>,
         depth: usize,
     ) -> Result<(), ExtractError> {
         let paragraph = self.paragraph(node, cell);
@@ -912,7 +1025,7 @@ impl Reader<'_> {
         text_box: &TextBox<'_, '_>,
         anchor: &Flow,
         z: i64,
-        fill: Option<Rgb>,
+        fill: Backing,
         depth: usize,
     ) -> Result<(), ExtractError> {
         if self.boxes == MAX_BOXES {
@@ -983,6 +1096,9 @@ impl Reader<'_> {
             && character.vanish == Some(true)
         {
             effective.vanish = Some(false);
+        }
+        if effective.rtl == Some(true) || effective.complex_script == Some(true) {
+            effective.half_points = effective.complex_half_points;
         }
         effective
     }
@@ -1059,6 +1175,7 @@ impl Reader<'_> {
         let shade = effective
             .highlight
             .flatten()
+            .map(Some)
             .or(effective.shade)
             .or(open.paragraph.shade);
         let paint = effective.paint();
@@ -1151,11 +1268,13 @@ impl Reader<'_> {
                 fill,
                 text_boxes,
                 unplaced,
+                grouped,
             } = drawing::read(node, flow, &self.theme);
             if unplaced {
                 note(&mut self.unchecked, HiddenTextLimit::UnplacedLine);
             }
-            if let (Some(anchor), Some(fill)) = (anchor, fill) {
+            // Text flows around a wrapped shape, which therefore covers nothing.
+            if let (Some(anchor), Some(fill)) = (anchor.filter(|anchor| anchor.overlaps), fill) {
                 self.shapes.push(Shape {
                     page: flow.page,
                     area,
@@ -1172,11 +1291,52 @@ impl Reader<'_> {
                     if anchor.behind { BODY_Z } else { anchor.z }
                 },
             );
-            let fill = fill.and_then(|fill| fill.color);
+            let fill = match fill {
+                _ if grouped => Backing::Unjudged,
+                Some(Fill {
+                    color: Some(color),
+                    alpha,
+                }) if alpha >= 1.0 => Backing::Uniform(color),
+                Some(Fill {
+                    color: Some(color),
+                    alpha,
+                }) => Backing::Translucent(color, alpha),
+                Some(Fill { color: None, .. }) => Backing::Mixed,
+                None => Backing::None,
+            };
             open.boxes
                 .extend(text_boxes.into_iter().map(|text_box| (text_box, z, fill)));
         }
     }
+}
+
+/// What a table style shades, by the condition it shades it under.
+fn table_cells(style: Node<'_, '_>, theme: &Theme) -> HashMap<Condition, Shade> {
+    let whole = shading(child(style, "tcPr"), theme).map(|shade| (Condition::Whole, shade));
+    elements(style)
+        .into_iter()
+        .filter(|node| is_w(*node, "tblStylePr"))
+        .filter_map(|node| {
+            let condition = value(node, "type").and_then(Condition::named)?;
+            Some((condition, shading(child(node, "tcPr"), theme)?))
+        })
+        .chain(whole)
+        .collect()
+}
+
+/// The rows of a table, through content controls but not the tables inside its cells.
+fn rows<'a, 'input>(table: Node<'a, 'input>) -> Vec<Node<'a, 'input>> {
+    let mut rows = Vec::new();
+    let mut pending = elements(table);
+    pending.reverse();
+    while let Some(node) = pending.pop() {
+        if is_w(node, "tr") {
+            rows.push(node);
+        } else if !is_w(node, "tbl") {
+            pending.extend(elements(node).into_iter().rev());
+        }
+    }
+    rows
 }
 
 /// The cells of a row, through content controls.

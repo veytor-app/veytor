@@ -9,6 +9,42 @@ use zip::write::SimpleFileOptions;
 const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 
 fn package(parts: &[(&str, &str)]) -> Vec<u8> {
+    let mut all = parts.to_vec();
+    let package_rels = relationships(&[("officeDocument", "word/document.xml", "")]);
+    let part_rels = relationships(&[
+        ("styles", "styles.xml", ""),
+        ("theme", "theme/theme1.xml", ""),
+        ("settings", "settings.xml", ""),
+        ("fontTable", "fontTable.xml", ""),
+    ]);
+    for (name, content) in [
+        ("_rels/.rels", &package_rels),
+        ("word/_rels/document.xml.rels", &part_rels),
+    ] {
+        if !parts.iter().any(|(part, _)| *part == name) {
+            all.push((name, content));
+        }
+    }
+    zipped(&all)
+}
+
+/// `(type, target, mode)` of each relationship.
+fn relationships(entries: &[(&str, &str, &str)]) -> String {
+    let entries: String = entries
+        .iter()
+        .enumerate()
+        .map(|(id, (kind, target, mode))| {
+            format!(
+                r#"<Relationship Id="rId{id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/{kind}" Target="{target}" {mode}/>"#
+            )
+        })
+        .collect();
+    format!(
+        r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{entries}</Relationships>"#
+    )
+}
+
+fn zipped(parts: &[(&str, &str)]) -> Vec<u8> {
     let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     for (name, content) in parts {
         writer
@@ -281,9 +317,9 @@ fn text_effects_replace_the_colour() {
         )
     };
     let no_fill = "<w14:textFill><w14:noFill/></w14:textFill>";
-    assert_seen(&text_fill("000000", 0), false);
-    assert_seen(&text_fill("000000", 12_000), false);
-    assert_seen(&(white.to_owned() + &text_fill("000000", 100_000)), true);
+    assert_seen(&text_fill("000000", 100_000), false);
+    assert_seen(&text_fill("000000", 88_000), false);
+    assert_seen(&(white.to_owned() + &text_fill("000000", 0)), true);
     assert_seen(no_fill, false);
     assert_seen(&format!("{no_fill}{}", outline("FEFEFE")), false);
     assert_seen(&format!("{no_fill}{}", outline("202020")), true);
@@ -370,7 +406,7 @@ fn source_text(body: &str) -> String {
 /// A run holding a shape anchored at `(x, y)` twips from the page's corner.
 fn anchored(behind: u8, at: (i64, i64), size: (i64, i64), graphic: &str) -> String {
     format!(
-        r#"<w:r><w:drawing><wp:anchor behindDoc="{behind}" relativeHeight="1"><wp:positionH relativeFrom="page"><wp:posOffset>{}</wp:posOffset></wp:positionH><wp:positionV relativeFrom="page"><wp:posOffset>{}</wp:posOffset></wp:positionV><wp:extent cx="{}" cy="{}"/><a:graphic><a:graphicData>{graphic}</a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>"#,
+        r#"<w:r><w:drawing><wp:anchor behindDoc="{behind}" relativeHeight="1"><wp:positionH relativeFrom="page"><wp:posOffset>{}</wp:posOffset></wp:positionH><wp:positionV relativeFrom="page"><wp:posOffset>{}</wp:posOffset></wp:positionV><wp:extent cx="{}" cy="{}"/><wp:wrapNone/><a:graphic><a:graphicData>{graphic}</a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>"#,
         at.0 * EMU,
         at.1 * EMU,
         size.0 * EMU,
@@ -564,4 +600,181 @@ async fn the_isolated_child_extracts_a_docx() {
     let bytes = package(&[("word/document.xml", &document(&body))]);
     let outcome = launcher.extract(&bytes).await.unwrap();
     assert_eq!(outcome.ok().unwrap().source_text, "Seen");
+}
+
+/// Word opens the part the package relationships name, whatever else is in the package.
+#[test]
+fn the_main_part_and_its_parts_are_found_through_relationships() {
+    let decoy = document(&paragraph(&run("", "Decoy")));
+    let main = document(&paragraph(&run(r#"<w:rStyle w:val="Gone"/>"#, "Secret")))
+        .replace("<w:body>", &format!("<w:body>{}", paragraph(&run("", "Seen"))));
+    let styles = format!(
+        r#"<w:styles xmlns:w="{W}"><w:style w:type="character" w:styleId="Gone"><w:rPr><w:vanish/></w:rPr></w:style></w:styles>"#
+    );
+    let package_rels = relationships(&[("officeDocument", "/word/document2.xml", "")]);
+    let part_rels = relationships(&[("styles", "../custom/looks.xml", "")]);
+    let bytes = package(&[
+        ("_rels/.rels", &package_rels),
+        ("word/document.xml", &decoy),
+        ("word/document2.xml", &main),
+        ("word/_rels/document2.xml.rels", &part_rels),
+        ("custom/looks.xml", &styles),
+    ]);
+    let extraction = docx::extract(&bytes).unwrap();
+    assert_eq!(extraction.source_text, "Seen");
+    assert_eq!(extraction.hidden_text, "Secret");
+
+    for target in [
+        ("officeDocument", "word/absent.xml", ""),
+        ("officeDocument", "word/document.xml", r#"TargetMode="External""#),
+        ("officeDocument", "../word/document.xml", ""),
+    ] {
+        let package_rels = relationships(&[target]);
+        let bytes = package(&[("_rels/.rels", &package_rels), ("word/document.xml", &decoy)]);
+        assert_eq!(docx::extract(&bytes).err(), Some(ExtractError::Unreadable), "{target:?}");
+    }
+    let bytes = zipped(&[("word/document.xml", &decoy)]);
+    assert_eq!(docx::extract(&bytes).err(), Some(ExtractError::Unreadable));
+}
+
+/// Text flows around a wrapped shape, so it neither covers it nor lies on it.
+#[test]
+fn only_a_shape_without_wrapping_covers_text() {
+    let picture = r#"<pic:pic><pic:blipFill/></pic:pic>"#;
+    for wrap in ["wrapSquare", "wrapTight", "wrapThrough", "wrapTopAndBottom"] {
+        let body = paragraph(&run("", "Name"))
+            + &paragraph(&band(0, 260, picture).replace("wrapNone", wrap));
+        assert_eq!(source_text(&body), "Name", "{wrap}");
+    }
+}
+
+fn white(text: &str) -> String {
+    run(r#"<w:color w:val="FFFFFF"/>"#, text)
+}
+
+/// A front text box over the first lines of the body, with the shape properties `fill`.
+fn front_box(z: u32, fill: &str, text: &str) -> String {
+    let graphic = format!(
+        r#"<wps:wsp><wps:spPr>{fill}</wps:spPr><wps:txbx><w:txbxContent>{}</w:txbxContent></wps:txbx><wps:bodyPr lIns="0" tIns="0" rIns="0" bIns="0"/></wps:wsp>"#,
+        paragraph(&white(text)),
+    );
+    anchored(0, (2000, 5000), (3000, 600), &graphic)
+        .replace(r#"relativeHeight="1""#, &format!(r#"relativeHeight="{z}""#))
+}
+
+fn under_box(graphic: &str) -> String {
+    anchored(0, (1000, 4000), (8000, 3000), graphic)
+}
+
+#[test]
+fn a_text_box_is_judged_against_every_shape_under_it() {
+    let body = |shape: &str| {
+        paragraph(&(run("", "Seen") + &under_box(shape) + &front_box(5, "", "Boxed")))
+    };
+    let dark = rectangle("101010", 100_000);
+    assert_eq!(source_text(&body(&dark)), "Seen\nBoxed");
+    let light = rectangle("FFFFFF", 100_000);
+    assert_eq!(source_text(&body(&light)), "Seen");
+    // Contrast is judged on one uniform fill only.
+    let picture = r#"<pic:pic><pic:blipFill/></pic:pic>"#;
+    let gradient = r#"<wps:wsp><wps:spPr><a:gradFill/></wps:spPr><wps:bodyPr/></wps:wsp>"#;
+    for graphic in [picture, gradient] {
+        assert_eq!(source_text(&body(graphic)), "Seen\nBoxed", "{graphic}");
+        assert_eq!(
+            limits(&[], &body(graphic)),
+            [HiddenTextLimit::PictureBackground],
+            "{graphic}"
+        );
+    }
+    let own = paragraph(&(run("", "Seen") + &front_box(5, "<a:gradFill/>", "Boxed")));
+    assert_eq!(source_text(&own), "Seen\nBoxed");
+}
+
+#[test]
+fn a_text_box_of_a_group_is_not_judged_on_contrast() {
+    let group = format!(
+        r#"<wpg:wgp xmlns:wpg="http://schemas.microsoft.com/office/word/2010/wordprocessingGroup"><wps:wsp><wps:spPr/><wps:txbx><w:txbxContent>{}</w:txbxContent></wps:txbx><wps:bodyPr/></wps:wsp></wpg:wgp>"#,
+        paragraph(&white("Grouped")),
+    );
+    let body = paragraph(&(run("", "Seen") + &anchored(0, (2000, 5000), (3000, 600), &group)));
+    assert_eq!(source_text(&body), "Seen\nGrouped");
+}
+
+#[test]
+fn a_pattern_or_picture_background_keeps_the_text() {
+    let pattern = r#"<w:color w:val="FFFFFF"/><w:shd w:val="pct50" w:color="000000" w:fill="FFFFFF"/>"#;
+    assert_kept(&paragraph(&run(pattern, "Secret")));
+    let extraction = extract_themed(
+        r#"<w:background w:color="FFFFFF"><v:background xmlns:v="urn:schemas-microsoft-com:vml"/></w:background>"#,
+        &paragraph(&white("Secret")),
+        "<w:displayBackgroundShape/>",
+    );
+    assert_eq!(extraction.source_text, "Seen\nSecret");
+}
+
+#[test]
+fn a_table_style_shades_the_cells_its_look_turns_on() {
+    let styles = format!(
+        r#"<w:styles xmlns:w="{W}"><w:style w:type="table" w:styleId="Banded">
+        <w:tblStylePr w:type="firstRow"><w:tcPr><w:shd w:val="clear" w:fill="1F3A5F"/></w:tcPr></w:tblStylePr>
+        <w:tblStylePr w:type="firstCol"><w:tcPr><w:shd w:val="clear" w:fill="000000"/></w:tcPr></w:tblStylePr>
+        <w:tblStylePr w:type="band1Horz"><w:tcPr><w:shd w:val="clear" w:fill="222222"/></w:tcPr></w:tblStylePr>
+        </w:style></w:styles>"#
+    );
+    let cell = |text: &str| format!("<w:tc>{}</w:tc>", paragraph(&white(text)));
+    let row = |a: &str, b: &str| format!("<w:tr>{}{}</w:tr>", cell(a), cell(b));
+    let text = |look: &str| {
+        let body = paragraph(&run("", "Seen"))
+            + &format!(
+                r#"<w:tbl><w:tblPr><w:tblStyle w:val="Banded"/>{look}</w:tblPr>{}{}{}</w:tbl>"#,
+                row("a", "b"),
+                row("c", "d"),
+                row("e", "f"),
+            );
+        docx::extract(&package(&[
+            ("word/document.xml", &document(&body)),
+            ("word/styles.xml", &styles),
+        ]))
+        .unwrap()
+        .source_text
+    };
+    // Header row, first column, and the first of each pair of body rows.
+    let on = r#"<w:tblLook w:firstRow="1" w:firstColumn="1" w:noHBand="0" w:noVBand="1"/>"#;
+    assert_eq!(text(on), "Seen\na\nb\nc\nd\ne");
+    assert_eq!(text(r#"<w:tblLook w:val="0620"/>"#), "Seen\na\nb");
+}
+
+#[test]
+fn complex_script_runs_take_their_size_from_sz_cs() {
+    for toggle in ["<w:rtl/>", "<w:cs/>"] {
+        assert_hidden(&paragraph(&run(
+            &format!(r#"{toggle}<w:sz w:val="22"/><w:szCs w:val="2"/>"#),
+            "Secret",
+        )));
+        assert_kept(&paragraph(&run(
+            &format!(r#"{toggle}<w:sz w:val="2"/><w:szCs w:val="22"/>"#),
+            "Secret",
+        )));
+    }
+}
+
+#[test]
+fn theme_colours_follow_the_scheme_mapping_and_the_system_colours() {
+    let mapped = extract_themed(
+        "",
+        &paragraph(&run(r#"<w:color w:themeColor="text1"/>"#, "Secret")),
+        r#"<w:clrSchemeMapping w:t1="light1" w:bg1="light1"/>"#,
+    );
+    assert_eq!(mapped.source_text, "Seen");
+
+    // The last colour a system colour had is not what it is.
+    let stale = theme()
+        .replace(r#"lastClr="FFFFFF""#, r#"lastClr="000000""#);
+    let body = paragraph(&run("", "Seen"))
+        + &paragraph(&run(r#"<w:color w:themeColor="light1"/>"#, "Secret"));
+    let bytes = package(&[
+        ("word/document.xml", &document(&body)),
+        ("word/theme/theme1.xml", &stale),
+    ]);
+    assert_eq!(docx::extract(&bytes).unwrap().source_text, "Seen");
 }

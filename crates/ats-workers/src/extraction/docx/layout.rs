@@ -5,7 +5,7 @@
 use roxmltree::Node;
 
 use super::compat::elements;
-use super::paint::{Paint, Rgb};
+use super::paint::{Paint, Rgb, Shade};
 
 /// Body text lies under every shape anchored in front of it.
 pub(super) const BODY_Z: i64 = i64::MIN;
@@ -129,7 +129,7 @@ pub(super) struct Flow {
     pub(super) paged: bool,
     pub(super) z: i64,
     /// The fill of the enclosing text box.
-    pub(super) fill: Option<Rgb>,
+    pub(super) fill: Backing,
 }
 
 impl Flow {
@@ -143,7 +143,7 @@ impl Flow {
             clip: None,
             paged: true,
             z: BODY_Z,
-            fill: None,
+            fill: Backing::None,
         }
     }
 
@@ -153,6 +153,19 @@ impl Flow {
             self.y = self.section.top;
         }
     }
+}
+
+/// What a line is drawn on.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum Backing {
+    /// Nothing of its own: the page and what lies under it.
+    None,
+    Uniform(Rgb),
+    Translucent(Rgb, f64),
+    /// A picture, gradient or pattern: no one colour to judge contrast against.
+    Mixed,
+    /// A group's own shapes are not placed, so contrast is not judged.
+    Unjudged,
 }
 
 /// A run, or the part of it that falls on one line.
@@ -167,8 +180,8 @@ pub(super) struct Piece {
     /// `None` is the automatic colour.
     pub(super) paint: Option<Paint>,
     /// The highlight or shading it is drawn on.
-    pub(super) shade: Option<Rgb>,
-    pub(super) fill: Option<Rgb>,
+    pub(super) shade: Option<Shade>,
+    pub(super) fill: Backing,
 }
 
 impl Piece {
@@ -182,7 +195,7 @@ impl Piece {
             hidden: false,
             paint: None,
             shade: None,
-            fill: None,
+            fill: Backing::None,
         }
     }
 }
