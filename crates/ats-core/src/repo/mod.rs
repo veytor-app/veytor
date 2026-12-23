@@ -30,6 +30,7 @@ pub mod job_workflow {
 }
 pub mod jobs;
 pub mod llm_credentials;
+pub mod mcp_keys;
 pub mod memberships;
 pub mod messaging_accounts;
 pub(crate) mod messaging_sessions;

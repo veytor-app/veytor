@@ -14,10 +14,10 @@
 
 mod common;
 
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
-use ats_core::auth::password::{Argon2Passwords, HashingFailed, PasswordHasher, Verification};
+use ats_core::auth::password::{Argon2Passwords, PasswordHasher};
 use ats_core::auth::{OrgRole, UserStatus};
 use ats_core::email::RecordingEmailSender;
 use ats_core::testing;
@@ -25,6 +25,7 @@ use axum::body::Body;
 use axum::http::Request;
 use serde_json::{Value, json};
 
+use common::held::HeldVerification;
 use common::team::{
     MailpitSender, OWNER_EMAIL, OWNER_PASSWORD, assert_problem, error_codes, link_token, org,
     public_post, recorded_token,
@@ -452,29 +453,6 @@ async fn a_wrong_current_password_counts_toward_the_sign_in_limit() {
 
 const RESET_PASSWORD: &str = "reset new password";
 
-/// Argon2id with a gate: the first verification, once done, reports that it was reached and
-/// waits until the test releases it. Later verifications pass straight through.
-#[derive(Debug)]
-struct HeldVerification {
-    gate: Mutex<Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>>,
-}
-
-impl PasswordHasher for HeldVerification {
-    fn hash(&self, password: &str) -> Result<String, HashingFailed> {
-        Argon2Passwords::new().hash(password)
-    }
-
-    fn verify(&self, password: &str, stored: Option<&str>) -> Verification {
-        let verification = Argon2Passwords::new().verify(password, stored);
-        let gate = self.gate.lock().unwrap().take();
-        if let Some((reached, release)) = gate {
-            reached.send(()).unwrap();
-            release.recv().unwrap();
-        }
-        verification
-    }
-}
-
 /// A password change stopped after it verified the current password.
 struct HeldChange {
     task: tokio::task::JoinHandle<common::TestResponse>,
@@ -509,9 +487,7 @@ impl HeldChange {
                     public_origin: Some(ORIGIN.to_owned()),
                     ..ats_api::app::AuthConfig::default()
                 })
-                .with_passwords(Arc::new(HeldVerification {
-                    gate: Mutex::new(Some((reached_tx, release_rx))),
-                })),
+                .with_passwords(Arc::new(HeldVerification::new(reached_tx, release_rx))),
             ats_api::app::LayerConfig::default(),
         );
         let token = token.to_owned();

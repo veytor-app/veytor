@@ -108,6 +108,7 @@ dependencies = [
  "http-body-util",
  "ipnet",
  "jiff 0.1.29",
+ "jsonschema",
  "proptest",
  "serde",
  "serde_json",

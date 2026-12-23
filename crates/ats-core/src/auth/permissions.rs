@@ -15,7 +15,7 @@
 //!   `client_reviewer`. A member holds a business unit permission only in a unit where their
 //!   membership role is in the row.
 //! - **API keys** never hold `owners.manage`, `api_keys.manage`, `llm_credentials.manage`,
-//!   `privacy.manage`, or `sso.manage`, and never `jobs.approve`, `scorecards.read_all`, or
+//!   `privacy.manage`, `sso.manage`, or `mcp_keys.manage_own`, and never `jobs.approve`, `scorecards.read_all`, or
 //!   `career_site.manage` in any unit. An organization-wide `admin` key holds the rest of the admin row. A business unit key
 //!   holds `organization.read` and its role's available permissions in its unit.
 
@@ -50,6 +50,8 @@ pub enum OrgPermission {
     MessagingManage,
     /// Read the organization's license status (enterprise license spec §7.1).
     LicenseRead,
+    /// Create, list, and revoke the caller's own MCP keys (MCP spec §7.1). Users only.
+    McpKeysManageOwn,
     /// Manage webhook endpoints and read their deliveries (MCP and webhooks spec §7.1). Users
     /// only, never an API key.
     WebhooksManage,
@@ -85,7 +87,7 @@ pub enum UnitPermission {
 }
 
 impl OrgPermission {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::OrganizationRead,
         Self::OrganizationManage,
         Self::OwnersManage,
@@ -100,6 +102,7 @@ impl OrgPermission {
         Self::SsoManage,
         Self::MessagingManage,
         Self::LicenseRead,
+        Self::McpKeysManageOwn,
         Self::WebhooksManage,
     ];
 
@@ -119,6 +122,7 @@ impl OrgPermission {
             Self::SsoManage => "sso.manage",
             Self::MessagingManage => "messaging.manage",
             Self::LicenseRead => "license.read",
+            Self::McpKeysManageOwn => "mcp_keys.manage_own",
             Self::WebhooksManage => "webhooks.manage",
         }
     }
@@ -137,6 +141,7 @@ impl OrgPermission {
                 | Self::SsoManage
                 | Self::WebhooksManage
                 | Self::MessagingManage
+                | Self::McpKeysManageOwn
         )
     }
 }
@@ -334,7 +339,7 @@ const fn unit(
 }
 
 /// The role matrix of spec §6.2, one row per permission, in the spec's order.
-pub const MATRIX: [MatrixRow; 29] = [
+pub const MATRIX: [MatrixRow; 30] = [
     org(
         OrgPermission::OrganizationRead,
         &[Owner, Admin, Member],
@@ -361,6 +366,13 @@ pub const MATRIX: [MatrixRow; 29] = [
     org(OrgPermission::SsoManage, &[Owner], &[]),
     org(OrgPermission::MessagingManage, &[Owner, Admin], &[]),
     org(OrgPermission::LicenseRead, &[Owner, Admin], &[]),
+    // A member without a membership in an active unit never holds it: the routes derive it from
+    // the memberships in active units.
+    org(
+        OrgPermission::McpKeysManageOwn,
+        &[Owner, Admin],
+        &[Recruiter, HiringManager],
+    ),
     org(OrgPermission::WebhooksManage, &[Owner, Admin], &[]),
     unit(
         UnitPermission::BusinessUnitRead,

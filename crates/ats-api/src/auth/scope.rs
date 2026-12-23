@@ -41,7 +41,7 @@ impl FromRequestParts<AppState> for BusinessUnitScope {
     ) -> Result<Self, Self::Rejection> {
         let ctx = AuthContext::from_request_parts(parts, state).await?;
         let id = unit_from_path(parts, state).await?;
-        Self::for_context(ctx, id).await
+        Self::for_unit(ctx, id).await
     }
 }
 
@@ -57,7 +57,7 @@ impl FromRequestParts<AppState> for DeferredBusinessUnitScope {
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
         let deferred = DeferredSession::from_request_parts(parts, state).await?;
         let id = unit_from_path(parts, state).await?;
-        let scope = BusinessUnitScope::for_context(deferred.0.clone(), id).await?;
+        let scope = BusinessUnitScope::for_unit(deferred.0.clone(), id).await?;
         Ok(Self {
             deferred,
             business_unit: scope.business_unit,
@@ -78,8 +78,9 @@ async fn unit_from_path(parts: &mut Parts, state: &AppState) -> Result<BusinessU
 }
 
 impl BusinessUnitScope {
-    /// Resolve a unit for an already authenticated request, including deferred authentication.
-    async fn for_context(ctx: AuthContext, id: BusinessUnitId) -> Result<Self, ApiError> {
+    /// The scope of unit `id` for `ctx`, decided as the extractor decides it: also for a tool,
+    /// which takes the unit as an argument, and for deferred authentication.
+    pub(crate) async fn for_unit(ctx: AuthContext, id: BusinessUnitId) -> Result<Self, ApiError> {
         let mut tx = ctx.tenant_tx().await?;
         let unit = repo::business_units::get(&mut tx, id).await?;
         tx.commit().await?;
