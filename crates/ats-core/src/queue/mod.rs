@@ -66,6 +66,25 @@ pub trait MessageDeliveryQueue: Send + Sync {
     ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>>;
 }
 
+/// The identity of one screening turn to handle (async screening spec §7.9). The job runs for
+/// the latest counted message of the turn only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScreeningTurnInput {
+    pub organization_id: Uuid,
+    pub session_id: Uuid,
+    pub turn: i32,
+    pub trigger_message_id: Uuid,
+}
+
+/// Transactional producer of `screening.turn`, which the implementation delays by the debounce.
+pub trait ScreeningTurnQueue: Send + Sync {
+    fn enqueue<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        input: &'a ScreeningTurnInput,
+    ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>>;
+}
+
 /// Execution and retry policy for an entire stage-entry task. Recipient deliveries keep their
 /// own independent attempt limit in the pipeline domain.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -8,7 +8,7 @@ use uuid::Uuid;
 use crate::db::DbError;
 use crate::ids::{BusinessUnitId, CandidateId, ChannelAccountId};
 use crate::messaging::ChannelKind;
-use crate::repo::{micros, tenant_sql};
+use crate::repo::{micros, record_query, tenant_sql};
 use crate::tenancy::TenantTx;
 
 #[derive(sqlx::FromRow)]
@@ -357,6 +357,338 @@ WHERE EXISTS (SELECT 1 FROM messaging_sessions
         .bind(new.template.map(Json))
         .bind(new.proof_issue_seq)
         .bind(micros(new.now))
+        .execute(tx.conn())
+        .await?;
+    Ok(())
+}
+
+/// An open session that holds the address on the account, read before any lock.
+#[derive(sqlx::FromRow)]
+pub(crate) struct SessionSubject {
+    pub id: Uuid,
+    pub business_unit_id: Uuid,
+    pub job_id: Uuid,
+    pub application_id: Uuid,
+    pub candidate_id: Uuid,
+}
+
+pub(crate) async fn open_session_of_address(
+    tx: &mut TenantTx,
+    account: ChannelAccountId,
+    address_hash: &[u8; 32],
+) -> Result<Option<SessionSubject>, DbError> {
+    const OPEN: &str = "SELECT id, business_unit_id, job_id, application_id, candidate_id
+FROM messaging_sessions
+WHERE /*tenant*/organization_id = $1 AND account_id = $2 AND address_hash = $3
+    AND status IN ('initiated', 'awaiting_consent', 'in_question_loop')";
+    Ok(sqlx::query_as(&tenant_sql(OPEN))
+        .bind(tx.organization_id().as_uuid())
+        .bind(account.as_uuid())
+        .bind(&address_hash[..])
+        .fetch_optional(tx.conn())
+        .await?)
+}
+
+/// The state of a session as its row lock reads it.
+#[derive(sqlx::FromRow)]
+pub(crate) struct LockedSession {
+    pub channel: String,
+    pub status: String,
+    pub locale: String,
+    pub turn: i32,
+    pub resume_pending: bool,
+    pub follow_up_pending: bool,
+    pub reply_due_at_micros: Option<i64>,
+    pub questions_snapshot: Json<Value>,
+    pub notice_snapshot: Json<Value>,
+}
+
+pub(crate) async fn lock_session(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    session: Uuid,
+) -> Result<Option<LockedSession>, DbError> {
+    const LOCK: &str = "SELECT channel, status, locale, turn, resume_pending, follow_up_pending,
+    (extract(epoch FROM reply_due_at) * 1000000)::bigint AS reply_due_at_micros,
+    questions_snapshot, notice_snapshot
+FROM messaging_sessions
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+FOR UPDATE";
+    Ok(sqlx::query_as(&tenant_sql(LOCK))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(session)
+        .fetch_optional(tx.conn())
+        .await?)
+}
+
+/// An outbound message of a session, as the attribution of a reply needs it.
+#[derive(sqlx::FromRow)]
+pub(crate) struct OutboundRow {
+    pub role: String,
+    pub turn: i32,
+    pub question_id: Option<Uuid>,
+    pub delivery_status: String,
+    pub first_claimed_at_micros: Option<i64>,
+    pub provider_message_hash: Option<Vec<u8>>,
+    pub proof_issue_seq: Option<i64>,
+}
+
+/// The prompts of a session, oldest turn first.
+pub(crate) async fn prompts(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    session: Uuid,
+) -> Result<Vec<OutboundRow>, DbError> {
+    const PROMPTS: &str = "SELECT role, turn, question_id, delivery_status,
+    (extract(epoch FROM first_claimed_at) * 1000000)::bigint AS first_claimed_at_micros,
+    provider_message_hash, proof_issue_seq
+FROM messaging_messages
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND session_id = $3
+    AND direction = 'outbound' AND role IN ('opening', 'question', 'follow_up')
+ORDER BY turn, created_at, id";
+    Ok(sqlx::query_as(&tenant_sql(PROMPTS))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(session)
+        .fetch_all(tx.conn())
+        .await?)
+}
+
+/// The inbound messages that already count in `turn`.
+pub(crate) async fn counted(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    session: Uuid,
+    turn: i32,
+) -> Result<i64, DbError> {
+    const COUNTED: &str = "SELECT count(*) FROM messaging_messages
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND session_id = $3
+    AND turn = $4 AND counted";
+    Ok(sqlx::query_scalar(&tenant_sql(COUNTED))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(session)
+        .bind(turn)
+        .fetch_one(tx.conn())
+        .await?)
+}
+
+/// An inbound message as stored.
+pub(crate) struct NewInbound<'a> {
+    pub id: Uuid,
+    pub session: Uuid,
+    pub candidate: CandidateId,
+    pub channel: ChannelKind,
+    pub role: &'static str,
+    pub turn: i32,
+    pub question_id: Option<Uuid>,
+    pub content_kind: &'static str,
+    pub body: Option<&'a str>,
+    pub provider_message_hash: &'a [u8; 32],
+    pub received_at: Timestamp,
+    pub counted: bool,
+    pub held: bool,
+    pub now: Timestamp,
+}
+
+/// Stores the message; `false` when the provider's ID was stored before (spec §7.6).
+pub(crate) async fn insert_inbound(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    new: NewInbound<'_>,
+) -> Result<bool, DbError> {
+    const INSERT: &str = "INSERT INTO messaging_messages
+    (id, organization_id, business_unit_id, session_id, candidate_id, channel, direction, role,
+     turn, question_id, content_kind, body, provider_message_hash, received_at, counted, held,
+     created_at, updated_at)
+SELECT $4, $1, $2, $3, $5, $6, 'inbound', $7, $8, $9, $10, $11, $12,
+    to_timestamp($13::float8 / 1000000), $14, $15,
+    to_timestamp($16::float8 / 1000000), to_timestamp($16::float8 / 1000000)
+WHERE EXISTS (SELECT 1 FROM messaging_sessions
+    WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3)
+ON CONFLICT DO NOTHING";
+    let result = sqlx::query(&tenant_sql(INSERT))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(new.session)
+        .bind(new.id)
+        .bind(new.candidate.as_uuid())
+        .bind(new.channel.as_str())
+        .bind(new.role)
+        .bind(new.turn)
+        .bind(new.question_id)
+        .bind(new.content_kind)
+        .bind(new.body)
+        .bind(&new.provider_message_hash[..])
+        .bind(micros(new.received_at))
+        .bind(new.counted)
+        .bind(new.held)
+        .bind(micros(new.now))
+        .execute(tx.conn())
+        .await?;
+    Ok(result.rows_affected() == 1)
+}
+
+/// An outbound message of a running session, `pending` delivery.
+pub(crate) struct NewOutbound<'a> {
+    pub id: Uuid,
+    pub session: Uuid,
+    pub candidate: CandidateId,
+    pub channel: ChannelKind,
+    pub role: &'static str,
+    pub turn: i32,
+    pub question_id: Option<Uuid>,
+    pub body: &'a str,
+    pub now: Timestamp,
+}
+
+pub(crate) async fn insert_outbound(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    new: NewOutbound<'_>,
+) -> Result<(), DbError> {
+    const INSERT: &str = "INSERT INTO messaging_messages
+    (id, organization_id, business_unit_id, session_id, candidate_id, channel, direction, role,
+     turn, question_id, content_kind, body, delivery_status, created_at, updated_at)
+SELECT $4, $1, $2, $3, $5, $6, 'outbound', $7, $8, $9, 'text', $10, 'pending',
+    to_timestamp($11::float8 / 1000000), to_timestamp($11::float8 / 1000000)
+WHERE EXISTS (SELECT 1 FROM messaging_sessions
+    WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3)";
+    sqlx::query(&tenant_sql(INSERT))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(new.session)
+        .bind(new.id)
+        .bind(new.candidate.as_uuid())
+        .bind(new.channel.as_str())
+        .bind(new.role)
+        .bind(new.turn)
+        .bind(new.question_id)
+        .bind(new.body)
+        .bind(micros(new.now))
+        .execute(tx.conn())
+        .await?;
+    Ok(())
+}
+
+/// Sends the session's first opening again as the prompt of `turn`: the same content and the
+/// same phone-proof order (spec §5.4).
+pub(crate) async fn repeat_opening(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    session: Uuid,
+    id: Uuid,
+    turn: i32,
+    now: Timestamp,
+) -> Result<(), DbError> {
+    const REPEAT: &str = "INSERT INTO messaging_messages
+    (id, organization_id, business_unit_id, session_id, candidate_id, channel, direction, role,
+     turn, content_kind, body, template, proof_issue_seq, delivery_status, created_at, updated_at)
+SELECT $4, organization_id, business_unit_id, session_id, candidate_id, channel, 'outbound',
+    'opening', $5, content_kind, body, template, proof_issue_seq, 'pending',
+    to_timestamp($6::float8 / 1000000), to_timestamp($6::float8 / 1000000)
+FROM messaging_messages
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND session_id = $3
+    AND role = 'opening'
+ORDER BY turn, created_at, id
+LIMIT 1";
+    sqlx::query(&tenant_sql(REPEAT))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(session)
+        .bind(id)
+        .bind(turn)
+        .bind(micros(now))
+        .execute(tx.conn())
+        .await?;
+    Ok(())
+}
+
+/// The fields of a session that an inbound message moves.
+pub(crate) struct Progress {
+    pub status: &'static str,
+    pub turn: i32,
+    pub ai_review: Option<&'static str>,
+    pub ai_review_refusal: Option<&'static str>,
+    pub current_question_index: Option<i16>,
+    pub resume_pending: bool,
+    pub last_inbound_at: Timestamp,
+    /// Set when the status is terminal.
+    pub ended_at: Option<Timestamp>,
+}
+
+pub(crate) async fn advance(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    session: Uuid,
+    progress: Progress,
+) -> Result<(), DbError> {
+    const ADVANCE: &str = "UPDATE messaging_sessions SET
+    status = $4, turn = $5, ai_review = coalesce($6, ai_review),
+    ai_review_refusal = coalesce($7, ai_review_refusal),
+    current_question_index = coalesce($8, current_question_index), resume_pending = $9,
+    last_inbound_at = greatest(last_inbound_at, to_timestamp($10::float8 / 1000000)),
+    ended_at = to_timestamp($11::float8 / 1000000),
+    reply_due_at = CASE WHEN $11::float8 IS NULL THEN reply_due_at END
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3";
+    sqlx::query(&tenant_sql(ADVANCE))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(session)
+        .bind(progress.status)
+        .bind(progress.turn)
+        .bind(progress.ai_review)
+        .bind(progress.ai_review_refusal)
+        .bind(progress.current_question_index)
+        .bind(progress.resume_pending)
+        .bind(micros(progress.last_inbound_at))
+        .bind(progress.ended_at.map(micros))
+        .execute(tx.conn())
+        .await?;
+    Ok(())
+}
+
+/// Skips every message of the session that no delivery has claimed.
+pub(crate) async fn skip_pending(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    session: Uuid,
+    now: Timestamp,
+) -> Result<(), DbError> {
+    const SKIP: &str = "UPDATE messaging_messages SET delivery_status = 'skipped',
+    outcome_code = 'session_ended', updated_at = to_timestamp($4::float8 / 1000000)
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND session_id = $3
+    AND delivery_status = 'pending'";
+    sqlx::query(&tenant_sql(SKIP))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(session)
+        .bind(micros(now))
+        .execute(tx.conn())
+        .await?;
+    Ok(())
+}
+
+/// Adds the address to the opt-out list, once. The caller holds the address lock.
+pub(crate) async fn suppress(
+    tx: &mut TenantTx,
+    channel: ChannelKind,
+    address_hash: &[u8; 32],
+    unit: Option<BusinessUnitId>,
+    now: Timestamp,
+) -> Result<(), DbError> {
+    const SUPPRESS: &str = "INSERT INTO messaging_suppressions
+    (organization_id, channel, address_hash, business_unit_id, source, created_at)
+VALUES ($1, $2, $3, $4, 'keyword', to_timestamp($5::float8 / 1000000))
+ON CONFLICT DO NOTHING";
+    record_query(SUPPRESS);
+    sqlx::query(SUPPRESS)
+        .bind(tx.organization_id().as_uuid())
+        .bind(channel.as_str())
+        .bind(&address_hash[..])
+        .bind(unit.map(BusinessUnitId::as_uuid))
+        .bind(micros(now))
         .execute(tx.conn())
         .await?;
     Ok(())

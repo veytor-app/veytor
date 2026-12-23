@@ -92,6 +92,8 @@ pub enum AuditAction {
     ScreeningQuestionsUpdated,
     /// Staff started a screening session (async screening spec §7.5).
     ScreeningStarted,
+    /// A screening session moved to another status (spec §6.1).
+    ScreeningStatusChanged,
     /// A job was submitted for approval (job requisitions spec §7.4).
     JobSubmitted,
     /// A submission was withdrawn before it was decided.
@@ -122,7 +124,7 @@ pub enum AuditAction {
 }
 
 impl AuditAction {
-    pub const ALL: [Self; 60] = [
+    pub const ALL: [Self; 61] = [
         Self::CandidateCreated,
         Self::CandidateUpdated,
         Self::CandidateContactKeyChanged,
@@ -168,6 +170,7 @@ impl AuditAction {
         Self::MessagingAccountDisabled,
         Self::ScreeningQuestionsUpdated,
         Self::ScreeningStarted,
+        Self::ScreeningStatusChanged,
         Self::JobSubmitted,
         Self::JobWithdrawn,
         Self::JobApproved,
@@ -233,6 +236,7 @@ impl AuditAction {
             Self::MessagingAccountDisabled => "messaging.account_disabled",
             Self::ScreeningQuestionsUpdated => "screening.questions_updated",
             Self::ScreeningStarted => "screening.started",
+            Self::ScreeningStatusChanged => "screening.status_changed",
             Self::JobSubmitted => "job.submitted",
             Self::JobWithdrawn => "job.withdrawn",
             Self::JobApproved => "job.approved",
@@ -551,6 +555,20 @@ pub enum AuditEvent {
         application_id: Uuid,
         channel: &'static str,
         contact_permission: Option<serde_json::Value>,
+    },
+    /// A session moved: the two statuses and why it ended, never a message.
+    ScreeningStatusChanged {
+        session_id: Uuid,
+        from: &'static str,
+        to: &'static str,
+        end_reason: Option<&'static str>,
+    },
+    /// A grant the candidate made in a screening session (spec §5.7).
+    ScreeningConsentGranted {
+        purpose: Purpose,
+        consent_id: ConsentId,
+        notice_version: u32,
+        session_id: Uuid,
     },
     /// A job was created as a draft. The subject is the job; the details hold nothing more, so
     /// no job text ever reaches the trail (job requisitions spec §7.4).
@@ -891,7 +909,10 @@ impl AuditEvent {
             Self::KeyNoticeSent { .. } => AuditAction::KeyNoticeSent,
             Self::KeyNoticeUndelivered { .. } => AuditAction::KeyNoticeUndelivered,
             Self::KeyNoticeAmbiguous { .. } => AuditAction::KeyNoticeAmbiguous,
-            Self::ConsentGranted { .. } => AuditAction::ConsentGranted,
+            Self::ConsentGranted { .. } | Self::ScreeningConsentGranted { .. } => {
+                AuditAction::ConsentGranted
+            }
+            Self::ScreeningStatusChanged { .. } => AuditAction::ScreeningStatusChanged,
             Self::ConsentWithdrawn { .. } => AuditAction::ConsentWithdrawn,
             Self::ConsentExpired { .. } => AuditAction::ConsentExpired,
             Self::PortalLinkSent { .. } => AuditAction::PortalLinkSent,
@@ -943,6 +964,28 @@ impl AuditEvent {
                 "application_id": application_id,
                 "channel": channel,
                 "contact_permission": contact_permission,
+            }),
+            Self::ScreeningStatusChanged {
+                session_id,
+                from,
+                to,
+                end_reason,
+            } => json!({
+                "session_id": session_id,
+                "from": from,
+                "to": to,
+                "end_reason": end_reason,
+            }),
+            Self::ScreeningConsentGranted {
+                purpose,
+                consent_id,
+                notice_version,
+                session_id,
+            } => json!({
+                "purpose": purpose.to_string(),
+                "consent_id": consent_id,
+                "notice_version": notice_version,
+                "session_id": session_id,
             }),
             Self::CareerSiteRevisionCreated { revision_id, kind } => {
                 json!({ "revision_id": revision_id, "kind": kind.as_str() })
