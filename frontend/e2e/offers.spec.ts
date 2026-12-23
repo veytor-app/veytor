@@ -65,6 +65,12 @@ test("an offer needs the approver's decision on the revision they read", async (
 
     const status = (surface: Page) => surface.getByTestId("offer-status");
 
+    // The open drawer covers the locale switcher that `open` uses, so it is opened after the board.
+    async function openDrawer() {
+      await app.open(job.path);
+      await page.goto(`${job.path}?application=${application}`);
+    }
+
     async function openFromMyApprovals() {
       await approver.open("/offers?view=approvals");
       const row = approverPage.getByTestId("offers-row").filter({ hasText: candidate });
@@ -75,7 +81,7 @@ test("an offer needs the approver's decision on the revision they read", async (
     }
 
     await test.step("a recruiter creates, edits and submits an offer", async () => {
-      await app.open(`${job.path}?application=${application}`);
+      await openDrawer();
       await page.getByTestId("offer-create").click();
       await expect(status(page)).toHaveAttribute("data-status", "draft");
       await page.getByTestId("offer-edit").click();
@@ -117,7 +123,7 @@ test("an offer needs the approver's decision on the revision they read", async (
     });
 
     await test.step("the hiring manager approves the new submission", async () => {
-      await app.open(`${job.path}?application=${application}`);
+      await openDrawer();
       await expect(status(page)).toHaveAttribute("data-status", "draft");
       await page.getByTestId("offer-submit").click();
       await expect(status(page)).toHaveAttribute("data-status", "pending_approver");
@@ -134,7 +140,7 @@ test("an offer needs the approver's decision on the revision they read", async (
       await captureLayouts(page, "offers");
       await page.getByTestId("offers-status-draft").click();
       await expect(page.getByTestId("offers-empty")).toBeVisible();
-      await app.open(`${job.path}?application=${application}`);
+      await openDrawer();
       await expect(page.getByTestId("offer-reopen")).toBeVisible();
       const offer = await page.getByTestId("offer-summary").getAttribute("data-offer");
       const withdraw = new URL(`v1/business-units/${unit}/offers/${offer}/withdraw`, app.monitor.apiBase).toString();
