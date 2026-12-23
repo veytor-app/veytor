@@ -2,9 +2,9 @@
 //! advisory lock per (organization, phone) that every write which adds, changes or clears a phone
 //! takes, as the last lock of the transaction.
 //!
-//! A transaction that needs several number locks (a retention batch erases up to 100 candidates)
-//! takes the candidate row locks first and then the number locks in ascending key order, so two
-//! batches that share two numbers across units cannot each hold one and wait for the other.
+//! A transaction that needs several number locks takes the candidate row locks first and then the
+//! number locks in ascending key order, so two transactions that share two numbers across units
+//! cannot each hold one and wait for the other.
 
 use crate::candidates::identity::{Digest, DigestKeys, ProofKind};
 use crate::db::DbError;

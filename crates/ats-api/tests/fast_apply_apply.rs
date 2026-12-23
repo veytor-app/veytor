@@ -1289,9 +1289,9 @@ async fn an_erasure_whose_deletion_intent_fails_erases_nothing_and_can_be_retrie
     assert_eq!(retried.json(), json!({ "deleted": 2 }), "{}", retried.text);
 }
 
-/// Two units of one organization that hold one address (spec §11.4, ADR 0014 A11). The candidate
-/// IDs ascend from the first unit to the second, the unconfirmed submission IDs from the second to
-/// the first. The first unit's candidate also has a confirmed submission.
+/// Two units of one organization that hold one address (spec §11.4, ADR 0014 A11). `candidates`
+/// and `submissions` are in the order the sweep claims them: the candidate IDs ascend and the
+/// unconfirmed submission IDs descend. One unit's candidate also has a confirmed submission.
 struct TwoUnits {
     f: Fixture,
     admin: String,
@@ -1329,8 +1329,32 @@ impl TwoUnits {
         ))
         .await;
         let job = publish_job(&f.app, unit, &f.owner).await;
-        // Its ID is the highest, so the sweep claims it last.
-        let second = uuid::Uuid::max();
+        let input = input_for(&f.router, "acme", &job).await;
+        let request = request_for("acme", &job, &input, PDF, PEER);
+        assert_eq!(send(&f.router, request).await.status, 202);
+        assert_eq!(f.apply(&f.input().await).await.status, 202);
+        let first_unit: uuid::Uuid = f.unit.parse().unwrap();
+        let mut stored = Vec::new();
+        for unit_id in [first_unit, unit.as_uuid()] {
+            let ids = f
+                .ids(&format!(
+                    "SELECT id FROM application_submissions \
+                     WHERE confirmed_at IS NULL AND business_unit_id = '{unit_id}'"
+                ))
+                .await;
+            assert_eq!(ids.len(), 1, "one unconfirmed submission in {unit_id}");
+            stored.push(ids[0]);
+        }
+        let [first_submission, second_submission] = stored[..] else {
+            unreachable!("one per unit");
+        };
+
+        // Submission IDs are random, so the second candidate's ID is chosen against their order.
+        let second = if second_submission < first_submission {
+            uuid::Uuid::max()
+        } else {
+            uuid::Uuid::from_u128(1)
+        };
         let kate = validate(
             CandidateDraft {
                 full_name: "Kate Applicant".to_owned(),
@@ -1365,16 +1389,12 @@ impl TwoUnits {
         .unwrap();
         tx.commit().await.unwrap();
 
-        let input = input_for(&f.router, "acme", &job).await;
-        let request = request_for("acme", &job, &input, PDF, PEER);
-        assert_eq!(send(&f.router, request).await.status, 202);
-        assert_eq!(f.apply(&f.input().await).await.status, 202);
-        let unconfirmed = f
-            .ids("SELECT id FROM application_submissions WHERE confirmed_at IS NULL ORDER BY id")
-            .await;
-        let [second_unit, first_unit] = unconfirmed[..] else {
-            panic!("two unconfirmed submissions: {unconfirmed:?}");
-        };
+        let mut claimed = [(first, first_submission), (second, second_submission)];
+        claimed.sort_unstable();
+        let candidates = claimed.map(|(candidate, _)| candidate);
+        let submissions = claimed.map(|(_, submission)| submission);
+        assert!(candidates[0] < candidates[1]);
+        assert!(submissions[0] > submissions[1]);
 
         // The same address in another organization, which neither path may reach.
         let other = open_job(&f.app, "other").await;
@@ -1386,8 +1406,8 @@ impl TwoUnits {
         Self {
             f,
             admin,
-            candidates: [first, second],
-            submissions: [first_unit, second_unit],
+            candidates,
+            submissions,
         }
     }
 
@@ -1450,10 +1470,10 @@ const HOLD_DELETIONS: &str = "LOCK TABLE object_deletions IN SHARE ROW EXCLUSIVE
 #[tokio::test]
 async fn the_sweep_commits_each_candidate_before_it_claims_the_next() {
     let t = TwoUnits::new().await;
-    let [_, second_unit] = t.submissions;
+    let [_, second] = t.submissions;
     let (holder, pid) = lock(
         &t.f,
-        &format!("SELECT id FROM application_submissions WHERE id = '{second_unit}' FOR UPDATE"),
+        &format!("SELECT id FROM application_submissions WHERE id = '{second}' FOR UPDATE"),
     )
     .await;
     let mut sweep = t.spawn_sweep();
@@ -1469,11 +1489,11 @@ async fn the_sweep_commits_each_candidate_before_it_claims_the_next() {
 #[tokio::test]
 async fn a_staff_erasure_waits_for_the_sweeps_candidate_and_takes_the_other_unit() {
     let t = TwoUnits::new().await;
-    let [_, second_unit] = t.submissions;
+    let [_, second] = t.submissions;
     let (holder, pid) = lock(&t.f, HOLD_DELETIONS).await;
     let mut sweep = t.spawn_sweep();
     testing::until_waiters_on_or_done(&t.f.app.pool, pid, 1, &mut sweep).await;
-    assert_eq!(t.unlocked().await, [second_unit]);
+    assert_eq!(t.unlocked().await, [second]);
     let erasure = t.f.spawn_erasure(&t.admin);
     testing::until_waiters_on(&t.f.app.pool, pid, 2).await;
     holder.commit().await.unwrap();
