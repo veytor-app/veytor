@@ -114,19 +114,8 @@ impl Drop for TestDatabase {
                 match forced {
                     Err(sqlx::Error::Database(err)) if err.code().as_deref() == Some("42501") => {
                         // `FORCE` must terminate every backend first, and a role without
-                        // SUPERUSER may not terminate an autovacuum worker. End this role's own
-                        // connections instead; a plain DROP asks autovacuum to exit and waits for
-                        // it on the server.
-                        sqlx::query(
-                            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity
-                             WHERE datname = $1 AND usename = current_user
-                               AND pid <> pg_backend_pid()",
-                        )
-                        .bind(&name)
-                        .execute(&mut conn)
-                        .await?;
-                        conn.execute(format!(r#"DROP DATABASE IF EXISTS "{name}""#).as_str())
-                            .await?;
+                        // SUPERUSER may not terminate an autovacuum worker, so it ends none.
+                        drop_without_force(&mut conn, &name).await?;
                     }
                     other => {
                         other?;
@@ -142,6 +131,36 @@ impl Drop for TestDatabase {
                 .expect("drop the throwaway test database");
         }
     }
+}
+
+/// Drops a database that `FORCE` refused to drop.
+///
+/// It first stops new connections, so a pool cannot reconnect, then ends the sessions of every
+/// role whose privileges this role has, such as a login role a test created. An autovacuum worker
+/// has no role and stays: a plain DROP asks it to exit and waits for it on the server. A database
+/// that is already gone is not an error.
+async fn drop_without_force(conn: &mut PgConnection, name: &str) -> Result<(), sqlx::Error> {
+    let closed = conn
+        .execute(format!(r#"ALTER DATABASE "{name}" WITH ALLOW_CONNECTIONS false"#).as_str())
+        .await;
+    match closed {
+        // 3D000: the database does not exist.
+        Err(sqlx::Error::Database(err)) if err.code().as_deref() == Some("3D000") => {}
+        other => {
+            other?;
+        }
+    }
+    sqlx::query(
+        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+         WHERE datname = $1 AND pg_has_role(current_user, usesysid, 'USAGE')
+           AND pid <> pg_backend_pid()",
+    )
+    .bind(name)
+    .execute(&mut *conn)
+    .await?;
+    conn.execute(format!(r#"DROP DATABASE IF EXISTS "{name}""#).as_str())
+        .await?;
+    Ok(())
 }
 
 fn admin_url() -> String {
@@ -168,7 +187,93 @@ fn replace_database(url: &str, database: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::replace_database;
+    use sqlx::postgres::PgConnectOptions;
+    use sqlx::{Connection, Executor, PgConnection};
+
+    use super::{TestDatabase, drop_without_force, replace_database};
+
+    /// Drops the login role of a test, also when the test fails. Declared before the test
+    /// database, so it runs after the database is dropped.
+    struct RoleGuard {
+        admin: PgConnectOptions,
+        role: String,
+    }
+
+    impl Drop for RoleGuard {
+        fn drop(&mut self) {
+            let admin = self.admin.clone();
+            let role = std::mem::take(&mut self.role);
+            let dropped = std::thread::spawn(move || {
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .expect("build a runtime to drop the test role");
+                runtime.block_on(async move {
+                    let mut conn = PgConnection::connect_with(&admin).await?;
+                    conn.execute(format!(r#"DROP ROLE IF EXISTS "{role}""#).as_str())
+                        .await?;
+                    conn.close().await
+                })
+            })
+            .join();
+            if !std::thread::panicking() {
+                dropped.expect("drop thread").expect("drop the test role");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn the_drop_without_force_ends_the_sessions_of_a_role_the_test_created() {
+        let role = format!("teardown_{}", uuid::Uuid::new_v4().simple());
+        let password = uuid::Uuid::new_v4().simple().to_string();
+        let _guard;
+        let database = TestDatabase::create().await;
+        let mut admin = PgConnection::connect_with(&database.admin)
+            .await
+            .expect("connect as the test role");
+        admin
+            .execute(
+                format!(
+                    r#"CREATE ROLE "{role}" LOGIN PASSWORD '{password}' NOSUPERUSER NOBYPASSRLS"#
+                )
+                .as_str(),
+            )
+            .await
+            .expect("the test role has CREATEROLE");
+        _guard = RoleGuard {
+            admin: database.admin.clone(),
+            role: role.clone(),
+        };
+        admin
+            .execute(
+                format!(r#"GRANT "{role}" TO CURRENT_USER WITH INHERIT TRUE, SET TRUE"#).as_str(),
+            )
+            .await
+            .expect("grant the role to the test role");
+        let _session = PgConnection::connect_with(
+            &database
+                .connect_options()
+                .username(&role)
+                .password(&password),
+        )
+        .await
+        .expect("connect as the new role");
+
+        drop_without_force(&mut admin, database.name())
+            .await
+            .expect("drop the database while the role holds a session");
+
+        let left: i64 = sqlx::query_scalar("SELECT count(*) FROM pg_database WHERE datname = $1")
+            .bind(database.name())
+            .fetch_one(&mut admin)
+            .await
+            .unwrap();
+        assert_eq!(left, 0, "the database still exists");
+        drop_without_force(&mut admin, database.name())
+            .await
+            .expect("a database that is already gone is not an error");
+        admin.close().await.unwrap();
+    }
 
     #[test]
     fn replaces_only_the_database_name() {
