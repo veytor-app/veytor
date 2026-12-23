@@ -17287,7 +17287,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Validation Failed. The codes of `createMessagingAccount`; or a field is unknown or of the wrong type. */
+            /** @description Validation Failed. The codes of `createMessagingAccount`; `session_open` when `sender_id` or `provider_account_id` changes while a screening session is open on the account; or a field is unknown or of the wrong type. */
             422: {
                 headers: {
                     [name: string]: unknown;

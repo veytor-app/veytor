@@ -256,6 +256,30 @@ async fn the_sweep_expires_a_silent_session_at_its_deadline_and_not_before() {
     assert_eq!(world.state().await, "expired no_reply 0");
 }
 
+/// The candidate answered in time: neither the debounce nor the wait for the next question's
+/// send may end the session as silent.
+#[tokio::test]
+async fn an_answer_just_before_the_deadline_never_ends_as_no_reply() {
+    let world = World::in_loop().await;
+    world
+        .fixture
+        .run("UPDATE messaging_sessions SET reply_due_at = now() + interval '5 seconds'")
+        .await;
+    world.reply("a1", "Because", None).await;
+    let after_deadline = Timestamp::now() + SignedDuration::from_mins(1);
+
+    assert_eq!(world.sweep(after_deadline).await.expired, 0);
+    assert!(world.run(world.job(0)).await);
+    assert_eq!(world.sweep(after_deadline).await.expired, 0);
+    assert_eq!(world.state().await, "in_question_loop 1");
+
+    // The next question starts a full reply period.
+    world.deliver_all().await;
+    let day = SignedDuration::from_hours(24);
+    assert_eq!(world.sweep(Timestamp::now() + day * 6).await.expired, 0);
+    assert_eq!(world.sweep(Timestamp::now() + day * 8).await.expired, 1);
+}
+
 #[tokio::test]
 async fn the_sweep_expires_the_sessions_of_a_disabled_account() {
     let world = World::in_loop().await;
