@@ -101,8 +101,18 @@ async fn isolated(fixture: &Fixture, victim: OrganizationId, other: Organization
             .await
             .unwrap();
     }
+    // PostgreSQL rejects a value for a generated column before row-level security runs.
+    let columns: String = fixture
+        .scalar(&format!(
+            "SELECT string_agg(quote_ident(column_name), ', ' ORDER BY ordinal_position)
+             FROM information_schema.columns
+             WHERE table_schema = 'public' AND table_name = '{table}'
+               AND is_generated = 'NEVER'"
+        ))
+        .await;
     let written = sqlx::query(&format!(
-        "INSERT INTO {table} SELECT (jsonb_populate_record(NULL::{table}, $1)).*"
+        "INSERT INTO {table} ({columns})
+         SELECT {columns} FROM jsonb_populate_record(NULL::{table}, $1)"
     ))
     .bind(row)
     .execute(&mut *tx)
