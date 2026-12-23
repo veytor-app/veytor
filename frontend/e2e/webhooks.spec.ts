@@ -193,7 +193,7 @@ test("an admin receives signed webhook events and reads the delivery log", async
     });
 
     await test.step("a write with no answer can be closed, and the list is read again", async () => {
-      const unanswered = `${receiver.url}-unanswered`;
+      const unanswered = receiver.url.replace("/hook", "/unanswered");
       const created = await holdRequest(page, "**/v1/webhook-endpoints", (_body, method) => method === "POST", {
         secret: REDACTED_SECRET,
       });
