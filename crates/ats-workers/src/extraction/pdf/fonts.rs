@@ -52,9 +52,15 @@ pub(super) struct Font {
     characters: HashMap<u16, Vec<char>>,
     /// Type 3: whether each code's procedure paints.
     paints: Option<HashMap<u32, bool>>,
+    /// Type 3: how the font's matrix scales the height of its glyphs.
+    height_factor: f64,
 }
 
 impl Font {
+    pub(super) fn height_factor(&self) -> f64 {
+        self.height_factor
+    }
+
     pub(super) fn two_byte(&self) -> bool {
         self.composite
     }
@@ -93,6 +99,7 @@ impl Font {
             cid_to_gid: None,
             characters: HashMap::new(),
             paints: None,
+            height_factor: 1.0,
         };
         if let Some(Object::Stream(map)) = get(dictionary, b"ToUnicode") {
             font.to_unicode = to_unicode(&budget.read(&map)?);
@@ -259,9 +266,31 @@ impl Font {
                 .and_then(|object| resolve(document, object))
                 .cloned()
         };
-        let unit = get(dictionary, b"FontMatrix")
-            .and_then(|matrix| matrix.as_array().ok()?.first().and_then(number))
-            .unwrap_or(0.001);
+        let numbers = |key: &[u8]| -> Vec<f64> {
+            get(dictionary, key)
+                .and_then(|array| array.as_array().ok().cloned())
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|value| resolve(document, value).and_then(number))
+                .collect()
+        };
+        let [a, b, c, d] = match numbers(b"FontMatrix")[..] {
+            [a, b, c, d, ..] => [a, b, c, d],
+            _ => [0.001, 0.0, 0.0, 0.001],
+        };
+        let unit = a;
+        // The height of an em in text space: by the font's box when it has one, else by the
+        // thousand units of an ordinary font.
+        let tall = match numbers(b"FontBBox")[..] {
+            [_, bottom, _, top] if top != bottom => (top - bottom).abs(),
+            _ => 1000.0,
+        };
+        let along = a.hypot(b);
+        self.height_factor = if along > 0.0 {
+            (a * d - b * c).abs() / along * tall
+        } else {
+            0.0
+        };
         for width in self.widths.values_mut() {
             *width *= 1000.0 * unit;
         }
@@ -396,9 +425,7 @@ impl Font {
             text: text.to_owned(),
             width: self.width(code),
             // Punctuation is small in every font.
-            outline_height: outline
-                .flatten()
-                .filter(|_| text.chars().all(char::is_alphanumeric)),
+            outline_height: outline.flatten().filter(|_| text.chars().all(has_x_height)),
             disagrees,
             limits,
         }
@@ -446,6 +473,18 @@ impl Font {
             }
         }
     }
+}
+
+/// Whether a character stands at least as high as a Latin lower case letter in an ordinary
+/// font: the letters of the Latin, Greek and Cyrillic scripts, and the digits. Other scripts
+/// have marks and signs that are flat by design.
+fn has_x_height(character: char) -> bool {
+    character.is_ascii_digit()
+        || (character.is_alphabetic()
+            && matches!(
+                u32::from(character),
+                0x41..=0x24F | 0x370..=0x52F | 0x1E00..=0x1FFF
+            ))
 }
 
 struct Ignore;

@@ -73,7 +73,7 @@ impl<S: Copy> TableShading<S> {
         let right = look.last_column && column + 1 == columns;
         // Bands count from the first row or column that is not a header.
         let odd = |index: usize, header: bool, size: usize| {
-            (index - usize::from(header)) / size.max(1) % 2 == 0
+            ((index - usize::from(header)) / size.max(1)).is_multiple_of(2)
         };
         let row_band = (look.row_bands && !top && !bottom).then(|| {
             if odd(row, look.first_row, self.band.0) {

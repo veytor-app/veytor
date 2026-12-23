@@ -198,6 +198,21 @@ fn constructs(document: &mut Document) -> lopdf::Dictionary {
         },
         vec![128],
     ));
+    let opaque = dictionary! {
+        "Type" => "XObject", "Subtype" => "Form",
+        "BBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+        "Group" => dictionary! { "S" => "Transparency" },
+        "Resources" => dictionary! { "ExtGState" => dictionary! {
+            "One" => dictionary! { "ca" => 1 },
+        } },
+    };
+    let cover = document.add_object(Stream::new(
+        opaque,
+        b"/One gs 1 g 60 590 100 30 re f".to_vec(),
+    ));
+    let axial = document.add_object(dictionary! {
+        "ShadingType" => 2, "ColorSpace" => "DeviceGray",
+    });
     let layer = document
         .add_object(dictionary! { "Type" => "OCG", "Name" => Object::string_literal("off") });
     let root_properties = dictionary! { "L" => layer };
@@ -215,8 +230,9 @@ fn constructs(document: &mut Document) -> lopdf::Dictionary {
     resources.set("ExtGState", graphics);
     resources.set(
         "XObject",
-        dictionary! { "Group" => group, "Boxed" => boxed, "Photo" => image },
+        dictionary! { "Group" => group, "Boxed" => boxed, "Photo" => image, "Cover" => cover },
     );
+    resources.set("Shading", dictionary! { "Axial" => axial });
     resources.set("Properties", root_properties);
     resources
 }
@@ -334,7 +350,7 @@ fn an_encrypted_document_is_unreadable() {
 
 /// A TrueType font of 1000 units an em. `A` is 700 units high, `B` has no outline and `C` is
 /// 100 units high.
-fn true_type() -> Vec<u8> {
+fn true_type(first: u32) -> Vec<u8> {
     fn be16(values: &[u16]) -> Vec<u8> {
         values.iter().flat_map(|v| v.to_be_bytes()).collect()
     }
@@ -367,7 +383,7 @@ fn true_type() -> Vec<u8> {
         be16(&[0, 1, 3, 10]),
         be32(&[12]),
         be16(&[12, 0]),
-        be32(&[28, 0, 1, 65, 67, 1]),
+        be32(&[28, 0, 1, first, first + 2, 1]),
     ]
     .concat();
     let tables: [(&[u8; 4], Vec<u8>); 6] = [
@@ -402,8 +418,8 @@ fn to_unicode(document: &mut Document, pairs: &str) -> lopdf::ObjectId {
     document.add_object(Stream::new(dictionary! {}, map.into_bytes()))
 }
 
-fn descriptor(document: &mut Document) -> lopdf::ObjectId {
-    let program = document.add_object(Stream::new(dictionary! {}, true_type()));
+fn descriptor(document: &mut Document, first: u32) -> lopdf::ObjectId {
+    let program = document.add_object(Stream::new(dictionary! {}, true_type(first)));
     document.add_object(dictionary! {
         "Type" => "FontDescriptor", "FontName" => "Test", "Flags" => 32,
         "FontFile2" => program,
@@ -420,7 +436,8 @@ fn fonts(document: &mut Document) -> lopdf::Dictionary {
         "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica",
         "Encoding" => "WinAnsiEncoding", "ToUnicode" => map,
     });
-    let described = descriptor(document);
+    let described = descriptor(document, 65);
+    let han = descriptor(document, 0x4E00);
     let embedded = document.add_object(dictionary! {
         "Type" => "Font", "Subtype" => "TrueType", "BaseFont" => "Test",
         "Encoding" => "WinAnsiEncoding", "FontDescriptor" => described,
@@ -442,6 +459,7 @@ fn fonts(document: &mut Document) -> lopdf::Dictionary {
     let glyphs = composite("<0001> <005A>", Some(described));
     let blind = composite("<0001> <0041>", None);
     let tagged = composite("<0001> <0041200BDB40DC41202E>", None);
+    let han = composite("<0003> <4E02>", Some(han));
     let paints = document.add_object(Stream::new(dictionary! {}, b"0 0 500 700 re f".to_vec()));
     let nothing = document.add_object(Stream::new(dictionary! {}, b"500 0 d0".to_vec()));
     let drawn = document.add_object(dictionary! {
@@ -451,10 +469,18 @@ fn fonts(document: &mut Document) -> lopdf::Dictionary {
         "Encoding" => dictionary! { "Differences" => vec![97.into(), "a".into(), "b".into()] },
         "CharProcs" => dictionary! { "a" => paints, "b" => nothing },
     });
+    let flat = document.add_object(dictionary! {
+        "Type" => "Font", "Subtype" => "Type3",
+        "FontMatrix" => vec![Object::Real(0.001), 0.into(), 0.into(), Object::Real(0.00001),
+            0.into(), 0.into()],
+        "Encoding" => dictionary! { "Differences" => vec![97.into(), "a".into()] },
+        "CharProcs" => dictionary! { "a" => paints },
+    });
     dictionary! {
         "Font" => dictionary! {
             "Lying" => lying, "Embedded" => embedded, "Glyphs" => glyphs, "Blind" => blind,
-            "Drawn" => drawn, "Tagged" => tagged,
+            "Drawn" => drawn, "Tagged" => tagged, "Han" => han,
+            "Flat" => flat,
         },
     }
 }
@@ -615,4 +641,215 @@ fn zero_width_bidirectional_and_tag_characters_are_removed() {
     let (source, hidden, _) = read_in("Tagged", "<0001>");
     assert_eq!(source, "A");
     assert_eq!(hidden, "\u{200B}\u{E0041}\u{202E}");
+}
+
+#[test]
+fn a_path_covers_what_its_winding_rule_paints() {
+    let twice = "1 g 60 590 100 30 re 60 590 100 30 re";
+    assert_hidden("", &format!("{twice} f"));
+    assert_kept("", &format!("{twice} f*"));
+    assert_kept(&format!("{twice} W n 0 g"), "");
+}
+
+#[test]
+fn curves_enclose_what_they_bulge_over() {
+    let oval = "50 604 m 50 660 130 660 130 604 c 130 548 50 548 50 604 c h";
+    assert_hidden("", &format!("1 g {oval} f"));
+    assert_kept(&format!("{oval} W n"), "");
+    // The same with the operators that take one control point from an end.
+    let halves = "50 604 m 130 690 130 604 v 50 520 50 604 y";
+    assert_hidden("", &format!("1 g {halves} f"));
+}
+
+#[test]
+fn a_stroke_paints_the_width_of_its_line() {
+    let line = "60 604 m 200 604 l";
+    assert_hidden("", &format!("1 G 30 w {line} S"));
+    assert_hidden("", "q 10 0 0 10 0 0 cm 1 G 3 w 6 60.4 m 20 60.4 l S Q");
+    assert_hidden("", "1 G 30 w 60 604 200 100 re s");
+    assert_kept(&format!("0 G 30 w {line} S 1 g"), "");
+    // A thin or a clear stroke covers nothing, and dashes are no one colour.
+    assert_kept("", "1 G 1 w 60 650 m 200 650 l S");
+    assert_kept("", &format!("/Line gs 1 G 30 w {line} S"));
+    assert_kept(&format!("[3 3] 0 d 0 G 30 w {line} S 1 g"), "");
+}
+
+#[test]
+fn a_cover_that_leaves_part_of_a_glyph_is_a_limit() {
+    let content = format!("q {SECRET} Q 1 g 60 590 100 13 re f");
+    let extraction = pdf::extract(&document(&[&content], states)).unwrap();
+    assert_eq!(extraction.source_text, "Secret");
+    assert_eq!(
+        extraction.unchecked,
+        [(1, HiddenTextLimit::NonUniformBackground)]
+    );
+}
+
+#[test]
+fn a_fill_inside_a_half_clear_group_is_not_an_opaque_cover() {
+    assert_limit(
+        &format!("{SECRET} q /Half gs /Cover Do Q"),
+        HiddenTextLimit::GroupAlpha,
+    );
+}
+
+#[test]
+fn text_over_a_shading_is_kept_with_a_limit() {
+    assert_limit(
+        &format!("q /Axial sh Q 1 g {SECRET}"),
+        HiddenTextLimit::NonUniformBackground,
+    );
+}
+
+/// Values that decide visibility may all be indirect objects.
+fn indirect(document: &mut Document) -> lopdf::Dictionary {
+    let font = document.add_object(dictionary! {
+        "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica",
+        "Encoding" => "WinAnsiEncoding",
+    });
+    let zero = document.add_object(Object::Integer(0));
+    let one = document.add_object(Object::Integer(1));
+    let ten = document.add_object(Object::Integer(10));
+    let square: Vec<Object> = vec![zero.into(), zero.into(), ten.into(), ten.into()];
+    let square = document.add_object(Object::Array(square));
+    let text = b"BT /F1 12 Tf 72 600 Td (Secret) Tj ET".to_vec();
+    let mut form = |extra: lopdf::Dictionary| {
+        let mut dictionary = dictionary! {
+            "Type" => "XObject", "Subtype" => "Form",
+            "Resources" => dictionary! { "Font" => dictionary! { "F1" => font } },
+        };
+        for (key, value) in extra {
+            dictionary.set(key, value);
+        }
+        document.add_object(Stream::new(dictionary, text.clone()))
+    };
+    let boxed = form(dictionary! { "BBox" => square });
+    let matrix: Vec<Object> = vec![
+        one.into(),
+        zero.into(),
+        zero.into(),
+        one.into(),
+        900.into(),
+        zero.into(),
+    ];
+    let moved = form(dictionary! { "Matrix" => matrix });
+    dictionary! {
+        "ExtGState" => dictionary! {
+            "Clear" => dictionary! { "ca" => zero },
+            "Small" => dictionary! { "Font" => vec![font.into(), one.into()] },
+        },
+        "XObject" => dictionary! { "Boxed" => boxed, "Moved" => moved },
+    }
+}
+
+#[test]
+fn indirect_values_and_the_font_of_a_graphics_state_decide_visibility() {
+    for hidden in [
+        format!("q /Clear gs {SECRET} Q"),
+        "/Boxed Do".to_owned(),
+        "/Moved Do".to_owned(),
+        "BT /F1 12 Tf /Small gs 72 600 Td (Secret) Tj ET".to_owned(),
+    ] {
+        let content = format!("{SEEN}{hidden}");
+        let extraction = pdf::extract(&document(&[&content], indirect)).unwrap();
+        assert_eq!(extraction.source_text, "Seen", "{hidden}");
+        assert_eq!(extraction.hidden_text, "Secret", "{hidden}");
+    }
+}
+
+#[test]
+fn an_annotation_with_an_indirect_box_is_placed() {
+    let mut document = Document::load_mem(&self::document(&[SEEN], states)).unwrap();
+    let rect: Vec<Object> = [72, 710, 172, 740].map(Object::from).to_vec();
+    let rect = document.add_object(Object::Array(rect));
+    let appearance = document.add_object(Stream::new(
+        dictionary! { "Type" => "XObject", "Subtype" => "Form" },
+        b"1 g 0 0 100 30 re f".to_vec(),
+    ));
+    let annotation = document.add_object(dictionary! {
+        "Type" => "Annot", "Subtype" => "Square", "Rect" => rect,
+        "AP" => dictionary! { "N" => appearance },
+    });
+    let page = document.get_pages()[&1];
+    document
+        .get_dictionary_mut(page)
+        .unwrap()
+        .set("Annots", vec![annotation.into()]);
+    let extraction = pdf::extract(&save(document)).unwrap();
+    assert_eq!(
+        extraction.unchecked,
+        [(1, HiddenTextLimit::AnnotationOverText)]
+    );
+}
+
+#[test]
+fn a_membership_is_judged_by_its_policy() {
+    for (policy, off, shown) in [
+        ("AnyOn", 1, true),
+        ("AllOn", 1, false),
+        ("AnyOff", 1, true),
+        ("AnyOff", 0, false),
+        ("AllOff", 1, false),
+        ("AllOff", 2, true),
+    ] {
+        let content = format!("{SEEN}/OC /M BDC {SECRET} EMC");
+        let mut document = Document::load_mem(&self::document(&[&content], states)).unwrap();
+        let groups: Vec<Object> = (0..2)
+            .map(|_| document.add_object(dictionary! { "Type" => "OCG" }).into())
+            .collect();
+        let membership = document.add_object(dictionary! {
+            "Type" => "OCMD", "OCGs" => groups.clone(), "P" => policy,
+        });
+        let catalog = document
+            .trailer
+            .get(b"Root")
+            .and_then(Object::as_reference)
+            .unwrap();
+        document.get_dictionary_mut(catalog).unwrap().set(
+            "OCProperties",
+            dictionary! {
+                "OCGs" => groups.clone(),
+                "D" => dictionary! { "OFF" => groups[..off].to_vec() },
+            },
+        );
+        let page = document.get_pages()[&1];
+        document.get_dictionary_mut(page).unwrap().set(
+            "Resources",
+            dictionary! {
+                "Font" => dictionary! { "F1" => dictionary! {
+                    "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica",
+                    "Encoding" => "WinAnsiEncoding",
+                } },
+                "Properties" => dictionary! { "M" => membership },
+            },
+        );
+        let extraction = pdf::extract(&save(document)).unwrap();
+        let expected = if shown { "Seen\nSecret" } else { "Seen" };
+        assert_eq!(extraction.source_text, expected, "{policy} {off}");
+    }
+}
+
+#[test]
+fn text_is_measured_by_the_height_it_is_drawn_at() {
+    // A baseline and an upright that almost coincide draw a flat line.
+    let flat = format!("{SEEN}BT /F1 1 Tf 12 0 12 0.01 72 600 Tm (Secret) Tj ET");
+    let extraction = pdf::extract(&document(&[&flat], states)).unwrap();
+    assert_eq!(extraction.source_text, "Seen");
+    assert_eq!(extraction.hidden_text, "Secret");
+    let thin = document(&["BT /Flat 12 Tf 72 600 Td (a) Tj ET"], fonts);
+    assert_eq!(pdf::extract(&thin).err(), Some(ExtractError::NoText));
+    assert_eq!(read_in("Han", "<0003>").0, "\u{4E02}");
+}
+
+#[test]
+fn a_crop_box_does_not_reach_past_the_page() {
+    let content = format!("{SEEN}BT /F1 12 Tf 900 600 Td (Secret) Tj ET");
+    let mut document = Document::load_mem(&self::document(&[&content], states)).unwrap();
+    let page = document.get_pages()[&1];
+    document.get_dictionary_mut(page).unwrap().set(
+        "CropBox",
+        vec![0.into(), 0.into(), 2000.into(), 2000.into()],
+    );
+    let extraction = pdf::extract(&save(document)).unwrap();
+    assert_eq!(extraction.source_text, "Seen");
 }

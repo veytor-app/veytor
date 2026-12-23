@@ -188,6 +188,12 @@ fn separate(last: &Glyph, next: &Glyph, text: &mut Collector) -> Result<(), Extr
     Ok(())
 }
 
+/// Whether painting `fill` over `under` gives another colour.
+fn changes(fill: &Fill, under: Rgb) -> bool {
+    fill.color
+        .is_none_or(|color| color.over(under, fill.alpha) != under)
+}
+
 /// Whether a reader sees `glyph`: not covered, and with a visible component in contrast with
 /// what is under it. Notes the limits its surroundings bring.
 fn shows(glyph: &Glyph, fills: &[Fill], limits: &mut Vec<HiddenTextLimit>, blank: bool) -> bool {
@@ -195,6 +201,8 @@ fn shows(glyph: &Glyph, fills: &[Fill], limits: &mut Vec<HiddenTextLimit>, blank
     let mut uneven = false;
     let mut veils: Vec<(Rgb, f64)> = Vec::new();
     let mut partial_covers = Vec::new();
+    // Whether a later fill paints over a part of the glyph.
+    let mut overlapped = false;
     for fill in fills {
         let coverage = fill.coverage(&glyph.quad);
         if coverage == Coverage::Outside {
@@ -216,11 +224,7 @@ fn shows(glyph: &Glyph, fills: &[Fill], limits: &mut Vec<HiddenTextLimit>, blank
                 }
                 None => uneven = true,
             },
-            (false, _) => {
-                uneven |= fill
-                    .color
-                    .is_none_or(|color| color.over(background, fill.alpha) != background);
-            }
+            (false, _) => uneven |= changes(fill, background),
             (true, Coverage::Inside) => {
                 if fill.alpha >= MIN_COVERED_OPACITY {
                     return false;
@@ -234,6 +238,12 @@ fn shows(glyph: &Glyph, fills: &[Fill], limits: &mut Vec<HiddenTextLimit>, blank
                 if fill.alpha >= MIN_COVERED_OPACITY {
                     partial_covers.push(fill);
                 }
+                overlapped |= changes(fill, background)
+                    || glyph
+                        .paints
+                        .iter()
+                        .filter_map(|paint| paint.color)
+                        .any(|color| changes(fill, color));
             }
         }
     }
@@ -265,6 +275,8 @@ fn shows(glyph: &Glyph, fills: &[Fill], limits: &mut Vec<HiddenTextLimit>, blank
         }
         if buried {
             note(limits, HiddenTextLimit::MultiShapeCover);
+        } else if overlapped {
+            note(limits, HiddenTextLimit::NonUniformBackground);
         }
     }
     shown

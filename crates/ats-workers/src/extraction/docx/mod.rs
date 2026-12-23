@@ -277,17 +277,19 @@ fn background(piece: &Piece, shapes: &[Shape], page: Option<Rgb>) -> Backing {
         })
         .collect();
     under.sort_by_key(|shape| (!shape.behind, shape.z));
-    let below = under.into_iter().fold(page, |below, shape| match shape.color {
-        None if shape.alpha > 0.0 => None,
-        Some(color) if shape.area.contains(piece.line) => {
-            if shape.alpha >= 1.0 {
-                Some(color)
-            } else {
-                below.map(|below| color.over(below, shape.alpha))
+    let below = under
+        .into_iter()
+        .fold(page, |below, shape| match shape.color {
+            None if shape.alpha > 0.0 => None,
+            Some(color) if shape.area.contains(piece.line) => {
+                if shape.alpha >= 1.0 {
+                    Some(color)
+                } else {
+                    below.map(|below| color.over(below, shape.alpha))
+                }
             }
-        }
-        _ => below,
-    });
+            _ => below,
+        });
     match piece.fill {
         Backing::Uniform(color) => Backing::Uniform(color),
         Backing::Translucent(color, alpha) => below.map_or(Backing::Mixed, |below| {
@@ -775,7 +777,12 @@ impl Reader<'_> {
         let chain = self.styles.chain(style);
         let mut shades = HashMap::new();
         for style in chain.iter().rev() {
-            shades.extend(style.cells.iter().map(|(condition, shade)| (*condition, *shade)));
+            shades.extend(
+                style
+                    .cells
+                    .iter()
+                    .map(|(condition, shade)| (*condition, *shade)),
+            );
         }
         if let Some(shade) = shading(properties, &self.theme) {
             shades.insert(Condition::Whole, shade);

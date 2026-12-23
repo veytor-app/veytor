@@ -11,7 +11,7 @@ use lopdf::content::Content;
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream};
 
 use super::fonts::Font;
-use super::geometry::{Coverage, Matrix, Path, Point};
+use super::geometry::{Coverage, Matrix, Path, Point, curve};
 use super::{Budget, note, number, resolve};
 use crate::extraction::color::{BLACK, Rgb};
 use crate::extraction::{ExtractError, MAX_CHARACTERS};
@@ -150,6 +150,8 @@ struct State {
     blend: bool,
     soft_mask: bool,
     group_alpha: bool,
+    line_width: f64,
+    dashed: bool,
     clips: Rc<Vec<Path>>,
     character_spacing: f64,
     word_spacing: f64,
@@ -232,6 +234,14 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// The numbers of an array, whether it or its elements are indirect.
+    fn values(&self, objects: &'a [Object]) -> Vec<f64> {
+        objects
+            .iter()
+            .filter_map(|object| resolve(self.document, object).and_then(number))
+            .collect()
+    }
+
     fn array(&self, parent: &'a Dictionary, key: &[u8]) -> &'a [Object] {
         self.get(parent, key)
             .and_then(|object| object.as_array().ok())
@@ -280,14 +290,22 @@ impl<'a> Reader<'a> {
             return false;
         };
         let groups: Vec<&Object> = match membership.get(b"OCGs") {
-            Ok(Object::Array(groups)) => groups.iter().collect(),
-            Ok(group) => vec![group],
+            Ok(group) => match resolve(self.document, group) {
+                Some(Object::Array(groups)) => groups.iter().collect(),
+                _ => vec![group],
+            },
             Err(_) => return false,
         };
+        let off = |group: &&Object| group.as_reference().is_ok_and(|id| self.off.contains(&id));
         !groups.is_empty()
-            && groups
-                .iter()
-                .all(|group| group.as_reference().is_ok_and(|id| self.off.contains(&id)))
+            && match self.get(membership, b"P").and_then(name) {
+                // Shown only when every group is on, any is off, or all are off.
+                Some(b"AllOn") => groups.iter().any(off),
+                Some(b"AnyOff") => !groups.iter().any(off),
+                Some(b"AllOff") => !groups.iter().all(off),
+                // `AnyOn`, the default.
+                _ => groups.iter().all(off),
+            }
     }
 
     /// An entry of a page, its own or inherited from the page tree.
@@ -303,12 +321,7 @@ impl<'a> Reader<'a> {
     }
 
     fn rectangle(&self, object: &'a Object) -> Option<[f64; 4]> {
-        let values: Vec<f64> = object
-            .as_array()
-            .ok()?
-            .iter()
-            .filter_map(|value| resolve(self.document, value).and_then(number))
-            .collect();
+        let values = self.values(object.as_array().ok()?);
         let [a, b, c, d] = values[..] else {
             return None;
         };
@@ -320,11 +333,22 @@ impl<'a> Reader<'a> {
         let page = document
             .get_dictionary(id)
             .map_err(|_| ExtractError::Unreadable)?;
-        let [left, bottom, right, top] = self
-            .inherited(page, b"CropBox")
-            .or_else(|| self.inherited(page, b"MediaBox"))
+        let media = self
+            .inherited(page, b"MediaBox")
             .and_then(|object| self.rectangle(object))
             .unwrap_or([0.0, 0.0, 612.0, 792.0]);
+        // What is seen of the page is the crop box, as far as it lies on the page.
+        let [left, bottom, right, top] = self
+            .inherited(page, b"CropBox")
+            .and_then(|object| self.rectangle(object))
+            .map_or(media, |crop| {
+                [
+                    crop[0].max(media[0]),
+                    crop[1].max(media[1]),
+                    crop[2].min(media[2]),
+                    crop[3].min(media[3]),
+                ]
+            });
         self.crop = Path::of_quad(Matrix::IDENTITY.quad(left, bottom, right, top));
 
         let resources = match self.inherited(page, b"Resources") {
@@ -357,6 +381,8 @@ impl<'a> Reader<'a> {
             blend: false,
             soft_mask: false,
             group_alpha: false,
+            line_width: 1.0,
+            dashed: false,
             clips: Rc::default(),
             character_spacing: 0.0,
             word_spacing: 0.0,
@@ -384,18 +410,17 @@ impl<'a> Reader<'a> {
             let Some(Object::Dictionary(annotation)) = resolve(self.document, annotation) else {
                 continue;
             };
-            let flags = annotation
-                .get(b"F")
-                .and_then(Object::as_i64)
+            let flags = self
+                .get(annotation, b"F")
+                .and_then(|flags| flags.as_i64().ok())
                 .unwrap_or_default();
             let Some(appearance) = self.dictionary(annotation, b"AP") else {
                 continue;
             };
             let normal = match self.get(appearance, b"N") {
                 Some(Object::Stream(stream)) => Some(stream),
-                Some(Object::Dictionary(states)) => annotation
-                    .get(b"AS")
-                    .ok()
+                Some(Object::Dictionary(states)) => self
+                    .get(annotation, b"AS")
                     .and_then(name)
                     .and_then(|selected| match self.get(states, selected) {
                         Some(Object::Stream(stream)) => Some(stream),
@@ -405,24 +430,20 @@ impl<'a> Reader<'a> {
             };
             let (Some(stream), Some([left, bottom, right, top])) = (
                 normal,
-                annotation
-                    .get(b"Rect")
-                    .ok()
+                self.get(annotation, b"Rect")
                     .and_then(|object| self.rectangle(object)),
             ) else {
                 continue;
             };
-            let [x0, y0, x1, y1] = stream
-                .dict
-                .get(b"BBox")
-                .ok()
+            let [x0, y0, x1, y1] = self
+                .get(&stream.dict, b"BBox")
                 .and_then(|object| self.rectangle(object))
                 .unwrap_or([0.0, 0.0, right - left, top - bottom]);
             let scale = |from: f64, to: f64| if from > 0.0 { to / from } else { 1.0 };
             let (sx, sy) = (scale(x1 - x0, right - left), scale(y1 - y0, top - bottom));
             let mut inner = state.clone();
             inner.ctm = Matrix([sx, 0.0, 0.0, sy, left - x0 * sx, bottom - y0 * sy]);
-            let widget = annotation.get(b"Subtype").ok().and_then(name) == Some(b"Widget");
+            let widget = self.get(annotation, b"Subtype").and_then(name) == Some(b"Widget");
             inner.concealed = !widget || flags & PRINT == 0 || flags & (HIDDEN | NO_VIEW) != 0;
             let before = self.drawn;
             self.form(stream, &Dictionary::new(), inner, 1)?;
@@ -452,14 +473,12 @@ impl<'a> Reader<'a> {
         if depth > MAX_DEPTH {
             return Err(ExtractError::TooLarge);
         }
-        let matrix = numbers(self.array(&stream.dict, b"Matrix"));
+        let matrix = self.values(self.array(&stream.dict, b"Matrix"));
         if let Ok(matrix) = <[f64; 6]>::try_from(matrix) {
             state.ctm = Matrix(matrix).then(state.ctm);
         }
-        if let Some([left, bottom, right, top]) = stream
-            .dict
-            .get(b"BBox")
-            .ok()
+        if let Some([left, bottom, right, top]) = self
+            .get(&stream.dict, b"BBox")
             .and_then(|object| self.rectangle(object))
         {
             let mut clips = state.clips.as_ref().clone();
@@ -542,6 +561,10 @@ impl<'a> Reader<'a> {
 
     fn font(&mut self, resources: &Dictionary, selected: &[u8]) -> Result<Rc<Font>, ExtractError> {
         let object = self.resource(resources, b"Font", selected);
+        self.load_font(object)
+    }
+
+    fn load_font(&mut self, object: Option<&Object>) -> Result<Rc<Font>, ExtractError> {
         let id = object.and_then(|object| object.as_reference().ok());
         if let Some(font) = id.and_then(|id| self.fonts.get(&id)) {
             return Ok(font.clone());
@@ -562,23 +585,42 @@ impl<'a> Reader<'a> {
         Ok(font)
     }
 
-    fn graphics_state(&self, resources: &Dictionary, selected: &[u8], state: &mut State) {
-        let Some(object) = self.resource(resources, b"ExtGState", selected) else {
-            return;
+    fn graphics_state(
+        &mut self,
+        resources: &Dictionary,
+        selected: &[u8],
+        state: &mut State,
+    ) -> Result<(), ExtractError> {
+        let document = self.document;
+        let Some(dictionary) = self
+            .resource(resources, b"ExtGState", selected)
+            .and_then(|object| resolve(document, object))
+            .and_then(|object| object.as_dict().ok())
+        else {
+            return Ok(());
         };
-        let dictionary = match object {
-            Object::Reference(id) => self.document.get_dictionary(*id).ok(),
-            object => object.as_dict().ok(),
+        let value = |key: &[u8]| {
+            dictionary
+                .get(key)
+                .ok()
+                .and_then(|object| resolve(document, object))
         };
-        let Some(dictionary) = dictionary else {
-            return;
-        };
-        let value = |key: &[u8]| dictionary.get(key).ok();
         if let Some(alpha) = value(b"ca").and_then(number) {
             state.fill_alpha = alpha.clamp(0.0, 1.0);
         }
         if let Some(alpha) = value(b"CA").and_then(number) {
             state.stroke_alpha = alpha.clamp(0.0, 1.0);
+        }
+        if let Some(width) = value(b"LW").and_then(number) {
+            state.line_width = width;
+        }
+        // `[dashes phase]`.
+        if let Some(dash) = value(b"D").and_then(|dash| dash.as_array().ok()) {
+            state.dashed = dash
+                .first()
+                .and_then(|dashes| resolve(document, dashes))
+                .and_then(|dashes| dashes.as_array().ok())
+                .is_some_and(|dashes| !dashes.is_empty());
         }
         if let Some(mask) = value(b"SMask") {
             state.soft_mask = name(mask) != Some(b"None");
@@ -590,13 +632,22 @@ impl<'a> Reader<'a> {
             };
             state.blend = !matches!(mode, Some(b"Normal" | b"Compatible"));
         }
+        // `[font size]`.
+        if let Some([font, size]) = value(b"Font")
+            .and_then(|font| font.as_array().ok())
+            .map(Vec::as_slice)
+        {
+            state.font = Some(self.load_font(Some(font))?);
+            state.font_size = resolve(document, size).and_then(number).unwrap_or_default();
+        }
+        Ok(())
     }
 
     fn fill(
         &mut self,
         area: Path,
         state: &State,
-        color: Option<Rgb>,
+        (color, alpha): (Option<Rgb>, f64),
         soft_mask: bool,
     ) -> Result<(), ExtractError> {
         self.drawn += 1;
@@ -610,6 +661,8 @@ impl<'a> Reader<'a> {
             Some(HiddenTextLimit::SoftMask)
         } else if state.blend {
             Some(HiddenTextLimit::BlendMode)
+        } else if state.group_alpha {
+            Some(HiddenTextLimit::GroupAlpha)
         } else {
             None
         };
@@ -618,7 +671,7 @@ impl<'a> Reader<'a> {
             area,
             clips: state.clips.clone(),
             color,
-            alpha: state.fill_alpha,
+            alpha,
             order: self.order,
             limit,
         });
@@ -638,7 +691,7 @@ impl<'a> Reader<'a> {
         let mut matrices = TextMatrices::IDENTITY;
         let mut path = Path::default();
         let mut points = 0_usize;
-        let mut clip_next = false;
+        let mut clip_next: Option<bool> = None;
         // For each open marked content sequence, whether it was concealed before it.
         let mut marked: Vec<bool> = Vec::new();
 
@@ -668,7 +721,7 @@ impl<'a> Reader<'a> {
                 }
                 "gs" => {
                     if let Some(selected) = operands.first().and_then(name) {
-                        self.graphics_state(resources, selected, &mut state);
+                        self.graphics_state(resources, selected, &mut state)?;
                     }
                 }
                 "g" => (state.fill_space, state.fill) = (Space::Gray, Space::Gray.color(&values)),
@@ -707,7 +760,7 @@ impl<'a> Reader<'a> {
                     let pattern = operands.iter().any(|operand| name(operand).is_some());
                     state.stroke = state.stroke_space.color(&values).filter(|_| !pattern);
                 }
-                "m" | "l" | "c" | "v" | "y" => {
+                "m" | "l" => {
                     if let [.., x, y] = values[..] {
                         points += 1;
                         let point = state.ctm.apply(x, y);
@@ -717,27 +770,76 @@ impl<'a> Reader<'a> {
                         }
                     }
                 }
+                operator @ ("c" | "v" | "y") => {
+                    let control: Vec<Point> = values
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
+                        .map(|&[x, y]| state.ctm.apply(x, y))
+                        .collect();
+                    if let Some(subpath) = path.0.last_mut()
+                        && let Some(&from) = subpath.last()
+                    {
+                        // `v` starts its first control at the current point, `y` ends its
+                        // second at the last one.
+                        let control = match (operator, &control[..]) {
+                            ("c", &[first, second, to]) => Some((first, second, to)),
+                            ("v", &[second, to]) => Some((from, second, to)),
+                            ("y", &[first, to]) => Some((first, to, to)),
+                            _ => None,
+                        };
+                        if let Some((first, second, to)) = control {
+                            let before = subpath.len();
+                            subpath.extend(curve(from, first, second, to));
+                            points += subpath.len() - before;
+                        }
+                    }
+                }
+                "h" => close(&mut path),
                 "re" => {
                     if let [x, y, width, height] = values[..] {
                         points += 4;
                         path.0
                             .push(state.ctm.quad(x, y, x + width, y + height).to_vec());
+                        close(&mut path);
                     }
                 }
-                "W" | "W*" => clip_next = true,
+                operator @ ("W" | "W*") => clip_next = Some(operator == "W*"),
+                "w" => state.line_width = first,
+                "d" => {
+                    state.dashed = operands
+                        .first()
+                        .and_then(|dashes| dashes.as_array().ok())
+                        .is_some_and(|dashes| !dashes.is_empty());
+                }
                 operator @ ("S" | "s" | "f" | "F" | "f*" | "B" | "B*" | "b" | "b*" | "n") => {
+                    if matches!(operator, "s" | "b" | "b*") {
+                        close(&mut path);
+                    }
                     let mut painted = std::mem::take(&mut path);
+                    points = 0;
+                    let outline = matches!(operator, "S" | "s" | "B" | "B*" | "b" | "b*")
+                        .then(|| stroked(&painted, &state));
                     // A line or a move on its own encloses nothing.
                     painted.0.retain(|subpath| subpath.len() > 2);
-                    points = 0;
-                    let clip = std::mem::take(&mut clip_next).then(|| painted.clone());
-                    // A stroked line covers no area here, but it is drawn.
-                    if matches!(operator, "S" | "s") {
-                        self.drawn += 1;
-                    }
+                    let clip = clip_next.take().map(|even_odd| {
+                        let mut clip = painted.clone();
+                        clip.1 = even_odd;
+                        clip
+                    });
                     if !matches!(operator, "S" | "s" | "n") && !painted.0.is_empty() {
-                        let color = state.fill;
-                        self.fill(painted, &state, color, false)?;
+                        painted.1 = operator.ends_with('*');
+                        self.fill(painted, &state, (state.fill, state.fill_alpha), false)?;
+                    }
+                    if let Some(outline) = outline {
+                        if outline.0.is_empty() {
+                            // Too thin to cover anything, but drawn.
+                            self.drawn += 1;
+                        } else {
+                            // Dashes are no one colour.
+                            let color = state.stroke.filter(|_| !state.dashed);
+                            self.fill(outline, &state, (color, state.stroke_alpha), false)?;
+                        }
                     }
                     if let Some(clip) = clip {
                         let mut clips = state.clips.as_ref().clone();
@@ -750,12 +852,12 @@ impl<'a> Reader<'a> {
                 }
                 "sh" => {
                     let area = state.clips.last().unwrap_or(&self.crop).clone();
-                    self.fill(area, &state, None, false)?;
+                    self.fill(area, &state, (None, state.fill_alpha), false)?;
                 }
                 // An inline image.
                 "BI" => {
                     let area = Path::of_quad(state.ctm.quad(0.0, 0.0, 1.0, 1.0));
-                    self.fill(area, &state, None, false)?;
+                    self.fill(area, &state, (None, state.fill_alpha), false)?;
                 }
                 "Do" => {
                     let object = operands
@@ -778,7 +880,7 @@ impl<'a> Reader<'a> {
                             if !off {
                                 let area = Path::of_quad(state.ctm.quad(0.0, 0.0, 1.0, 1.0));
                                 let masked = stream.dict.has(b"SMask") || stream.dict.has(b"Mask");
-                                self.fill(area, &state, None, masked)?;
+                                self.fill(area, &state, (None, state.fill_alpha), masked)?;
                             }
                         }
                         _ => {}
@@ -899,9 +1001,16 @@ impl<'a> Reader<'a> {
                 return Err(ExtractError::TooLarge);
             }
             let [a, b, c, d, ..] = base.0;
-            let (upward, along) = (c.hypot(d), a.hypot(b));
-            let height = (size * upward).abs();
-            let narrow = (scale * along).abs() < MIN_HORIZONTAL_SCALE * upward;
+            // The height is measured at right angles to the baseline: a slanted upright
+            // adds nothing to it.
+            let along = a.hypot(b);
+            let upward = if along > 0.0 {
+                (a * d - b * c).abs() / along
+            } else {
+                0.0
+            };
+            let height = (size * upward).abs() * font.height_factor();
+            let narrow = (scale * along).abs() < MIN_HORIZONTAL_SCALE * upward.abs();
             // A glyph drawn much smaller than its font's size says is small too.
             let drawn = shape
                 .outline_height
@@ -985,6 +1094,51 @@ impl<'a> Reader<'a> {
         }
         Ok(())
     }
+}
+
+/// Ends the last subpath where it began, so that a stroke draws the closing side.
+fn close(path: &mut Path) {
+    if let Some(subpath) = path.0.last_mut()
+        && let Some(&start) = subpath.first()
+    {
+        subpath.push(start);
+    }
+}
+
+/// The area a stroke of `path` paints: a quad of the line width along each segment. Caps and
+/// joins are left out.
+fn stroked(path: &Path, state: &State) -> Path {
+    let [a, b, c, d, ..] = state.ctm.0;
+    let determinant = a * d - b * c;
+    let mut quads = Vec::new();
+    for subpath in &path.0 {
+        for segment in subpath.windows(2) {
+            let &[from, to] = segment else {
+                continue;
+            };
+            let (dx, dy) = (to.x - from.x, to.y - from.y);
+            let length = dx.hypot(dy);
+            // The length of the segment before the transformation, times the determinant.
+            let source = (d * dx - c * dy).hypot(a * dy - b * dx);
+            let half = state.line_width.abs() * source / length / 2.0;
+            if length <= 0.0 || determinant == 0.0 || !half.is_finite() || half <= 0.0 {
+                continue;
+            }
+            let (nx, ny) = (-dy / length * half, dx / length * half);
+            let beside = |point: Point, side: f64| Point {
+                x: point.x + nx * side,
+                y: point.y + ny * side,
+            };
+            // All wound the same way, so that crossing segments do not cancel.
+            quads.push(vec![
+                beside(from, 1.0),
+                beside(to, 1.0),
+                beside(to, -1.0),
+                beside(from, -1.0),
+            ]);
+        }
+    }
+    Path(quads, false)
 }
 
 /// The part of the font size a glyph's box reaches below and above its baseline.

@@ -63,18 +63,53 @@ pub(super) fn samples(quad: &[Point; 4]) -> impl Iterator<Item = Point> {
     })
 }
 
-/// A path as its subpaths, each a polygon. A curve is read by its end points.
+/// The straight segments a curve is read as.
+pub(super) const CURVE_SEGMENTS: usize = 8;
+
+/// The points after `from` along the cubic Bezier curve with these control points.
+pub(super) fn curve(
+    from: Point,
+    first: Point,
+    second: Point,
+    to: Point,
+) -> impl Iterator<Item = Point> {
+    (1..=CURVE_SEGMENTS).map(move |step| {
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "a handful of steps is exact in an f64"
+        )]
+        let t = step as f64 / CURVE_SEGMENTS as f64;
+        let u = 1.0 - t;
+        let weights = [u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t];
+        let mix = |of: fn(Point) -> f64| {
+            [from, first, second, to]
+                .into_iter()
+                .zip(weights)
+                .map(|(point, weight)| of(point) * weight)
+                .sum()
+        };
+        Point {
+            x: mix(|point| point.x),
+            y: mix(|point| point.y),
+        }
+    })
+}
+
+/// A path as its subpaths, each a polygon, and whether it is filled by the even-odd rule
+/// rather than by the nonzero winding one.
 #[derive(Debug, Clone, Default)]
-pub(super) struct Path(pub(super) Vec<Vec<Point>>);
+pub(super) struct Path(pub(super) Vec<Vec<Point>>, pub(super) bool);
 
 impl Path {
     pub(super) fn of_quad(quad: [Point; 4]) -> Self {
-        Self(vec![quad.to_vec()])
+        Self(vec![quad.to_vec()], false)
     }
 
-    /// Even-odd containment.
+    /// Containment by the rule of the path.
     pub(super) fn contains(&self, point: Point) -> bool {
-        let mut inside = false;
+        // How often the edges crossed wind around the point, and whether they are odd.
+        let mut winding = 0_i32;
+        let mut odd = false;
         for polygon in &self.0 {
             let Some(mut previous) = polygon.last() else {
                 continue;
@@ -84,13 +119,14 @@ impl Path {
                     let cross =
                         (previous.x - next.x) * (point.y - next.y) / (previous.y - next.y) + next.x;
                     if point.x < cross {
-                        inside = !inside;
+                        odd = !odd;
+                        winding += if next.y > previous.y { 1 } else { -1 };
                     }
                 }
                 previous = next;
             }
         }
-        inside
+        if self.1 { odd } else { winding != 0 }
     }
 
     pub(super) fn coverage(&self, quad: &[Point; 4]) -> Coverage {

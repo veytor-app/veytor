@@ -89,7 +89,10 @@ impl Theme {
     pub(super) fn map(&mut self, mapping: Node<'_, '_>) {
         self.mapping = MAPPED.map(|(_, _, attribute)| {
             mapping
-                .attribute((mapping.tag_name().namespace().unwrap_or_default(), attribute))
+                .attribute((
+                    mapping.tag_name().namespace().unwrap_or_default(),
+                    attribute,
+                ))
                 .map(str::to_owned)
         });
     }

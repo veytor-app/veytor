@@ -606,8 +606,10 @@ async fn the_isolated_child_extracts_a_docx() {
 #[test]
 fn the_main_part_and_its_parts_are_found_through_relationships() {
     let decoy = document(&paragraph(&run("", "Decoy")));
-    let main = document(&paragraph(&run(r#"<w:rStyle w:val="Gone"/>"#, "Secret")))
-        .replace("<w:body>", &format!("<w:body>{}", paragraph(&run("", "Seen"))));
+    let main = document(&paragraph(&run(r#"<w:rStyle w:val="Gone"/>"#, "Secret"))).replace(
+        "<w:body>",
+        &format!("<w:body>{}", paragraph(&run("", "Seen"))),
+    );
     let styles = format!(
         r#"<w:styles xmlns:w="{W}"><w:style w:type="character" w:styleId="Gone"><w:rPr><w:vanish/></w:rPr></w:style></w:styles>"#
     );
@@ -626,12 +628,23 @@ fn the_main_part_and_its_parts_are_found_through_relationships() {
 
     for target in [
         ("officeDocument", "word/absent.xml", ""),
-        ("officeDocument", "word/document.xml", r#"TargetMode="External""#),
+        (
+            "officeDocument",
+            "word/document.xml",
+            r#"TargetMode="External""#,
+        ),
         ("officeDocument", "../word/document.xml", ""),
     ] {
         let package_rels = relationships(&[target]);
-        let bytes = package(&[("_rels/.rels", &package_rels), ("word/document.xml", &decoy)]);
-        assert_eq!(docx::extract(&bytes).err(), Some(ExtractError::Unreadable), "{target:?}");
+        let bytes = package(&[
+            ("_rels/.rels", &package_rels),
+            ("word/document.xml", &decoy),
+        ]);
+        assert_eq!(
+            docx::extract(&bytes).err(),
+            Some(ExtractError::Unreadable),
+            "{target:?}"
+        );
     }
     let bytes = zipped(&[("word/document.xml", &decoy)]);
     assert_eq!(docx::extract(&bytes).err(), Some(ExtractError::Unreadable));
@@ -702,7 +715,8 @@ fn a_text_box_of_a_group_is_not_judged_on_contrast() {
 
 #[test]
 fn a_pattern_or_picture_background_keeps_the_text() {
-    let pattern = r#"<w:color w:val="FFFFFF"/><w:shd w:val="pct50" w:color="000000" w:fill="FFFFFF"/>"#;
+    let pattern =
+        r#"<w:color w:val="FFFFFF"/><w:shd w:val="pct50" w:color="000000" w:fill="FFFFFF"/>"#;
     assert_kept(&paragraph(&run(pattern, "Secret")));
     let extraction = extract_themed(
         r#"<w:background w:color="FFFFFF"><v:background xmlns:v="urn:schemas-microsoft-com:vml"/></w:background>"#,
@@ -768,8 +782,7 @@ fn theme_colours_follow_the_scheme_mapping_and_the_system_colours() {
     assert_eq!(mapped.source_text, "Seen");
 
     // The last colour a system colour had is not what it is.
-    let stale = theme()
-        .replace(r#"lastClr="FFFFFF""#, r#"lastClr="000000""#);
+    let stale = theme().replace(r#"lastClr="FFFFFF""#, r#"lastClr="000000""#);
     let body = paragraph(&run("", "Seen"))
         + &paragraph(&run(r#"<w:color w:themeColor="light1"/>"#, "Secret"));
     let bytes = package(&[
