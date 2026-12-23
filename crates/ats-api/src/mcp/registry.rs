@@ -439,6 +439,7 @@ mod tests {
         // `null` for every optional member, the nested ones included.
         for member in [
             "language",
+            "department",
             "contract_type",
             "workplace_type",
             "location_country_code",
