@@ -101,6 +101,7 @@ test("an offer needs the approver's decision on the revision they read", async (
       await expect(status(page)).toHaveAttribute("data-status", "pending_approver");
       await expect(page.getByTestId("offer-approve")).toHaveCount(0);
       await expect(page.getByTestId("offer-send")).toHaveCount(0);
+      await animationsFinished(page);
       expect(await findContrastFailures(page, '[data-testid="offer-section"]')).toEqual([]);
       await captureLayouts(page, "pending");
     });
@@ -123,6 +124,7 @@ test("an offer needs the approver's decision on the revision they read", async (
       await openFromMyApprovals();
       await approverPage.getByTestId("offer-approve").click();
       await expect(status(approverPage)).toHaveAttribute("data-status", "approved");
+      await animationsFinished(approverPage);
       expect(await findContrastFailures(approverPage, '[data-testid="offer-section"]')).toEqual([]);
     });
 
