@@ -49,8 +49,14 @@ fn a_referral_link_carries_no_candidate_data() {
         names.sort();
         names
     };
-    assert_eq!(members("ReferralLink"), ["created_at", "id", "job_id", "url"]);
-    assert_eq!(members("ReferralLinkItem"), ["applications", "id", "job", "url"]);
+    assert_eq!(
+        members("ReferralLink"),
+        ["created_at", "id", "job_id", "url"]
+    );
+    assert_eq!(
+        members("ReferralLinkItem"),
+        ["applications", "id", "job", "url"]
+    );
     assert_eq!(members("ReferralLinkJob"), ["id", "status", "title"]);
     assert_eq!(members("ReferralLinkList"), ["items", "next_cursor"]);
 }

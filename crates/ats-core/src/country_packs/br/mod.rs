@@ -18,8 +18,8 @@ use std::sync::LazyLock;
 use super::job_rules::{self, JobRuleFiles, PackJobRules, PayTransparencyRule, RuleFile};
 use super::privacy::PrivacyProfile;
 use super::{
-    ContractType, CountryCode, CountryPack, EmploymentType, PackId, PhonePlan, TaxId, TaxIdError, TaxIdKind,
-    TaxIdSubject,
+    ContractType, CountryCode, CountryPack, EmploymentType, PackId, PhonePlan, TaxId, TaxIdError,
+    TaxIdKind, TaxIdSubject,
 };
 use crate::jobs::JobLanguage;
 
