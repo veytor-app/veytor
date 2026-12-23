@@ -985,6 +985,7 @@ pub async fn migrate_only(config: &DatabaseSettings) -> Result<(), StartupError>
 fn served_fake() -> FakeProvider {
     let fake = FakeProvider::non_recording();
     architect::register_fixtures(&fake);
+    ats_core::career_site::generate::register_fixtures(&fake);
     fake
 }
 

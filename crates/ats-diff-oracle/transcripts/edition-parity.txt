@@ -111,7 +111,8 @@ exit 0
 <         "candidates.manage",
 <         "candidates.pii.read",
 <         "interviews.feedback.write",
-<         "scorecards.read_all"
+<         "scorecards.read_all",
+<         "career_site.manage"
 <       ]
 <     },
 <     "organization": [
@@ -177,7 +178,8 @@ exit 0
 <         "candidates.manage",
 <         "candidates.pii.read",
 <         "interviews.feedback.write",
-<         "scorecards.read_all"
+<         "scorecards.read_all",
+<         "career_site.manage"
 <       ]
 <     },
 <     "organization": [
@@ -597,6 +599,18 @@ exit 0
 <         "admin"
 <       ],
 <       "scope": "business_unit"
+<     },
+<     {
+<       "api_key_grants": [],
+<       "business_unit_roles": [
+<         "recruiter"
+<       ],
+<       "id": "career_site.manage",
+<       "organization_roles": [
+<         "owner",
+<         "admin"
+<       ],
+<       "scope": "business_unit"
 <     }
 <   ]
 < }
@@ -832,7 +846,8 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <         "candidates.manage",
 <         "candidates.pii.read",
 <         "interviews.feedback.write",
-<         "scorecards.read_all"
+<         "scorecards.read_all",
+<         "career_site.manage"
 <       ]
 <     },
 <     "organization": [
@@ -1723,7 +1738,8 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <         "candidates.manage",
 <         "candidates.pii.read",
 <         "interviews.feedback.write",
-<         "scorecards.read_all"
+<         "scorecards.read_all",
+<         "career_site.manage"
 <       ]
 <     },
 <     "organization": [
@@ -2809,6 +2825,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     "id": "<id-7>",
 <     "kind": "user"
 <   },
+<   "department": null,
 <   "description": "Build and run the services.",
 <   "filled_at": null,
 <   "headcount": {
@@ -2877,6 +2894,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     "id": "<id-7>",
 <     "kind": "user"
 <   },
+<   "department": null,
 <   "description": "Build and run the services.",
 <   "filled_at": null,
 <   "headcount": {
@@ -2945,6 +2963,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     "id": "<id-7>",
 <     "kind": "user"
 <   },
+<   "department": null,
 <   "description": "Build and run the services.",
 <   "filled_at": null,
 <   "headcount": {
@@ -3023,6 +3042,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     "id": "<id-7>",
 <     "kind": "user"
 <   },
+<   "department": null,
 <   "description": "Build and run the services.",
 <   "filled_at": null,
 <   "headcount": {

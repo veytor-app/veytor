@@ -15,9 +15,9 @@ use uuid::Uuid;
 use crate::country_packs::Purpose;
 use crate::extensions::compliance::Pack;
 use crate::ids::{
-    AiAuditEntryId, ApiKeyId, AuditLogId, BusinessUnitId, CandidateId, ConsentId, JobApprovalId,
-    JobId, JobOpeningId, OrganizationId, PortalLinkId, PortalSessionId, StageAutomationRunId,
-    UserId, WebhookDeliveryId, WebhookEndpointId,
+    AiAuditEntryId, ApiKeyId, AuditLogId, BusinessUnitId, CandidateId, CareerSiteRevisionId,
+    ConsentId, JobApprovalId, JobId, JobOpeningId, OrganizationId, PortalLinkId, PortalSessionId,
+    StageAutomationRunId, UserId, WebhookDeliveryId, WebhookEndpointId,
 };
 use crate::jobs::JobStatus;
 use crate::privacy::requests::{IdentityConfirmedVia, RequestKind};
@@ -107,6 +107,9 @@ pub enum AuditAction {
     CodeChannelCeilingChanged,
     /// A `privacy.manage` user raised today's code send ceiling; it adds to recovery only.
     CodeChannelCeilingRaisedToday,
+    CareerSiteRevisionCreated,
+    CareerSitePublished,
+    CareerSiteAiGenerated,
     WebhookEndpointCreated,
     WebhookEndpointUpdated,
     WebhookEndpointDeleted,
@@ -116,7 +119,7 @@ pub enum AuditAction {
 }
 
 impl AuditAction {
-    pub const ALL: [Self; 58] = [
+    pub const ALL: [Self; 61] = [
         Self::CandidateCreated,
         Self::CandidateUpdated,
         Self::CandidateContactKeyChanged,
@@ -167,6 +170,9 @@ impl AuditAction {
         Self::JobOpeningCancelled,
         Self::JobOpeningReopened,
         Self::JobFilled,
+        Self::CareerSiteRevisionCreated,
+        Self::CareerSitePublished,
+        Self::CareerSiteAiGenerated,
         Self::CodeChannelCeilingChanged,
         Self::CodeChannelCeilingRaisedToday,
         Self::WebhookEndpointCreated,
@@ -230,6 +236,9 @@ impl AuditAction {
             Self::JobOpeningCancelled => "job.opening_cancelled",
             Self::JobOpeningReopened => "job.opening_reopened",
             Self::JobFilled => "job.filled",
+            Self::CareerSiteRevisionCreated => "career_site.revision_created",
+            Self::CareerSitePublished => "career_site.published",
+            Self::CareerSiteAiGenerated => "career_site.ai_generated",
             Self::CodeChannelCeilingChanged => "code_channel.ceiling_changed",
             Self::CodeChannelCeilingRaisedToday => "code_channel.ceiling_raised_today",
             Self::WebhookEndpointCreated => "webhook_endpoint.created",
@@ -484,6 +493,24 @@ pub enum PipelineStageField {
     Name,
     Position,
     EntryAutomations,
+}
+
+/// How a career site revision was made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RevisionKind {
+    Manual,
+    Generate,
+    Refine,
+}
+
+impl RevisionKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Manual => "manual",
+            Self::Generate => "generate",
+            Self::Refine => "refine",
+        }
+    }
 }
 
 /// The closed delivery outcomes of stage-entry email audits.
@@ -755,6 +782,25 @@ pub enum AuditEvent {
         retention_days: Option<u32>,
         candidates: u64,
     },
+    /// A career site revision was stored (career site spec §7.3). The subject is the unit; no
+    /// prompt or site text reaches the trail.
+    CareerSiteRevisionCreated {
+        revision_id: CareerSiteRevisionId,
+        kind: RevisionKind,
+    },
+    /// A revision became the live one (career site spec §7.5). The subject is the unit.
+    CareerSitePublished {
+        revision_id: CareerSiteRevisionId,
+        previous_revision_id: Option<CareerSiteRevisionId>,
+    },
+    /// A career site generation or refinement reached the gateway (career site spec §7.4). The
+    /// subject is the unit; no prompt or site text reaches the trail.
+    CareerSiteAiGenerated {
+        provider: Option<&'static str>,
+        model: Option<String>,
+        usage_record_id: Uuid,
+        outcome: &'static str,
+    },
     /// A staff-recorded consent withdrawal (consent spec §7.11): the user is the actor, and the
     /// details carry how the person asked and that the user checked the identity, never a value.
     ConsentWithdrawnByStaff {
@@ -801,6 +847,9 @@ impl AuditEvent {
             Self::WebhookDeliveryRedelivered { .. } => AuditAction::WebhookDeliveryRedelivered,
             Self::CandidateCreated => AuditAction::CandidateCreated,
             Self::JobCreated => AuditAction::JobCreated,
+            Self::CareerSiteRevisionCreated { .. } => AuditAction::CareerSiteRevisionCreated,
+            Self::CareerSitePublished { .. } => AuditAction::CareerSitePublished,
+            Self::CareerSiteAiGenerated { .. } => AuditAction::CareerSiteAiGenerated,
             Self::PipelineStageCreated { .. } => AuditAction::PipelineStageCreated,
             Self::PipelineStageUpdated { .. } => AuditAction::PipelineStageUpdated,
             Self::PipelineStageArchived { .. } => AuditAction::PipelineStageArchived,
@@ -876,6 +925,27 @@ impl AuditEvent {
                 redelivery_of,
             } => json!({ "delivery_id": delivery_id, "redelivery_of": redelivery_of }),
             Self::CandidateCreated | Self::JobCreated => json!({}),
+            Self::CareerSiteRevisionCreated { revision_id, kind } => {
+                json!({ "revision_id": revision_id, "kind": kind.as_str() })
+            }
+            Self::CareerSitePublished {
+                revision_id,
+                previous_revision_id,
+            } => {
+                json!({ "revision_id": revision_id, "previous_revision_id": previous_revision_id })
+            }
+            Self::CareerSiteAiGenerated {
+                provider,
+                model,
+                usage_record_id,
+                outcome,
+            } => json!({
+                "llm_purpose": crate::career_site::generate::PURPOSE,
+                "provider": provider,
+                "model": model,
+                "usage_record_id": usage_record_id,
+                "outcome": outcome,
+            }),
             Self::PipelineStageCreated { stage_id } | Self::PipelineStageArchived { stage_id } => {
                 json!({ "stage_id": stage_id })
             }
@@ -1293,6 +1363,9 @@ mod tests {
             let events = [
                 AuditEvent::CandidateCreated,
                 AuditEvent::JobCreated,
+                AuditEvent::CareerSiteRevisionCreated { revision_id: CareerSiteRevisionId::new(), kind: RevisionKind::Refine },
+                AuditEvent::CareerSitePublished { revision_id: CareerSiteRevisionId::new(), previous_revision_id: None },
+                AuditEvent::CareerSiteAiGenerated { provider: Some("fake"), model: Some("fake-model".to_owned()), usage_record_id: Uuid::new_v4(), outcome: "success" },
                 AuditEvent::CandidateUpdated { fields: vec![CandidateField::Email, CandidateField::Phone] },
                 AuditEvent::CandidateContactKeyChanged { key: ContactKey::Phone, change: ContactKeyChange::Changed },
                 AuditEvent::PrivacyNoticeSent { channel: "email" },
@@ -1334,7 +1407,7 @@ mod tests {
                     || Purpose::parse(text).is_some()
                     || Pack::parse(text).is_some()
                     || text.parse::<Timestamp>().is_ok()
-                    || ["full_name", "email", "phone", "country_code", "locale", "sign_in", "privacy_notice", "changed", "email", "no_address", "channel_unavailable", "phone_call", "erasure", "letter", "staff", "staff_check", "in_person"].contains(&text)
+                    || ["full_name", "email", "phone", "country_code", "locale", "sign_in", "privacy_notice", "changed", "email", "no_address", "channel_unavailable", "phone_call", "erasure", "letter", "staff", "staff_check", "in_person", "refine", "fake", "fake-model", "success", crate::career_site::generate::PURPOSE].contains(&text)
             };
             for event in events {
                 let details = event.details();
