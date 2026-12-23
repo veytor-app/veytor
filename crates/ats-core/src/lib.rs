@@ -12,6 +12,7 @@ pub mod email;
 pub mod extensions;
 pub mod fast_apply;
 pub mod fit;
+pub mod geo;
 pub mod identity;
 pub mod ids;
 pub mod jobs;

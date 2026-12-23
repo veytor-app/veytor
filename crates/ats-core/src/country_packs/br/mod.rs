@@ -244,6 +244,18 @@ static MESSAGES: MessageFiles = MessageFiles {
 };
 
 impl CountryPack for BrPack {
+    /// The eight digits of a CEP, stored as `NNNNN-NNN`.
+    fn normalize_postal_code(&self, _country: CountryCode, input: &str) -> Option<String> {
+        let input = input.trim();
+        let digits: String = match input.split_once('-') {
+            Some((head, tail)) if head.len() == 5 && tail.len() == 3 => format!("{head}{tail}"),
+            Some(_) => return None,
+            None => input.to_owned(),
+        };
+        (digits.len() == 8 && digits.bytes().all(|byte| byte.is_ascii_digit()))
+            .then(|| format!("{}-{}", &digits[..5], &digits[5..]))
+    }
+
     fn job_rule_files(&self) -> &'static JobRuleFiles {
         &JOB_RULE_FILES
     }

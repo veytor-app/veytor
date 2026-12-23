@@ -24,6 +24,8 @@ mod generic;
 pub mod job_rules;
 pub mod messaging;
 mod phone;
+#[cfg(test)]
+mod postal_tests;
 pub mod privacy;
 mod tax_id;
 #[cfg(test)]
@@ -48,6 +50,9 @@ use crate::messaging::ChannelKind;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::LazyLock;
+
+/// The longest stored postal code.
+pub const MAX_POSTAL_CODE_CHARS: usize = 16;
 
 /// The committed table: code, currency, distance unit.
 const COUNTRIES: &str = include_str!("countries.tsv");
@@ -153,6 +158,19 @@ pub trait CountryPack: Send + Sync {
     /// The countries this pack covers. Every assigned code is covered by exactly one pack.
     fn countries(&self) -> &'static [CountryCode];
 
+    /// The stored form of a postal code of `country` (resume matching spec §6.5), or `None` for
+    /// input that is not a postal code. This default fits any country: uppercase letters and
+    /// digits, trimmed, with spaces collapsed.
+    fn normalize_postal_code(&self, _country: CountryCode, input: &str) -> Option<String> {
+        let code = input.split_whitespace().collect::<Vec<_>>().join(" ");
+        let code = code.to_ascii_uppercase();
+        let allowed = |c: char| c.is_ascii_alphanumeric() || c == ' ' || c == '-';
+        (code.chars().any(|c| c.is_ascii_alphanumeric())
+            && code.len() <= MAX_POSTAL_CODE_CHARS
+            && code.chars().all(allowed))
+        .then_some(code)
+    }
+
     /// The default currency and distance unit of a new business unit in `country`.
     fn defaults(&self, country: CountryCode) -> RegionalDefaults {
         country.table_defaults()
@@ -249,6 +267,11 @@ impl CountryPackRegistry {
             .copied()
             .find(|pack| pack.countries().contains(&country))
             .unwrap_or(&generic::GenericPack)
+    }
+
+    /// The stored form of a postal code of `country`, from its pack.
+    pub fn normalize_postal_code(country: CountryCode, input: &str) -> Option<String> {
+        Self::for_country(country).normalize_postal_code(country, input)
     }
 
     /// The phone plan of `country`, from its pack.
