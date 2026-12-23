@@ -68,7 +68,12 @@ async fn section(
 
 impl CandidateDataProvider for Offers {
     fn tables(&self) -> &'static [&'static str] {
-        &["job_offers", "offer_approvals"]
+        &[
+            "job_offers",
+            "offer_approvals",
+            "offer_emails",
+            "link_share_grants",
+        ]
     }
 
     fn export<'a>(
