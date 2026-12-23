@@ -1439,7 +1439,7 @@
         },
         "privacy": {
           "read": "View the privacy audit trail and registers",
-          "manage": "Erase personal data and verify the AI audit chain"
+          "manage": "Erase and export personal data, record privacy requests and consent withdrawals, check identities, enroll phones, send recovery codes, set send limits, and verify or export AI audit records"
         },
         "sso": {
           "manage": "Manage single sign-on"
