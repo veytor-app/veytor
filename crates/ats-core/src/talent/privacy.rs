@@ -8,7 +8,9 @@ use serde_json::Map;
 
 use crate::db::DbError;
 use crate::privacy::ExportAudience;
-use crate::privacy::registry::{CandidateDataProvider, CandidateRef, ExportSection, PrivacyError};
+use crate::privacy::registry::{
+    CandidateDataProvider, CandidateRef, CurrentKeys, ExportSection, PrivacyError,
+};
 use crate::storage::ObjectKey;
 use crate::tenancy::TenantTx;
 
@@ -44,6 +46,7 @@ impl CandidateDataProvider for TalentPool {
         tx: &'a mut TenantTx,
         candidate: &'a CandidateRef,
         _audience: &'a ExportAudience,
+        _current: &'a CurrentKeys,
     ) -> BoxFuture<'a, Result<ExportSection, PrivacyError>> {
         Box::pin(async move {
             refuse_rows(tx, candidate).await?;
@@ -55,6 +58,7 @@ impl CandidateDataProvider for TalentPool {
         &'a self,
         tx: &'a mut TenantTx,
         candidate: &'a CandidateRef,
+        _current: &'a CurrentKeys,
     ) -> BoxFuture<'a, Result<Vec<ObjectKey>, PrivacyError>> {
         Box::pin(async move {
             refuse_rows(tx, candidate).await?;

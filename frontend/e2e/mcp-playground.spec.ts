@@ -9,6 +9,7 @@
 import type { Page } from "@playwright/test";
 
 import { type AppDriver, expect, test } from "./support/app-test";
+import { holdRequest } from "./support/held-request";
 import { openJob } from "./support/pipeline-job";
 import { MEMBER_PASSWORD, OwnerApi, signInAs } from "./support/team-api";
 import { randomUUID } from "node:crypto";
@@ -113,6 +114,61 @@ test("a recruiter creates an MCP key and runs the job tools in the playground", 
       const error = page.getByTestId("mcp-tool-error");
       await expect(error).toContainText(app.t("settings.mcp.playground.problems.validation-failed"));
       await expect(error).toContainText("urn:talvoro:problem:validation-failed");
+    });
+
+    await test.step("a pending write survives a switch to another tool and is sent once", async () => {
+      const held = await holdRequest(page, "**/mcp", (body) => body.includes("ats_create_job_draft"));
+      const pendingTitle = `Held role ${randomUUID().slice(0, 8)}`;
+      await page.getByTestId("mcp-arg-title").fill(pendingTitle);
+      await runTool(app, true);
+      await held.answered;
+      await page.getByTestId("mcp-tool-ats_list_open_jobs").click();
+      await expect(page.getByTestId("mcp-run")).toBeEnabled();
+      await page.getByTestId("mcp-tool-ats_create_job_draft").click();
+      await expect(page.getByTestId("mcp-run")).toBeDisabled();
+      await expect(page.getByTestId("mcp-run")).toHaveText(app.t("settings.mcp.playground.running"));
+      await held.release();
+      await expect(page.getByTestId("mcp-result")).toContainText(pendingTitle);
+      await expect(page.getByTestId("mcp-run")).toBeEnabled();
+      expect(held.count()).toBe(1);
+    });
+
+    await test.step("a create request with no answer can be closed, and the list is read again", async () => {
+      const held = await holdRequest(page, "**/v1/me/mcp-keys", (_body, method) => method === "POST", {
+        key: REDACTED_KEY,
+      });
+      const rows = page.getByTestId("mcp-key-row");
+      await expect(rows).toHaveCount(1);
+      await page.getByTestId("mcp-key-create-open").click();
+      await page.getByTestId("mcp-key-name").fill("Unanswered client");
+      await page.getByTestId("mcp-key-password").fill(MEMBER_PASSWORD);
+      await page.getByTestId("mcp-key-create-submit").click();
+      // The server has made the key; its answer has not reached the page.
+      await held.answered;
+      await page.keyboard.press("Escape");
+      await expect(page.getByTestId("mcp-key-create-dialog")).toBeVisible();
+      await page.getByTestId("mcp-key-create-cancel").click();
+      await expect(page.getByTestId("mcp-key-create-dialog")).toHaveCount(0);
+      await expect(page.getByTestId("mcp-key-unknown-outcome")).toHaveText(
+        app.t("settings.mcp.keys.errors.closedBeforeAnswer"),
+      );
+      await expect(rows).toHaveCount(2);
+      // The late answer must not reopen anything.
+      await held.release();
+      await expect(page.getByTestId("mcp-key-created-value")).toHaveCount(0);
+    });
+
+    await test.step("a shown key survives Escape and an outside click", async () => {
+      await page.getByTestId("mcp-key-create-open").click();
+      await expect(page.getByTestId("mcp-key-unknown-outcome")).toHaveCount(0);
+      await page.getByTestId("mcp-key-name").fill("Kept client");
+      await page.getByTestId("mcp-key-password").fill(MEMBER_PASSWORD);
+      await page.getByTestId("mcp-key-create-submit").click();
+      await expect(page.getByTestId("mcp-key-created-value")).toHaveValue(REDACTED_KEY);
+      await page.keyboard.press("Escape");
+      await page.mouse.click(5, 5);
+      await expect(page.getByTestId("mcp-key-created-value")).toHaveValue(REDACTED_KEY);
+      await page.getByTestId("mcp-key-created-done").click();
     });
 
     await test.step("the page at each width", async () => {

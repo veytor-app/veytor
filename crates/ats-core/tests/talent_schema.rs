@@ -10,7 +10,7 @@ use ats_core::db;
 use ats_core::ids::{OrganizationId, UserId};
 use ats_core::portal::sessions;
 use ats_core::privacy::ExportAudience;
-use ats_core::privacy::registry::{self, CandidateRef, PROVIDERS};
+use ats_core::privacy::registry::{self, CandidateRef, CurrentKeys, PROVIDERS};
 use ats_core::testing::{self, TestDatabase, tenant_tx};
 use sqlx::{Connection, PgConnection, PgPool, Postgres, Transaction};
 use uuid::Uuid;
@@ -295,7 +295,9 @@ async fn a_candidate_with_a_profile_is_never_exported_or_erased_without_it() {
         .find(|provider| provider.tables().contains(&"talent_profiles"))
         .unwrap();
     let mut tx = tenant_tx(&pool, a.org).await;
-    let erased = provider.erase(&mut tx, &reference).await;
+    let erased = provider
+        .erase(&mut tx, &reference, &CurrentKeys::default())
+        .await;
     assert!(matches!(erased, Err(registry::PrivacyError::Database(_))));
     drop(tx);
 
@@ -316,7 +318,9 @@ async fn a_candidate_with_a_profile_is_never_exported_or_erased_without_it() {
         .unwrap();
     let audience = ExportAudience::Candidate(principal);
     let mut tx = tenant_tx(&pool, a.org).await;
-    let exported = provider.export(&mut tx, &reference, &audience).await;
+    let exported = provider
+        .export(&mut tx, &reference, &audience, &CurrentKeys::default())
+        .await;
     assert!(matches!(exported, Err(registry::PrivacyError::Database(_))));
 }
 
@@ -543,7 +547,10 @@ async fn anonymizing_a_candidate_removes_their_job_preferences() {
         .find(|provider| provider.tables().contains(&"candidates"))
         .unwrap();
     let mut tx = tenant_tx(&pool, a.org).await;
-    provider.erase(&mut tx, &reference).await.unwrap();
+    provider
+        .erase(&mut tx, &reference, &CurrentKeys::default())
+        .await
+        .unwrap();
     tx.commit().await.unwrap();
 
     let mut tx = scoped(&pool, a.org).await;
