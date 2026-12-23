@@ -52,6 +52,8 @@ mod phone_races;
 mod privacy;
 #[path = "fast_apply_confirmation/purge.rs"]
 mod purge;
+#[path = "fast_apply_confirmation/tenants.rs"]
+mod tenants;
 
 /// The contact key of a test submission.
 enum Key<'a> {
@@ -60,7 +62,7 @@ enum Key<'a> {
 }
 
 struct Fixture {
-    database: TestDatabase,
+    database: Arc<TestDatabase>,
     pool: PgPool,
     keys: DigestKeys,
     org: OrganizationId,
@@ -81,7 +83,12 @@ async fn fixture() -> Fixture {
     let database = TestDatabase::create().await;
     let pool = db::connect(&database.settings()).await.unwrap();
     db::migrate(&pool).await.unwrap();
-    let (org, unit) = testing::create_organization(&pool, "confirmation").await;
+    organization(Arc::new(database), pool, "confirmation").await
+}
+
+/// A new organization of `database` with one open job and one application.
+async fn organization(database: Arc<TestDatabase>, pool: PgPool, slug: &str) -> Fixture {
+    let (org, unit) = testing::create_organization(&pool, slug).await;
     let actor = UserId::new();
     let candidate = testing::insert_candidate(
         &pool,
@@ -118,6 +125,11 @@ async fn fixture() -> Fixture {
 }
 
 impl Fixture {
+    /// A second organization of the same database.
+    async fn neighbor(&self) -> Fixture {
+        organization(self.database.clone(), self.pool.clone(), "neighbor").await
+    }
+
     async fn run(&self, sql: &str) {
         let mut tx = self.pool.begin().await.unwrap();
         sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
