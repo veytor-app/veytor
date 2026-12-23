@@ -749,7 +749,7 @@ async fn concurrent_and_crashed_sweeps_leave_the_result_of_one_clean_sweep() {
     let (_db, pool, root) = database().await;
     let t0 = start();
     let now = t0 + days(20);
-    // More than one batch of candidates whose retention ended.
+    // Many candidates whose retention ended.
     const DUE: usize = 130;
     let mut worlds = Vec::new();
     for slug in ["clean", "concurrent", "crashed", "crashed-late"] {
@@ -783,7 +783,7 @@ async fn concurrent_and_crashed_sweeps_leave_the_result_of_one_clean_sweep() {
     assert_eq!(
         (report.retention_anonymized, report.skipped_candidates),
         (DUE as u64 - 1, 1),
-        "the failed batch rolled back, and the sweep went on without the failing candidate"
+        "the failed erasure rolled back, and the sweep went on without the failing candidate"
     );
     for (index, id) in ids.iter().enumerate() {
         assert_eq!(
@@ -795,11 +795,9 @@ async fn concurrent_and_crashed_sweeps_leave_the_result_of_one_clean_sweep() {
     crashed.failing.disarm();
     assert_eq!(sweep_at(crashed, now).await.retention_anonymized, 1);
 
-    // Batches run in ID order: the 121st candidate fails in the second batch, after the first
-    // one committed.
+    // Candidates run in ID order: the 121st fails after the 120 before it committed.
     let (late, ids) = &worlds[3];
-    let first_batch = sweep::BATCH_SIZE as usize;
-    late.failing.fail_for(ids[first_batch + 20]);
+    late.failing.fail_for(ids[120]);
     let report = sweep::sweep_organization(&late.erasure, late.org, now)
         .await
         .unwrap();

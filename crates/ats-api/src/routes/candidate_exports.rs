@@ -5,9 +5,10 @@ use ats_core::ids::CandidateId;
 use ats_core::portal::PortalAccess;
 use ats_core::privacy::ExportAudience;
 use ats_core::privacy::audit::{Actor, TraceId};
-use ats_core::privacy::registry::{self, CandidateRef, ExportFor, PrivacyError};
+use ats_core::privacy::registry::{self, CandidateRef, ExportContext, ExportFor, PrivacyError};
 use ats_core::privacy::requests::RequestedBy;
 use ats_core::repo;
+use ats_core::storage::ConfiguredStore;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use axum::http::header::{CACHE_CONTROL, CONTENT_DISPOSITION};
@@ -43,6 +44,53 @@ pub struct CandidateExport {
     pub files: Vec<ExportFile>,
     pub applications: Vec<ExportApplication>,
     pub scorecards: ScorecardExport,
+    pub application_submissions: Vec<ExportSubmission>,
+    /// `complete`, or `partial` when `omitted` says what was left out.
+    pub status: String,
+    pub omitted: Vec<ExportOmission>,
+}
+
+/// One application the candidate sent through a public form and confirmed.
+#[derive(ToSchema)]
+pub struct ExportSubmission {
+    pub reference: String,
+    pub job_title: String,
+    #[schema(format = "date-time")]
+    pub created_at: String,
+    #[schema(format = "date-time")]
+    pub confirmed_at: String,
+    /// `email_link` or `phone_code`.
+    pub confirmed_via: String,
+    pub submitted_contact: ExportSubmittedContact,
+    pub answers: Vec<ExportAnswer>,
+    pub privacy_notice: ExportNoticeIdentity,
+    /// Purposes the person ticked on the form and the confirmation granted.
+    pub purposes: Vec<String>,
+}
+
+#[derive(ToSchema)]
+pub struct ExportSubmittedContact {
+    pub full_name: String,
+    pub email: Option<String>,
+    pub phone: Option<String>,
+    pub linkedin_url: Option<String>,
+    pub country_code: Option<String>,
+}
+
+#[derive(ToSchema)]
+pub struct ExportAnswer {
+    pub question: String,
+    /// `yes` or `no`.
+    pub answer: String,
+}
+
+#[derive(ToSchema)]
+pub struct ExportOmission {
+    /// `application_submissions`.
+    pub section: String,
+    pub count: u64,
+    /// `confirmed_under_previous_address`.
+    pub reason: String,
 }
 
 /// Submitted content is projected for its authenticated export audience.
@@ -185,6 +233,8 @@ pub struct ExportFile {
     pub url: String,
     #[schema(format = "date-time")]
     pub expires_at: String,
+    #[schema(format = "date-time")]
+    pub submission_confirmed_at: String,
 }
 
 pub(crate) fn attachment(document: Value) -> impl IntoResponse {
@@ -248,6 +298,15 @@ pub async fn portal_export(
         Actor::Candidate(ctx.principal.candidate_id),
         ExportFor::NewRequest,
         TraceId::parse(trace_id(&request_id)),
+        &ExportContext {
+            keys: &state.digest_keys,
+            store: state
+                .storage
+                .as_ref()
+                .map(ConfiguredStore::store)
+                .as_deref(),
+            clock: state.clock.as_ref(),
+        },
     )
     .await
     .map_err(|error| match error {
@@ -329,6 +388,15 @@ pub async fn staff_export(
         Actor::User(user_id),
         target,
         TraceId::parse(trace_id(&request_id)),
+        &ExportContext {
+            keys: &state.digest_keys,
+            store: state
+                .storage
+                .as_ref()
+                .map(ConfiguredStore::store)
+                .as_deref(),
+            clock: state.clock.as_ref(),
+        },
     )
     .await
     .map_err(|error| match error {

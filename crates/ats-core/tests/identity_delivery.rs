@@ -455,6 +455,24 @@ impl SubmissionDirectory for OneSubmission {
 async fn submission_challenge(w: &World, submission: Uuid, phone: &str) -> Uuid {
     let id = Uuid::new_v4();
     let digest = w.keys.proof_key_digest(w.org, ProofKind::Phone, phone);
+    let job = testing::pipeline::insert_job(&w.pool, w.org, w.unit).await;
+    testing::system_execute(
+        &w.pool,
+        &format!(
+            "INSERT INTO application_submissions
+               (id, organization_id, business_unit_id, job_id, reference, contact_key_kind,
+                contact_key_digest, submitted_contact, upload, confirmation_token_sha256,
+                knockout_answers, knockout_flagged, privacy_notice, form_revision, source,
+                pending_consents, created_at)
+             VALUES ('{submission}', '{}', '{}', '{job}', '0123ABCD', 'phone', '\\x{}', '{{}}',
+                     '{{}}', repeat('a', 64), '[]', false, '{{}}', 'r1', 'career_site', '[]', '{}')",
+            w.org.as_uuid(),
+            w.unit.as_uuid(),
+            hex(digest.as_bytes()),
+            t0(),
+        ),
+    )
+    .await;
     testing::system_execute(
         &w.pool,
         &format!(

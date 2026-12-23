@@ -4,8 +4,9 @@
 //! list the organizations with due work. They span every organization by design (ADR 0004 §7;
 //! offers and onboarding spec §7.17), so they live here, outside `repo/` and its tenant-scoped
 //! query tests, and return organization IDs only. [`sweep_organization`] then works inside one organization, under row-level security, in four
-//! steps. Each step locks at most [`BATCH_SIZE`] candidates per transaction, selected by state
-//! with `FOR UPDATE SKIP LOCKED`, and repeats until a batch comes back empty. Finished work no
+//! steps. The steps that work on candidates select them by state with `FOR UPDATE SKIP LOCKED`
+//! and repeat until nothing comes back. A transaction holds at most [`BATCH_SIZE`] candidates to
+//! expire their grants, and exactly one to erase it (ADR 0014 A11). Finished work no
 //! longer matches, so a second run changes nothing, two runs split the work, and a run that
 //! stopped halfway leaves exactly the remaining work for the next.
 
@@ -24,7 +25,7 @@ use crate::repo::candidate_data::SweepStep;
 use crate::repo::object_deletions::DueClock;
 use crate::tenancy::{SystemTx, TenantScope, TenantTx};
 
-/// The most candidates one sweeper transaction locks.
+/// The most candidates whose grants one sweeper transaction expires.
 pub const BATCH_SIZE: i64 = 100;
 
 /// How long an erasure's outbox row has been written and due before the sweeper enqueues its
@@ -150,11 +151,10 @@ pub(super) async fn sweep_dispatched(
         expired_grants: expire_grants(erasure.pool(), &scope, now).await?,
         ..SweepReport::default()
     };
-    let scheduled =
-        erase_batches(erasure, &scope, SweepStep::ScheduledErasures, cutoff, now).await?;
+    let scheduled = erase_each(erasure, &scope, SweepStep::ScheduledErasures, cutoff, now).await?;
     report.skipped_candidates = scheduled.skipped;
     report.scheduled_erasures = scheduled.erased;
-    let retention = erase_batches(erasure, &scope, SweepStep::RetentionEnded, cutoff, now).await?;
+    let retention = erase_each(erasure, &scope, SweepStep::RetentionEnded, cutoff, now).await?;
     report.retention_anonymized = retention.erased;
     report.skipped_candidates += retention.skipped;
     report.deletions_enqueued = reenqueue_stale_deletions(erasure, &scope, now).await?;
@@ -244,9 +244,11 @@ async fn expire_candidate_grants(
     Ok(written)
 }
 
-/// Steps 2 and 3: the erasure function for every candidate `step` selects, a batch per
-/// transaction.
-async fn erase_batches(
+/// Steps 2 and 3: the erasure function for every candidate `step` selects, one candidate per
+/// transaction, committed before the next is selected (ADR 0014 A11). An erasure holds the intake
+/// cutoff of the candidate's email and its submission locks, so none is held for another
+/// candidate's work.
+async fn erase_each(
     erasure: &Erasure,
     scope: &TenantScope,
     step: SweepStep,
@@ -257,69 +259,57 @@ async fn erase_batches(
     let mut skipped: Vec<CandidateId> = Vec::new();
     loop {
         let mut tx = TenantTx::begin_read_committed(erasure.pool(), scope).await?;
-        let batch =
-            repo::candidate_data::lock_sweep_batch(&mut tx, step, cutoff, BATCH_SIZE, &skipped)
-                .await?;
-        if batch.is_empty() {
+        let claimed =
+            repo::candidate_data::lock_sweep_batch(&mut tx, step, cutoff, 1, &skipped).await?;
+        let Some(&(business_unit_id, candidate_id)) = claimed.first() else {
             return Ok(outcome);
-        }
-        // The candidate locks are held; now the number locks of every phone in the batch, in
-        // ascending key order (ADR 0010 section 9). Two batches that share numbers across units
-        // then queue on the same lock first and cannot each hold one and wait for the other.
-        let candidates: Vec<CandidateId> = batch.iter().map(|(_, id)| *id).collect();
-        let phones = repo::candidate_data::phones(&mut tx, &candidates).await?;
+        };
+        // The candidate lock is held; now the number lock of its phone (ADR 0010 section 9).
+        let phones = repo::candidate_data::phones(&mut tx, &[candidate_id]).await?;
         repo::number_locks::lock(&mut tx, erasure.keys(), phones.iter().map(String::as_str))
             .await?;
-        let mut erased = 0;
-        let mut failed = None;
-        for (business_unit_id, candidate_id) in batch {
-            // A grant can commit between batch selection's snapshot and the candidate lock.
-            // Scheduled erasures already withdraw consent and refuse new grants.
-            if step == SweepStep::RetentionEnded
-                && !repo::candidate_data::retention_ended(
-                    &mut tx,
-                    business_unit_id,
-                    candidate_id,
-                    cutoff,
-                )
-                .await?
-            {
-                continue;
-            }
-            let reference = CandidateRef {
+        // A grant can commit between the selection's snapshot and the candidate lock.
+        // Scheduled erasures already withdraw consent and refuse new grants.
+        if step == SweepStep::RetentionEnded
+            && !repo::candidate_data::retention_ended(
+                &mut tx,
                 business_unit_id,
                 candidate_id,
-                at: now,
-            };
-            match erasure
-                .erase_due(&mut tx, &reference, Requester::Retention, None, cutoff)
-                .await
-            {
-                Ok(receipt) => erased += u64::from(receipt.status == ErasureStatus::Completed),
-                Err(error) => {
-                    failed = Some((candidate_id, error));
-                    break;
-                }
-            }
-        }
-        if let Some((candidate_id, error)) = failed {
-            // The failed statement poisons the transaction: roll the whole batch back, leave the
-            // candidate due, and run the batch again without it. The rollback is awaited, so the
-            // batch's row locks are released before the retry's `SKIP LOCKED` selection runs.
-            // Only the error class and IDs are logged; the error text can carry personal data.
-            tx.rollback().await?;
-            tracing::warn!(
-                organization_id = %scope.organization_id().as_uuid(),
-                candidate_id = %candidate_id.as_uuid(),
-                error_class = error_class(&error),
-                "retention sweep skipped a candidate whose erasure failed"
-            );
-            skipped.push(candidate_id);
-            outcome.skipped += 1;
+                cutoff,
+            )
+            .await?
+        {
             continue;
         }
-        tx.commit().await?;
-        outcome.erased += erased;
+        let reference = CandidateRef {
+            business_unit_id,
+            candidate_id,
+            at: now,
+        };
+        match erasure
+            .erase_due(&mut tx, &reference, Requester::Retention, None, cutoff)
+            .await
+        {
+            Ok(receipt) => {
+                tx.commit().await?;
+                outcome.erased += u64::from(receipt.status == ErasureStatus::Completed);
+            }
+            Err(error) => {
+                // The failed statement poisons the transaction: roll it back and leave the
+                // candidate due. The rollback is awaited, so its locks are released before the
+                // next `SKIP LOCKED` selection. Only the error class and IDs are logged; the
+                // error text can carry personal data.
+                tx.rollback().await?;
+                tracing::warn!(
+                    organization_id = %scope.organization_id().as_uuid(),
+                    candidate_id = %candidate_id.as_uuid(),
+                    error_class = error_class(&error),
+                    "retention sweep skipped a candidate whose erasure failed"
+                );
+                skipped.push(candidate_id);
+                outcome.skipped += 1;
+            }
+        }
     }
 }
 

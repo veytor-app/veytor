@@ -2359,6 +2359,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "business_unit_id": "<id-9>",
 <   "candidate_id": "<id-41>",
 <   "completed_at": null,
+<   "completeness": null,
 <   "created_at": "<timestamp>",
 <   "due_at": "<timestamp>",
 <   "execute_after": null,
@@ -2388,6 +2389,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "business_unit_id": "<id-9>",
 <   "candidate_id": "<id-41>",
 <   "completed_at": "<timestamp>",
+<   "completeness": null,
 <   "created_at": "<timestamp>",
 <   "due_at": "<timestamp>",
 <   "execute_after": null,
@@ -2413,6 +2415,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "business_unit_id": "<id-9>",
 <   "candidate_id": "<id-41>",
 <   "completed_at": "<timestamp>",
+<   "completeness": null,
 <   "created_at": "<timestamp>",
 <   "due_at": "<timestamp>",
 <   "execute_after": null,
@@ -2441,6 +2444,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <       "business_unit_id": "<id-9>",
 <       "candidate_id": "<id-41>",
 <       "completed_at": "<timestamp>",
+<       "completeness": null,
 <       "created_at": "<timestamp>",
 <       "due_at": "<timestamp>",
 <       "execute_after": null,
@@ -2501,6 +2505,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 < 200 application/json
 < {
 <   "ai_evaluations": [],
+<   "application_submissions": [],
 <   "applications": [],
 <   "candidate": {
 <     "business_unit_id": "<id-9>",
@@ -2526,6 +2531,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "files": [],
 <   "format": "talvoro.candidate-export",
 <   "generated_at": "<timestamp>",
+<   "omitted": [],
 <   "requests": [
 <     {
 <       "ai_audit_entry_id": null,
@@ -2560,6 +2566,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     "omitted_stages": [],
 <     "submissions": []
 <   },
+<   "status": "complete",
 <   "version": 1
 < }
 
@@ -2570,6 +2577,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 < 200 application/json
 < {
 <   "ai_evaluations": [],
+<   "application_submissions": [],
 <   "applications": [],
 <   "candidate": {
 <     "business_unit_id": "<id-9>",
@@ -2595,6 +2603,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "files": [],
 <   "format": "talvoro.candidate-export",
 <   "generated_at": "<timestamp>",
+<   "omitted": [],
 <   "requests": [
 <     {
 <       "ai_audit_entry_id": null,
@@ -2643,6 +2652,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     "omitted_stages": [],
 <     "submissions": []
 <   },
+<   "status": "complete",
 <   "version": 1
 < }
 
@@ -2801,6 +2811,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 > cookie: portal
 < 204 -
 < set-cookie: __Host-talvoro_portal=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0
+< set-cookie: __Host-talvoro_confirmation=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0
 
 ## 75. the owner erases the candidate
 
@@ -2812,6 +2823,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 < 200 application/json
 < {
 <   "execute_after": "<timestamp>",
+<   "notice": "This request does not erase unconfirmed phone submissions. A phone submission that is not confirmed within 48 hours of its submission is deleted within 72 hours of its submission, and its file is queued for deletion.",
 <   "request_id": "<id-52>",
 <   "status": "scheduled"
 < }
@@ -2826,6 +2838,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 < 200 application/json
 < {
 <   "execute_after": "<timestamp>",
+<   "notice": "This request does not erase unconfirmed phone submissions. A phone submission that is not confirmed within 48 hours of its submission is deleted within 72 hours of its submission, and its file is queued for deletion.",
 <   "request_id": "<id-52>",
 <   "status": "scheduled"
 < }
@@ -3487,6 +3500,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     }
 <   ],
 <   "id": "<id-68>",
+<   "intake": null,
 <   "job_id": "<id-56>",
 <   "scorecards": {
 <     "requested": 0,
@@ -3551,6 +3565,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     }
 <   ],
 <   "id": "<id-68>",
+<   "intake": null,
 <   "job_id": "<id-56>",
 <   "scorecards": {
 <     "requested": 0,

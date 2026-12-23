@@ -581,7 +581,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Fast Apply contract preview. Requires candidates.read. */
+        /**
+         * A candidate's documents, newest first.
+         * @description Requires `candidates.read`.
+         */
         get: operations["listCandidateDocuments"];
         put?: never;
         post?: never;
@@ -600,7 +603,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Fast Apply contract preview. Requires candidates.read. */
+        /**
+         * A signed URL that reads one document for 5 minutes.
+         * @description Requires `candidates.read`, and a viewer who is not masked.
+         */
         post: operations["downloadCandidateDocument"];
         delete?: never;
         options?: never;
@@ -1031,7 +1037,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Fast Apply contract preview. Requires applications.read. */
+        /**
+         * How many submissions to a job were dropped, and whether today's email ceiling was reached.
+         * @description Requires `applications.read`.
+         */
         get: operations["getJobIntakeDrops"];
         put?: never;
         post?: never;
@@ -2025,7 +2034,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Fast Apply contract preview. Requires Origin. */
+        /** Open the session of an application's confirmation link. It confirms nothing. */
         post: operations["redeemApplicationConfirmation"];
         delete?: never;
         options?: never;
@@ -2040,7 +2049,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Fast Apply contract preview. Requires a confirmation session, or a portal session opened by an email link. */
+        /**
+         * List the applications waiting for confirmation under the proven email.
+         * @description Requires a confirmation session, or a portal session opened by an email link.
+         */
         get: operations["listApplicationSubmissions"];
         put?: never;
         post?: never;
@@ -2059,7 +2071,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Fast Apply contract preview. Requires a confirmation session, or a portal session opened by an email link. Requires Origin. */
+        /**
+         * Confirm one application with the email it was made under.
+         * @description Requires a confirmation session, or a portal session opened by an email link. Idempotent.
+         */
         post: operations["confirmApplicationSubmission"];
         delete?: never;
         options?: never;
@@ -2167,8 +2182,6 @@ export interface paths {
          *     `__Host-talvoro_portal` cookie. For a number held in several units it opens none and lists the
          *     units, each with a selection token. Every failure is the same `422 code.invalid`: a wrong,
          *     expired, used, exhausted, revoked, throttled or unknown code, and one that was never sent.
-         *
-         *     Contract preview: the code of a Fast Apply submission confirms it, answers with `ApplicationConfirmation`, and sets no portal cookie.
          */
         post: operations["verifyPortalCode"];
         delete?: never;
@@ -2406,10 +2419,10 @@ export interface paths {
         put?: never;
         post?: never;
         /**
-         * Sign out of the privacy portal.
-         * @description Ends the current portal session and clears the cookie. Without a valid portal session it
-         *     still returns `204` and clears the cookie; a staff session is never touched. The request must
-         *     carry `Origin` equal to the public origin.
+         * Sign out of the privacy portal and of the application confirmation page.
+         * @description Ends every applicant session the request's cookies name, the portal's and the confirmation's,
+         *     and clears both cookies. Without a valid session it still returns `204`; a staff session is
+         *     never touched. The request must carry `Origin` equal to the public origin.
          */
         delete: operations["deleteCurrentPortalSession"];
         options?: never;
@@ -2443,7 +2456,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Fast Apply contract preview. Requires a user session with organization-wide privacy.manage. */
+        /**
+         * Delete the unconfirmed submissions a person sent under an email, in every unit.
+         * @description Phone submissions are not selected: a number can be shared, so they expire on their own.
+         */
         post: operations["eraseApplicationSubmissions"];
         delete?: never;
         options?: never;
@@ -2508,9 +2524,15 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Fast Apply contract preview. Requires privacy.read. */
+        /**
+         * Today's confirmation emails against the organization's daily ceiling.
+         * @description Requires `privacy.read`.
+         */
         get: operations["getConfirmationEmails"];
-        /** @description Fast Apply contract preview. Requires privacy.manage. */
+        /**
+         * Change the daily confirmation email ceiling, from 100 to 100,000.
+         * @description Requires `privacy.manage`.
+         */
         put: operations["updateConfirmationEmails"];
         post?: never;
         delete?: never;
@@ -2528,7 +2550,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Fast Apply contract preview. Public. Requires Origin. */
+        /**
+         * Send a new code for a phone submission.
+         * @description Public: no credential. The answer has the same form whether or not a code is sent.
+         */
         post: operations["requestApplicationCode"];
         delete?: never;
         options?: never;
@@ -2626,7 +2651,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Fast Apply contract preview. Public. */
+        /**
+         * The application form of an open job.
+         * @description Public: no credential. A job in any status but `open`, another organization's job, an unknown
+         *     job, and an unknown organization all get the same `404`.
+         */
         get: operations["getApplicationForm"];
         put?: never;
         post?: never;
@@ -2645,7 +2674,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Fast Apply contract preview. Public. Requires Origin. */
+        /**
+         * Apply for an open job.
+         * @description Public: no credential. The request must carry `Origin` equal to the public origin. Every
+         *     `202` has the same form, whatever exists.
+         */
         post: operations["submitApplication"];
         delete?: never;
         options?: never;
@@ -3566,6 +3599,7 @@ export interface components {
         /** @description The schema of the document assembled by the registered candidate data providers. */
         CandidateExport: {
             ai_evaluations: components["schemas"]["ExportEvaluation"][];
+            application_submissions: components["schemas"]["ExportSubmission"][];
             applications: components["schemas"]["ExportApplication"][];
             candidate: components["schemas"]["ExportCandidate"];
             consents: components["schemas"]["ExportConsent"][];
@@ -3575,8 +3609,11 @@ export interface components {
             format: string;
             /** Format: date-time */
             generated_at: string;
+            omitted: components["schemas"]["ExportOmission"][];
             requests: components["schemas"]["ExportRequest"][];
             scorecards: components["schemas"]["ScorecardExport"];
+            /** @description `complete`, or `partial` when `omitted` says what was left out. */
+            status: string;
             /** Format: int32 */
             version: number;
         };
@@ -4427,6 +4464,8 @@ export interface components {
              * @description When a scheduled erasure runs: the end of the legal hold. Absent otherwise.
              */
             execute_after?: string | null;
+            /** @description What this erasure does not reach. The same sentence whatever the data. */
+            notice: string;
             /**
              * Format: uuid
              * @description The erasure request in the privacy request register.
@@ -4478,6 +4517,11 @@ export interface components {
         };
         /** @enum {string} */
         EuAiActPack: "eu_ai_act";
+        ExportAnswer: {
+            /** @description `yes` or `no`. */
+            answer: string;
+            question: string;
+        };
         ExportApplication: {
             job_title: string;
             stage_history: components["schemas"]["ExportStageTransition"][];
@@ -4538,6 +4582,8 @@ export interface components {
             kind: string;
             /** Format: int64 */
             size_bytes: number;
+            /** Format: date-time */
+            submission_confirmed_at: string;
             /** @description Signed URL valid for one hour. */
             url: string;
         };
@@ -4555,6 +4601,14 @@ export interface components {
             sha256: string;
             /** Format: int32 */
             version: number;
+        };
+        ExportOmission: {
+            /** Format: int64 */
+            count: number;
+            /** @description `confirmed_under_previous_address`. */
+            reason: string;
+            /** @description `application_submissions`. */
+            section: string;
         };
         ExportPeriod: {
             /** Format: uuid */
@@ -4590,6 +4644,29 @@ export interface components {
             /** Format: date-time */
             moved_at: string;
             to_stage: string;
+        };
+        /** @description One application the candidate sent through a public form and confirmed. */
+        ExportSubmission: {
+            answers: components["schemas"]["ExportAnswer"][];
+            /** Format: date-time */
+            confirmed_at: string;
+            /** @description `email_link` or `phone_code`. */
+            confirmed_via: string;
+            /** Format: date-time */
+            created_at: string;
+            job_title: string;
+            privacy_notice: components["schemas"]["ExportNoticeIdentity"];
+            /** @description Purposes the person ticked on the form and the confirmation granted. */
+            purposes: string[];
+            reference: string;
+            submitted_contact: components["schemas"]["ExportSubmittedContact"];
+        };
+        ExportSubmittedContact: {
+            country_code?: string | null;
+            email?: string | null;
+            full_name: string;
+            linkedin_url?: string | null;
+            phone?: string | null;
         };
         ExportTaxId: {
             /** @description The kind of the country pack, such as `cpf`. */
@@ -5434,7 +5511,7 @@ export interface components {
             automation_runs: components["schemas"]["PipelineAutomationRun"][];
             /** @description Most recent transition first. */
             history: components["schemas"]["PipelineTransition"][];
-            intake?: null | components["schemas"]["ApplicationIntake"];
+            intake: null | components["schemas"]["ApplicationIntake"];
         };
         PipelineApplicationCard: {
             candidate: components["schemas"]["PipelineCandidate"];
@@ -5638,7 +5715,7 @@ export interface components {
             units: components["schemas"]["PortalUnitChoice"][];
         };
         /** @description What a verified code answers. */
-        PortalCodeVerified: components["schemas"]["PortalMe"] | components["schemas"]["PortalCodeUnits"];
+        PortalCodeVerified: components["schemas"]["PortalMe"] | components["schemas"]["PortalCodeUnits"] | components["schemas"]["ApplicationConfirmation"];
         /** @description A code to check. */
         PortalCodeVerifyRequest: {
             challenge_token: string;
@@ -9258,6 +9335,15 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable: object storage is not configured. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -15178,13 +15264,13 @@ export interface operations {
             /** @description The confirmation session is open. Nothing is confirmed. */
             200: {
                 headers: {
-                    /** @description The `__Host-` confirmation session cookie. */
+                    /** @description The `__Host-talvoro_confirmation` session cookie. */
                     "Set-Cookie"?: string;
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description Invalid-token. */
+            /** @description Invalid Token: the link is unknown, expired, or used. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -15193,8 +15279,26 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Forbidden. */
+            /** @description Unauthenticated: the request carries an `Authorization` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description CSRF Rejected: `Origin` is missing or not the public origin. The link still works. */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed. */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -15204,6 +15308,15 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -15222,7 +15335,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Success. */
+            /** @description The unconfirmed submissions, newest first. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -15231,7 +15344,7 @@ export interface operations {
                     "application/json": components["schemas"]["UnconfirmedSubmissions"];
                 };
             };
-            /** @description Unauthenticated. */
+            /** @description Unauthenticated: no such session, or it ended, or its candidate no longer holds the proven email. */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -15242,6 +15355,15 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -15262,7 +15384,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Success. */
+            /** @description Confirmed. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -15280,7 +15402,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Forbidden. */
+            /** @description CSRF Rejected: `Origin` is missing or not the public origin. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -15289,7 +15411,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Not found. */
+            /** @description Unknown, older than 48 hours, or made under another email or unit. */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -15298,7 +15420,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Submission-cap or job-state-conflict. */
+            /** @description submission-cap or job-state-conflict. The submission is deleted. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -15309,6 +15431,15 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable. Nothing was done; retry. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -15582,7 +15713,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Signed in (the overview, with the cookie), or the units to choose from (no cookie). */
+            /** @description Signed in (the overview, with the cookie), the units to choose from, or the confirmation of an application (no cookie). */
             200: {
                 headers: {
                     /** @description The `__Host-talvoro_portal` session cookie, when signed in. */
@@ -15604,6 +15735,15 @@ export interface operations {
             };
             /** @description CSRF Rejected: `Origin` is missing or not the public origin. */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description submission-cap or job-state-conflict, for the code of an application. The submission is deleted. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -16445,16 +16585,16 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Signed out, or there was no portal session. The cookie is cleared. */
+            /** @description Signed out, or there was no applicant session. Both cookies are cleared. */
             204: {
                 headers: {
-                    /** @description Clears the `__Host-talvoro_portal` cookie. */
+                    /** @description Clears the `__Host-talvoro_portal` and `__Host-talvoro_confirmation` cookies. */
                     "Set-Cookie"?: string;
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description CSRF Rejected: `Origin` is missing or not the public origin. The session is kept. */
+            /** @description CSRF Rejected: `Origin` is missing or not the public origin. The sessions are kept. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -16472,7 +16612,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Service Unavailable: the session could not be checked in time: the candidate's record stayed locked by another change, or too many portal requests are in progress. The session and the cookie are kept; retry the request. */
+            /** @description Service Unavailable: too many portal requests are in progress. The sessions and cookies are kept; retry the request. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -16561,7 +16701,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Success. */
+            /** @description How many submissions were deleted. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -16570,7 +16710,7 @@ export interface operations {
                     "application/json": components["schemas"]["SubmissionErasureResult"];
                 };
             };
-            /** @description Unauthenticated. */
+            /** @description A staff session is required. */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -16579,7 +16719,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Forbidden. */
+            /** @description Requires a user with organization-wide privacy.manage. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -16606,7 +16746,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Retryable: service unavailable. */
+            /** @description Retryable: too many erasures are in progress. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -16923,6 +17063,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
+                /** @description The organization's slug. */
                 organization_slug: string;
             };
             cookie?: never;
@@ -16942,7 +17083,16 @@ export interface operations {
                     "application/json": components["schemas"]["ApplicationCodeChallenge"];
                 };
             };
-            /** @description Forbidden. */
+            /** @description Unauthenticated: the request carries an `Authorization` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description CSRF Rejected. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -16951,7 +17101,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Validation failed. */
+            /** @description Validation Failed. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -16960,11 +17110,11 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Rate limited. */
+            /** @description Rate Limited. */
             429: {
                 headers: {
-                    /** @description When the client may retry. */
-                    "Retry-After"?: string;
+                    /** @description Seconds until the limit resets. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -17169,19 +17319,21 @@ export interface operations {
     getApplicationForm: {
         parameters: {
             query?: {
-                /** @description en-US when absent. */
+                /** @description The notices' language. en-US when absent. */
                 locale?: components["schemas"]["JobLanguageName"];
             };
             header?: never;
             path: {
+                /** @description The organization's slug. */
                 organization_slug: string;
+                /** @description The job's ID. */
                 job_id: string;
             };
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description Success. */
+            /** @description The form. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -17190,7 +17342,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApplicationForm"];
                 };
             };
-            /** @description Not found. */
+            /** @description Not Found: the same answer whatever the cause. */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -17215,7 +17367,9 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
+                /** @description The organization's slug. */
                 organization_slug: string;
+                /** @description The job's ID. */
                 job_id: string;
             };
             cookie?: never;
@@ -17235,7 +17389,16 @@ export interface operations {
                     "application/json": components["schemas"]["ApplicationReceipt"];
                 };
             };
-            /** @description Forbidden. */
+            /** @description Unauthenticated: the request carries an `Authorization` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description CSRF Rejected. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -17244,7 +17407,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Not found. */
+            /** @description Not Found. */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -17253,7 +17416,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Notice-changed or form-changed. */
+            /** @description `notice-changed` or `form-changed`. Nothing was stored. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -17262,7 +17425,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Payload too large. */
+            /** @description Payload Too Large. */
             413: {
                 headers: {
                     [name: string]: unknown;
@@ -17271,7 +17434,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Validation-failed or unsupported-file. */
+            /** @description `validation-failed` or `unsupported-file`. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -17280,11 +17443,11 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Rate limited. */
+            /** @description Rate Limited: 10 applications per address per hour. */
             429: {
                 headers: {
-                    /** @description When the client may retry. */
-                    "Retry-After"?: string;
+                    /** @description Seconds until the limit resets. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -17300,7 +17463,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Retryable: service unavailable. */
+            /** @description Service Unavailable. Nothing was stored; retry later. */
             503: {
                 headers: {
                     [name: string]: unknown;
