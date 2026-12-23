@@ -8,6 +8,7 @@
 pub mod authenticity;
 pub mod location;
 pub(crate) mod privacy;
+pub mod profile;
 
 use serde::{Deserialize, Serialize};
 
