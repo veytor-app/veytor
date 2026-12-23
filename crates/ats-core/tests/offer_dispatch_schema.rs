@@ -4,6 +4,7 @@
 use ats_core::auth::OrgRole;
 use ats_core::db;
 use ats_core::ids::{BusinessUnitId, CandidateId, OrganizationId};
+use ats_core::offers::dispatch::{CodeRequestOutcome, EmailKind, EmailStatus, SkipReason};
 use ats_core::privacy::registry::{CandidateRef, PROVIDERS};
 use ats_core::testing::{
     self, TestDatabase,
@@ -158,6 +159,40 @@ async fn an_email_row_keeps_its_recipient_and_its_delivery_state_consistent() {
 }
 
 #[tokio::test]
+async fn every_stored_name_of_an_email_is_accepted() {
+    let (_database, pool) = database().await;
+    let t = tenant(&pool, "names").await;
+
+    for kind in EmailKind::ALL {
+        let recipient = if kind.is_for_candidate() {
+            CANDIDATE
+        } else {
+            USER
+        };
+        let row = email(kind.as_str(), recipient, "", "");
+        assert_eq!(t.attempt(&pool, &row).await, Ok(1), "{}", kind.as_str());
+    }
+    for status in EmailStatus::ALL {
+        let (columns, values) = match status {
+            EmailStatus::Pending => ("", ""),
+            EmailStatus::Sending => (", claimed_until, claim_token", ", now(), gen_random_uuid()"),
+            EmailStatus::Skipped => (", completed_at, skip_reason", ", now(), 'no_email'"),
+            EmailStatus::Sent | EmailStatus::Failed => (", completed_at", ", now()"),
+        };
+        let columns = format!(", status {columns}");
+        let values = format!(", '{}' {values}", status.as_str());
+        let row = email("offer_sent", CANDIDATE, &columns, &values);
+        assert_eq!(t.attempt(&pool, &row).await, Ok(1), "{}", status.as_str());
+    }
+    for reason in SkipReason::ALL {
+        let values = format!(", 'skipped', now(), '{}'", reason.as_str());
+        let columns = ", status, completed_at, skip_reason";
+        let row = email("offer_sent", CANDIDATE, columns, &values);
+        assert_eq!(t.attempt(&pool, &row).await, Ok(1), "{}", reason.as_str());
+    }
+}
+
+#[tokio::test]
 async fn a_share_grant_names_one_target_of_its_candidate() {
     let (_database, pool) = database().await;
     let t = tenant(&pool, "grants").await;
@@ -208,13 +243,10 @@ async fn the_code_request_outcome_and_the_shared_record_code_are_closed() {
     let (_database, pool) = database().await;
     let t = tenant(&pool, "codes").await;
 
-    for outcome in [
-        "sent",
-        "throttled",
-        "capped",
-        "channel_unavailable",
-        "ineligible",
-    ] {
+    for outcome in CodeRequestOutcome::ALL
+        .iter()
+        .map(|outcome| outcome.as_str())
+    {
         let set = format!(
             "UPDATE job_offers SET code_request_outcome = '{outcome}', code_requested_at = now()
              WHERE id = {{offer}}"

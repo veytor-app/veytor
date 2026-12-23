@@ -53,6 +53,16 @@ typed_ids! {
     JobOfferId;
     /// One approver's row for one submitted revision of an offer.
     OfferApprovalId;
+    /// One row of the offers' email outbox.
+    OfferEmailId;
+    /// One staff share of an offer or an onboarding checklist.
+    LinkShareGrantId;
+    /// A candidate's digital onboarding checklist.
+    OnboardingChecklistId;
+    /// One document of an onboarding checklist.
+    OnboardingDocumentId;
+    /// One one-time code challenge.
+    IdentityChallengeId;
     /// A webhook endpoint of one organization.
     WebhookEndpointId;
     /// One outbox event: the `id` of a webhook payload.
