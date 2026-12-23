@@ -24,7 +24,7 @@ import { ConfirmAction, type ConfirmRequest } from "./confirm-action";
 import { ErrorText, Section } from "./shared";
 import { CODE_CLASSES, USER_CONTENT } from "./user-content";
 import { DeliveryLog } from "./webhook-deliveries";
-import { WebhookDialog, WebhookSecretDialog } from "./webhook-dialog";
+import { type RotatedSecret, WebhookDialog, WebhookSecretDialog } from "./webhook-dialog";
 import { webhookErrorMessage } from "./webhook-errors";
 
 /** The organization's webhook endpoints, for `webhooks.manage`. */
@@ -34,7 +34,8 @@ export function WebhooksSection() {
   // `null` creates; an endpoint edits it; `undefined` is closed.
   const [editing, setEditing] = useState<WebhookEndpoint | null | undefined>(undefined);
   // Held here, not on a row: a secret cannot be read again, so no list state may unmount it.
-  const [rotated, setRotated] = useState<string | null>(null);
+  // A queue: a second rotation can answer while an earlier secret is still on screen.
+  const [rotated, setRotated] = useState<RotatedSecret[]>([]);
   // The write whose dialog was closed before its answer arrived.
   const [abandoned, setAbandoned] = useState<"create" | "save" | null>(null);
   const openDialog = (endpoint: WebhookEndpoint | null) => {
@@ -75,7 +76,7 @@ export function WebhooksSection() {
                 key={endpoint.id}
                 endpoint={endpoint}
                 onEdit={() => openDialog(endpoint)}
-                onRotated={setRotated}
+                onRotated={(next) => setRotated((queued) => [...queued, next])}
               />
             ))}
           </ul>
@@ -88,7 +89,7 @@ export function WebhooksSection() {
         )
       ) : null}
       <WebhookDialog endpoint={editing} onClose={() => setEditing(undefined)} onAbandon={setAbandoned} />
-      <WebhookSecretDialog secret={rotated} onClose={() => setRotated(null)} />
+      <WebhookSecretDialog rotated={rotated[0]} onClose={() => setRotated((queued) => queued.slice(1))} />
     </Section>
   );
 }
@@ -100,7 +101,7 @@ function EndpointRow({
 }: {
   endpoint: WebhookEndpoint;
   onEdit: () => void;
-  onRotated: (secret: string) => void;
+  onRotated: (rotated: RotatedSecret) => void;
 }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -119,7 +120,7 @@ function EndpointRow({
     const askedBy = getIdentityEpoch();
     return rotateWebhookSecret(queryClient, endpoint.id, (secret) => {
       if (getIdentityEpoch() === askedBy) {
-        onRotated(secret);
+        onRotated({ url: endpoint.url, secret });
       }
     });
   };
