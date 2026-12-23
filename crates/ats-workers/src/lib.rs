@@ -7,12 +7,14 @@
 //! queue once a minute in case it missed a notification, and a scheduler loop per queue enqueues
 //! cron-scheduled tasks; Veytor adds no polling loop of its own.
 
+pub mod fast_apply_jobs;
 pub mod stage_entry;
 
 use std::sync::Arc;
 
 use ats_core::ai::{Clock, PgUsageStore, SystemClock};
 use ats_core::candidates::identity::{DigestKeys, KeyError};
+use ats_core::fast_apply::delivery::ConfirmationMail;
 use ats_core::privacy::erasure::Erasure;
 use ats_core::privacy::jobs::{
     self as privacy_jobs, DEFAULT_RETENTION_SWEEP_SCHEDULE, DELETE_DUE_OBJECTS_JOB,
@@ -251,6 +253,9 @@ pub struct WorkerSettings {
     /// The code channel and public origin for the phone privacy notice (ADR 0010 section 7).
     pub phone_notices: Option<ats_core::identity::notice::NoticeLane>,
     pub stage_entry: Option<stage_entry::StageEntrySettings>,
+    /// Sends the queued confirmation emails of applications. `None` without an email provider
+    /// and a public origin: then they stay queued until their links expire.
+    pub confirmation_mail: Option<ConfirmationMail>,
 }
 
 impl std::fmt::Debug for WorkerSettings {
@@ -275,6 +280,7 @@ impl WorkerSettings {
             notice_dispatcher: None,
             phone_notices: None,
             stage_entry: None,
+            confirmation_mail: None,
             retention_sweep: retention_sweep_schedule(DEFAULT_RETENTION_SWEEP_SCHEDULE)
                 .expect("the default retention sweep schedule parses"),
         }
@@ -282,8 +288,8 @@ impl WorkerSettings {
 }
 
 /// The connections the started jobs hold while idle: two notification listeners per job's
-/// worker (up to 12 jobs), and an advisory lock and a listener per scheduler of a scheduled job (5).
-pub const IDLE_CONNECTIONS: u32 = 2 * 12 + 2 * 5;
+/// worker (up to 14 jobs), and an advisory lock and a listener per scheduler of a scheduled job (7).
+pub const IDLE_CONNECTIONS: u32 = 2 * 14 + 2 * 7;
 
 /// The size of the workers' own pool: the idle connections, and as many again as the API's
 /// default pool for the tasks that run.
@@ -321,6 +327,8 @@ impl std::fmt::Debug for Workers {
                     DELETE_DUE_OBJECTS_JOB,
                     ENQUEUE_DUE_DELETIONS_JOB,
                     PIPELINE_EVENTS_SWEEP_JOB,
+                    fast_apply_jobs::UPLOAD_SWEEP_JOB,
+                    fast_apply_jobs::CONFIRMATION_EMAIL_JOB,
                 ],
             )
             .field("running", &self.handles.len())
@@ -388,6 +396,10 @@ impl Workers {
             .await?;
         let delete_objects =
             privacy_jobs::delete_objects_job(pool.clone(), settings.storage.clone()).await?;
+        let upload_sweep = settings
+            .storage
+            .clone()
+            .map(|store| (store, settings.clock.clone()));
         let delete_due_objects = privacy_jobs::delete_due_objects_job(
             pool.clone(),
             settings.storage,
@@ -424,7 +436,7 @@ impl Workers {
         let recover_key_notices =
             privacy_jobs::recover_key_notices_job(pool.clone(), settings.clock.clone()).await?;
         let retention_sweep = privacy_jobs::retention_sweep_job(
-            pool,
+            pool.clone(),
             sweep_organization.clone(),
             recover_key_notices.clone(),
             settings.clock,
@@ -445,6 +457,16 @@ impl Workers {
             }
             None => None,
         };
+        let upload_sweep = match upload_sweep {
+            Some((store, clock)) => {
+                Some(fast_apply_jobs::start_upload_sweep(pool.clone(), store, clock).await?)
+            }
+            None => None,
+        };
+        let confirmation_email = match settings.confirmation_mail {
+            Some(mail) => Some(fast_apply_jobs::start_confirmation_email(pool, mail).await?),
+            None => None,
+        };
         let mut handles = vec![
             noop.start(),
             purge_rate_windows.start(),
@@ -459,6 +481,8 @@ impl Workers {
         if let Some(job) = &deliver_notice {
             handles.push(job.start());
         }
+        handles.extend(upload_sweep);
+        handles.extend(confirmation_email);
         let stage_entry = stage_entry.map(|(queue, recovery)| {
             handles.push(queue.start());
             handles.push(recovery);

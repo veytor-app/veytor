@@ -18,6 +18,7 @@ use ats_core::config::{
 use ats_core::db::{self, DbError};
 use ats_core::email::{EmailSender, EmailSettings};
 use ats_core::extensions::Extensions;
+use ats_core::fast_apply::delivery::ConfirmationMail;
 use ats_core::fast_apply::upload::{Admission, AdmissionSettings, Limits};
 use ats_core::jobs::architect;
 use ats_core::llm_credentials::{CredentialsFallback, PrivateEndpoints, StoredKeyCheckError};
@@ -493,6 +494,20 @@ impl AppState {
         })
     }
 
+    /// What sends the confirmation emails of applications: `None` without an email provider or
+    /// a `PUBLIC_ORIGIN`.
+    fn confirmation_mail(&self) -> Option<ConfirmationMail> {
+        Some(ConfirmationMail::new(
+            self.pool.clone(),
+            self.digest_keys.clone(),
+            Arc::clone(self.email.as_ref()?),
+            self.auth.public_origin.clone()?,
+            Arc::clone(&self.clock),
+            self.lock_timeout,
+            self.email_send_deadline,
+        ))
+    }
+
     /// What sends the privacy notice by phone: `None` without a `PUBLIC_ORIGIN`. Whether the
     /// organization has a messaging account is the channel's own answer, per organization.
     pub fn phone_notice_lane(&self) -> Option<ats_core::identity::notice::NoticeLane> {
@@ -921,6 +936,7 @@ impl PreparedApi {
             notice_dispatcher: self.state.notice_dispatcher(),
             phone_notices: self.state.phone_notice_lane(),
             stage_entry: Some(self.state.stage_entry_settings()),
+            confirmation_mail: self.state.confirmation_mail(),
         };
         let workers = match Workers::start_with(self.state.pool.clone(), settings).await {
             Ok(workers) => workers,

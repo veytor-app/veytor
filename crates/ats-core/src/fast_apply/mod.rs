@@ -7,6 +7,7 @@
 pub mod apply;
 pub mod codes;
 pub mod confirmation_queue;
+pub mod delivery;
 pub mod email;
 pub mod form;
 pub mod intake;

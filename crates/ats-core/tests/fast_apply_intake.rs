@@ -1,12 +1,17 @@
 //! The intake transaction of a public application (career-site-and-fast-apply §7.6, step 4).
 
 use std::net::{IpAddr, Ipv4Addr};
+use std::sync::Arc;
+use std::time::Duration;
 
+use ats_core::ai::ManualClock;
 use ats_core::auth::link_token::LinkToken;
 use ats_core::candidates::identity::DigestKeys;
 use ats_core::country_packs::privacy::NoticeLocale;
 use ats_core::db;
+use ats_core::email::{EmailError, RecordingEmailSender};
 use ats_core::fast_apply::codes::{self, SubmissionContacts};
+use ats_core::fast_apply::delivery::ConfirmationMail;
 use ats_core::fast_apply::intake::{self, IntakeError, NewSubmission, Outcome};
 use ats_core::fast_apply::{
     ContactKeyKind, DocumentContentKind, ShownPrivacyNotice, SubmissionSource, SubmissionUpload,
@@ -458,5 +463,92 @@ async fn a_new_code_for_an_unknown_or_expired_submission_stores_nothing() {
             .count("SELECT count(*) FROM identity_challenges")
             .await,
         1
+    );
+}
+
+impl Fixture {
+    fn mail(&self, sender: Arc<RecordingEmailSender>, at: Timestamp) -> ConfirmationMail {
+        ConfirmationMail::new(
+            self.pool.clone(),
+            self.keys.clone(),
+            sender,
+            ORIGIN.to_owned(),
+            Arc::new(ManualClock::new(at)),
+            Duration::from_secs(5),
+            Duration::from_secs(5),
+        )
+    }
+}
+
+#[tokio::test]
+async fn a_queued_confirmation_email_is_sent_once_with_the_link_of_its_submission() {
+    let f = fixture().await;
+    let new = f.submission(1).await;
+    f.store(&new, 1, now()).await.unwrap();
+    let sender = Arc::new(RecordingEmailSender::new());
+    let mail = f.mail(sender.clone(), now());
+
+    assert_eq!(mail.drain().await.unwrap(), 1);
+    assert_eq!(mail.drain().await.unwrap(), 0);
+
+    let sent = sender.sent();
+    assert_eq!(sent.len(), 1);
+    let body = sent[0].email.text_body();
+    assert!(body.contains("ABCD-1234"), "{body}");
+    let token = body.split("#token=").nth(1).unwrap();
+    let token = LinkToken::parse(token.split_whitespace().next().unwrap()).unwrap();
+    let mut tx = f.pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let stored: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM portal_links WHERE token_sha256 = $1")
+            .bind(&token.hash()[..])
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+    assert_eq!(stored, 1);
+    drop(tx);
+    assert_eq!(
+        f.count("SELECT count(*) FROM confirmation_email_outbox")
+            .await,
+        0
+    );
+}
+
+#[tokio::test]
+async fn an_uncertain_attempt_is_not_retried() {
+    let f = fixture().await;
+    let new = f.submission(1).await;
+    f.store(&new, 1, now()).await.unwrap();
+    let sender = Arc::new(RecordingEmailSender::new());
+    sender.fail_next(EmailError::Unavailable);
+    let mail = f.mail(sender.clone(), now());
+
+    assert_eq!(mail.drain().await.unwrap(), 1);
+    assert_eq!(mail.drain().await.unwrap(), 0);
+    assert!(sender.sent().is_empty());
+    assert_eq!(
+        f.count("SELECT count(*) FROM confirmation_email_outbox")
+            .await,
+        0
+    );
+}
+
+#[tokio::test]
+async fn an_expired_link_retires_the_email_without_a_provider_call() {
+    let f = fixture().await;
+    let new = f.submission(1).await;
+    f.store(&new, 1, now()).await.unwrap();
+    let sender = Arc::new(RecordingEmailSender::new());
+    let late = now() + SignedDuration::from_hours(48);
+
+    assert_eq!(f.mail(sender.clone(), late).drain().await.unwrap(), 1);
+    assert!(sender.sent().is_empty());
+    assert_eq!(
+        f.count("SELECT count(*) FROM confirmation_email_outbox")
+            .await,
+        0
     );
 }
