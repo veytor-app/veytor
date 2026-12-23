@@ -1605,6 +1605,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/business-units/{business_unit_id}/talent-pool/lookup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Talent pool contract preview. User session only. Requires candidates.pii.read. */
+        post: operations["lookupTalentByKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/talent-pool/natural-search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Talent pool contract preview. User session only. Requires candidates.pii.read. */
+        post: operations["searchTalentPoolInPlainWords"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/talent-pool/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Talent pool contract preview. User session only. Requires candidates.pii.read. */
+        post: operations["searchTalentPool"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/business-units/{business_unit_id}/unarchive": {
         parameters: {
             query?: never;
@@ -3693,6 +3744,18 @@ export interface components {
             retention_until: string;
             tax_id?: null | components["schemas"]["TaxIdOnFile"];
         };
+        CandidateContact: {
+            anonymized: boolean;
+            country_code: string | null;
+            /** @description Null when the candidate has no email, or the caller may not see it. */
+            email: string | null;
+            full_name: string;
+            /** Format: uuid */
+            id: string;
+            linkedin_url: string | null;
+            masked_fields: string[];
+            phone: string | null;
+        };
         CandidateDocumentDownload: {
             /** Format: date-time */
             expires_at: string;
@@ -4549,6 +4612,15 @@ export interface components {
             /** Format: int64 */
             unresolved_within_deadline: number;
         };
+        DesiredPay: {
+            currency: string;
+            /**
+             * Format: int64
+             * @description Minor units of `currency`.
+             */
+            min_cents: number;
+            period: components["schemas"]["SalaryPeriodName"];
+        };
         /**
          * @description The answer to a knockout question that does not meet the requirement.
          * @enum {string}
@@ -5194,6 +5266,10 @@ export interface components {
             similarity: components["schemas"]["SimilarityBounds"];
             weights: components["schemas"]["MatchWeightsBody"];
         };
+        JobPreferences: {
+            contract_types: string[];
+            desired_pay: null | components["schemas"]["DesiredPay"];
+        };
         JobRanking: {
             items: components["schemas"]["RankedApplication"][];
             next_cursor: string | null;
@@ -5344,6 +5420,18 @@ export interface components {
             country_code: string;
             /** @description ISO 3166-2, such as `US-CO`. */
             subdivision_code?: string | null;
+        };
+        MatchJustification: {
+            distance: null | components["schemas"]["TalentDistance"];
+            /** Format: int32 */
+            experience_years: number;
+            /** @description The members withheld from the caller. */
+            masked_fields: string[];
+            /** @description Null when withheld from the caller. */
+            matched_skills: components["schemas"]["TalentMatchedSkill"][] | null;
+            preferences: null | components["schemas"]["TalentPreferences"];
+            semantic: null | components["schemas"]["TalentSemanticMatch"];
+            text: null | components["schemas"]["TalentTextMatch"];
         };
         /** @enum {string} */
         MatchSeniorityLevel: "entry" | "junior" | "mid" | "senior" | "lead";
@@ -5570,6 +5658,18 @@ export interface components {
             items: components["schemas"]["BulkStageMoveItem"][];
             /** Format: uuid */
             to_stage_id: string;
+        };
+        NaturalSearchRequest: {
+            /**
+             * Format: int32
+             * @description 25 when absent.
+             */
+            limit?: number;
+            query: string;
+        };
+        NaturalSearchResult: {
+            interpretation: components["schemas"]["SearchInterpretation"];
+            result: components["schemas"]["TalentSearchResult"];
         };
         /** @description A notice in the candidate's locale. */
         NoticeBody: {
@@ -6506,6 +6606,32 @@ export interface components {
             received_via: string;
         };
         /** @enum {string} */
+        RediscoveryFailureCode: "job_not_open" | "job_changed" | "provider_error";
+        /** @enum {string} */
+        RediscoveryRunStatus: "pending" | "succeeded" | "skipped" | "failed";
+        /** @enum {string} */
+        RediscoverySemanticUse: "used" | "unavailable";
+        /** @enum {string} */
+        RediscoverySourceChannel: "talent_rediscovery";
+        RediscoverySuggestion: {
+            candidate: components["schemas"]["CandidateContact"];
+            /** Format: date-time */
+            created_at: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            job_id: string;
+            justification: components["schemas"]["MatchJustification"];
+            /** Format: int32 */
+            rank: number;
+            source_channel: components["schemas"]["RediscoverySourceChannel"];
+            status: components["schemas"]["RediscoverySuggestionStatus"];
+        };
+        /** @enum {string} */
+        RediscoverySuggestionStatus: "suggested" | "added" | "dismissed" | "superseded";
+        /** @enum {string} */
+        RediscoveryTrigger: "job_opened" | "job_reopened";
+        /** @enum {string} */
         RejectReasonName: "malformed" | "bad_signature" | "invalid_payload";
         /** @description The rejection of a pending submission. */
         RejectRequest: {
@@ -6932,6 +7058,13 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
+        SearchInterpretation: {
+            filter: components["schemas"]["StructuredSearchFilter"];
+            notes: components["schemas"]["TalentSearchNote"][];
+            semantic_text: string;
+            /** @description The parts of the query that no member holds. */
+            unparsed: string[];
+        };
         SelectResumeDocument: {
             /** Format: uuid */
             document_id: string;
@@ -7115,6 +7248,13 @@ export interface components {
             /** @description A path on this API's public origin. Defaults to `/`. */
             redirect?: string | null;
         };
+        StructuredSearchFilter: {
+            compensation?: null | components["schemas"]["TalentCompensationFilter"];
+            contract_types?: string[];
+            experience?: null | components["schemas"]["TalentExperienceFilter"];
+            location?: null | components["schemas"]["TalentLocationFilter"];
+            skills?: components["schemas"]["TalentSkillChip"][];
+        };
         SubmissionErasureRequest: {
             email: string;
             /** @description Must be true: the user checked the person's identity. */
@@ -7132,6 +7272,139 @@ export interface components {
         SubmittedKnockoutAnswer: {
             answer: components["schemas"]["KnockoutAnswerValue"];
             question: string;
+        };
+        TalentCompensationFilter: {
+            currency: string;
+            /**
+             * Format: int64
+             * @description Minor units of `currency`.
+             */
+            max_cents: number;
+            period: components["schemas"]["SalaryPeriodName"];
+        };
+        TalentDistance: {
+            unit: components["schemas"]["DistanceUnit"];
+            /**
+             * Format: double
+             * @description One decimal.
+             */
+            value: number;
+        };
+        TalentExperienceFilter: {
+            /** Format: int32 */
+            max_years?: number | null;
+            /** Format: int32 */
+            min_years?: number | null;
+        };
+        /** @enum {string} */
+        TalentKeyKind: "email" | "phone" | "tax_id" | "linkedin_url";
+        TalentKeyLookup: {
+            key: string;
+        };
+        TalentKeyLookupResult: {
+            items: components["schemas"]["TalentKeyMatch"][];
+            /** @description The kinds the text reads as. It says nothing about any candidate. */
+            key_kinds: components["schemas"]["TalentKeyKind"][];
+        };
+        TalentKeyMatch: {
+            candidate: components["schemas"]["CandidateContact"];
+            key: components["schemas"]["TalentKeyKind"];
+        };
+        TalentLocationFilter: {
+            country_code: string;
+            postal_code?: string | null;
+            /**
+             * Format: int32
+             * @description In the unit's distance unit. Only with a postal code.
+             */
+            radius?: number | null;
+        };
+        TalentMatchedSkill: {
+            /** @description The search's skill chip, or the job's criterion. */
+            chip: string;
+            /** @description A month, `YYYY-MM`. */
+            last_used: string | null;
+            skill: string;
+        };
+        /** @enum {string} */
+        TalentNoteCode: "contract_type_unknown" | "currency_unknown" | "postal_code_invalid" | "radius_without_postal_code" | "radius_clamped" | "experience_range_invalid" | "number_reference_unknown";
+        TalentPosition: {
+            /** @description Null while current. */
+            end: string | null;
+            /** @description A month, `YYYY-MM`. */
+            start: string;
+            title: string;
+        };
+        /** @enum {string} */
+        TalentPreferenceMatch: "match" | "not_stated";
+        TalentPreferences: {
+            contract_type: components["schemas"]["TalentPreferenceMatch"];
+            pay: components["schemas"]["TalentPreferenceMatch"];
+        };
+        TalentRediscoveryRun: {
+            /** Format: date-time */
+            completed_at: string | null;
+            /** Format: date-time */
+            created_at: string;
+            failure_code: null | components["schemas"]["RediscoveryFailureCode"];
+            /** Format: uuid */
+            id: string;
+            semantic: null | components["schemas"]["RediscoverySemanticUse"];
+            status: components["schemas"]["RediscoveryRunStatus"];
+            trigger: components["schemas"]["RediscoveryTrigger"];
+        };
+        TalentSearchItem: {
+            candidate: components["schemas"]["CandidateContact"];
+            justification: components["schemas"]["MatchJustification"];
+            latest_position: null | components["schemas"]["TalentPosition"];
+            /** Format: int32 */
+            rank: number;
+            /**
+             * Format: int64
+             * @description The fused score, in units of one billionth.
+             */
+            rrf: number;
+        };
+        /** @description A member of the interpretation that the server dropped or changed. */
+        TalentSearchNote: {
+            code: components["schemas"]["TalentNoteCode"];
+            pointer: string;
+        };
+        TalentSearchRequest: {
+            cursor?: string;
+            filter: components["schemas"]["StructuredSearchFilter"];
+            /**
+             * Format: int32
+             * @description 25 when absent.
+             */
+            limit?: number;
+            semantic_text: string;
+        };
+        TalentSearchResult: {
+            findings: components["schemas"]["FindingBody"][];
+            items: components["schemas"]["TalentSearchItem"][];
+            next_cursor: string | null;
+            semantic: components["schemas"]["TalentSemanticUse"];
+            /** Format: int32 */
+            total: number;
+        };
+        TalentSemanticMatch: {
+            /** Format: int32 */
+            rank: number;
+            /**
+             * Format: int32
+             * @description Cosine similarity per mille.
+             */
+            similarity: number;
+        };
+        /** @enum {string} */
+        TalentSemanticUse: "used" | "unavailable" | "not_requested";
+        TalentSkillChip: {
+            name: string;
+        };
+        TalentTextMatch: {
+            /** Format: int32 */
+            rank: number;
         };
         /** @description A kind of tax ID. */
         TaxIdKindInfo: {
@@ -14822,6 +15095,300 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    lookupTalentByKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TalentKeyLookup"];
+            };
+        };
+        responses: {
+            /** @description Success. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TalentKeyLookupResult"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation failed. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Rate limited. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    searchTalentPoolInPlainWords: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NaturalSearchRequest"];
+            };
+        };
+        responses: {
+            /** @description Success. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NaturalSearchResult"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Ai-not-configured. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Payload too large. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation failed. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Rate limited. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The AI provider failed. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Retryable: service unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    searchTalentPool: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TalentSearchRequest"];
+            };
+        };
+        responses: {
+            /** @description Success. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TalentSearchResult"];
+                };
+            };
+            /** @description A cursor that does not open. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation failed. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Rate limited. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Retryable: service unavailable. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -17,3 +17,4 @@ pub mod request_id;
 pub mod resume_matching_contract;
 pub mod routes;
 pub mod safe_cause;
+pub mod talent_pool_contract;
