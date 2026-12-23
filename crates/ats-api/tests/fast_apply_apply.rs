@@ -7,13 +7,19 @@ mod support;
 
 use std::sync::Arc;
 
+use ats_core::ai::Clock;
 use ats_core::auth::OrgRole;
+use ats_core::candidates::{CandidateDraft, ValidationContext, validate};
+use ats_core::country_packs::CountryCode;
 use ats_core::email::{BoxFuture, EmailError, EmailSender, OutboundEmail, SentEmail};
 use ats_core::extensions::pii::{FieldView, PiiField, PiiMasker, Viewer};
 use ats_core::fast_apply::delivery::ConfirmationMail;
 use ats_core::fast_apply::upload::Limits;
 use ats_core::identity::CodeMessage;
-use ats_core::ids::BusinessUnitId;
+use ats_core::ids::{BusinessUnitId, CandidateId};
+use ats_core::privacy::erasure::Erasure;
+use ats_core::privacy::sweep::{SweepReport, sweep_organization};
+use ats_core::repo::candidates::CreatedBy;
 use ats_core::testing;
 use axum::body::Body;
 use axum::http::Request;
@@ -1281,4 +1287,217 @@ async fn an_erasure_whose_deletion_intent_fails_erases_nothing_and_can_be_retrie
         .unwrap();
     let retried = f.erase(&admin, erasure_of("kate@example.com")).await;
     assert_eq!(retried.json(), json!({ "deleted": 2 }), "{}", retried.text);
+}
+
+/// Two units of one organization that hold one address (spec §11.4, ADR 0014 A11). The candidate
+/// IDs ascend from the first unit to the second, the unconfirmed submission IDs from the second to
+/// the first. The first unit's candidate also has a confirmed submission.
+struct TwoUnits {
+    f: Fixture,
+    admin: String,
+    candidates: [uuid::Uuid; 2],
+    submissions: [uuid::Uuid; 2],
+}
+
+impl TwoUnits {
+    async fn new() -> Self {
+        let f = fixture().await;
+        assert_eq!(f.apply(&f.input().await).await.status, 202);
+        let opened = f
+            .portal(
+                "POST",
+                "/v1/portal/application-confirmations",
+                None,
+                Some(json!({ "token": f.queued_token().await })),
+            )
+            .await;
+        let cookie = opened.headers["set-cookie"].to_str().unwrap();
+        let cookie = cookie.split(';').next().unwrap().to_owned();
+        let list = "/v1/portal/application-submissions";
+        let listed = f.portal("GET", list, Some(&cookie), None).await.json();
+        let confirmed = listed["items"][0]["id"].as_str().unwrap();
+        let path = format!("{list}/{confirmed}/confirmation");
+        let response = f.portal("POST", &path, Some(&cookie), None).await;
+        assert_eq!(response.status, 200, "{}", response.text);
+        let first = f.ids("SELECT id FROM candidates").await[0];
+
+        let unit = testing::create_business_unit(&f.app.pool, f.organization, "second").await;
+        // The job content is that of a US unit.
+        f.ids(&format!(
+            "UPDATE business_units SET country_code = 'US', currency_code = 'USD', \
+             distance_unit = 'mi' WHERE id = '{unit}' RETURNING id"
+        ))
+        .await;
+        let job = publish_job(&f.app, unit, &f.owner).await;
+        // Its ID is the highest, so the sweep claims it last.
+        let second = uuid::Uuid::max();
+        let kate = validate(
+            CandidateDraft {
+                full_name: "Kate Applicant".to_owned(),
+                email: Some("kate@example.com".to_owned()),
+                phone: None,
+                phone_country_code: None,
+                tax_id: None,
+                linkedin_url: None,
+                country_code: None,
+                locale: None,
+            },
+            &ValidationContext {
+                organization: f.organization,
+                unit_country: CountryCode::parse("US").unwrap(),
+                keys: &testing::digest_keys(),
+            },
+        )
+        .unwrap();
+        let owner = f.ids("SELECT id FROM users").await[0];
+        let mut tx = testing::tenant_tx(&f.app.pool, f.organization).await;
+        ats_core::repo::candidates::create(
+            &mut tx,
+            &testing::digest_keys(),
+            unit,
+            CandidateId::from_uuid(second),
+            &kate,
+            CreatedBy::User(ats_core::ids::UserId::from_uuid(owner)),
+            f.app.clock.now(),
+            f.app.clock.now(),
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        let input = input_for(&f.router, "acme", &job).await;
+        let request = request_for("acme", &job, &input, PDF, PEER);
+        assert_eq!(send(&f.router, request).await.status, 202);
+        assert_eq!(f.apply(&f.input().await).await.status, 202);
+        let unconfirmed = f
+            .ids("SELECT id FROM application_submissions WHERE confirmed_at IS NULL ORDER BY id")
+            .await;
+        let [second_unit, first_unit] = unconfirmed[..] else {
+            panic!("two unconfirmed submissions: {unconfirmed:?}");
+        };
+
+        // The same address in another organization, which neither path may reach.
+        let other = open_job(&f.app, "other").await;
+        let input = input_for(&f.router, "other", &other.job).await;
+        let request = request_for("other", &other.job, &input, PDF, PEER);
+        assert_eq!(send(&f.router, request).await.status, 202);
+
+        let (_, admin) = f.user("admin@acme.example.com", OrgRole::Admin).await;
+        Self {
+            f,
+            admin,
+            candidates: [first, second],
+            submissions: [first_unit, second_unit],
+        }
+    }
+
+    /// The production retention sweep, long after every candidate's retention ended.
+    fn spawn_sweep(&self) -> tokio::task::JoinHandle<SweepReport> {
+        let erasure = Erasure::new(self.f.app.pool.clone(), testing::digest_keys());
+        let organization = self.f.organization;
+        let later = self.f.app.clock.now() + jiff::SignedDuration::from_hours(3000 * 24);
+        tokio::spawn(async move {
+            sweep_organization(&erasure, organization, later)
+                .await
+                .unwrap()
+        })
+    }
+
+    async fn anonymized(&self) -> Vec<uuid::Uuid> {
+        self.f
+            .ids("SELECT id FROM candidates WHERE anonymized_at IS NOT NULL ORDER BY id")
+            .await
+    }
+
+    /// Which of the two unconfirmed submissions no transaction holds.
+    async fn unlocked(&self) -> Vec<uuid::Uuid> {
+        self.f
+            .ids(&format!(
+                "SELECT id FROM application_submissions WHERE confirmed_at IS NULL \
+                 AND organization_id = '{}' ORDER BY id FOR UPDATE SKIP LOCKED",
+                self.f.organization.as_uuid()
+            ))
+            .await
+    }
+
+    async fn assert_both_erased(&self, report: SweepReport) {
+        assert_eq!(report.skipped_candidates, 0);
+        assert_eq!(report.retention_anonymized, 2);
+        assert_eq!(self.anonymized().await, self.candidates);
+        assert_eq!(self.f.count("application_submissions").await, 0);
+        let others = self.f.ids("SELECT id FROM application_submissions").await;
+        assert_eq!(others.len(), 1, "the other organization keeps its own");
+    }
+}
+
+impl Fixture {
+    /// The IDs `sql` returns, over every organization.
+    async fn ids(&self, sql: &str) -> Vec<uuid::Uuid> {
+        let mut tx = self.app.pool.begin().await.unwrap();
+        sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        let ids = sqlx::query_scalar(sql).fetch_all(&mut *tx).await.unwrap();
+        tx.commit().await.unwrap();
+        ids
+    }
+}
+
+/// Both paths queue their first file deletion only after they locked a submission.
+const HOLD_DELETIONS: &str = "LOCK TABLE object_deletions IN SHARE ROW EXCLUSIVE MODE";
+
+#[tokio::test]
+async fn the_sweep_commits_each_candidate_before_it_claims_the_next() {
+    let t = TwoUnits::new().await;
+    let [_, second_unit] = t.submissions;
+    let (holder, pid) = lock(
+        &t.f,
+        &format!("SELECT id FROM application_submissions WHERE id = '{second_unit}' FOR UPDATE"),
+    )
+    .await;
+    let mut sweep = t.spawn_sweep();
+    testing::until_waiters_on_or_done(&t.f.app.pool, pid, 1, &mut sweep).await;
+
+    assert_eq!(t.anonymized().await, t.candidates[..1]);
+
+    holder.commit().await.unwrap();
+    let report = sweep.await.unwrap();
+    assert_eq!(report.retention_anonymized, 2);
+}
+
+#[tokio::test]
+async fn a_staff_erasure_waits_for_the_sweeps_candidate_and_takes_the_other_unit() {
+    let t = TwoUnits::new().await;
+    let [_, second_unit] = t.submissions;
+    let (holder, pid) = lock(&t.f, HOLD_DELETIONS).await;
+    let mut sweep = t.spawn_sweep();
+    testing::until_waiters_on_or_done(&t.f.app.pool, pid, 1, &mut sweep).await;
+    assert_eq!(t.unlocked().await, [second_unit]);
+    let erasure = t.f.spawn_erasure(&t.admin);
+    testing::until_waiters_on(&t.f.app.pool, pid, 2).await;
+    holder.commit().await.unwrap();
+
+    let response = erasure.await.unwrap();
+    assert_eq!(response.status, 200, "{}", response.text);
+    assert_eq!(response.json(), json!({ "deleted": 1 }));
+    t.assert_both_erased(sweep.await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn the_sweep_waits_for_a_staff_erasure_that_holds_both_units() {
+    let t = TwoUnits::new().await;
+    let (holder, pid) = lock(&t.f, HOLD_DELETIONS).await;
+    let erasure = t.f.spawn_erasure(&t.admin);
+    testing::until_waiters_on(&t.f.app.pool, pid, 1).await;
+    assert_eq!(t.unlocked().await, Vec::<uuid::Uuid>::new());
+    let mut sweep = t.spawn_sweep();
+    testing::until_waiters_on_or_done(&t.f.app.pool, pid, 2, &mut sweep).await;
+    holder.commit().await.unwrap();
+
+    let response = erasure.await.unwrap();
+    assert_eq!(response.status, 200, "{}", response.text);
+    // The confirmed submission is not the staff route's to delete.
+    assert_eq!(response.json(), json!({ "deleted": 2 }));
+    t.assert_both_erased(sweep.await.unwrap()).await;
 }

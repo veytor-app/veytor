@@ -50,6 +50,21 @@ pub async fn open_job(app: &AuthApp, slug: &str) -> Opened {
     )
     .await;
     let owner = common::session_for(&app.pool, organization, owner_id).await;
+    let id = publish_job(app, unit, &owner).await;
+    Opened {
+        organization,
+        unit,
+        owner,
+        job: id,
+    }
+}
+
+/// An approved job of `unit`, and its ID.
+pub async fn publish_job(
+    app: &AuthApp,
+    unit: ats_core::ids::BusinessUnitId,
+    owner: &str,
+) -> String {
     let jobs = format!("/v1/business-units/{unit}/jobs");
     let content = json!({
         "title": "Platform Engineer",
@@ -74,13 +89,13 @@ pub async fn open_job(app: &AuthApp, slug: &str) -> Opened {
         assert!(response.status.is_success(), "{}", response.text);
         response.json()
     };
-    let job = ok(call(&app.router, "POST", &jobs, &owner, Some(content)).await);
+    let job = ok(call(&app.router, "POST", &jobs, owner, Some(content)).await);
     let id = job["id"].as_str().unwrap().to_owned();
     let pending = ok(call(
         &app.router,
         "POST",
         &format!("{jobs}/{id}/submit"),
-        &owner,
+        owner,
         None,
     )
     .await);
@@ -88,16 +103,11 @@ pub async fn open_job(app: &AuthApp, slug: &str) -> Opened {
         &app.router,
         "POST",
         &format!("{jobs}/{id}/approve"),
-        &owner,
+        owner,
         Some(json!({ "approval_id": pending["pending_approval"]["id"] })),
     )
     .await);
-    Opened {
-        organization,
-        unit,
-        owner,
-        job: id,
-    }
+    id
 }
 
 pub async fn fixture() -> Fixture {
