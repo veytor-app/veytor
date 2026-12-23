@@ -124,8 +124,9 @@ struct ApplicationSpec {
     job: usize,
     source: &'static str,
     created: Timestamp,
-    /// Stage picks (any stage, so backward moves and skips) with the seconds after the last.
-    moves: Vec<(usize, i64)>,
+    /// Stage picks (any stage, so backward moves and skips) with their times, so a move lands on
+    /// a period edge as often as a creation does.
+    moves: Vec<(usize, Timestamp)>,
     hired_at_creation: bool,
     anonymized: Option<Timestamp>,
     retention: Timestamp,
@@ -167,7 +168,7 @@ fn application_spec() -> impl Strategy<Value = ApplicationSpec> {
                 Just("referral")
             ],
             time(),
-            proptest::collection::vec((0_usize..16, 0_i64..20 * 86_400), 0..5),
+            proptest::collection::vec((prop_oneof![2 => 0_usize..16, 1 => Just(usize::MAX)], time()), 0..5),
             prop::bool::weighted(0.08),
         ),
         proptest::option::weighted(0.15, time()),
@@ -294,11 +295,17 @@ fn build(history: &History) -> FoldInput {
         } else {
             stages[0]
         };
-        let mut at = spec.created;
-        let mut moves = vec![(first, at)];
-        for (pick, after) in &spec.moves {
-            at = at + (*after).seconds();
-            moves.push((stages[pick % stages.len()], at));
+        let mut moves = vec![(first, spec.created)];
+        let mut later: Vec<_> = spec.moves.iter().filter(|(_, at)| *at > spec.created).collect();
+        later.sort_by_key(|(_, at)| *at);
+        later.dedup_by_key(|(_, at)| *at);
+        for (pick, at) in later {
+            // `usize::MAX` is the hired stage, so hires are common.
+            let stage = match *pick {
+                usize::MAX => stages[stages.len() - 2],
+                pick => stages[pick % stages.len()],
+            };
+            moves.push((stage, *at));
         }
         input.applications.push(Application {
             id: Uuid::new_v4(),
@@ -492,7 +499,7 @@ fn postgres_matches_the_reference_fold() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let (database, pool) = runtime.block_on(database());
     let mut runner = TestRunner::new(Config {
-        cases: 48,
+        cases: 160,
         ..Config::default()
     });
     runner
