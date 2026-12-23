@@ -351,4 +351,24 @@ mod contact_binding_tests {
             binding(phone, Some(("cpf", &[2_u8; 32][..])), None),
         );
     }
+
+    /// The committed vector of ADR 0015 A3, computed outside this code.
+    #[test]
+    fn the_offer_recipient_tag_matches_its_vector_and_changes_with_each_input() {
+        let keys = DigestKeys::parse_for_tests(KEY).unwrap();
+        let organization = OrganizationId::from_uuid(uuid::Uuid::from_u128(
+            0x0000_0000_0000_4000_8000_0000_0000_0001,
+        ));
+        let offer = uuid::Uuid::from_u128(0x0000_0000_0000_4000_8000_0000_0000_0002);
+        let binding = "b3b3eb676be41916549907d2bb5e26cb19c7b9bce2383da5316158aee06113b6";
+        let tag = keys.offer_recipient_tag(organization, offer, 1, binding);
+        assert_eq!(hex::encode(tag), "fd6179f027e4714126a65ca9d41e8ba5");
+        for other in [
+            keys.offer_recipient_tag(organization, uuid::Uuid::from_u128(3), 1, binding),
+            keys.offer_recipient_tag(organization, offer, 2, binding),
+            keys.offer_recipient_tag(organization, offer, 1, "other"),
+        ] {
+            assert_ne!(other, tag);
+        }
+    }
 }

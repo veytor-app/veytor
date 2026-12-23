@@ -304,6 +304,18 @@ pub async fn tenant_tx(pool: &PgPool, organization_id: OrganizationId) -> Tenant
         .expect("begin")
 }
 
+/// The guarded `READ COMMITTED` transaction of ADR 0007 §1, for a test that holds a guarded
+/// write open while a second one waits for its locks.
+pub async fn guarded_tenant_tx(
+    pool: &PgPool,
+    organization_id: OrganizationId,
+    lock_timeout: std::time::Duration,
+) -> TenantTx {
+    TenantTx::begin_guarded(pool, &TenantScope::new(organization_id), lock_timeout)
+        .await
+        .expect("begin")
+}
+
 /// A tenant transaction of `organization_id` in which row-level security lets every row
 /// through, so that only the repositories' explicit filters separate organizations and units.
 /// Proves those filters through the repository API (REL-01).

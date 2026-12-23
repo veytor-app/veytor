@@ -5,10 +5,17 @@ mod common;
 
 use ats_core::auth::OrgRole;
 use ats_core::auth::permissions::{ApiKeyGrant, BusinessUnitRole};
-use ats_core::ids::{ApiKeyId, BusinessUnitId, JobOfferId, OrganizationId, UserId};
+use ats_core::ids::{
+    ApiKeyId, ApplicationId, BusinessUnitId, JobId, JobOfferId, JobOpeningId, OrganizationId,
+    PipelineStageId, UserId,
+};
+use ats_core::jobs::workflow;
 use ats_core::offers::{self, Context, OfferError};
+use ats_core::pipeline::applications::{ApplicationError, Move, MoveItem, move_stage};
 use ats_core::repo::candidates::CreatedBy;
+use ats_core::tenancy::TenantTx;
 use ats_core::testing;
+use ats_workers::stage_entry::{StageEntryJob, StageEntrySettings};
 use proptest::prelude::*;
 use proptest::test_runner::{Config, TestRunner};
 use serde_json::{Value, json};
@@ -318,17 +325,80 @@ impl World {
             .await
     }
 
+    fn context<'a>(
+        &self,
+        keys: &'a ats_core::candidates::identity::DigestKeys,
+        actor: CreatedBy,
+    ) -> Context<'a> {
+        Context {
+            unit: self.unit,
+            actor,
+            keys,
+            trace_id: None,
+            now: common::start_time(),
+        }
+    }
+
+    /// The staff export of a candidate and, with `portal`, their own.
+    async fn exports(&self, candidate: &str, portal: bool) -> Vec<TestResponse> {
+        let path = format!("{}/candidates/{candidate}/export", self.base());
+        let staff = self.call(&self.owner.token, "POST", &path, None).await;
+        assert_status(&staff, 200);
+        let mut exports = vec![staff];
+        if portal {
+            // A session proves the key held now, so each export signs in again.
+            let id = ats_core::ids::CandidateId::from_uuid(candidate.parse().unwrap());
+            let email = testing::system_scalar(
+                &self.app.pool,
+                &format!("SELECT email FROM candidates WHERE id = '{id}'"),
+            )
+            .await;
+            let evidence = format!("{}@ats.veytor.test", uuid::Uuid::new_v4());
+            let now = common::start_time();
+            let (session, token) = if email.is_some() {
+                testing::insert_portal_session(
+                    &self.app.pool,
+                    self.org,
+                    self.unit,
+                    id,
+                    &evidence,
+                    now,
+                )
+                .await
+            } else {
+                testing::insert_phone_portal_session(
+                    &self.app.pool,
+                    self.org,
+                    self.unit,
+                    id,
+                    &evidence,
+                    now,
+                )
+                .await
+            };
+            let mut request = common::portal::unbound_portal_request(
+                "GET",
+                "/v1/portal/export",
+                Some(token.cookie_value()),
+                None,
+                common::PEER,
+            );
+            request.headers_mut().insert(
+                "talvoro-portal-session-reference",
+                session.to_string().parse().unwrap(),
+            );
+            let own = common::send(&self.app.router, request).await;
+            assert_status(&own, 200);
+            exports.push(own);
+        }
+        exports
+    }
+
     /// The test-only send of the next slice's route: the same core transition.
     async fn send(&self, offer: &Value, actor: CreatedBy) -> Result<(), OfferError> {
         let keys = testing::digest_keys();
         let mut tx = testing::tenant_tx(&self.app.pool, self.org).await;
-        let ctx = Context {
-            unit: self.unit,
-            actor,
-            keys: &keys,
-            trace_id: None,
-            now: common::start_time(),
-        };
+        let ctx = self.context(&keys, actor);
         let id = JobOfferId::from_uuid(text(&offer["id"]).parse().unwrap());
         offers::send(&mut tx, &ctx, id).await?;
         tx.commit().await.unwrap();
@@ -703,6 +773,28 @@ async fn an_approval_binds_the_recipient_the_approver_read() {
             409,
             "offer-recipient-changed",
         );
+        // Nor is a tag of another offer.
+        let neighbour = world.apply().await;
+        let neighbour = world
+            .pending(&neighbour, 2, &[world.manager.id, second.id])
+            .await;
+        let foreign = json!({
+            "revision": again["revision"],
+            "recipient_tag": neighbour["recipient"]["tag"],
+        });
+        assert_problem(
+            &world
+                .op(&world.manager.token, &again, "approve", Some(foreign))
+                .await,
+            409,
+            "offer-recipient-changed",
+        );
+        assert_status(
+            &world
+                .op(&world.recruiter.token, &neighbour, "withdraw", None)
+                .await,
+            200,
+        );
         assert_status(&world.approve(&world.manager.token, &again).await, 200);
         let approved = assert_status(&world.approve(&second.token, &again).await, 200);
         assert_eq!(approved["status"], "approved");
@@ -822,6 +914,128 @@ async fn an_approver_sees_and_decides_only_while_they_hold_the_permission() {
 }
 
 #[tokio::test]
+async fn an_approver_loses_a_unit_with_its_membership_or_its_permission() {
+    let mut world = World::new().await;
+    let first_unit = world.unit;
+    let other_unit = testing::create_business_unit(&world.app.pool, world.org, "Other").await;
+    testing::system_execute(
+        &world.app.pool,
+        &format!("UPDATE business_units SET country_code = 'US' WHERE id = '{other_unit}'"),
+    )
+    .await;
+    for (user, role) in [
+        (world.manager.id, BusinessUnitRole::HiringManager),
+        (world.recruiter.id, BusinessUnitRole::Recruiter),
+    ] {
+        testing::insert_membership(&world.app.pool, world.org, user, other_unit, role).await;
+    }
+    let applied = world.apply().await;
+    let first = world.pending(&applied, 0, &[world.manager.id]).await;
+    world.unit = other_unit;
+    world.job = world.open_job(1).await;
+    let applied = world.apply().await;
+    let second = world.pending(&applied, 0, &[world.manager.id]).await;
+
+    let mine = "/v1/me/offer-approvals";
+    let listed = |world: &World| {
+        let token = world.manager.token.clone();
+        let router = world.app.router.clone();
+        async move {
+            let response = call(&router, "GET", mine, &token, None).await;
+            let body = assert_status(&response, 200);
+            let mut ids: Vec<String> = body["items"]
+                .as_array()
+                .expect("items")
+                .iter()
+                .map(|item| text(&item["id"]))
+                .collect();
+            ids.sort();
+            ids
+        }
+    };
+    let mut both = vec![text(&first["id"]), text(&second["id"])];
+    both.sort();
+    assert_eq!(listed(&world).await, both);
+
+    // The permission is lowered in one unit: only the other unit's offer remains.
+    let membership = format!(
+        "user_id = '{}' AND business_unit_id = '{first_unit}'",
+        world.manager.id
+    );
+    testing::system_execute(
+        &world.app.pool,
+        &format!("UPDATE business_unit_memberships SET role = 'interviewer' WHERE {membership}"),
+    )
+    .await;
+    assert_eq!(listed(&world).await, [text(&second["id"])]);
+
+    // Only the membership is removed; the account stays active.
+    testing::system_execute(
+        &world.app.pool,
+        &format!(
+            "DELETE FROM business_unit_memberships
+             WHERE user_id = '{}' AND business_unit_id = '{other_unit}'",
+            world.manager.id
+        ),
+    )
+    .await;
+    assert_eq!(listed(&world).await, Vec::<String>::new());
+    assert_problem(
+        &world.approve(&world.manager.token, &second).await,
+        403,
+        "forbidden",
+    );
+}
+
+/// Spec §7.5: the letter names the unit as public job pages do, never by its internal name.
+#[tokio::test]
+async fn the_letter_shows_the_public_name_of_the_unit() {
+    let world = World::new().await;
+    let count = |sql: String| {
+        let pool = world.app.pool.clone();
+        async move { testing::system_scalar(&pool, &sql).await.expect("a value") }
+    };
+    let organization = count(format!(
+        "SELECT name FROM organizations WHERE id = '{}'",
+        world.org
+    ))
+    .await;
+    testing::system_execute(
+        &world.app.pool,
+        &format!(
+            "UPDATE business_units SET name = 'internal-canary' WHERE id = '{}'",
+            world.unit
+        ),
+    )
+    .await;
+    for (opening, branding, shown) in [
+        (0, "{}", organization.as_str()),
+        (1, r#"{"display_name": ""}"#, organization.as_str()),
+        (2, r#"{"display_name": "Acme Talent"}"#, "Acme Talent"),
+    ] {
+        testing::system_execute(
+            &world.app.pool,
+            &format!(
+                "UPDATE business_units SET branding_config = '{branding}' WHERE id = '{}'",
+                world.unit
+            ),
+        )
+        .await;
+        let applied = world.apply().await;
+        let mut body = world.draft_body(opening, &[world.manager.id]);
+        body["letter_body"] =
+            json!("Join {business_unit_name}. Pay {base_salary} from {start_date}.");
+        let uri = world.offers_of(&applied);
+        let recruiter = &world.recruiter.token;
+        let draft = assert_status(&world.call(recruiter, "POST", &uri, Some(body)).await, 201);
+        let pending = world.submit(&draft).await;
+        let letter = text(&pending["rendered_letter"]);
+        assert!(letter.starts_with(&format!("Join {shown}.")), "{letter}");
+        assert!(!letter.contains("internal-canary"), "{letter}");
+    }
+}
+
+#[tokio::test]
 async fn a_live_offer_and_the_rejected_stage_exclude_each_other() {
     let world = World::new().await;
     let applied = world.apply().await;
@@ -909,31 +1123,6 @@ async fn a_live_offer_and_the_rejected_stage_exclude_each_other() {
 }
 
 #[tokio::test]
-async fn a_submit_racing_a_rejection_commits_exactly_one() {
-    let world = World::on(AuthApp::with_repeatable_read(None).await).await;
-    for _ in 0..4 {
-        let applied = world.apply().await;
-        let draft = world.draft(&applied, 0, &[world.manager.id]).await;
-        let (submit, movement) = tokio::join!(
-            world.op(&world.recruiter.token, &draft, "submit", None),
-            world.move_to(&applied, "rejected")
-        );
-        if submit.status == 200 {
-            assert_problem(&movement, 409, "offer-live");
-        } else {
-            assert_problem(&submit, 409, "offer-state-conflict");
-            assert_status(&movement, 200);
-        }
-        assert_status(
-            &world
-                .op(&world.recruiter.token, &draft, "withdraw", None)
-                .await,
-            200,
-        );
-    }
-}
-
-#[tokio::test]
 async fn a_live_offer_holds_its_opening_and_its_job() {
     let world = World::new().await;
     let applied = world.apply().await;
@@ -983,29 +1172,258 @@ async fn a_live_offer_holds_its_opening_and_its_job() {
     assert_status(&world.call(owner, "POST", &held[1], None).await, 200);
 }
 
-#[tokio::test]
-async fn a_submit_racing_a_job_closure_never_leaves_an_offer_on_a_closed_job() {
-    for close_first in [false, true] {
-        let world = World::on(AuthApp::with_repeatable_read(None).await).await;
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum OfferOp {
+    Submit,
+    Send,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Transition {
+    Fill,
+    Cancel,
+    Unpublish,
+    Close,
+    Reject,
+}
+
+/// One offer operation and one job-side transition on the same application and opening.
+struct Race {
+    world: World,
+    applied: Applied,
+    offer: Value,
+    rejected: Value,
+}
+
+/// Long enough that a held transaction never times its waiter out before it commits.
+const HELD: std::time::Duration = std::time::Duration::from_secs(30);
+
+impl Race {
+    async fn arrange(mut world: World, op: OfferOp) -> Self {
+        world.job = world.open_job(2).await;
         let applied = world.apply().await;
-        let draft = world.draft(&applied, 0, &[world.manager.id]).await;
-        let close = format!("{}/close", world.job_uri());
-        let submit = world.op(&world.recruiter.token, &draft, "submit", None);
-        let closing = world.call(&world.owner.token, "POST", &close, None);
-        let (submit, closing) = if close_first {
-            let (closing, submit) = tokio::join!(closing, submit);
-            (submit, closing)
-        } else {
-            tokio::join!(submit, closing)
-        };
-        assert_eq!(
-            usize::from(submit.status == 200) + usize::from(closing.status == 200),
-            1,
-            "{} {}",
-            submit.text,
-            closing.text
-        );
+        let mut offer = world.draft(&applied, 0, &[world.manager.id]).await;
+        if op == OfferOp::Send {
+            let pending = world.submit(&offer).await;
+            offer = assert_status(&world.approve(&world.manager.token, &pending).await, 200);
+        }
+        let current = world.application(&applied).await;
+        let rejected = json!({
+            "from_stage_id": current["stage_id"],
+            "to_stage_id": world.stage("rejected").await,
+            "expected_revision": current["revision"],
+        });
+        Self {
+            world,
+            applied,
+            offer,
+            rejected,
+        }
     }
+
+    fn offer_id(&self) -> JobOfferId {
+        JobOfferId::from_uuid(text(&self.offer["id"]).parse().unwrap())
+    }
+
+    /// Runs `op` in `tx`, which stays open and keeps its locks.
+    async fn offer_op(&self, tx: &mut TenantTx, op: OfferOp) -> Result<(), OfferError> {
+        let keys = testing::digest_keys();
+        let ctx = self
+            .world
+            .context(&keys, CreatedBy::User(self.world.recruiter.id));
+        match op {
+            OfferOp::Submit => offers::submit(tx, &ctx, self.offer_id()).await,
+            OfferOp::Send => offers::send(tx, &ctx, self.offer_id()).await,
+        }
+    }
+
+    /// Runs `transition` through the core in `tx`, which stays open and keeps its locks, also
+    /// when the transition is refused. Returns whether it was accepted.
+    async fn transition_in(&self, tx: &mut TenantTx, transition: Transition) -> bool {
+        let world = &self.world;
+        let job = JobId::from_uuid(text(&world.job["id"]).parse().unwrap());
+        let opening = JobOpeningId::from_uuid(world.opening(0).parse().unwrap());
+        let ctx = workflow::Context {
+            unit: world.unit,
+            by: CreatedBy::User(world.owner.id),
+            trace_id: None,
+            now: common::start_time(),
+        };
+        let result = match transition {
+            Transition::Fill => workflow::openings::fill(tx, &ctx, job, opening).await,
+            Transition::Cancel => workflow::openings::cancel(tx, &ctx, job, opening).await,
+            Transition::Unpublish => workflow::unpublish(tx, &ctx, job).await,
+            Transition::Close => workflow::close(tx, &ctx, job).await,
+            Transition::Reject => return self.reject_in(tx).await,
+        };
+        match result {
+            Ok(_) => true,
+            Err(workflow::WorkflowError::OfferHoldsOpening) => false,
+            Err(error) => panic!("{transition:?}: {error:?}"),
+        }
+    }
+
+    async fn reject_in(&self, tx: &mut TenantTx) -> bool {
+        let world = &self.world;
+        let queue = StageEntryJob::build(
+            world.app.pool.clone(),
+            StageEntrySettings {
+                sender: None,
+                clock: world.app.clock.clone(),
+                public_origin: None,
+                lock_timeout: HELD,
+                send_deadline: HELD,
+            },
+        )
+        .await
+        .expect("queue");
+        let id = |value: &Value| text(value).parse::<uuid::Uuid>().unwrap();
+        let movement = Move {
+            job: None,
+            to_stage: PipelineStageId::from_uuid(id(&self.rejected["to_stage_id"])),
+            items: vec![MoveItem {
+                application: ApplicationId::from_uuid(self.applied.application.parse().unwrap()),
+                from_stage: PipelineStageId::from_uuid(id(&self.rejected["from_stage_id"])),
+                expected_revision: self.rejected["expected_revision"].as_i64().unwrap(),
+            }],
+            moved_by: CreatedBy::User(world.owner.id),
+            trace_id: None,
+            at: common::start_time(),
+        };
+        match move_stage(tx, world.unit, movement, &queue).await {
+            Ok(_) => true,
+            Err(ApplicationError::OfferLive(_)) => false,
+            Err(error) => panic!("{error:?}"),
+        }
+    }
+
+    /// The transition as the API takes it.
+    async fn transition(&self, transition: Transition) -> TestResponse {
+        let world = &self.world;
+        let job = world.job_uri();
+        let opening = world.opening(0);
+        let (uri, body) = match transition {
+            Transition::Fill => (format!("{job}/openings/{opening}/fill"), None),
+            Transition::Cancel => (format!("{job}/openings/{opening}/cancel"), None),
+            Transition::Unpublish => (format!("{job}/unpublish"), None),
+            Transition::Close => (format!("{job}/close"), None),
+            Transition::Reject => (
+                format!(
+                    "{}/applications/{}/move-stage",
+                    world.base(),
+                    self.applied.application
+                ),
+                Some(self.rejected.clone()),
+            ),
+        };
+        world.call(&world.owner.token, "POST", &uri, body).await
+    }
+
+    async fn held_tx(&self) -> (TenantTx, i32) {
+        let mut tx = testing::guarded_tenant_tx(&self.world.app.pool, self.world.org, HELD).await;
+        let pid = testing::backend_pid(&mut tx).await;
+        (tx, pid)
+    }
+
+    /// The offer operation commits first and the transition waits for it.
+    async fn offer_first(&self, op: OfferOp, transition: Transition) {
+        let (mut held, pid) = self.held_tx().await;
+        self.offer_op(&mut held, op).await.expect("the offer");
+        let pool = &self.world.app.pool;
+        let (response, ()) = tokio::join!(self.transition(transition), async {
+            testing::until_waiters_on(pool, pid, 1).await;
+            held.commit().await.unwrap();
+        });
+        let problem = match transition {
+            Transition::Reject => "offer-live",
+            _ => "job-state-conflict",
+        };
+        assert_problem(&response, 409, problem);
+    }
+
+    /// The transition ends first and the offer operation waits for it. An approved offer
+    /// already holds its opening, so a send wins in this order too.
+    async fn transition_first(&self, op: OfferOp, transition: Transition) {
+        let (mut held, pid) = self.held_tx().await;
+        let accepted = self.transition_in(&mut held, transition).await;
+        assert_eq!(accepted, op == OfferOp::Submit, "{op:?} {transition:?}");
+        let pool = &self.world.app.pool;
+        let commit = async {
+            testing::until_waiters_on(pool, pid, 1).await;
+            held.commit().await.unwrap();
+        };
+        match op {
+            OfferOp::Submit => {
+                let world = &self.world;
+                let submit = world.op(&world.recruiter.token, &self.offer, "submit", None);
+                let (response, ()) = tokio::join!(submit, commit);
+                let problem = match transition {
+                    Transition::Reject => "offer-state-conflict",
+                    _ => "job-state-conflict",
+                };
+                assert_problem(&response, 409, problem);
+            }
+            OfferOp::Send => {
+                let (mut tx, _) = self.held_tx().await;
+                let (sent, ()) = tokio::join!(self.offer_op(&mut tx, op), commit);
+                sent.expect("the send");
+                tx.commit().await.unwrap();
+            }
+        }
+    }
+}
+
+/// ADR 0015 A1: submit and first dispatch against each job-side transition and against a move
+/// to `rejected`, in both orders, on two connections. The first transaction stays open until
+/// the second waits for it, and exactly one succeeds.
+#[tokio::test]
+async fn an_offer_operation_and_a_job_side_transition_commit_exactly_one() {
+    let mut world = World::on(AuthApp::with_repeatable_read(None).await).await;
+    for op in [OfferOp::Submit, OfferOp::Send] {
+        for transition in [
+            Transition::Fill,
+            Transition::Cancel,
+            Transition::Unpublish,
+            Transition::Close,
+            Transition::Reject,
+        ] {
+            for offer_wins in [true, false] {
+                let race = Race::arrange(world, op).await;
+                if offer_wins {
+                    race.offer_first(op, transition).await;
+                } else {
+                    race.transition_first(op, transition).await;
+                }
+                // Release the candidate's offer before the next case.
+                let live = &race.world;
+                live.op(&live.recruiter.token, &race.offer, "withdraw", None)
+                    .await;
+                world = race.world;
+            }
+        }
+    }
+
+    // A waiter that outlasts its lock timeout gets the retryable 503, in either direction.
+    let race = Race::arrange(world, OfferOp::Submit).await;
+    let (mut held, _) = race.held_tx().await;
+    race.offer_op(&mut held, OfferOp::Submit)
+        .await
+        .expect("submit");
+    let response = race.transition(Transition::Close).await;
+    assert_problem(&response, 503, "service-unavailable");
+    assert!(response.headers.contains_key("retry-after"));
+    held.commit().await.unwrap();
+
+    let race = Race::arrange(race.world, OfferOp::Submit).await;
+    let (mut held, _) = race.held_tx().await;
+    assert!(race.transition_in(&mut held, Transition::Close).await);
+    let world = &race.world;
+    let response = world
+        .op(&world.recruiter.token, &race.offer, "submit", None)
+        .await;
+    assert_problem(&response, 503, "service-unavailable");
+    assert!(response.headers.contains_key("retry-after"));
+    held.commit().await.unwrap();
 }
 
 #[tokio::test]
@@ -1043,13 +1461,17 @@ async fn only_a_sent_offer_is_exported_and_erasure_clears_every_offer() {
     ] {
         let mut world = World::new().await;
         let states = ["draft", "pending", "approved", "sent", "withdrawn"];
-        let mut applied = world.apply_with(contact).await;
+        let mut applied = world.apply_with(contact.clone()).await;
         let candidate = applied.candidate.clone();
         let mut digests = Vec::new();
+        let mut sent_job = None;
         for (index, state) in states.into_iter().enumerate() {
             if index > 0 {
                 world.job = world.open_job(1).await;
                 applied = world.apply_existing(candidate.clone()).await;
+            }
+            if state == "sent" {
+                sent_job = Some(world.job.clone());
             }
             let mut body = world.draft_body(0, &[world.manager.id]);
             body["base_salary_cents"] = json!(13_111_100 + index);
@@ -1085,21 +1507,62 @@ async fn only_a_sent_offer_is_exported_and_erasure_clears_every_offer() {
             }
         }
 
-        let path = format!("{}/candidates/{candidate}/export", world.base());
-        let export = world.call(&world.owner.token, "POST", &path, None).await;
-        assert_status(&export, 200);
-        for (index, state) in states.into_iter().enumerate() {
-            let pay = (13_111_100 + index).to_string();
-            assert_eq!(export.text.contains(&pay), state == "sent", "{state} pay");
-            let letter = format!("canary-{state}");
-            assert_eq!(
-                export.text.contains(&letter),
-                state == "sent",
-                "{state} letter"
-            );
+        // A candidate with only a LinkedIn URL has no way into the portal.
+        let portal = contact.get("linkedin_url").is_none();
+        for export in world.exports(&candidate, portal).await {
+            for (index, state) in states.into_iter().enumerate() {
+                let pay = (13_111_100 + index).to_string();
+                assert_eq!(export.text.contains(&pay), state == "sent", "{state} pay");
+                let letter = format!("canary-{state}");
+                assert_eq!(
+                    export.text.contains(&letter),
+                    state == "sent",
+                    "{state} letter"
+                );
+            }
+            assert!(!export.text.contains("canary-comment"));
+            assert_eq!(export.json()["offers_status"], "complete");
         }
-        assert!(!export.text.contains("canary-comment"));
-        assert_eq!(export.json()["offers_status"], "complete");
+
+        // Sent to an address the candidate no longer holds, the offer is withheld.
+        let (change, back) = match (contact.get("email"), contact.get("phone")) {
+            (Some(email), _) => (
+                json!({ "email": "elsewhere@example.com" }),
+                json!({ "email": email }),
+            ),
+            (None, Some(phone)) => (
+                json!({ "phone": "+15125550199" }),
+                json!({ "phone": phone }),
+            ),
+            (None, None) => (
+                json!({ "linkedin_url": "https://www.linkedin.com/in/elsewhere" }),
+                json!({ "linkedin_url": contact["linkedin_url"] }),
+            ),
+        };
+        let uri = format!("{}/candidates/{candidate}", world.base());
+        for (body, listed, status) in [(change, 0, "partial"), (back, 1, "complete")] {
+            let owner = &world.owner.token;
+            assert_status(&world.call(owner, "PATCH", &uri, Some(body)).await, 200);
+            for export in world.exports(&candidate, portal).await {
+                let body = export.json();
+                assert_eq!(body["offers"].as_array().unwrap().len(), listed, "{body}");
+                assert_eq!(body["offers_status"], status);
+                assert_eq!(export.text.contains("canary-sent"), listed == 1);
+                assert_eq!(export.text.contains("13111103"), listed == 1);
+            }
+        }
+
+        // Another application's offer waits for the opening the sent offer holds.
+        world.job = sent_job.expect("the sent offer's job");
+        let waiting = world.apply().await;
+        let waiting = world.draft(&waiting, 0, &[world.manager.id]).await;
+        assert_problem(
+            &world
+                .op(&world.recruiter.token, &waiting, "submit", None)
+                .await,
+            409,
+            "job-state-conflict",
+        );
 
         let path = format!("{}/candidates/{candidate}/erasure", world.base());
         let body = json!({ "confirm": true });
@@ -1109,6 +1572,15 @@ async fn only_a_sent_offer_is_exported_and_erasure_clears_every_offer() {
         assert_status(&erased, 200);
         // The unit's Country Pack holds the records, so the erasure waits for the hold to end.
         assert_eq!(erased.json()["status"], "scheduled");
+        // The waiting candidate stays active, so the sweep's retention step keeps their draft.
+        testing::system_execute(
+            &world.app.pool,
+            &format!(
+                "UPDATE candidates SET last_activity_at = last_activity_at + interval '2 years'
+                 WHERE id <> '{candidate}'"
+            ),
+        )
+        .await;
         world
             .app
             .clock
@@ -1127,7 +1599,7 @@ async fn only_a_sent_offer_is_exported_and_erasure_clears_every_offer() {
         assert_eq!(swept.scheduled_erasures, 1);
 
         let offers = testing::snapshot(&world.app.pool, "job_offers").await;
-        assert_eq!(offers.len(), states.len());
+        assert_eq!(offers.len(), states.len() + 1);
         let approvals = testing::snapshot(&world.app.pool, "offer_approvals").await;
         let audit = testing::snapshot(&world.app.pool, "audit_logs").await;
         let stored = [offers.join("\n"), approvals.join("\n"), audit.join("\n")].join("\n");
@@ -1162,6 +1634,17 @@ async fn only_a_sent_offer_is_exported_and_erasure_clears_every_offer() {
                 .as_deref(),
             Some("0")
         );
+
+        // Erasure freed the opening. The sessions of a year ago have expired, so the core
+        // submits.
+        let keys = testing::digest_keys();
+        let mut tx = testing::tenant_tx(&world.app.pool, world.org).await;
+        let ctx = world.context(&keys, CreatedBy::User(world.recruiter.id));
+        let id = JobOfferId::from_uuid(text(&waiting["id"]).parse().unwrap());
+        offers::submit(&mut tx, &ctx, id)
+            .await
+            .expect("the opening is free");
+        tx.commit().await.unwrap();
     }
 }
 
@@ -1176,7 +1659,7 @@ async fn a_candidate_without_an_email_goes_through_the_whole_gate() {
     .into_iter()
     .enumerate()
     {
-        let applied = world.apply_with(contact).await;
+        let applied = world.apply_with(contact.clone()).await;
         let draft = world.draft(&applied, opening, &[world.manager.id]).await;
         let uri = world.offer_uri(&draft);
         let edit = json!({ "base_salary_cents": 12_500_000 });

@@ -38,6 +38,7 @@ use crate::routes::jobs::{
     ApprovalDecisionName, CreatedByBody, JobBody, SalaryPeriodName, body, created_by_body, job_id,
     require_manage,
 };
+use crate::routes::team::database_error;
 
 /// Withdraw the submission the caller saw.
 #[derive(Debug, Deserialize, ToSchema)]
@@ -267,6 +268,15 @@ fn conflict(err: WorkflowError) -> ApiError {
     }
 }
 
+/// [`conflict`] for a transition that shares the job's lock with offers (offers spec §7.14): its
+/// lock waits are bounded (ADR 0007 §1), and the answer carries the configured wait.
+fn guarded_conflict(err: WorkflowError, lock_timeout: std::time::Duration) -> ApiError {
+    match err {
+        WorkflowError::Db(err) => database_error(err, lock_timeout),
+        other => conflict(other),
+    }
+}
+
 /// Commits the transition and answers with the job.
 async fn respond(
     mut tx: TenantTx,
@@ -396,6 +406,7 @@ pub async fn withdraw_job(
         (status = 403, description = "Forbidden: the caller may not read the unit or lacks `jobs.manage` in it; or CSRF Rejected: `Origin` is missing or not the public origin.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), or no such job in the unit.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 409, description = "Job State Conflict: the job's or the opening's status does not allow the operation. `detail` names the status.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Retryable lock timeout.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn unpublish_job(
@@ -405,12 +416,12 @@ pub async fn unpublish_job(
     Path((_, raw_id)): Path<(String, String)>,
 ) -> Result<Json<JobBody>, ApiError> {
     let id = job_id(&raw_id)?;
-    let mut tx = scope.ctx.tenant_write_committed().await?;
+    let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
     require_manage(&mut tx, &scope, id).await?;
     let ctx = context(&state, &request_id, &scope);
     let done = workflow::unpublish(&mut tx, &ctx, id)
         .await
-        .map_err(conflict)?;
+        .map_err(|error| guarded_conflict(error, state.lock_timeout))?;
     respond(tx, &scope, done, "unpublish").await
 }
 
@@ -433,6 +444,7 @@ pub async fn unpublish_job(
         (status = 403, description = "Forbidden: the caller may not read the unit or lacks `jobs.manage` in it; or CSRF Rejected: `Origin` is missing or not the public origin.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), or no such job in the unit.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 409, description = "Job State Conflict: the job's or the opening's status does not allow the operation. `detail` names the status.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Retryable lock timeout.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn close_job(
@@ -442,10 +454,12 @@ pub async fn close_job(
     Path((_, raw_id)): Path<(String, String)>,
 ) -> Result<Json<JobBody>, ApiError> {
     let id = job_id(&raw_id)?;
-    let mut tx = scope.ctx.tenant_write_committed().await?;
+    let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
     require_manage(&mut tx, &scope, id).await?;
     let ctx = context(&state, &request_id, &scope);
-    let done = workflow::close(&mut tx, &ctx, id).await.map_err(conflict)?;
+    let done = workflow::close(&mut tx, &ctx, id)
+        .await
+        .map_err(|error| guarded_conflict(error, state.lock_timeout))?;
     respond(tx, &scope, done, "close").await
 }
 
@@ -605,6 +619,7 @@ pub async fn list_job_approvals(
         (status = 403, description = "Forbidden: the caller may not read the unit or lacks `jobs.manage` in it; or CSRF Rejected: `Origin` is missing or not the public origin.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), no such job in the unit, or no such opening in the job.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 409, description = "Job State Conflict: the job's or the opening's status does not allow the operation. `detail` names the status.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Retryable lock timeout.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn fill_job_opening(
@@ -615,12 +630,12 @@ pub async fn fill_job_opening(
 ) -> Result<Json<JobBody>, ApiError> {
     let id = job_id(&raw_id)?;
     let opening = opening_id(&raw_opening)?;
-    let mut tx = scope.ctx.tenant_write_committed().await?;
+    let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
     require_manage(&mut tx, &scope, id).await?;
     let ctx = context(&state, &request_id, &scope);
     let done = openings::fill(&mut tx, &ctx, id, opening)
         .await
-        .map_err(conflict)?;
+        .map_err(|error| guarded_conflict(error, state.lock_timeout))?;
     respond(tx, &scope, done, "opening fill").await
 }
 
@@ -645,6 +660,7 @@ pub async fn fill_job_opening(
         (status = 403, description = "Forbidden: the caller may not read the unit or lacks `jobs.manage` in it; or CSRF Rejected: `Origin` is missing or not the public origin.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), no such job in the unit, or no such opening in the job.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 409, description = "Job State Conflict: the job's or the opening's status does not allow the operation. `detail` names the status.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Retryable lock timeout.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn cancel_job_opening(
@@ -655,12 +671,12 @@ pub async fn cancel_job_opening(
 ) -> Result<Json<JobBody>, ApiError> {
     let id = job_id(&raw_id)?;
     let opening = opening_id(&raw_opening)?;
-    let mut tx = scope.ctx.tenant_write_committed().await?;
+    let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
     require_manage(&mut tx, &scope, id).await?;
     let ctx = context(&state, &request_id, &scope);
     let done = openings::cancel(&mut tx, &ctx, id, opening)
         .await
-        .map_err(conflict)?;
+        .map_err(|error| guarded_conflict(error, state.lock_timeout))?;
     respond(tx, &scope, done, "opening cancel").await
 }
 

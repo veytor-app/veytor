@@ -590,6 +590,12 @@ async fn letter_values(
         .await?
         .ok_or(OfferError::NotFound)?;
     let location = &job.content.location;
+    // The name public job pages show (spec §7.5): the unit's own name is internal.
+    let business_unit_name = unit
+        .branding_config
+        .display_name
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| organization.name.clone());
     let mut values = BTreeMap::from([
         (
             "candidate_name",
@@ -597,7 +603,7 @@ async fn letter_values(
         ),
         ("job_title", job.content.title.clone()),
         ("organization_name", organization.name),
-        ("business_unit_name", unit.name),
+        ("business_unit_name", business_unit_name),
         ("contract_type", contract_label.to_owned()),
         (
             "work_location",
