@@ -6,7 +6,8 @@ use sqlx::types::Json;
 use uuid::Uuid;
 
 use crate::db::DbError;
-use crate::ids::{BusinessUnitId, CandidateId};
+use crate::ids::{BusinessUnitId, CandidateId, ChannelAccountId};
+use crate::messaging::ChannelKind;
 use crate::repo::{micros, tenant_sql};
 use crate::tenancy::TenantTx;
 
@@ -117,4 +118,73 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id 
             .await?;
     }
     Ok(())
+}
+
+/// What routing reads about an application.
+#[derive(sqlx::FromRow)]
+pub(crate) struct RoutedApplication {
+    pub country_code: String,
+    pub email: Option<String>,
+    pub phone: Option<String>,
+}
+
+/// The job country and candidate contacts of `application` in `unit`, or `None` (also for
+/// another organization's).
+pub(crate) async fn routed_application(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    application: Uuid,
+) -> Result<Option<RoutedApplication>, DbError> {
+    const APPLICATION: &str = "SELECT j.location_country_code AS country_code, c.email, c.phone
+FROM applications a
+JOIN jobs j ON (j.organization_id, j.business_unit_id, j.id) =
+    (a.organization_id, a.business_unit_id, a.job_id)
+JOIN candidates c ON (c.organization_id, c.business_unit_id, c.id) =
+    (a.organization_id, a.business_unit_id, a.candidate_id)
+WHERE /*tenant*/a.organization_id = $1 AND a.business_unit_id = $2 AND a.id = $3";
+    Ok(sqlx::query_as(&tenant_sql(APPLICATION))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(application)
+        .fetch_optional(tx.conn())
+        .await?)
+}
+
+/// The suppression of an address: `None` when there is none, and the unit that created it
+/// (`None` when no unit is known) otherwise.
+pub(crate) async fn suppression(
+    tx: &mut TenantTx,
+    channel: ChannelKind,
+    address_hash: &[u8; 32],
+) -> Result<Option<Option<BusinessUnitId>>, DbError> {
+    const SUPPRESSION: &str = "SELECT business_unit_id FROM messaging_suppressions
+WHERE /*tenant*/organization_id = $1 AND channel = $2 AND address_hash = $3";
+    let unit: Option<Option<Uuid>> = sqlx::query_scalar(&tenant_sql(SUPPRESSION))
+        .bind(tx.organization_id().as_uuid())
+        .bind(channel.as_str())
+        .bind(&address_hash[..])
+        .fetch_optional(tx.conn())
+        .await?;
+    Ok(unit.map(|unit| unit.map(BusinessUnitId::from_uuid)))
+}
+
+/// Whether an open session of another application, in any unit, holds the address on the
+/// account.
+pub(crate) async fn address_in_use(
+    tx: &mut TenantTx,
+    account: ChannelAccountId,
+    address_hash: &[u8; 32],
+    application: Uuid,
+) -> Result<bool, DbError> {
+    const IN_USE: &str = "SELECT EXISTS (SELECT 1 FROM messaging_sessions
+WHERE /*tenant*/organization_id = $1 AND account_id = $2 AND address_hash = $3
+    AND application_id <> $4
+    AND status IN ('initiated', 'awaiting_consent', 'in_question_loop'))";
+    Ok(sqlx::query_scalar(&tenant_sql(IN_USE))
+        .bind(tx.organization_id().as_uuid())
+        .bind(account.as_uuid())
+        .bind(&address_hash[..])
+        .bind(application)
+        .fetch_one(tx.conn())
+        .await?)
 }
