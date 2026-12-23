@@ -49,3 +49,15 @@ pub async fn lock<'a>(
     }
     Ok(())
 }
+
+/// Takes the shared number lock of one phone: a write that only reads who holds the number, such
+/// as the draw of a proof's order. The caller already holds its candidate lock.
+pub async fn lock_shared(tx: &mut TenantTx, keys: &DigestKeys, phone: &str) -> Result<(), DbError> {
+    for key in lock_keys(keys, tx.organization_id(), [phone]) {
+        sqlx::query("SELECT pg_advisory_xact_lock_shared($1)")
+            .bind(key)
+            .execute(tx.conn())
+            .await?;
+    }
+    Ok(())
+}

@@ -292,6 +292,26 @@ impl AuthApp {
         }
     }
 
+    /// Replaces the router with one that also has screening messaging configured, with the
+    /// fake email channel.
+    pub fn configure_screening(&mut self) {
+        let mut state = AppState::new(self.pool.clone(), ats_core::testing::digest_keys())
+            .with_clock(self.clock.clone())
+            .with_passwords(self.passwords.clone())
+            .with_auth(AuthConfig {
+                public_origin: Some(ORIGIN.to_owned()),
+                sessions: SessionSettings::default(),
+                trusted_proxies: Vec::new(),
+            })
+            .with_llm_gateway(default_test_gateway(&self.pool, self.clock.clone()));
+        state.email = self.email.clone();
+        state.background = self.background.clone();
+        state.secrets = Some(test_secret_keys());
+        state.screening_hash_key = Some(ats_core::testing::screening_hash_key());
+        state.screening = Some(screening_config());
+        self.router = ats_api::app::router(state, LayerConfig::default());
+    }
+
     /// A router on this app's database, clock, and passwords carrying `gateway`.
     pub fn router_with_gateway(&self, gateway: ats_core::ai::LlmGateway) -> Router {
         router_with_gateway(
@@ -491,6 +511,22 @@ fn router_with_gateway(
     state.secrets = Some(test_secret_keys());
     state.screening_hash_key = Some(ats_core::testing::screening_hash_key());
     ats_api::app::router(state, LayerConfig::default())
+}
+
+/// Screening messaging over the fake email channel.
+pub fn screening_config() -> ats_api::screening::ScreeningConfig {
+    use base64::Engine as _;
+    let key = base64::engine::general_purpose::STANDARD.encode([7u8; 32]);
+    ats_api::screening::ScreeningConfig {
+        page_key: ats_core::messaging::tokens::PageTokenKey::from_lookup(&|_| Some(key.clone()))
+            .unwrap()
+            .unwrap(),
+        reply_days: 7,
+        turn_debounce: std::time::Duration::ZERO,
+        channels: vec![Arc::new(ats_core::testing::fake_channel::FakeChannel::new(
+            ats_core::messaging::ChannelKind::Email,
+        ))],
+    }
 }
 
 /// The `SECRETS_ENCRYPTION_KEYS` every [`AuthApp`] router has: one test key, version 1.

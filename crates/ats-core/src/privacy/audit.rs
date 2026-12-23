@@ -94,6 +94,16 @@ pub enum AuditAction {
     MessagingAccountDisabled,
     /// A job's screening questions were saved (async screening spec §7.4).
     ScreeningQuestionsUpdated,
+    /// Staff started a screening session (async screening spec §7.5).
+    ScreeningStarted,
+    /// A screening session moved to another status (spec §6.1).
+    ScreeningStatusChanged,
+    /// A screening message reached its provider (spec §7.8).
+    MessagingMessageSent,
+    /// Staff cancelled a screening session (spec §7.5).
+    ScreeningCancelled,
+    /// Staff confirmed the historical recipient of a session was the candidate (spec §6.2).
+    ScreeningRecipientConfirmed,
     /// A job was submitted for approval (job requisitions spec §7.4).
     JobSubmitted,
     /// A submission was withdrawn before it was decided.
@@ -140,7 +150,9 @@ pub enum AuditAction {
 }
 
 impl AuditAction {
-    pub const ALL: [Self; 74] = [
+    pub const ALL: [Self; 79] = [
+        Self::ScreeningCancelled,
+        Self::ScreeningRecipientConfirmed,
         Self::CandidateCreated,
         Self::CandidateUpdated,
         Self::CandidateContactKeyChanged,
@@ -189,6 +201,9 @@ impl AuditAction {
         Self::MessagingAccountUpdated,
         Self::MessagingAccountDisabled,
         Self::ScreeningQuestionsUpdated,
+        Self::ScreeningStarted,
+        Self::ScreeningStatusChanged,
+        Self::MessagingMessageSent,
         Self::JobSubmitted,
         Self::JobWithdrawn,
         Self::JobApproved,
@@ -268,6 +283,11 @@ impl AuditAction {
             Self::MessagingAccountUpdated => "messaging.account_updated",
             Self::MessagingAccountDisabled => "messaging.account_disabled",
             Self::ScreeningQuestionsUpdated => "screening.questions_updated",
+            Self::ScreeningStarted => "screening.started",
+            Self::ScreeningStatusChanged => "screening.status_changed",
+            Self::MessagingMessageSent => "messaging.message_sent",
+            Self::ScreeningCancelled => "screening.cancelled",
+            Self::ScreeningRecipientConfirmed => "screening.recipient_confirmed",
             Self::JobSubmitted => "job.submitted",
             Self::JobWithdrawn => "job.withdrawn",
             Self::JobApproved => "job.approved",
@@ -620,6 +640,52 @@ pub enum AuditEvent {
     ScreeningQuestionsUpdated {
         job_id: JobId,
         questions: u64,
+    },
+    /// Staff started a screening. `contact_permission` is the attested permission to message
+    /// the number (basis, attesting principal, and text identity), never the number.
+    ScreeningStarted {
+        session_id: Uuid,
+        application_id: Uuid,
+        channel: &'static str,
+        contact_permission: Option<serde_json::Value>,
+    },
+    /// A session moved: the two statuses and why it ended, never a message.
+    ScreeningStatusChanged {
+        session_id: Uuid,
+        from: &'static str,
+        to: &'static str,
+        end_reason: Option<&'static str>,
+    },
+    /// A message was sent: `outcome` is `sent` or `sent_after_erasure`, never a body or an
+    /// address.
+    MessagingMessageSent {
+        session_id: Uuid,
+        message_id: Uuid,
+        role: String,
+        outcome: &'static str,
+    },
+    /// Staff cancelled a session.
+    ScreeningCancelled {
+        session_id: Uuid,
+    },
+    /// Staff confirmed who a session's recipient was: IDs only.
+    ScreeningRecipientConfirmed {
+        session_id: Uuid,
+        candidate_id: CandidateId,
+        confirmed_by: Uuid,
+    },
+    /// A contact correction withdrew a grant made in a session (spec §6.2).
+    ScreeningConsentWithdrawn {
+        purpose: Purpose,
+        consent_id: ConsentId,
+        notice_version: u32,
+    },
+    /// A grant the candidate made in a screening session (spec §5.7).
+    ScreeningConsentGranted {
+        purpose: Purpose,
+        consent_id: ConsentId,
+        notice_version: u32,
+        session_id: Uuid,
     },
     /// A job was created as a draft. The subject is the job; the details hold nothing more, so
     /// no job text ever reaches the trail (job requisitions spec §7.4).
@@ -995,6 +1061,7 @@ impl AuditEvent {
             Self::MessagingAccountUpdated { .. } => AuditAction::MessagingAccountUpdated,
             Self::MessagingAccountDisabled => AuditAction::MessagingAccountDisabled,
             Self::ScreeningQuestionsUpdated { .. } => AuditAction::ScreeningQuestionsUpdated,
+            Self::ScreeningStarted { .. } => AuditAction::ScreeningStarted,
             Self::CareerSiteRevisionCreated { .. } => AuditAction::CareerSiteRevisionCreated,
             Self::CareerSitePublished { .. } => AuditAction::CareerSitePublished,
             Self::CareerSiteAiGenerated { .. } => AuditAction::CareerSiteAiGenerated,
@@ -1036,7 +1103,14 @@ impl AuditEvent {
             Self::KeyNoticeSent { .. } => AuditAction::KeyNoticeSent,
             Self::KeyNoticeUndelivered { .. } => AuditAction::KeyNoticeUndelivered,
             Self::KeyNoticeAmbiguous { .. } => AuditAction::KeyNoticeAmbiguous,
-            Self::ConsentGranted { .. } => AuditAction::ConsentGranted,
+            Self::ConsentGranted { .. } | Self::ScreeningConsentGranted { .. } => {
+                AuditAction::ConsentGranted
+            }
+            Self::ScreeningStatusChanged { .. } => AuditAction::ScreeningStatusChanged,
+            Self::ScreeningCancelled { .. } => AuditAction::ScreeningCancelled,
+            Self::ScreeningRecipientConfirmed { .. } => AuditAction::ScreeningRecipientConfirmed,
+            Self::ScreeningConsentWithdrawn { .. } => AuditAction::ConsentWithdrawn,
+            Self::MessagingMessageSent { .. } => AuditAction::MessagingMessageSent,
             Self::ConsentWithdrawn { .. } => AuditAction::ConsentWithdrawn,
             Self::ConsentExpired { .. } => AuditAction::ConsentExpired,
             Self::PortalLinkSent { .. } => AuditAction::PortalLinkSent,
@@ -1094,6 +1168,69 @@ impl AuditEvent {
             Self::ScreeningQuestionsUpdated { job_id, questions } => {
                 json!({ "job_id": job_id, "questions": questions })
             }
+            Self::ScreeningStarted {
+                session_id,
+                application_id,
+                channel,
+                contact_permission,
+            } => json!({
+                "session_id": session_id,
+                "application_id": application_id,
+                "channel": channel,
+                "contact_permission": contact_permission,
+            }),
+            Self::ScreeningStatusChanged {
+                session_id,
+                from,
+                to,
+                end_reason,
+            } => json!({
+                "session_id": session_id,
+                "from": from,
+                "to": to,
+                "end_reason": end_reason,
+            }),
+            Self::ScreeningCancelled { session_id } => json!({ "session_id": session_id }),
+            Self::ScreeningRecipientConfirmed {
+                session_id,
+                candidate_id,
+                confirmed_by,
+            } => json!({
+                "session_id": session_id,
+                "candidate_id": candidate_id,
+                "confirmed_by": confirmed_by,
+            }),
+            Self::ScreeningConsentWithdrawn {
+                purpose,
+                consent_id,
+                notice_version,
+            } => json!({
+                "purpose": purpose.to_string(),
+                "consent_id": consent_id,
+                "notice_version": notice_version,
+            }),
+            Self::MessagingMessageSent {
+                session_id,
+                message_id,
+                role,
+                outcome,
+            } => json!({
+                "session_id": session_id,
+                "message_id": message_id,
+                "role": role,
+                "outcome": outcome,
+            }),
+            Self::ScreeningConsentGranted {
+                purpose,
+                consent_id,
+                notice_version,
+                session_id,
+            } => json!({
+                "purpose": purpose.to_string(),
+                "consent_id": consent_id,
+                "notice_version": notice_version,
+                "session_id": session_id,
+            }),
             Self::CareerSiteRevisionCreated { revision_id, kind } => {
                 json!({ "revision_id": revision_id, "kind": kind.as_str() })
             }

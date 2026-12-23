@@ -8,6 +8,7 @@
 //! cron-scheduled tasks; Veytor adds no polling loop of its own.
 
 pub mod fast_apply_jobs;
+pub mod screening;
 pub mod stage_entry;
 pub mod webhook_transport;
 pub mod webhooks;
@@ -255,6 +256,8 @@ pub struct WorkerSettings {
     /// The code channel and public origin for the phone privacy notice (ADR 0010 section 7).
     pub phone_notices: Option<ats_core::identity::notice::NoticeLane>,
     pub stage_entry: Option<stage_entry::StageEntrySettings>,
+    /// `None` while screening messaging is not configured.
+    pub screening: Option<screening::ScreeningSettings>,
     /// Sends the queued confirmation emails of applications. `None` without an email provider
     /// and a public origin: then they stay queued until their links expire.
     pub confirmation_mail: Option<ConfirmationMail>,
@@ -283,6 +286,7 @@ impl WorkerSettings {
             notice_dispatcher: None,
             phone_notices: None,
             stage_entry: None,
+            screening: None,
             confirmation_mail: None,
             webhooks: None,
             retention_sweep: retention_sweep_schedule(DEFAULT_RETENTION_SWEEP_SCHEDULE)
@@ -292,8 +296,8 @@ impl WorkerSettings {
 }
 
 /// The connections the started jobs hold while idle: two notification listeners per job's
-/// worker (up to 17 jobs), and an advisory lock and a listener per scheduler of a scheduled job (9).
-pub const IDLE_CONNECTIONS: u32 = 2 * 17 + 2 * 9;
+/// worker (up to 20 jobs), and an advisory lock and a listener per scheduler of a scheduled job (10).
+pub const IDLE_CONNECTIONS: u32 = 2 * 20 + 2 * 10;
 
 /// The size of the workers' own pool: the idle connections, and as many again as the API's
 /// default pool for the tasks that run.
@@ -313,6 +317,7 @@ pub struct Workers {
     pipeline_events_sweep: SweepPipelineEventsJob,
     deliver_notice: Option<privacy_jobs::DeliverNoticeJob>,
     stage_entry: Option<stage_entry::StageEntryJob>,
+    screening: Option<screening::ScreeningJobs>,
     webhook_queue: webhooks::DispatchQueue,
     handles: Vec<JobHandle>,
 }
@@ -462,6 +467,12 @@ impl Workers {
             }
             None => None,
         };
+        let screening = match settings.screening {
+            Some(settings) => {
+                Some(screening::ScreeningJobs::build(workers_pool.clone(), settings).await?)
+            }
+            None => None,
+        };
         let upload_sweep = match upload_sweep {
             Some((store, clock)) => {
                 Some(fast_apply_jobs::start_upload_sweep(pool.clone(), store, clock).await?)
@@ -502,6 +513,9 @@ impl Workers {
             handles.push(recovery);
             queue
         });
+        if let Some(jobs) = &screening {
+            handles.extend(jobs.start());
+        }
         handles.extend(webhook_handles.into_iter().flatten());
         Ok(Self {
             pool: workers_pool,
@@ -515,6 +529,7 @@ impl Workers {
             pipeline_events_sweep,
             deliver_notice,
             stage_entry,
+            screening,
             webhook_queue,
             handles,
         })
@@ -567,6 +582,10 @@ impl Workers {
 
     pub fn stage_entry(&self) -> Option<&stage_entry::StageEntryJob> {
         self.stage_entry.as_ref()
+    }
+
+    pub fn screening(&self) -> Option<&screening::ScreeningJobs> {
+        self.screening.as_ref()
     }
 
     /// The producer of delivery attempts.

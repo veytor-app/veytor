@@ -33,7 +33,8 @@ use crate::routes::{
     erasure, fast_apply, files, invitations, job_workflow, jobs, license, llm_credentials,
     mcp_keys, messaging_accounts, organization, password_reset, phone_enrollment, pipeline, portal,
     portal_codes, privacy_requests, public_jobs, recorded_requests, recovery_code, roles,
-    scorecards, screening_questions, sso, staff_intake, submission_erasure, users, webhooks,
+    scorecards, screening_questions, screening_sessions, sso, staff_intake, submission_erasure,
+    users, webhooks,
 };
 
 /// The fixed parts of the document. The version is the API contract's version, written here by
@@ -280,6 +281,14 @@ fn documented_routes() -> OpenApiRouter<AppState> {
             screening_questions::get_screening_questions,
             screening_questions::put_screening_questions
         ))
+        .routes(routes!(screening_sessions::list_screening_channels))
+        .routes(routes!(
+            screening_sessions::start_screening,
+            screening_sessions::list_screening_sessions
+        ))
+        .routes(routes!(screening_sessions::get_screening_session))
+        .routes(routes!(screening_sessions::cancel_screening_session))
+        .routes(routes!(screening_sessions::confirm_screening_recipient))
 }
 
 /// The API's routes, before state and the cross-cutting layers.

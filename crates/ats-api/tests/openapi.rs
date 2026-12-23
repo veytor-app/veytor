@@ -95,6 +95,10 @@ fn every_operation_lists_its_error_responses_with_the_problem_details_schema() {
                     assert_eq!(schema, "#/components/schemas/CareerSitePublishConflict");
                     &doc["components"]["schemas"]["CareerSitePublishConflict"]["allOf"][0]["$ref"]
                 }
+                (Some("startScreening"), "409") => {
+                    assert_eq!(schema, "#/components/schemas/ScreeningStartConflict");
+                    &doc["components"]["schemas"]["ScreeningStartConflict"]["allOf"][0]["$ref"]
+                }
                 (Some("createPipelineApplication"), "409") => {
                     assert_eq!(schema, "#/components/schemas/PipelineIntakeConflict");
                     let conflict = &doc["components"]["schemas"]["PipelineIntakeConflict"];

@@ -1,7 +1,7 @@
 # Configuration: identity and screening keys
 
 This page documents `IDENTITY_DIGEST_KEY` (ADR 0010 section 2) and
-`SCREENING_HASH_KEY` (ADR 0018 A6). The database roles are on `database.md`; the other variables are read by
+`SCREENING_HASH_KEY` (ADR 0018 A6), and lists the other screening messaging settings. The database roles are on `database.md`; the other variables are read by
 `ApiConfig` and `DatabaseSettings` in the code.
 
 ## What the key is for
@@ -180,6 +180,14 @@ starts with a different key fail. Keep the key stable across encryption-key
 rotation and database restores: replacing it in place would invalidate the
 cross-organization app-secret ownership check. Use a distinct key from the
 identity digest, encryption, page-token, and provider keys.
+
+## Screening messaging settings
+
+| Variable | Value |
+| :--- | :--- |
+| `SCREENING_PAGE_TOKEN_KEY` | 32 independent random bytes encoded in standard base64, for the tokens of the candidate's screening link and choice buttons. Unset: screening messaging is not configured. An invalid value is a startup configuration error. |
+| `SCREENING_REPLY_DAYS` | Days a candidate has to reply before the session expires: 1 to 30, default 7. |
+| `SCREENING_TURN_DEBOUNCE_SECONDS` | Seconds the next question waits for further messages of the same answer: 0 to 60, default 10. |
 
 ## License key
 
