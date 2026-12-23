@@ -112,6 +112,15 @@ pub enum PrivacyRequestCompleteness {
     Partial,
 }
 
+impl From<ats_core::fast_apply::ExportCompleteness> for PrivacyRequestCompleteness {
+    fn from(completeness: ats_core::fast_apply::ExportCompleteness) -> Self {
+        match completeness {
+            ats_core::fast_apply::ExportCompleteness::Complete => Self::Complete,
+            ats_core::fast_apply::ExportCompleteness::Partial => Self::Partial,
+        }
+    }
+}
+
 #[derive(Clone, Deserialize, Serialize, ToSchema)]
 pub struct ApplicationFormJob {
     #[schema(value_type = String, format = "uuid")]
@@ -497,12 +506,6 @@ struct ApplicationIntakeAddition {
     intake: Option<ApplicationIntake>,
 }
 
-#[derive(Serialize, ToSchema)]
-struct CompletenessAddition {
-    /// Set on a completed export. Null otherwise.
-    completeness: Option<PrivacyRequestCompleteness>,
-}
-
 #[utoipa::path(
     post, path = "/v1/privacy/application-submission-erasures", tag = "privacy",
     operation_id = "eraseApplicationSubmissions",
@@ -626,33 +629,29 @@ pub(crate) fn add_to(document: &mut utoipa::openapi::OpenApi) {
     document.merge(preview);
 
     let components = document.components.as_mut().expect("API components");
-    for (target, addition) in [
-        ("PipelineApplication", ApplicationIntakeAddition::schema()),
-        ("RequestEntry", CompletenessAddition::schema()),
-        ("PortalPrivacyRequest", CompletenessAddition::schema()),
-    ] {
-        let RefOr::T(Schema::Object(mut addition)) = addition else {
-            unreachable!("a response addition is an object schema")
-        };
-        // Not required: a served response does not have the member yet.
-        addition.required.clear();
-        let Some(RefOr::T(schema)) = components.schemas.get_mut(target) else {
-            unreachable!("{target} is a component")
-        };
-        // A flattened body is an `allOf`; its own members are the last object.
-        let object = match schema {
-            Schema::Object(object) => Some(object),
-            Schema::AllOf(all) => all.items.iter_mut().rev().find_map(|item| match item {
-                RefOr::T(Schema::Object(object)) => Some(object),
-                _ => None,
-            }),
+    let target = "PipelineApplication";
+    let addition = ApplicationIntakeAddition::schema();
+    let RefOr::T(Schema::Object(mut addition)) = addition else {
+        unreachable!("a response addition is an object schema")
+    };
+    // Not required: a served response does not have the member yet.
+    addition.required.clear();
+    let Some(RefOr::T(schema)) = components.schemas.get_mut(target) else {
+        unreachable!("{target} is a component")
+    };
+    // A flattened body is an `allOf`; its own members are the last object.
+    let object = match schema {
+        Schema::Object(object) => Some(object),
+        Schema::AllOf(all) => all.items.iter_mut().rev().find_map(|item| match item {
+            RefOr::T(Schema::Object(object)) => Some(object),
             _ => None,
-        };
-        object
-            .unwrap_or_else(|| unreachable!("{target} is an object schema"))
-            .properties
-            .append(&mut addition.properties);
-    }
+        }),
+        _ => None,
+    };
+    object
+        .unwrap_or_else(|| unreachable!("{target} is an object schema"))
+        .properties
+        .append(&mut addition.properties);
 
     let verify = document
         .paths

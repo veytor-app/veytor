@@ -44,6 +44,53 @@ pub struct CandidateExport {
     pub files: Vec<ExportFile>,
     pub applications: Vec<ExportApplication>,
     pub scorecards: ScorecardExport,
+    pub application_submissions: Vec<ExportSubmission>,
+    /// `complete`, or `partial` when `omitted` says what was left out.
+    pub status: String,
+    pub omitted: Vec<ExportOmission>,
+}
+
+/// One application the candidate sent through a public form and confirmed.
+#[derive(ToSchema)]
+pub struct ExportSubmission {
+    pub reference: String,
+    pub job_title: String,
+    #[schema(format = "date-time")]
+    pub created_at: String,
+    #[schema(format = "date-time")]
+    pub confirmed_at: String,
+    /// `email_link` or `phone_code`.
+    pub confirmed_via: String,
+    pub submitted_contact: ExportSubmittedContact,
+    pub answers: Vec<ExportAnswer>,
+    pub privacy_notice: ExportNoticeIdentity,
+    /// Purposes ticked on the form and not yet granted.
+    pub purposes: Vec<String>,
+}
+
+#[derive(ToSchema)]
+pub struct ExportSubmittedContact {
+    pub full_name: String,
+    pub email: Option<String>,
+    pub phone: Option<String>,
+    pub linkedin_url: Option<String>,
+    pub country_code: Option<String>,
+}
+
+#[derive(ToSchema)]
+pub struct ExportAnswer {
+    pub question: String,
+    /// `yes` or `no`.
+    pub answer: String,
+}
+
+#[derive(ToSchema)]
+pub struct ExportOmission {
+    /// `application_submissions`.
+    pub section: String,
+    pub count: u64,
+    /// `confirmed_under_previous_address`.
+    pub reason: String,
 }
 
 /// Submitted content is projected for its authenticated export audience.
@@ -186,6 +233,8 @@ pub struct ExportFile {
     pub url: String,
     #[schema(format = "date-time")]
     pub expires_at: String,
+    #[schema(format = "date-time")]
+    pub submission_confirmed_at: String,
 }
 
 pub(crate) fn attachment(document: Value) -> impl IntoResponse {

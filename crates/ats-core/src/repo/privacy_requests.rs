@@ -21,7 +21,7 @@ macro_rules! columns {
     () => {
         "id, business_unit_id, candidate_id, kind, status, ai_audit_entry_id, message, resolution,
          response, resolved_by, requested_by, received_via, identity_checked_by,
-         identity_confirmed_via, identity_checked_phone_revision,
+         identity_confirmed_via, identity_checked_phone_revision, completeness,
          (extract(epoch FROM due_at) * 1000000)::bigint AS due_at,
          (extract(epoch FROM execute_after) * 1000000)::bigint AS execute_after,
          (extract(epoch FROM created_at) * 1000000)::bigint AS created_at,
@@ -131,6 +131,10 @@ fn read(row: PgRow) -> Result<PrivacyRequest, DbError> {
                 .transpose()?,
             identity_checked_phone_revision: row.try_get("identity_checked_phone_revision")?,
         },
+        completeness: row
+            .try_get::<Option<&str>, _>("completeness")?
+            .map(|value| closed(value, ExportCompleteness::parse))
+            .transpose()?,
     })
 }
 

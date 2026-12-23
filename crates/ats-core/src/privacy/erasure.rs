@@ -394,6 +394,7 @@ impl Erasure {
             created_at: now,
             completed_at: hold.is_none().then_some(now),
             intake: crate::privacy::requests::Intake::default(),
+            completeness: None,
         };
         repo::privacy_requests::insert(tx, &request).await?;
         if let Some(hold_until) = hold {

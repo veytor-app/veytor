@@ -1815,6 +1815,12 @@
             },
             "type": "array"
           },
+          "application_submissions": {
+            "items": {
+              "$ref": "#/components/schemas/ExportSubmission"
+            },
+            "type": "array"
+          },
           "applications": {
             "items": {
               "$ref": "#/components/schemas/ExportApplication"
@@ -1847,6 +1853,12 @@
             "format": "date-time",
             "type": "string"
           },
+          "omitted": {
+            "items": {
+              "$ref": "#/components/schemas/ExportOmission"
+            },
+            "type": "array"
+          },
           "requests": {
             "items": {
               "$ref": "#/components/schemas/ExportRequest"
@@ -1855,6 +1867,10 @@
           },
           "scorecards": {
             "$ref": "#/components/schemas/ScorecardExport"
+          },
+          "status": {
+            "description": "`complete`, or `partial` when `omitted` says what was left out.",
+            "type": "string"
           },
           "version": {
             "format": "int32",
@@ -1873,7 +1889,10 @@
           "requests",
           "files",
           "applications",
-          "scorecards"
+          "scorecards",
+          "application_submissions",
+          "status",
+          "omitted"
         ],
         "type": "object"
       },
@@ -4559,6 +4578,22 @@
         ],
         "type": "string"
       },
+      "ExportAnswer": {
+        "properties": {
+          "answer": {
+            "description": "`yes` or `no`.",
+            "type": "string"
+          },
+          "question": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "question",
+          "answer"
+        ],
+        "type": "object"
+      },
       "ExportApplication": {
         "properties": {
           "job_title": {
@@ -4763,6 +4798,10 @@
             "minimum": 0,
             "type": "integer"
           },
+          "submission_confirmed_at": {
+            "format": "date-time",
+            "type": "string"
+          },
           "url": {
             "description": "Signed URL valid for one hour.",
             "type": "string"
@@ -4772,7 +4811,8 @@
           "kind",
           "size_bytes",
           "url",
-          "expires_at"
+          "expires_at",
+          "submission_confirmed_at"
         ],
         "type": "object"
       },
@@ -4827,6 +4867,29 @@
           "version",
           "locale",
           "sha256"
+        ],
+        "type": "object"
+      },
+      "ExportOmission": {
+        "properties": {
+          "count": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "reason": {
+            "description": "`confirmed_under_previous_address`.",
+            "type": "string"
+          },
+          "section": {
+            "description": "`application_submissions`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "section",
+          "count",
+          "reason"
         ],
         "type": "object"
       },
@@ -4947,6 +5010,95 @@
           "from_stage",
           "to_stage",
           "moved_at"
+        ],
+        "type": "object"
+      },
+      "ExportSubmission": {
+        "description": "One application the candidate sent through a public form and confirmed.",
+        "properties": {
+          "answers": {
+            "items": {
+              "$ref": "#/components/schemas/ExportAnswer"
+            },
+            "type": "array"
+          },
+          "confirmed_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "confirmed_via": {
+            "description": "`email_link` or `phone_code`.",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "job_title": {
+            "type": "string"
+          },
+          "privacy_notice": {
+            "$ref": "#/components/schemas/ExportNoticeIdentity"
+          },
+          "purposes": {
+            "description": "Purposes ticked on the form and not yet granted.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "reference": {
+            "type": "string"
+          },
+          "submitted_contact": {
+            "$ref": "#/components/schemas/ExportSubmittedContact"
+          }
+        },
+        "required": [
+          "reference",
+          "job_title",
+          "created_at",
+          "confirmed_at",
+          "confirmed_via",
+          "submitted_contact",
+          "answers",
+          "privacy_notice",
+          "purposes"
+        ],
+        "type": "object"
+      },
+      "ExportSubmittedContact": {
+        "properties": {
+          "country_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "full_name": {
+            "type": "string"
+          },
+          "linkedin_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "full_name"
         ],
         "type": "object"
       },
@@ -7721,7 +7873,7 @@
               },
               {
                 "$ref": "#/components/schemas/PrivacyRequestCompleteness",
-                "description": "Set on a completed export. Null otherwise."
+                "description": "Set on a completed export. Null otherwise. Absent in a phone session."
               }
             ]
           },

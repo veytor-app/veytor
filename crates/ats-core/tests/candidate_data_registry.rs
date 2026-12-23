@@ -301,6 +301,7 @@ async fn providers_clear_personal_data_and_keep_the_counted_records() {
             created_at: at,
             completed_at: Some(at),
             intake: ats_core::privacy::requests::Intake::default(),
+            completeness: None,
         },
     )
     .await

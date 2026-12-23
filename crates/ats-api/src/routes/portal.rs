@@ -295,6 +295,10 @@ pub struct PortalPrivacyRequest {
     pub due_at: Option<String>,
     #[schema(format = "date-time")]
     pub completed_at: Option<String>,
+    /// Set on a completed export. Null otherwise. Absent in a phone session.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<crate::fast_apply_contract::PrivacyRequestCompleteness>)]
+    pub completeness: Option<Option<crate::fast_apply_contract::PrivacyRequestCompleteness>>,
     /// Absent in a phone session, which never learns whether an answer exists.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub has_response: Option<bool>,
@@ -413,6 +417,9 @@ pub(crate) fn portal_me(overview: PortalOverview, session_reference: String) -> 
                 created_at: request.created_at.to_string(),
                 due_at: request.due_at.map(|at| at.to_string()),
                 completed_at: request.completed_at.map(|at| at.to_string()),
+                completeness: request
+                    .has_response
+                    .map(|_| request.completeness.map(Into::into)),
                 has_response: request.has_response,
             })
             .collect(),

@@ -242,6 +242,7 @@ pub async fn export(
         created_at: now,
         completed_at: Some(now),
         intake: crate::privacy::requests::Intake::default(),
+        completeness: None,
     };
     repo::privacy_requests::insert(tx, &request).await?;
     request

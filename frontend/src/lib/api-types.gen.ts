@@ -3214,6 +3214,7 @@ export interface components {
         /** @description The schema of the document assembled by the registered candidate data providers. */
         CandidateExport: {
             ai_evaluations: components["schemas"]["ExportEvaluation"][];
+            application_submissions: components["schemas"]["ExportSubmission"][];
             applications: components["schemas"]["ExportApplication"][];
             candidate: components["schemas"]["ExportCandidate"];
             consents: components["schemas"]["ExportConsent"][];
@@ -3223,8 +3224,11 @@ export interface components {
             format: string;
             /** Format: date-time */
             generated_at: string;
+            omitted: components["schemas"]["ExportOmission"][];
             requests: components["schemas"]["ExportRequest"][];
             scorecards: components["schemas"]["ScorecardExport"];
+            /** @description `complete`, or `partial` when `omitted` says what was left out. */
+            status: string;
             /** Format: int32 */
             version: number;
         };
@@ -4088,6 +4092,11 @@ export interface components {
         };
         /** @enum {string} */
         EuAiActPack: "eu_ai_act";
+        ExportAnswer: {
+            /** @description `yes` or `no`. */
+            answer: string;
+            question: string;
+        };
         ExportApplication: {
             job_title: string;
             stage_history: components["schemas"]["ExportStageTransition"][];
@@ -4148,6 +4157,8 @@ export interface components {
             kind: string;
             /** Format: int64 */
             size_bytes: number;
+            /** Format: date-time */
+            submission_confirmed_at: string;
             /** @description Signed URL valid for one hour. */
             url: string;
         };
@@ -4165,6 +4176,14 @@ export interface components {
             sha256: string;
             /** Format: int32 */
             version: number;
+        };
+        ExportOmission: {
+            /** Format: int64 */
+            count: number;
+            /** @description `confirmed_under_previous_address`. */
+            reason: string;
+            /** @description `application_submissions`. */
+            section: string;
         };
         ExportPeriod: {
             /** Format: uuid */
@@ -4200,6 +4219,29 @@ export interface components {
             /** Format: date-time */
             moved_at: string;
             to_stage: string;
+        };
+        /** @description One application the candidate sent through a public form and confirmed. */
+        ExportSubmission: {
+            answers: components["schemas"]["ExportAnswer"][];
+            /** Format: date-time */
+            confirmed_at: string;
+            /** @description `email_link` or `phone_code`. */
+            confirmed_via: string;
+            /** Format: date-time */
+            created_at: string;
+            job_title: string;
+            privacy_notice: components["schemas"]["ExportNoticeIdentity"];
+            /** @description Purposes ticked on the form and not yet granted. */
+            purposes: string[];
+            reference: string;
+            submitted_contact: components["schemas"]["ExportSubmittedContact"];
+        };
+        ExportSubmittedContact: {
+            country_code?: string | null;
+            email?: string | null;
+            full_name: string;
+            linkedin_url?: string | null;
+            phone?: string | null;
         };
         ExportTaxId: {
             /** @description The kind of the country pack, such as `cpf`. */

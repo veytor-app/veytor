@@ -406,6 +406,7 @@ pub async fn record_request(
             identity_confirmed_via: Some(IdentityConfirmedVia::StaffCheck),
             identity_checked_phone_revision: phone_revision,
         },
+        completeness: None,
     };
     store::insert(&mut tx, &request)
         .await
