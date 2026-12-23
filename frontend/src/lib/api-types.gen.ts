@@ -2195,7 +2195,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Fast Apply contract preview. Requires a user session with organization-wide privacy.manage. */
+        /**
+         * Delete the unconfirmed submissions a person sent under an email, in every unit.
+         * @description Phone submissions are not selected: a number can be shared, so they expire on their own.
+         */
         post: operations["eraseApplicationSubmissions"];
         delete?: never;
         options?: never;
@@ -15023,7 +15026,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Success. */
+            /** @description How many submissions were deleted. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -15032,7 +15035,7 @@ export interface operations {
                     "application/json": components["schemas"]["SubmissionErasureResult"];
                 };
             };
-            /** @description Unauthenticated. */
+            /** @description A staff session is required. */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -15041,7 +15044,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Forbidden. */
+            /** @description Requires a user with organization-wide privacy.manage. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -15068,7 +15071,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Retryable: service unavailable. */
+            /** @description Retryable: too many erasures are in progress. */
             503: {
                 headers: {
                     [name: string]: unknown;

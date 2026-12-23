@@ -762,6 +762,12 @@ fn plans(
             "/v1/privacy/code-channel",
             Some(json!({ "daily_ceiling": 100 })),
         )],
+        // No path ID: an email of neither organization deletes nothing.
+        ("post", "/v1/privacy/application-submission-erasures") => vec![Plan::own(
+            "POST",
+            "/v1/privacy/application-submission-erasures",
+            Some(json!({ "email": "nobody@example.com", "identity_checked": true })),
+        )],
         ("put", "/v1/privacy/code-channel/today") => vec![Plan::own(
             "PUT",
             "/v1/privacy/code-channel/today",
@@ -1877,11 +1883,12 @@ async fn send_as_key(app: &AuthApp, presented: &str, plan: &Plan) -> common::Tes
 /// `llm_credentials.manage`, `privacy.manage`), so every key answers `403 forbidden`
 /// before any scope resolution. No pair of these operations is counted; their `403`
 /// is asserted separately in the own phase.
-const KEY_FORBIDDEN_EVERY_KEY: [(&str, &str); 7] = [
+const KEY_FORBIDDEN_EVERY_KEY: [(&str, &str); 8] = [
     ("delete", "/v1/llm-credentials"),
     ("get", "/v1/api-keys"),
     ("get", "/v1/llm-credentials"),
     ("post", "/v1/ai-audit-logs/verify"),
+    ("post", "/v1/privacy/application-submission-erasures"),
     ("put", "/v1/llm-credentials"),
     ("put", "/v1/privacy/code-channel"),
     ("put", "/v1/privacy/code-channel/today"),

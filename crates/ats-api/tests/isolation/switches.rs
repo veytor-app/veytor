@@ -289,6 +289,11 @@ pub const SWITCH_EXCLUSIONS: &[(&str, &str, &str)] = &[
         "Public and needs a verified code: the identity_verify and portal_codes tests cover its tenant rows.",
     ),
     (
+        "post",
+        "/v1/privacy/application-submission-erasures",
+        "No path ID, scoped by the session's organization: fast_apply_apply covers the write and the scope.",
+    ),
+    (
         "put",
         "/v1/privacy/code-channel",
         "Organization-level settings with no path ID: code_channel covers the write, tenancy the row-level security of organizations.",

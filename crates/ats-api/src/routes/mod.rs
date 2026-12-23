@@ -33,5 +33,6 @@ pub mod recovery_code;
 pub mod roles;
 pub mod scorecards;
 pub mod sso;
+pub mod submission_erasure;
 pub mod team;
 pub mod users;

@@ -344,6 +344,8 @@ pub struct AppState {
     pub(crate) compliance_export_admission: Arc<Semaphore>,
     /// Public resume uploads (ADR 0014 A5).
     pub(crate) upload_admission: Arc<Admission>,
+    /// Staff erasures of submissions (ADR 0014 A5).
+    pub(crate) erasure_admission: Arc<Admission>,
     pub readiness: ReadinessConfig,
     /// The object store, when storage is configured.
     pub storage: Option<ConfiguredStore>,
@@ -428,6 +430,7 @@ impl AppState {
                 (pool.options().get_max_connections() as usize / 2).clamp(1, 2),
             )),
             upload_admission: Arc::new(Admission::new(DEFAULT_ADMISSION.upload)),
+            erasure_admission: Arc::new(Admission::new(DEFAULT_ADMISSION.erasure)),
             pool,
             readiness: ReadinessConfig::default(),
             storage: None,
@@ -530,6 +533,11 @@ impl AppState {
 
     pub fn with_upload_limits(mut self, limits: Limits) -> Self {
         self.upload_admission = Arc::new(Admission::new(limits));
+        self
+    }
+
+    pub fn with_erasure_limits(mut self, limits: Limits) -> Self {
+        self.erasure_admission = Arc::new(Admission::new(limits));
         self
     }
 
@@ -857,7 +865,8 @@ impl PreparedApi {
             .with_auth(config.auth.clone())
             .with_lock_timeout(config.database.lock_timeout)
             .with_email_send_deadline(config.email_send_deadline)
-            .with_upload_limits(config.admission.upload);
+            .with_upload_limits(config.admission.upload)
+            .with_erasure_limits(config.admission.erasure);
         state.privacy_notice_trusted_origins = config.privacy_notice_trusted_origins.clone();
         state.privacy_notice_recovery_origin = config.privacy_notice_recovery_origin.clone();
         state.storage = storage;

@@ -16,6 +16,7 @@ pub mod intake;
 pub(crate) mod privacy;
 pub mod purge;
 pub mod session;
+pub mod staff_erasure;
 pub mod upload;
 
 use jiff::Timestamp;

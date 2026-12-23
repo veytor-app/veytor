@@ -79,6 +79,7 @@ pub enum AuditAction {
     ApplicationResubmitted,
     ApplicationSubmissionConfirmed,
     ApplicationSubmissionDropped,
+    ApplicationSubmissionsErased,
     ApplicationStageMoved,
     AutomationEmailSent,
     ScorecardPanelChanged,
@@ -116,7 +117,7 @@ pub enum AuditAction {
 }
 
 impl AuditAction {
-    pub const ALL: [Self; 56] = [
+    pub const ALL: [Self; 57] = [
         Self::CandidateCreated,
         Self::CandidateUpdated,
         Self::CandidateContactKeyChanged,
@@ -155,6 +156,7 @@ impl AuditAction {
         Self::ApplicationResubmitted,
         Self::ApplicationSubmissionConfirmed,
         Self::ApplicationSubmissionDropped,
+        Self::ApplicationSubmissionsErased,
         Self::ApplicationStageMoved,
         Self::AutomationEmailSent,
         Self::ScorecardPanelChanged,
@@ -216,6 +218,7 @@ impl AuditAction {
             Self::ApplicationResubmitted => "application.resubmitted",
             Self::ApplicationSubmissionConfirmed => "application.submission_confirmed",
             Self::ApplicationSubmissionDropped => "application.submission_dropped",
+            Self::ApplicationSubmissionsErased => "application.submissions_erased",
             Self::ApplicationStageMoved => "application.stage_moved",
             Self::AutomationEmailSent => "automation.email_sent",
             Self::ScorecardPanelChanged => "scorecard.panel_changed",
@@ -523,6 +526,10 @@ pub enum AuditEvent {
         job_id: JobId,
         reason: &'static str,
     },
+    /// Staff deleted a person's unconfirmed submissions. Only the count, never the email.
+    ApplicationSubmissionsErased {
+        count: u64,
+    },
     /// A consent ticked on the application form, granted at its confirmation.
     ConsentGrantedByConfirmation {
         purpose: Purpose,
@@ -808,6 +815,7 @@ impl AuditEvent {
                 AuditAction::ApplicationSubmissionConfirmed
             }
             Self::ApplicationSubmissionDropped { .. } => AuditAction::ApplicationSubmissionDropped,
+            Self::ApplicationSubmissionsErased { .. } => AuditAction::ApplicationSubmissionsErased,
             Self::ConsentGrantedByConfirmation { .. } => AuditAction::ConsentGranted,
             Self::ApplicationStageMoved { .. } => AuditAction::ApplicationStageMoved,
             Self::AutomationEmailSent { .. } => AuditAction::AutomationEmailSent,
@@ -910,6 +918,7 @@ impl AuditEvent {
             Self::ApplicationSubmissionDropped { job_id, reason } => {
                 json!({ "job_id": job_id, "reason": reason })
             }
+            Self::ApplicationSubmissionsErased { count } => json!({ "count": count }),
             Self::ConsentGrantedByConfirmation {
                 purpose,
                 consent_id,

@@ -469,3 +469,124 @@ async fn a_phone_application_is_confirmed_by_its_code_without_a_portal_cookie() 
     assert_eq!(replayed.status, 422, "{}", replayed.text);
     assert!(replayed.text.contains("code.invalid"), "{}", replayed.text);
 }
+
+const ERASURES: &str = "/v1/privacy/application-submission-erasures";
+
+impl Fixture {
+    async fn user(&self, email: &str, role: OrgRole) -> (ats_core::ids::UserId, String) {
+        let user = testing::insert_user(&self.app.pool, self.organization, email, role, None).await;
+        let token = common::session_for(&self.app.pool, self.organization, user).await;
+        (user, token)
+    }
+
+    async fn erase(&self, token: &str, body: Value) -> TestResponse {
+        call(&self.router, "POST", ERASURES, token, Some(body)).await
+    }
+}
+
+fn erasure_of(email: &str) -> Value {
+    json!({ "email": email, "identity_checked": true })
+}
+
+#[tokio::test]
+async fn staff_erase_only_the_unconfirmed_submissions_of_the_email_they_name() {
+    let f = fixture().await;
+    assert_eq!(f.apply(&f.input().await).await.status, 202);
+    let mut other = f.input().await;
+    other["email"] = json!("other@example.com");
+    assert_eq!(f.apply(&other).await.status, 202);
+    let (_, admin) = f.user("admin@acme.example.com", OrgRole::Admin).await;
+    let (_, member) = f.user("member@acme.example.com", OrgRole::Member).await;
+
+    let denied = f.erase(&member, erasure_of("kate@example.com")).await;
+    assert_eq!(denied.status, 403, "{}", denied.text);
+    for body in [
+        json!({ "email": "kate@example.com", "identity_checked": false }),
+        json!({ "email": "kate@example.com" }),
+        json!({ "identity_checked": true }),
+        json!({ "email": "kate@example.com", "identity_checked": true, "phone": "+5511999990000" }),
+    ] {
+        let refused = f.erase(&admin, body.clone()).await;
+        assert_eq!(refused.status, 422, "{body}: {}", refused.text);
+    }
+    assert_eq!(f.count("application_submissions").await, 2);
+    assert_eq!(f.count("object_deletions").await, 0);
+
+    let erased = f.erase(&admin, erasure_of(" Kate@Example.com ")).await;
+
+    assert_eq!(erased.status, 200, "{}", erased.text);
+    assert_eq!(erased.json(), json!({ "deleted": 1 }));
+    assert_eq!(f.count("application_submissions").await, 1);
+    assert_eq!(f.count("confirmation_email_outbox").await, 1);
+    assert_eq!(f.count("portal_links").await, 1);
+    assert_eq!(f.count("object_deletions").await, 1);
+    let audit = testing::snapshot(&f.app.pool, "audit_logs").await;
+    let row = audit
+        .iter()
+        .find(|row| row.contains("application.submissions_erased"))
+        .expect("audit row");
+    assert!(!row.contains("kate@example.com"), "{row}");
+}
+
+#[tokio::test]
+async fn a_sign_out_while_an_erasure_waits_for_a_submission_leaves_everything() {
+    let f = fixture().await;
+    assert_eq!(f.apply(&f.input().await).await.status, 202);
+    let (_, admin) = f.user("admin@acme.example.com", OrgRole::Admin).await;
+    // A confirmation email attempt holds the submission.
+    let mut holder = f.app.pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+    let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *holder)
+        .await
+        .unwrap();
+    sqlx::query("SELECT id FROM application_submissions FOR UPDATE")
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+
+    let (router, token) = (f.router.clone(), admin.clone());
+    let erasure = tokio::spawn(async move {
+        call(
+            &router,
+            "POST",
+            ERASURES,
+            &token,
+            Some(erasure_of("kate@example.com")),
+        )
+        .await
+    });
+    testing::until_waiters_on(&f.app.pool, pid, 1).await;
+    let signed_out = common::sign_out(&f.router, Some(&admin), Some(ORIGIN)).await;
+    assert!(signed_out.status.is_success(), "{}", signed_out.text);
+    holder.commit().await.unwrap();
+
+    let response = erasure.await.unwrap();
+    assert_eq!(response.status, 401, "{}", response.text);
+    assert_eq!(f.count("application_submissions").await, 1);
+    assert_eq!(f.count("object_deletions").await, 0);
+}
+
+#[tokio::test]
+async fn an_erasure_by_one_organization_reaches_nothing_of_another() {
+    let f = fixture().await;
+    assert_eq!(f.apply(&f.input().await).await.status, 202);
+    let (other, _) = testing::create_organization(&f.app.pool, "globex").await;
+    let admin = testing::insert_user(
+        &f.app.pool,
+        other,
+        "admin@globex.example.com",
+        OrgRole::Admin,
+        None,
+    )
+    .await;
+    let token = common::session_for(&f.app.pool, other, admin).await;
+
+    let erased = f.erase(&token, erasure_of("kate@example.com")).await;
+
+    assert_eq!(erased.json(), json!({ "deleted": 0 }), "{}", erased.text);
+    assert_eq!(f.count("application_submissions").await, 1);
+}

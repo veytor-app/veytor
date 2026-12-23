@@ -781,6 +781,12 @@ fn requirement(
             "/v1/privacy/code-channel",
             Some(json!({ "daily_ceiling": 100 })),
         ),
+        ("post", "/v1/privacy/application-submission-erasures") => (
+            Organization(OrgPermission::PrivacyManage),
+            "POST",
+            "/v1/privacy/application-submission-erasures",
+            Some(json!({ "email": "matrix@example.com", "identity_checked": true })),
+        ),
         ("put", "/v1/privacy/code-channel/today") => (
             Organization(OrgPermission::PrivacyManage),
             "PUT",

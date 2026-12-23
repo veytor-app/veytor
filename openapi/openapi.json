@@ -22414,7 +22414,7 @@
     },
     "/v1/privacy/application-submission-erasures": {
       "post": {
-        "description": "Fast Apply contract preview. Requires a user session with organization-wide privacy.manage.",
+        "description": "Phone submissions are not selected: a number can be shared, so they expire on their own.",
         "operationId": "eraseApplicationSubmissions",
         "requestBody": {
           "content": {
@@ -22435,7 +22435,7 @@
                 }
               }
             },
-            "description": "Success."
+            "description": "How many submissions were deleted."
           },
           "401": {
             "content": {
@@ -22445,7 +22445,7 @@
                 }
               }
             },
-            "description": "Unauthenticated."
+            "description": "A staff session is required."
           },
           "403": {
             "content": {
@@ -22455,7 +22455,7 @@
                 }
               }
             },
-            "description": "Forbidden."
+            "description": "Requires a user with organization-wide privacy.manage."
           },
           "422": {
             "content": {
@@ -22485,13 +22485,13 @@
                 }
               }
             },
-            "description": "Retryable: service unavailable."
+            "description": "Retryable: too many erasures are in progress."
           }
         },
+        "summary": "Delete the unconfirmed submissions a person sent under an email, in every unit.",
         "tags": [
           "privacy"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/privacy/code-channel": {

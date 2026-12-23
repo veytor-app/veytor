@@ -507,22 +507,6 @@ struct ApplicationIntakeAddition {
 }
 
 #[utoipa::path(
-    post, path = "/v1/privacy/application-submission-erasures", tag = "privacy",
-    operation_id = "eraseApplicationSubmissions",
-    description = "Fast Apply contract preview. Requires a user session with organization-wide privacy.manage.",
-    request_body = SubmissionErasureRequest,
-    responses(
-        (status = 200, description = "Success.", body = SubmissionErasureResult),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Validation failed.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 503, description = "Retryable: service unavailable.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn erase_application_submissions() {}
-
-#[utoipa::path(
     get, path = "/v1/privacy/confirmation-emails", tag = "privacy",
     operation_id = "getConfirmationEmails",
     description = "Fast Apply contract preview. Requires privacy.read.",
@@ -599,7 +583,6 @@ fn download_candidate_document() {}
 #[derive(OpenApi)]
 #[openapi(
     paths(
-        erase_application_submissions,
         get_confirmation_emails,
         update_confirmation_emails,
         get_job_intake_drops,

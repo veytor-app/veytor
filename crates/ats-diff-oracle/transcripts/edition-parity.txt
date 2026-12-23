@@ -2056,6 +2056,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "business_unit_id": "<id-9>",
 <   "candidate_id": "<id-35>",
 <   "completed_at": null,
+<   "completeness": null,
 <   "created_at": "<timestamp>",
 <   "due_at": "<timestamp>",
 <   "execute_after": null,
@@ -2085,6 +2086,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "business_unit_id": "<id-9>",
 <   "candidate_id": "<id-35>",
 <   "completed_at": "<timestamp>",
+<   "completeness": null,
 <   "created_at": "<timestamp>",
 <   "due_at": "<timestamp>",
 <   "execute_after": null,
@@ -2110,6 +2112,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "business_unit_id": "<id-9>",
 <   "candidate_id": "<id-35>",
 <   "completed_at": "<timestamp>",
+<   "completeness": null,
 <   "created_at": "<timestamp>",
 <   "due_at": "<timestamp>",
 <   "execute_after": null,
@@ -2138,6 +2141,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <       "business_unit_id": "<id-9>",
 <       "candidate_id": "<id-35>",
 <       "completed_at": "<timestamp>",
+<       "completeness": null,
 <       "created_at": "<timestamp>",
 <       "due_at": "<timestamp>",
 <       "execute_after": null,
@@ -2198,6 +2202,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 < 200 application/json
 < {
 <   "ai_evaluations": [],
+<   "application_submissions": [],
 <   "applications": [],
 <   "candidate": {
 <     "business_unit_id": "<id-9>",
@@ -2223,6 +2228,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "files": [],
 <   "format": "talvoro.candidate-export",
 <   "generated_at": "<timestamp>",
+<   "omitted": [],
 <   "requests": [
 <     {
 <       "ai_audit_entry_id": null,
@@ -2257,6 +2263,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     "omitted_stages": [],
 <     "submissions": []
 <   },
+<   "status": "complete",
 <   "version": 1
 < }
 
@@ -2267,6 +2274,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 < 200 application/json
 < {
 <   "ai_evaluations": [],
+<   "application_submissions": [],
 <   "applications": [],
 <   "candidate": {
 <     "business_unit_id": "<id-9>",
@@ -2292,6 +2300,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "files": [],
 <   "format": "talvoro.candidate-export",
 <   "generated_at": "<timestamp>",
+<   "omitted": [],
 <   "requests": [
 <     {
 <       "ai_audit_entry_id": null,
@@ -2340,6 +2349,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     "omitted_stages": [],
 <     "submissions": []
 <   },
+<   "status": "complete",
 <   "version": 1
 < }
 
@@ -2498,6 +2508,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 > cookie: portal
 < 204 -
 < set-cookie: __Host-talvoro_portal=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0
+< set-cookie: __Host-talvoro_confirmation=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0
 
 ## 69. the owner erases the candidate
 
