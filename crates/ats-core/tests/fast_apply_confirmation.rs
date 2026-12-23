@@ -42,8 +42,12 @@ const AT: &str = "2026-01-01T09:00:00Z";
 const ORIGIN: &str = "https://ats.example.test";
 const EMAIL: &str = "new@example.test";
 
+#[path = "fast_apply_confirmation/mail.rs"]
+mod mail;
 #[path = "fast_apply_confirmation/phone.rs"]
 mod phone;
+#[path = "fast_apply_confirmation/phone_races.rs"]
+mod phone_races;
 #[path = "fast_apply_confirmation/privacy.rs"]
 mod privacy;
 #[path = "fast_apply_confirmation/purge.rs"]
@@ -805,6 +809,10 @@ async fn a_confirmation_that_wins_commits_before_the_closure() {
 
 /// Staff move the existing application to the interview stage.
 async fn move_to_interview(fixture: &Fixture, from: Uuid) {
+    move_application(fixture, fixture.existing_application, from).await;
+}
+
+async fn move_application(fixture: &Fixture, application: Uuid, from: Uuid) {
     let mut tx = testing::tenant_tx(&fixture.pool, fixture.org).await;
     applications::move_stage(
         &mut tx,
@@ -813,7 +821,7 @@ async fn move_to_interview(fixture: &Fixture, from: Uuid) {
             job: None,
             to_stage: PipelineStageId::from_uuid(fixture.interview_stage),
             items: vec![MoveItem {
-                application: ApplicationId::from_uuid(fixture.existing_application),
+                application: ApplicationId::from_uuid(application),
                 from_stage: PipelineStageId::from_uuid(from),
             }],
             moved_by: CreatedBy::User(fixture.actor),

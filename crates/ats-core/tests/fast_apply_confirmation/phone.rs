@@ -13,7 +13,7 @@ const PHONE: &str = "+14155550100";
 impl Fixture {
     /// Stores a phone submission and delivers its code. Returns it with the request token and
     /// the code.
-    async fn phone_submit(
+    pub(super) async fn phone_submit(
         &self,
         name: &str,
         file: char,
@@ -33,7 +33,7 @@ impl Fixture {
         (id, token, code)
     }
 
-    async fn delivered_code(&self, challenge: Uuid) -> String {
+    pub(super) async fn delivered_code(&self, challenge: Uuid) -> String {
         let channel = RecordingCodeChannel::new();
         let submissions = SubmissionContacts::new(self.pool.clone());
         let sender = Sender {
@@ -77,7 +77,7 @@ impl Fixture {
         (requested.token().clone(), code)
     }
 
-    async fn by_code(&self, token: &LinkToken, code: &str) -> ByCode {
+    pub(super) async fn by_code(&self, token: &LinkToken, code: &str) -> ByCode {
         let challenge = prove(&self.pool, &self.keys, token, code, false, &self.clock)
             .await
             .unwrap()
@@ -85,7 +85,7 @@ impl Fixture {
         self.confirming().by_code(challenge).await.unwrap()
     }
 
-    async fn confirmed_by_code(&self, token: &LinkToken, code: &str) -> Confirmation {
+    pub(super) async fn confirmed_by_code(&self, token: &LinkToken, code: &str) -> Confirmation {
         match self.by_code(token, code).await {
             ByCode::Confirmed(confirmation) => confirmation,
             other => panic!("unexpected {other:?}"),
