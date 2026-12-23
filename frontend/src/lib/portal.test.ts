@@ -205,6 +205,9 @@ describe("email-link confirmation", () => {
     consents: [],
     files: [],
     requests: [],
+    application_submissions: [{ reference: "A1B2C3" }],
+    status: "partial",
+    omitted: [{ section: "application_submissions", count: 1, reason: "confirmed_under_previous_address" }],
   };
   it.each(["export", "erasure"] as const)("rejects ambiguous or malformed %s responses", async (kind) => {
     for (const body of [

@@ -470,6 +470,9 @@ const exportEnvelope = z.strictObject({
   consents: rows,
   files: rows,
   requests: rows,
+  application_submissions: rows,
+  status: z.enum(["complete", "partial"]),
+  omitted: rows,
 });
 const receiptEnvelope = z.discriminatedUnion("status", [
   z.strictObject({
