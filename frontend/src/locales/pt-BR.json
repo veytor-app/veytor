@@ -1319,7 +1319,8 @@
         },
         "jobs": {
           "read": "Ver vagas",
-          "manage": "Gerenciar vagas"
+          "manage": "Gerenciar vagas",
+          "approve": "Aprovar vagas"
         },
         "candidates": {
           "read": "Ver candidatos",
@@ -1335,6 +1336,40 @@
         },
         "license": {
           "read": "Ver o status da licença"
+        },
+        "privacy": {
+          "read": "Ver a trilha de auditoria e os registros de privacidade",
+          "manage": "Apagar dados pessoais e verificar a cadeia de auditoria de IA"
+        },
+        "sso": {
+          "manage": "Gerenciar o login único"
+        },
+        "applications": {
+          "read": "Ver candidaturas",
+          "manage": "Gerenciar candidaturas"
+        },
+        "scorecards": {
+          "read_all": "Ver todos os scorecards"
+        },
+        "career_site": {
+          "manage": "Gerenciar o site de carreiras"
+        },
+        "messaging": {
+          "manage": "Gerenciar contas de mensagens"
+        },
+        "screening": {
+          "read": "Ver sessões de triagem"
+        },
+        "offers": {
+          "read": "Ver propostas",
+          "manage": "Gerenciar propostas",
+          "approve": "Aprovar propostas"
+        },
+        "webhooks": {
+          "manage": "Gerenciar webhooks"
+        },
+        "mcp_keys": {
+          "manage_own": "Gerenciar as próprias chaves MCP"
         }
       },
       "inactive": "Inativo",
