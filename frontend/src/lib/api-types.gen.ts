@@ -558,7 +558,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Fast Apply contract preview. Requires candidates.read. */
+        /**
+         * A candidate's documents, newest first.
+         * @description Requires `candidates.read`.
+         */
         get: operations["listCandidateDocuments"];
         put?: never;
         post?: never;
@@ -577,7 +580,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Fast Apply contract preview. Requires candidates.read. */
+        /**
+         * A signed URL that reads one document for 5 minutes.
+         * @description Requires `candidates.read`, and a viewer who is not masked.
+         */
         post: operations["downloadCandidateDocument"];
         delete?: never;
         options?: never;
@@ -991,7 +997,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Fast Apply contract preview. Requires applications.read. */
+        /**
+         * How many submissions to a job were dropped, and whether today's email ceiling was reached.
+         * @description Requires `applications.read`.
+         */
         get: operations["getJobIntakeDrops"];
         put?: never;
         post?: never;
@@ -1919,8 +1928,6 @@ export interface paths {
          *     `__Host-talvoro_portal` cookie. For a number held in several units it opens none and lists the
          *     units, each with a selection token. Every failure is the same `422 code.invalid`: a wrong,
          *     expired, used, exhausted, revoked, throttled or unknown code, and one that was never sent.
-         *
-         *     Contract preview: the code of a Fast Apply submission confirms it, answers with `ApplicationConfirmation`, and sets no portal cookie.
          */
         post: operations["verifyPortalCode"];
         delete?: never;
@@ -2263,9 +2270,15 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Fast Apply contract preview. Requires privacy.read. */
+        /**
+         * Today's confirmation emails against the organization's daily ceiling.
+         * @description Requires `privacy.read`.
+         */
         get: operations["getConfirmationEmails"];
-        /** @description Fast Apply contract preview. Requires privacy.manage. */
+        /**
+         * Change the daily confirmation email ceiling, from 100 to 100,000.
+         * @description Requires `privacy.manage`.
+         */
         put: operations["updateConfirmationEmails"];
         post?: never;
         delete?: never;
@@ -4044,6 +4057,8 @@ export interface components {
              * @description When a scheduled erasure runs: the end of the legal hold. Absent otherwise.
              */
             execute_after?: string | null;
+            /** @description What this erasure does not reach. The same sentence whatever the data. */
+            notice: string;
             /**
              * Format: uuid
              * @description The erasure request in the privacy request register.
@@ -4916,7 +4931,7 @@ export interface components {
             automation_runs: components["schemas"]["PipelineAutomationRun"][];
             /** @description Most recent transition first. */
             history: components["schemas"]["PipelineTransition"][];
-            intake?: null | components["schemas"]["ApplicationIntake"];
+            intake: null | components["schemas"]["ApplicationIntake"];
         };
         PipelineApplicationCard: {
             candidate: components["schemas"]["PipelineCandidate"];
@@ -8507,6 +8522,15 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable: object storage is not configured. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

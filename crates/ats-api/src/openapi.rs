@@ -32,8 +32,8 @@ use crate::routes::{
     candidate_exports, candidates, code_channel, compliance_exports, countries, erasure,
     fast_apply, files, invitations, job_workflow, jobs, llm_credentials, organization,
     password_reset, phone_enrollment, pipeline, portal, portal_codes, privacy_requests,
-    public_jobs, recorded_requests, recovery_code, roles, scorecards, sso, submission_erasure,
-    users,
+    public_jobs, recorded_requests, recovery_code, roles, scorecards, sso, staff_intake,
+    submission_erasure, users,
 };
 
 /// The fixed parts of the document. The version is the API contract's version, written here by
@@ -209,6 +209,13 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(privacy_requests::list_requests))
         .routes(routes!(privacy_requests::resolve_request))
         .routes(routes!(submission_erasure::erase_application_submissions))
+        .routes(routes!(
+            staff_intake::get_confirmation_emails,
+            staff_intake::update_confirmation_emails
+        ))
+        .routes(routes!(staff_intake::get_job_intake_drops))
+        .routes(routes!(staff_intake::list_candidate_documents))
+        .routes(routes!(staff_intake::download_candidate_document))
         .routes(routes!(recorded_requests::identity_check))
         .routes(routes!(recorded_requests::record_request))
         .routes(routes!(recorded_requests::record_withdrawal))
@@ -243,7 +250,6 @@ pub fn document() -> utoipa::openapi::OpenApi {
     document.merge(crate::pipeline_contract::document());
     crate::pipeline_contract::enforce_automation_input_schema(&mut document);
     crate::career_site_contract::add_to(&mut document);
-    crate::fast_apply_contract::add_to(&mut document);
     for item in document.paths.paths.values_mut() {
         for operation in [
             &mut item.get,

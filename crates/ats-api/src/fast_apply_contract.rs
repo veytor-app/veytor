@@ -2,11 +2,9 @@
 //! before the handlers ship. No operation here is served.
 
 use serde::{Deserialize, Serialize};
-use utoipa::openapi::{RefOr, schema::Schema};
-use utoipa::{OpenApi, PartialSchema, ToSchema};
+use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::error::ProblemDetails;
 use crate::routes::jobs::JobLanguageName;
 
 /// Offered only where the job's Country Pack marks it customary at application.
@@ -379,19 +377,19 @@ pub struct JobIntakeDrops {
     pub confirmation_email_ceiling_reached_at: Option<String>,
 }
 
-#[derive(Clone, Deserialize, Serialize, ToSchema)]
+#[derive(Clone, Deserialize, Serialize, ToSchema, PartialEq, Eq)]
 pub struct ApplicationReferrer {
     #[schema(value_type = String, format = "uuid")]
     pub id: Uuid,
     pub display_name: String,
 }
 
-#[derive(Clone, Deserialize, Serialize, ToSchema)]
+#[derive(Clone, Deserialize, Serialize, ToSchema, PartialEq, Eq)]
 pub struct ApplicationReferral {
     pub referrer: ApplicationReferrer,
 }
 
-#[derive(Clone, Deserialize, Serialize, ToSchema)]
+#[derive(Clone, Deserialize, Serialize, ToSchema, PartialEq, Eq)]
 pub struct IntakeKnockoutAnswer {
     #[schema(value_type = String, format = "uuid")]
     pub question_id: Uuid,
@@ -400,13 +398,13 @@ pub struct IntakeKnockoutAnswer {
     pub disqualifying: bool,
 }
 
-#[derive(Clone, Deserialize, Serialize, ToSchema)]
+#[derive(Clone, Deserialize, Serialize, ToSchema, PartialEq, Eq)]
 pub struct IntakeKnockout {
     pub flagged: bool,
     pub answers: Vec<IntakeKnockoutAnswer>,
 }
 
-#[derive(Clone, Deserialize, Serialize, ToSchema)]
+#[derive(Clone, Deserialize, Serialize, ToSchema, PartialEq, Eq)]
 pub struct IntakePrivacyNotice {
     pub pack: String,
     pub version: u32,
@@ -415,7 +413,7 @@ pub struct IntakePrivacyNotice {
 }
 
 /// A key the viewer does not see unmasked is null.
-#[derive(Clone, Deserialize, Serialize, ToSchema)]
+#[derive(Clone, Deserialize, Serialize, ToSchema, PartialEq, Eq)]
 pub struct IntakeSubmittedContact {
     pub full_name: String,
     #[schema(required = true)]
@@ -428,14 +426,14 @@ pub struct IntakeSubmittedContact {
     pub country_code: Option<String>,
 }
 
-#[derive(Clone, Deserialize, Serialize, ToSchema)]
+#[derive(Clone, Deserialize, Serialize, ToSchema, PartialEq, Eq)]
 pub struct ApplicationDuplicateHint {
     #[schema(value_type = String, format = "uuid")]
     pub candidate_id: Uuid,
     pub keys: Vec<DuplicateHintKey>,
 }
 
-#[derive(Clone, Deserialize, Serialize, ToSchema)]
+#[derive(Clone, Deserialize, Serialize, ToSchema, PartialEq, Eq)]
 pub struct ApplicationIntakeSubmission {
     #[schema(value_type = String, format = "uuid")]
     pub id: Uuid,
@@ -455,7 +453,7 @@ pub struct ApplicationIntakeSubmission {
     pub form_revision: String,
 }
 
-#[derive(Clone, Deserialize, Serialize, ToSchema)]
+#[derive(Clone, Deserialize, Serialize, ToSchema, PartialEq, Eq)]
 pub struct ApplicationIntake {
     pub source: ApplicationSource,
     #[schema(required = true)]
@@ -497,153 +495,4 @@ pub struct CandidateDocumentDownload {
     pub url: String,
     #[schema(format = DateTime)]
     pub expires_at: String,
-}
-
-/// Response members added to served operations. Optional until the Fast Apply slice serves them.
-#[derive(Serialize, ToSchema)]
-struct ApplicationIntakeAddition {
-    /// Null for an application without submissions.
-    intake: Option<ApplicationIntake>,
-}
-
-#[utoipa::path(
-    get, path = "/v1/privacy/confirmation-emails", tag = "privacy",
-    operation_id = "getConfirmationEmails",
-    description = "Fast Apply contract preview. Requires privacy.read.",
-    responses(
-        (status = 200, description = "Success.", body = ConfirmationEmailUsage),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn get_confirmation_emails() {}
-
-#[utoipa::path(
-    put, path = "/v1/privacy/confirmation-emails", tag = "privacy",
-    operation_id = "updateConfirmationEmails",
-    description = "Fast Apply contract preview. Requires privacy.manage.",
-    request_body = UpdateConfirmationEmails,
-    responses(
-        (status = 200, description = "Success.", body = ConfirmationEmailUsage),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Validation failed.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn update_confirmation_emails() {}
-
-#[utoipa::path(
-    get, path = "/v1/business-units/{business_unit_id}/jobs/{job_id}/intake-drops", tag = "fast-apply",
-    operation_id = "getJobIntakeDrops",
-    description = "Fast Apply contract preview. Requires applications.read.",
-    params(("business_unit_id" = String, Path, format = "uuid"), ("job_id" = String, Path, format = "uuid")),
-    responses(
-        (status = 200, description = "Success.", body = JobIntakeDrops),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "Not found.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn get_job_intake_drops() {}
-
-#[utoipa::path(
-    get, path = "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents", tag = "candidates",
-    operation_id = "listCandidateDocuments",
-    description = "Fast Apply contract preview. Requires candidates.read.",
-    params(("business_unit_id" = String, Path, format = "uuid"), ("candidate_id" = String, Path, format = "uuid")),
-    responses(
-        (status = 200, description = "Success.", body = CandidateDocumentList),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "Not found.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn list_candidate_documents() {}
-
-#[utoipa::path(
-    post, path = "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents/{document_id}/download", tag = "candidates",
-    operation_id = "downloadCandidateDocument",
-    description = "Fast Apply contract preview. Requires candidates.read.",
-    params(("business_unit_id" = String, Path, format = "uuid"), ("candidate_id" = String, Path, format = "uuid"), ("document_id" = String, Path, format = "uuid")),
-    responses(
-        (status = 200, description = "A signed URL valid for 5 minutes.", body = CandidateDocumentDownload),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "Not found.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 410, description = "Candidate anonymized.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn download_candidate_document() {}
-
-#[derive(OpenApi)]
-#[openapi(
-    paths(
-        get_confirmation_emails,
-        update_confirmation_emails,
-        get_job_intake_drops,
-        list_candidate_documents,
-        download_candidate_document,
-    ),
-    components(schemas(ApplicationIntake, PrivacyRequestCompleteness)),
-    tags((name = "fast-apply", description = "Fast Apply contract preview.")),
-)]
-struct FastApplyContract;
-
-/// Adds the unserved operations, marked `x-contract-only`, and the future response members.
-pub(crate) fn add_to(document: &mut utoipa::openapi::OpenApi) {
-    let mut preview = FastApplyContract::openapi();
-    for path in preview.paths.paths.values_mut() {
-        for operation in [&mut path.get, &mut path.put, &mut path.post]
-            .into_iter()
-            .flatten()
-        {
-            operation.extensions = Some(
-                [("x-contract-only", serde_json::Value::Bool(true))]
-                    .into_iter()
-                    .collect(),
-            );
-        }
-    }
-    document.merge(preview);
-
-    let components = document.components.as_mut().expect("API components");
-    let target = "PipelineApplication";
-    let addition = ApplicationIntakeAddition::schema();
-    let RefOr::T(Schema::Object(mut addition)) = addition else {
-        unreachable!("a response addition is an object schema")
-    };
-    // Not required: a served response does not have the member yet.
-    addition.required.clear();
-    let Some(RefOr::T(schema)) = components.schemas.get_mut(target) else {
-        unreachable!("{target} is a component")
-    };
-    // A flattened body is an `allOf`; its own members are the last object.
-    let object = match schema {
-        Schema::Object(object) => Some(object),
-        Schema::AllOf(all) => all.items.iter_mut().rev().find_map(|item| match item {
-            RefOr::T(Schema::Object(object)) => Some(object),
-            _ => None,
-        }),
-        _ => None,
-    };
-    object
-        .unwrap_or_else(|| unreachable!("{target} is an object schema"))
-        .properties
-        .append(&mut addition.properties);
-
-    let verify = document
-        .paths
-        .paths
-        .get_mut("/v1/portal/codes/verify")
-        .and_then(|path| path.post.as_mut())
-        .expect("code verification");
-    verify.description.get_or_insert_with(String::new).push_str(
-        "\n\nContract preview: the code of a Fast Apply submission confirms it, answers with \
-             `ApplicationConfirmation`, and sets no portal cookie.",
-    );
 }

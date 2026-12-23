@@ -4,6 +4,7 @@ use ats_core::auth::permissions::OrgPermission;
 use ats_core::ids::CandidateId;
 use ats_core::portal::PortalAccess;
 use ats_core::privacy::audit::TraceId;
+use ats_core::privacy::erasure::UNCONFIRMED_PHONE_NOTICE;
 use ats_core::privacy::erasure::{ErasureReceipt, Requester};
 use ats_core::privacy::registry::{CandidateRef, PrivacyError};
 use ats_core::repo;
@@ -71,6 +72,8 @@ pub struct ErasureBody {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(format = "date-time")]
     pub execute_after: Option<String>,
+    /// What this erasure does not reach. The same sentence whatever the data.
+    pub notice: &'static str,
 }
 
 impl From<ErasureReceipt> for ErasureBody {
@@ -90,6 +93,7 @@ impl From<ErasureReceipt> for ErasureBody {
                 .execute_after
                 .filter(|_| receipt.erased_at.is_none())
                 .map(|at| at.to_string()),
+            notice: UNCONFIRMED_PHONE_NOTICE,
         }
     }
 }

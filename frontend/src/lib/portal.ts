@@ -477,12 +477,14 @@ const receiptEnvelope = z.discriminatedUnion("status", [
     status: z.literal("completed"),
     erased_at: timestamp,
     execute_after: z.null().optional(),
+    notice: z.string(),
   }),
   z.strictObject({
     request_id: z.uuid(),
     status: z.literal("scheduled"),
     execute_after: timestamp,
     erased_at: z.null().optional(),
+    notice: z.string(),
   }),
 ]);
 

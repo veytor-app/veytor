@@ -781,6 +781,39 @@ fn requirement(
             "/v1/privacy/code-channel",
             Some(json!({ "daily_ceiling": 100 })),
         ),
+        ("get", "/v1/privacy/confirmation-emails") => (
+            Organization(OrgPermission::PrivacyRead),
+            "GET",
+            "/v1/privacy/confirmation-emails",
+            None,
+        ),
+        ("put", "/v1/privacy/confirmation-emails") => (
+            Organization(OrgPermission::PrivacyManage),
+            "PUT",
+            "/v1/privacy/confirmation-emails",
+            Some(json!({ "daily_ceiling": 100 })),
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/intake-drops") => (
+            Unit(UnitPermission::ApplicationsRead),
+            "GET",
+            "/v1/business-units/{u}/jobs/{pj}/intake-drops",
+            None,
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents") => (
+            Unit(UnitPermission::CandidatesRead),
+            "GET",
+            "/v1/business-units/{u}/candidates/{c}/documents",
+            None,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents/{document_id}/download",
+        ) => (
+            Unit(UnitPermission::CandidatesRead),
+            "POST",
+            "/v1/business-units/{u}/candidates/{c}/documents/00000000-0000-0000-0000-000000000000/download",
+            None,
+        ),
         ("post", "/v1/privacy/application-submission-erasures") => (
             Organization(OrgPermission::PrivacyManage),
             "POST",
@@ -1170,6 +1203,11 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                                 "POST",
                                 "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/privacy-notice",
                             ) => 200,
+                            // The matrix names no stored document.
+                            (
+                                "POST",
+                                "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents/{document_id}/download",
+                            ) => 404,
                             ("POST", _) => 201,
                             _ => 200,
                         };

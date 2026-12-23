@@ -7,7 +7,9 @@ use std::sync::Arc;
 
 use ats_api::app::{AppState, AuthConfig, LayerConfig};
 use ats_core::auth::OrgRole;
+use ats_core::extensions::pii::{FieldView, PiiField, PiiMasker, Viewer};
 use ats_core::identity::{CodeMessage, RecordingCodeChannel};
+use ats_core::ids::BusinessUnitId;
 use ats_core::storage::{ConfiguredStore, DEFAULT_MAX_OBJECT_BYTES, LocalFsObjectStore};
 use ats_core::testing;
 use axum::Router;
@@ -26,10 +28,16 @@ struct Fixture {
     channel: Arc<RecordingCodeChannel>,
     organization: ats_core::ids::OrganizationId,
     job: String,
+    unit: String,
+    owner: String,
     _files: tempfile::TempDir,
 }
 
 async fn fixture() -> Fixture {
+    fixture_with(ats_core::extensions::Extensions::community()).await
+}
+
+async fn fixture_with(mut extensions: ats_core::extensions::Extensions) -> Fixture {
     let app = AuthApp::new().await;
     let (organization, unit) = testing::create_organization(&app.pool, "acme").await;
     let owner_id = testing::insert_user(
@@ -92,7 +100,6 @@ async fn fixture() -> Fixture {
         app.clock.clone(),
     ));
     let channel = Arc::new(RecordingCodeChannel::new());
-    let mut extensions = ats_core::extensions::Extensions::community();
     extensions.code_channel = channel.clone();
     let mut state = AppState::new(app.pool.clone(), testing::digest_keys())
         .with_clock(app.clock.clone())
@@ -109,6 +116,8 @@ async fn fixture() -> Fixture {
         router,
         channel,
         organization,
+        unit: unit.to_string(),
+        owner,
         job: id,
         _files: files,
     }
@@ -589,4 +598,241 @@ async fn an_erasure_by_one_organization_reaches_nothing_of_another() {
 
     assert_eq!(erased.json(), json!({ "deleted": 0 }), "{}", erased.text);
     assert_eq!(f.count("application_submissions").await, 1);
+}
+
+/// Shows names shortened and hides every other field, as the masker of an external reviewer does.
+#[derive(Debug)]
+struct MaskingAll;
+
+impl PiiMasker for MaskingAll {
+    fn mask(
+        &self,
+        _viewer: Viewer<'_>,
+        _business_unit: BusinessUnitId,
+        field: PiiField,
+        value: &str,
+    ) -> FieldView {
+        match field {
+            PiiField::FullName => FieldView::Visible(value.split(' ').take(1).collect()),
+            _ => FieldView::Masked,
+        }
+    }
+}
+
+const PHONE: &str = "+14155550123";
+const PROFILE: &str = "https://www.linkedin.com/in/kate-applicant";
+
+struct Confirmed {
+    /// Another candidate, who holds the submitted phone and profile URL.
+    twin: String,
+    candidate: String,
+    application: String,
+}
+
+impl Fixture {
+    async fn staff(&self, method: &str, path: &str, body: Option<Value>) -> TestResponse {
+        call(&self.router, method, path, &self.owner, body).await
+    }
+
+    fn unit_path(&self, rest: &str) -> String {
+        format!("/v1/business-units/{}/{rest}", self.unit)
+    }
+
+    /// An application with a phone and a profile URL another candidate holds, confirmed through
+    /// its email link.
+    async fn confirmed_application(&self) -> Confirmed {
+        let twin = self
+            .staff(
+                "POST",
+                &self.unit_path("candidates"),
+                Some(
+                    json!({ "full_name": "Other Person", "phone": PHONE, "linkedin_url": PROFILE }),
+                ),
+            )
+            .await;
+        assert_eq!(twin.status, 201, "{}", twin.text);
+        let twin = twin.json()["id"].as_str().unwrap().to_owned();
+        let mut input = self.input().await;
+        input["phone"] = json!(PHONE);
+        input["linkedin_url"] = json!(PROFILE);
+        assert_eq!(self.apply(&input).await.status, 202);
+        let opened = self
+            .portal(
+                "POST",
+                "/v1/portal/application-confirmations",
+                None,
+                Some(json!({ "token": self.queued_token().await })),
+            )
+            .await;
+        let cookie = opened.headers["set-cookie"].to_str().unwrap();
+        let cookie = cookie.split(';').next().unwrap().to_owned();
+        let submissions = "/v1/portal/application-submissions";
+        let listed = self.portal("GET", submissions, Some(&cookie), None).await;
+        let id = listed.json()["items"][0]["id"].as_str().unwrap().to_owned();
+        let confirmed = self
+            .portal(
+                "POST",
+                &format!("{submissions}/{id}/confirmation"),
+                Some(&cookie),
+                None,
+            )
+            .await;
+        assert_eq!(confirmed.status, 200, "{}", confirmed.text);
+
+        let candidates = self
+            .staff("GET", &self.unit_path("candidates"), None)
+            .await
+            .json();
+        let candidate = candidates["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|item| item["id"].as_str())
+            .find(|id| *id != twin)
+            .unwrap()
+            .to_owned();
+        let applications = self
+            .staff(
+                "GET",
+                &self.unit_path(&format!("candidates/{candidate}/applications")),
+                None,
+            )
+            .await
+            .json();
+        let application = applications["items"][0]["id"].as_str().unwrap().to_owned();
+        Confirmed {
+            twin,
+            candidate,
+            application,
+        }
+    }
+
+    async fn audited(&self, action: &str) -> usize {
+        testing::snapshot(&self.app.pool, "audit_logs")
+            .await
+            .iter()
+            .filter(|row| row.contains(action))
+            .count()
+    }
+}
+
+#[tokio::test]
+async fn staff_read_the_intake_and_the_documents_of_a_confirmed_application() {
+    let f = fixture().await;
+    let confirmed = f.confirmed_application().await;
+
+    let application = f
+        .staff(
+            "GET",
+            &f.unit_path(&format!("applications/{}", confirmed.application)),
+            None,
+        )
+        .await;
+    assert_eq!(application.status, 200, "{}", application.text);
+    let intake = &application.json()["intake"];
+    assert_eq!(intake["source"], "career_site");
+    let submission = &intake["submissions"][0];
+    assert_eq!(submission["confirmed_via"], "email_link");
+    assert_eq!(submission["submitted_contact"]["phone"], PHONE);
+    assert_eq!(
+        submission["duplicate_hints"],
+        json!([{ "candidate_id": confirmed.twin, "keys": ["phone", "linkedin_url"] }])
+    );
+    assert_eq!(submission["knockout"]["answers"][0]["disqualifying"], false);
+
+    let documents = f.unit_path(&format!("candidates/{}/documents", confirmed.candidate));
+    let listed = f.staff("GET", &documents, None).await;
+    assert_eq!(listed.status, 200, "{}", listed.text);
+    let document = listed.json()["items"][0].clone();
+    assert_eq!(document["file_name"], "cv.pdf");
+    assert_eq!(document["id"], submission["document_id"]);
+    assert_eq!(document["submission_id"], submission["id"]);
+    let download = format!("{documents}/{}/download", document["id"].as_str().unwrap());
+    let signed = f.staff("POST", &download, None).await;
+    assert_eq!(signed.status, 200, "{}", signed.text);
+    assert!(signed.json()["url"].is_string());
+    assert_eq!(f.audited("candidate_document.downloaded").await, 1);
+
+    let of_twin = f.unit_path(&format!(
+        "candidates/{}/documents/{}/download",
+        confirmed.twin,
+        document["id"].as_str().unwrap()
+    ));
+    assert_eq!(f.staff("POST", &of_twin, None).await.status, 404);
+}
+
+#[tokio::test]
+async fn a_masked_viewer_gets_no_key_hint_file_name_or_download() {
+    let mut extensions = ats_core::extensions::Extensions::community();
+    extensions.pii_masker = Arc::new(MaskingAll);
+    let f = fixture_with(extensions).await;
+    let confirmed = f.confirmed_application().await;
+
+    let application = f
+        .staff(
+            "GET",
+            &f.unit_path(&format!("applications/{}", confirmed.application)),
+            None,
+        )
+        .await
+        .json();
+    let submission = &application["intake"]["submissions"][0];
+    assert_eq!(submission["duplicate_hints"], json!([]));
+    assert_eq!(submission["identity_mismatch"], json!([]));
+    assert_eq!(
+        submission["submitted_contact"],
+        json!({
+            "full_name": "Kate", "email": null, "phone": null,
+            "linkedin_url": null, "country_code": null,
+        })
+    );
+
+    let documents = f.unit_path(&format!("candidates/{}/documents", confirmed.candidate));
+    let listed = f.staff("GET", &documents, None).await.json();
+    let document = &listed["items"][0];
+    assert_eq!(document["file_name"], Value::Null);
+    let download = format!("{documents}/{}/download", document["id"].as_str().unwrap());
+    assert_eq!(f.staff("POST", &download, None).await.status, 403);
+    assert_eq!(f.audited("candidate_document.downloaded").await, 0);
+}
+
+#[tokio::test]
+async fn staff_read_and_change_the_confirmation_email_ceiling_and_read_the_drops() {
+    let f = fixture().await;
+    assert_eq!(f.apply(&f.input().await).await.status, 202);
+    let ceiling = "/v1/privacy/confirmation-emails";
+
+    let usage = f.staff("GET", ceiling, None).await;
+    assert_eq!(usage.status, 200, "{}", usage.text);
+    assert_eq!(usage.json()["sent"], 1);
+    assert_eq!(usage.json()["daily_ceiling"], 1000);
+    assert_eq!(usage.json()["reached_at"], Value::Null);
+    for refused in [99, 100_001] {
+        let body = json!({ "daily_ceiling": refused });
+        assert_eq!(f.staff("PUT", ceiling, Some(body)).await.status, 422);
+    }
+    let changed = f
+        .staff("PUT", ceiling, Some(json!({ "daily_ceiling": 100 })))
+        .await;
+    assert_eq!(changed.status, 200, "{}", changed.text);
+    assert_eq!(changed.json()["daily_ceiling"], 100);
+    assert_eq!(f.audited("confirmation_email.ceiling_changed").await, 1);
+    let (_, member) = f.user("member@acme.example.com", OrgRole::Member).await;
+    let body = json!({ "daily_ceiling": 200 });
+    let refused = call(&f.router, "PUT", ceiling, &member, Some(body)).await;
+    assert_eq!(refused.status, 403, "{}", refused.text);
+
+    let drops = f.unit_path(&format!("jobs/{}/intake-drops", f.job));
+    let none = f.staff("GET", &drops, None).await;
+    assert_eq!(none.status, 200, "{}", none.text);
+    assert_eq!(none.json()["items"], json!([]));
+    // A sixth submission of one address from one place is over its limit.
+    for _ in 0..5 {
+        assert_eq!(f.apply(&f.input().await).await.status, 202);
+    }
+    let counted = f.staff("GET", &drops, None).await.json();
+    assert_eq!(counted["items"][0]["reason"], "limit");
+    assert_eq!(counted["items"][0]["dropped_count"], 1);
+    let unknown = f.unit_path(&format!("jobs/{}/intake-drops", uuid::Uuid::new_v4()));
+    assert_eq!(f.staff("GET", &unknown, None).await.status, 404);
 }

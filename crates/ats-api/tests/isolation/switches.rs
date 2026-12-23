@@ -300,6 +300,16 @@ pub const SWITCH_EXCLUSIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "put",
+        "/v1/privacy/confirmation-emails",
+        "Organization-level setting with no path ID: fast_apply_apply covers the write, tenancy the row-level security of organizations.",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents/{document_id}/download",
+        "Writes one audit row for a document only a confirmation creates: fast_apply_apply covers it, the isolation pass its foreign IDs.",
+    ),
+    (
+        "put",
         "/v1/privacy/code-channel/today",
         "Organization-level settings with no path ID: code_channel covers the write, tenancy the row-level security of identity_send_quota.",
     ),

@@ -114,10 +114,13 @@ pub enum AuditAction {
     /// The first confirmation email of a day refused at the organization's ceiling
     /// (career-site spec §7.6).
     ConfirmationEmailCeilingReached,
+    /// A `privacy.manage` user changed that ceiling.
+    ConfirmationEmailCeilingChanged,
+    CandidateDocumentDownloaded,
 }
 
 impl AuditAction {
-    pub const ALL: [Self; 57] = [
+    pub const ALL: [Self; 59] = [
         Self::CandidateCreated,
         Self::CandidateUpdated,
         Self::CandidateContactKeyChanged,
@@ -175,6 +178,8 @@ impl AuditAction {
         Self::CodeChannelCeilingChanged,
         Self::CodeChannelCeilingRaisedToday,
         Self::ConfirmationEmailCeilingReached,
+        Self::ConfirmationEmailCeilingChanged,
+        Self::CandidateDocumentDownloaded,
     ];
 
     /// The stable name, such as `consent.granted`.
@@ -237,6 +242,8 @@ impl AuditAction {
             Self::CodeChannelCeilingChanged => "code_channel.ceiling_changed",
             Self::CodeChannelCeilingRaisedToday => "code_channel.ceiling_raised_today",
             Self::ConfirmationEmailCeilingReached => "confirmation_email.ceiling_reached",
+            Self::ConfirmationEmailCeilingChanged => "confirmation_email.ceiling_changed",
+            Self::CandidateDocumentDownloaded => "candidate_document.downloaded",
         }
     }
 
@@ -786,6 +793,15 @@ pub enum AuditEvent {
         notice_version: u32,
         received_via: ReceivedVia,
     },
+    /// The confirmation email ceiling changed: the old and the new value.
+    ConfirmationEmailCeilingChanged {
+        previous: i64,
+        ceiling: i64,
+    },
+    /// Staff opened a candidate's document. Only its ID, never its name.
+    CandidateDocumentDownloaded {
+        document_id: Uuid,
+    },
     /// The daily code send ceiling changed (consent spec §7.13): the old and the new value.
     CodeChannelCeilingChanged {
         previous: i64,
@@ -873,6 +889,10 @@ impl AuditEvent {
                 AuditAction::CodeChannelCeilingRaisedToday
             }
             Self::ConfirmationEmailCeilingReached => AuditAction::ConfirmationEmailCeilingReached,
+            Self::ConfirmationEmailCeilingChanged { .. } => {
+                AuditAction::ConfirmationEmailCeilingChanged
+            }
+            Self::CandidateDocumentDownloaded { .. } => AuditAction::CandidateDocumentDownloaded,
         }
     }
 
@@ -1169,6 +1189,12 @@ impl AuditEvent {
                 "identity_checked": true,
             }),
             Self::ConfirmationEmailCeilingReached => json!({}),
+            Self::ConfirmationEmailCeilingChanged { previous, ceiling } => {
+                json!({ "previous": previous, "ceiling": ceiling })
+            }
+            Self::CandidateDocumentDownloaded { document_id } => {
+                json!({ "document_id": document_id })
+            }
             Self::CodeChannelCeilingChanged { previous, ceiling } => {
                 json!({ "previous": previous, "ceiling": ceiling })
             }
@@ -1368,6 +1394,8 @@ mod tests {
                 AuditEvent::CodeChannelCeilingChanged { previous: i64::from(version), ceiling: i64::from(version) },
                 AuditEvent::CodeChannelCeilingRaisedToday { previous: i64::from(version), today_ceiling: i64::from(version) },
                 AuditEvent::ConfirmationEmailCeilingReached,
+                AuditEvent::ConfirmationEmailCeilingChanged { previous: i64::from(version), ceiling: i64::from(version) },
+                AuditEvent::CandidateDocumentDownloaded { document_id: Uuid::new_v4() },
             ];
             let allowed = |text: &str| {
                 Uuid::try_parse(text).is_ok()

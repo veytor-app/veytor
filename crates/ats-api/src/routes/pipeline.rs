@@ -610,6 +610,8 @@ async fn application_body(
         automation_runs,
         card: card_body(state, scope, card)?,
         history,
+        intake: crate::routes::staff_intake::application_intake(tx, state, scope, application)
+            .await?,
     })
 }
 

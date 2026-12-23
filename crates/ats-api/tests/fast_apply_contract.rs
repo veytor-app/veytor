@@ -1,4 +1,4 @@
-//! Fast Apply operations published for fixture-backed clients before they are served.
+//! The Fast Apply bodies and operations of the OpenAPI document.
 
 use ats_api::fast_apply_contract::{
     ApplicationFileType, ApplicationIdentityField, ApplicationInput, ApplicationSource,
@@ -16,7 +16,7 @@ fn document() -> Value {
 }
 
 #[test]
-fn fast_apply_operations_are_documented_without_being_served() {
+fn the_staff_operations_are_served() {
     let doc = document();
     let served = serde_json::to_value(openapi::served_document()).unwrap();
     let unit = "/v1/business-units/{business_unit_id}";
@@ -40,8 +40,11 @@ fn fast_apply_operations_are_documented_without_being_served() {
             operation["responses"][status].is_object(),
             "{method} {path}"
         );
-        assert_eq!(operation["x-contract-only"], true, "{method} {path}");
-        assert!(served["paths"][&path].is_null(), "{method} {path}");
+        assert!(
+            operation.get("x-contract-only").is_none(),
+            "{method} {path}"
+        );
+        assert!(served["paths"][&path].is_object(), "{method} {path}");
     }
 }
 
@@ -50,7 +53,6 @@ fn served_bodies_gain_only_optional_members() {
     let doc = document();
     let schemas = &doc["components"]["schemas"];
     for (body, member) in [
-        ("PipelineApplication", "intake"),
         ("PublicJobBody", "form_revision"),
         ("RequestEntry", "completeness"),
         ("PortalPrivacyRequest", "completeness"),

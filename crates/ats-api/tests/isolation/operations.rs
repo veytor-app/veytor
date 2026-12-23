@@ -303,6 +303,29 @@ fn pipeline_plans(
             None,
             UnitPermission::ApplicationsRead,
         ),
+        ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/intake-drops") => (
+            "GET",
+            format!("/jobs/{job}/intake-drops"),
+            None,
+            UnitPermission::ApplicationsRead,
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents") => (
+            "GET",
+            format!("/candidates/{candidate}/documents"),
+            None,
+            UnitPermission::CandidatesRead,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents/{document_id}/download",
+        ) => (
+            "POST",
+            format!(
+                "/candidates/{candidate}/documents/00000000-0000-0000-0000-000000000000/download"
+            ),
+            None,
+            UnitPermission::CandidatesRead,
+        ),
         ("get", "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/applications") => {
             (
                 "GET",
@@ -767,6 +790,14 @@ fn plans(
             "POST",
             "/v1/privacy/application-submission-erasures",
             Some(json!({ "email": "nobody@example.com", "identity_checked": true })),
+        )],
+        ("get", "/v1/privacy/confirmation-emails") => {
+            vec![Plan::own("GET", "/v1/privacy/confirmation-emails", None)]
+        }
+        ("put", "/v1/privacy/confirmation-emails") => vec![Plan::own(
+            "PUT",
+            "/v1/privacy/confirmation-emails",
+            Some(json!({ "daily_ceiling": 100 })),
         )],
         ("put", "/v1/privacy/code-channel/today") => vec![Plan::own(
             "PUT",
@@ -1883,7 +1914,7 @@ async fn send_as_key(app: &AuthApp, presented: &str, plan: &Plan) -> common::Tes
 /// `llm_credentials.manage`, `privacy.manage`), so every key answers `403 forbidden`
 /// before any scope resolution. No pair of these operations is counted; their `403`
 /// is asserted separately in the own phase.
-const KEY_FORBIDDEN_EVERY_KEY: [(&str, &str); 8] = [
+const KEY_FORBIDDEN_EVERY_KEY: [(&str, &str); 9] = [
     ("delete", "/v1/llm-credentials"),
     ("get", "/v1/api-keys"),
     ("get", "/v1/llm-credentials"),
@@ -1892,6 +1923,7 @@ const KEY_FORBIDDEN_EVERY_KEY: [(&str, &str); 8] = [
     ("put", "/v1/llm-credentials"),
     ("put", "/v1/privacy/code-channel"),
     ("put", "/v1/privacy/code-channel/today"),
+    ("put", "/v1/privacy/confirmation-emails"),
 ];
 
 /// Own-phase operations an organization-wide key passes but a business-unit key never
@@ -1899,12 +1931,13 @@ const KEY_FORBIDDEN_EVERY_KEY: [(&str, &str); 8] = [
 /// a unit key holds (`business_units.manage`, `organization.manage`, `roles.read`,
 /// `users.read`, `privacy.read`). The admin pair is counted on its `2xx`; the unit
 /// pairs are dropped from the expected set and their `403` is asserted separately.
-const KEY_ADMIN_ONLY: [(&str, &str); 16] = [
+const KEY_ADMIN_ONLY: [(&str, &str); 17] = [
     ("delete", "/v1/invitations/{invitation_id}"),
     ("get", "/v1/ai-audit-logs"),
     ("get", "/v1/audit-logs"),
     ("get", "/v1/privacy-requests"),
     ("get", "/v1/privacy/code-channel"),
+    ("get", "/v1/privacy/confirmation-emails"),
     ("get", "/v1/invitations"),
     ("get", "/v1/roles"),
     ("get", "/v1/users"),

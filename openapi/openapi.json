@@ -4402,6 +4402,10 @@
               "null"
             ]
           },
+          "notice": {
+            "description": "What this erasure does not reach. The same sentence whatever the data.",
+            "type": "string"
+          },
           "request_id": {
             "description": "The erasure request in the privacy request register.",
             "format": "uuid",
@@ -4413,7 +4417,8 @@
         },
         "required": [
           "request_id",
-          "status"
+          "status",
+          "notice"
         ],
         "type": "object"
       },
@@ -6925,7 +6930,8 @@
             },
             "required": [
               "history",
-              "automation_runs"
+              "automation_runs",
+              "intake"
             ],
             "type": "object"
           }
@@ -13692,7 +13698,7 @@
     },
     "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents": {
       "get": {
-        "description": "Fast Apply contract preview. Requires candidates.read.",
+        "description": "Requires `candidates.read`.",
         "operationId": "listCandidateDocuments",
         "parameters": [
           {
@@ -13766,15 +13772,15 @@
             "description": "Internal Error: the server could not complete the request."
           }
         },
+        "summary": "A candidate's documents, newest first.",
         "tags": [
           "candidates"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents/{document_id}/download": {
       "post": {
-        "description": "Fast Apply contract preview. Requires candidates.read.",
+        "description": "Requires `candidates.read`, and a viewer who is not masked.",
         "operationId": "downloadCandidateDocument",
         "parameters": [
           {
@@ -13865,12 +13871,22 @@
               }
             },
             "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable: object storage is not configured."
           }
         },
+        "summary": "A signed URL that reads one document for 5 minutes.",
         "tags": [
           "candidates"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/erasure": {
@@ -16686,7 +16702,7 @@
     },
     "/v1/business-units/{business_unit_id}/jobs/{job_id}/intake-drops": {
       "get": {
-        "description": "Fast Apply contract preview. Requires applications.read.",
+        "description": "Requires `applications.read`.",
         "operationId": "getJobIntakeDrops",
         "parameters": [
           {
@@ -16760,10 +16776,10 @@
             "description": "Internal Error: the server could not complete the request."
           }
         },
+        "summary": "How many submissions to a job were dropped, and whether today's email ceiling was reached.",
         "tags": [
           "fast-apply"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings": {
@@ -21166,7 +21182,7 @@
     },
     "/v1/portal/codes/verify": {
       "post": {
-        "description": "A correct code for a number that one candidate holds opens a portal session and sets the\n`__Host-talvoro_portal` cookie. For a number held in several units it opens none and lists the\nunits, each with a selection token. Every failure is the same `422 code.invalid`: a wrong,\nexpired, used, exhausted, revoked, throttled or unknown code, and one that was never sent.\n\nContract preview: the code of a Fast Apply submission confirms it, answers with `ApplicationConfirmation`, and sets no portal cookie.",
+        "description": "A correct code for a number that one candidate holds opens a portal session and sets the\n`__Host-talvoro_portal` cookie. For a number held in several units it opens none and lists the\nunits, each with a selection token. Every failure is the same `422 code.invalid`: a wrong,\nexpired, used, exhausted, revoked, throttled or unknown code, and one that was never sent.",
         "operationId": "verifyPortalCode",
         "requestBody": {
           "content": {
@@ -22720,7 +22736,7 @@
     },
     "/v1/privacy/confirmation-emails": {
       "get": {
-        "description": "Fast Apply contract preview. Requires privacy.read.",
+        "description": "Requires `privacy.read`.",
         "operationId": "getConfirmationEmails",
         "responses": {
           "200": {
@@ -22764,13 +22780,13 @@
             "description": "Internal Error: the server could not complete the request."
           }
         },
+        "summary": "Today's confirmation emails against the organization's daily ceiling.",
         "tags": [
           "privacy"
-        ],
-        "x-contract-only": true
+        ]
       },
       "put": {
-        "description": "Fast Apply contract preview. Requires privacy.manage.",
+        "description": "Requires `privacy.manage`.",
         "operationId": "updateConfirmationEmails",
         "requestBody": {
           "content": {
@@ -22834,10 +22850,10 @@
             "description": "Internal Error: the server could not complete the request."
           }
         },
+        "summary": "Change the daily confirmation email ceiling, from 100 to 100,000.",
         "tags": [
           "privacy"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/public/organizations/{organization_slug}/application-codes": {
@@ -24231,10 +24247,6 @@
     {
       "description": "Career site contract preview.",
       "name": "career-site"
-    },
-    {
-      "description": "Fast Apply contract preview.",
-      "name": "fast-apply"
     }
   ]
 }
