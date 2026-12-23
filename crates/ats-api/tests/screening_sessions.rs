@@ -119,6 +119,33 @@ impl World {
         sqlx::query_scalar(sql).fetch_one(&mut *tx).await.unwrap()
     }
 
+    async fn admin_key(&self) -> String {
+        let response = call(
+            &self.router,
+            "POST",
+            "/v1/api-keys",
+            &self.admin,
+            Some(json!({ "name": "Screening", "grant": { "role": "admin" } })),
+        )
+        .await;
+        assert_eq!(response.status, 201, "{}", response.text);
+        response.json()["key"].as_str().unwrap().to_owned()
+    }
+
+    async fn with_key(
+        &self,
+        key: &str,
+        method: &str,
+        uri: &str,
+        body: Option<Value>,
+    ) -> TestResponse {
+        let mut request = common::session_request(method, uri, None, body.as_ref());
+        request
+            .headers_mut()
+            .insert("authorization", format!("Bearer {key}").parse().unwrap());
+        common::send(&self.router, request).await
+    }
+
     fn uri(&self, rest: &str) -> String {
         format!("/v1/business-units/{}/{rest}", self.unit.as_uuid())
     }
@@ -263,4 +290,25 @@ async fn a_process_without_an_adapter_offers_no_channel() {
         response.json()["channels"],
         json!([{ "channel": "sms", "available": false, "reason": "not_configured" }])
     );
+}
+
+#[tokio::test]
+async fn an_api_key_starts_and_cancels_a_screening() {
+    let world = World::new().await;
+    world.questions().await;
+    let key = world.admin_key().await;
+
+    let started = world
+        .with_key(
+            &key,
+            "POST",
+            &world.application_uri("screening-sessions"),
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(started.status, 201, "{}", started.text);
+    let id = started.json()["id"].as_str().unwrap().to_owned();
+    let cancel = world.uri(&format!("screening-sessions/{id}/cancel"));
+    let cancelled = world.with_key(&key, "POST", &cancel, None).await;
+    assert_eq!(cancelled.status, 200, "{}", cancelled.text);
 }

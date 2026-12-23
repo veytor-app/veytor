@@ -492,7 +492,7 @@ A local stand-in for the providers, used by the Rust integration tests and the P
 | :--- | :--- | :--- |
 | Sessions, channels, webhooks, audio, transcription, scoring, every page of this epic, and the inspector | CE | `ats-core`, `ats-api`, `ats-workers`, `frontend/`, `ats-channel-inspector` (test only) |
 
-No requirement needs the Enterprise Edition (§3, §12). `client_reviewer` (EE) holds neither `screening.read` nor `applications.manage`: it gets `403` on every screening operation, and its masker still runs over any inbound `body` and `transcript` should a later grant reach it (§7.5). The edition parity transcript gains a question set saved (S1a) and a session started over the fake channel (S1b).
+No requirement needs the Enterprise Edition (§3, §12). `client_reviewer` (EE) holds neither `screening.read` nor `applications.manage`: it gets `403` on every screening operation, and its masker still runs over any inbound `body` and `transcript` should a later grant reach it (§7.5). The edition parity transcript gains a question set saved (S1a) and, from S1b, the screening channels of an application, a refused start and its session list. A started session joins it with the first channel adapter: the edition binaries carry no fake channel.
 
 ## 9. Slices and acceptance criteria
 
@@ -550,7 +550,7 @@ Depends on: S1a, ATS-004 S1, ATS-004 S2, ATS-002 I3 (§11.4). It also uses the e
 9. An interviewer gets `403` on every session operation; an organization-wide admin key reads sessions; a `client_reviewer` (EE) gets `403` on every screening operation.
 10. The candidate data provider of §7.14 claims the S1b tables; the export has the `screenings` section; erasure through the provider nulls the addresses, the address and provider message hashes, and the bodies, expires open sessions, skips pending deliveries, and keeps the suppression rows (tests calling `erase`). **Erasure race (test with a canary):** erasure while `receive` holds the candidate lock, and in the other order; the canary body never remains after erasure commits.
 11. Starting a session and each inbound answer update the candidate's activity (test with the injectable clock); `audit_logs` rows of §6.1, §7.5, and §7.8 with IDs only (canary over bodies, addresses, and question text).
-12. **Proptest, zero cross-tenant access:** the harness covers the three new tables and every new operation, with foreign organization, unit, job, application, session, message, and account IDs in the path and the body. The edition parity transcript gains a session started over the fake channel.
+12. **Proptest, zero cross-tenant access:** the harness covers the three new tables and every new operation, with foreign organization, unit, job, application, session, message, and account IDs in the path and the body. The edition parity transcript gains the channel list, a refused start and the session list of an application.
 
 ### S2. WhatsApp Cloud API: adapter, webhooks, the 24-hour window, and the inspector (backend; full gate)
 
