@@ -6,12 +6,15 @@
 
 pub mod apply;
 pub mod codes;
+pub mod confirmation;
 pub mod confirmation_queue;
 pub mod delivery;
+pub(crate) mod dispose;
 pub mod email;
 pub mod form;
 pub mod intake;
 pub(crate) mod privacy;
+pub mod session;
 pub mod upload;
 
 use jiff::Timestamp;

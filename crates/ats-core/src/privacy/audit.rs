@@ -76,6 +76,9 @@ pub enum AuditAction {
     PipelineStageUpdated,
     PipelineStageArchived,
     ApplicationCreated,
+    ApplicationResubmitted,
+    ApplicationSubmissionConfirmed,
+    ApplicationSubmissionDropped,
     ApplicationStageMoved,
     AutomationEmailSent,
     ScorecardPanelChanged,
@@ -113,7 +116,7 @@ pub enum AuditAction {
 }
 
 impl AuditAction {
-    pub const ALL: [Self; 53] = [
+    pub const ALL: [Self; 56] = [
         Self::CandidateCreated,
         Self::CandidateUpdated,
         Self::CandidateContactKeyChanged,
@@ -149,6 +152,9 @@ impl AuditAction {
         Self::PipelineStageUpdated,
         Self::PipelineStageArchived,
         Self::ApplicationCreated,
+        Self::ApplicationResubmitted,
+        Self::ApplicationSubmissionConfirmed,
+        Self::ApplicationSubmissionDropped,
         Self::ApplicationStageMoved,
         Self::AutomationEmailSent,
         Self::ScorecardPanelChanged,
@@ -207,6 +213,9 @@ impl AuditAction {
             Self::PipelineStageUpdated => "pipeline.stage_updated",
             Self::PipelineStageArchived => "pipeline.stage_archived",
             Self::ApplicationCreated => "application.created",
+            Self::ApplicationResubmitted => "application.resubmitted",
+            Self::ApplicationSubmissionConfirmed => "application.submission_confirmed",
+            Self::ApplicationSubmissionDropped => "application.submission_dropped",
             Self::ApplicationStageMoved => "application.stage_moved",
             Self::AutomationEmailSent => "automation.email_sent",
             Self::ScorecardPanelChanged => "scorecard.panel_changed",
@@ -496,6 +505,30 @@ pub enum AuditEvent {
     PipelineStageArchived {
         stage_id: Uuid,
     },
+    /// A confirmed submission reached an application that already existed.
+    ApplicationResubmitted {
+        application_id: Uuid,
+        job_id: JobId,
+    },
+    /// An applicant proved their contact key. `source` is set when this confirmation created the
+    /// application.
+    ApplicationSubmissionConfirmed {
+        application_id: Uuid,
+        job_id: JobId,
+        confirmed_via: &'static str,
+        source: Option<&'static str>,
+    },
+    /// An unconfirmed submission was deleted. The reason is a fixed code.
+    ApplicationSubmissionDropped {
+        job_id: JobId,
+        reason: &'static str,
+    },
+    /// A consent ticked on the application form, granted at its confirmation.
+    ConsentGrantedByConfirmation {
+        purpose: Purpose,
+        consent_id: ConsentId,
+        notice_version: u32,
+    },
     ApplicationCreated {
         application_id: Uuid,
         job_id: JobId,
@@ -770,6 +803,12 @@ impl AuditEvent {
             Self::PipelineStageUpdated { .. } => AuditAction::PipelineStageUpdated,
             Self::PipelineStageArchived { .. } => AuditAction::PipelineStageArchived,
             Self::ApplicationCreated { .. } => AuditAction::ApplicationCreated,
+            Self::ApplicationResubmitted { .. } => AuditAction::ApplicationResubmitted,
+            Self::ApplicationSubmissionConfirmed { .. } => {
+                AuditAction::ApplicationSubmissionConfirmed
+            }
+            Self::ApplicationSubmissionDropped { .. } => AuditAction::ApplicationSubmissionDropped,
+            Self::ConsentGrantedByConfirmation { .. } => AuditAction::ConsentGranted,
             Self::ApplicationStageMoved { .. } => AuditAction::ApplicationStageMoved,
             Self::AutomationEmailSent { .. } => AuditAction::AutomationEmailSent,
             Self::ScorecardPanelChanged { .. } => AuditAction::ScorecardPanelChanged,
@@ -845,9 +884,42 @@ impl AuditEvent {
             Self::ApplicationCreated {
                 application_id,
                 job_id,
+            }
+            | Self::ApplicationResubmitted {
+                application_id,
+                job_id,
             } => {
                 json!({ "application_id": application_id, "job_id": job_id })
             }
+            Self::ApplicationSubmissionConfirmed {
+                application_id,
+                job_id,
+                confirmed_via,
+                source,
+            } => {
+                let mut details = json!({
+                    "application_id": application_id,
+                    "job_id": job_id,
+                    "confirmed_via": confirmed_via,
+                });
+                if let Some(source) = source {
+                    details["source"] = json!(source);
+                }
+                details
+            }
+            Self::ApplicationSubmissionDropped { job_id, reason } => {
+                json!({ "job_id": job_id, "reason": reason })
+            }
+            Self::ConsentGrantedByConfirmation {
+                purpose,
+                consent_id,
+                notice_version,
+            } => json!({
+                "purpose": purpose.as_str(),
+                "consent_id": consent_id,
+                "notice_version": notice_version,
+                "source": "application_form",
+            }),
             Self::AutomationEmailSent {
                 run_id,
                 transition_id,
