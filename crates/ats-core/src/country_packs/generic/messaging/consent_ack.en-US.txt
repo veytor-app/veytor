@@ -1,0 +1,1 @@
+Thank you, your choice is saved. {question_count} questions follow, one at a time. You can read the notices and your options at {link}.

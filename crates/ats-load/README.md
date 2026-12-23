@@ -45,7 +45,7 @@ measurement, not the scenario.
    the session loop, and any check beyond latency.
 3. A budget for every operation, and no budget for an operation the scenario does not run: the run
    fails on either.
-4. A step in `volume.yml`.
+4. A job of its own in `volume.yml`.
 
 ## Scenarios
 

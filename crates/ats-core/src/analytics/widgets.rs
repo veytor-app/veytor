@@ -3,7 +3,11 @@
 use std::collections::BTreeMap;
 
 use serde::Serialize;
-use utoipa::ToSchema;
+use utoipa::openapi::RefOr;
+use utoipa::openapi::schema::{
+    AnyOfBuilder, KnownFormat, ObjectBuilder, Schema, SchemaFormat, SchemaType, Type,
+};
+use utoipa::{PartialSchema, ToSchema};
 use uuid::Uuid;
 
 use super::Decimal2;
@@ -20,13 +24,34 @@ pub enum MeasureUnit {
 
 /// One value: a count is an integer; a rate or a duration is a string with two decimals, or
 /// `null` when its denominator is zero; `text` is a key such as a job's status.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(untagged)]
 pub enum MetricValue {
     Count(i64),
     Decimal(Option<Decimal2>),
     Text(String),
 }
+
+/// The variants overlap, a decimal being a string too, so the schema is `anyOf`: the derived
+/// `oneOf` would refuse every rate.
+impl PartialSchema for MetricValue {
+    fn schema() -> RefOr<Schema> {
+        let of = |kind| ObjectBuilder::new().schema_type(SchemaType::new(kind));
+        AnyOfBuilder::new()
+            .item(of(Type::Integer).format(Some(SchemaFormat::KnownFormat(KnownFormat::Int64))))
+            .item(Decimal2::schema())
+            .item(of(Type::Null))
+            .item(of(Type::String))
+            .description(Some(
+                "One value: a count is an integer; a rate or a duration is a string with two \
+                 decimals, or `null` when its denominator is zero; `text` is a key such as a \
+                 job's status.",
+            ))
+            .into()
+    }
+}
+
+impl ToSchema for MetricValue {}
 
 /// One bar of a funnel.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
@@ -97,4 +122,29 @@ pub enum Widget {
         unit: MeasureUnit,
         points: Vec<SeriesPoint>,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn the_value_schema_accepts_every_kind_of_value() {
+        let schema = serde_json::to_value(MetricValue::schema()).expect("a schema");
+        let validator = jsonschema::validator_for(&schema).expect("a valid schema");
+        for value in [
+            MetricValue::Count(3),
+            MetricValue::Decimal(Decimal2::from_ratio(300, 7)),
+            MetricValue::Decimal(None),
+            MetricValue::Text("open".to_owned()),
+        ] {
+            let value = serde_json::to_value(value).expect("a value");
+            assert!(validator.is_valid(&value), "{value}");
+        }
+        for value in [json!(true), json!({}), json!([])] {
+            assert!(!validator.is_valid(&value), "{value}");
+        }
+    }
 }

@@ -577,10 +577,9 @@ async fn sourcing(
 }
 
 /// The active consents of `as_of` (`$3` the period start, `$4` its end, `$5` `as_of`), and what
-/// the ledger recorded in the period. The predicate is asked once of the latest row of each
-/// candidate and purpose that is a grant, so the talent pool and the `active` counts come from one
-/// pass, which parallel workers share. It accepts no row that has a later one, so only rows of the
-/// same instant are ordered here, by ID.
+/// the ledger recorded in the period. The predicate accepts only the latest row of a candidate
+/// and purpose, which the ledger's unique key makes one row, so it is asked of the grants and the
+/// talent pool and the `active` counts come from one pass, which parallel workers share.
 pub(super) const CONSENTS: &str = "
 WITH purposes (purpose, ordinal) AS (
     VALUES ('ai_scoring', 1), ('interview_recording', 2), ('talent_pool', 3)
@@ -591,11 +590,6 @@ WITH purposes (purpose, ordinal) AS (
       AND c.action = 'granted'
       AND talvoro_consent_active($1, c.business_unit_id, c.candidate_id, c.purpose, c.id,
                                  $5::text::timestamptz)
-      AND NOT EXISTS (
-          SELECT 1 FROM privacy_consents n
-          WHERE /*tenant*/n.organization_id = $1 AND n.business_unit_id = c.business_unit_id
-            AND n.candidate_id = c.candidate_id AND n.purpose = c.purpose
-            AND n.occurred_at = c.occurred_at AND n.id > c.id)
 ), counted AS (
     SELECT purpose, count(*) AS n FROM active GROUP BY purpose
 ), pool AS (

@@ -1,0 +1,1 @@
+{organization_name}: a short screening for the {job_title} role, {question_count} questions. Reply 1 to take part with a person reviewing your answers, or open {link} to choose AI review instead, which grants the AI evaluation and interview transcription consents until you withdraw them in the privacy portal. Reply STOP to stop these messages.

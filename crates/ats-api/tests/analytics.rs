@@ -11,6 +11,8 @@ use ats_core::extensions::pii::{FieldView, PiiField, PiiMasker, Viewer};
 use ats_core::ids::{BusinessUnitId, CandidateId, JobId, OrganizationId};
 use ats_core::jobs::{JobStatus, testing as jobs_testing};
 use ats_core::testing;
+use axum::body::Body;
+use axum::http::Request;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -284,6 +286,42 @@ async fn units_periods_and_permissions_follow_the_spec() {
             .get(&world.owner, &format!("/v1/analytics/drilldown?{query}"))
             .await;
         assert_eq!(response.status, 400, "{query}: {}", response.text);
+    }
+}
+
+/// Board correction 1 of ADR 0021: a key is bound to its unit, so another unit of its own
+/// organization does not exist for it, where a user gets `403`.
+#[tokio::test]
+async fn a_key_bound_to_one_unit_does_not_find_another() {
+    let world = World::new().await;
+    let other_unit = testing::create_business_unit(&world.app.pool, world.org, "Second unit").await;
+    let created = call(
+        &world.app.router,
+        "POST",
+        "/v1/api-keys",
+        &world.owner,
+        Some(json!({
+            "name": "Unit key",
+            "grant": { "role": "recruiter", "business_unit_id": world.unit },
+        })),
+    )
+    .await;
+    assert_eq!(created.status, 201, "{}", created.text);
+    let authorization = format!("Bearer {}", created.json()["key"].as_str().unwrap());
+
+    for path in [
+        "/v1/analytics/dashboards/executive?",
+        "/v1/analytics/drilldown?dashboard=executive&widget=funnel&bar=applied&",
+    ] {
+        for (unit, status) in [(world.unit, 200), (other_unit, 404)] {
+            let request = Request::builder()
+                .uri(format!("{path}business_unit_id={unit}"))
+                .header("authorization", &authorization)
+                .body(Body::empty())
+                .unwrap();
+            let response = common::send(&world.app.router, request).await;
+            assert_eq!(response.status, status, "{path}{unit}: {}", response.text);
+        }
     }
 }
 

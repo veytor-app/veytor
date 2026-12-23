@@ -27,9 +27,10 @@ use crate::health;
 use crate::routes::{
     ai_audit_logs, analytics, api_keys, audit_logs, auth, business_units, candidate_exports,
     candidates, career_site, code_channel, compliance_exports, countries, erasure, files,
-    invitations, job_workflow, jobs, license, llm_credentials, organization, password_reset,
-    phone_enrollment, pipeline, portal, portal_codes, privacy_requests, public_jobs,
-    recorded_requests, recovery_code, roles, scorecards, sso, users,
+    invitations, job_workflow, jobs, license, llm_credentials, messaging_accounts, organization,
+    password_reset, phone_enrollment, pipeline, portal, portal_codes, privacy_requests,
+    public_jobs, recorded_requests, recovery_code, roles, scorecards, screening_questions, sso,
+    users,
 };
 
 /// The fixed parts of the document. The version is the API contract's version, written here by
@@ -61,6 +62,8 @@ use crate::routes::{
         (name = "team", description = "Invitations, users, roles, and business unit memberships."),
         (name = "portal", description = "The candidate privacy portal: sign-in by magic link, the candidate's overview, and consent with receipts."),
         (name = "privacy", description = "The compliance audit trail, the hash-chained AI audit log, and the privacy registers."),
+        (name = "messaging", description = "The organization's messaging channel accounts (WhatsApp, SMS) and their write-only provider secrets."),
+        (name = "screening", description = "Asynchronous screening: a job's screening questions."),
         (name = "llm-credentials", description = "The organization's own LLM provider configuration and key (bring your own key)."),
     ),
 )]
@@ -220,6 +223,16 @@ fn documented_routes() -> OpenApiRouter<AppState> {
             llm_credentials::get_llm_credentials,
             llm_credentials::put_llm_credentials,
             llm_credentials::delete_llm_credentials
+        ))
+        .routes(routes!(
+            messaging_accounts::list_messaging_accounts,
+            messaging_accounts::create_messaging_account
+        ))
+        .routes(routes!(messaging_accounts::update_messaging_account))
+        .routes(routes!(messaging_accounts::disable_messaging_account))
+        .routes(routes!(
+            screening_questions::get_screening_questions,
+            screening_questions::put_screening_questions
         ))
 }
 

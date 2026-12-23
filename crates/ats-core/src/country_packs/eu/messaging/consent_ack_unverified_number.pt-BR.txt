@@ -1,0 +1,1 @@
+Obrigado. Uma pessoa vai revisar suas respostas, porque a avaliação por IA exige um número de telefone verificado como seu. Seguem {question_count} perguntas, uma de cada vez. Você pode dar o consentimento para IA depois, no portal de privacidade: {link}
