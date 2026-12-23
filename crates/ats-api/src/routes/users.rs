@@ -10,10 +10,12 @@
 
 use std::collections::BTreeMap;
 
+use ats_core::auth::mcp_keys;
 use ats_core::auth::permissions::{BusinessUnitFilter, BusinessUnitRole, OrgPermission};
 use ats_core::auth::team::{self, Standing};
 use ats_core::auth::{OrgRole, UserStatus, validate};
 use ats_core::ids::{BusinessUnitId, UserId};
+use ats_core::privacy::audit::{self, TraceId};
 use ats_core::repo;
 use ats_core::repo::users::User;
 use ats_core::tenancy::TenantTx;
@@ -195,7 +197,7 @@ async fn begin_user_write(
     }
     .await;
     lock.map_err(|error| database_error(error, state.lock_timeout))?;
-    let standing = team::recheck(&mut tx, &ctx.caller(), state.clock.as_ref())
+    let standing = team::recheck(&mut tx, &ctx.caller()?, state.clock.as_ref())
         .await
         .map_err(|error| caller_error(error, state.lock_timeout))?;
     Ok((tx, standing))
@@ -514,6 +516,18 @@ async fn deactivate(
         });
     }
     keep_an_owner(&mut tx, &user).await?;
+    // Before the `users` write (the lock order of ADR 0020 B1). Reactivation restores no key.
+    mcp_keys::revoke_all_for_user(
+        &mut tx,
+        user.id,
+        match standing.actor {
+            team::Actor::User(id) => audit::Actor::User(id),
+            team::Actor::ApiKey(id) => audit::Actor::ApiKey(id),
+        },
+        TraceId::parse(trace_id),
+        standing.now,
+    )
+    .await?;
     repo::users::set_status(&mut tx, user.id, UserStatus::Deactivated).await?;
     let sessions_ended =
         repo::sessions::revoke_for_user(&mut tx, user.id, None, standing.now).await?;

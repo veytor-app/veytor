@@ -41,7 +41,7 @@ fn the_enterprise_binary_has_the_same_commands() {
     assert_eq!(output.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("usage: veytor-ee [serve | migrate | openapi | bootstrap"),
+        stderr.contains("usage: veytor-ee [serve | migrate | openapi | mcp-tools | bootstrap"),
         "{stderr}"
     );
 }
