@@ -1351,6 +1351,9 @@
         "scorecards": {
           "read_all": "Ver todos os scorecards"
         },
+        "referrals": {
+          "create": "Criar links de indicação"
+        },
         "career_site": {
           "manage": "Gerenciar o site de carreiras"
         },

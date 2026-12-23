@@ -23,7 +23,7 @@ use super::job_rules::{
 };
 use super::privacy::PrivacyProfile;
 use super::{
-    ContractType, CountryCode, CountryPack, PackId, PhonePlan, TaxId, TaxIdError, TaxIdKind,
+    ContractType, CountryCode, CountryPack, EmploymentType, PackId, PhonePlan, TaxId, TaxIdError, TaxIdKind,
     TaxIdSubject,
 };
 use crate::jobs::JobLanguage;
@@ -80,26 +80,32 @@ static CONTRACT_TYPES: [ContractType; 6] = [
     ContractType {
         id: "permanent",
         label: "Permanent contract",
+        employment_type: EmploymentType::FullTime,
     },
     ContractType {
         id: "fixed_term",
         label: "Fixed-term contract",
+        employment_type: EmploymentType::Temporary,
     },
     ContractType {
         id: "part_time",
         label: "Part-time contract",
+        employment_type: EmploymentType::PartTime,
     },
     ContractType {
         id: "temporary_agency",
         label: "Temporary agency work",
+        employment_type: EmploymentType::Temporary,
     },
     ContractType {
         id: "freelance",
         label: "Freelance",
+        employment_type: EmploymentType::Contractor,
     },
     ContractType {
         id: "internship",
         label: "Internship or traineeship",
+        employment_type: EmploymentType::Intern,
     },
 ];
 

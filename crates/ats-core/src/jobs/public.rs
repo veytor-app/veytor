@@ -106,6 +106,9 @@ pub struct PublicRequirement {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PublicJob {
     pub summary: PublicJobSummary,
+    pub organization_slug: String,
+    /// The logo of the unit's published career site.
+    pub logo_url: Option<String>,
     pub description: String,
     pub requirements: Vec<PublicRequirement>,
 }
@@ -227,6 +230,8 @@ pub async fn get_open(pool: &PgPool, slug: &str, id: JobId) -> Result<PublicJob,
     tx.commit().await?;
     let row = row.ok_or(PublicError::NotFound)?;
     Ok(PublicJob {
+        organization_slug: row.organization_slug,
+        logo_url: row.logo_url,
         description: row.description,
         requirements: row
             .requirements

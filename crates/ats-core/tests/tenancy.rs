@@ -141,6 +141,7 @@ async fn every_tenant_table_has_forced_row_level_security_and_the_policy() {
             "privacy_consents",
             "privacy_notices",
             "privacy_requests",
+            "referral_links",
             "scorecard_submissions",
             "scorecard_templates",
             "sessions",

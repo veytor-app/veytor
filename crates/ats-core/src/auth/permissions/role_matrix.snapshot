@@ -25,3 +25,4 @@ candidates.pii.read | business_unit | owner, admin | recruiter, hiring_manager |
 interviews.feedback.write | business_unit | owner, admin | recruiter, hiring_manager, interviewer | admin, recruiter, hiring_manager, interviewer
 scorecards.read_all | business_unit | owner, admin | recruiter, hiring_manager | -
 career_site.manage | business_unit | owner, admin | recruiter | -
+referrals.create | business_unit | owner, admin | recruiter, hiring_manager, interviewer | -

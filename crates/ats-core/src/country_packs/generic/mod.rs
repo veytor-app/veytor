@@ -11,7 +11,7 @@ use std::sync::LazyLock;
 use super::job_rules::{self, JobRuleFiles, PackJobRules, PayTransparencyRule, RuleFile};
 use super::privacy::PrivacyProfile;
 use super::{
-    ContractType, CountryCode, CountryPack, PackId, PhonePlan, TaxId, TaxIdError, TaxIdKind,
+    ContractType, CountryCode, CountryPack, EmploymentType, PackId, PhonePlan, TaxId, TaxIdError, TaxIdKind,
     TaxIdSubject, dedicated_packs,
 };
 use crate::jobs::JobLanguage;
@@ -43,22 +43,27 @@ static CONTRACT_TYPES: [ContractType; 5] = [
     ContractType {
         id: "full_time",
         label: "Full-time",
+        employment_type: EmploymentType::FullTime,
     },
     ContractType {
         id: "part_time",
         label: "Part-time",
+        employment_type: EmploymentType::PartTime,
     },
     ContractType {
         id: "temporary",
         label: "Temporary",
+        employment_type: EmploymentType::Temporary,
     },
     ContractType {
         id: "contractor",
         label: "Contractor",
+        employment_type: EmploymentType::Contractor,
     },
     ContractType {
         id: "internship",
         label: "Internship",
+        employment_type: EmploymentType::Intern,
     },
 ];
 

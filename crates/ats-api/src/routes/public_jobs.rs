@@ -12,6 +12,7 @@
 //! or API key IDs are ever in a response.
 
 use ats_core::ids::JobId;
+use ats_core::jobs::distribution;
 use ats_core::jobs::drafts::{self, ListCursor};
 use ats_core::jobs::public::{
     self, JobFilters, Page, PublicError, PublicJob, PublicJobList, PublicJobSummary,
@@ -137,6 +138,11 @@ pub struct PublicJobBody {
     /// Never HTML.
     pub description: String,
     pub requirements: Vec<PublicRequirementBody>,
+    /// The schema.org `JobPosting` of the job. Escape `<`, `>`, `&`, U+2028, and U+2029 as
+    /// `\u` sequences before writing it into a `script` element. `null` only when the server has
+    /// no public origin configured.
+    #[schema(required = true, value_type = Option<Object>)]
+    pub posting_json_ld: Option<serde_json::Value>,
 }
 
 /// A page of an organization's open jobs.
@@ -210,8 +216,10 @@ fn list_body(list: PublicJobList) -> PublicJobListBody {
     }
 }
 
-fn job_body(job: PublicJob) -> PublicJobBody {
+fn job_body(job: PublicJob, public_origin: Option<&str>) -> PublicJobBody {
+    let posting_json_ld = public_origin.map(|origin| distribution::job_posting(&job, origin));
     PublicJobBody {
+        posting_json_ld,
         summary: summary_body(job.summary),
         description: job.description,
         requirements: job
@@ -317,5 +325,6 @@ pub async fn get_public_job(
         .map(JobId::from_uuid)
         .map_err(|_| PublicRouteError::NotFound)?;
     let job = public::get_open(&state.pool, &slug, id).await?;
-    Ok(no_store((StatusCode::OK, Json(job_body(job)))))
+    let body = job_body(job, state.auth.public_origin.as_deref());
+    Ok(no_store((StatusCode::OK, Json(body))))
 }
