@@ -9998,6 +9998,13 @@
                 "description": "The `form_revision` of the application form.",
                 "type": "string"
               },
+              "posting_json_ld": {
+                "description": "The schema.org `JobPosting` of the job. Escape `<`, `>`, `&`, U+2028, and U+2029 as\n`\\u` sequences before writing it into a `script` element. `null` only when the server has\nno public origin configured.",
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
               "requirements": {
                 "items": {
                   "$ref": "#/components/schemas/PublicRequirementBody"
@@ -10007,7 +10014,8 @@
             },
             "required": [
               "description",
-              "requirements"
+              "requirements",
+              "posting_json_ld"
             ],
             "type": "object"
           }
@@ -10476,6 +10484,107 @@
           "received_via",
           "received_on",
           "identity_checked"
+        ],
+        "type": "object"
+      },
+      "ReferralLink": {
+        "description": "The caller's link to one job.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "job_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "url": {
+            "description": "The public job page with the link's `ref` code.",
+            "format": "uri",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "job_id",
+          "url",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "ReferralLinkItem": {
+        "description": "One of the caller's own links. It never names a candidate or an application.",
+        "properties": {
+          "applications": {
+            "description": "The applications attributed to the link. An unconfirmed submission is not one.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "job": {
+            "$ref": "#/components/schemas/ReferralLinkJob"
+          },
+          "url": {
+            "format": "uri",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "job",
+          "url",
+          "applications"
+        ],
+        "type": "object"
+      },
+      "ReferralLinkJob": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/JobStatusName"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "status"
+        ],
+        "type": "object"
+      },
+      "ReferralLinkList": {
+        "properties": {
+          "items": {
+            "description": "Newest first.",
+            "items": {
+              "$ref": "#/components/schemas/ReferralLinkItem"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "description": "Pass it as `cursor` for the next page; `null` on the last page.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
         ],
         "type": "object"
       },
@@ -22315,6 +22424,108 @@
         "x-contract-only": true
       }
     },
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/referral-links": {
+      "post": {
+        "description": "Referral link contract preview. Requires a user session with referrals.create, and Origin.",
+        "operationId": "createReferralLink",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReferralLink"
+                }
+              }
+            },
+            "description": "The caller already had a link to the job."
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReferralLink"
+                }
+              }
+            },
+            "description": "Created."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not found."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Job-state-conflict: the job is not open."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "tags": [
+          "referrals"
+        ],
+        "x-contract-only": true
+      }
+    },
     "/v1/business-units/{business_unit_id}/jobs/{job_id}/reject": {
       "post": {
         "description": "Needs `jobs.approve` in the unit; an API key never holds it. Returns the `pending_approval`\njob to `draft`. The comment is required, and it is visible in the approvals list.",
@@ -24122,6 +24333,110 @@
         "tags": [
           "privacy"
         ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/referral-links": {
+      "get": {
+        "description": "Referral link contract preview. The caller's own links. Requires a user session with referrals.create.",
+        "operationId": "listReferralLinks",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `next_cursor` of the previous page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "1 to 100. Default 50.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReferralLinkList"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed request."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not found."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "tags": [
+          "referrals"
+        ],
+        "x-contract-only": true
       }
     },
     "/v1/business-units/{business_unit_id}/scorecard-requests": {
@@ -31202,6 +31517,10 @@
     {
       "description": "Pipeline stages, applications, and stage moves.",
       "name": "pipeline"
+    },
+    {
+      "description": "Referral link contract preview.",
+      "name": "referrals"
     }
   ]
 }

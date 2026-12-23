@@ -143,6 +143,32 @@ pub struct ContractType {
     pub id: &'static str,
     /// The `en-US` label.
     pub label: &'static str,
+    /// What a public job posting calls it (career site spec §7.7).
+    pub employment_type: EmploymentType,
+}
+
+/// A schema.org `employmentType` of a `JobPosting`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EmploymentType {
+    FullTime,
+    PartTime,
+    Contractor,
+    Temporary,
+    Intern,
+    Other,
+}
+
+impl EmploymentType {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::FullTime => "FULL_TIME",
+            Self::PartTime => "PART_TIME",
+            Self::Contractor => "CONTRACTOR",
+            Self::Temporary => "TEMPORARY",
+            Self::Intern => "INTERN",
+            Self::Other => "OTHER",
+        }
+    }
 }
 
 /// The rules of one region: which countries it covers, their defaults, and their tax IDs.

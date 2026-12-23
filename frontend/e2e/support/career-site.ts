@@ -129,6 +129,7 @@ const jobs: Schema["PublicJobBody"][] = [
     opened_at: "2026-01-01T00:00:00Z",
     description: "Design hiring software with the product team.",
     requirements: [],
+    posting_json_ld: null,
   },
   {
     id: id(21),
@@ -141,6 +142,7 @@ const jobs: Schema["PublicJobBody"][] = [
     opened_at: "2025-12-31T00:00:00Z",
     description: "Build hiring software with the engineering team.",
     requirements: [],
+    posting_json_ld: null,
   },
 ];
 

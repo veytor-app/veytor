@@ -64,7 +64,12 @@ WHERE o.id = $1 AND EXISTS (
 const GET_OPEN: &str = concat!(
     "SELECT ",
     summary_columns!(),
-    ", j.description,
+    ", j.description, o.slug AS organization_slug,
+       (SELECT r.career_site_schema_json -> 'theme' ->> 'logo_url'
+          FROM career_site_revisions r
+         WHERE r.organization_id = j.organization_id
+           AND r.business_unit_id = j.business_unit_id AND r.status = 'published'
+       ) AS logo_url,
        ARRAY(SELECT jsonb_build_object(
            'name', criterion -> 'name',
            'description', coalesce(criterion -> 'description', '\"\"'::jsonb),
@@ -226,6 +231,8 @@ pub struct PublicRequirementRow {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PublicJobRow {
     pub summary: PublicSummaryRow,
+    pub organization_slug: String,
+    pub logo_url: Option<String>,
     pub description: String,
     pub requirements: Vec<PublicRequirementRow>,
 }
@@ -343,6 +350,8 @@ pub async fn get_open(tx: &mut PublicReadTx, id: JobId) -> Result<Option<PublicJ
     };
     let requirements: Vec<sqlx::types::Json<PublicRequirementRow>> = row.try_get("requirements")?;
     Ok(Some(PublicJobRow {
+        organization_slug: row.try_get("organization_slug")?,
+        logo_url: row.try_get("logo_url")?,
         summary: read_summary(&row)?,
         description: row.try_get("description")?,
         requirements: requirements.into_iter().map(|item| item.0).collect(),

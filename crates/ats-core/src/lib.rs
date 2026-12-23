@@ -22,6 +22,7 @@ pub mod pipeline;
 pub mod portal;
 pub mod privacy;
 pub mod queue;
+pub mod referrals;
 pub mod repo;
 pub mod resumes;
 pub mod scorecards;
