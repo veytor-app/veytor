@@ -42,6 +42,10 @@ const AT: &str = "2026-01-01T09:00:00Z";
 const ORIGIN: &str = "https://ats.example.test";
 const EMAIL: &str = "new@example.test";
 
+#[path = "fast_apply_confirmation/attachment.rs"]
+mod attachment;
+#[path = "fast_apply_confirmation/cutoff.rs"]
+mod cutoff;
 #[path = "fast_apply_confirmation/mail.rs"]
 mod mail;
 #[path = "fast_apply_confirmation/phone.rs"]
@@ -713,6 +717,30 @@ async fn a_session_that_expires_while_the_confirmation_waits_confirms_nothing() 
     for kind in SESSION_KINDS {
         let (fixture, submission, proof) = pending(kind).await;
         let (held, pid) = hold(&fixture, &lock_submission(submission)).await;
+
+        let (result, ()) = tokio::join!(fixture.confirm(&proof, submission), async {
+            until_waiters_on(&fixture.pool, pid, 1).await;
+            fixture.clock.advance(Duration::from_secs(24 * 60 * 60));
+            held.commit().await.unwrap();
+        });
+
+        assert!(
+            matches!(result, Err(ConfirmError::Unauthenticated)),
+            "{kind:?}: {result:?}"
+        );
+        assert_nothing_confirmed(&fixture).await;
+    }
+}
+
+#[tokio::test]
+async fn a_session_that_expires_while_its_own_row_is_held_confirms_nothing() {
+    for kind in SESSION_KINDS {
+        let (fixture, submission, proof) = pending(kind).await;
+        let table = match kind {
+            SessionKind::Confirmation => "application_confirmation_sessions",
+            SessionKind::Portal => "portal_sessions",
+        };
+        let (held, pid) = hold(&fixture, &format!("SELECT 1 FROM {table} FOR UPDATE")).await;
 
         let (result, ()) = tokio::join!(fixture.confirm(&proof, submission), async {
             until_waiters_on(&fixture.pool, pid, 1).await;

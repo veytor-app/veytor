@@ -64,7 +64,7 @@ pub struct ExportSubmission {
     pub submitted_contact: ExportSubmittedContact,
     pub answers: Vec<ExportAnswer>,
     pub privacy_notice: ExportNoticeIdentity,
-    /// Purposes ticked on the form and not yet granted.
+    /// Purposes the person ticked on the form and the confirmation granted.
     pub purposes: Vec<String>,
 }
 

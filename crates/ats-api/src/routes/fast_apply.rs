@@ -415,7 +415,7 @@ fn apply_error(error: ApplyError) -> ApiError {
                 .collect(),
         ),
         ApplyError::UnsupportedFile => ApiError::UnsupportedFile,
-        ApplyError::FileTooLarge => ApiError::PayloadTooLarge,
+        ApplyError::FileTooLarge => ApiError::ResumeTooLarge,
         ApplyError::Busy => ApiError::service_unavailable("the upload limit is full"),
         ApplyError::Db(error) => error.into(),
         ApplyError::Storage(error) => error.into(),

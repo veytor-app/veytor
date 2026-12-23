@@ -174,6 +174,9 @@ pub enum ApiError {
     /// A resume that is no PDF, DOCX, JPEG, or PNG by its magic bytes.
     #[error("unsupported file")]
     UnsupportedFile,
+    /// A resume over the size limit of one file, inside the body limit of its route.
+    #[error("resume too large")]
+    ResumeTooLarge,
     /// The displayed overview belongs to a different portal session.
     #[error("portal session changed")]
     PortalSessionChanged,
@@ -325,7 +328,7 @@ impl ApiError {
             Self::CandidateAnonymized => &CANDIDATE_ANONYMIZED,
             Self::NoticeChanged => &NOTICE_CHANGED,
             Self::FormChanged => &FORM_CHANGED,
-            Self::UnsupportedFile => &UNSUPPORTED_FILE,
+            Self::UnsupportedFile | Self::ResumeTooLarge => &UNSUPPORTED_FILE,
             Self::PortalSessionChanged => &PORTAL_SESSION_CHANGED,
             Self::ErasureScheduled => &ERASURE_SCHEDULED,
             Self::PhoneChanged => &PHONE_CHANGED,
@@ -361,6 +364,7 @@ impl ApiError {
             | Self::PipelineConflict { detail }
             | Self::CareerSiteConflict { detail, .. } => detail,
             Self::JobStateConflict { status } => job_state_detail(*status),
+            Self::ResumeTooLarge => "A resume file can be at most 10 MiB.",
             Self::JobTransitionConflict { status } => job_transition_detail(*status),
             Self::OpeningStateConflict { status } => opening_state_detail(*status),
             _ => self.kind().detail,

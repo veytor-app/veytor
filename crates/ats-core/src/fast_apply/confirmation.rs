@@ -153,12 +153,15 @@ WHERE token_sha256 = $1 AND proof_kind = 'email'
   AND idle_expires_at > to_timestamp($2::float8 / 1000000)
   AND absolute_expires_at > to_timestamp($2::float8 / 1000000)";
 
-const LOCK_CONFIRMATION: &str = "SELECT 1 FROM application_confirmation_sessions
+const LOCK_CONFIRMATION: &str = "SELECT (extract(epoch FROM expires_at) * 1000000)::bigint
+FROM application_confirmation_sessions
 WHERE /*tenant*/organization_id = $1 AND token_sha256 = $2 AND revoked_at IS NULL
   AND expires_at > to_timestamp($3::float8 / 1000000)
 FOR UPDATE";
 
-const LOCK_PORTAL: &str = "SELECT 1 FROM portal_sessions
+const LOCK_PORTAL: &str = "SELECT
+    (extract(epoch FROM LEAST(idle_expires_at, absolute_expires_at)) * 1000000)::bigint
+FROM portal_sessions
 WHERE /*tenant*/organization_id = $1 AND token_sha256 = $2
   AND idle_expires_at > to_timestamp($3::float8 / 1000000)
   AND absolute_expires_at > to_timestamp($3::float8 / 1000000)
@@ -215,7 +218,7 @@ SET candidate_id = $3, application_id = $4, document_id = $5, kind = $6,
     upload = jsonb_set(upload, '{object_key}', to_jsonb($10::text))
 WHERE /*tenant*/organization_id = $1 AND id = $2 AND confirmed_at IS NULL";
 
-const GRANTED_AT: &str = "SELECT purpose FROM privacy_consents
+pub(super) const GRANTED_AT: &str = "SELECT purpose FROM privacy_consents
 WHERE /*tenant*/organization_id = $1 AND candidate_id = $2 AND source = 'application_form'
   AND occurred_at >= to_timestamp($3::float8 / 1000000)
   AND occurred_at < to_timestamp($3::float8 / 1000000) + interval '1 millisecond'";
@@ -432,8 +435,9 @@ impl Confirming<'_> {
             EmailProof::Confirmation(token) => (LOCK_CONFIRMATION, token.hash()),
             EmailProof::Portal(token) => (LOCK_PORTAL, token.hash()),
         };
-        // The clock is read after each wait: a wait behind a lock extends nothing.
-        sqlx::query(&tenant_sql(session_lock))
+        // The expiry is compared again with the clock read after the wait for the session row: a
+        // wait behind a lock extends nothing.
+        let expires: i64 = sqlx::query_scalar(&tenant_sql(session_lock))
             .bind(organization)
             .bind(&hash[..])
             .bind(micros(self.clock.now()))
@@ -441,6 +445,9 @@ impl Confirming<'_> {
             .await?
             .ok_or(ConfirmError::Unauthenticated)?;
         let now = self.clock.now();
+        if from_micros(expires) <= now {
+            return Err(ConfirmError::Unauthenticated.into());
+        }
 
         if let Some((confirmed_at, candidate)) = submission.confirmed {
             return Ok(replay(&mut tx, candidate, confirmed_at).await?);
@@ -529,6 +536,7 @@ impl Confirming<'_> {
                         candidate: candidate.id,
                         created_by: CreatedBy::Candidate(candidate.id),
                         dispatch: Dispatch::Enqueue,
+                        source: submission.source.as_str(),
                         trace_id: self.trace_id.clone(),
                         at: now,
                     },
@@ -600,7 +608,12 @@ impl Confirming<'_> {
         let consent = self
             .consent(tx, proven, &candidate, created, &submission, now)
             .await?;
-        let mismatch = mismatch(&submission, &candidate);
+        // A candidate this confirmation created holds nothing the submission could differ from.
+        let mismatch = if created {
+            Vec::new()
+        } else {
+            mismatch(&submission, &candidate)
+        };
         sqlx::query(&tenant_sql(CONFIRM))
             .bind(organization)
             .bind(id.as_uuid())

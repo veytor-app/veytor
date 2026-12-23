@@ -57,6 +57,8 @@ pub struct Intake {
     pub candidate: CandidateId,
     pub created_by: CreatedBy,
     pub dispatch: Dispatch,
+    /// Where the application came from: `staff`, or the source of the submission it confirms.
+    pub source: &'static str,
     pub trace_id: Option<TraceId>,
     pub at: Timestamp,
 }
@@ -94,6 +96,7 @@ pub async fn create(
             at: input.at,
             creator: creator.clone(),
             held: matches!(input.dispatch, Dispatch::Hold),
+            source: input.source,
         },
     )
     .await?
@@ -133,6 +136,7 @@ pub async fn create(
             event: AuditEvent::ApplicationCreated {
                 application_id: id,
                 job_id: input.job,
+                source: input.source,
             },
             trace_id: input.trace_id,
             occurred_at: input.at,

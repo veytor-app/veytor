@@ -151,6 +151,29 @@ async fn an_export_lists_submissions_and_files_without_digests_or_disqualificati
 }
 
 #[tokio::test]
+async fn an_export_lists_the_purposes_the_confirmation_granted() {
+    let fixture = fixture().await;
+    let consent = ticked(&fixture, Purpose::AiScoring).await;
+    let submission = fixture
+        .submit_with(EMAIL, "New Person", 'a', &[], vec![consent])
+        .await;
+    let proof = fixture.session(submission).await;
+    fixture.confirm(&proof, submission).await.unwrap();
+    let candidate = CandidateId::from_uuid(
+        fixture
+            .scalar("SELECT candidate_id FROM application_submissions")
+            .await,
+    );
+
+    let document = fixture.export(candidate, Duration::ZERO).await.unwrap();
+
+    assert_eq!(
+        document["application_submissions"][0]["purposes"],
+        json!(["ai_scoring"])
+    );
+}
+
+#[tokio::test]
 async fn a_submission_confirmed_under_a_previous_address_is_left_out_and_said_so() {
     let fixture = fixture().await;
     let candidate = confirmed(&fixture).await;

@@ -2572,6 +2572,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 < 200 application/json
 < {
 <   "execute_after": "<timestamp>",
+<   "notice": "This request does not erase unconfirmed phone submissions. A phone submission that is not confirmed within 48 hours of its submission is deleted within 72 hours of its submission, and its file is queued for deletion.",
 <   "request_id": "<id-46>",
 <   "status": "scheduled"
 < }
@@ -2586,6 +2587,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 < 200 application/json
 < {
 <   "execute_after": "<timestamp>",
+<   "notice": "This request does not erase unconfirmed phone submissions. A phone submission that is not confirmed within 48 hours of its submission is deleted within 72 hours of its submission, and its file is queued for deletion.",
 <   "request_id": "<id-46>",
 <   "status": "scheduled"
 < }
@@ -3244,6 +3246,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     }
 <   ],
 <   "id": "<id-62>",
+<   "intake": null,
 <   "job_id": "<id-50>",
 <   "scorecards": {
 <     "requested": 0,
@@ -3308,6 +3311,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     }
 <   ],
 <   "id": "<id-62>",
+<   "intake": null,
 <   "job_id": "<id-50>",
 <   "scorecards": {
 <     "requested": 0,

@@ -157,6 +157,17 @@ pub(crate) async fn issue_submission_confirm(
     conn: &mut PgConnection,
     request: &SubmissionCode<'_>,
 ) -> Result<Option<Uuid>, DbError> {
+    // A guess locks its challenge and then the number's budget row, so the challenges this one
+    // may retire are locked before the budget row too (ADR 0014 A2).
+    sqlx::query(
+        "SELECT id FROM identity_challenges
+         WHERE organization_id = $1 AND submission_id = $2 AND used_at IS NULL
+         ORDER BY id FOR UPDATE",
+    )
+    .bind(request.organization.as_uuid())
+    .bind(request.submission_id)
+    .execute(&mut *conn)
+    .await?;
     if !admit(conn, request.organization, request.digest, request.now).await? {
         return Ok(None);
     }

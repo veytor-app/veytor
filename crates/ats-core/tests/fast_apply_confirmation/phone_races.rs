@@ -238,3 +238,52 @@ async fn a_code_that_wins_leaves_nothing_to_replace() {
     assert!(replaced.unwrap().challenge_id().is_none());
     assert_eq!(fixture.count("candidate_documents").await, 1);
 }
+
+/// The number's budget row, which a guess and a replacement code both take.
+const HOLD_BUDGET: &str = "SELECT 1 FROM identity_phone_budget WHERE lane = 'public' FOR UPDATE";
+
+#[tokio::test]
+async fn a_guess_and_a_replacement_code_never_deadlock_in_either_order() {
+    for guess_first in [true, false] {
+        let fixture = fixture().await;
+        let (submission, token, code) = fixture.phone_submit("New Person", 'b', Vec::new()).await;
+        let resend_token = resend_token(&fixture, submission).await;
+        fixture.clock.advance(Duration::from_secs(1800));
+        // The code is still alive.
+        fixture
+            .run("UPDATE identity_challenges SET expires_at = expires_at + interval '1 hour'")
+            .await;
+        let at = fixture.clock_now();
+        let (held, pid) = hold(&fixture, HOLD_BUDGET).await;
+        let guess = async {
+            if !guess_first {
+                until_waiters_on(&fixture.pool, pid, 1).await;
+            }
+            prove(
+                &fixture.pool,
+                &fixture.keys,
+                &token,
+                &code,
+                false,
+                &fixture.clock,
+            )
+            .await
+        };
+        let replacement = async {
+            if guess_first {
+                until_waiters_on(&fixture.pool, pid, 1).await;
+            }
+            resend(&fixture.pool, fixture.org, resend_token.expose(), at).await
+        };
+
+        let (guessed, replaced, ()) = tokio::join!(guess, replacement, async {
+            until_waiters_on(&fixture.pool, pid, 2).await;
+            held.commit().await.unwrap();
+        });
+
+        let guessed = guessed.unwrap_or_else(|error| panic!("{guess_first}: {error:?}"));
+        let replaced = replaced.unwrap_or_else(|error| panic!("{guess_first}: {error:?}"));
+        assert_eq!(guessed.is_some(), guess_first, "{guess_first}");
+        assert!(replaced.challenge_id().is_some(), "{guess_first}");
+    }
+}

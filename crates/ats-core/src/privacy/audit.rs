@@ -573,6 +573,7 @@ pub enum AuditEvent {
     ApplicationCreated {
         application_id: Uuid,
         job_id: JobId,
+        source: &'static str,
     },
     AutomationEmailSent {
         run_id: StageAutomationRunId,
@@ -982,8 +983,11 @@ impl AuditEvent {
             Self::ApplicationCreated {
                 application_id,
                 job_id,
+                source,
+            } => {
+                json!({ "application_id": application_id, "job_id": job_id, "source": source })
             }
-            | Self::ApplicationResubmitted {
+            Self::ApplicationResubmitted {
                 application_id,
                 job_id,
             } => {

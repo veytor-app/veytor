@@ -22,8 +22,9 @@ use crate::fast_apply::{
 use crate::identity::challenge::{self, SubmissionCode};
 use crate::ids::{ApplicationSubmissionId, BusinessUnitId, JobId, OrganizationId};
 use crate::jobs::{DisqualifyingAnswer, accepts_applications};
+use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject};
 use crate::repo::object_deletions::{self, DeletionReason, Due, NewDeletion};
-use crate::repo::{jobs, micros, record_query, tenant_sql};
+use crate::repo::{self, jobs, micros, record_query, tenant_sql};
 use crate::storage::ObjectKey;
 use crate::tenancy::{TenantScope, TenantTx};
 
@@ -217,6 +218,21 @@ async fn record(
             new.job_id,
             IntakeDropReason::Limit,
             now,
+        )
+        .await?;
+        repo::audit_logs::append(
+            tx,
+            &NewAuditEntry {
+                business_unit_id: Some(new.business_unit_id),
+                actor: Actor::System,
+                subject: Subject::Job(new.job_id),
+                event: AuditEvent::ApplicationSubmissionDropped {
+                    job_id: new.job_id,
+                    reason: IntakeDropReason::Limit.as_str(),
+                },
+                trace_id: None,
+                occurred_at: now,
+            },
         )
         .await?;
         return Ok(Outcome::Dropped);

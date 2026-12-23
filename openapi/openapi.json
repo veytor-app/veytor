@@ -4905,7 +4905,7 @@
             "$ref": "#/components/schemas/ExportNoticeIdentity"
           },
           "purposes": {
-            "description": "Purposes ticked on the form and not yet granted.",
+            "description": "Purposes the person ticked on the form and the confirmation granted.",
             "items": {
               "type": "string"
             },

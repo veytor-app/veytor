@@ -4264,7 +4264,7 @@ export interface components {
             created_at: string;
             job_title: string;
             privacy_notice: components["schemas"]["ExportNoticeIdentity"];
-            /** @description Purposes ticked on the form and not yet granted. */
+            /** @description Purposes the person ticked on the form and the confirmation granted. */
             purposes: string[];
             reference: string;
             submitted_contact: components["schemas"]["ExportSubmittedContact"];

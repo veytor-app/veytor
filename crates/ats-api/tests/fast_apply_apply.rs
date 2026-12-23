@@ -2,211 +2,25 @@
 //! (career-site-and-fast-apply §7.6), over HTTP.
 
 mod common;
+#[path = "common/fast_apply.rs"]
+mod support;
 
 use std::sync::Arc;
 
-use ats_api::app::{AppState, AuthConfig, LayerConfig};
 use ats_core::auth::OrgRole;
 use ats_core::email::{BoxFuture, EmailError, EmailSender, OutboundEmail, SentEmail};
 use ats_core::extensions::pii::{FieldView, PiiField, PiiMasker, Viewer};
 use ats_core::fast_apply::delivery::ConfirmationMail;
 use ats_core::fast_apply::upload::Limits;
-use ats_core::identity::{CodeMessage, RecordingCodeChannel};
+use ats_core::identity::CodeMessage;
 use ats_core::ids::BusinessUnitId;
-use ats_core::storage::{ConfiguredStore, DEFAULT_MAX_OBJECT_BYTES, LocalFsObjectStore};
 use ats_core::testing;
-use axum::Router;
 use axum::body::Body;
 use axum::http::Request;
 use serde_json::{Value, json};
 
-use common::{AuthApp, ORIGIN, PEER, TestResponse, call, from_peer, send};
-
-const BOUNDARY: &str = "veytor-test-boundary";
-const PDF: &[u8] = b"%PDF-1.7\n% resume\n";
-
-struct Fixture {
-    app: AuthApp,
-    router: Router,
-    channel: Arc<RecordingCodeChannel>,
-    organization: ats_core::ids::OrganizationId,
-    job: String,
-    unit: String,
-    owner: String,
-    _files: tempfile::TempDir,
-}
-
-async fn fixture() -> Fixture {
-    fixture_with(ats_core::extensions::Extensions::community()).await
-}
-
-async fn fixture_with(extensions: ats_core::extensions::Extensions) -> Fixture {
-    fixture_built(extensions, |state| state).await
-}
-
-async fn fixture_built(
-    mut extensions: ats_core::extensions::Extensions,
-    configure: impl FnOnce(AppState) -> AppState,
-) -> Fixture {
-    let app = AuthApp::new().await;
-    let (organization, unit) = testing::create_organization(&app.pool, "acme").await;
-    let owner_id = testing::insert_user(
-        &app.pool,
-        organization,
-        "owner@acme.example.com",
-        OrgRole::Owner,
-        None,
-    )
-    .await;
-    let owner = common::session_for(&app.pool, organization, owner_id).await;
-    let jobs = format!("/v1/business-units/{unit}/jobs");
-    let content = json!({
-        "title": "Platform Engineer",
-        "description": "Build and run the services.",
-        "contract_type": "full_time",
-        "location_subdivision_code": "US-TX",
-        "location_city": "Austin",
-        "salary_min_cents": 9_000_000,
-        "salary_max_cents": 12_000_000,
-        "salary_period": "year",
-        "knockout_questions": [
-            { "question": "Are you authorized to work?", "disqualifying_answer": "no" }
-        ],
-        "scorecard_template": { "attributes": [
-            { "name": "Systems thinking", "description": "Designs for failure." }
-        ] },
-        "requirements_json": { "criteria": [
-            { "name": "Rust", "description": "Production services.", "weight": 100, "must_have": true }
-        ] },
-    });
-    let ok = |response: TestResponse| {
-        assert!(response.status.is_success(), "{}", response.text);
-        response.json()
-    };
-    let job = ok(call(&app.router, "POST", &jobs, &owner, Some(content)).await);
-    let id = job["id"].as_str().unwrap().to_owned();
-    let pending = ok(call(
-        &app.router,
-        "POST",
-        &format!("{jobs}/{id}/submit"),
-        &owner,
-        None,
-    )
-    .await);
-    ok(call(
-        &app.router,
-        "POST",
-        &format!("{jobs}/{id}/approve"),
-        &owner,
-        Some(json!({ "approval_id": pending["pending_approval"]["id"] })),
-    )
-    .await);
-
-    let files = tempfile::tempdir().unwrap();
-    let store = Arc::new(LocalFsObjectStore::new(
-        files.path().to_path_buf(),
-        b"0123456789abcdef0123456789abcdef".to_vec().into(),
-        DEFAULT_MAX_OBJECT_BYTES,
-        app.clock.clone(),
-    ));
-    let channel = Arc::new(RecordingCodeChannel::new());
-    extensions.code_channel = channel.clone();
-    let mut state = AppState::new(app.pool.clone(), testing::digest_keys())
-        .with_clock(app.clock.clone())
-        .with_auth(AuthConfig {
-            public_origin: Some(ORIGIN.to_owned()),
-            ..AuthConfig::default()
-        })
-        .with_extensions(extensions)
-        .with_storage(ConfiguredStore::Local(store));
-    state.background = app.background.clone();
-    let state = configure(state);
-    let router = ats_api::app::router(state, LayerConfig::default());
-    Fixture {
-        app,
-        router,
-        channel,
-        organization,
-        unit: unit.to_string(),
-        owner,
-        job: id,
-        _files: files,
-    }
-}
-
-impl Fixture {
-    /// The `application` part a person who read the current form would send.
-    async fn input(&self) -> Value {
-        let form = common::get(
-            &self.router,
-            &format!(
-                "/v1/public/organizations/acme/jobs/{}/application-form",
-                self.job
-            ),
-        )
-        .await
-        .json();
-        json!({
-            "full_name": "Kate Applicant",
-            "email": "kate@example.com",
-            "locale": "en-US",
-            "form_revision": form["form_revision"],
-            "knockout_answers": [
-                { "question_id": form["knockout_questions"][0]["id"], "answer": "yes" }
-            ],
-            "consents": [],
-            "privacy_notice": {
-                "version": form["privacy"]["privacy_notice"]["version"],
-                "sha256": form["privacy"]["privacy_notice"]["sha256"],
-            },
-            "website": "",
-        })
-    }
-
-    fn request(&self, input: &Value, file: &[u8], peer: &str) -> Request<Body> {
-        let mut body = Vec::new();
-        body.extend_from_slice(
-            format!(
-                "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"application\"\r\n\r\n{input}\r\n--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"resume\"; filename=\"cv.pdf\"\r\n\r\n"
-            )
-            .as_bytes(),
-        );
-        body.extend_from_slice(file);
-        body.extend_from_slice(format!("\r\n--{BOUNDARY}--\r\n").as_bytes());
-        let request = Request::post(format!(
-            "/v1/public/organizations/acme/jobs/{}/applications",
-            self.job
-        ))
-        .header("origin", ORIGIN)
-        .header(
-            "content-type",
-            format!("multipart/form-data; boundary={BOUNDARY}"),
-        )
-        .body(Body::from(body))
-        .unwrap();
-        from_peer(request, peer)
-    }
-
-    async fn apply_from(&self, input: &Value, file: &[u8], peer: &str) -> TestResponse {
-        send(&self.router, self.request(input, file, peer)).await
-    }
-
-    async fn apply(&self, input: &Value) -> TestResponse {
-        self.apply_from(input, PDF, PEER).await
-    }
-
-    async fn count(&self, table: &str) -> i64 {
-        let mut tx = testing::tenant_tx(&self.app.pool, self.organization).await;
-        let count = testing::count_rows(&mut tx, table).await;
-        tx.commit().await.unwrap();
-        count
-    }
-}
-
-fn assert_field(response: &TestResponse, code: &str) {
-    assert_eq!(response.status, 422, "{}", response.text);
-    assert!(response.text.contains(code), "{}", response.text);
-}
+use common::{ORIGIN, PEER, TestResponse, call, from_peer, send};
+use support::*;
 
 #[tokio::test]
 async fn an_email_application_is_stored_and_touches_no_candidate() {
@@ -289,7 +103,9 @@ async fn a_refused_application_stores_nothing() {
     let mut huge = PDF.to_vec();
     huge.resize(10 * 1024 * 1024 + 1, b' ');
     let large = f.apply_from(&good, &huge, PEER).await;
-    assert_eq!(large.status, 413, "{}", large.text);
+    assert_eq!(large.status, 422, "{}", large.text);
+    assert!(large.text.contains("unsupported-file"), "{}", large.text);
+    assert!(large.text.contains("10 MiB"), "{}", large.text);
 
     let mut stale = good.clone();
     stale["privacy_notice"]["sha256"] = json!("0".repeat(64));
@@ -1123,4 +939,346 @@ async fn staff_read_and_change_the_confirmation_email_ceiling_and_read_the_drops
     assert_eq!(counted["items"][0]["dropped_count"], 1);
     let unknown = f.unit_path(&format!("jobs/{}/intake-drops", uuid::Uuid::new_v4()));
     assert_eq!(f.staff("GET", &unknown, None).await.status, 404);
+}
+
+/// Keeps every email it is given.
+#[derive(Default)]
+struct Outbox(std::sync::Mutex<Vec<OutboundEmail>>);
+
+impl EmailSender for Outbox {
+    fn send(&self, email: OutboundEmail) -> BoxFuture<'_, Result<SentEmail, EmailError>> {
+        Box::pin(async move {
+            let message_id = email.message_id().unwrap_or_default().to_owned();
+            self.0.lock().unwrap().push(email);
+            Ok(SentEmail { message_id })
+        })
+    }
+}
+
+/// The email without its two random values: the link token and the reference.
+fn without_random(email: &OutboundEmail, reference: &str) -> String {
+    let body = format!(
+        "{}\n{}\n{}",
+        email.subject(),
+        email.text_body(),
+        email.html_body().unwrap_or_default()
+    )
+    .replace(reference, "REFERENCE");
+    let mut parts = body.split("#token=");
+    let mut same = parts.next().unwrap().to_owned();
+    for part in parts {
+        let end = part
+            .find(|c: char| !(c.is_ascii_alphanumeric() || "-_".contains(c)))
+            .unwrap_or(part.len());
+        same.push_str("#token=TOKEN");
+        same.push_str(&part[end..]);
+    }
+    same
+}
+
+/// The `202` body without its random reference.
+fn answer(response: &TestResponse) -> (Value, String) {
+    assert_eq!(response.status, 202, "{}", response.text);
+    let mut body = response.json();
+    let reference = body["reference"].as_str().unwrap().to_owned();
+    assert_eq!(reference.len(), 9);
+    body["reference"] = json!("REFERENCE");
+    (body, reference)
+}
+
+#[tokio::test]
+async fn an_email_application_answers_alike_whatever_is_known_of_the_person() {
+    let f = fixture().await;
+    let pool = &f.app.pool;
+    let other_unit = testing::create_business_unit(pool, f.organization, "Other").await;
+    let unit = BusinessUnitId::from_uuid(f.unit.parse().unwrap());
+    let actor = ats_core::ids::UserId::new();
+    for (unit, email) in [
+        (unit, "held@example.com"),
+        (other_unit, "elsewhere@example.com"),
+    ] {
+        let now = ats_core::ai::Clock::now(f.app.clock.as_ref());
+        testing::insert_candidate(pool, f.organization, unit, actor, "Held", email, now).await;
+    }
+    let twin = call(
+        &f.router,
+        "POST",
+        &format!("/v1/business-units/{}/candidates", f.unit),
+        &f.owner,
+        Some(json!({ "full_name": "Twin", "phone": PHONE, "linkedin_url": PROFILE })),
+    )
+    .await;
+    assert_eq!(twin.status, 201, "{}", twin.text);
+    let outbox = Arc::new(Outbox::default());
+    let mail = ConfirmationMail::new(
+        pool.clone(),
+        testing::digest_keys(),
+        outbox.clone(),
+        ORIGIN.to_owned(),
+        f.app.clock.clone(),
+        std::time::Duration::from_secs(5),
+        std::time::Duration::from_secs(600),
+    );
+    let mut input = f.input().await;
+    let mut twin_keys = input.clone();
+    twin_keys["phone"] = json!(PHONE);
+    twin_keys["linkedin_url"] = json!(PROFILE);
+    let mut honeypot = input.clone();
+    honeypot["website"] = json!("https://spam.example");
+
+    let mut cases = Vec::new();
+    for (name, email, template, sends) in [
+        ("nobody holds it", "nobody@example.com", &input, true),
+        ("held in the unit", "held@example.com", &input, true),
+        (
+            "held in another unit",
+            "elsewhere@example.com",
+            &input,
+            true,
+        ),
+        (
+            "another's phone and URL",
+            "keys@example.com",
+            &twin_keys,
+            true,
+        ),
+        ("repeat", "nobody@example.com", &input, true),
+        ("third", "nobody@example.com", &input, true),
+        (
+            "over the email allowance",
+            "nobody@example.com",
+            &input,
+            false,
+        ),
+        ("fifth", "nobody@example.com", &input, false),
+        ("over the limit", "nobody@example.com", &input, false),
+        ("honeypot", "bot@example.com", &honeypot, false),
+    ] {
+        let mut application = template.clone();
+        application["email"] = json!(email);
+        cases.push((name, application, sends));
+    }
+
+    let mut first: Option<(Value, String)> = None;
+    for (name, application, sends) in cases {
+        let sent = outbox.0.lock().unwrap().len();
+        // One address sends every application under one email, so that its limit is reached.
+        let peer = match application["email"].as_str() {
+            Some("nobody@example.com") => PEER.to_owned(),
+            _ => format!("203.0.113.{}", sent + 1),
+        };
+        let (body, reference) = answer(&f.apply_from(&application, PDF, &peer).await);
+        mail.drain().await.unwrap();
+        let emails = outbox.0.lock().unwrap();
+        assert_eq!(emails.len(), sent + usize::from(sends), "{name}");
+        let email = sends.then(|| without_random(emails.last().unwrap(), &reference));
+        match &first {
+            None => first = Some((body, email.expect("the first case sends"))),
+            Some((expected_body, expected_email)) => {
+                assert_eq!(&body, expected_body, "{name}");
+                if let Some(email) = email {
+                    assert_eq!(&email, expected_email, "{name}");
+                }
+            }
+        }
+    }
+    // The dropped submission is audited, with its reason and nothing of the person.
+    let audit = testing::snapshot(pool, "audit_logs").await;
+    let dropped: Vec<&String> = audit
+        .iter()
+        .filter(|row| row.contains("application.submission_dropped"))
+        .collect();
+    assert_eq!(dropped.len(), 1);
+    assert!(dropped[0].contains("limit"), "{}", dropped[0]);
+    assert!(!dropped[0].contains("nobody@"), "{}", dropped[0]);
+
+    input.as_object_mut().unwrap().remove("email");
+    let mut shapes = Vec::new();
+    let codes_before = f.channel.sent().len();
+    for (phone, peer) in [(PHONE, "203.0.113.100"), ("+14155550188", "203.0.113.101")] {
+        input["phone"] = json!(phone);
+        let (mut body, _) = answer(&f.apply_from(&input, PDF, peer).await);
+        for token in ["challenge_token", "confirmation_token"] {
+            assert!(body[token].is_string(), "{phone}");
+            body[token] = json!("TOKEN");
+        }
+        shapes.push(body);
+    }
+    f.app.background.idle().await;
+    assert_eq!(shapes[0], shapes[1]);
+    let codes = f.channel.sent().split_off(codes_before);
+    assert_eq!(codes.len(), 2, "one code for each phone, held or not");
+    assert!(
+        codes
+            .iter()
+            .all(|sent| matches!(sent.message, CodeMessage::Code { .. }))
+    );
+}
+
+#[tokio::test]
+async fn a_kelvin_sign_address_attaches_to_the_holder_of_its_folded_form() {
+    let f = fixture().await;
+    let unit = BusinessUnitId::from_uuid(f.unit.parse().unwrap());
+    testing::insert_candidate(
+        &f.app.pool,
+        f.organization,
+        unit,
+        ats_core::ids::UserId::new(),
+        "Kate",
+        "kate@example.com",
+        ats_core::ai::Clock::now(f.app.clock.as_ref()),
+    )
+    .await;
+    let mut input = f.input().await;
+    input["email"] = json!("\u{212A}ate@example.com");
+    assert_eq!(f.apply(&input).await.status, 202);
+
+    let opened = f
+        .portal(
+            "POST",
+            "/v1/portal/application-confirmations",
+            None,
+            Some(json!({ "token": f.queued_token().await })),
+        )
+        .await;
+    assert_eq!(opened.status, 200, "{}", opened.text);
+    let cookie = opened.headers["set-cookie"].to_str().unwrap();
+    let cookie = cookie.split(';').next().unwrap().to_owned();
+    let submissions = "/v1/portal/application-submissions";
+    let listed = f.portal("GET", submissions, Some(&cookie), None).await;
+    let id = listed.json()["items"][0]["id"].as_str().unwrap().to_owned();
+    let confirmation = format!("{submissions}/{id}/confirmation");
+    let confirmed = f.portal("POST", &confirmation, Some(&cookie), None).await;
+
+    assert_eq!(confirmed.status, 200, "{}", confirmed.text);
+    assert_eq!(f.count("candidates").await, 1);
+    assert_eq!(f.count("candidate_documents").await, 1);
+}
+
+/// The files the object store holds.
+fn stored_files(directory: &std::path::Path) -> usize {
+    std::fs::read_dir(directory)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .map(|path| {
+            if path.is_dir() {
+                stored_files(&path)
+            } else {
+                1
+            }
+        })
+        .sum()
+}
+
+#[tokio::test]
+async fn a_full_shared_upload_limit_refuses_an_organization_under_its_own_cap() {
+    let f = fixture_built(ats_core::extensions::Extensions::community(), |state| {
+        state
+            .with_upload_limits(Limits {
+                per_organization: 2,
+                total: 2,
+            })
+            .with_lock_timeout(std::time::Duration::from_secs(60))
+    })
+    .await;
+    let globex = open_job(&f.app, "globex").await;
+    let acme = f.input().await;
+    let other = input_for(&f.router, "globex", &globex.job).await;
+    let (holder, pid) = lock(&f, "SELECT id FROM jobs FOR UPDATE").await;
+    let spawn = |request: Request<Body>| {
+        let router = f.router.clone();
+        tokio::spawn(async move { send(&router, request).await })
+    };
+    let first = spawn(f.request(&acme, PDF, PEER));
+    testing::until_waiters_on(&f.app.pool, pid, 1).await;
+    let second = spawn(request_for("globex", &globex.job, &other, PDF, PEER));
+    testing::until_waiters_on(&f.app.pool, pid, 2).await;
+    let orphans = f.count("upload_orphans").await;
+    let files = stored_files(f._files.path());
+
+    let refused = f.apply(&acme).await;
+
+    assert_eq!(refused.status, 503, "{}", refused.text);
+    assert_eq!(f.count("upload_orphans").await, orphans);
+    assert_eq!(stored_files(f._files.path()), files);
+    holder.commit().await.unwrap();
+    assert_eq!(first.await.unwrap().status, 202);
+    assert_eq!(second.await.unwrap().status, 202);
+}
+
+impl Fixture {
+    fn spawn_apply(&self, input: &Value, peer: &str) -> tokio::task::JoinHandle<TestResponse> {
+        let (router, request) = (self.router.clone(), self.request(input, PDF, peer));
+        tokio::spawn(async move { send(&router, request).await })
+    }
+}
+
+#[tokio::test]
+async fn an_application_that_waits_for_an_erasure_is_kept() {
+    let f = fixture().await;
+    let input = f.input().await;
+    assert_eq!(f.apply(&input).await.status, 202);
+    let (_, admin) = f.user("admin@acme.example.com", OrgRole::Admin).await;
+    let (holder, pid) = lock(&f, HOLD_SUBMISSIONS).await;
+    let erasure = f.spawn_erasure(&admin);
+    testing::until_waiters_on(&f.app.pool, pid, 1).await;
+    let later = f.spawn_apply(&input, PEER);
+    testing::until_waiters_on(&f.app.pool, pid, 2).await;
+    holder.commit().await.unwrap();
+
+    assert_eq!(erasure.await.unwrap().json(), json!({ "deleted": 1 }));
+    assert_eq!(later.await.unwrap().status, 202);
+    assert_eq!(f.count("application_submissions").await, 1);
+}
+
+#[tokio::test]
+async fn an_erasure_that_waits_for_an_application_deletes_it() {
+    let f = fixture().await;
+    let input = f.input().await;
+    let (_, admin) = f.user("admin@acme.example.com", OrgRole::Admin).await;
+    let (holder, pid) = lock(&f, "SELECT id FROM jobs FOR UPDATE").await;
+    let first = f.spawn_apply(&input, PEER);
+    testing::until_waiters_on(&f.app.pool, pid, 1).await;
+    let erasure = f.spawn_erasure(&admin);
+    testing::until_waiters_on(&f.app.pool, pid, 2).await;
+    holder.commit().await.unwrap();
+
+    assert_eq!(first.await.unwrap().status, 202);
+    assert_eq!(erasure.await.unwrap().json(), json!({ "deleted": 1 }));
+    assert_eq!(f.count("application_submissions").await, 0);
+}
+
+#[tokio::test]
+async fn an_erasure_whose_deletion_intent_fails_erases_nothing_and_can_be_retried() {
+    let f = fixture().await;
+    let input = f.input().await;
+    assert_eq!(f.apply(&input).await.status, 202);
+    assert_eq!(f.apply(&input).await.status, 202);
+    let (_, admin) = f.user("admin@acme.example.com", OrgRole::Admin).await;
+    // The second intent fails, after the first submission was already disposed of.
+    for statement in [
+        "CREATE FUNCTION refuse_second_intent() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN
+             IF EXISTS (SELECT 1 FROM object_deletions) THEN RAISE EXCEPTION 'refused'; END IF;
+             RETURN NEW;
+         END $$",
+        "CREATE TRIGGER refuse_second_intent BEFORE INSERT ON object_deletions
+         FOR EACH ROW EXECUTE FUNCTION refuse_second_intent()",
+    ] {
+        sqlx::query(statement).execute(&f.app.pool).await.unwrap();
+    }
+
+    let failed = f.erase(&admin, erasure_of("kate@example.com")).await;
+
+    assert!(failed.status.is_server_error(), "{}", failed.text);
+    assert_eq!(f.count("application_submissions").await, 2);
+    assert_eq!(f.count("confirmation_email_outbox").await, 2);
+    assert_eq!(f.count("object_deletions").await, 0);
+    assert_eq!(f.audited("application.submissions_erased").await, 0);
+    sqlx::query("DROP TRIGGER refuse_second_intent ON object_deletions")
+        .execute(&f.app.pool)
+        .await
+        .unwrap();
+    let retried = f.erase(&admin, erasure_of("kate@example.com")).await;
+    assert_eq!(retried.json(), json!({ "deleted": 2 }), "{}", retried.text);
 }
