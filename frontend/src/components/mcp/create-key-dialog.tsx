@@ -98,6 +98,8 @@ function CreateForm({
         },
       ),
     gcTime: 0,
+    // Offline, fail at once: a paused create would be sent on reconnect, after the dialog closed.
+    networkMode: "always",
   });
 
   const error = mutation.error;

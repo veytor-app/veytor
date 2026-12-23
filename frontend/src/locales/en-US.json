@@ -1965,6 +1965,7 @@
         "required": "(required)",
         "unset": "Not set",
         "onePerLine": "One per line.",
+        "unheldMembers": "The form cannot hold some members. Remove them to return to the form:",
         "rawToggle": "Raw JSON",
         "rawLabel": "Arguments (JSON)",
         "gate": "Gate",

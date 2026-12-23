@@ -1965,6 +1965,7 @@
         "required": "(obrigatório)",
         "unset": "Não definido",
         "onePerLine": "Um por linha.",
+        "unheldMembers": "O formulário não comporta alguns membros. Remova-os para voltar ao formulário:",
         "rawToggle": "JSON bruto",
         "rawLabel": "Argumentos (JSON)",
         "gate": "Etapa de decisão",

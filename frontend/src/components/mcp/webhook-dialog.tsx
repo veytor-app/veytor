@@ -85,16 +85,18 @@ export function WebhookDialog({
   );
 }
 
-/** The secret after a rotation. */
-export function WebhookSecretDialog({ secret, onClose }: { secret: string | null; onClose: () => void }) {
+export type RotatedSecret = { url: string; secret: string };
+
+/** The secret after a rotation, with the endpoint it signs for. */
+export function WebhookSecretDialog({ rotated, onClose }: { rotated: RotatedSecret | undefined; onClose: () => void }) {
   return (
-    <Dialog open={secret !== null}>
-      {secret !== null ? <RotatedSecret secret={secret} onDone={onClose} /> : null}
+    <Dialog open={rotated !== undefined}>
+      {rotated ? <Rotated key={rotated.secret} rotated={rotated} onDone={onClose} /> : null}
     </Dialog>
   );
 }
 
-function RotatedSecret({ secret, onDone }: { secret: string; onDone: () => void }) {
+function Rotated({ rotated, onDone }: { rotated: RotatedSecret; onDone: () => void }) {
   const { t } = useTranslation();
   useCloseOnIdentityChange(onDone);
   return (
@@ -107,8 +109,11 @@ function RotatedSecret({ secret, onDone }: { secret: string; onDone: () => void 
       <div className="flex flex-col gap-2 px-6 pt-6">
         <DialogTitle>{t("settings.webhooks.secret.title")}</DialogTitle>
         <DialogDescription>{t("settings.webhooks.secret.warning")}</DialogDescription>
+        <p className="font-mono text-xs break-all" data-testid="webhook-secret-url" {...USER_CONTENT}>
+          {rotated.url}
+        </p>
       </div>
-      <SecretValue secret={secret} onDone={onDone} />
+      <SecretValue secret={rotated.secret} onDone={onDone} />
     </DialogContent>
   );
 }
@@ -172,6 +177,8 @@ function EndpointForm({
       });
     },
     gcTime: 0,
+    // Offline, fail at once: a paused write would be sent on reconnect, after the dialog closed.
+    networkMode: "always",
   });
 
   const error = mutation.error;
