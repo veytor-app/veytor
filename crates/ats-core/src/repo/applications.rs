@@ -382,6 +382,7 @@ const COLUMN_AFTER: &str = column_sql!(
     "$7"
 );
 
+#[derive(Debug, Clone, Copy)]
 pub struct Cursor {
     pub entered_at: Timestamp,
     pub application: Uuid,

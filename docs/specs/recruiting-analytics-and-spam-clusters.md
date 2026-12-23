@@ -296,7 +296,7 @@ Organization-wide (candidates and the consent ledger are organization-level). Ne
 | `legal_holds` | kpi | Erasure requests with `status = 'scheduled'` at `as_of` (consent spec §7.6). |
 | `anonymized` | kpi | Candidates with `anonymized_at` in the period. |
 | `retention_backlog` | kpi | Candidates not anonymized whose `retention_until < as_of − 1 day`: the retention sweeper should keep it at 0; a non-zero value is shown as a warning. |
-| `object_deletion_backlog` | kpi | `object_deletions` rows older than 24 hours at `as_of` (consent spec §5.7.1); a non-zero value is shown as a warning. |
+| `object_deletion_backlog` | kpi | `object_deletions` rows due (`due_at`) more than 24 hours before `as_of` (consent spec §5.7.1; a scheduled deletion that is not yet due is no backlog); a non-zero value is shown as a warning. |
 
 ### 7.9 Drill-down (CE, S1; offer funnel and job boards S2)
 

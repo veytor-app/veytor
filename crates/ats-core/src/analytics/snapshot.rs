@@ -1,0 +1,107 @@
+//! The one way to read analytics (ADR 0021 A1): a read-only transaction with one snapshot.
+
+use std::time::Duration;
+
+use jiff::Timestamp;
+use sqlx::PgPool;
+use sqlx::postgres::PgConnection;
+use uuid::Uuid;
+
+use crate::db::DbError;
+use crate::ids::{BusinessUnitId, OrganizationId};
+use crate::tenancy::{TenantScope, TenantTx};
+
+/// One `REPEATABLE READ, READ ONLY` transaction of one organization. Every statement of a
+/// response reads the same committed state, as of [`AnalyticsSnapshot::as_of`].
+///
+/// It takes no row lock, so it never waits for a move and no move waits for it. It exposes no
+/// query executor: only this module reads through it.
+#[derive(Debug)]
+pub struct AnalyticsSnapshot {
+    tx: TenantTx,
+    as_of: Timestamp,
+    statements: u32,
+}
+
+impl AnalyticsSnapshot {
+    /// Opens the snapshot; `as_of` is its `now()`.
+    pub async fn begin(
+        pool: &PgPool,
+        scope: &TenantScope,
+        statement_timeout: Duration,
+        lock_timeout: Duration,
+    ) -> Result<Self, DbError> {
+        let mut tx =
+            TenantTx::begin_analytics(pool, scope, statement_timeout, lock_timeout).await?;
+        let micros: i64 = sqlx::query_scalar("SELECT (extract(epoch FROM now()) * 1000000)::bigint")
+            .fetch_one(tx.conn())
+            .await?;
+        let as_of = Timestamp::from_microsecond(micros)
+            .map_err(|error| DbError::from(sqlx::Error::Decode(Box::new(error))))?;
+        Ok(Self {
+            tx,
+            as_of,
+            statements: 0,
+        })
+    }
+
+    /// Opens the snapshot with a chosen `as_of`, for tests of time-dependent values.
+    #[cfg(feature = "test-support")]
+    pub async fn begin_at(
+        pool: &PgPool,
+        scope: &TenantScope,
+        as_of: Timestamp,
+    ) -> Result<Self, DbError> {
+        let mut snapshot = Self::begin(
+            pool,
+            scope,
+            Duration::from_secs(5),
+            Duration::from_secs(5),
+        )
+        .await?;
+        snapshot.as_of = as_of;
+        Ok(snapshot)
+    }
+
+    /// The database time of the snapshot.
+    pub fn as_of(&self) -> Timestamp {
+        self.as_of
+    }
+
+    /// The statements run for widgets and drill-downs since the snapshot opened.
+    pub fn statements(&self) -> u32 {
+        self.statements
+    }
+
+    pub fn organization_id(&self) -> OrganizationId {
+        self.tx.organization_id()
+    }
+
+    /// Every business unit of the organization, archived ones included, in ID order.
+    pub async fn business_units(&mut self) -> Result<Vec<BusinessUnitId>, DbError> {
+        let ids: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM business_units WHERE /*tenant*/organization_id = $1 ORDER BY id",
+        )
+        .bind(self.tx.organization_id().as_uuid())
+        .fetch_all(self.tx.conn())
+        .await?;
+        Ok(ids.into_iter().map(BusinessUnitId::from_uuid).collect())
+    }
+
+    /// The connection for one statement of this module.
+    pub(super) fn statement(&mut self) -> &mut PgConnection {
+        self.statements += 1;
+        self.tx.conn()
+    }
+
+    /// Ends the transaction.
+    pub async fn finish(self) -> Result<(), DbError> {
+        self.tx.commit().await
+    }
+
+    /// The transaction, for the test that PostgreSQL refuses a write through it.
+    #[cfg(feature = "test-support")]
+    pub fn connection_for_tests(&mut self) -> &mut PgConnection {
+        self.tx.conn()
+    }
+}

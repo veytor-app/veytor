@@ -174,6 +174,32 @@ impl TenantTx {
         })
     }
 
+    /// Begins the read-only snapshot of one analytics request (ADR 0021 A1), with a ceiling on
+    /// every statement and lock wait.
+    pub(crate) async fn begin_analytics(
+        pool: &PgPool,
+        scope: &TenantScope,
+        statement_timeout: Duration,
+        lock_timeout: Duration,
+    ) -> Result<Self, DbError> {
+        let mut tx = begin_read_snapshot(pool).await?;
+        sqlx::query(
+            "SELECT set_config('talvoro.organization_id', $1, true), \
+                    set_config('statement_timeout', $2, true), \
+                    set_config('lock_timeout', $3, true)",
+        )
+        .bind(scope.organization_id.to_string())
+        .bind(statement_timeout.as_millis().to_string())
+        .bind(lock_timeout_setting(lock_timeout))
+        .execute(&mut *tx.conn)
+        .await?;
+        Ok(Self {
+            tx,
+            organization_id: scope.organization_id,
+            identity: Uuid::new_v4(),
+        })
+    }
+
     /// Begins a guarded transaction (ADR 0007 §1): its first statement sets `READ COMMITTED`, so
     /// a role or database default of `REPEATABLE READ` cannot give it a snapshot taken before
     /// its locks, and `lock_timeout` bounds every lock wait before its first lock. A lock that is
