@@ -8,7 +8,9 @@
 //! unit included, its candidates read by a non-reviewer), the `403` and `404` isolation cases,
 //! the `Origin` check, and sign-out. Since ATS-002 S3 it ends with the privacy portal: a
 //! candidate of an internal unit asks for a link, signs in with the emailed token, reads the
-//! portal, grants and withdraws a consent, and signs out. API keys join it with their slice.
+//! portal, grants and withdraws a consent, and signs out. Since ATS-008 S1a it also saves and
+//! reads a job's screening questions and lists the messaging accounts. API keys join it with their
+//! slice.
 
 use std::fmt::Write as _;
 use std::time::Duration;
@@ -874,6 +876,64 @@ pub async fn run(binary: &Binary) -> String {
         recruiter,
         Method::GET,
         "/v1/me",
+        Request::default(),
+    )
+    .await;
+
+    // Asynchronous screening (ATS-008 S1a): the owner drafts a job, saves its screening
+    // questions, reads them back, has one refused by the legal guardrail, and lists the
+    // organization's messaging accounts (none yet).
+    let screening_job = run
+        .call(
+            "the owner creates a job for screening",
+            owner,
+            Method::POST,
+            &format!("/v1/business-units/{engineering}/jobs"),
+            Request::json(json!({ "title": "Line cook" })),
+        )
+        .await;
+    assert_eq!(screening_job.status, 201, "{}", screening_job.body);
+    let screening_job = screening_job.body["id"]
+        .as_str()
+        .expect("the job's ID")
+        .to_owned();
+    let screening_path =
+        format!("/v1/business-units/{engineering}/jobs/{screening_job}/screening-questions");
+    run.call(
+        "the owner saves the job's screening questions",
+        owner,
+        Method::PUT,
+        &screening_path,
+        Request::json(json!({ "questions": [{
+            "text": "Tell us about a kitchen you ran.",
+            "criteria": [{ "text": "Names the size of the team" }],
+        }] })),
+    )
+    .await;
+    run.call(
+        "the owner reads the job's screening questions",
+        owner,
+        Method::GET,
+        &screening_path,
+        Request::default(),
+    )
+    .await;
+    run.call(
+        "a screening question about pregnancy is refused",
+        owner,
+        Method::PUT,
+        &screening_path,
+        Request::json(json!({ "questions": [{
+            "text": "Are you pregnant?",
+            "criteria": [{ "text": "Answers honestly" }],
+        }] })),
+    )
+    .await;
+    run.call(
+        "the owner lists the messaging accounts",
+        owner,
+        Method::GET,
+        "/v1/messaging/accounts",
         Request::default(),
     )
     .await;

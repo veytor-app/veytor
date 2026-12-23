@@ -1,0 +1,1 @@
+Obrigado, sua escolha foi registrada. Seguem {question_count} perguntas, uma de cada vez. Você pode ler os avisos e ver suas opções em {link}.

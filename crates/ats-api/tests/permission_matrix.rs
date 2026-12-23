@@ -735,6 +735,50 @@ fn requirement(
             "/v1/llm-credentials",
             None,
         ),
+        // Async screening spec §7.1, §7.3, §7.4: `messaging.manage` (never a unit role) and the
+        // job's screening questions behind `jobs.read` and `jobs.manage`.
+        ("get", "/v1/messaging/accounts") => (
+            Organization(OrgPermission::MessagingManage),
+            "GET",
+            "/v1/messaging/accounts",
+            None,
+        ),
+        ("post", "/v1/messaging/accounts") => (
+            Organization(OrgPermission::MessagingManage),
+            "POST",
+            "/v1/messaging/accounts",
+            Some(json!({
+                "kind": "whatsapp", "display_name": "Matrix {k}", "sender_id": "1{digits}",
+                "provider_account_id": "2{digits}", "access_secret": "token-{k}",
+                "webhook_secret": "secret-{k}",
+            })),
+        ),
+        ("patch", "/v1/messaging/accounts/{account_id}") => (
+            Organization(OrgPermission::MessagingManage),
+            "PATCH",
+            "/v1/messaging/accounts/{account}",
+            Some(json!({ "display_name": "Renamed {k}" })),
+        ),
+        ("post", "/v1/messaging/accounts/{account_id}/disable") => (
+            Organization(OrgPermission::MessagingManage),
+            "POST",
+            "/v1/messaging/accounts/{account}/disable",
+            None,
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/screening-questions") => (
+            Unit(UnitPermission::JobsRead),
+            "GET",
+            "/v1/business-units/{u}/jobs/{j}/screening-questions",
+            None,
+        ),
+        ("put", "/v1/business-units/{business_unit_id}/jobs/{job_id}/screening-questions") => (
+            Unit(UnitPermission::JobsManage),
+            "PUT",
+            "/v1/business-units/{u}/jobs/{j}/screening-questions",
+            Some(
+                json!({ "questions": [{ "text": "Why this role {k}?", "criteria": [{ "text": "Gives a reason" }] }] }),
+            ),
+        ),
         ("get", "/v1/portal/export") => (Nothing, "GET", "/v1/portal/export", None),
         ("post", "/v1/portal/requests") => (
             Nothing,
@@ -1002,6 +1046,33 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
         common::start_time(),
     )
     .await;
+    // The job's screening questions, so that reading them succeeds when the role may. The
+    // tenant's SMS account is the one the matrix changes and disables; the matrix creates a
+    // WhatsApp one.
+    let mut tx = ats_core::testing::tenant_tx(&app.pool, tenant.id).await;
+    let questions = ats_core::messaging::screening::validate(vec![
+        ats_core::messaging::screening::QuestionInput {
+            text: "Why this role?".to_owned(),
+            criteria: vec![ats_core::messaging::screening::CriterionInput {
+                id: None,
+                text: "Gives a reason".to_owned(),
+            }],
+            ..Default::default()
+        },
+    ])
+    .expect("valid questions");
+    ats_core::repo::screening_question_sets::save(
+        &mut tx,
+        unit.id,
+        job,
+        &questions,
+        common::start_time(),
+    )
+    .await
+    .expect("store the questions")
+    .expect("the job's set");
+    let account = tenant.account;
+    tx.commit().await.expect("commit");
     // The world publishes a site in the first unit, whose slug is then fixed.
     let (site_slug, published) = if unit.id == tenant.units[0].id {
         (
@@ -1151,10 +1222,12 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
             .replace("{revoked}", &invitations[1])
             .replace("{review}", &review)
             .replace("{key}", &tenant.api_key.to_string())
+            .replace("{account}", &account.to_string())
             .replace("{rev}", &revision.to_string());
         let body = body.map(|body| {
             let text = pipeline_placeholders(&body.to_string())
                 .replace("{n}", &format!("Unit {n}-{i}"))
+                .replace("{digits}", &format!("{n:06}{i:03}"))
                 .replace("{k}", &format!("k{n}x{i}"))
                 .replace("{slug}", &site_slug)
                 .replace("\"{published}\"", &published.to_string());

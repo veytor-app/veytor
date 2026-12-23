@@ -1,0 +1,1 @@
+Hello again! You have not finished the screening for the {job_title} role at {organization_name}. Reply to this message to continue. Details: {link}

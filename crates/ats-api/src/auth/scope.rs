@@ -11,7 +11,7 @@ use axum::http::request::Parts;
 use uuid::Uuid;
 
 use crate::app::AppState;
-use crate::auth::{AuthContext, Principal};
+use crate::auth::{AuthContext, DeferredSession, Principal};
 use crate::error::ApiError;
 
 /// The path parameter that names the unit in every route under `/v1/business-units/…`.
@@ -40,22 +40,46 @@ impl FromRequestParts<AppState> for BusinessUnitScope {
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
         let ctx = AuthContext::from_request_parts(parts, state).await?;
-        let params = RawPathParams::from_request_parts(parts, state)
-            .await
-            .map_err(|_| ApiError::NotFound)?;
-        let id = params
-            .iter()
-            .find(|(name, _)| *name == PATH_PARAMETER)
-            .and_then(|(_, value)| Uuid::parse_str(value).ok())
-            .map(BusinessUnitId::from_uuid)
-            .ok_or(ApiError::NotFound)?;
+        let id = unit_from_path(parts, state).await?;
         Self::for_unit(ctx, id).await
     }
 }
 
+/// A unit-scoped request whose credential activity is deferred until the write verdict.
+pub struct DeferredBusinessUnitScope {
+    pub deferred: DeferredSession,
+    pub business_unit: BusinessUnit,
+}
+
+impl FromRequestParts<AppState> for DeferredBusinessUnitScope {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
+        let deferred = DeferredSession::from_request_parts(parts, state).await?;
+        let id = unit_from_path(parts, state).await?;
+        let scope = BusinessUnitScope::for_unit(deferred.0.clone(), id).await?;
+        Ok(Self {
+            deferred,
+            business_unit: scope.business_unit,
+        })
+    }
+}
+
+async fn unit_from_path(parts: &mut Parts, state: &AppState) -> Result<BusinessUnitId, ApiError> {
+    let params = RawPathParams::from_request_parts(parts, state)
+        .await
+        .map_err(|_| ApiError::NotFound)?;
+    params
+        .iter()
+        .find(|(name, _)| *name == PATH_PARAMETER)
+        .and_then(|(_, value)| Uuid::parse_str(value).ok())
+        .map(BusinessUnitId::from_uuid)
+        .ok_or(ApiError::NotFound)
+}
+
 impl BusinessUnitScope {
     /// The scope of unit `id` for `ctx`, decided as the extractor decides it: also for a tool,
-    /// which takes the unit as an argument.
+    /// which takes the unit as an argument, and for deferred authentication.
     pub(crate) async fn for_unit(ctx: AuthContext, id: BusinessUnitId) -> Result<Self, ApiError> {
         let mut tx = ctx.tenant_tx().await?;
         let unit = repo::business_units::get(&mut tx, id).await?;
