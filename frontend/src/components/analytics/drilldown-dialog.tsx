@@ -1,0 +1,212 @@
+import { useEffect, useRef, useState } from "react";
+
+import { useInfiniteQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+
+import { X } from "lucide-react";
+import { useTranslation } from "react-i18next";
+
+import { USER_CONTENT } from "@/components/jobs/user-content";
+import { stageName } from "@/components/pipeline/labels";
+import { MONO_CLASSES, useFormatDate } from "@/components/privacy/portal-format";
+import { QueryError, QueryLoading } from "@/components/shell/query-status";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { useActiveBusinessUnit } from "@/lib/active-business-unit";
+import {
+  type AnalyticsSearch,
+  type DrilldownApplication,
+  type DrilldownTarget,
+  drilldownQuery,
+  formatCount,
+} from "@/lib/analytics";
+
+import { analyticsLabel } from "./labels";
+
+export type OpenDrilldown = DrilldownTarget & {
+  label: string;
+  period: { from: string; to: string };
+  opener: HTMLElement;
+};
+
+const FUNNEL_MEASURES = ["reached", "moved_on", "did_not_move_on"] as const;
+
+/** The applications behind a bar or cell (spec §7.9, §9 S4 AC 4). */
+export function DrilldownDialog({
+  user,
+  open,
+  lastBar,
+  search,
+  onClose,
+}: {
+  user: string;
+  open: OpenDrilldown;
+  /** The funnel's last bar has no next stage, so it has no "moved on" list. */
+  lastBar: boolean;
+  search: AnalyticsSearch;
+  onClose: () => void;
+}) {
+  const { t, i18n } = useTranslation();
+  const [measure, setMeasure] = useState(open.measure);
+  const { dashboard, widget, bar } = open;
+  const query = useInfiniteQuery(drilldownQuery(user, { dashboard, widget, bar, measure }, open.period, search));
+  const items = query.data?.pages.flatMap((page) => page.items) ?? [];
+  const total = query.data?.pages[0]?.total;
+  const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
+  const sentinel = useRef<HTMLDivElement>(null);
+  const { hasNextPage, isFetching, isError, fetchNextPage } = query;
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new page observes again, so a short page loads the next one.
+  useEffect(() => {
+    const target = sentinel.current;
+    if (!scroller || !target || !hasNextPage || isFetching || isError) return;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry?.isIntersecting) void fetchNextPage();
+      },
+      { root: scroller },
+    );
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [scroller, hasNextPage, isFetching, isError, fetchNextPage, items.length]);
+
+  return (
+    <Dialog open onOpenChange={(next) => !next && onClose()}>
+      <DialogContent
+        data-testid="analytics-drilldown"
+        className="top-[10%] flex max-h-[80vh] flex-col gap-3 p-4 sm:max-w-2xl"
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          open.opener.focus();
+        }}
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <DialogTitle>
+              <bdi {...USER_CONTENT}>{open.label}</bdi>
+            </DialogTitle>
+            <DialogDescription>
+              {analyticsLabel(t, "widgets", widget)} · {analyticsLabel(t, "measures", measure)}
+            </DialogDescription>
+          </div>
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={onClose}
+            aria-label={t("analytics.close")}
+            data-testid="analytics-drilldown-close"
+          >
+            <X size={16} strokeWidth={1.75} aria-hidden="true" />
+          </Button>
+        </div>
+        {widget === "funnel" && !lastBar ? (
+          <fieldset className="flex flex-wrap gap-1">
+            <legend className="sr-only">{t("analytics.measureGroup")}</legend>
+            {FUNNEL_MEASURES.map((option) => (
+              <Button
+                key={option}
+                size="sm"
+                variant={measure === option ? "secondary" : "ghost"}
+                aria-pressed={measure === option}
+                onClick={() => setMeasure(option)}
+                data-testid={`analytics-measure-${option}`}
+              >
+                {analyticsLabel(t, "measures", option)}
+              </Button>
+            ))}
+          </fieldset>
+        ) : null}
+        {total === undefined ? null : (
+          <p className="text-sm" aria-live="polite">
+            {t("analytics.total")}{" "}
+            <span data-testid="analytics-drilldown-total" className="font-mono tabular-nums">
+              {formatCount(i18n.language, total)}
+            </span>
+          </p>
+        )}
+        <div ref={setScroller} className="min-h-0 overflow-y-auto">
+          {query.isPending ? (
+            <QueryLoading testId="analytics-drilldown-loading" label={t("analytics.loading")} />
+          ) : null}
+          {query.isError ? (
+            <QueryError
+              error={query.error}
+              testId="analytics-drilldown-error"
+              message={t("analytics.listFailed")}
+              retryLabel={t("analytics.retry")}
+              onRetry={() => void (items.length > 0 ? query.fetchNextPage() : query.refetch())}
+            />
+          ) : null}
+          {query.data && items.length === 0 ? (
+            <p data-testid="analytics-drilldown-empty" className="text-muted-foreground text-sm">
+              {t("analytics.emptyList")}
+            </p>
+          ) : null}
+          <ul className="divide-y">
+            {items.map((item) => (
+              <ApplicationRow key={item.application_id} item={item} />
+            ))}
+          </ul>
+          <div ref={sentinel} />
+          {hasNextPage ? (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={isFetching}
+              onClick={() => void fetchNextPage()}
+              data-testid="analytics-drilldown-more"
+            >
+              {t("analytics.loadMore")}
+            </Button>
+          ) : null}
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function ApplicationRow({ item }: { item: DrilldownApplication }) {
+  const { t } = useTranslation();
+  const formatDate = useFormatDate();
+  const { units, select } = useActiveBusinessUnit();
+  const { candidate, current_stage: stage } = item;
+  const name = candidate.anonymized
+    ? t("pipeline.anonymizedCandidate")
+    : (candidate.display_name ?? t("pipeline.maskedCandidate"));
+  // The board shows the active unit, so an archived unit's application has no drawer to open.
+  const linkable = units.some(({ id }) => id === item.business_unit_id);
+  const nameMarks = candidate.display_name ? USER_CONTENT : {};
+  return (
+    <li
+      data-testid={`analytics-application-${item.application_id}`}
+      className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm"
+    >
+      <div className="min-w-0">
+        {linkable ? (
+          <Link
+            to="/jobs/$jobId/pipeline"
+            params={{ jobId: item.job.id }}
+            search={{ application: item.application_id }}
+            onClick={() => select(item.business_unit_id)}
+            className="font-medium hover:underline"
+            data-testid={`analytics-open-${item.application_id}`}
+          >
+            <bdi {...nameMarks}>{name}</bdi>
+          </Link>
+        ) : (
+          <bdi {...nameMarks} className="font-medium">
+            {name}
+          </bdi>
+        )}
+        <p className="text-muted-foreground text-xs">
+          <bdi {...USER_CONTENT}>{item.job.title}</bdi> ·{" "}
+          <span {...(stage.name ? USER_CONTENT : {})}>{stageName(t, stage)}</span> ·{" "}
+          {analyticsLabel(t, "sources", item.source)}
+        </p>
+      </div>
+      <time dateTime={item.event_at} className={MONO_CLASSES} {...USER_CONTENT}>
+        {formatDate(item.event_at)}
+      </time>
+    </li>
+  );
+}

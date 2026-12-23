@@ -44,17 +44,20 @@ export type UnitPermission =
   | "screening.read"
   | "offers.read"
   | "offers.manage"
-  | "offers.approve";
+  | "offers.approve"
+  | "analytics.read";
 
 /**
  * What a page needs: an organization permission, any one of several, or a permission in the active
  * business unit. `orAnyUnit` also opens a page that spans units to a holder of that permission in
- * any unit.
+ * any unit. `anyUnit` with `orOrg` opens a page that covers several units to a holder of that
+ * permission in any of them, or of the organization permission.
  */
 export type PageAccess =
   | { org: OrgPermission }
   | { anyOrg: readonly OrgPermission[] }
-  | { unit: UnitPermission; orAnyUnit?: UnitPermission };
+  | { unit: UnitPermission; orAnyUnit?: UnitPermission }
+  | { anyUnit: UnitPermission; orOrg: OrgPermission };
 
 export function hasOrgPermission(me: Session | undefined, permission: OrgPermission): boolean {
   return me?.permissions.organization.includes(permission) ?? false;
@@ -82,6 +85,10 @@ export function canAccess(
   }
   if ("anyOrg" in access) {
     return access.anyOrg.some((permission) => hasOrgPermission(me, permission));
+  }
+  if ("anyUnit" in access) {
+    const units = Object.keys(me?.permissions.business_units ?? {});
+    return hasOrgPermission(me, access.orOrg) || units.some((unit) => hasUnitPermission(me, unit, access.anyUnit));
   }
   if ("org" in access) {
     return hasOrgPermission(me, access.org);
