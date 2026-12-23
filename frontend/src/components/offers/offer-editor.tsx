@@ -62,14 +62,16 @@ export function OfferEditor({
   const client = useQueryClient();
   const labels = useJobLabels();
   const errorText = useErrorText();
-  const money = useFormatAmount();
-  const day = useFormatDay();
   const serverErrors = useServerErrors();
   const [form, setForm] = useState<OfferForm>(() => offerForm(offer));
   const [errors, setErrors] = useState<Errors>(() => serverErrors(initialErrors));
   const detail = useQuery(jobQueryOptions(unit, job));
   const country = detail.data?.location.country_code;
   const profile = useQuery({ ...jobProfileQueryOptions(country ?? ""), enabled: Boolean(country) });
+  // The preview speaks the letter's language, which is the job's, not the UI's.
+  const language = detail.data?.language ?? i18n.language;
+  const money = useFormatAmount(language);
+  const day = useFormatDay(language);
   const members = useQuery(membersQuery(unit));
   const save = useMutation({
     mutationFn: (body: Parameters<typeof updateOffer>[2]) => updateOffer(unit, offer.id, body),
@@ -99,8 +101,6 @@ export function OfferEditor({
   const contractName = (id: string) =>
     labels.contractType(pack, id, contractTypes.find((type) => type.id === id)?.label);
 
-  // The preview speaks the letter's language, which is the job's, not the UI's.
-  const language = detail.data?.language ?? i18n.language;
   const letterT = i18n.getFixedT(language);
   const preview = () => {
     const parsed = offerBody({ ...form, expires_in_days: "1" });
@@ -113,7 +113,12 @@ export function OfferEditor({
       organization_name: me?.organization.name ?? "",
       business_unit_name: me?.business_units.find((item) => item.id === unit)?.name ?? "",
       start_date: form.start_date ? day(form.start_date) : "",
-      contract_type: contractName(form.contract_type),
+      contract_type: labels.contractType(
+        pack,
+        form.contract_type,
+        contractTypes.find((type) => type.id === form.contract_type)?.label,
+        language,
+      ),
       work_location: detail.data?.location.city ?? "",
       base_salary:
         base && form.salary_period

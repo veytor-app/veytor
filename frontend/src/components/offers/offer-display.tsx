@@ -27,12 +27,12 @@ export function OfferStatusBadge({ status, testId }: { status: OfferStatus; test
 }
 
 /** An amount in minor units, formatted for the UI locale, or `null` when unset. */
-export function useFormatAmount() {
+export function useFormatAmount(locale?: string) {
   const { i18n } = useTranslation();
   return (value: number | null | undefined, currency: string | null | undefined): string | null => {
     const exponent = currency ? currencyExponent(currency) : undefined;
     if (value === null || value === undefined || !currency || exponent === undefined) return null;
-    return new Intl.NumberFormat(i18n.language, {
+    return new Intl.NumberFormat(locale ?? i18n.language, {
       style: "currency",
       currency,
       minimumFractionDigits: exponent,
@@ -42,10 +42,10 @@ export function useFormatAmount() {
 }
 
 /** A calendar date, which has no time zone, in the UI locale. */
-export function useFormatDay() {
+export function useFormatDay(locale?: string) {
   const { i18n } = useTranslation();
   return (day: string) =>
-    new Intl.DateTimeFormat(i18n.language, { dateStyle: "medium", timeZone: "UTC" }).format(
+    new Intl.DateTimeFormat(locale ?? i18n.language, { dateStyle: "medium", timeZone: "UTC" }).format(
       new Date(`${day}T00:00:00Z`),
     );
 }
