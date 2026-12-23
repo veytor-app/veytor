@@ -1861,6 +1861,20 @@
             "format": "date-time",
             "type": "string"
           },
+          "offers": {
+            "description": "The offers sent to the candidate's current contact.",
+            "items": {
+              "$ref": "#/components/schemas/ExportOffer"
+            },
+            "type": "array"
+          },
+          "offers_note": {
+            "description": "Present only when `offers_status` is `partial`.",
+            "type": "string"
+          },
+          "offers_status": {
+            "$ref": "#/components/schemas/ExportOffersStatus"
+          },
           "requests": {
             "items": {
               "$ref": "#/components/schemas/ExportRequest"
@@ -1887,7 +1901,9 @@
           "requests",
           "files",
           "applications",
-          "scorecards"
+          "scorecards",
+          "offers",
+          "offers_status"
         ],
         "type": "object"
       },
@@ -4702,6 +4718,40 @@
           "sha256"
         ],
         "type": "object"
+      },
+      "ExportOffer": {
+        "properties": {
+          "letter": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sent_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "terms": {
+            "description": "The terms as they were submitted for approval."
+          }
+        },
+        "required": [
+          "letter",
+          "terms",
+          "sent_at"
+        ],
+        "type": "object"
+      },
+      "ExportOffersStatus": {
+        "description": "`partial` when an offer sent to an earlier contact is withheld.",
+        "enum": [
+          "complete",
+          "partial"
+        ],
+        "type": "string"
       },
       "ExportPeriod": {
         "properties": {

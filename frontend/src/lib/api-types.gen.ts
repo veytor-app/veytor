@@ -3427,6 +3427,11 @@ export interface components {
             format: string;
             /** Format: date-time */
             generated_at: string;
+            /** @description The offers sent to the candidate's current contact. */
+            offers: components["schemas"]["ExportOffer"][];
+            /** @description Present only when `offers_status` is `partial`. */
+            offers_note?: string;
+            offers_status: components["schemas"]["ExportOffersStatus"];
             requests: components["schemas"]["ExportRequest"][];
             scorecards: components["schemas"]["ScorecardExport"];
             /** Format: int32 */
@@ -4340,6 +4345,18 @@ export interface components {
             /** Format: int32 */
             version: number;
         };
+        ExportOffer: {
+            letter: string | null;
+            /** Format: date-time */
+            sent_at: string | null;
+            /** @description The terms as they were submitted for approval. */
+            terms: unknown;
+        };
+        /**
+         * @description `partial` when an offer sent to an earlier contact is withheld.
+         * @enum {string}
+         */
+        ExportOffersStatus: "complete" | "partial";
         ExportPeriod: {
             /** Format: uuid */
             business_unit_id: string | null;
