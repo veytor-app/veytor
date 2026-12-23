@@ -15,8 +15,8 @@
 //!   `client_reviewer`. A member holds a business unit permission only in a unit where their
 //!   membership role is in the row.
 //! - **API keys** never hold `owners.manage`, `api_keys.manage`, `llm_credentials.manage`,
-//!   `privacy.manage`, or `sso.manage`, and never `jobs.approve` or `scorecards.read_all` in any
-//!   unit. An organization-wide `admin` key holds the rest of the admin row. A business unit key
+//!   `privacy.manage`, or `sso.manage`, and never `jobs.approve`, `scorecards.read_all`, or
+//!   `career_site.manage` in any unit. An organization-wide `admin` key holds the rest of the admin row. A business unit key
 //!   holds `organization.read` and its role's available permissions in its unit.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -70,6 +70,10 @@ pub enum UnitPermission {
     InterviewsFeedbackWrite,
     /// Scorecard content is only available to staff and remains subject to blind review.
     ScorecardsReadAll,
+    /// Reads, generates, edits, and publishes the unit's career site. Users only, never an API
+    /// key: generation spends the unit's budget and publishing is a person's decision
+    /// (career site spec §7.1).
+    CareerSiteManage,
 }
 
 impl OrgPermission {
@@ -123,7 +127,7 @@ impl OrgPermission {
 }
 
 impl UnitPermission {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::BusinessUnitRead,
         Self::JobsRead,
         Self::JobsManage,
@@ -138,6 +142,7 @@ impl UnitPermission {
         Self::CandidatesPiiRead,
         Self::InterviewsFeedbackWrite,
         Self::ScorecardsReadAll,
+        Self::CareerSiteManage,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -156,16 +161,21 @@ impl UnitPermission {
             Self::CandidatesPiiRead => "candidates.pii.read",
             Self::InterviewsFeedbackWrite => "interviews.feedback.write",
             Self::ScorecardsReadAll => "scorecards.read_all",
+            Self::CareerSiteManage => "career_site.manage",
         }
     }
 
     /// Whether an API key can ever hold this permission: `jobs.approve` never goes to a key, so
     /// a person always opens the approval gate (job requisitions spec §7.2). Scorecard
-    /// content is also restricted to staff sessions (pipeline spec §7.6).
+    /// content is also restricted to staff sessions (pipeline spec §7.6), and so is
+    /// `career_site.manage` (career site spec §7.1).
     pub fn available_to_api_keys(self) -> bool {
         !matches!(
             self,
-            Self::JobsApprove | Self::ScorecardsReadAll | Self::OffersApprove
+            Self::JobsApprove
+                | Self::ScorecardsReadAll
+                | Self::OffersApprove
+                | Self::CareerSiteManage
         )
     }
 }
@@ -311,7 +321,7 @@ const fn unit(
 }
 
 /// The role matrix of spec §6.2, one row per permission, in the spec's order.
-pub const MATRIX: [MatrixRow; 27] = [
+pub const MATRIX: [MatrixRow; 28] = [
     org(
         OrgPermission::OrganizationRead,
         &[Owner, Admin, Member],
@@ -375,6 +385,7 @@ pub const MATRIX: [MatrixRow; 27] = [
         UnitPermission::ScorecardsReadAll,
         &[Recruiter, HiringManager],
     ),
+    unit(UnitPermission::CareerSiteManage, &[Recruiter]),
 ];
 
 fn row(permission: Permission) -> &'static MatrixRow {

@@ -61,7 +61,7 @@ use crate::common::{self, AuthApp, TestResponse};
 
 /// The steps of the pass, in order: one documented operation each, its path as documented. A
 /// step's request fills the path's parameters from what the caller's earlier steps created.
-pub const SWITCH_STEPS: [(&str, &str); 76] = [
+pub const SWITCH_STEPS: [(&str, &str); 80] = [
     ("get", "/v1/organization"),
     ("patch", "/v1/organization"),
     ("get", "/v1/me"),
@@ -215,6 +215,19 @@ pub const SWITCH_STEPS: [(&str, &str); 76] = [
         "post",
         "/v1/business-units/{business_unit_id}/jobs/{job_id}/close",
     ),
+    ("patch", "/v1/business-units/{business_unit_id}/career-site"),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/career-site/revisions",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/career-site/revisions/generate",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/career-site/revisions/{revision_id}/publish",
+    ),
     ("post", "/v1/invitations"),
     ("post", "/v1/invitations/{invitation_id}/resend"),
     ("delete", "/v1/invitations/{invitation_id}"),
@@ -363,6 +376,8 @@ struct Caller {
     offer: Option<String>,
     offer_revision: i64,
     offer_recipient_tag: Option<String>,
+    /// The career site revision the manual save made.
+    revision: Option<String>,
     invitation: Option<String>,
     invitation_token: Option<String>,
     invited_email: String,
@@ -751,6 +766,7 @@ impl Caller {
             ("{stage_id}", &self.stage, "stage"),
             ("{opening_id}", &self.target_opening, "target opening"),
             ("{offer_id}", &self.offer, "offer"),
+            ("{revision_id}", &self.revision, "revision"),
             ("{api_key_id}", &self.api_key, "API key"),
             ("{invitation_id}", &self.invitation, "invitation"),
             ("{user_id}", &self.invitee, "invitee"),
@@ -879,6 +895,7 @@ async fn run_switch_pass(
             offer: None,
             offer_revision: 0,
             offer_recipient_tag: None,
+            revision: None,
             invitation: None,
             invitation_token: None,
             invited_email: format!("switch-invited-{n}-{index}@example.com"),
@@ -1023,6 +1040,42 @@ async fn switch(
             Auth::Staff,
             Some(json!({ "title": "Switch job", "location_country_code": "US" })),
             201,
+        ),
+        ("patch", "/v1/business-units/{business_unit_id}/career-site") => (
+            Auth::Staff,
+            Some(json!({ "career_site_slug": format!("switch-{n}-{}", caller.index) })),
+            200,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/career-site/revisions") => (
+            Auth::Staff,
+            Some(json!({ "language": "en-US", "document": {
+                "version": 1,
+                "theme": { "theme_mode": "light", "brand_primary_color": "#1F6FEB",
+                    "font_pair": "veytor", "logo_url": null },
+                "blocks": [
+                    { "type": "hero", "headline": "Switch site", "subheadline": "",
+                        "cta_label": "Roles" },
+                    { "type": "open_roles_board", "title": "Roles",
+                        "filters": { "country": true, "department": true } },
+                ],
+            } })),
+            201,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/career-site/revisions/generate") => (
+            Auth::Staff,
+            Some(
+                json!({ "language": "en-US", "prompt": "Refine this switched site",
+                "parent_revision_id": Caller::id(&caller.revision, "revision") }),
+            ),
+            201,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/career-site/revisions/{revision_id}/publish",
+        ) => (
+            Auth::Staff,
+            Some(json!({ "expected_published_revision_id": null })),
+            200,
         ),
         ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications") => (
             Auth::Staff,
@@ -1643,6 +1696,37 @@ async fn switch(
             assert_eq!(submission["notes"], "Switch scorecard", "{what}");
             assert_eq!(json["stages"][0]["locked"], false, "{what}");
             stored = Some(("scorecard_submissions", "id", id));
+        }
+        ("patch", "/v1/business-units/{business_unit_id}/career-site") => {
+            assert_eq!(
+                json["career_site_slug"],
+                format!("switch-{n}-{}", caller.index).as_str(),
+                "{what}"
+            );
+            stored = Some(("business_units", "id", caller.unit()));
+        }
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/career-site/revisions"
+            | "/v1/business-units/{business_unit_id}/career-site/revisions/generate",
+        ) => {
+            let id = json["id"].as_str().expect("a revision ID").to_owned();
+            caller.created.insert(id.clone());
+            if path.ends_with("/revisions") {
+                caller.revision = Some(id.clone());
+            }
+            stored = Some(("career_site_revisions", "id", id));
+        }
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/career-site/revisions/{revision_id}/publish",
+        ) => {
+            assert_eq!(json["status"], "published", "{what}");
+            stored = Some((
+                "career_site_revisions",
+                "id",
+                Caller::id(&caller.revision, "revision"),
+            ));
         }
         ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages") => {
             let id = json["id"].as_str().unwrap().to_owned();

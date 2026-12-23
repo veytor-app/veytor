@@ -151,6 +151,13 @@ pub enum ApiError {
         current_stage: uuid::Uuid,
         revision: i64,
     },
+    /// A publish or a slug change lost against the state of the career site (career site spec
+    /// §4). `current` is present for a stale publish expectation.
+    #[error("career site conflict")]
+    CareerSiteConflict {
+        detail: &'static str,
+        current: Option<Option<ats_core::ids::CareerSiteRevisionId>>,
+    },
     #[error("bulk stage conflict")]
     BulkStageConflict {
         items: Vec<crate::pipeline_contract::StalePipelineApplication>,
@@ -333,6 +340,7 @@ impl ApiError {
             Self::PipelineNotReady => &PIPELINE_NOT_READY,
             Self::ApplicationExists { .. } => &APPLICATION_EXISTS,
             Self::StageConflict { .. } | Self::BulkStageConflict { .. } => &STAGE_CONFLICT,
+            Self::CareerSiteConflict { .. } => &CAREER_SITE_CONFLICT,
             Self::CandidateAnonymized => &CANDIDATE_ANONYMIZED,
             Self::NoticeChanged => &NOTICE_CHANGED,
             Self::PortalSessionChanged => &PORTAL_SESSION_CHANGED,
@@ -375,7 +383,8 @@ impl ApiError {
         match self {
             Self::Conflict { detail }
             | Self::PipelineConflict { detail }
-            | Self::OfferStateConflict { detail } => detail,
+            | Self::OfferStateConflict { detail }
+            | Self::CareerSiteConflict { detail, .. } => detail,
             Self::OfferSelfApproval => "You submitted this offer, so another user must approve it.",
             Self::OfferHoldsOpening => "An offer holds the opening. Withdraw the offer first.",
             Self::JobStateConflict { status } => job_state_detail(*status),
@@ -592,6 +601,8 @@ kinds! {
         "This candidate already has an application for this job.";
     STAGE_CONFLICT: "stage-conflict", CONFLICT, "Stage Conflict",
         "One or more applications changed stages. Refresh before moving them.";
+    CAREER_SITE_CONFLICT: "career-site-conflict", CONFLICT, "Career Site Conflict",
+        "The request conflicts with the current state of the career site.";
     CANDIDATE_ANONYMIZED: "candidate-anonymized", GONE, "Candidate Anonymized",
         "This candidate's personal data was erased; the record can no longer change.";
     NOTICE_CHANGED: "notice-changed", CONFLICT, "Notice Changed",
@@ -781,6 +792,12 @@ fn render(
                 problem: body,
                 items: Some(items.clone()),
                 offers: None,
+            })
+        }
+        ApiError::CareerSiteConflict { current, .. } => {
+            serde_json::to_vec(&crate::career_site_contract::CareerSitePublishConflict {
+                problem: body,
+                current_published_revision_id: *current,
             })
         }
         _ => serde_json::to_vec(&body),

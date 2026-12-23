@@ -43,6 +43,31 @@ pub struct CandidateExport {
     pub files: Vec<ExportFile>,
     pub applications: Vec<ExportApplication>,
     pub scorecards: ScorecardExport,
+    /// The offers sent to the candidate's current contact.
+    pub offers: Vec<ExportOffer>,
+    pub offers_status: ExportOffersStatus,
+    /// Present only when `offers_status` is `partial`.
+    #[schema(nullable = false)]
+    pub offers_note: Option<String>,
+}
+
+#[derive(ToSchema)]
+pub struct ExportOffer {
+    #[schema(required = true)]
+    pub letter: Option<String>,
+    /// The terms as they were submitted for approval.
+    #[schema(required = true)]
+    pub terms: Option<Value>,
+    #[schema(required = true, format = "date-time")]
+    pub sent_at: Option<String>,
+}
+
+/// `partial` when an offer sent to an earlier contact is withheld.
+#[derive(ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ExportOffersStatus {
+    Complete,
+    Partial,
 }
 
 /// Submitted content is projected for its authenticated export audience.

@@ -7,6 +7,7 @@ pub mod auth;
 pub mod business_units;
 pub mod candidate_exports;
 pub mod candidates;
+pub mod career_site;
 pub mod code_channel;
 pub mod compliance_exports;
 pub mod countries;

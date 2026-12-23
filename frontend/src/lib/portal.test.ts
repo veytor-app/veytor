@@ -205,7 +205,18 @@ describe("email-link confirmation", () => {
     consents: [],
     files: [],
     requests: [],
+    offers: [],
+    offers_status: "complete",
   };
+  it.each([
+    { offers: [], offers_status: "complete" },
+    { offers: [{ letter: "Offer", terms: {}, sent_at: date }], offers_status: "partial", offers_note: "Some offers." },
+  ])("saves an export whose offers are $offers_status", async (offers) => {
+    const body = { ...data, ...offers };
+    await expect(
+      confirmPortalRequest(id, "export", "shown", new AbortController().signal, async () => Response.json(body)),
+    ).resolves.toMatchObject({ kind: "export", file: { data: body } });
+  });
   it.each(["export", "erasure"] as const)("rejects ambiguous or malformed %s responses", async (kind) => {
     for (const body of [
       null,
