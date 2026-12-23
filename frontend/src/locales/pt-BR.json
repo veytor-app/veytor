@@ -356,6 +356,7 @@
       "confirmPublish": "Publicar esta versão?",
       "confirmDescription": "Esta revisão substituirá o site de carreiras no endereço abaixo.",
       "slug": "Identificador do endereço do site",
+      "slugTaken": "Outra unidade de negócio já usa este identificador de endereço. Escolha outro.",
       "cancel": "Cancelar",
       "adjusted": "A cor da marca foi ajustada para atender às regras de contraste.",
       "requested": "Solicitada",

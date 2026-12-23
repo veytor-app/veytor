@@ -125,7 +125,13 @@ export function DocumentEditor({
               </Button>
             </div>
           </div>
-          <details className="mt-2">
+          <details
+            className="mt-2"
+            // The browser cannot point at a required field inside a closed block, so Save would do nothing.
+            onInvalidCapture={(event) => {
+              event.currentTarget.open = true;
+            }}
+          >
             <summary className="cursor-pointer text-sm">{t("jobs.careerSite.editText")}</summary>
             <Fields block={block} onChange={(next) => editBlock(index, next)} />
           </details>

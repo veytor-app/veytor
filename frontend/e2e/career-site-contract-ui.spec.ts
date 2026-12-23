@@ -312,3 +312,154 @@ scenario("shows a translated not-found page for an unpublished site", async ({ p
   await expect(page.getByTestId("careers-not-found")).toHaveText(translate(appLocale, "jobs.careers.notFoundTitle"));
   await expect(page.getByTestId("career-site-renderer")).toHaveCount(0);
 });
+
+const generatePath = `**${unitSite}/revisions/generate`;
+
+function problem(status: number, code: string, headers: Record<string, string> = {}) {
+  return {
+    status,
+    headers,
+    contentType: "application/problem+json",
+    json: { type: `urn:talvoro:problem:${code}`, title: code, status },
+  };
+}
+
+scenario("says why the site could not be generated", async ({ page, appLocale, appTheme }, testInfo) => {
+  await prepare(page, appLocale, appTheme);
+  await page.goto("/settings/career-site");
+  await page.getByTestId("career-prompt").fill("Create our career site.");
+  const causes = [
+    [problem(409, "ai-not-configured"), "jobs.architect.errors.notConfigured"],
+    [problem(429, "rate-limited"), "jobs.architect.errors.rateLimited"],
+    [problem(429, "budget-exhausted"), "jobs.architect.errors.budgetExhausted"],
+    [problem(502, "upstream-failed"), "jobs.architect.errors.upstream"],
+    [problem(422, "validation-failed"), "jobs.careerSite.writeFailed"],
+  ] as const;
+  for (const [response, key] of causes) {
+    await page.route(generatePath, (route) => route.fulfill(response), { times: 1 });
+    await page.getByTestId("career-generate").click();
+    await expect(page.getByTestId("career-error")).toContainText(translate(appLocale, key));
+  }
+  await page.route(generatePath, (route) => route.fulfill(problem(429, "rate-limited", { "retry-after": "30" })), {
+    times: 1,
+  });
+  await page.getByTestId("career-generate").click();
+  await expect(page.getByTestId("career-error")).toContainText("30");
+  await page.screenshot({ path: testInfo.outputPath("generate-error.png") });
+});
+
+scenario("points at a required field left empty in a closed section", async ({ page, appLocale, appTheme }) => {
+  await prepare(page, appLocale, appTheme);
+  await page.goto("/settings/career-site");
+  const headline = await generateAndEdit(page, appLocale);
+  await headline.clear();
+  const hero = page.getByTestId("career-edit-hero");
+  await hero.locator("summary").click();
+  await expect(headline).toBeHidden();
+  await page.getByTestId("career-save").click();
+  await expect(headline).toBeFocused();
+});
+
+scenario("drops the empty author role and keeps headings in the site font", async ({ page, appLocale, appTheme }) => {
+  await prepare(page, appLocale, appTheme);
+  await page.goto("/settings/career-site");
+  await page.getByTestId("career-prompt").fill("Create our career site.");
+  await page.getByTestId("career-generate").click();
+  await page.getByTestId("career-edit-document").click();
+  await page.getByTestId("career-font-pair").selectOption("system_serif");
+  const team = page.getByTestId("career-edit-team_testimonials");
+  await team.locator("summary").click();
+  await team.getByLabel(translate(appLocale, "jobs.careerSite.fields.role"), { exact: true }).clear();
+  await page.getByTestId("career-save").click();
+  await expect(page.getByTestId("career-block-team_testimonials").locator("figcaption")).toHaveText("Jordan Lee");
+  await page.getByTestId("career-publish").click();
+  await page.getByTestId("career-slug").fill(ids.careerSiteSlug);
+  await page.getByTestId("career-confirm-publish").click();
+  await expect(page.getByTestId("career-public-link")).toBeVisible();
+  await page.goto(publicPath);
+  await expect(page.getByRole("link", { name: "Software Engineer" })).toBeVisible();
+  const headings = page.getByTestId("career-site-renderer").locator("h3");
+  await expect(headings).not.toHaveCount(0);
+  for (const heading of await headings.all()) await expect(heading).toHaveCSS("font-family", "Georgia, serif");
+});
+
+scenario("keeps the public page while it refetches on focus", async ({ page, appLocale, appTheme }) => {
+  await page.clock.install();
+  await prepare(page, appLocale, appTheme);
+  await useCareerSiteFixture(page, { published: true });
+  await page.goto(publicPath);
+  const role = page.getByRole("link", { name: "Software Engineer" });
+  await expect(role).toBeVisible();
+  const question = page.getByTestId("career-block-faq_accordion").locator("details");
+  await question.locator("summary").click();
+  // Hold both refetches, so the page is checked while they are in flight.
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/v1/public/organizations/**", async (route) => {
+    await held;
+    await route.fallback();
+  });
+  const site = page.waitForRequest((request) => request.url().endsWith(`/career-sites/${ids.careerSiteSlug}`));
+  const jobs = page.waitForRequest((request) => request.url().includes(`/${ids.organizationSlug}/jobs?`));
+  await returnToTab(page);
+  await Promise.all([site, jobs]);
+  await expect(question).toHaveAttribute("open", "");
+  await expect(role).toBeVisible();
+  release();
+});
+
+const publishConflicts = [
+  { rule: "needsSlug", slug: null },
+  { rule: "slugFixed", slug: "earlier-address" },
+] as const;
+
+for (const { rule, slug } of publishConflicts) {
+  scenario(`explains the ${rule} publish conflict`, async ({ page, appLocale, appTheme }) => {
+    await prepare(page, appLocale, appTheme);
+    await page.goto("/settings/career-site");
+    await page.getByTestId("career-prompt").fill("Create our career site.");
+    await page.getByTestId("career-generate").click();
+    await page.getByTestId("career-publish").click();
+    await page.getByTestId("career-slug").fill(ids.careerSiteSlug);
+    // Nothing was published meanwhile, so the reloaded slug tells which rule refused the publish.
+    await page.route(`**${unitSite}/revisions/*/publish`, async (route) => {
+      await page.route(`**${unitSite}`, (read) =>
+        read.fulfill({
+          json: {
+            career_site_slug: slug,
+            public_url: null,
+            published_revision_id: null,
+            latest_revision_id: null,
+            surfaces: {
+              light: { surface: "#FFFFFF", body_text: "#151B24" },
+              dark: { surface: "#151B24", body_text: "#FFFFFF" },
+            },
+          },
+        }),
+      );
+      await route.fulfill(problem(409, "career-site-conflict"));
+    });
+    await page.getByTestId("career-confirm-publish").click();
+    await expect(page.getByTestId("career-conflict")).toHaveText(
+      translate(appLocale, `jobs.careerSite.conflicts.${rule}`),
+    );
+  });
+}
+
+scenario("says that another business unit has the address slug", async ({ page, appLocale, appTheme }, testInfo) => {
+  await prepare(page, appLocale, appTheme);
+  await page.goto("/settings/career-site");
+  await page.getByTestId("career-prompt").fill("Create our career site.");
+  await page.getByTestId("career-generate").click();
+  await page.getByTestId("career-publish").click();
+  await page.getByTestId("career-slug").fill("taken");
+  await page.route(`**${unitSite}`, (route) =>
+    route.request().method() === "PATCH" ? route.fulfill(problem(409, "conflict")) : route.fallback(),
+  );
+  await page.getByTestId("career-confirm-publish").click();
+  await expect(page.getByTestId("career-publish-error")).toHaveText(translate(appLocale, "jobs.careerSite.slugTaken"));
+  await expect(page.getByTestId("career-slug")).toHaveValue("taken");
+  await page.screenshot({ path: testInfo.outputPath("slug-taken.png") });
+});

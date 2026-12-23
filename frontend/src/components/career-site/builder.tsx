@@ -32,6 +32,7 @@ import { jobsQueryOptions } from "@/lib/jobs/api";
 import { bindToIdentity, getIdentityEpoch } from "@/lib/session";
 
 import { DocumentEditor } from "./editor";
+import { GenerateError } from "./generate-error";
 import { RolesBoard, SiteRenderer } from "./site-renderer";
 
 type Target = { id: string; expected: string | null };
@@ -146,6 +147,10 @@ function Builder({
     },
   });
   const busy = mutation.isPending;
+  // The slug is saved on its own before the publish, and only that write answers with a plain conflict.
+  const slugTaken =
+    mutation.variables?.kind === "publish" && isApiError(mutation.error) && mutation.error.type.endsWith(":conflict");
+  const writeError = t(slugTaken ? "jobs.careerSite.slugTaken" : "jobs.careerSite.writeFailed");
   function submit(action: ActionInput) {
     setConflict(null);
     setNotice(false);
@@ -200,11 +205,14 @@ function Builder({
           )}
         </div>
       ) : (
-        mutation.isError && (
+        mutation.isError &&
+        (mutation.variables.kind === "generate" ? (
+          <GenerateError error={mutation.error} />
+        ) : (
           <p role="alert" className="text-destructive rounded-md border p-3 text-sm" data-testid="career-error">
-            {t("jobs.careerSite.writeFailed")}
+            {writeError}
           </p>
-        )
+        ))
       )}
       {notice && !busy && (
         <p role="status" className="text-foreground text-sm">
@@ -404,8 +412,8 @@ function Builder({
             <DialogTitle>{t("jobs.careerSite.confirmPublish")}</DialogTitle>
             <DialogDescription>{t("jobs.careerSite.confirmDescription")}</DialogDescription>
             {mutation.isError && (
-              <p role="alert" className="text-destructive text-sm">
-                {t("jobs.careerSite.writeFailed")}
+              <p role="alert" className="text-destructive text-sm" data-testid="career-publish-error">
+                {writeError}
               </p>
             )}
             <form
