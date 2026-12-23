@@ -33,6 +33,8 @@ pub fn user_holds(
         OrgPermission::PrivacyRead => owner_or_admin,
         OrgPermission::PrivacyManage => owner_or_admin,
         OrgPermission::SsoManage => owner,
+        // Async screening spec §7.1.
+        OrgPermission::MessagingManage => owner_or_admin,
         // Enterprise license spec §7.1.
         OrgPermission::LicenseRead => owner_or_admin,
         // MCP and webhooks spec §7.1.
@@ -72,6 +74,7 @@ pub fn unit_role_holds(role: BusinessUnitRole, permission: UnitPermission) -> bo
         UnitPermission::CandidatesPiiRead => &[Recruiter, HiringManager],
         UnitPermission::InterviewsFeedbackWrite => &[Recruiter, HiringManager, Interviewer],
         UnitPermission::ScorecardsReadAll => &[Recruiter, HiringManager],
+        UnitPermission::ScreeningRead => &[Recruiter, HiringManager],
         UnitPermission::CareerSiteManage => &[Recruiter],
     };
     granted.contains(&role)
@@ -88,6 +91,7 @@ pub fn admin_key_holds(permission: OrgPermission) -> bool {
                 | OrgPermission::LlmCredentialsManage
                 | OrgPermission::PrivacyManage
                 | OrgPermission::WebhooksManage
+                | OrgPermission::MessagingManage
         )
 }
 

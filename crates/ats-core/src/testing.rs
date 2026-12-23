@@ -4,6 +4,7 @@
 pub mod ai_feature;
 pub mod compliance;
 pub mod erasure;
+pub mod fake_channel;
 pub mod mailpit;
 pub mod notice_minimums;
 pub mod pipeline;
@@ -27,6 +28,7 @@ pub use tenancy::{
 };
 
 use std::str::FromStr;
+use std::time::{Duration, Instant};
 
 use crate::candidates::identity::DigestKeys;
 
@@ -41,6 +43,17 @@ pub const TEST_PIPELINE_CURSOR_KEY: &str = "ERERERERERERERERERERERERERERERERERER
 /// digest has none. A test that starts a process uses [`DigestKeys::load_with`].
 pub fn digest_keys() -> DigestKeys {
     DigestKeys::parse_for_tests(TEST_IDENTITY_DIGEST_KEY).expect("the test key is valid")
+}
+
+/// A deterministic screening key used only by test-support callers.
+pub fn screening_hash_key() -> crate::messaging::hash_key::HashKey {
+    use base64::Engine as _;
+    crate::messaging::hash_key::HashKey::from_lookup(&|name| {
+        (name == crate::messaging::hash_key::KEY_VARIABLE)
+            .then(|| base64::engine::general_purpose::STANDARD.encode([0x71; 32]))
+    })
+    .expect("valid test screening key")
+    .expect("configured test screening key")
 }
 
 use sqlx::postgres::PgConnectOptions;
@@ -114,19 +127,8 @@ impl Drop for TestDatabase {
                 match forced {
                     Err(sqlx::Error::Database(err)) if err.code().as_deref() == Some("42501") => {
                         // `FORCE` must terminate every backend first, and a role without
-                        // SUPERUSER may not terminate an autovacuum worker. End this role's own
-                        // connections instead; a plain DROP asks autovacuum to exit and waits for
-                        // it on the server.
-                        sqlx::query(
-                            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity
-                             WHERE datname = $1 AND usename = current_user
-                               AND pid <> pg_backend_pid()",
-                        )
-                        .bind(&name)
-                        .execute(&mut conn)
-                        .await?;
-                        conn.execute(format!(r#"DROP DATABASE IF EXISTS "{name}""#).as_str())
-                            .await?;
+                        // SUPERUSER may not terminate an autovacuum worker, so it ends none.
+                        drop_without_force(&mut conn, &name).await?;
                     }
                     other => {
                         other?;
@@ -142,6 +144,81 @@ impl Drop for TestDatabase {
                 .expect("drop the throwaway test database");
         }
     }
+}
+
+/// Drops a database that `FORCE` refused to drop.
+///
+/// It first stops new connections, so a pool cannot reconnect, then ends the sessions of every
+/// role whose privileges this role has, such as a login role a test created. An autovacuum worker
+/// has no role and stays: a plain DROP asks it to exit and waits for it on the server. A database
+/// that is already gone is not an error.
+async fn drop_without_force(conn: &mut PgConnection, name: &str) -> Result<(), sqlx::Error> {
+    let closed = conn
+        .execute(format!(r#"ALTER DATABASE "{name}" WITH ALLOW_CONNECTIONS false"#).as_str())
+        .await;
+    match closed {
+        // 3D000: the database does not exist.
+        Err(sqlx::Error::Database(err)) if err.code().as_deref() == Some("3D000") => {}
+        other => {
+            other?;
+        }
+    }
+    sqlx::query(
+        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+         WHERE datname = $1 AND pg_has_role(current_user, usesysid, 'USAGE')
+           AND pid <> pg_backend_pid()",
+    )
+    .bind(name)
+    .execute(&mut *conn)
+    .await?;
+    conn.execute(format!(r#"DROP DATABASE IF EXISTS "{name}""#).as_str())
+        .await?;
+    Ok(())
+}
+
+/// Vacuums and analyzes `table` until every page is marked all-visible, which the plan tests need
+/// for index-only scans. `VACUUM` cannot mark a page while another session of the database holds
+/// an older snapshot (an automatic `ANALYZE` is enough), so it runs again until that has ended.
+///
+/// # Panics
+///
+/// When a statement fails, or pages are still not all-visible after one minute.
+pub async fn vacuum_all_visible(pool: &sqlx::PgPool, table: &str) {
+    vacuum_until_all_visible(pool, table, Duration::from_secs(60), || {}).await;
+}
+
+/// `on_incomplete` runs after each pass that left pages behind.
+async fn vacuum_until_all_visible(
+    pool: &sqlx::PgPool,
+    table: &str,
+    limit: Duration,
+    mut on_incomplete: impl FnMut(),
+) {
+    let deadline = Instant::now() + limit;
+    loop {
+        sqlx::query(&format!("VACUUM (ANALYZE) {table}"))
+            .execute(pool)
+            .await
+            .expect("vacuum the table");
+        let (visible, pages) = visible_pages(pool, table).await;
+        if visible >= pages {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "{table}: only {visible} of {pages} pages are all-visible"
+        );
+        on_incomplete();
+    }
+}
+
+/// `relallvisible` and `relpages` of `table`.
+async fn visible_pages(pool: &sqlx::PgPool, table: &str) -> (i32, i32) {
+    sqlx::query_as("SELECT relallvisible, relpages FROM pg_class WHERE oid = $1::text::regclass")
+        .bind(table)
+        .fetch_one(pool)
+        .await
+        .expect("read the page counts")
 }
 
 fn admin_url() -> String {
@@ -168,7 +245,144 @@ fn replace_database(url: &str, database: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::replace_database;
+    use sqlx::postgres::PgConnectOptions;
+    use sqlx::{Connection, Executor, PgConnection};
+
+    use std::time::Duration;
+
+    use super::{
+        TestDatabase, drop_without_force, replace_database, vacuum_until_all_visible, visible_pages,
+    };
+
+    /// Drops the login role of a test, also when the test fails. Declared before the test
+    /// database, so it runs after the database is dropped.
+    struct RoleGuard {
+        admin: PgConnectOptions,
+        role: String,
+    }
+
+    impl Drop for RoleGuard {
+        fn drop(&mut self) {
+            let admin = self.admin.clone();
+            let role = std::mem::take(&mut self.role);
+            let dropped = std::thread::spawn(move || {
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .expect("build a runtime to drop the test role");
+                runtime.block_on(async move {
+                    let mut conn = PgConnection::connect_with(&admin).await?;
+                    conn.execute(format!(r#"DROP ROLE IF EXISTS "{role}""#).as_str())
+                        .await?;
+                    conn.close().await
+                })
+            })
+            .join();
+            if !std::thread::panicking() {
+                dropped.expect("drop thread").expect("drop the test role");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn the_drop_without_force_ends_the_sessions_of_a_role_the_test_created() {
+        let role = format!("teardown_{}", uuid::Uuid::new_v4().simple());
+        let password = uuid::Uuid::new_v4().simple().to_string();
+        let _guard;
+        let database = TestDatabase::create().await;
+        let mut admin = PgConnection::connect_with(&database.admin)
+            .await
+            .expect("connect as the test role");
+        admin
+            .execute(
+                format!(
+                    r#"CREATE ROLE "{role}" LOGIN PASSWORD '{password}' NOSUPERUSER NOBYPASSRLS"#
+                )
+                .as_str(),
+            )
+            .await
+            .expect("the test role has CREATEROLE");
+        _guard = RoleGuard {
+            admin: database.admin.clone(),
+            role: role.clone(),
+        };
+        admin
+            .execute(
+                format!(r#"GRANT "{role}" TO CURRENT_USER WITH INHERIT TRUE, SET TRUE"#).as_str(),
+            )
+            .await
+            .expect("grant the role to the test role");
+        let _session = PgConnection::connect_with(
+            &database
+                .connect_options()
+                .username(&role)
+                .password(&password),
+        )
+        .await
+        .expect("connect as the new role");
+
+        drop_without_force(&mut admin, database.name())
+            .await
+            .expect("drop the database while the role holds a session");
+
+        let left: i64 = sqlx::query_scalar("SELECT count(*) FROM pg_database WHERE datname = $1")
+            .bind(database.name())
+            .fetch_one(&mut admin)
+            .await
+            .unwrap();
+        assert_eq!(left, 0, "the database still exists");
+        drop_without_force(&mut admin, database.name())
+            .await
+            .expect("a database that is already gone is not an error");
+        admin.close().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_vacuum_waits_for_an_older_snapshot_to_end() {
+        let database = TestDatabase::create().await;
+        let pool = crate::db::connect(&database.settings()).await.unwrap();
+        sqlx::query("CREATE TABLE vacuumed (n integer)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let mut snapshot = pool.begin().await.unwrap();
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+            .execute(&mut *snapshot)
+            .await
+            .unwrap();
+        sqlx::query("SELECT count(*) FROM vacuumed")
+            .execute(&mut *snapshot)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO vacuumed SELECT generate_series(1, 10000)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("VACUUM (ANALYZE) vacuumed")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let (visible, pages) = visible_pages(&pool, "vacuumed").await;
+        assert!(visible < pages, "{visible} of {pages}");
+
+        let (incomplete, seen) = tokio::sync::oneshot::channel();
+        let mut incomplete = Some(incomplete);
+        tokio::join!(
+            vacuum_until_all_visible(&pool, "vacuumed", Duration::from_secs(60), || {
+                if let Some(incomplete) = incomplete.take() {
+                    incomplete.send(()).unwrap();
+                }
+            }),
+            async {
+                seen.await.expect("a pass leaves pages behind");
+                snapshot.rollback().await.unwrap();
+            }
+        );
+
+        let (visible, pages) = visible_pages(&pool, "vacuumed").await;
+        assert_eq!(visible, pages);
+        pool.close().await;
+    }
 
     #[test]
     fn replaces_only_the_database_name() {

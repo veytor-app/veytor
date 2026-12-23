@@ -31,6 +31,7 @@ pub mod job_workflow {
 pub mod jobs;
 pub mod llm_credentials;
 pub mod memberships;
+pub mod messaging_accounts;
 pub mod number_locks;
 pub mod object_deletions;
 pub mod organizations;
@@ -42,6 +43,7 @@ pub mod privacy_consents;
 pub mod privacy_notice;
 pub mod privacy_requests;
 pub mod reports;
+pub mod screening_question_sets;
 pub mod sessions;
 pub mod sso;
 pub mod stage_automation_runs;

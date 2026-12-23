@@ -45,7 +45,7 @@ use crate::error::ApiError;
 /// Unsafe operations whose route accepts an API key as its principal (§7.1): every route
 /// that authenticates a session or a key through `AuthContext`, `BusinessUnitScope`, or
 /// `DeferredSession`. `(method, matched path)` pairs, as served.
-const KEY_ROUTES: [(&str, &str); 66] = [
+const KEY_ROUTES: [(&str, &str); 70] = [
     ("POST", "/v1/webhook-endpoints"),
     ("PATCH", "/v1/webhook-endpoints/{endpoint_id}"),
     ("DELETE", "/v1/webhook-endpoints/{endpoint_id}"),
@@ -150,6 +150,10 @@ const KEY_ROUTES: [(&str, &str); 66] = [
         "/v1/business-units/{business_unit_id}/jobs/{job_id}/architect",
     ),
     (
+        "PUT",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/screening-questions",
+    ),
+    (
         "POST",
         "/v1/business-units/{business_unit_id}/jobs/{job_id}/submit",
     ),
@@ -210,6 +214,9 @@ const KEY_ROUTES: [(&str, &str); 66] = [
     ("PUT", "/v1/llm-credentials"),
     ("DELETE", "/v1/llm-credentials"),
     ("POST", "/v1/me/password"),
+    ("POST", "/v1/messaging/accounts"),
+    ("PATCH", "/v1/messaging/accounts/{account_id}"),
+    ("POST", "/v1/messaging/accounts/{account_id}/disable"),
     ("PATCH", "/v1/organization"),
     ("PUT", "/v1/sso/oidc"),
     ("DELETE", "/v1/sso/oidc"),

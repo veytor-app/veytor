@@ -22,6 +22,7 @@ use ats_core::extensions::license::LicenseStatus;
 use ats_core::ids::OrganizationId;
 use ats_core::jobs::architect;
 use ats_core::llm_credentials::{CredentialsFallback, PrivateEndpoints, StoredKeyCheckError};
+use ats_core::messaging::hash_key::{HashKey, HashKeyError};
 use ats_core::pipeline::automations::StageEntryDispatch;
 use ats_core::pipeline::events::{CursorKeys, LiveSettings};
 use ats_core::privacy::erasure::Erasure;
@@ -80,6 +81,8 @@ pub struct ApiConfig {
     pub secrets: Option<Arc<SecretKeys>>,
     /// `WEBHOOK_ALLOW_HTTP`, `WEBHOOK_ALLOWED_CIDRS`, `WEBHOOK_DENIED_CIDRS`.
     pub webhooks: WebhookSettings,
+    /// Stable independent screening hash key (ADR 0018 A6). Without it, account-secret writes are disabled.
+    pub screening_hash_key: Option<HashKey>,
     /// Transactional email (`EMAIL_BACKEND`, `EMAIL_FROM`, `SMTP_*`, `RESEND_*`). `None` when
     /// `EMAIL_BACKEND` is unset. Parsed at startup so an unknown backend or a missing value
     /// stops the process before it serves.
@@ -221,6 +224,7 @@ impl ApiConfig {
             llm_private_endpoints: PrivateEndpoints::from_lookup(&lookup)?,
             secrets: SecretKeys::from_lookup(&lookup)?.map(Arc::new),
             webhooks: WebhookSettings::from_lookup(&lookup)?,
+            screening_hash_key: HashKey::from_lookup(&lookup)?,
             email: EmailSettings::from_lookup(&lookup)?,
             email_send_deadline: {
                 let secs: u64 = parse_var(
@@ -335,6 +339,8 @@ pub struct AppState {
     /// Encrypts stored third-party secrets (`SECRETS_ENCRYPTION_KEYS`). `None` when unset: then
     /// no BYOK key can be stored (`503 encryption-not-configured`).
     pub secrets: Option<Arc<SecretKeys>>,
+    /// Stable independent screening hash key (ADR 0018 A6). Without it, account-secret writes are disabled.
+    pub screening_hash_key: Option<HashKey>,
     /// Erases candidates (consent and privacy spec §7.6) and enqueues the deletion of their
     /// stored objects on the job queue of `pool`.
     pub erasure: Erasure,
@@ -353,6 +359,10 @@ pub struct AppState {
     /// only when `LLM_PROVIDER=fake`. `None` in a state that never builds it (most tests):
     /// a route that needs it then answers as unconfigured.
     pub llm_gateway: Option<LlmGateway>,
+    /// The provider checks of a messaging channel account (ADR 0018 A1), one per kind. A kind
+    /// without one stores its accounts without a provider check until its adapter registers
+    /// its validator (S2 for WhatsApp, S4 for SMS).
+    pub account_validators: ats_core::messaging::accounts::AccountValidators,
     /// The live pipeline hub of this instance (spec §7.10, ADR 0009).
     pub live: Arc<LiveHub>,
 }
@@ -411,11 +421,21 @@ impl AppState {
             webhook_queue: Arc::new(OnceCell::new()),
             webhooks: Arc::new(WebhookSettings::default()),
             secrets: None,
+            screening_hash_key: None,
             lock_timeout: DatabaseSettings::DEFAULT_LOCK_TIMEOUT,
             email_send_deadline: DEFAULT_EMAIL_SEND_DEADLINE,
             llm_gateway: None,
+            account_validators: ats_core::messaging::accounts::AccountValidators::default(),
             live,
         }
+    }
+
+    pub fn with_account_validators(
+        mut self,
+        validators: ats_core::messaging::accounts::AccountValidators,
+    ) -> Self {
+        self.account_validators = validators;
+        self
     }
 
     /// Uses the configured live board hub instead of the test default.
@@ -644,6 +664,8 @@ pub enum StartupError {
     /// check cannot be read (ADR 0010 section 2).
     #[error(transparent)]
     IdentityKey(#[from] KeyError),
+    #[error(transparent)]
+    ScreeningHashKey(#[from] HashKeyError),
     /// A stored secret names a key version `SECRETS_ENCRYPTION_KEYS` does not configure
     /// (ADR 0003 §6).
     #[error(transparent)]
@@ -822,6 +844,12 @@ impl PreparedApi {
                 }
             }
         };
+        if let Some(key) = &config.screening_hash_key
+            && let Err(error) = key.check_database(&pool).await
+        {
+            pool.close().await;
+            return Err(error.into());
+        }
         // The consent predicate reads these rows (ADR 0012 section 5): a process installs its
         // Country Pack before it serves, and the merge only ever raises a minimum.
         ats_core::privacy::notice_minimums::install_country_pack_minimums(&pool).await?;
@@ -835,6 +863,7 @@ impl PreparedApi {
         state.email = email;
         state.secrets = config.secrets.clone();
         state.webhooks = Arc::new(config.webhooks.clone());
+        state.screening_hash_key = config.screening_hash_key.clone();
         // The live board: its cursor key, its limits, and a one-connection pool for the
         // poller so streams and refetches cannot starve it (ADR 0009 §2).
         let cursor_keys = Arc::new(CursorKeys::parse(
