@@ -11,7 +11,7 @@ use ats_core::ids::{CandidateId, OrganizationId};
 use ats_core::messaging::delivery::{Outcome, Settings, deliver};
 use ats_core::messaging::inbound::{Account, Content, InboundEvent, Received, Services, receive};
 use ats_core::messaging::session::Digit;
-use ats_core::messaging::turns::handle;
+use ats_core::messaging::turns::{handle, sweep};
 use ats_core::messaging::{
     AudioMedia, Capabilities, ChannelAccount, ChannelKind, MediaError, MediaRef, MessagingChannel,
     OutboundMessage, SendFailure, SendResult, WindowDecision,
@@ -825,4 +825,115 @@ async fn a_reminder_that_fails_after_the_candidate_replied_does_not_end_the_sess
     assert_eq!(outcome, Outcome::Failed);
     assert_eq!(world.message(reminder).await, "failed:send_failed:1");
     assert_eq!(world.status().await, "in_question_loop");
+}
+
+/// The owed message of a disabled account ends in its claim, so it cannot fill the sweep's batch
+/// for good (ADR 0018 A4).
+#[tokio::test]
+async fn owed_messages_of_a_disabled_account_do_not_block_other_deliveries() {
+    let world = World::start(ChannelKind::Whatsapp).await;
+    world.choose().await;
+    world.reply("wamid.stop", "STOP", None).await;
+    let acknowledgement = world.newest("opt_out_ack").await;
+    world.fixture.sms_account().await;
+    // The second candidate of the unit takes the same number.
+    world
+        .fixture
+        .run("UPDATE candidates SET phone = NULL, phone_digest = NULL")
+        .await;
+    let application = world.fixture.application("b@example.test").await;
+    world.fixture.questions_once(application).await;
+    let lost = world
+        .fixture
+        .start(&world.queue, application, ChannelKind::Sms, true)
+        .await
+        .unwrap()
+        .opening;
+    world
+        .fixture
+        .run(&format!(
+            "INSERT INTO messaging_messages
+             SELECT (jsonb_populate_record(m,
+                 jsonb_build_object('id', gen_random_uuid()))).*
+             FROM messaging_messages m, generate_series(1, 199)
+             WHERE m.id = '{acknowledgement}'"
+        ))
+        .await;
+    world
+        .fixture
+        .run(
+            "UPDATE messaging_messages SET updated_at = now() - CASE role
+                 WHEN 'opt_out_ack' THEN interval '2 hours' ELSE interval '1 hour' END",
+        )
+        .await;
+    world
+        .fixture
+        .run("UPDATE messaging_channel_accounts SET status = 'disabled' WHERE kind = 'whatsapp'")
+        .await;
+    let sweep_now = || async {
+        world.queue.enqueued.lock().unwrap().clear();
+        sweep(
+            &world.fixture.pool,
+            &world.services(),
+            LOCK,
+            world.fixture.org,
+            Timestamp::now(),
+        )
+        .await
+        .unwrap();
+        world.queue.enqueued.lock().unwrap().clone()
+    };
+
+    for input in sweep_now().await {
+        assert_eq!(world.deliver(input.message_id).await, Outcome::Skipped);
+    }
+    assert_eq!(
+        world.message(acknowledgement).await,
+        "skipped:session_ended:0"
+    );
+    let recovered = sweep_now().await;
+    assert_eq!(
+        recovered
+            .iter()
+            .map(|input| input.message_id)
+            .collect::<Vec<_>>(),
+        [lost]
+    );
+}
+
+/// A stop that reaches the number while the session starts ends it, and frees the application
+/// for another channel.
+#[tokio::test]
+async fn a_suppressed_opening_ends_the_session_as_opted_out() {
+    let world = World::start(ChannelKind::Whatsapp).await;
+    world
+        .fixture
+        .run(
+            "INSERT INTO messaging_suppressions
+                 (organization_id, channel, address_hash, source, created_at)
+             SELECT organization_id, channel, address_hash, 'keyword', now()
+             FROM messaging_sessions",
+        )
+        .await;
+
+    assert_eq!(world.deliver(world.opening).await, Outcome::Skipped);
+    assert_eq!(world.message(world.opening).await, "skipped:suppressed:0");
+    assert_eq!(world.status().await, "opted_out");
+    assert_eq!(
+        world
+            .fixture
+            .count(
+                "SELECT count(*) FROM audit_logs
+                 WHERE action = 'screening.status_changed'",
+            )
+            .await,
+        1
+    );
+
+    let application = world.fixture.uuid("SELECT id FROM applications").await;
+    world
+        .fixture
+        .start(&world.queue, application, ChannelKind::Email, false)
+        .await
+        .unwrap();
 }
