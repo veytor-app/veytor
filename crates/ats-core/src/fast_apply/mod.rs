@@ -42,6 +42,7 @@ macro_rules! stored_names {
         }
     )*};
 }
+pub(crate) use stored_names;
 
 stored_names! {
     /// The kind of a candidate document (§5.5).
