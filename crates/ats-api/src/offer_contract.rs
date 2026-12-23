@@ -210,6 +210,14 @@ pub struct DeclineOfferRequest {
     pub note: Option<String>,
 }
 
+/// What the page shows before the code of a phone-bound offer is verified. Nothing of the offer.
+#[derive(Clone, Deserialize, Serialize, ToSchema)]
+pub struct OfferProofPrompt {
+    pub organization_name: String,
+    pub language: String,
+    pub notice: OfferStateNotice,
+}
+
 /// An acknowledgement only: the handle redeems nothing.
 #[derive(Clone, Deserialize, Serialize, ToSchema)]
 pub struct OfferProofRequested {
@@ -339,6 +347,20 @@ fn accept_current_offer() {}
 fn decline_current_offer() {}
 
 #[utoipa::path(
+    get, path = "/v1/offers/current/proof", tag = "offers", operation_id = "getOfferProofPrompt",
+    description = "Candidate offer page contract preview. Public, with the entry token of a phone-bound offer. It answers 200 only for an entry credential of the current link version, with phone delivery, a current contact binding and a candidate who is not anonymized; a plain offer link token is refused. Sent, expired, withdrawn and answered offers, a lapsed phone enrollment and a number that is now shared all answer the same 200, byte for byte, so the response does not tell them apart.",
+    params(("Authorization" = String, Header, description = "`Offer <token>`, the entry credential.")),
+    responses(
+        (status = 200, description = "Show the code prompt.", body = OfferProofPrompt, headers(("Cache-Control" = String, description = "no-store"))),
+        (status = 400, description = "Invalid-token: one body for every refusal.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 429, description = "Rate limited.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = String, description = "When the client may retry."))),
+        (status = 503, description = "Retryable: service unavailable.", body = ProblemDetails, content_type = "application/problem+json"),
+    ),
+)]
+#[allow(dead_code)] // OpenAPI declaration only.
+fn get_offer_proof_prompt() {}
+
+#[utoipa::path(
     post, path = "/v1/offers/current/proof/request", tag = "offers",
     operation_id = "requestOfferProof",
     description = "Candidate offer page contract preview. Public, with the entry token of a phone-bound offer. Requires Origin. The answer is the same whether or not a code was sent.",
@@ -380,6 +402,7 @@ fn verify_offer_proof() {}
         get_current_offer,
         accept_current_offer,
         decline_current_offer,
+        get_offer_proof_prompt,
         request_offer_proof,
         verify_offer_proof,
     ),

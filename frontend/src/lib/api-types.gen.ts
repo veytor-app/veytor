@@ -2266,6 +2266,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/offers/current/proof": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Candidate offer page contract preview. Public, with the entry token of a phone-bound offer. It answers 200 only for an entry credential of the current link version, with phone delivery, a current contact binding and a candidate who is not anonymized; a plain offer link token is refused. Sent, expired, withdrawn and answered offers, a lapsed phone enrollment and a number that is now shared all answer the same 200, byte for byte, so the response does not tell them apart. */
+        get: operations["getOfferProofPrompt"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/offers/current/proof/request": {
         parameters: {
             query?: never;
@@ -5796,6 +5813,12 @@ export interface components {
         /** @description Sent back as `Offer-Proof` on every later request. */
         OfferProofGrant: {
             proof_grant: string;
+        };
+        /** @description What the page shows before the code of a phone-bound offer is verified. Nothing of the offer. */
+        OfferProofPrompt: {
+            language: string;
+            notice: components["schemas"]["OfferStateNotice"];
+            organization_name: string;
         };
         /** @description An acknowledgement only: the handle redeems nothing. */
         OfferProofRequested: {
@@ -17328,6 +17351,69 @@ export interface operations {
             };
             /** @description Validation failed. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Rate limited. */
+            429: {
+                headers: {
+                    /** @description When the client may retry. */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Retryable: service unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getOfferProofPrompt: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description `Offer <token>`, the entry credential. */
+                Authorization: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Show the code prompt. */
+            200: {
+                headers: {
+                    /** @description no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OfferProofPrompt"];
+                };
+            };
+            /** @description Invalid-token: one body for every refusal. */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };

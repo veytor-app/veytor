@@ -53,6 +53,24 @@ test("a phone-bound offer opens only after a code", async () => {
   expect(after.data).toHaveProperty("job_title", offerStateFixture.job_title);
 });
 
+test("only the entry credential of a phone-bound offer gets the code prompt", async () => {
+  const api = client();
+  const prompt = (token: string) => api.GET("/v1/offers/current/proof", { params: as(token) });
+
+  const phone = await prompt(offerPageTokens.phone);
+  expect(phone.data).toEqual({
+    organization_name: offerStateFixture.organization_name,
+    language: offerStateFixture.language,
+    notice: offerStateFixture.notice,
+  });
+  expect(phone.response.headers.get("Cache-Control")).toBe("no-store");
+
+  for (const token of Object.values(offerPageTokens).filter((value) => value !== offerPageTokens.phone)) {
+    const refused = await prompt(token);
+    expect(refused.error?.type, token).toBe("urn:talvoro:problem:invalid-token");
+  }
+});
+
 test("an answer is recorded once and an expired offer takes none", async () => {
   const api = client();
   const body = {

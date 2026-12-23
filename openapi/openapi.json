@@ -7658,6 +7658,26 @@
         ],
         "type": "object"
       },
+      "OfferProofPrompt": {
+        "description": "What the page shows before the code of a phone-bound offer is verified. Nothing of the offer.",
+        "properties": {
+          "language": {
+            "type": "string"
+          },
+          "notice": {
+            "$ref": "#/components/schemas/OfferStateNotice"
+          },
+          "organization_name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "organization_name",
+          "language",
+          "notice"
+        ],
+        "type": "object"
+      },
       "OfferProofRequested": {
         "description": "An acknowledgement only: the handle redeems nothing.",
         "properties": {
@@ -25831,6 +25851,95 @@
               }
             },
             "description": "Validation failed."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate limited.",
+            "headers": {
+              "Retry-After": {
+                "description": "When the client may retry.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Retryable: service unavailable."
+          }
+        },
+        "tags": [
+          "offers"
+        ],
+        "x-contract-only": true
+      }
+    },
+    "/v1/offers/current/proof": {
+      "get": {
+        "description": "Candidate offer page contract preview. Public, with the entry token of a phone-bound offer. It answers 200 only for an entry credential of the current link version, with phone delivery, a current contact binding and a candidate who is not anonymized; a plain offer link token is refused. Sent, expired, withdrawn and answered offers, a lapsed phone enrollment and a number that is now shared all answer the same 200, byte for byte, so the response does not tell them apart.",
+        "operationId": "getOfferProofPrompt",
+        "parameters": [
+          {
+            "description": "`Offer <token>`, the entry credential.",
+            "in": "header",
+            "name": "Authorization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OfferProofPrompt"
+                }
+              }
+            },
+            "description": "Show the code prompt.",
+            "headers": {
+              "Cache-Control": {
+                "description": "no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid-token: one body for every refusal."
           },
           "429": {
             "content": {

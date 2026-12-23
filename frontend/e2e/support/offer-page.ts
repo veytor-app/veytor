@@ -98,6 +98,12 @@ export function offerPageFixture() {
   return async (request: Request): Promise<Response> => {
     const route = `${request.method} ${new URL(request.url).pathname}`;
     const token = request.headers.get("Authorization")?.replace(/^Offer /, "") ?? "";
+    if (route === "GET /v1/offers/current/proof") {
+      if (token !== offerPageTokens.phone) return invalidToken();
+      const { organization_name, language } = offerStateFixture;
+      const prompt: Schema["OfferProofPrompt"] = { organization_name, language, notice };
+      return Response.json(prompt, { headers: { "cache-control": "no-store" } });
+    }
     if (route === "POST /v1/offers/current/proof/request") {
       if (token !== offerPageTokens.phone) return invalidToken();
       const handle: Schema["OfferProofRequested"] = { handle: "synthetic-handle" };

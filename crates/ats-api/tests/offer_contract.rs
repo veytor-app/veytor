@@ -19,6 +19,7 @@ fn offer_dispatch_operations_are_documented_without_being_served() {
         ("/v1/offers/current".to_owned(), "get", "200"),
         ("/v1/offers/current/accept".to_owned(), "post", "200"),
         ("/v1/offers/current/decline".to_owned(), "post", "200"),
+        ("/v1/offers/current/proof".to_owned(), "get", "200"),
         ("/v1/offers/current/proof/request".to_owned(), "post", "202"),
         ("/v1/offers/current/proof/verify".to_owned(), "post", "200"),
     ] {
@@ -33,6 +34,7 @@ fn offer_dispatch_operations_are_documented_without_being_served() {
     for schema in [
         "OfferState",
         "ExpiredOfferState",
+        "OfferProofPrompt",
         "OfferDelivery",
         "OfferLinkDelivery",
         "OfferCodeRequestOutcome",
