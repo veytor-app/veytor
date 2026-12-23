@@ -335,6 +335,15 @@ test.describe("AI Job Architect (Community API with the fake provider)", () => {
         expect(await generate(app, architectUrl)).toBe(200);
         await expect(page.getByTestId("job-architect-stale")).toBeVisible();
       });
+
+      await test.step("a finding reads as its translated label, with the legal citation as written", async () => {
+        const shown = page.getByTestId("job-architect-general-finding");
+        await expect(shown).toContainText(app.t("jobs.workflow.rules.br.pay.range_recommended"));
+        await expect(shown).toContainText("Lei 14.611/2023, art.");
+        await expect(shown).not.toContainText("br.pay.range_recommended");
+        await shown.scrollIntoViewIfNeeded();
+        await page.screenshot({ path: testInfo.outputPath("job-architect-finding-label.png"), animations: "disabled" });
+      });
     } finally {
       await owner.archiveUnit(unitId);
       await owner.dispose();

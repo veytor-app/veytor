@@ -30,6 +30,8 @@ pub enum MessageKind {
     /// The default probe when staff wrote none.
     FollowUp,
     Closing,
+    /// Confirms a stop request, on the channels where the provider sends none.
+    OptOutAck,
     /// Sent after a window closed, to continue.
     Resume,
     /// The staff member's attestation that the candidate agreed to be contacted on this number
@@ -38,7 +40,7 @@ pub enum MessageKind {
 }
 
 impl MessageKind {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Opening,
         Self::OpeningSms,
         Self::Prompt,
@@ -46,6 +48,7 @@ impl MessageKind {
         Self::ConsentAckUnverifiedNumber,
         Self::FollowUp,
         Self::Closing,
+        Self::OptOutAck,
         Self::Resume,
         Self::ContactAttestation,
     ];
@@ -60,6 +63,7 @@ impl MessageKind {
             Self::ConsentAckUnverifiedNumber => "consent_ack_unverified_number",
             Self::FollowUp => "follow_up",
             Self::Closing => "closing",
+            Self::OptOutAck => "opt_out_ack",
             Self::Resume => "resume",
             Self::ContactAttestation => "contact_attestation",
         }

@@ -600,7 +600,7 @@ async fn the_role_matrix_is_published_read_only() {
         ])
     );
     let permissions = roles["permissions"].as_array().unwrap();
-    assert_eq!(permissions.len(), 29);
+    assert_eq!(permissions.len(), 30);
     assert_eq!(
         permissions[0],
         json!({
@@ -676,6 +676,15 @@ async fn the_role_matrix_is_published_read_only() {
             "organization_roles": ["owner", "admin"],
             "business_unit_roles": ["recruiter", "hiring_manager"],
             "api_key_grants": ["admin", "recruiter", "hiring_manager"],
+        })
+    );
+    // `screening.manage` is an attested human act: owners and admins only, and never a key.
+    assert_eq!(
+        privacy("screening.manage"),
+        json!({
+            "id": "screening.manage", "scope": "business_unit",
+            "organization_roles": ["owner", "admin"], "business_unit_roles": [],
+            "api_key_grants": [],
         })
     );
     let sso = permissions

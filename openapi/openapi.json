@@ -1974,6 +1974,12 @@
           "scorecards": {
             "$ref": "#/components/schemas/ScorecardExport"
           },
+          "screenings": {
+            "items": {
+              "$ref": "#/components/schemas/ExportScreening"
+            },
+            "type": "array"
+          },
           "status": {
             "description": "`complete`, or `partial` when `omitted` says what was left out.",
             "type": "string"
@@ -1996,6 +2002,7 @@
           "files",
           "applications",
           "scorecards",
+          "screenings",
           "application_submissions",
           "status",
           "omitted"
@@ -3171,6 +3178,18 @@
           "confirm",
           "session_reference"
         ],
+        "type": "object"
+      },
+      "ConfirmScreeningRecipient": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmation": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "ConfirmationEmailUsage": {
@@ -5241,6 +5260,103 @@
           "requested_by",
           "created_at",
           "due_at"
+        ],
+        "type": "object"
+      },
+      "ExportScreening": {
+        "description": "One screening session. An unverified recipient's entry has no `ai_review`, `questions`, or\n`messages`.",
+        "properties": {
+          "ai_review": {
+            "type": "string"
+          },
+          "channel": {
+            "type": "string"
+          },
+          "ended_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "job_title": {
+            "type": "string"
+          },
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/ExportScreeningMessage"
+            },
+            "type": "array"
+          },
+          "questions": {
+            "items": {
+              "$ref": "#/components/schemas/ScreeningQuestionBody"
+            },
+            "type": "array"
+          },
+          "recipient_unverified": {
+            "type": "boolean"
+          },
+          "started_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_title",
+          "channel",
+          "status",
+          "started_at",
+          "ended_at",
+          "recipient_unverified"
+        ],
+        "type": "object"
+      },
+      "ExportScreeningMessage": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "body": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "content_kind": {
+            "type": "string"
+          },
+          "direction": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "sender_unverified": {
+            "description": "An SMS sender is not authenticated by the channel.",
+            "type": "boolean"
+          },
+          "template": {
+            "description": "The provider template sent in place of a text."
+          },
+          "turn": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "direction",
+          "role",
+          "turn",
+          "content_kind",
+          "body",
+          "template",
+          "at",
+          "sender_unverified"
         ],
         "type": "object"
       },
@@ -10548,6 +10664,96 @@
         },
         "type": "object"
       },
+      "ScreeningActor": {
+        "description": "A user or an API key.",
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "description": "`user` or `api_key`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "id"
+        ],
+        "type": "object"
+      },
+      "ScreeningAudio": {
+        "properties": {
+          "bytes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "seconds": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "seconds",
+          "bytes"
+        ],
+        "type": "object"
+      },
+      "ScreeningChannel": {
+        "description": "One channel of the job's Country Pack, and why it cannot be used when it cannot.",
+        "properties": {
+          "available": {
+            "type": "boolean"
+          },
+          "channel": {
+            "description": "`whatsapp`, `sms`, or `email`.",
+            "type": "string"
+          },
+          "reason": {
+            "description": "`not_configured`, `no_address`, `suppressed`, `address_busy`, or `unavailable`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "channel",
+          "available"
+        ],
+        "type": "object"
+      },
+      "ScreeningChannelList": {
+        "properties": {
+          "items": {
+            "description": "In the Country Pack's order.",
+            "items": {
+              "$ref": "#/components/schemas/ScreeningChannel"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "ScreeningConfirmation": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "by": {
+            "$ref": "#/components/schemas/ScreeningActor"
+          }
+        },
+        "required": [
+          "by",
+          "at"
+        ],
+        "type": "object"
+      },
       "ScreeningCriterionBody": {
         "description": "What a good answer contains.",
         "properties": {
@@ -10692,6 +10898,356 @@
           "compliance",
           "created_at",
           "updated_at"
+        ],
+        "type": "object"
+      },
+      "ScreeningScore": {
+        "description": "The score of one question's answer.",
+        "properties": {
+          "criteria_results": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "score": {
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "sender_unverified": {
+            "type": "boolean"
+          },
+          "status": {
+            "type": "string"
+          },
+          "vague": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "status",
+          "criteria_results",
+          "vague",
+          "sender_unverified"
+        ],
+        "type": "object"
+      },
+      "ScreeningSessionBody": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ScreeningSessionSummary"
+          },
+          {
+            "properties": {
+              "questions": {
+                "items": {
+                  "$ref": "#/components/schemas/ScreeningSessionQuestion"
+                },
+                "type": "array"
+              },
+              "timeline": {
+                "items": {
+                  "$ref": "#/components/schemas/ScreeningTimelineEntry"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "questions",
+              "timeline"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "ScreeningSessionCriterion": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "text"
+        ],
+        "type": "object"
+      },
+      "ScreeningSessionList": {
+        "properties": {
+          "items": {
+            "description": "Newest first.",
+            "items": {
+              "$ref": "#/components/schemas/ScreeningSessionSummary"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "ScreeningSessionQuestion": {
+        "description": "A question as it was at the start.",
+        "properties": {
+          "criteria": {
+            "items": {
+              "$ref": "#/components/schemas/ScreeningSessionCriterion"
+            },
+            "type": "array"
+          },
+          "follow_up": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "score": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ScreeningScore"
+              }
+            ]
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "text",
+          "criteria"
+        ],
+        "type": "object"
+      },
+      "ScreeningSessionSummary": {
+        "properties": {
+          "ai_review": {
+            "description": "`granted`, `declined`, or `pending`.",
+            "type": "string"
+          },
+          "ai_review_refusal": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "application_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "candidate_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "channel": {
+            "type": "string"
+          },
+          "end_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ended_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "locale": {
+            "type": "string"
+          },
+          "overall_score": {
+            "description": "Null until a question is scored. Advisory.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "overall_score_sender_unverified": {
+            "type": "boolean"
+          },
+          "recipient_confirmed": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ScreeningConfirmation"
+              }
+            ]
+          },
+          "recipient_unverified": {
+            "description": "The recipient's contact was corrected: every content field is null.",
+            "type": "boolean"
+          },
+          "started_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "started_by": {
+            "$ref": "#/components/schemas/ScreeningActor"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "application_id",
+          "candidate_id",
+          "channel",
+          "status",
+          "recipient_unverified",
+          "ai_review",
+          "locale",
+          "started_by",
+          "started_at",
+          "overall_score_sender_unverified"
+        ],
+        "type": "object"
+      },
+      "ScreeningStartConflict": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ProblemDetails"
+          },
+          {
+            "properties": {
+              "channels": {
+                "description": "The reason per kind tried, only on `messaging-channel-unavailable`.",
+                "items": {
+                  "$ref": "#/components/schemas/ScreeningChannel"
+                },
+                "type": "array"
+              },
+              "session_id": {
+                "description": "The open session, only on `screening-session-active`.",
+                "format": "uuid",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        ],
+        "description": "`409` of a start: no channel, an open session, or no configuration."
+      },
+      "ScreeningTimelineEntry": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "audio": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ScreeningAudio"
+              }
+            ]
+          },
+          "body": {
+            "description": "Null for candidate text the caller may not see, and when `recipient_unverified`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "content_kind": {
+            "type": "string"
+          },
+          "delivery_status": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "direction": {
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "outcome_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "question_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "role": {
+            "type": "string"
+          },
+          "sender_unverified": {
+            "type": "boolean"
+          },
+          "template": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "transcript": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "transcript_status": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "turn": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "direction",
+          "role",
+          "turn",
+          "content_kind",
+          "sender_unverified",
+          "at"
         ],
         "type": "object"
       },
@@ -11116,6 +11672,26 @@
           "application_id",
           "current_stage_id"
         ],
+        "type": "object"
+      },
+      "StartScreening": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "description": "Absent: the first channel of the pack that can be used.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "contact_attestation": {
+            "description": "Required `true` for `whatsapp` and `sms`.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "StartSso": {
@@ -14550,6 +15126,310 @@
         },
         "tags": [
           "pipeline"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/applications/{application_id}/screening-sessions": {
+      "get": {
+        "description": "Needs `screening.read` in the unit.",
+        "operationId": "listScreeningSessions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "application_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScreeningSessionList"
+                }
+              }
+            },
+            "description": "The sessions."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The resource is outside the caller's scope or does not exist."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "An application's screening sessions, newest first.",
+        "tags": [
+          "screening"
+        ]
+      },
+      "post": {
+        "description": "Needs `applications.manage` and `candidates.pii.read` in the unit. The session, its opening\nmessage, and the message's delivery are written together.",
+        "operationId": "startScreening",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "application_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartScreening"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScreeningSessionBody"
+                }
+              }
+            },
+            "description": "The started session."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden, or CSRF Rejected."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The resource is outside the caller's scope or does not exist."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScreeningStartConflict"
+                }
+              }
+            },
+            "description": "`messaging-channel-unavailable` (with `channels`), `screening-session-active` (with `session_id`), or `screening-not-configured`."
+          },
+          "410": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Candidate Anonymized."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed: `channel`, or `/contact_attestation` for `whatsapp` and `sms`."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A database lock wait timed out. Retry the request.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Start a screening.",
+        "tags": [
+          "screening"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/applications/{application_id}/screening/channels": {
+      "get": {
+        "description": "Needs `applications.manage` and `candidates.pii.read` in the unit.",
+        "operationId": "listScreeningChannels",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "application_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScreeningChannelList"
+                }
+              }
+            },
+            "description": "The channels, in the Country Pack's order."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The resource is outside the caller's scope or does not exist."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "The channels that can reach the candidate of an application.",
+        "tags": [
+          "screening"
         ]
       }
     },
@@ -21303,6 +22183,332 @@
         },
         "tags": [
           "pipeline"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/screening-sessions/{session_id}": {
+      "get": {
+        "description": "Needs `screening.read` in the unit.",
+        "operationId": "getScreeningSession",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScreeningSessionBody"
+                }
+              }
+            },
+            "description": "The session."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The resource is outside the caller's scope or does not exist."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "One screening session with its questions and messages.",
+        "tags": [
+          "screening"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/screening-sessions/{session_id}/cancel": {
+      "post": {
+        "description": "Needs `applications.manage` in the unit. Nothing pending is sent.",
+        "operationId": "cancelScreeningSession",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScreeningSessionBody"
+                }
+              }
+            },
+            "description": "The cancelled session."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden, or CSRF Rejected."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The resource is outside the caller's scope or does not exist."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Conflict: the session has already ended."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A database lock wait timed out. Retry the request.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Cancel an open screening session.",
+        "tags": [
+          "screening"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/screening-sessions/{session_id}/confirm-recipient": {
+      "post": {
+        "description": "Needs `screening.manage` in the unit, which no API key holds. It releases the content that a\ncontact correction hid, and gives no withdrawn consent back.",
+        "operationId": "confirmScreeningRecipient",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmScreeningRecipient"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScreeningSessionBody"
+                }
+              }
+            },
+            "description": "The session."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden, or CSRF Rejected."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The resource is outside the caller's scope or does not exist."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Conflict: the session is not marked."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed: `confirmation` is not `true`."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A database lock wait timed out. Retry the request.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Confirm that a session's historical recipient was the candidate.",
+        "tags": [
+          "screening"
         ]
       }
     },

@@ -26,6 +26,7 @@ use crate::request_id::RequestId;
 use crate::routes::ai_audit_logs::WeightsBody;
 use crate::routes::auth::trace_id;
 use crate::routes::portal::PortalController;
+use crate::routes::screening_questions::ScreeningQuestionBody;
 use crate::routes::team::path_id;
 
 /// The schema of the document assembled by the registered candidate data providers.
@@ -44,10 +45,48 @@ pub struct CandidateExport {
     pub files: Vec<ExportFile>,
     pub applications: Vec<ExportApplication>,
     pub scorecards: ScorecardExport,
+    pub screenings: Vec<ExportScreening>,
     pub application_submissions: Vec<ExportSubmission>,
     /// `complete`, or `partial` when `omitted` says what was left out.
     pub status: String,
     pub omitted: Vec<ExportOmission>,
+}
+
+/// One screening session. An unverified recipient's entry has no `ai_review`, `questions`, or
+/// `messages`.
+#[derive(ToSchema)]
+pub struct ExportScreening {
+    pub job_title: String,
+    pub channel: String,
+    pub status: String,
+    #[schema(format = "date-time")]
+    pub started_at: String,
+    #[schema(required = true, format = "date-time")]
+    pub ended_at: Option<String>,
+    pub recipient_unverified: bool,
+    #[schema(nullable = false)]
+    pub ai_review: Option<String>,
+    #[schema(nullable = false)]
+    pub questions: Option<Vec<ScreeningQuestionBody>>,
+    #[schema(nullable = false)]
+    pub messages: Option<Vec<ExportScreeningMessage>>,
+}
+
+#[derive(ToSchema)]
+pub struct ExportScreeningMessage {
+    pub direction: String,
+    pub role: String,
+    pub turn: i32,
+    pub content_kind: String,
+    #[schema(required = true)]
+    pub body: Option<String>,
+    /// The provider template sent in place of a text.
+    #[schema(required = true)]
+    pub template: Option<Value>,
+    #[schema(format = "date-time")]
+    pub at: String,
+    /// An SMS sender is not authenticated by the channel.
+    pub sender_unverified: bool,
 }
 
 /// One application the candidate sent through a public form and confirmed.

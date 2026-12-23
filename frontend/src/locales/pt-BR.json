@@ -1101,6 +1101,7 @@
       "after": "Depois de {{stage}}",
       "automations": "Automações",
       "reloadAutomations": "Carregar automações salvas",
+      "automationCount_zero": "{{count}} automações",
       "automationCount_one": "{{count}} automação",
       "automationCount_other": "{{count}} automações",
       "automationDescription": "Escolha o que deve acontecer quando novas candidaturas entrarem em {{stage}}.",
@@ -1460,7 +1461,8 @@
           "read": "Ver painéis de recrutamento"
         },
         "screening": {
-          "read": "Ver sessões de triagem"
+          "read": "Ver sessões de triagem",
+          "manage": "Confirmar destinatários de triagem"
         },
         "offers": {
           "read": "Ver propostas",
@@ -2489,6 +2491,7 @@
     },
     "phone": {
       "help": "Não recebeu o código?",
+      "otherHelp": "Outras formas de obter ajuda",
       "policy": "Política geral de resposta desta unidade (em dias) — acesso aos dados {{exportDays}}, exclusão {{erasureDays}}, revisão ou contestação {{reviewDays}}.",
       "answerHelp": "Entre com um link por e-mail para ver o prazo da sua solicitação e ler a resposta ou consulte a organização.",
       "channel": "Canal de recebimento",

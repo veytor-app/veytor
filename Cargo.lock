@@ -229,6 +229,8 @@ name = "ats-workers"
 version = "0.1.0"
 dependencies = [
  "ats-core",
+ "base64 0.22.1",
+ "hex",
  "http-body-util",
  "hyper",
  "hyper-util",

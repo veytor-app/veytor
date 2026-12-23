@@ -27,6 +27,11 @@ it.each(["en-US", "pt-BR"] as const)(
     expect(recovery).toContain('autoComplete="one-time-code"');
     expect(recovery).not.toContain("secret-handle");
     expect(recovery).not.toContain('data-testid="portal-phone"');
+    const noCode = render(createElement(CodeHelp, { noCode: true }));
+    expect(noCode).toContain(i18n.t("privacy.phone.otherHelp"));
+    expect(noCode).not.toContain(i18n.t("privacy.phone.help"));
+    expect(noCode).toContain(i18n.t("privacy.phone.requestHelp"));
+    expect(noCode).toContain(i18n.t("privacy.phone.recoveryHelp"));
     const help = (business_unit_name: string, privacy_contact_email?: string | null) =>
       render(
         createElement(CodeHelp, {
