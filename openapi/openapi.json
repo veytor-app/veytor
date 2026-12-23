@@ -3715,159 +3715,8 @@
               "null"
             ]
           },
-          "description": {
-            "description": "Plain text, at most 20,000 characters.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "knockout_questions": {
-            "description": "At most 10.",
-            "items": {
-              "$ref": "#/components/schemas/KnockoutQuestionRequest"
-            },
-            "type": [
-              "array",
-              "null"
-            ]
-          },
-          "language": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/JobLanguageName",
-                "description": "Default `en-US`."
-              }
-            ]
-          },
-          "location_city": {
-            "description": "1 to 120 characters after trimming.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "location_country_code": {
-            "description": "ISO 3166-1 alpha-2, uppercase. Default: the business unit's country.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "location_subdivision_code": {
-            "description": "ISO 3166-2, a subdivision of `location_country_code`, such as `US-CO`.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "openings": {
-            "description": "1 to 100 openings. Default: one opening without a target start date.",
-            "items": {
-              "$ref": "#/components/schemas/OpeningRequest"
-            },
-            "type": [
-              "array",
-              "null"
-            ]
-          },
-          "requirements_json": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/RequirementsRequest"
-              }
-            ]
-          },
-          "salary_max_cents": {
-            "format": "int64",
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "salary_min_cents": {
-            "description": "Minor units of `currency`. Both bounds or neither; `0 ≤ min ≤ max ≤ 100000000000`.",
-            "format": "int64",
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "salary_period": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/SalaryPeriodName",
-                "description": "Required with a salary, and only with one."
-              }
-            ]
-          },
-          "scorecard_template": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/ScorecardTemplateRequest"
-              }
-            ]
-          },
-          "title": {
-            "description": "1 to 200 characters after trimming.",
-            "type": "string"
-          },
-          "workplace_type": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/WorkplaceTypeName",
-                "description": "Default `onsite`."
-              }
-            ]
-          }
-        },
-        "required": [
-          "title"
-        ],
-        "type": "object"
-      },
-      "CreateJobCareerSitePreview": {
-        "additionalProperties": false,
-        "description": "Career site contract preview. S1 will accept this job request.",
-        "properties": {
-          "autopilot_mode": {
-            "description": "Only `off` exists.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "contract_type": {
-            "description": "A contract type ID of the pack of `location_country_code`.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "currency": {
-            "description": "ISO 4217. Default: the business unit's currency.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "department": {
-            "description": "Job content field. 1 to 80 characters after trimming. Null clears the department.",
+            "description": "1 to 80 characters after trimming.",
             "maxLength": 80,
             "minLength": 1,
             "type": [
@@ -3999,8 +3848,7 @@
         "required": [
           "title"
         ],
-        "type": "object",
-        "x-contract-only": true
+        "type": "object"
       },
       "CreateMessagingAccount": {
         "additionalProperties": false,
@@ -5626,8 +5474,6 @@
             "$ref": "#/components/schemas/CreatedByBody"
           },
           "department": {
-            "maxLength": 80,
-            "minLength": 1,
             "type": [
               "string",
               "null"
@@ -8627,7 +8473,8 @@
         "description": "A page of an organization's open jobs.",
         "properties": {
           "facets": {
-            "$ref": "#/components/schemas/CareerSiteJobFacets"
+            "$ref": "#/components/schemas/CareerSiteJobFacets",
+            "description": "Present when `career_site` was given: what its open roles can be filtered by."
           },
           "items": {
             "description": "Newest `opened_at` first.",
@@ -8660,7 +8507,7 @@
             "$ref": "#/components/schemas/PublicBusinessUnitBody"
           },
           "career_site_slug": {
-            "description": "The unit's slug if it has a published career site.",
+            "description": "The unit's slug when its career site is published.",
             "type": [
               "string",
               "null"
@@ -8677,8 +8524,6 @@
             ]
           },
           "department": {
-            "maxLength": 80,
-            "minLength": 1,
             "type": [
               "string",
               "null"
@@ -10876,96 +10721,8 @@
           "currency": {
             "type": "string"
           },
-          "description": {
-            "type": "string"
-          },
-          "knockout_questions": {
-            "description": "Replaces every question.",
-            "items": {
-              "$ref": "#/components/schemas/KnockoutQuestionRequest"
-            },
-            "type": "array"
-          },
-          "language": {
-            "$ref": "#/components/schemas/JobLanguageName"
-          },
-          "location_city": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "location_country_code": {
-            "description": "A change keeps the contract type and the subdivision only if they belong to the new\ncountry, unless the same request changes them too.",
-            "type": "string"
-          },
-          "location_subdivision_code": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "requirements_json": {
-            "$ref": "#/components/schemas/RequirementsRequest",
-            "description": "Replaces every criterion."
-          },
-          "salary_max_cents": {
-            "format": "int64",
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "salary_min_cents": {
-            "description": "`null` on both bounds (and the period) removes the salary.",
-            "format": "int64",
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "salary_period": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/SalaryPeriodName"
-              }
-            ]
-          },
-          "scorecard_template": {
-            "$ref": "#/components/schemas/ScorecardTemplateRequest",
-            "description": "Replaces every attribute."
-          },
-          "title": {
-            "type": "string"
-          },
-          "workplace_type": {
-            "$ref": "#/components/schemas/WorkplaceTypeName"
-          }
-        },
-        "type": "object"
-      },
-      "UpdateJobCareerSitePreview": {
-        "additionalProperties": false,
-        "description": "Career site contract preview. S1 will accept this job request.",
-        "properties": {
-          "autopilot_mode": {
-            "type": "string"
-          },
-          "contract_type": {
-            "description": "`null` removes the contract type.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "currency": {
-            "type": "string"
-          },
           "department": {
-            "description": "Job content field. 1 to 80 characters after trimming. Null clears the department.",
+            "description": "`null` clears the department.",
             "maxLength": 80,
             "minLength": 1,
             "type": [
@@ -11042,8 +10799,7 @@
             "$ref": "#/components/schemas/WorkplaceTypeName"
           }
         },
-        "type": "object",
-        "x-contract-only": true
+        "type": "object"
       },
       "UpdateMessagingAccount": {
         "additionalProperties": false,
@@ -15116,7 +14872,7 @@
     },
     "/v1/business-units/{business_unit_id}/career-site": {
       "get": {
-        "description": "Career site contract preview. Requires a user session with career_site.manage.",
+        "description": "Requires a user session with career_site.manage.",
         "operationId": "getCareerSiteSettings",
         "parameters": [
           {
@@ -15181,13 +14937,13 @@
             "description": "Internal Error: the server could not complete the request."
           }
         },
+        "summary": "The unit's career site settings.",
         "tags": [
           "career-site"
-        ],
-        "x-contract-only": true
+        ]
       },
       "patch": {
-        "description": "Career site contract preview. Requires a user session with career_site.manage.",
+        "description": "Requires a user session with career_site.manage.",
         "operationId": "updateCareerSiteSettings",
         "parameters": [
           {
@@ -15280,17 +15036,27 @@
               }
             },
             "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Retryable lock timeout."
           }
         },
+        "summary": "Sets the public address of the unit's career site.",
         "tags": [
           "career-site"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/career-site/revisions": {
       "get": {
-        "description": "Career site contract preview. Requires a user session with career_site.manage.",
+        "description": "Requires a user session with career_site.manage.",
         "operationId": "listCareerSiteRevisions",
         "parameters": [
           {
@@ -15395,13 +15161,13 @@
             "description": "Internal Error: the server could not complete the request."
           }
         },
+        "summary": "The unit's revisions, newest first, without their documents.",
         "tags": [
           "career-site"
-        ],
-        "x-contract-only": true
+        ]
       },
       "post": {
-        "description": "Career site contract preview. Requires a user session with career_site.manage.",
+        "description": "Requires a user session with career_site.manage.",
         "operationId": "saveCareerSiteRevision",
         "parameters": [
           {
@@ -15486,15 +15252,15 @@
             "description": "Internal Error: the server could not complete the request."
           }
         },
+        "summary": "Stores a document edited by hand as a new draft.",
         "tags": [
           "career-site"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/career-site/revisions/generate": {
       "post": {
-        "description": "Career site contract preview. Requires a user session with career_site.manage.",
+        "description": "Requires a user session with career_site.manage.",
         "operationId": "generateCareerSiteRevision",
         "parameters": [
           {
@@ -15625,17 +15391,27 @@
               }
             },
             "description": "Provider or structured output failure."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Retryable lock timeout."
           }
         },
+        "summary": "Writes a new draft from a prompt: a whole site, or a change of the parent revision.",
         "tags": [
           "career-site"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/career-site/revisions/{revision_id}": {
       "get": {
-        "description": "Career site contract preview. Requires a user session with career_site.manage.",
+        "description": "Requires a user session with career_site.manage.",
         "operationId": "getCareerSiteRevision",
         "parameters": [
           {
@@ -15709,15 +15485,15 @@
             "description": "Internal Error: the server could not complete the request."
           }
         },
+        "summary": "One revision with its document and prompt history.",
         "tags": [
           "career-site"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/career-site/revisions/{revision_id}/publish": {
       "post": {
-        "description": "Career site contract preview. Requires a user session with career_site.manage.",
+        "description": "Requires a user session with career_site.manage.",
         "operationId": "publishCareerSiteRevision",
         "parameters": [
           {
@@ -15831,10 +15607,10 @@
             "description": "Retryable lock timeout."
           }
         },
+        "summary": "Makes a revision the live one. Publishing an earlier revision is a rollback.",
         "tags": [
           "career-site"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/jobs": {
@@ -15951,7 +15727,7 @@
         ]
       },
       "post": {
-        "description": "Needs `jobs.manage` in the unit. A draft needs only a title. The location defaults to the\nunit's country and the currency to the unit's; the job gets one opening unless `openings`\nsays otherwise. Records `job.created` in the audit trail, with the job's ID only.\n\nThe live API returns 422 for `department` until S1. See `CreateJobCareerSitePreview` for the future request shape.",
+        "description": "Needs `jobs.manage` in the unit. A draft needs only a title. The location defaults to the\nunit's country and the currency to the unit's; the job gets one opening unless `openings`\nsays otherwise. Records `job.created` in the audit trail, with the job's ID only.",
         "operationId": "createJob",
         "parameters": [
           {
@@ -16024,7 +15800,7 @@
                 }
               }
             },
-            "description": "Validation Failed. Codes: `title.invalid_length`, `title.control_characters`, `location_country_code.unknown`, `location_subdivision_code.unknown`, `location_subdivision_code.not_in_country`, `location_city.invalid_length`, `location_city.control_characters`, `contract_type.not_in_pack`, `currency.unknown`, `salary.incomplete`, `salary.out_of_range`, `salary.min_above_max`, `salary_period.required`, `salary_period.without_salary`, `description.too_long`, `description.control_characters`, `requirements.too_many`, `requirements.weights_sum`, `criterion.duplicate_id`, `criterion.name_invalid_length`, `criterion.name_control_characters`, `criterion.description_too_long`, `criterion.description_control_characters`, `criterion.weight_out_of_range`, `knockout_questions.too_many`, `knockout_question.duplicate_id`, `knockout_question.invalid_length`, `knockout_question.control_characters`, `scorecard.too_many`, `scorecard_attribute.duplicate_id`, `scorecard_attribute.name_invalid_length`, `scorecard_attribute.name_control_characters`, `scorecard_attribute.description_too_long`, `scorecard_attribute.description_control_characters`, `scorecard_attribute.unknown_criterion`, `autopilot_mode.unavailable`, `openings.count`, `opening.target_start_date_invalid`, `opening.unknown_id`; or a field is missing, unknown, or of the wrong type."
+            "description": "Validation Failed. Codes: `title.invalid_length`, `title.control_characters`, `location_country_code.unknown`, `location_subdivision_code.unknown`, `location_subdivision_code.not_in_country`, `location_city.invalid_length`, `location_city.control_characters`, `department.invalid_length`, `department.control_characters`, `contract_type.not_in_pack`, `currency.unknown`, `salary.incomplete`, `salary.out_of_range`, `salary.min_above_max`, `salary_period.required`, `salary_period.without_salary`, `description.too_long`, `description.control_characters`, `requirements.too_many`, `requirements.weights_sum`, `criterion.duplicate_id`, `criterion.name_invalid_length`, `criterion.name_control_characters`, `criterion.description_too_long`, `criterion.description_control_characters`, `criterion.weight_out_of_range`, `knockout_questions.too_many`, `knockout_question.duplicate_id`, `knockout_question.invalid_length`, `knockout_question.control_characters`, `scorecard.too_many`, `scorecard_attribute.duplicate_id`, `scorecard_attribute.name_invalid_length`, `scorecard_attribute.name_control_characters`, `scorecard_attribute.description_too_long`, `scorecard_attribute.description_control_characters`, `scorecard_attribute.unknown_criterion`, `autopilot_mode.unavailable`, `openings.count`, `opening.target_start_date_invalid`, `opening.unknown_id`; or a field is missing, unknown, or of the wrong type."
           },
           "500": {
             "content": {
@@ -16127,7 +15903,7 @@
         ]
       },
       "patch": {
-        "description": "Needs `jobs.manage` in the unit. Any content field of `createJob` may change; missing fields\nkeep their values, and the whole content is validated again. Only a `draft` changes.\n\nThe live API returns 422 for `department` until S1. See `UpdateJobCareerSitePreview` for the future request shape.",
+        "description": "Needs `jobs.manage` in the unit. Any content field of `createJob` may change; missing fields\nkeep their values, and the whole content is validated again. Only a `draft` changes.",
         "operationId": "updateJob",
         "parameters": [
           {
@@ -23942,6 +23718,7 @@
     },
     "/v1/public/organizations/{organization_slug}/career-sites": {
       "get": {
+        "description": "Public: no credential. An unknown organization and one without a published site get the same\n`404`.",
         "operationId": "listPublicCareerSites",
         "parameters": [
           {
@@ -23985,14 +23762,15 @@
             "description": "Internal Error: the server could not complete the request."
           }
         },
+        "summary": "An organization's published career sites.",
         "tags": [
           "career-site"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/public/organizations/{organization_slug}/career-sites/{career_site_slug}": {
       "get": {
+        "description": "Public: no credential. Every way of finding nothing is the same `404`.",
         "operationId": "getPublicCareerSite",
         "parameters": [
           {
@@ -24044,15 +23822,15 @@
             "description": "Internal Error: the server could not complete the request."
           }
         },
+        "summary": "A published career site. Drafts and prompt history are never served.",
         "tags": [
           "career-site"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/public/organizations/{organization_slug}/jobs": {
       "get": {
-        "description": "Public: no credential. Only `open` jobs exist here. An unknown organization, an organization\nwith no open job, and anything else without a job to show all get the same `404`.\n\nThe career site filters and facets are a contract preview.",
+        "description": "Public: no credential. Only `open` jobs exist here. An unknown organization, an organization\nwith no open job, and anything else without a job to show all get the same `404`.",
         "operationId": "listPublicJobs",
         "parameters": [
           {
@@ -24131,7 +23909,7 @@
                 }
               }
             },
-            "description": "Malformed Request: `limit` is outside 1 to 100, or `cursor` is not one this API returned."
+            "description": "Malformed Request: `limit` is outside 1 to 100, `cursor` is not one this API returned, or a filter holds a control character."
           },
           "404": {
             "content": {
@@ -25220,10 +24998,6 @@
     {
       "description": "Pipeline stages, applications, and stage moves.",
       "name": "pipeline"
-    },
-    {
-      "description": "Career site contract preview.",
-      "name": "career-site"
     },
     {
       "description": "Fast Apply contract preview.",

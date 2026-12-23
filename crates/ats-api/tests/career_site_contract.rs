@@ -1,6 +1,6 @@
-//! Career site operations published for both fixture-backed and live clients.
+//! The career site operations and their wire types.
 
-use ats_api::career_site_contract::{CareerSiteJobDepartment, PublishCareerSiteRevision};
+use ats_api::career_site_contract::PublishCareerSiteRevision;
 use ats_api::openapi;
 use ats_core::ai::JsonSchema;
 use ats_core::career_site::document::{CareerSiteDocument, generation_schema};
@@ -9,7 +9,7 @@ use proptest::prelude::*;
 use serde_json::{Value, json};
 
 #[test]
-fn career_site_operations_are_documented_without_serving_preview_routes() {
+fn career_site_operations_are_documented_and_served() {
     let doc: Value = serde_json::from_str(&openapi::to_json()).unwrap();
     let served = serde_json::to_value(openapi::served_document()).unwrap();
     let root = "/v1/business-units/{business_unit_id}/career-site";
@@ -72,7 +72,11 @@ fn career_site_operations_are_documented_without_serving_preview_routes() {
             format!("#/components/schemas/{schema}"),
             "{method} {path}"
         );
-        assert!(served["paths"][&path].is_null(), "{method} {path}");
+        assert!(
+            served["paths"][&path][method].is_object(),
+            "{method} {path}"
+        );
+        assert!(doc["paths"][&path][method].get("x-contract-only").is_none());
     }
 }
 
@@ -167,7 +171,7 @@ fn resolve_references(value: &Value, schemas: &Value) -> Value {
 }
 
 #[test]
-fn publish_requires_an_explicit_expectation_and_department_patch_preserves_null() {
+fn publish_requires_an_explicit_expectation() {
     assert!(serde_json::from_value::<PublishCareerSiteRevision>(json!({})).is_err());
     let publish: PublishCareerSiteRevision =
         serde_json::from_value(json!({"expected_published_revision_id": null})).unwrap();
@@ -177,19 +181,6 @@ fn publish_requires_an_explicit_expectation_and_department_patch_preserves_null(
     let publish: PublishCareerSiteRevision = serde_json::from_value(wire.clone()).unwrap();
     assert_eq!(publish.expected_published_revision_id, Some(id));
     assert_eq!(serde_json::to_value(publish).unwrap(), wire);
-
-    for (wire, value) in [
-        (json!({}), None),
-        (json!({"department": null}), Some(None)),
-        (
-            json!({"department": "Design"}),
-            Some(Some("Design".to_owned())),
-        ),
-    ] {
-        let request: CareerSiteJobDepartment = serde_json::from_value(wire.clone()).unwrap();
-        assert_eq!(request.department, value);
-        assert_eq!(serde_json::to_value(request).unwrap(), wire);
-    }
 }
 
 proptest! {
@@ -202,45 +193,13 @@ proptest! {
 }
 
 #[test]
-fn job_writes_keep_the_live_schema_and_expose_department_only_in_the_preview() {
+fn job_writes_accept_a_department() {
     let doc: Value = serde_json::from_str(&openapi::to_json()).unwrap();
-    let schemas = &doc["components"]["schemas"];
-    for (path, method, name, preview) in [
-        (
-            "/v1/business-units/{business_unit_id}/jobs",
-            "post",
-            "CreateJob",
-            "CreateJobCareerSitePreview",
-        ),
-        (
-            "/v1/business-units/{business_unit_id}/jobs/{job_id}",
-            "patch",
-            "UpdateJob",
-            "UpdateJobCareerSitePreview",
-        ),
-    ] {
-        let operation = &doc["paths"][path][method];
+    for name in ["CreateJob", "UpdateJob"] {
         assert_eq!(
-            operation["requestBody"]["content"]["application/json"]["schema"]["$ref"],
-            format!("#/components/schemas/{name}")
-        );
-        assert!(schemas[name]["properties"]["department"].is_null());
-        assert!(
-            operation["description"]
-                .as_str()
-                .unwrap()
-                .contains(&format!(
-                    "The live API returns 422 for `department` until S1. See `{preview}`"
-                ))
-        );
-        assert_eq!(schemas[preview]["x-contract-only"], true);
-        assert_eq!(
-            schemas[preview]["properties"]["department"]["type"],
-            json!(["string", "null"])
-        );
-        assert_eq!(
-            schemas[preview]["properties"]["title"],
-            schemas[name]["properties"]["title"]
+            doc["components"]["schemas"][name]["properties"]["department"]["type"],
+            json!(["string", "null"]),
+            "{name}"
         );
     }
 }

@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "theme": {
+    "theme_mode": "light",
+    "brand_primary_color": "#1F6FEB",
+    "font_pair": "veytor"
+  },
+  "blocks": [
+    {
+      "type": "hero",
+      "headline": "Construa o que vem a seguir",
+      "subheadline": "Conheça a equipe e encontre o seu lugar nela.",
+      "cta_label": "Ver vagas abertas"
+    },
+    {
+      "type": "culture_values",
+      "title": "Como trabalhamos",
+      "items": [
+        {
+          "title": "Trabalho em equipe",
+          "description": "Compartilhamos o contexto cedo e nos ajudamos.",
+          "icon": "users"
+        },
+        {
+          "title": "Aprendizado contínuo",
+          "description": "Reservamos tempo para testar ideias e melhorar.",
+          "icon": "lightbulb"
+        }
+      ]
+    },
+    {
+      "type": "faq_accordion",
+      "title": "Perguntas",
+      "items": [
+        {
+          "question": "Como me candidato?",
+          "answer": "Escolha uma vaga aberta e siga os passos na página dela."
+        }
+      ]
+    },
+    {
+      "type": "cta_banner",
+      "headline": "Vamos trabalhar juntos?",
+      "button_label": "Ver vagas abertas"
+    },
+    {
+      "type": "open_roles_board",
+      "title": "Vagas abertas",
+      "filters": {
+        "country": true,
+        "department": true
+      }
+    }
+  ]
+}
