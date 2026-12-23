@@ -6,7 +6,7 @@ use ats_core::fit::MatchSettings;
 use ats_core::ids::{BusinessUnitId, CandidateId, OrganizationId, UserId};
 use ats_core::portal;
 use ats_core::privacy::ExportAudience;
-use ats_core::privacy::registry::{self, CandidateRef, PROVIDERS};
+use ats_core::privacy::registry::{self, CandidateRef, CurrentKeys, PROVIDERS};
 use ats_core::testing::{self, TestDatabase, pipeline::insert_application, tenant_tx};
 use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
@@ -433,11 +433,14 @@ async fn an_export_or_erasure_fails_closed_while_nothing_handles_a_parsing_recor
                 .unwrap()
                 .unwrap();
         let audience = ExportAudience::Candidate(principal);
+        let current = CurrentKeys::default();
 
         let mut tx = tenant_tx(&pool, t.org).await;
-        let section = provider.export(&mut tx, &reference, &audience).await;
+        let section = provider
+            .export(&mut tx, &reference, &audience, &current)
+            .await;
         assert!(section.unwrap().is_empty(), "{table}");
-        let keys = provider.erase(&mut tx, &reference).await;
+        let keys = provider.erase(&mut tx, &reference, &current).await;
         assert!(keys.unwrap().is_empty(), "{table}");
         tx.commit().await.unwrap();
 
@@ -447,12 +450,14 @@ async fn an_export_or_erasure_fails_closed_while_nothing_handles_a_parsing_recor
         tx.commit().await.unwrap();
 
         let mut tx = tenant_tx(&pool, t.org).await;
-        let export = provider.export(&mut tx, &reference, &audience).await;
+        let export = provider
+            .export(&mut tx, &reference, &audience, &current)
+            .await;
         assert!(
             matches!(export, Err(registry::PrivacyError::Database(_))),
             "{table}"
         );
-        let erase = provider.erase(&mut tx, &reference).await;
+        let erase = provider.erase(&mut tx, &reference, &current).await;
         assert!(
             matches!(erase, Err(registry::PrivacyError::Database(_))),
             "{table}"

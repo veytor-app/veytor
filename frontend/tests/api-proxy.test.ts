@@ -62,8 +62,17 @@ afterAll(async () => {
 });
 
 describe("API path rule", () => {
-  it("covers /v1 and the three exact API paths", () => {
-    for (const path of ["/v1", "/v1/", "/v1/me", "/v1/auth/sessions/current", "/healthz", "/readyz", "/openapi.json"]) {
+  it("covers /v1 and the exact API paths", () => {
+    for (const path of [
+      "/v1",
+      "/v1/",
+      "/v1/me",
+      "/v1/auth/sessions/current",
+      "/healthz",
+      "/readyz",
+      "/openapi.json",
+      "/mcp",
+    ]) {
       expect(isApiPath(path), path).toBe(true);
     }
   });
@@ -78,6 +87,8 @@ describe("API path rule", () => {
       "/healthz/extra",
       "/readyzz",
       "/openapi.jsonx",
+      "/mcpx",
+      "/settings/mcp-and-webhooks",
     ]) {
       expect(isApiPath(path), path).toBe(false);
     }

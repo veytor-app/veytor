@@ -193,7 +193,7 @@ fn read_approval(row: PgRow) -> Result<JobApproval, DbError> {
     Ok(JobApproval {
         id: JobApprovalId::from_uuid(row.try_get("id")?),
         job_id: JobId::from_uuid(row.try_get("job_id")?),
-        submitted_by: CreatedBy::from_json(&text("submitted_by")?)
+        submitted_by: CreatedBy::staff_from_json(&text("submitted_by")?)
             .ok_or_else(|| unknown("job_approvals.submitted_by"))?,
         submitted_at: from_micros(row.try_get("submitted_at")?),
         headcount: u32::try_from(headcount).map_err(|_| unknown("job_approvals.headcount"))?,
@@ -209,7 +209,9 @@ fn read_approval(row: PgRow) -> Result<JobApproval, DbError> {
             .map(|d| ApprovalDecision::parse(&d).ok_or_else(|| unknown("job_approvals.decision")))
             .transpose()?,
         decided_by: decided_by
-            .map(|d| CreatedBy::from_json(&d).ok_or_else(|| unknown("job_approvals.decided_by")))
+            .map(|d| {
+                CreatedBy::staff_from_json(&d).ok_or_else(|| unknown("job_approvals.decided_by"))
+            })
             .transpose()?,
         decided_at: decided_at.map(from_micros),
         comment: row.try_get("comment")?,

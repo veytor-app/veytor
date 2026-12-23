@@ -1,0 +1,23 @@
+import type { TFunction } from "i18next";
+
+import { isApiError } from "@/lib/api-client";
+import { ENCRYPTION_NOT_CONFIGURED_TYPE } from "@/lib/webhooks";
+
+/** The message for a refused webhook action that no form field explains. */
+export function webhookErrorMessage(t: TFunction, error: unknown): string {
+  if (isApiError(error)) {
+    if (error.type === ENCRYPTION_NOT_CONFIGURED_TYPE) {
+      return t("settings.webhooks.errors.encryption");
+    }
+    if (error.code === "webhooks.limit") {
+      return t("settings.webhooks.errors.limit");
+    }
+    if (error.status === 404) {
+      return t("settings.webhooks.errors.gone");
+    }
+    if (error.status === 409) {
+      return t("settings.webhooks.errors.stillPending");
+    }
+  }
+  return t("settings.webhooks.errors.failed");
+}

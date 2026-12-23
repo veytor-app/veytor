@@ -17,6 +17,7 @@ import {
   ShieldCheck,
   Users,
   UsersRound,
+  Webhook,
 } from "lucide-react";
 
 import type { PageAccess } from "@/lib/access";
@@ -36,6 +37,7 @@ type NavLabelKey = `nav.${
   | "settingsRoles"
   | "settingsApiKeys"
   | "settingsCareerSite"
+  | "settingsMcp"
   | "settingsAi"
   | "settingsSso"
   | "settingsPrivacy"
@@ -126,6 +128,13 @@ export const SETTINGS_SUB_NAV: readonly NavItem[] = [
     testId: "nav-settings-api-keys",
     icon: KeyRound,
     access: { org: "api_keys.manage" },
+  },
+  {
+    labelKey: "nav.settingsMcp",
+    to: "/settings/mcp-and-webhooks",
+    testId: "nav-settings-mcp",
+    icon: Webhook,
+    access: { anyOrg: ["mcp_keys.manage_own", "webhooks.manage"] },
   },
   {
     labelKey: "nav.settingsAi",

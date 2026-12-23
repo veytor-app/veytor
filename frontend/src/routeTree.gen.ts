@@ -36,6 +36,7 @@ import { Route as AppSettingsApiKeysRouteImport } from './routes/_app/settings/a
 import { Route as AppSettingsBusinessUnitsRouteImport } from './routes/_app/settings/business-units'
 import { Route as AppSettingsCareerSiteRouteImport } from './routes/_app/settings/career-site'
 import { Route as AppSettingsLicenseRouteImport } from './routes/_app/settings/license'
+import { Route as AppSettingsMcpAndWebhooksRouteImport } from './routes/_app/settings/mcp-and-webhooks'
 import { Route as AppSettingsPrivacyRouteImport } from './routes/_app/settings/privacy'
 import { Route as AppSettingsRolesRouteImport } from './routes/_app/settings/roles'
 import { Route as AppSettingsSsoRouteImport } from './routes/_app/settings/sso'
@@ -190,6 +191,12 @@ const AppSettingsLicenseRoute = AppSettingsLicenseRouteImport.update({
   path: '/license',
   getParentRoute: () => AppSettingsRouteRoute,
 } as any)
+const AppSettingsMcpAndWebhooksRoute =
+  AppSettingsMcpAndWebhooksRouteImport.update({
+    id: '/mcp-and-webhooks',
+    path: '/mcp-and-webhooks',
+    getParentRoute: () => AppSettingsRouteRoute,
+  } as any)
 const AppSettingsPrivacyRoute = AppSettingsPrivacyRouteImport.update({
   id: '/privacy',
   path: '/privacy',
@@ -306,6 +313,7 @@ export interface FileRoutesByFullPath {
   '/settings/business-units': typeof AppSettingsBusinessUnitsRoute
   '/settings/career-site': typeof AppSettingsCareerSiteRoute
   '/settings/license': typeof AppSettingsLicenseRoute
+  '/settings/mcp-and-webhooks': typeof AppSettingsMcpAndWebhooksRoute
   '/settings/privacy': typeof AppSettingsPrivacyRoute
   '/settings/roles': typeof AppSettingsRolesRoute
   '/settings/sso': typeof AppSettingsSsoRoute
@@ -346,6 +354,7 @@ export interface FileRoutesByTo {
   '/settings/business-units': typeof AppSettingsBusinessUnitsRoute
   '/settings/career-site': typeof AppSettingsCareerSiteRoute
   '/settings/license': typeof AppSettingsLicenseRoute
+  '/settings/mcp-and-webhooks': typeof AppSettingsMcpAndWebhooksRoute
   '/settings/privacy': typeof AppSettingsPrivacyRoute
   '/settings/roles': typeof AppSettingsRolesRoute
   '/settings/sso': typeof AppSettingsSsoRoute
@@ -392,6 +401,7 @@ export interface FileRoutesById {
   '/_app/settings/business-units': typeof AppSettingsBusinessUnitsRoute
   '/_app/settings/career-site': typeof AppSettingsCareerSiteRoute
   '/_app/settings/license': typeof AppSettingsLicenseRoute
+  '/_app/settings/mcp-and-webhooks': typeof AppSettingsMcpAndWebhooksRoute
   '/_app/settings/privacy': typeof AppSettingsPrivacyRoute
   '/_app/settings/roles': typeof AppSettingsRolesRoute
   '/_app/settings/sso': typeof AppSettingsSsoRoute
@@ -438,6 +448,7 @@ export interface FileRouteTypes {
     | '/settings/business-units'
     | '/settings/career-site'
     | '/settings/license'
+    | '/settings/mcp-and-webhooks'
     | '/settings/privacy'
     | '/settings/roles'
     | '/settings/sso'
@@ -478,6 +489,7 @@ export interface FileRouteTypes {
     | '/settings/business-units'
     | '/settings/career-site'
     | '/settings/license'
+    | '/settings/mcp-and-webhooks'
     | '/settings/privacy'
     | '/settings/roles'
     | '/settings/sso'
@@ -523,6 +535,7 @@ export interface FileRouteTypes {
     | '/_app/settings/business-units'
     | '/_app/settings/career-site'
     | '/_app/settings/license'
+    | '/_app/settings/mcp-and-webhooks'
     | '/_app/settings/privacy'
     | '/_app/settings/roles'
     | '/_app/settings/sso'
@@ -742,6 +755,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSettingsLicenseRouteImport
       parentRoute: typeof AppSettingsRouteRoute
     }
+    '/_app/settings/mcp-and-webhooks': {
+      id: '/_app/settings/mcp-and-webhooks'
+      path: '/mcp-and-webhooks'
+      fullPath: '/settings/mcp-and-webhooks'
+      preLoaderRoute: typeof AppSettingsMcpAndWebhooksRouteImport
+      parentRoute: typeof AppSettingsRouteRoute
+    }
     '/_app/settings/privacy': {
       id: '/_app/settings/privacy'
       path: '/privacy'
@@ -863,6 +883,7 @@ interface AppSettingsRouteRouteChildren {
   AppSettingsBusinessUnitsRoute: typeof AppSettingsBusinessUnitsRoute
   AppSettingsCareerSiteRoute: typeof AppSettingsCareerSiteRoute
   AppSettingsLicenseRoute: typeof AppSettingsLicenseRoute
+  AppSettingsMcpAndWebhooksRoute: typeof AppSettingsMcpAndWebhooksRoute
   AppSettingsPrivacyRoute: typeof AppSettingsPrivacyRoute
   AppSettingsRolesRoute: typeof AppSettingsRolesRoute
   AppSettingsSsoRoute: typeof AppSettingsSsoRoute
@@ -876,6 +897,7 @@ const AppSettingsRouteRouteChildren: AppSettingsRouteRouteChildren = {
   AppSettingsBusinessUnitsRoute: AppSettingsBusinessUnitsRoute,
   AppSettingsCareerSiteRoute: AppSettingsCareerSiteRoute,
   AppSettingsLicenseRoute: AppSettingsLicenseRoute,
+  AppSettingsMcpAndWebhooksRoute: AppSettingsMcpAndWebhooksRoute,
   AppSettingsPrivacyRoute: AppSettingsPrivacyRoute,
   AppSettingsRolesRoute: AppSettingsRolesRoute,
   AppSettingsSsoRoute: AppSettingsSsoRoute,

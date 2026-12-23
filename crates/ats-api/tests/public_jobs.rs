@@ -463,3 +463,88 @@ async fn the_list_pages_newest_first_and_rejects_bad_parameters() {
         );
     }
 }
+
+#[tokio::test]
+async fn the_application_form_shows_questions_without_their_answers() {
+    let app = AuthApp::new().await;
+    let acme = org(&app, "acme").await;
+    let job = acme.open(&app, "Platform Engineer").await;
+    let base = format!("/v1/public/organizations/acme/jobs/{}", id(&job));
+
+    let response = public(&app, &format!("{base}/application-form")).await;
+    assert_eq!(response.status, 200, "{}", response.text);
+    assert_eq!(response.headers["cache-control"], "no-store");
+    assert!(
+        !response.text.contains("disqualifying"),
+        "{}",
+        response.text
+    );
+    let form = response.json();
+    assert_eq!(
+        form["job"],
+        json!({ "id": id(&job), "title": "Platform Engineer", "language": "en-US" })
+    );
+    assert_eq!(
+        form["knockout_questions"],
+        json!([{
+            "id": job["knockout_questions"][0]["id"],
+            "question": job["knockout_questions"][0]["question"],
+        }])
+    );
+    // A US job asks for no tax ID.
+    assert!(form["tax_id"].is_null());
+    assert_eq!(
+        form["privacy"]["purposes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|purpose| purpose["purpose"].clone())
+            .collect::<Vec<_>>(),
+        [json!("ai_scoring"), json!("talent_pool")]
+    );
+    assert_eq!(
+        form["files"],
+        json!({ "accepted": ["pdf", "docx", "jpeg", "png"], "max_bytes": 10_485_760 })
+    );
+    let notice = &form["privacy"]["privacy_notice"];
+    assert!(!notice["text"].as_str().unwrap().contains("{{"), "{notice}");
+
+    // The job page and the form name the same question set, in every locale.
+    let page = public(&app, &base).await.json();
+    assert_eq!(page["form_revision"], form["form_revision"]);
+    let translated = public(&app, &format!("{base}/application-form?locale=pt-BR"))
+        .await
+        .json();
+    assert_eq!(translated["form_revision"], form["form_revision"]);
+    assert_ne!(
+        translated["privacy"]["privacy_notice"]["sha256"],
+        notice["sha256"]
+    );
+}
+
+#[tokio::test]
+async fn the_application_form_of_a_job_that_is_not_public_is_the_same_404() {
+    let app = AuthApp::new().await;
+    let acme = org(&app, "acme").await;
+    let draft = acme.draft(&app, "Draft job").await;
+    let open = acme.open(&app, "Open job").await;
+    let unknown = public(
+        &app,
+        &format!("/v1/public/organizations/nobody/jobs/{}", id(&open)),
+    )
+    .await;
+    for uri in [
+        format!(
+            "/v1/public/organizations/acme/jobs/{}/application-form",
+            id(&draft)
+        ),
+        format!(
+            "/v1/public/organizations/nobody/jobs/{}/application-form",
+            id(&open)
+        ),
+        "/v1/public/organizations/acme/jobs/not-a-uuid/application-form".to_owned(),
+    ] {
+        let response = public(&app, &uri).await;
+        assert_eq!(shape(&response), shape(&unknown), "{uri}");
+    }
+}

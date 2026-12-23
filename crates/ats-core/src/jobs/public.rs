@@ -12,6 +12,7 @@
 
 use sqlx::PgPool;
 
+use crate::candidates::identity::DigestKeys;
 use crate::country_packs::CountryPackRegistry;
 use crate::db::DbError;
 use crate::ids::JobId;
@@ -105,6 +106,8 @@ pub struct PublicRequirement {
 /// A job's public page.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PublicJob {
+    /// The `form_revision` of the application form, so the page and the form agree.
+    pub form_revision: String,
     pub summary: PublicJobSummary,
     pub description: String,
     pub requirements: Vec<PublicRequirement>,
@@ -218,15 +221,24 @@ pub async fn list_open(
 }
 
 /// The open job `id` of the organization with `slug`. `NotFound` for every other case.
-pub async fn get_open(pool: &PgPool, slug: &str, id: JobId) -> Result<PublicJob, PublicError> {
+pub async fn get_open(
+    pool: &PgPool,
+    keys: &DigestKeys,
+    slug: &str,
+    id: JobId,
+) -> Result<PublicJob, PublicError> {
     let organization_id = crate::organizations::public_id_by_slug(pool, slug)
         .await?
         .ok_or(PublicError::NotFound)?;
     let mut tx = PublicReadTx::begin(pool, organization_id).await?;
     let row: Option<PublicJobRow> = job_public::get_open(&mut tx, id).await?;
+    let form = job_public::get_form(&mut tx, id).await?;
     tx.commit().await?;
-    let row = row.ok_or(PublicError::NotFound)?;
+    let (Some(row), Some(form)) = (row, form) else {
+        return Err(PublicError::NotFound);
+    };
     Ok(PublicJob {
+        form_revision: keys.form_revision(organization_id, &form.knockout_questions),
         description: row.description,
         requirements: row
             .requirements

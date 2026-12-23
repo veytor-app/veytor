@@ -157,6 +157,8 @@ pub struct RequestSummary {
     pub completed_at: Option<Timestamp>,
     /// `None` in a phone session, which learns neither that an answer exists nor its text.
     pub has_response: Option<bool>,
+    /// Set on a completed export; `None` in a phone session.
+    pub completeness: Option<crate::fast_apply::ExportCompleteness>,
 }
 
 /// Everything the portal home shows.
@@ -295,6 +297,7 @@ pub async fn overview(
         due_at: phone_proof.is_none().then_some(request.due_at),
         completed_at: request.completed_at,
         has_response: phone_proof.is_none().then(|| request.response.is_some()),
+        completeness: request.completeness.filter(|_| phone_proof.is_none()),
     })
     .collect();
     let legal_hold_days = context.profile.legal_hold_days;

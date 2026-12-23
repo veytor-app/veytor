@@ -275,7 +275,8 @@
     "settingsAi": "Provedor de IA",
     "settingsSso": "Login único",
     "settingsPrivacy": "Privacidade",
-    "settingsLicense": "Licença"
+    "settingsLicense": "Licença",
+    "settingsMcp": "MCP e webhooks"
   },
   "shell": {
     "home": "Início do Veytor",
@@ -1869,6 +1870,215 @@
           "advanced_compliance_exports": "Exportações avançadas de conformidade"
         }
       }
+    },
+    "mcp": {
+      "description": "Conecte agentes de IA ao Veytor com MCP, teste cada ferramenta aqui e envie eventos aos seus sistemas com webhooks.",
+      "loading": "Carregando…",
+      "retry": "Tentar novamente",
+      "cancel": "Cancelar",
+      "done": "Concluir",
+      "copy": {
+        "copy": "Copiar",
+        "copied": "Copiado"
+      },
+      "errors": {
+        "failed": "A solicitação falhou. Tente novamente.",
+        "rateLimited": "Muitas solicitações. Tente novamente em {{seconds}} segundos."
+      },
+      "keys": {
+        "title": "Chaves MCP",
+        "description": "Uma chave age como você, com as suas permissões, somente no endpoint MCP. Ela expira em até 90 dias.",
+        "loadFailed": "Não foi possível carregar as chaves.",
+        "neverUsed": "Nunca",
+        "empty": {
+          "title": "Nenhuma chave MCP",
+          "description": "Crie uma chave para conectar um cliente MCP."
+        },
+        "columns": {
+          "name": "Nome",
+          "user": "Usuário",
+          "created": "Criada em",
+          "lastUsed": "Último uso",
+          "expires": "Expira em",
+          "status": "Situação",
+          "actions": "Ações"
+        },
+        "status": {
+          "active": "Ativa",
+          "revoked": "Revogada",
+          "expired": "Expirada"
+        },
+        "form": {
+          "title": "Criar chave MCP",
+          "description": "Dê o nome do cliente que vai usar esta chave.",
+          "name": "Nome",
+          "expiry": "Expira após",
+          "days": "{{days}} dias",
+          "password": "Sua senha",
+          "passwordHint": "Confirma que é você.",
+          "create": "Criar chave",
+          "creating": "Criando…"
+        },
+        "created": {
+          "title": "Copie sua chave agora",
+          "warning": "Esta é a única vez que a chave é exibida. Guarde-a em um local seguro.",
+          "label": "Chave MCP"
+        },
+        "errors": {
+          "wrongPassword": "A senha está incorreta.",
+          "passwordRequired": "Sua conta não tem senha, por isso não pode criar chaves MCP. Defina uma senha primeiro.",
+          "limit": "Você já tem 5 chaves ativas. Revogue uma primeiro.",
+          "unknownOutcome": "Não houve resposta, então a chave pode existir. Feche esta janela e revogue qualquer chave que você não reconheça antes de tentar novamente."
+        },
+        "revoke": {
+          "label": "Revogar {{name}}",
+          "title": "Revogar {{name}}?",
+          "description": "Os clientes que usam esta chave param de funcionar imediatamente.",
+          "confirm": "Revogar"
+        }
+      },
+      "allKeys": {
+        "title": "Todas as chaves MCP",
+        "empty": "Ninguém na organização tem uma chave MCP."
+      },
+      "connect": {
+        "title": "Conectar um cliente",
+        "description": "Adicione este servidor ao seu cliente MCP e substitua o marcador pela sua chave.",
+        "url": "URL do endpoint",
+        "snippet": "Configuração do cliente"
+      },
+      "playground": {
+        "title": "Área de testes",
+        "description": "As chamadas usam a sua sessão e alteram dados reais.",
+        "loadFailed": "Não foi possível carregar as ferramentas.",
+        "empty": {
+          "title": "Nenhuma ferramenta",
+          "description": "O servidor não publica ferramentas."
+        },
+        "tools": "Ferramentas",
+        "readOnly": "Somente leitura",
+        "writes": "Altera dados",
+        "required": "(obrigatório)",
+        "unset": "Não definido",
+        "onePerLine": "Um por linha.",
+        "rawToggle": "JSON bruto",
+        "rawLabel": "Argumentos (JSON)",
+        "invalidJson": "Informe um objeto JSON.",
+        "run": "Executar ferramenta",
+        "running": "Executando…",
+        "runFailed": "A chamada não foi concluída. Uma alteração ainda pode ter sido feita: verifique antes de executar novamente.",
+        "confirm": {
+          "title": "Executar {{tool}}?",
+          "description": "Esta alteração é real. Ela é registrada como {{name}}."
+        },
+        "rpcError": "Erro de protocolo {{code}}.",
+        "result": "Resultado",
+        "request": "Requisição JSON-RPC",
+        "response": "Resposta JSON-RPC",
+        "goToDecisions": "Ver as decisões que aguardam você",
+        "problems": {
+          "validation-failed": "Alguns argumentos não são válidos",
+          "forbidden": "Você não tem permissão",
+          "not-found": "Não encontrado",
+          "conflict": "Conflito com o estado atual",
+          "rate-limited": "Muitas solicitações"
+        }
+      },
+      "decisions": {
+        "title": "Decisões que aguardam você",
+        "empty": "Nenhuma decisão aguarda a sua confirmação."
+      }
+    },
+    "webhooks": {
+      "title": "Webhooks",
+      "description": "O Veytor envia um evento assinado ao seu endpoint quando uma pessoa precisa decidir. Os eventos levam apenas IDs.",
+      "loading": "Carregando webhooks",
+      "loadFailed": "Não foi possível carregar os endpoints.",
+      "retry": "Tentar novamente",
+      "cancel": "Cancelar",
+      "done": "Concluir",
+      "edit": "Editar",
+      "test": "Enviar evento de teste",
+      "enabled": "Ativado",
+      "disabled": "Desativado",
+      "enabledLabel": "Entregar eventos para {{url}}",
+      "empty": {
+        "title": "Nenhum endpoint de webhook",
+        "description": "Adicione um endpoint para receber eventos."
+      },
+      "form": {
+        "createTitle": "Adicionar endpoint",
+        "editTitle": "Editar endpoint",
+        "description": "Desativar um endpoint cancela as entregas pendentes.",
+        "url": "URL do endpoint",
+        "note": "Descrição (opcional)",
+        "events": "Eventos",
+        "create": "Criar endpoint",
+        "save": "Salvar alterações"
+      },
+      "urlRules": {
+        "scheme": "Use uma URL https.",
+        "userinfo": "Remova o usuário e a senha da URL.",
+        "length": "Use no máximo 2.048 caracteres.",
+        "blocked_address": "Este endereço não é permitido. Redes privadas e reservadas são bloqueadas.",
+        "own_origin": "Um endpoint não pode apontar para o próprio Veytor.",
+        "unresolvable": "Não foi possível resolver o nome do host.",
+        "other": "Esta URL não é permitida."
+      },
+      "secret": {
+        "title": "Segredo de assinatura",
+        "warning": "Copie agora. Ele não será exibido novamente.",
+        "label": "Valor do segredo de assinatura"
+      },
+      "rotate": {
+        "title": "Trocar o segredo de assinatura?",
+        "description": "A próxima entrega será assinada com o novo segredo. Atualize o seu receptor.",
+        "confirm": "Trocar segredo"
+      },
+      "delete": {
+        "title": "Excluir este endpoint?",
+        "description": "O registro de entregas é excluído, e as entregas pendentes não serão enviadas.",
+        "confirm": "Excluir"
+      },
+      "deliveries": {
+        "title": "Registro de entregas",
+        "filter": "Filtrar por situação",
+        "all": "Todas as situações",
+        "status": {
+          "pending": "Pendente",
+          "succeeded": "Entregue",
+          "failed": "Falhou",
+          "cancelled": "Cancelada"
+        },
+        "errors": {
+          "timeout": "Tempo esgotado",
+          "connect": "Falha de conexão",
+          "dns": "Nome não resolvido",
+          "blocked_address": "Endereço bloqueado",
+          "tls": "Falha de TLS",
+          "redirect": "Redirecionamento recusado",
+          "http_status": "Resposta de erro"
+        },
+        "refresh": "Atualizar",
+        "loadFailed": "Não foi possível carregar o registro de entregas.",
+        "empty": "Nenhuma entrega para exibir.",
+        "more": "Carregar mais",
+        "redeliver": "Reenviar",
+        "attempts": "Tentativas",
+        "responseCode": "Código de resposta",
+        "lastError": "Último erro",
+        "created": "Criada em",
+        "lastAttempt": "Última tentativa",
+        "nextAttempt": "Próxima tentativa",
+        "succeeded": "Entregue em"
+      },
+      "errors": {
+        "encryption": "A criptografia não está configurada neste servidor. Peça ao operador para configurá-la.",
+        "limit": "Uma organização pode ter 10 endpoints. Exclua um para adicionar outro.",
+        "gone": "Este item não existe mais. Recarregue a página.",
+        "stillPending": "Esta entrega ainda está pendente.",
+        "failed": "A solicitação falhou. Confira a lista antes de tentar novamente."
+      }
     }
   },
   "auth": {
@@ -2240,6 +2450,7 @@
       "changed": "O telefone mudou desde que você abriu esta página. Confira novamente.",
       "confirmed": "Telefone confirmado.",
       "queued": "Código de recuperação na fila de envio.",
+      "via": "Como você verificou a identidade?",
       "date": "Data da verificação",
       "identity": "Verifiquei a identidade desta pessoa.",
       "phone": "Também verifiquei que esta pessoa possui o número de telefone cadastrado.",

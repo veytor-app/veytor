@@ -570,6 +570,8 @@ async fn no_migration_adds_another_vector_column_or_stores_provider_keys() {
         // confirmation session proves (ADR 0010 section 2).
         "application_confirmation_sessions.proof_key_digest",
         "application_submissions.contact_key_digest",
+        // The same digest, counting one day of confirmation emails to an address (A9).
+        "confirmation_email_windows.contact_key_digest",
         // Which kind of key it is, `email` or `phone`: no key material.
         "application_submissions.contact_key_kind",
         "login_throttle_windows.key_hash",
