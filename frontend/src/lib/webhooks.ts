@@ -116,7 +116,9 @@ export async function updateWebhookEndpoint(
 
 export async function deleteWebhookEndpoint(queryClient: QueryClient, id: string, client: ApiClient = apiClient) {
   await client.DELETE("/v1/webhook-endpoints/{endpoint_id}", { params: { path: { endpoint_id: id } } });
-  await refresh(queryClient);
+  // Only the list: an open delivery log of this endpoint would answer 404 if it were read again.
+  await queryClient.invalidateQueries({ queryKey: [...WEBHOOKS_QUERY_KEY, "list"] }).catch(() => undefined);
+  queryClient.removeQueries({ queryKey: [...WEBHOOKS_QUERY_KEY, "deliveries", id] });
 }
 
 export async function sendWebhookTest(queryClient: QueryClient, id: string, client: ApiClient = apiClient) {

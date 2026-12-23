@@ -1,9 +1,15 @@
-import { QueryClient } from "@tanstack/react-query";
+import { InfiniteQueryObserver, QueryClient } from "@tanstack/react-query";
 
 import { describe, expect, it, vi } from "vitest";
 
 import type { ApiClient } from "./api-client";
-import { createWebhookEndpoint, known, URL_RULES, webhookDeliveriesQueryOptions } from "./webhooks";
+import {
+  createWebhookEndpoint,
+  deleteWebhookEndpoint,
+  known,
+  URL_RULES,
+  webhookDeliveriesQueryOptions,
+} from "./webhooks";
 
 describe("webhooks", () => {
   it("hands the secret to the caller and keeps it out of the caches", async () => {
@@ -15,6 +21,20 @@ describe("webhooks", () => {
 
     expect(onSecret).toHaveBeenCalledWith("whsec_once");
     expect(JSON.stringify(queryClient.getQueryCache().getAll())).not.toContain("whsec_once");
+  });
+
+  it("does not read the delivery log of a deleted endpoint again", async () => {
+    const queryClient = new QueryClient();
+    const GET = vi.fn().mockResolvedValue({ items: [], next_cursor: null });
+    const client = { GET, DELETE: vi.fn().mockResolvedValue(undefined) } as unknown as ApiClient;
+    const observer = new InfiniteQueryObserver(queryClient, webhookDeliveriesQueryOptions("e1", undefined, client));
+    const unsubscribe = observer.subscribe(() => undefined);
+    await vi.waitFor(() => expect(observer.getCurrentResult().isSuccess).toBe(true));
+
+    await deleteWebhookEndpoint(queryClient, "e1", client);
+
+    expect(GET).toHaveBeenCalledTimes(1);
+    unsubscribe();
   });
 
   it("asks for the next page with the cursor and the status filter", async () => {
