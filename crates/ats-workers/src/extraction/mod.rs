@@ -4,10 +4,14 @@
 //! environment and two pipes; [`child_main`] is the child's side, which isolates itself
 //! ([`sandbox`]) before it reads the first byte of the document.
 
+pub mod docx;
 mod launcher;
 pub mod sandbox;
+mod text;
 
 pub use launcher::{ChildError, Launcher, MAX_INPUT_BYTES, MAX_OUTPUT_BYTES, TIME_LIMIT};
+
+pub use text::{ExtractError, Extraction, MAX_CHARACTERS};
 
 use std::io::{Read, Write};
 

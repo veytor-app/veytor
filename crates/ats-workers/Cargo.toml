@@ -18,6 +18,10 @@ required-features = ["test-support"]
 
 [dependencies]
 ats-core = { path = "../ats-core", version = "0.1.0" }
+# DOCX packages and their XML parts, read in the extraction child (ADR 0016 A1). roxmltree
+# refuses a document type declaration, so there are no XML entities.
+roxmltree = "0.20"
+zip = { version = "2", default-features = false, features = ["deflate"] }
 # The webhook transport (ADR 0020 B4): one connection per attempt, to a checked address, with no
 # pool, proxy, or redirect. Every crate here is already in the tree.
 http-body-util = { workspace = true }

@@ -69,6 +69,12 @@ stored_names! {
     ReviewStatus { Accepted = "accepted", PendingReview = "pending_review", }
 }
 
+/// The thresholds of the hidden text rules (§6.2), shared by PDF and DOCX. Below
+/// `MIN_CONTRAST_RATIO`, `MIN_EFFECTIVE_SIZE_PT` or `MIN_HORIZONTAL_SCALE`, a glyph is hidden.
+pub const MIN_CONTRAST_RATIO: f64 = 1.5;
+pub const MIN_EFFECTIVE_SIZE_PT: f64 = 4.0;
+pub const MIN_HORIZONTAL_SCALE: f64 = 0.20;
+
 /// One entry of `resume_parses.page_map`: a page's span in the source text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
