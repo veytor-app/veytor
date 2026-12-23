@@ -4,12 +4,10 @@
 //! after the period, `$5` `as_of`, and, for the cohort and the fills, `$6` a job or `NULL`. No
 //! statement reads the database clock (ADR 0021 A1).
 
-/// The cohort: the applications created in the period, each with its creation time, first hire
-/// time, furthest active position, and furthest default stage key as a rank (`applied` 1 to
-/// `offer` 4, `hired` 5). Opens a `WITH` list and ends with the `progress` entry.
-///
-/// Transitions are read from the units' stages, one index range per stage.
-macro_rules! cohort {
+/// The stages of the units (and of the job `$6`), each with the furthest default stage key at or
+/// before it as a rank (`applied` 1 to `offer` 4, `hired` 5). Opens a `WITH` list and ends
+/// inside the `stages` entry, before its closing parenthesis.
+macro_rules! stages {
     () => {
         r"WITH stages AS MATERIALIZED (
     SELECT s.id, s.business_unit_id, s.job_id, s.category, s.default_key, s.name, s.position,
@@ -29,7 +27,20 @@ macro_rules! cohort {
     FROM pipeline_stages s
     WHERE /*tenant*/s.organization_id = $1 AND s.business_unit_id = ANY($2)
       AND ($6::uuid IS NULL OR s.job_id = $6)
-), moves AS (
+"
+    };
+}
+
+/// The cohort: the applications created in the period, each with its creation time, first hire
+/// time, furthest active position, and furthest default stage key as a rank (`applied` 1 to
+/// `offer` 4, `hired` 5). Opens a `WITH` list and ends with the `progress` entry.
+///
+/// Transitions are read from the units' stages, one index range per stage.
+macro_rules! cohort {
+    () => {
+        concat!(
+            crate::analytics::sql::stages!(),
+            r"), moves AS (
     SELECT t.application_id, s.business_unit_id, s.job_id, s.category, s.position, s.rank,
            t.from_stage_id, t.moved_at
     FROM stages s
@@ -50,6 +61,7 @@ macro_rules! cohort {
     GROUP BY application_id, business_unit_id, job_id
     HAVING min(moved_at) FILTER (WHERE from_stage_id IS NULL) < $4::text::timestamptz
 )"
+        )
     };
 }
 
@@ -112,4 +124,4 @@ macro_rules! duration_in_days {
     };
 }
 
-pub(super) use {cohort, duration_in_days, fills, hires};
+pub(super) use {cohort, duration_in_days, fills, hires, stages};

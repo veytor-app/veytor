@@ -589,7 +589,10 @@ fn every_drilldown_lists_as_many_applications_as_its_number() {
                         let mut seen = std::collections::BTreeSet::new();
                         let mut previous = None;
                         loop {
+                            let before = snapshot.statements();
                             let page = drilldown(&mut snapshot, &ask).await.unwrap();
+                            // The total and the page, and the bars of a job's funnel.
+                            prop_assert!(snapshot.statements() - before <= 3, "{:?}", &ask);
                             prop_assert_eq!(page.total, total, "{:?}", &ask);
                             for item in &page.items {
                                 let key = (item.event_at, item.application_id);

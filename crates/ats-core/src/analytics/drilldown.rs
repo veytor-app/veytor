@@ -7,9 +7,9 @@ use jiff::Timestamp;
 use jiff::civil::date;
 use uuid::Uuid;
 
-use super::dashboards::{ORGANIZATION_BARS, Scope, job_bars};
+use super::dashboards::{ORGANIZATION_BARS, Query, Scope, job_bars};
 use super::period::midnight;
-use super::sql::cohort;
+use super::sql::stages;
 use super::{AnalyticsError, AnalyticsSnapshot, Dashboard, DashboardRequest};
 use crate::repo::applications::Cursor;
 
@@ -113,17 +113,17 @@ pub struct DrilldownPage {
 
 /// Which applications of the cohort a bar counts.
 #[derive(Debug, Default)]
-struct Selection {
-    job: Option<Uuid>,
-    min_rank: Option<i32>,
-    below_rank: Option<i32>,
-    min_position: Option<String>,
-    below_position: Option<String>,
-    hired: bool,
-    not_hired: bool,
-    source: Option<String>,
+pub(super) struct Selection {
+    pub(super) job: Option<Uuid>,
+    pub(super) min_rank: Option<i32>,
+    pub(super) below_rank: Option<i32>,
+    pub(super) min_position: Option<String>,
+    pub(super) below_position: Option<String>,
+    pub(super) hired: bool,
+    pub(super) not_hired: bool,
+    pub(super) source: Option<String>,
     /// The bar counts the hire, so the list is ordered by hire time.
-    at_hire: bool,
+    pub(super) at_hire: bool,
 }
 
 /// The reach of one funnel bar: what the cohort must satisfy to count in it.
@@ -271,97 +271,270 @@ async fn selection(
     }
 }
 
-pub(super) const PAGE: &str = concat!(
-    cohort!(),
-    r#", bar AS MATERIALIZED (
-    SELECT p.application_id, p.business_unit_id, p.job_id, p.created_at,
-           CASE WHEN $14 THEN p.hired_at ELSE p.created_at END AS event_at
-    FROM progress p
-    LEFT JOIN applications a ON $13::text IS NOT NULL AND a.organization_id = $1
-        AND a.business_unit_id = p.business_unit_id AND a.job_id = p.job_id
-        AND a.id = p.application_id
-    WHERE ($7::int IS NULL OR p.rank >= $7)
-      AND ($8::int IS NULL OR coalesce(p.rank, 0) < $8)
-      AND ($9::text IS NULL OR p.hired_at IS NOT NULL OR p.furthest >= $9 COLLATE "C")
-      AND ($10::text IS NULL OR (p.hired_at IS NULL AND coalesce(p.furthest < $10 COLLATE "C", true)))
-      AND (NOT $11 OR p.hired_at IS NOT NULL)
-      AND (NOT $12 OR p.hired_at IS NULL)
-      AND ($13::text IS NULL OR a.source = $13)
-)
-SELECT (SELECT count(*) FROM bar) AS total, page.*
-FROM (SELECT) AS one
-LEFT JOIN LATERAL (
-    SELECT b.application_id, b.business_unit_id, b.job_id, j.title, a.candidate_id, c.full_name,
-           c.anonymized_at IS NOT NULL AS anonymized, s.id AS stage_id, s.name AS stage_name,
-           s.default_key, s.category, a.source,
-           (extract(epoch FROM b.created_at) * 1000000)::bigint AS created_micros,
-           (extract(epoch FROM b.event_at) * 1000000)::bigint AS event_micros
-    FROM (
-        SELECT * FROM bar
-        WHERE $15::text IS NULL OR (event_at, application_id) > ($15::text::timestamptz, $16::uuid)
-        ORDER BY event_at, application_id
-        LIMIT $17
-    ) b
+/// A value of a drill-down statement after `$6`.
+#[derive(Debug, Clone)]
+pub(super) enum Value {
+    Rank(i32),
+    Text(String),
+    Id(Uuid),
+    Count(i64),
+}
+
+/// The two statements of one drill-down, built from fixed fragments so that an unused filter is
+/// not in them. Both bind `$1` to `$6` as the cohort does, then `values` in order; the page
+/// statement also binds `page_values`.
+#[derive(Debug)]
+pub(super) struct Statements {
+    pub(super) total: String,
+    pub(super) page: String,
+    pub(super) values: Vec<Value>,
+    pub(super) page_values: Vec<Value>,
+}
+
+/// The transitions of the scope's applications into the stages `{predicate}` selects, since the
+/// period began.
+fn moves_into(predicate: &str) -> String {
+    format!(
+        "SELECT t.application_id FROM stages s
     CROSS JOIN LATERAL (
-        SELECT source, candidate_id, current_stage_id FROM applications
-        WHERE /*tenant*/organization_id = $1 AND business_unit_id = b.business_unit_id
-          AND job_id = b.job_id AND id = b.application_id
-        LIMIT 1
-    ) a
-    JOIN jobs j ON j.organization_id = $1 AND j.business_unit_id = b.business_unit_id AND j.id = b.job_id
-    JOIN candidates c ON c.organization_id = $1 AND c.business_unit_id = b.business_unit_id
-        AND c.id = a.candidate_id
-    JOIN pipeline_stages s ON s.organization_id = $1 AND s.business_unit_id = b.business_unit_id
-        AND s.job_id = b.job_id AND s.id = a.current_stage_id
-) page ON true
-ORDER BY page.event_micros, page.application_id"#
-);
+        SELECT application_id FROM stage_transitions
+        WHERE /*tenant*/organization_id = $1 AND business_unit_id = s.business_unit_id
+          AND to_stage_id = s.id AND moved_at >= $3::text::timestamptz
+          AND moved_at <= $5::text::timestamptz
+        OFFSET 0
+    ) t
+    WHERE {predicate}"
+    )
+}
+
+const HIRED: &str = "s.category = 'hired'";
+
+/// The stages at or after a position of a job's board. A hired stage is after every position.
+fn from_position(placeholder: &str) -> String {
+    format!(
+        r#"(s.category = 'hired' OR (s.category = 'active' AND s.position >= {placeholder} COLLATE "C"))"#
+    )
+}
+
+/// The statements of a selection. The base set is the creation transitions of the period (ADR
+/// 0021 A1: the cohort); "reached" is a semi-join on the transitions into a qualifying stage and
+/// "below" an anti-join on the same set.
+pub(super) fn statements(selection: &Selection, cursor: Option<Cursor>, limit: i64) -> Statements {
+    let mut values = Vec::new();
+    let bind = |values: &mut Vec<Value>, value: Value| {
+        values.push(value);
+        format!("${}", 6 + values.len())
+    };
+
+    // Every threshold a bar requires together with another is implied by the narrower one.
+    // A list ordered by hire time is joined to the hires, which is its requirement, so nothing is
+    // bound for it: every bound value is referenced by the statement.
+    let required = if selection.hired || selection.at_hire {
+        Some(HIRED.to_owned())
+    } else if let Some(rank) = selection.min_rank {
+        Some(format!(
+            "s.rank >= {}",
+            bind(&mut values, Value::Rank(rank))
+        ))
+    } else {
+        selection
+            .min_position
+            .clone()
+            .map(|position| from_position(&bind(&mut values, Value::Text(position))))
+    };
+    let excluded = if selection.not_hired {
+        Some(HIRED.to_owned())
+    } else if let Some(rank) = selection.below_rank {
+        Some(format!(
+            "s.rank >= {}",
+            bind(&mut values, Value::Rank(rank))
+        ))
+    } else {
+        selection
+            .below_position
+            .clone()
+            .map(|position| from_position(&bind(&mut values, Value::Text(position))))
+    };
+
+    let mut sql = format!(
+        "{}), created AS (
+    SELECT t.application_id, s.business_unit_id, s.job_id, s.id AS stage_id, t.moved_at AS created_at
+    FROM stages s
+    CROSS JOIN LATERAL (
+        SELECT application_id, moved_at FROM stage_transitions
+        WHERE /*tenant*/organization_id = $1 AND business_unit_id = s.business_unit_id
+          AND to_stage_id = s.id AND from_stage_id IS NULL
+          AND moved_at >= $3::text::timestamptz AND moved_at < $4::text::timestamptz
+          AND moved_at <= $5::text::timestamptz
+        OFFSET 0
+    ) t
+)",
+        stages!()
+    );
+
+    // The hire time is needed only when the list is ordered by it, and then it is the filter.
+    let event_at = if selection.at_hire {
+        sql.push_str(&format!(
+            ", matched AS (
+    SELECT c.*, h.hired_at AS event_at
+    FROM created c
+    JOIN (
+        SELECT t.application_id, min(t.moved_at) AS hired_at FROM stages s
+        CROSS JOIN LATERAL (
+            SELECT application_id, moved_at FROM stage_transitions
+            WHERE /*tenant*/organization_id = $1 AND business_unit_id = s.business_unit_id
+              AND to_stage_id = s.id AND moved_at >= $3::text::timestamptz
+              AND moved_at <= $5::text::timestamptz
+            OFFSET 0
+        ) t
+        WHERE {HIRED}
+        GROUP BY t.application_id
+    ) h ON h.application_id = c.application_id
+)"
+        ));
+        "m.event_at"
+    } else {
+        match &required {
+            // An application created in a qualifying stage needs no lookup.
+            Some(predicate) => sql.push_str(&format!(
+                ", matched AS (
+    SELECT c.* FROM created c
+    WHERE c.stage_id IN (SELECT s.id FROM stages s WHERE {predicate})
+    UNION ALL
+    SELECT c.* FROM created c
+    WHERE c.stage_id NOT IN (SELECT s.id FROM stages s WHERE {predicate})
+      AND EXISTS (SELECT 1 FROM ({}) AS reached WHERE reached.application_id = c.application_id)
+)",
+                moves_into(predicate)
+            )),
+            None => sql.push_str(", matched AS (SELECT * FROM created)"),
+        }
+        "m.created_at"
+    };
+
+    let source = selection.source.clone().map(|source| {
+        format!(
+            "
+    JOIN applications a ON a.organization_id = $1 AND a.business_unit_id = m.business_unit_id
+        AND a.job_id = m.job_id AND a.id = m.application_id AND a.source = {}",
+            bind(&mut values, Value::Text(source))
+        )
+    });
+    sql.push_str(&format!(
+        ", bar AS (
+    SELECT m.application_id, m.business_unit_id, m.job_id, m.created_at, {event_at} AS event_at
+    FROM matched m{}",
+        source.unwrap_or_default()
+    ));
+    if let Some(predicate) = excluded {
+        sql.push_str(&format!(
+            "
+    WHERE NOT EXISTS (SELECT 1 FROM ({}) AS passed WHERE passed.application_id = m.application_id)",
+            moves_into(&predicate)
+        ));
+    }
+    sql.push_str("\n)");
+
+    let total = format!("{sql} SELECT count(*) FROM bar");
+
+    let mut page_values = Vec::new();
+    let mut page_bind = |value: Value| {
+        page_values.push(value);
+        format!("${}", 6 + values.len() + page_values.len())
+    };
+    let after = cursor
+        .map(|cursor| {
+            let time = page_bind(Value::Text(cursor.entered_at.to_string()));
+            let id = page_bind(Value::Id(cursor.application));
+            format!("WHERE (event_at, application_id) > ({time}::text::timestamptz, {id}::uuid)")
+        })
+        .unwrap_or_default();
+    let limit = page_bind(Value::Count(limit));
+    let page = format!(
+        "{sql}
+SELECT b.application_id, b.business_unit_id, b.job_id, j.title, a.candidate_id, c.full_name,
+       c.anonymized_at IS NOT NULL AS anonymized, s.id AS stage_id, s.name AS stage_name,
+       s.default_key, s.category, a.source,
+       (extract(epoch FROM b.created_at) * 1000000)::bigint AS created_micros,
+       (extract(epoch FROM b.event_at) * 1000000)::bigint AS event_micros
+FROM (
+    SELECT * FROM bar
+    {after}
+    ORDER BY event_at, application_id
+    LIMIT {limit}
+) b
+CROSS JOIN LATERAL (
+    SELECT source, candidate_id, current_stage_id FROM applications
+    WHERE /*tenant*/organization_id = $1 AND business_unit_id = b.business_unit_id
+      AND job_id = b.job_id AND id = b.application_id
+    LIMIT 1
+) a
+JOIN jobs j ON j.organization_id = $1 AND j.business_unit_id = b.business_unit_id AND j.id = b.job_id
+JOIN candidates c ON c.organization_id = $1 AND c.business_unit_id = b.business_unit_id
+    AND c.id = a.candidate_id
+JOIN pipeline_stages s ON s.organization_id = $1 AND s.business_unit_id = b.business_unit_id
+    AND s.job_id = b.job_id AND s.id = a.current_stage_id
+ORDER BY b.event_at, b.application_id"
+    );
+    Statements {
+        total,
+        page,
+        values,
+        page_values,
+    }
+}
 
 #[derive(sqlx::FromRow)]
 struct Row {
-    total: i64,
-    application_id: Option<Uuid>,
-    business_unit_id: Option<Uuid>,
-    job_id: Option<Uuid>,
-    title: Option<String>,
-    candidate_id: Option<Uuid>,
+    application_id: Uuid,
+    business_unit_id: Uuid,
+    job_id: Uuid,
+    title: String,
+    candidate_id: Uuid,
     full_name: Option<String>,
-    anonymized: Option<bool>,
-    stage_id: Option<Uuid>,
+    anonymized: bool,
+    stage_id: Uuid,
     stage_name: Option<String>,
     default_key: Option<String>,
-    category: Option<String>,
-    source: Option<String>,
-    created_micros: Option<i64>,
-    event_micros: Option<i64>,
+    category: String,
+    source: String,
+    created_micros: i64,
+    event_micros: i64,
 }
 
-fn item(row: Row) -> Option<Result<DrilldownItem, sqlx::Error>> {
-    let application_id = row.application_id?;
-    let time = |micros: Option<i64>| {
-        micros
-            .and_then(|micros| Timestamp::from_microsecond(micros).ok())
-            .ok_or_else(|| sqlx::Error::Decode("invalid drill-down time".into()))
+fn item(row: Row) -> Result<DrilldownItem, sqlx::Error> {
+    let time = |micros: i64| {
+        Timestamp::from_microsecond(micros)
+            .map_err(|_| sqlx::Error::Decode("invalid drill-down time".into()))
     };
-    Some((|| {
-        let missing = || sqlx::Error::Decode("incomplete drill-down row".into());
-        Ok(DrilldownItem {
-            application_id,
-            business_unit_id: row.business_unit_id.ok_or_else(missing)?,
-            job_id: row.job_id.ok_or_else(missing)?,
-            job_title: row.title.ok_or_else(missing)?,
-            candidate_id: row.candidate_id.ok_or_else(missing)?,
-            full_name: row.full_name,
-            anonymized: row.anonymized.ok_or_else(missing)?,
-            stage_id: row.stage_id.ok_or_else(missing)?,
-            stage_name: row.stage_name,
-            stage_default_key: row.default_key,
-            stage_category: row.category.ok_or_else(missing)?,
-            source: row.source.ok_or_else(missing)?,
-            created_at: time(row.created_micros)?,
-            event_at: time(row.event_micros)?,
-        })
-    })())
+    Ok(DrilldownItem {
+        application_id: row.application_id,
+        business_unit_id: row.business_unit_id,
+        job_id: row.job_id,
+        job_title: row.title,
+        candidate_id: row.candidate_id,
+        full_name: row.full_name,
+        anonymized: row.anonymized,
+        stage_id: row.stage_id,
+        stage_name: row.stage_name,
+        stage_default_key: row.default_key,
+        stage_category: row.category,
+        source: row.source,
+        created_at: time(row.created_micros)?,
+        event_at: time(row.event_micros)?,
+    })
+}
+
+fn bind<'q, T>(mut query: Query<'q, T>, values: &[Value]) -> Query<'q, T> {
+    for value in values {
+        query = match value {
+            Value::Rank(rank) => query.bind(*rank),
+            Value::Text(text) => query.bind(text.clone()),
+            Value::Id(id) => query.bind(*id),
+            Value::Count(count) => query.bind(*count),
+        };
+    }
+    query
 }
 
 /// The list behind a bar. `total` is the number on the bar for the same filters and snapshot.
@@ -372,27 +545,23 @@ pub async fn drilldown(
     let scope = Scope::new(snapshot, &request.filters.units, request.filters.period);
     let selection = selection(snapshot, &scope, request).await?;
     let limit = usize::from(request.limit);
-    let rows: Vec<Row> = scope
-        .bind(sqlx::query_as(PAGE))
-        .bind(selection.job)
-        .bind(selection.min_rank)
-        .bind(selection.below_rank)
-        .bind(selection.min_position)
-        .bind(selection.below_position)
-        .bind(selection.hired)
-        .bind(selection.not_hired)
-        .bind(selection.source)
-        .bind(selection.at_hire)
-        .bind(request.cursor.map(|cursor| cursor.entered_at.to_string()))
-        .bind(request.cursor.map(|cursor| cursor.application))
-        .bind(i64::from(request.limit) + 1)
-        .fetch_all(snapshot.statement("drilldown"))
+    let statements = statements(&selection, request.cursor, i64::from(request.limit) + 1);
+    let total_query = scope
+        .bind(sqlx::query_as(&statements.total))
+        .bind(selection.job);
+    let (total,): (i64,) = bind(total_query, &statements.values)
+        .fetch_one(snapshot.statement("drilldown"))
         .await?;
-    let total = rows.first().map_or(0, |row| row.total);
-    let mut items = rows
-        .into_iter()
-        .filter_map(item)
-        .collect::<Result<Vec<_>, _>>()?;
+    let page_query = scope
+        .bind(sqlx::query_as(&statements.page))
+        .bind(selection.job);
+    let rows: Vec<Row> = bind(
+        bind(page_query, &statements.values),
+        &statements.page_values,
+    )
+    .fetch_all(snapshot.statement("drilldown"))
+    .await?;
+    let mut items = rows.into_iter().map(item).collect::<Result<Vec<_>, _>>()?;
     let more = items.len() > limit;
     items.truncate(limit);
     let next_cursor = items

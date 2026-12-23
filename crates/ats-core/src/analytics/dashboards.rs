@@ -577,19 +577,14 @@ async fn sourcing(
 }
 
 /// The active consents of `as_of` (`$3` the period start, `$4` its end, `$5` `as_of`), and what
-/// the ledger recorded in the period. The predicate accepts only the latest row of a candidate
-/// and purpose, which the ledger's unique key makes one row, so it is asked of the grants and the
-/// talent pool and the `active` counts come from one pass, which parallel workers share.
+/// the ledger recorded in the period. The talent pool and the `active` counts come from one pass
+/// over `veytor_active_consents`, the set-based form of the consent predicate (ADR 0012 §5).
 pub(super) const CONSENTS: &str = "
 WITH purposes (purpose, ordinal) AS (
     VALUES ('ai_scoring', 1), ('interview_recording', 2), ('talent_pool', 3)
 ), active AS MATERIALIZED (
-    SELECT c.candidate_id, c.purpose
-    FROM privacy_consents c
-    WHERE /*tenant*/c.organization_id = $1 AND c.business_unit_id = ANY($2)
-      AND c.action = 'granted'
-      AND talvoro_consent_active($1, c.business_unit_id, c.candidate_id, c.purpose, c.id,
-                                 $5::text::timestamptz)
+    SELECT candidate_id, purpose
+    FROM veytor_active_consents($1, $2, $5::text::timestamptz)
 ), counted AS (
     SELECT purpose, count(*) AS n FROM active GROUP BY purpose
 ), pool AS (

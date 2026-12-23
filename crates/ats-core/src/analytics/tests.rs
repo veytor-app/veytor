@@ -1,6 +1,7 @@
 //! The read path's guarantees (ADR 0021 A1): a read-only snapshot, a statement ceiling, no
 //! database clock, and plans that read by index.
 
+use crate::repo::applications::Cursor;
 use std::time::Duration;
 
 use serde_json::Value;
@@ -187,6 +188,26 @@ fn nodes<'a>(node: &'a Value, into: &mut Vec<&'a Value>) {
     }
 }
 
+fn assert_read_by_index(plan: &Value, sql: &str, reads_transitions: bool) {
+    let mut all = Vec::new();
+    nodes(&plan[0]["Plan"], &mut all);
+    for node in &all {
+        let relation = node["Relation Name"].as_str().unwrap_or_default();
+        assert!(
+            !(node["Node Type"] == "Seq Scan"
+                && ["stage_transitions", "applications", "candidates"].contains(&relation)),
+            "a sequential scan of {relation}: {sql}\n{plan:#}"
+        );
+    }
+    if reads_transitions {
+        assert!(
+            all.iter()
+                .any(|node| node["Index Name"] == "stage_transitions_analytics_idx"),
+            "{sql}\n{plan:#}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn every_statement_reads_by_index() {
     let (database, pool) = database().await;
@@ -210,7 +231,6 @@ async fn every_statement_reads_by_index() {
         Period,
         AsOf,
         Organization,
-        Page,
     }
     let statements = [
         (dashboards::COHORT, Binds::Cohort, true),
@@ -221,7 +241,6 @@ async fn every_statement_reads_by_index() {
         (dashboards::HIRES_PER_WEEK, Binds::Cohort, true),
         (dashboards::JOBS, Binds::Cohort, true),
         (dashboards::SOURCES, Binds::Cohort, true),
-        (drilldown::PAGE, Binds::Page, true),
         (dashboards::OPEN_JOBS, Binds::Units, false),
         (dashboards::CONSENTS, Binds::Period, false),
         (dashboards::PRIVACY_REQUESTS, Binds::Period, false),
@@ -258,43 +277,77 @@ async fn every_statement_reads_by_index() {
             Binds::Units => query.bind(units.clone()),
             Binds::AsOf => query.bind(units.clone()).bind(as_of),
             Binds::Organization => query.bind(as_of),
-            Binds::Page => period(query, &units)
-                .bind(None::<Uuid>)
-                .bind(Some(1))
-                .bind(None::<i32>)
-                .bind(None::<String>)
-                .bind(None::<String>)
-                .bind(false)
-                .bind(false)
-                .bind(None::<String>)
-                .bind(false)
-                .bind(None::<String>)
-                .bind(None::<Uuid>)
-                .bind(51_i64),
         };
         let row = query
             .fetch_one(read.connection_for_tests())
             .await
             .unwrap_or_else(|error| panic!("{error}: {sql}"));
         let plan: Value = row.get(0);
-        let mut all = Vec::new();
-        nodes(&plan[0]["Plan"], &mut all);
-        for node in &all {
-            let relation = node["Relation Name"].as_str().unwrap_or_default();
-            assert!(
-                !(node["Node Type"] == "Seq Scan"
-                    && ["stage_transitions", "applications", "candidates"].contains(&relation)),
-                "a sequential scan of {relation}: {sql}\n{plan:#}"
-            );
-        }
-        if reads_transitions {
-            assert!(
-                all.iter()
-                    .any(|node| node["Index Name"] == "stage_transitions_analytics_idx"),
-                "{sql}\n{plan:#}"
-            );
+        assert_read_by_index(&plan, sql, reads_transitions);
+    }
+
+    // The drill-down builds its statements from the selection: none, a required threshold with
+    // an excluded one and a source, and the list ordered by hire time.
+    let selections = [
+        drilldown::Selection::default(),
+        drilldown::Selection {
+            min_rank: Some(3),
+            below_rank: Some(4),
+            source: Some("staff".to_owned()),
+            ..drilldown::Selection::default()
+        },
+        drilldown::Selection {
+            hired: true,
+            at_hire: true,
+            ..drilldown::Selection::default()
+        },
+    ];
+    let cursor = Cursor {
+        entered_at: "2026-02-01T00:00:00Z".parse().unwrap(),
+        application: Uuid::nil(),
+    };
+    for selection in selections {
+        let built = drilldown::statements(&selection, Some(cursor), 51);
+        for (sql, values) in [
+            (&built.total, built.values.clone()),
+            (
+                &built.page,
+                [built.values.clone(), built.page_values.clone()].concat(),
+            ),
+        ] {
+            let explain = format!("EXPLAIN (FORMAT JSON) {sql}");
+            let mut query = sqlx::query(&explain)
+                .bind(small)
+                .bind(units.clone())
+                .bind("2026-01-15T00:00:00Z")
+                .bind("2026-03-01T00:00:00Z")
+                .bind("2026-03-01T00:00:00Z")
+                .bind(None::<Uuid>);
+            for value in values {
+                query = match value {
+                    drilldown::Value::Rank(rank) => query.bind(rank),
+                    drilldown::Value::Text(text) => query.bind(text),
+                    drilldown::Value::Id(id) => query.bind(id),
+                    drilldown::Value::Count(count) => query.bind(count),
+                };
+            }
+            let row = query
+                .fetch_one(read.connection_for_tests())
+                .await
+                .unwrap_or_else(|error| panic!("{error}: {sql}"));
+            assert_read_by_index(&row.get(0), sql, true);
         }
     }
+
+    // The base set of the drill-down: one creation transition for each application (ADR 0021 A1).
+    let (applications, creations, created): (i64, i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM applications), count(*), count(DISTINCT application_id)
+         FROM stage_transitions WHERE from_stage_id IS NULL",
+    )
+    .fetch_one(read.connection_for_tests())
+    .await
+    .unwrap();
+    assert_eq!((creations, created), (applications, applications));
     drop(read);
     pool.close().await;
     drop(database);
