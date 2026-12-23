@@ -88,6 +88,7 @@ mod recording {
     pub struct RecordingWebhookTransport {
         state: Mutex<State>,
         before_admission: Mutex<Option<Hook>>,
+        after_admission: Mutex<Option<Hook>>,
     }
 
     impl RecordingWebhookTransport {
@@ -114,6 +115,15 @@ mod recording {
         {
             *self.before_admission.lock().unwrap() = Some(Arc::new(move || Box::pin(hook())));
         }
+
+        /// Runs `hook` once, after admission and before the answer.
+        pub fn after_admission<F, Fut>(&self, hook: F)
+        where
+            F: Fn() -> Fut + Send + Sync + 'static,
+            Fut: Future<Output = ()> + Send + 'static,
+        {
+            *self.after_admission.lock().unwrap() = Some(Arc::new(move || Box::pin(hook())));
+        }
     }
 
     impl WebhookTransport for RecordingWebhookTransport {
@@ -129,6 +139,10 @@ mod recording {
                 }
                 if !admission.admit().await {
                     return Outcome::NotAdmitted;
+                }
+                let hook = self.after_admission.lock().unwrap().take();
+                if let Some(hook) = hook {
+                    hook().await;
                 }
                 let mut state = self.state.lock().unwrap();
                 state.sent.push(attempt.clone());

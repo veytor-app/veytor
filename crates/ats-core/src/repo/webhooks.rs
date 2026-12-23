@@ -242,7 +242,7 @@ pub async fn insert_endpoint(
     now: Timestamp,
 ) -> Result<EndpointRow, DbError> {
     let organization = tx.organization_id().as_uuid();
-    Ok(sqlx::query_as(&tenant_sql(INSERT_ENDPOINT))
+    Ok(sqlx::query_as(INSERT_ENDPOINT)
         .bind(organization)
         .bind(id.as_uuid())
         .bind(fields.url)
@@ -371,7 +371,7 @@ pub async fn insert_event(
     now: Timestamp,
 ) -> Result<(), DbError> {
     let organization = tx.organization_id().as_uuid();
-    sqlx::query(&tenant_sql(INSERT_EVENT))
+    sqlx::query(INSERT_EVENT)
         .bind(organization)
         .bind(id.as_uuid())
         .bind(business_unit_id.map(BusinessUnitId::as_uuid))
@@ -402,7 +402,7 @@ pub async fn insert_delivery(
     now: Timestamp,
 ) -> Result<(), DbError> {
     let organization = tx.organization_id().as_uuid();
-    sqlx::query(&tenant_sql(INSERT_DELIVERY))
+    sqlx::query(INSERT_DELIVERY)
         .bind(organization)
         .bind(id.as_uuid())
         .bind(endpoint.as_uuid())
