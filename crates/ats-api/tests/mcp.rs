@@ -66,6 +66,55 @@ async fn rows(app: &AuthApp, table: &str) -> Vec<String> {
     testing::snapshot(&app.pool, table).await
 }
 
+async fn unrevoked_keys(app: &AuthApp) -> usize {
+    rows(app, "api_keys")
+        .await
+        .iter()
+        .filter(|row| row.contains("\"revoked_at\": null"))
+        .count()
+}
+
+/// A key creation with `session`, stopped after it verified the password and before its write.
+struct HeldCreation {
+    release: mpsc::Sender<()>,
+    task: tokio::task::JoinHandle<common::TestResponse>,
+}
+
+impl HeldCreation {
+    async fn start(app: &AuthApp, session: String) -> Self {
+        let (reached_tx, reached_rx) = mpsc::channel();
+        let (release, release_rx) = mpsc::channel();
+        let router = ats_api::app::router(
+            common::state(app.pool.clone())
+                .with_clock(app.clock.clone())
+                .with_auth(ats_api::app::AuthConfig {
+                    public_origin: Some(ORIGIN.to_owned()),
+                    ..ats_api::app::AuthConfig::default()
+                })
+                .with_passwords(Arc::new(HeldVerification::new(reached_tx, release_rx))),
+            ats_api::app::LayerConfig::default(),
+        );
+        let body = json!({
+            "name": "raced",
+            "expires_at": in_days(app, 30),
+            "current_password": PASSWORD,
+        });
+        let task = tokio::spawn(async move {
+            call(&router, "POST", "/v1/me/mcp-keys", &session, Some(body)).await
+        });
+        tokio::task::spawn_blocking(move || reached_rx.recv())
+            .await
+            .unwrap()
+            .expect("the creation verified the password");
+        Self { release, task }
+    }
+
+    async fn finish(self) -> common::TestResponse {
+        self.release.send(()).unwrap();
+        self.task.await.unwrap()
+    }
+}
+
 #[tokio::test]
 async fn a_key_is_shown_once_listed_by_prefix_and_told_by_email() {
     let email = Arc::new(RecordingEmailSender::new());
@@ -318,9 +367,11 @@ async fn revoked_expired_deactivated_and_mixed_credentials_do_not_authenticate()
     )
     .await;
     assert_eq!(response.status, 204, "{}", response.text);
-    // Without an `Origin`, a key that does not authenticate is refused by the `Origin` check,
-    // as on every route; with the public one, by authentication.
-    assert_eq!(ping(&app, &revoked).await, 403);
+    // An agent sends no `Origin`: a key that does not authenticate is refused by authentication,
+    // with or without the public one.
+    assert_eq!(ping(&app, &revoked).await, 401);
+    let unknown = format!("tlv_{}_{}", "0".repeat(12), "0".repeat(43));
+    assert_eq!(ping(&app, &unknown).await, 401);
     let bearer = format!("Bearer {revoked}");
     let headers = [
         ("authorization", bearer.as_str()),
@@ -360,6 +411,8 @@ async fn revoked_expired_deactivated_and_mixed_credentials_do_not_authenticate()
     )
     .await;
     assert_eq!(response.status, 401, "{}", response.text);
+    // A key beside a cookie never falls back to the session.
+    assert_eq!(status(("cookie", &cookie)).await, 401);
     assert_eq!(status(("origin", "https://rebound.example")).await, 403);
     assert_eq!(status(("origin", ORIGIN)).await, 200);
 
@@ -439,13 +492,13 @@ async fn revoked_expired_deactivated_and_mixed_credentials_do_not_authenticate()
         let uri = format!("/v1/users/{}/{action}", user_id.as_uuid());
         let response = call(&app.router, "POST", &uri, &acme.session, None).await;
         assert_eq!(response.status, 200, "{}", response.text);
-        assert_eq!(ping(&app, &live).await, 403);
+        assert_eq!(ping(&app, &live).await, 401);
     }
 
     // Expiry is exact.
     let (_, key) = new_key(&app, &acme.session).await;
     app.clock.advance(Duration::from_secs(30 * 24 * 60 * 60));
-    assert_eq!(ping(&app, &key).await, 403);
+    assert_eq!(ping(&app, &key).await, 401);
 }
 
 #[tokio::test]
@@ -474,6 +527,23 @@ async fn a_password_change_and_a_reset_revoke_every_key_even_one_about_to_expire
     let app = AuthApp::new().await;
     let acme = org(&app, "acme-recovery").await;
     let (_, key) = new_key(&app, &acme.session).await;
+    // Another server's clock may already take this one as expired on the changing server.
+    let short = call(
+        &app.router,
+        "POST",
+        "/v1/me/mcp-keys",
+        &acme.session,
+        Some(json!({
+            "name": "short",
+            "expires_at": (ats_core::ai::Clock::now(app.clock.as_ref())
+                + jiff::SignedDuration::from_secs(60))
+            .to_string(),
+            "current_password": PASSWORD,
+        })),
+    )
+    .await;
+    assert_eq!(short.status, 201, "{}", short.text);
+    app.clock.advance(Duration::from_secs(61));
     let changed = call(
         &app.router,
         "POST",
@@ -483,7 +553,8 @@ async fn a_password_change_and_a_reset_revoke_every_key_even_one_about_to_expire
     )
     .await;
     assert_eq!(changed.status, 204, "{}", changed.text);
-    assert_eq!(ping(&app, &key).await, 403);
+    assert_eq!(unrevoked_keys(&app).await, 0);
+    assert_eq!(ping(&app, &key).await, 401);
 
     let back = call(
         &app.router,
@@ -510,13 +581,8 @@ async fn a_password_change_and_a_reset_revoke_every_key_even_one_about_to_expire
     )
     .await;
     assert_eq!(confirmed.status, 204, "{}", confirmed.text);
-    let unrevoked = rows(&app, "api_keys")
-        .await
-        .iter()
-        .filter(|row| row.contains("\"revoked_at\": null"))
-        .count();
-    assert_eq!(unrevoked, 0);
-    assert_eq!(ping(&app, &key).await, 403);
+    assert_eq!(unrevoked_keys(&app).await, 0);
+    assert_eq!(ping(&app, &key).await, 401);
 }
 
 #[tokio::test]
@@ -942,30 +1008,7 @@ async fn a_password_change_between_verification_and_issue_refuses_the_key() {
         } else {
             session_for(&app.pool, acme.id, acme.owner).await
         };
-        let (reached_tx, reached_rx) = mpsc::channel();
-        let (release_tx, release_rx) = mpsc::channel();
-        let router = ats_api::app::router(
-            common::state(app.pool.clone())
-                .with_clock(app.clock.clone())
-                .with_auth(ats_api::app::AuthConfig {
-                    public_origin: Some(ORIGIN.to_owned()),
-                    ..ats_api::app::AuthConfig::default()
-                })
-                .with_passwords(Arc::new(HeldVerification::new(reached_tx, release_rx))),
-            ats_api::app::LayerConfig::default(),
-        );
-        let body = json!({
-            "name": "raced",
-            "expires_at": in_days(&app, 30),
-            "current_password": PASSWORD,
-        });
-        let task = tokio::spawn(async move {
-            call(&router, "POST", "/v1/me/mcp-keys", &creating, Some(body)).await
-        });
-        tokio::task::spawn_blocking(move || reached_rx.recv())
-            .await
-            .unwrap()
-            .expect("the creation verified the password");
+        let held = HeldCreation::start(&app, creating).await;
 
         let changed = call(
             &app.router,
@@ -978,12 +1021,68 @@ async fn a_password_change_between_verification_and_issue_refuses_the_key() {
         )
         .await;
         assert_eq!(changed.status, 204, "{}", changed.text);
-        release_tx.send(()).unwrap();
-
-        let response = task.await.unwrap();
+        let response = held.finish().await;
         assert_eq!(response.status, 401, "{}", response.text);
         assert_eq!(response.json()["type"], problem);
         assert!(rows(&app, "api_keys").await.is_empty());
+    }
+}
+
+/// A key creation that verified the password before a password reset committed issues nothing.
+#[tokio::test]
+async fn a_password_reset_between_verification_and_issue_refuses_the_key() {
+    let app = AuthApp::new().await;
+    let acme = org(&app, "acme-reset-race").await;
+    let held = HeldCreation::start(&app, acme.session.clone()).await;
+    let now = ats_core::ai::Clock::now(app.clock.as_ref());
+    let token = testing::insert_password_reset(&app.pool, acme.id, acme.owner, now).await;
+    let confirmed = send(
+        &app.router,
+        common::session_request(
+            "POST",
+            "/v1/auth/password-reset/confirm",
+            None,
+            Some(&json!({ "token": token.expose(), "new_password": "a third long password 7" })),
+        ),
+    )
+    .await;
+    assert_eq!(confirmed.status, 204, "{}", confirmed.text);
+    let response = held.finish().await;
+    assert_eq!(response.status, 401, "{}", response.text);
+    assert!(rows(&app, "api_keys").await.is_empty());
+}
+
+/// The archive of the caller's last qualifying unit and an issuance, in both orders (ADR 0020
+/// B1): an archive that commits first refuses the key; one that follows it succeeds as well.
+#[tokio::test]
+async fn an_archive_of_the_last_qualifying_unit_is_ordered_with_issuance() {
+    let app = AuthApp::new().await;
+    for (slug, archive_first) in [("acme-archive-first", true), ("acme-issue-first", false)] {
+        let acme = org(&app, slug).await;
+        let (_, session) = member(&app, &acme, BusinessUnitRole::Recruiter).await;
+        let uri = format!("/v1/business-units/{}/archive", acme.unit.as_uuid());
+        let archive = async || {
+            let response = call(&app.router, "POST", &uri, &acme.session, None).await;
+            assert_eq!(response.status, 200, "{}", response.text);
+        };
+        let held = HeldCreation::start(&app, session).await;
+        let response = if archive_first {
+            archive().await;
+            held.finish().await
+        } else {
+            let response = held.finish().await;
+            archive().await;
+            response
+        };
+        let keys = rows(&app, "api_keys").await.len();
+        if archive_first {
+            assert_eq!(response.status, 403, "{}", response.text);
+            assert_eq!(response.json()["type"], "urn:talvoro:problem:forbidden");
+            assert_eq!(keys, 0);
+        } else {
+            assert_eq!(response.status, 201, "{}", response.text);
+            assert_eq!(keys, 1);
+        }
     }
 }
 

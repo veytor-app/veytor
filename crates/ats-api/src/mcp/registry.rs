@@ -201,7 +201,15 @@ async fn create_job_draft(
     mut arguments: Map<String, Value>,
     trace_id: &str,
 ) -> Result<Value, ApiError> {
-    let unit = arguments
+    let unit = take_unit(&mut arguments)?;
+    let scope = BusinessUnitScope::for_unit(ctx.clone(), BusinessUnitId::from_uuid(unit)).await?;
+    let request: CreateJob = read(arguments)?;
+    answer(jobs::create_draft(state, &scope, request, trace_id).await?)
+}
+
+/// Removes `business_unit_id`, which the REST route takes from its path, from `arguments`.
+fn take_unit(arguments: &mut Map<String, Value>) -> Result<Uuid, ApiError> {
+    arguments
         .remove("business_unit_id")
         .as_ref()
         .and_then(Value::as_str)
@@ -211,10 +219,7 @@ async fn create_job_draft(
                 "/business_unit_id",
                 "This value is missing or has the wrong type.",
             )])
-        })?;
-    let scope = BusinessUnitScope::for_unit(ctx.clone(), BusinessUnitId::from_uuid(unit)).await?;
-    let request: CreateJob = read(arguments)?;
-    answer(jobs::create_draft(state, &scope, request, trace_id).await?)
+        })
 }
 
 /// The position after which a page starts: the `(opened_at, id)` of the last job returned. The
@@ -294,4 +299,189 @@ async fn list_open_jobs(
     let items = jobs::bodies(&mut tx, found).await?;
     tx.commit().await?;
     answer(OpenJobs { items, next_cursor })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Whether the catalog's schema of `tool` and its deserialization both say `valid`.
+    fn check(tool: &str, arguments: &Value, valid: bool) -> Result<(), String> {
+        let catalog = catalog();
+        let schema = catalog["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["name"] == tool)
+            .map(|entry| &entry["inputSchema"])
+            .unwrap();
+        let schema = jsonschema::options()
+            .should_validate_formats(true)
+            .build(schema)
+            .expect("every inputSchema compiles");
+        let mut members = arguments.as_object().unwrap().clone();
+        let deserialized = match tool {
+            LIST_OPEN_JOBS => read::<ListOpenJobs>(members).is_ok(),
+            _ => take_unit(&mut members).is_ok() && read::<CreateJob>(members).is_ok(),
+        };
+        let accepted = schema.is_valid(arguments);
+        if accepted == valid && deserialized == valid {
+            Ok(())
+        } else {
+            Err(format!(
+                "{tool} {arguments}: expected {valid}, schema {accepted}, \
+                 deserialization {deserialized}"
+            ))
+        }
+    }
+
+    /// ADR 0020 B2: the schema and deserialization accept and refuse the same arguments.
+    #[test]
+    fn each_input_schema_agrees_with_deserialization() {
+        let id = "00000000-0000-4000-8000-000000000001";
+        let mut failures = Vec::new();
+
+        for (arguments, valid) in [
+            (json!({}), true),
+            (
+                json!({ "business_unit_id": id, "cursor": "c", "limit": 1 }),
+                true,
+            ),
+            (json!({ "limit": 50 }), true),
+            (
+                json!({ "business_unit_id": null, "cursor": null, "limit": null }),
+                true,
+            ),
+            (json!({ "limit": 0 }), false),
+            (json!({ "limit": 51 }), false),
+            (json!({ "limit": "1" }), false),
+            (json!({ "limit": 1.5 }), false),
+            (json!({ "cursor": 1 }), false),
+            (json!({ "business_unit_id": "x" }), false),
+            (json!({ "page": 1 }), false),
+        ] {
+            failures.extend(check(LIST_OPEN_JOBS, &arguments, valid).err());
+        }
+
+        let draft = |extra: Value| {
+            let mut arguments = json!({ "business_unit_id": id, "title": "Data engineer" });
+            for (key, value) in extra.as_object().unwrap() {
+                arguments[key] = value.clone();
+            }
+            arguments
+        };
+        let criterion = |extra: Value| {
+            let mut criterion = json!({ "name": "Rust", "weight": 100 });
+            for (key, value) in extra.as_object().unwrap() {
+                criterion[key] = value.clone();
+            }
+            draft(json!({ "requirements_json": { "criteria": [criterion] } }))
+        };
+        let question = |extra: Value| {
+            let mut question = json!({ "question": "Visa?", "disqualifying_answer": "no" });
+            for (key, value) in extra.as_object().unwrap() {
+                question[key] = value.clone();
+            }
+            draft(json!({ "knockout_questions": [question] }))
+        };
+        let attribute = |extra: Value| {
+            let mut attribute = json!({ "name": "Design" });
+            for (key, value) in extra.as_object().unwrap() {
+                attribute[key] = value.clone();
+            }
+            draft(json!({ "scorecard_template": { "attributes": [attribute] } }))
+        };
+        let opening = |opening: Value| draft(json!({ "openings": [opening] }));
+
+        let mut cases = vec![
+            (draft(json!({})), true),
+            (json!({ "title": "x" }), false),
+            (json!({ "business_unit_id": id }), false),
+            (draft(json!({ "business_unit_id": null })), false),
+            (draft(json!({ "business_unit_id": "x" })), false),
+            (draft(json!({ "title": null })), false),
+            (draft(json!({ "title": 1 })), false),
+            (draft(json!({ "unknown": 1 })), false),
+            (draft(json!({ "language": "fr-FR" })), false),
+            (draft(json!({ "salary_min_cents": "1" })), false),
+            (criterion(json!({})), true),
+            (
+                criterion(json!({ "id": id, "description": "d", "must_have": true })),
+                true,
+            ),
+            (criterion(json!({ "weight": "1" })), false),
+            (criterion(json!({ "unknown": 1 })), false),
+            (question(json!({})), true),
+            (question(json!({ "id": id })), true),
+            (question(json!({ "disqualifying_answer": "maybe" })), false),
+            (question(json!({ "unknown": 1 })), false),
+            (
+                attribute(json!({ "id": id, "criterion_id": null, "description": "d" })),
+                true,
+            ),
+            (attribute(json!({ "unknown": 1 })), false),
+            (opening(json!({})), true),
+            (
+                opening(json!({ "id": id, "target_start_date": "2027-01-31" })),
+                true,
+            ),
+            (opening(json!({ "target_start_date": 1 })), false),
+            (opening(json!({ "unknown": 1 })), false),
+            (
+                draft(json!({ "requirements_json": { "unknown": 1 } })),
+                false,
+            ),
+            (
+                draft(json!({ "scorecard_template": { "unknown": 1 } })),
+                false,
+            ),
+        ];
+        // `null` for every optional member, the nested ones included.
+        for member in [
+            "language",
+            "contract_type",
+            "workplace_type",
+            "location_country_code",
+            "location_subdivision_code",
+            "location_city",
+            "salary_min_cents",
+            "salary_max_cents",
+            "currency",
+            "salary_period",
+            "description",
+            "requirements_json",
+            "knockout_questions",
+            "scorecard_template",
+            "autopilot_mode",
+            "openings",
+        ] {
+            cases.push((draft(json!({ member: null })), true));
+        }
+        cases.push((criterion(json!({ "id": null })), true));
+        cases.push((question(json!({ "id": null })), true));
+        for member in ["id", "criterion_id"] {
+            cases.push((attribute(json!({ member: null })), true));
+        }
+        for member in ["id", "target_start_date"] {
+            cases.push((opening(json!({ member: null })), true));
+        }
+        // Members with a default may be left out, but are not nullable.
+        for member in ["description", "must_have"] {
+            cases.push((criterion(json!({ member: null })), false));
+        }
+        cases.push((attribute(json!({ "description": null })), false));
+        cases.push((
+            draft(json!({ "requirements_json": { "criteria": null } })),
+            false,
+        ));
+        cases.push((
+            draft(json!({ "scorecard_template": { "attributes": null } })),
+            false,
+        ));
+
+        for (arguments, valid) in cases {
+            failures.extend(check(CREATE_JOB_DRAFT, &arguments, valid).err());
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
 }

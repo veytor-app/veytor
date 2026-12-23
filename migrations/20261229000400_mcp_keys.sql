@@ -23,7 +23,7 @@ ALTER TABLE api_keys
             AND user_id IS NOT NULL
             AND user_id = created_by
             AND expires_at IS NOT NULL
-            AND expires_at <= created_at + interval '90 days'
+            AND expires_at <= created_at + interval '2160 hours'
         )
     );
 

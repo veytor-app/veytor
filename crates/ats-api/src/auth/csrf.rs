@@ -276,20 +276,19 @@ pub async fn require_origin(
 /// The `/mcp` path, where both kinds of key authenticate.
 pub(crate) const MCP_PATH: &str = "/mcp";
 
-/// Steps 1 and 2 on `/mcp` (MCP spec §6.1): as elsewhere, and one rule more: a request with an
-/// `Authorization` header and an `Origin` header must carry the public origin, so a page that
-/// rebinds a name to this server cannot use a key.
+/// Steps 1 and 2 on `/mcp` (MCP spec §6.1). A request with an `Authorization` header needs no
+/// `Origin`, as agents send none, and authentication answers for a bad key; an `Origin` it does
+/// send must be the public one, so a page that rebinds a name to this server cannot use a key.
+/// That is safe without a key too: with this header nothing falls back to the session cookie.
+/// A request without it is a session's, and needs the public `Origin`.
 async fn require_mcp_origin(state: AppState, mut request: Request, next: Next) -> Response {
     let headers = request.headers();
     let matches = origin_matches(headers, state.auth.public_origin.as_deref());
-    if !matches && headers.contains_key(AUTHORIZATION) && headers.contains_key(ORIGIN) {
+    let needs_origin = !headers.contains_key(AUTHORIZATION) || headers.contains_key(ORIGIN);
+    if needs_origin && !matches {
         return ApiError::CsrfRejected.into_response();
     }
-    let bearer = resolve_mcp_bearer(headers, &state).await;
-    if !matches!(bearer, Ok(Some(_))) && !matches {
-        return ApiError::CsrfRejected.into_response();
-    }
-    match bearer {
+    match resolve_mcp_bearer(headers, &state).await {
         Ok(bearer) => {
             request.extensions_mut().insert(ResolvedMcpBearer(bearer));
         }

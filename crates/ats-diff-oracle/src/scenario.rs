@@ -1434,7 +1434,7 @@ pub async fn run(binary: &Binary) -> String {
         .await;
     assert_eq!(fcra.status, 422, "{}", fcra.body);
     // MCP keys and `/mcp` (ATS-014 S1). Job bodies inside a tool's text carry timestamps, so
-    // the tool call here is a refused one.
+    // the tool calls here are refused ones.
     let mcp_key = run
         .call(
             "the owner creates an MCP key",
@@ -1463,6 +1463,12 @@ pub async fn run(binary: &Binary) -> String {
             json!({ "protocolVersion": "2025-11-25" }),
         ),
         ("the MCP client pings", "ping", json!({})),
+        ("the MCP client lists the tools", "tools/list", json!({})),
+        (
+            "the MCP client asks for more jobs than a page holds",
+            "tools/call",
+            json!({ "name": "ats_list_open_jobs", "arguments": { "limit": 51 } }),
+        ),
         (
             "the MCP client calls an unknown tool",
             "tools/call",

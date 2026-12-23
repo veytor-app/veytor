@@ -101,7 +101,10 @@
                 "id": {
                   "description": "Assigned when missing.",
                   "format": "uuid",
-                  "type": "string"
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "question": {
                   "description": "1 to 300 characters after trimming.",
@@ -164,7 +167,10 @@
                 "id": {
                   "description": "An opening of the job, to keep it; without one, a new `open` opening.",
                   "format": "uuid",
-                  "type": "string"
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "target_start_date": {
                   "description": "`YYYY-MM-DD`, or `null`.",
@@ -203,7 +209,10 @@
                         "id": {
                           "description": "Assigned when missing; keep it to keep the criterion's identity.",
                           "format": "uuid",
-                          "type": "string"
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         },
                         "must_have": {
                           "type": "boolean"
@@ -293,7 +302,10 @@
                         "id": {
                           "description": "Assigned when missing.",
                           "format": "uuid",
-                          "type": "string"
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         },
                         "name": {
                           "description": "1 to 120 characters after trimming.",

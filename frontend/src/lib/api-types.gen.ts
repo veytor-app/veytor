@@ -4084,7 +4084,7 @@ export interface components {
              * Format: uuid
              * @description Assigned when missing; keep it to keep the criterion's identity.
              */
-            id?: string;
+            id?: string | null;
             must_have?: boolean;
             /** @description 1 to 120 characters after trimming. */
             name: string;
@@ -4674,7 +4674,7 @@ export interface components {
              * Format: uuid
              * @description Assigned when missing.
              */
-            id?: string;
+            id?: string | null;
             /** @description 1 to 300 characters after trimming. */
             question: string;
         };
@@ -4972,7 +4972,7 @@ export interface components {
              * Format: uuid
              * @description An opening of the job, to keep it; without one, a new `open` opening.
              */
-            id?: string;
+            id?: string | null;
             /**
              * Format: date
              * @description `YYYY-MM-DD`, or `null`.
@@ -6010,7 +6010,7 @@ export interface components {
              * Format: uuid
              * @description Assigned when missing.
              */
-            id?: string;
+            id?: string | null;
             /** @description 1 to 120 characters after trimming. */
             name: string;
         };

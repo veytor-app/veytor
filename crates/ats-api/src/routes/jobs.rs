@@ -462,7 +462,7 @@ pub struct JobList {
 pub struct CriterionRequest {
     /// Assigned when missing; keep it to keep the criterion's identity.
     #[serde(default)]
-    #[schema(value_type = Option<String>, format = "uuid", nullable = false)]
+    #[schema(value_type = Option<String>, format = "uuid")]
     pub id: Option<Uuid>,
     /// 1 to 120 characters after trimming.
     pub name: String,
@@ -489,7 +489,7 @@ pub struct RequirementsRequest {
 pub struct KnockoutQuestionRequest {
     /// Assigned when missing.
     #[serde(default)]
-    #[schema(value_type = Option<String>, format = "uuid", nullable = false)]
+    #[schema(value_type = Option<String>, format = "uuid")]
     pub id: Option<Uuid>,
     /// 1 to 300 characters after trimming.
     pub question: String,
@@ -502,7 +502,7 @@ pub struct KnockoutQuestionRequest {
 pub struct ScorecardAttributeRequest {
     /// Assigned when missing.
     #[serde(default)]
-    #[schema(value_type = Option<String>, format = "uuid", nullable = false)]
+    #[schema(value_type = Option<String>, format = "uuid")]
     pub id: Option<Uuid>,
     /// 1 to 120 characters after trimming.
     pub name: String,
@@ -529,7 +529,7 @@ pub struct ScorecardTemplateRequest {
 pub struct OpeningRequest {
     /// An opening of the job, to keep it; without one, a new `open` opening.
     #[serde(default)]
-    #[schema(value_type = Option<String>, format = "uuid", nullable = false)]
+    #[schema(value_type = Option<String>, format = "uuid")]
     pub id: Option<Uuid>,
     /// `YYYY-MM-DD`, or `null`.
     #[serde(default)]
