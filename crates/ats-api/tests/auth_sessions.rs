@@ -136,7 +136,7 @@ async fn me_describes_the_owner_and_requires_a_session() {
                     "organization.read", "organization.manage", "owners.manage", "users.read",
                     "users.manage", "business_units.manage", "roles.read", "api_keys.manage",
                     "llm_credentials.manage", "privacy.read", "privacy.manage", "sso.manage",
-                    "license.read",
+                    "license.read", "mcp_keys.manage_own",
                 ],
                 "business_units": {
                     unit.clone(): [
