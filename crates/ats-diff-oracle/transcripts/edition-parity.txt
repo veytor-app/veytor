@@ -113,7 +113,8 @@ exit 0
 <         "interviews.feedback.write",
 <         "scorecards.read_all",
 <         "screening.read",
-<         "career_site.manage"
+<         "career_site.manage",
+<         "analytics.read"
 <       ]
 <     },
 <     "organization": [
@@ -181,7 +182,8 @@ exit 0
 <         "interviews.feedback.write",
 <         "scorecards.read_all",
 <         "screening.read",
-<         "career_site.manage"
+<         "career_site.manage",
+<         "analytics.read"
 <       ]
 <     },
 <     "organization": [
@@ -630,6 +632,23 @@ exit 0
 <         "admin"
 <       ],
 <       "scope": "business_unit"
+<     },
+<     {
+<       "api_key_grants": [
+<         "admin",
+<         "recruiter",
+<         "hiring_manager"
+<       ],
+<       "business_unit_roles": [
+<         "recruiter",
+<         "hiring_manager"
+<       ],
+<       "id": "analytics.read",
+<       "organization_roles": [
+<         "owner",
+<         "admin"
+<       ],
+<       "scope": "business_unit"
 <     }
 <   ]
 < }
@@ -867,7 +886,8 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <         "interviews.feedback.write",
 <         "scorecards.read_all",
 <         "screening.read",
-<         "career_site.manage"
+<         "career_site.manage",
+<         "analytics.read"
 <       ]
 <     },
 <     "organization": [
@@ -1760,7 +1780,8 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <         "interviews.feedback.write",
 <         "scorecards.read_all",
 <         "screening.read",
-<         "career_site.manage"
+<         "career_site.manage",
+<         "analytics.read"
 <       ]
 <     },
 <     "organization": [
@@ -2925,7 +2946,8 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <         "candidates.manage",
 <         "candidates.pii.read",
 <         "interviews.feedback.write",
-<         "screening.read"
+<         "screening.read",
+<         "analytics.read"
 <       ],
 <       "<id-8>": [
 <         "business_unit.read",
@@ -2937,7 +2959,8 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <         "candidates.manage",
 <         "candidates.pii.read",
 <         "interviews.feedback.write",
-<         "screening.read"
+<         "screening.read",
+<         "analytics.read"
 <       ],
 <       "<id-9>": [
 <         "business_unit.read",
@@ -2949,7 +2972,8 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <         "candidates.manage",
 <         "candidates.pii.read",
 <         "interviews.feedback.write",
-<         "screening.read"
+<         "screening.read",
+<         "analytics.read"
 <       ]
 <     },
 <     "organization": [
