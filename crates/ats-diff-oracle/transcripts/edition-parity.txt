@@ -127,7 +127,8 @@ exit 0
 <       "privacy.read",
 <       "privacy.manage",
 <       "sso.manage",
-<       "license.read"
+<       "license.read",
+<       "webhooks.manage"
 <     ]
 <   },
 <   "user": {
@@ -192,7 +193,8 @@ exit 0
 <       "privacy.read",
 <       "privacy.manage",
 <       "sso.manage",
-<       "license.read"
+<       "license.read",
+<       "webhooks.manage"
 <     ]
 <   },
 <   "user": {
@@ -396,6 +398,16 @@ exit 0
 <       ],
 <       "business_unit_roles": [],
 <       "id": "license.read",
+<       "organization_roles": [
+<         "owner",
+<         "admin"
+<       ],
+<       "scope": "organization"
+<     },
+<     {
+<       "api_key_grants": [],
+<       "business_unit_roles": [],
+<       "id": "webhooks.manage",
 <       "organization_roles": [
 <         "owner",
 <         "admin"
@@ -1727,7 +1739,8 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <       "privacy.read",
 <       "privacy.manage",
 <       "sso.manage",
-<       "license.read"
+<       "license.read",
+<       "webhooks.manage"
 <     ]
 <   },
 <   "user": {
@@ -3773,4 +3786,30 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "title": "Validation Failed",
 <   "trace_id": "<id-70>",
 <   "type": "urn:talvoro:problem:validation-failed"
+< }
+
+## 95. the owner creates a webhook endpoint
+
+> POST /v1/webhook-endpoints
+> cookie: session
+> {
+>   "enabled": false,
+>   "events": [
+>     "job.approval_requested"
+>   ],
+>   "url": "https://hooks.example.com/veytor"
+> }
+< 201 application/json
+< {
+<   "created_at": "<timestamp>",
+<   "description": null,
+<   "enabled": false,
+<   "events": [
+<     "job.approval_requested"
+<   ],
+<   "id": "<id-71>",
+<   "secret": "<webhook-secret>",
+<   "secret_rotated_at": "<timestamp>",
+<   "updated_at": "<timestamp>",
+<   "url": "https://hooks.example.com/veytor"
 < }

@@ -10,6 +10,8 @@
 //! - **Cookies**: the value of the session cookie and of the portal session cookie in
 //!   `Set-Cookie` becomes `<cookie>`; its attributes stay.
 //! - **API keys**: a JSON string that is an API key (`tlv_…`) becomes `<api-key>`.
+//! - **Webhook secrets**: a JSON string that is a signing secret (`whsec_…`) becomes
+//!   `<webhook-secret>`.
 //! - **The edition**: the `edition` field of `Me` and the public edition response becomes `<edition>`. The `edition` of
 //!   a role in `GET /v1/roles` is the same in both builds and stays.
 //! - **The license**: `build`, `state`, `license`, and `rejected_keys` of `GET /v1/license`.
@@ -23,7 +25,7 @@ const SESSION_COOKIE: &str = "__Host-talvoro_session";
 /// The name of the privacy portal's session cookie.
 const PORTAL_COOKIE: &str = "__Host-talvoro_portal";
 
-/// Replaces IDs, timestamps, cookies, API keys, and the reported edition. One normalizer is used
+/// Replaces IDs, timestamps, cookies, API keys, webhook secrets, and the reported edition. One normalizer is used
 /// for a whole transcript, so ID numbers are consistent across it.
 #[derive(Debug, Default)]
 pub struct Normalizer {
@@ -94,6 +96,8 @@ impl Normalizer {
             "<timestamp>".to_owned()
         } else if s.starts_with("tlv_") {
             "<api-key>".to_owned()
+        } else if s.starts_with("whsec_") {
+            "<webhook-secret>".to_owned()
         } else {
             self.text(s)
         }
@@ -178,6 +182,7 @@ mod tests {
             "edition": "enterprise",
             "business_units": [{ "id": B, "created_at": "2026-12-01T10:00:00.123456Z" }],
             "key": "tlv_abc_def",
+            "secret": "whsec_abc",
             "count": 3,
         });
         assert_eq!(
@@ -188,6 +193,7 @@ mod tests {
                 "edition": "<edition>",
                 "business_units": [{ "id": "<id-1>", "created_at": "<timestamp>" }],
                 "key": "<api-key>",
+                "secret": "<webhook-secret>",
                 "count": 3,
             })
         );
