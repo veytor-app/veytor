@@ -352,9 +352,6 @@ test.describe("AI provider settings", () => {
       await page.getByTestId("field-base-url").fill(BASE_URL);
       await page.getByTestId("field-model").fill("model-e2e-first");
       await page.getByTestId("field-api-key").fill(fakeKey());
-      const answered = page.waitForResponse(
-        (response) => response.url() === url && response.request().method() === "PUT",
-      );
       await page.getByTestId("ai-settings-save").click();
 
       // Another tab signs in as the owner of a second organization and stores its configuration.
@@ -380,13 +377,27 @@ test.describe("AI provider settings", () => {
       const secondUpdatedAt = (await updatedAt.textContent()) ?? "";
       expect(secondUpdatedAt).not.toContain("2020");
 
+      // The save settles in the microtasks that follow the app's read of the answer's body, so a
+      // task queued at that read runs after it. Two frames later React has rendered.
+      await page.evaluate((saveUrl) => {
+        (window as Window & { lateSaveSettled?: Promise<void> }).lateSaveSettled = new Promise<void>((done) => {
+          const rendered = () => requestAnimationFrame(() => requestAnimationFrame(() => done()));
+          for (const method of ["json", "text"] as const) {
+            const read = Response.prototype[method];
+            Response.prototype[method] = function (this: Response) {
+              const body = read.call(this);
+              if (this.url === saveUrl) {
+                void body.then(() => setTimeout(rendered));
+              }
+              return body;
+            };
+          }
+        });
+      }, url);
+
       // The first organization's answer arrives now. It must not replace the second's.
       release();
-      // The body has arrived; two frames later the save has settled and React has rendered.
-      await (await answered).finished();
-      await page.evaluate(
-        () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
-      );
+      await page.evaluate(() => (window as Window & { lateSaveSettled?: Promise<void> }).lateSaveSettled);
       await expect(updatedAt).toHaveText(secondUpdatedAt);
       await expect(page.getByTestId("field-model")).toHaveValue("model-e2e-second");
       await expect(page.getByTestId("field-base-url")).toHaveValue(OTHER_BASE_URL);

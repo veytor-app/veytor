@@ -86,6 +86,15 @@ class KeysApi {
     }
   }
 
+  /** `revokeScenarioKeys` in a `finally`: a failure is reported without hiding an earlier one. */
+  async revokeInCleanup(): Promise<void> {
+    const failure = await this.revokeScenarioKeys().then(
+      () => null,
+      (error: unknown) => String(error),
+    );
+    expect.soft(failure, "revoke the scenario keys").toBeNull();
+  }
+
   /** The signed-in owner's readable units, for the grant's unit select. */
   async units(): Promise<{ id: string; name: string; archived: boolean }[]> {
     const response = await this.context.get("/v1/me");
@@ -588,7 +597,7 @@ test.describe("API keys page", () => {
       } finally {
         postGate.release();
         await page.unrouteAll({ behavior: "ignoreErrors" }).catch(() => undefined);
-        await api.revokeScenarioKeys().catch(() => undefined);
+        await api.revokeInCleanup();
         await api.dispose();
       }
     });
@@ -666,7 +675,7 @@ test.describe("API keys page", () => {
         postHeld.release();
         commitGate.release();
         await page.unrouteAll({ behavior: "ignoreErrors" }).catch(() => undefined);
-        await api.revokeScenarioKeys().catch(() => undefined);
+        await api.revokeInCleanup();
         await api.dispose();
       }
     });
