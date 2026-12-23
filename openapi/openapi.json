@@ -22426,7 +22426,7 @@
     },
     "/v1/business-units/{business_unit_id}/jobs/{job_id}/referral-links": {
       "post": {
-        "description": "Referral link contract preview. Requires a user session with referrals.create, and Origin.",
+        "description": "Requires a user session with `referrals.create`.",
         "operationId": "createReferralLink",
         "parameters": [
           {
@@ -22520,10 +22520,10 @@
             "description": "Internal Error: the server could not complete the request."
           }
         },
+        "summary": "The caller's link to an open job: the one they have, or a new one.",
         "tags": [
           "referrals"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/jobs/{job_id}/reject": {
@@ -24337,7 +24337,7 @@
     },
     "/v1/business-units/{business_unit_id}/referral-links": {
       "get": {
-        "description": "Referral link contract preview. The caller's own links. Requires a user session with referrals.create.",
+        "description": "Requires a user session with `referrals.create`.",
         "operationId": "listReferralLinks",
         "parameters": [
           {
@@ -24433,10 +24433,10 @@
             "description": "Internal Error: the server could not complete the request."
           }
         },
+        "summary": "The caller's own links in the unit, newest first, with the applications each brought.",
         "tags": [
           "referrals"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/scorecard-requests": {
@@ -29580,6 +29580,78 @@
         ]
       }
     },
+    "/v1/public/organizations/{organization_slug}/feeds/jobs.xml": {
+      "get": {
+        "description": "Public: no credential. Newest first, at most 5,000 jobs. An unknown organization and an\norganization with no open job get the same `404` as every public read.",
+        "operationId": "getJobFeed",
+        "parameters": [
+          {
+            "description": "The organization's slug.",
+            "in": "path",
+            "name": "organization_slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Limit the feed to the unit with this published career site.",
+            "in": "query",
+            "name": "career_site",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/xml": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The feed."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed request."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found: the same answer whatever the cause."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "The XML feed of an organization's open jobs, for job boards.",
+        "tags": [
+          "public-jobs"
+        ]
+      }
+    },
     "/v1/public/organizations/{organization_slug}/jobs": {
       "get": {
         "description": "Public: no credential. Only `open` jobs exist here. An unknown organization, an organization\nwith no open job, and anything else without a job to show all get the same `404`.",
@@ -31517,10 +31589,6 @@
     {
       "description": "Pipeline stages, applications, and stage moves.",
       "name": "pipeline"
-    },
-    {
-      "description": "Referral link contract preview.",
-      "name": "referrals"
     }
   ]
 }

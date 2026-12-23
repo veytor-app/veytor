@@ -1388,7 +1388,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Referral link contract preview. Requires a user session with referrals.create, and Origin. */
+        /**
+         * The caller's link to an open job: the one they have, or a new one.
+         * @description Requires a user session with `referrals.create`.
+         */
         post: operations["createReferralLink"];
         delete?: never;
         options?: never;
@@ -1667,7 +1670,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Referral link contract preview. The caller's own links. Requires a user session with referrals.create. */
+        /**
+         * The caller's own links in the unit, newest first, with the applications each brought.
+         * @description Requires a user session with `referrals.create`.
+         */
         get: operations["listReferralLinks"];
         put?: never;
         post?: never;
@@ -2890,6 +2896,27 @@ export interface paths {
          * @description Public: no credential. Every way of finding nothing is the same `404`.
          */
         get: operations["getPublicCareerSite"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/public/organizations/{organization_slug}/feeds/jobs.xml": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The XML feed of an organization's open jobs, for job boards.
+         * @description Public: no credential. Newest first, at most 5,000 jobs. An unknown organization and an
+         *     organization with no open job get the same `404` as every public read.
+         */
+        get: operations["getJobFeed"];
         put?: never;
         post?: never;
         delete?: never;
@@ -19667,6 +19694,59 @@ export interface operations {
                 };
             };
             /** @description Not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getJobFeed: {
+        parameters: {
+            query?: {
+                /** @description Limit the feed to the unit with this published career site. */
+                career_site?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The organization's slug. */
+                organization_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The feed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/xml": string;
+                };
+            };
+            /** @description Malformed request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found: the same answer whatever the cause. */
             404: {
                 headers: {
                     [name: string]: unknown;
