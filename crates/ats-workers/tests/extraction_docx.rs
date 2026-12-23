@@ -304,3 +304,50 @@ fn the_page_background_counts_only_when_word_displays_it() {
     assert_eq!(shown.source_text, "Seen\nSecret");
     assert_eq!(extract_themed(background, &body, "").source_text, "Seen");
 }
+
+#[test]
+fn symbol_fonts_hide_their_characters() {
+    for font in ["Wingdings", "Webdings", "Symbol", "Marlett"] {
+        assert_hidden(&paragraph(&run(
+            &format!(r#"<w:rFonts w:ascii="{font}" w:hAnsi="{font}"/>"#),
+            "Secret",
+        )));
+    }
+    // A font the font table declares as symbol encoded.
+    let table = format!(
+        r#"<w:fonts xmlns:w="{W}"><w:font w:name="Glyphs"><w:charset w:val="02"/></w:font></w:fonts>"#
+    );
+    let body = paragraph(&run("", "Seen"))
+        + &paragraph(&run(r#"<w:rFonts w:ascii="Glyphs"/>"#, "Secret"))
+        + &paragraph(r#"<w:r><w:sym w:font="Wingdings" w:char="F04A"/></w:r>"#);
+    let extraction = docx::extract(&package(&[
+        ("word/document.xml", &document(&body)),
+        ("word/fontTable.xml", &table),
+    ]))
+    .unwrap();
+    assert_eq!(extraction.source_text, "Seen");
+    assert_eq!(extraction.hidden_text, "Secret\u{F04A}");
+    assert_kept(&paragraph(&run(r#"<w:rFonts w:ascii="Arial"/>"#, "Secret")));
+}
+
+#[test]
+fn squeezed_and_overprinted_text_is_hidden() {
+    // Six characters of 11 points are about 33 points, 660 twips, wide.
+    let size = r#"<w:sz w:val="22"/>"#;
+    let fit = |width: u32| format!(r#"{size}<w:fitText w:val="{width}" w:id="1"/>"#);
+    assert_hidden(&paragraph(&run(&fit(33), "Secret")));
+    assert_kept(&paragraph(&run(&fit(600), "Secret")));
+    // Runs sharing an id are squeezed into the width together.
+    let body =
+        paragraph(&run("", "Seen")) + &paragraph(&(run(&fit(200), "Sec") + &run(&fit(200), "ret")));
+    let extraction = docx::extract(&package(&[("word/document.xml", &document(&body))])).unwrap();
+    assert_eq!(extraction.source_text, "Seen\nSecret");
+    let body = paragraph(&run("", "Seen"))
+        + &paragraph(&(run(&fit(100), &"a".repeat(30)) + &run(&fit(100), &"b".repeat(30))));
+    let extraction = docx::extract(&package(&[("word/document.xml", &document(&body))])).unwrap();
+    assert_eq!(extraction.source_text, "Seen");
+
+    let spacing = |twips: i32| format!(r#"{size}<w:spacing w:val="{twips}"/>"#);
+    assert_hidden(&paragraph(&run(&spacing(-110), "Secret")));
+    assert_kept(&paragraph(&run(&spacing(-20), "Secret")));
+}
