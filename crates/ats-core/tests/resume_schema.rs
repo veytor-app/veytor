@@ -1,8 +1,11 @@
 //! Resume parsing and matching storage guarantees under the application database role.
 
+use ats_core::ai::ManualClock;
 use ats_core::db;
 use ats_core::fit::MatchSettings;
 use ats_core::ids::{BusinessUnitId, CandidateId, OrganizationId, UserId};
+use ats_core::portal;
+use ats_core::privacy::ExportAudience;
 use ats_core::privacy::registry::{self, CandidateRef, PROVIDERS};
 use ats_core::testing::{self, TestDatabase, pipeline::insert_application, tenant_tx};
 use sqlx::{PgPool, Postgres, Transaction};
@@ -68,8 +71,8 @@ SELECT org, unit, job, 0, 2, 'match_settings', now() FROM p";
 
 const RECOVERY_ATTEMPT: &str = "
 INSERT INTO job_rescore_recovery_attempts (organization_id, business_unit_id, job_id,
-    calibration_version, match_settings_version, application_id, attempts)
-SELECT org, unit, job, 0, 2, application, 1 FROM p";
+    calibration_version, match_settings_version, application_id, evidence_key, attempts)
+SELECT org, unit, job, 0, 2, application, sha256('evidence'), 1 FROM p";
 
 /// In an order that satisfies the foreign keys.
 const ROWS: [(&str, &str); 9] = [
@@ -298,6 +301,14 @@ async fn the_constraints_refuse_inconsistent_rows() {
             "UPDATE job_rescore_recovery_attempts SET attempts = 4",
             CHECK_VIOLATION,
         ),
+        (
+            "UPDATE job_rescore_runs SET evidence_revision = -1",
+            CHECK_VIOLATION,
+        ),
+        (
+            "UPDATE job_rescore_runs SET incomplete_at = now(), incomplete_reason = 'other'",
+            CHECK_VIOLATION,
+        ),
         // One evaluation per application, and one receipt per message and destination, where no
         // job is one destination.
         (
@@ -316,6 +327,46 @@ async fn the_constraints_refuse_inconsistent_rows() {
     let mut tx = scoped(&pool, t.org).await;
     let done = run(&mut tx, EVALUATION, t.ids).await;
     assert_eq!(code(done), UNIQUE_VIOLATION);
+}
+
+#[tokio::test]
+async fn the_shared_rescore_tables_hold_the_recovery_state() {
+    let (_database, pool) = database().await;
+    let t = tenant(&pool, "rescore").await;
+    seed(&pool, &t).await;
+
+    let mut tx = scoped(&pool, t.org).await;
+    let (revision, pending): (i32, Option<i32>) =
+        sqlx::query_as("SELECT evidence_revision, pending_recovery_revision FROM job_rescore_runs")
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+    assert_eq!((revision, pending), (0, None));
+    for reason in ["attempts_exhausted", "settlement_failed"] {
+        let done = sqlx::query(
+            "UPDATE job_rescore_runs SET incomplete_at = now(), incomplete_reason = $1",
+        )
+        .bind(reason)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        assert_eq!(done.rows_affected(), 1, "{reason}");
+    }
+    // New evidence gives the same application its own budget.
+    let other_evidence = RECOVERY_ATTEMPT.replace("'evidence'", "'other evidence'");
+    assert_eq!(run(&mut tx, &other_evidence, t.ids).await.unwrap(), 1);
+    let done = run(&mut tx, RECOVERY_ATTEMPT, t.ids).await;
+    assert_eq!(code(done), UNIQUE_VIOLATION);
+
+    let locking: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM pg_constraint
+         WHERE contype = 'f' AND conrelid = 'job_rescore_recovery_attempts'::regclass
+             AND confrelid IN ('applications'::regclass, 'candidates'::regclass)",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(locking, 0);
 }
 
 #[tokio::test]
@@ -338,30 +389,73 @@ async fn every_job_has_the_default_match_settings() {
 #[tokio::test]
 async fn an_export_or_erasure_fails_closed_while_nothing_handles_a_parsing_record() {
     let (_database, pool) = database().await;
-    let t = tenant(&pool, "closed").await;
     let provider = PROVIDERS
         .iter()
         .find(|provider| provider.tables().contains(&"resume_parses"))
         .unwrap();
-    let reference = CandidateRef {
-        business_unit_id: BusinessUnitId::from_uuid(t.ids[1]),
-        candidate_id: CandidateId::from_uuid(t.ids[2]),
-        at: AT.parse().unwrap(),
-    };
+    // Without the foreign keys each table can hold a row by itself.
+    sqlx::query(
+        "DO $$
+         DECLARE key record;
+         BEGIN
+             FOR key IN SELECT conrelid::regclass AS held, conname FROM pg_constraint
+                 WHERE contype = 'f' AND conrelid IN ('resume_parses'::regclass,
+                     'candidate_skill_embeddings'::regclass,
+                     'application_fit_evaluations'::regclass,
+                     'inbound_email_receipts'::regclass)
+             LOOP
+                 EXECUTE format('ALTER TABLE %s DROP CONSTRAINT %I', key.held, key.conname);
+             END LOOP;
+         END
+         $$",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
 
-    let mut tx = tenant_tx(&pool, t.org).await;
-    assert!(
-        provider
-            .erase(&mut tx, &reference)
-            .await
-            .unwrap()
-            .is_empty()
-    );
-    tx.commit().await.unwrap();
-    seed(&pool, &t).await;
-    let mut tx = tenant_tx(&pool, t.org).await;
-    assert!(matches!(
-        provider.erase(&mut tx, &reference).await,
-        Err(registry::PrivacyError::Database(_))
-    ));
+    let at = AT.parse().unwrap();
+    let clock = ManualClock::new(at);
+    for table in provider.tables() {
+        let t = tenant(&pool, &table.replace('_', "-")).await;
+        let unit = BusinessUnitId::from_uuid(t.ids[1]);
+        let candidate = CandidateId::from_uuid(t.ids[2]);
+        let reference = CandidateRef {
+            business_unit_id: unit,
+            candidate_id: candidate,
+            at,
+        };
+        let email = format!("{table}@portal.example.test");
+        let (_, token) =
+            testing::insert_portal_session(&pool, t.org, unit, candidate, &email, at).await;
+        let principal =
+            portal::sessions::authenticate(&pool, &testing::digest_keys(), &token, &clock)
+                .await
+                .unwrap()
+                .unwrap();
+        let audience = ExportAudience::Candidate(principal);
+
+        let mut tx = tenant_tx(&pool, t.org).await;
+        let section = provider.export(&mut tx, &reference, &audience).await;
+        assert!(section.unwrap().is_empty(), "{table}");
+        let keys = provider.erase(&mut tx, &reference).await;
+        assert!(keys.unwrap().is_empty(), "{table}");
+        tx.commit().await.unwrap();
+
+        let sql = ROWS.iter().find(|(name, _)| name == table).unwrap().1;
+        let mut tx = scoped(&pool, t.org).await;
+        assert_eq!(run(&mut tx, sql, t.ids).await.unwrap(), 1, "{table}");
+        tx.commit().await.unwrap();
+
+        let mut tx = tenant_tx(&pool, t.org).await;
+        let export = provider.export(&mut tx, &reference, &audience).await;
+        assert!(
+            matches!(export, Err(registry::PrivacyError::Database(_))),
+            "{table}"
+        );
+        let erase = provider.erase(&mut tx, &reference).await;
+        assert!(
+            matches!(erase, Err(registry::PrivacyError::Database(_))),
+            "{table}"
+        );
+    }
 }

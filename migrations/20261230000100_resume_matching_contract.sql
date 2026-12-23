@@ -199,12 +199,17 @@ CREATE TABLE job_rescore_runs (
     -- The last application ID a committed batch enqueued.
     cursor uuid,
     completed_at timestamptz,
+    -- Advanced when evidence or scoring availability invalidates settlement.
+    evidence_revision integer NOT NULL DEFAULT 0 CHECK (evidence_revision >= 0),
+    -- The revision pinned by the started pass whose outcome is not recorded yet.
+    pending_recovery_revision integer,
     last_recovery_at timestamptz,
     last_recovery_started_at timestamptz,
     outstanding_count bigint CHECK (outstanding_count >= 0),
     unsettled_recovery_passes integer NOT NULL DEFAULT 0 CHECK (unsettled_recovery_passes >= 0),
     incomplete_at timestamptz,
-    incomplete_reason text CHECK (incomplete_reason = 'settlement_failed'),
+    incomplete_reason text
+        CHECK (incomplete_reason IN ('attempts_exhausted', 'settlement_failed')),
     created_at timestamptz NOT NULL,
     CHECK (incomplete_reason IS NULL OR incomplete_at IS NOT NULL),
     PRIMARY KEY (job_id, calibration_version, match_settings_version),
@@ -217,6 +222,8 @@ CREATE TABLE job_rescore_runs (
 CREATE INDEX job_rescore_runs_unfinished_idx
     ON job_rescore_runs (created_at) WHERE completed_at IS NULL;
 
+-- No foreign key to applications: each insert would lock the application row while the job row is
+-- held. The erasure hook of the scoring change removes a candidate's rows.
 CREATE TABLE job_rescore_recovery_attempts (
     organization_id uuid NOT NULL,
     business_unit_id uuid NOT NULL,
@@ -224,15 +231,15 @@ CREATE TABLE job_rescore_recovery_attempts (
     calibration_version integer NOT NULL,
     match_settings_version integer NOT NULL,
     application_id uuid NOT NULL,
+    -- Identifies the scoring parse, consent grant and criteria digest; holds no source text.
+    evidence_key bytea NOT NULL CHECK (octet_length(evidence_key) = 32),
     attempts smallint NOT NULL DEFAULT 0 CHECK (attempts BETWEEN 0 AND 3),
-    PRIMARY KEY (job_id, calibration_version, match_settings_version, application_id),
+    PRIMARY KEY (job_id, calibration_version, match_settings_version, application_id,
+                 evidence_key),
     FOREIGN KEY (organization_id, business_unit_id, job_id, calibration_version,
                  match_settings_version)
         REFERENCES job_rescore_runs (organization_id, business_unit_id, job_id,
                                      calibration_version, match_settings_version)
-        ON DELETE CASCADE,
-    FOREIGN KEY (organization_id, business_unit_id, job_id, application_id)
-        REFERENCES applications (organization_id, business_unit_id, job_id, id)
         ON DELETE CASCADE
 );
 
