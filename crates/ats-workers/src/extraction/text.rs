@@ -1,7 +1,8 @@
 //! What both extractors give, and the character rules of every format (spec §6.2).
 
 use ats_core::ai::sanitize::is_removed;
-use ats_core::resumes::{HiddenTextLimit, PageSpan};
+use ats_core::resumes::authenticity::{self, Inspected};
+use ats_core::resumes::{AuthenticityWarning, HiddenTextLimit, PageSpan};
 
 /// The most characters read from one document, hidden ones included (ADR 0016 A1).
 pub const MAX_CHARACTERS: usize = 200_000;
@@ -29,10 +30,27 @@ pub struct Extraction {
     pub hidden_text_removed: usize,
     /// Those characters, in reading order: the excerpt of the `hidden_text` warning.
     pub hidden_text: String,
+    /// The same text, by the page it was removed from.
+    pub hidden_pages: Vec<(u32, String)>,
+    /// The pages where a font's text mapping gives other characters than its glyphs show.
+    pub disagreeing_pages: Vec<u32>,
     /// The span of each page in `source_text`, in UTF-16 units.
     pub page_map: Vec<PageSpan>,
     /// The limits of the hidden text rules each page uses, each once per page.
     pub unchecked: Vec<(u32, HiddenTextLimit)>,
+}
+
+impl Extraction {
+    /// The authenticity warnings of the document (spec §6.3).
+    pub fn warnings(&self) -> Vec<AuthenticityWarning> {
+        authenticity::warnings(&Inspected {
+            source_text: &self.source_text,
+            page_map: &self.page_map,
+            hidden: &self.hidden_pages,
+            disagreeing_pages: &self.disagreeing_pages,
+            unchecked: &self.unchecked,
+        })
+    }
 }
 
 /// Collects the runs of a document into an [`Extraction`], within the character limit.
@@ -44,6 +62,10 @@ pub(super) struct Collector {
     utf16: usize,
     /// A block ended: the next visible character starts a new line.
     line_ended: bool,
+    /// A line or a gap ended after the last hidden character.
+    hidden_break: bool,
+    /// The length in bytes of `hidden_text` at the end of the last page.
+    hidden_paged: usize,
 }
 
 impl Collector {
@@ -58,6 +80,13 @@ impl Collector {
             let control = c.is_control() && !matches!(c, '\t' | '\n' | '\r');
             if !control {
                 if hidden || is_invisible(c, previous) {
+                    let hidden_text = &mut self.extraction.hidden_text;
+                    if std::mem::take(&mut self.hidden_break)
+                        && !hidden_text[self.hidden_paged..].is_empty()
+                        && !hidden_text.ends_with(char::is_whitespace)
+                    {
+                        hidden_text.push(' ');
+                    }
                     self.extraction.hidden_text.push(c);
                     self.extraction.hidden_text_removed += 1;
                 } else {
@@ -76,7 +105,12 @@ impl Collector {
 
     /// Where the next page's span starts, given where it ends: after the line break that
     /// separates it from the text before it.
-    pub(super) fn page_span(&self, page: u32, before: usize) -> Result<PageSpan, ExtractError> {
+    pub(super) fn page_span(&mut self, page: u32, before: usize) -> Result<PageSpan, ExtractError> {
+        let hidden = &self.extraction.hidden_text[self.hidden_paged..];
+        if !hidden.is_empty() {
+            self.extraction.hidden_pages.push((page, hidden.to_owned()));
+            self.hidden_paged = self.extraction.hidden_text.len();
+        }
         let end = self.utf16_length();
         let start = if before > 0 && end > before {
             before + 1
@@ -95,7 +129,13 @@ impl Collector {
         self.utf16
     }
 
+    /// The hidden characters that follow do not join the ones before them.
+    pub(super) fn hidden_break(&mut self) {
+        self.hidden_break = true;
+    }
+
     pub(super) fn end_line(&mut self) {
+        self.hidden_break = true;
         self.line_ended = !self.extraction.source_text.is_empty();
     }
 

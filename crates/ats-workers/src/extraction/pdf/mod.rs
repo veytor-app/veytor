@@ -90,6 +90,7 @@ pub fn extract(bytes: &[u8]) -> Result<Extraction, ExtractError> {
     let mut text = Collector::default();
     let mut page_map = Vec::new();
     let mut unchecked = Vec::new();
+    let mut disagreeing_pages = Vec::new();
     let mut text_layer = false;
     for (number, id) in (1..).zip(pages) {
         let page = reader.page(id)?;
@@ -97,6 +98,9 @@ pub fn extract(bytes: &[u8]) -> Result<Extraction, ExtractError> {
         let before = text.utf16_length();
         let mut limits = Vec::new();
         emit(&page, &mut text, &mut limits)?;
+        if page.glyphs.iter().any(|glyph| glyph.disagrees) {
+            disagreeing_pages.push(number);
+        }
         text.end_line();
         page_map.push(text.page_span(number, before)?);
         unchecked.extend(limits.into_iter().map(|limit| (number, limit)));
@@ -107,6 +111,7 @@ pub fn extract(bytes: &[u8]) -> Result<Extraction, ExtractError> {
     let mut extraction = text.finish()?;
     extraction.page_map = page_map;
     extraction.unchecked = unchecked;
+    extraction.disagreeing_pages = disagreeing_pages;
     Ok(extraction)
 }
 
@@ -127,6 +132,7 @@ fn emit(
         note(limits, *limit);
     }
     let mut last: Option<&Glyph> = None;
+    let mut last_hidden: Option<&Glyph> = None;
     for glyph in &page.glyphs {
         let blank = glyph.text.chars().all(char::is_whitespace);
         let shown = !glyph.hidden && shows(glyph, &page.fills, limits, blank);
@@ -140,15 +146,26 @@ fn emit(
                 separate(last, glyph, text)?;
             }
             last = Some(glyph);
+        } else {
+            if last_hidden.is_some_and(|last| gap(last, glyph).is_some()) {
+                text.hidden_break();
+            }
+            last_hidden = Some(glyph);
         }
         text.push(&glyph.text, !shown)?;
     }
     Ok(())
 }
 
+/// What the places of two glyphs put between them.
+enum Gap {
+    Line,
+    Space,
+}
+
 /// A line break when `next` is on another baseline than `last`, a space when it starts well
 /// after `last` ends.
-fn separate(last: &Glyph, next: &Glyph, text: &mut Collector) -> Result<(), ExtractError> {
+fn gap(last: &Glyph, next: &Glyph) -> Option<Gap> {
     let (dx, dy) = (next.origin.x - last.end.x, next.origin.y - last.end.y);
     let (ux, uy) = last.direction;
     let along = dx * ux + dy * uy;
@@ -156,9 +173,17 @@ fn separate(last: &Glyph, next: &Glyph, text: &mut Collector) -> Result<(), Extr
     let size = last.size.max(next.size);
     let spaced = |glyph: &Glyph| glyph.text.chars().all(char::is_whitespace);
     if across.abs() > size * 0.5 || along < -size {
-        text.end_line();
-    } else if along > size * 0.15 && !spaced(last) && !spaced(next) {
-        text.push(" ", false)?;
+        Some(Gap::Line)
+    } else {
+        (along > size * 0.15 && !spaced(last) && !spaced(next)).then_some(Gap::Space)
+    }
+}
+
+fn separate(last: &Glyph, next: &Glyph, text: &mut Collector) -> Result<(), ExtractError> {
+    match gap(last, next) {
+        Some(Gap::Line) => text.end_line(),
+        Some(Gap::Space) => text.push(" ", false)?,
+        None => {}
     }
     Ok(())
 }

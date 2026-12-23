@@ -244,6 +244,10 @@ static MESSAGES: MessageFiles = MessageFiles {
 };
 
 impl CountryPack for BrPack {
+    fn injection_phrases(&self) -> &'static [&'static str] {
+        &[include_str!("injection_phrases.pt-BR.tsv")]
+    }
+
     fn job_rule_files(&self) -> &'static JobRuleFiles {
         &JOB_RULE_FILES
     }

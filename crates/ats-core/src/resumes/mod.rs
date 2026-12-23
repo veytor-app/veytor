@@ -5,6 +5,7 @@
 //! written before a member existed still reads. Types that hold candidate PII have no `Debug`.
 //! Offsets are UTF-16 code units into the parse's source text.
 
+pub mod authenticity;
 pub(crate) mod privacy;
 
 use serde::{Deserialize, Serialize};

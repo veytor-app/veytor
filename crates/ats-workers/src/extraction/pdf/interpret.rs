@@ -44,6 +44,8 @@ pub(super) struct Glyph {
     pub(super) paints: Vec<GlyphPaint>,
     /// Hidden whatever is around it.
     pub(super) hidden: bool,
+    /// Its text mapping gives other characters than it shows.
+    pub(super) disagrees: bool,
     pub(super) limits: Vec<HiddenTextLimit>,
 }
 
@@ -967,6 +969,7 @@ impl<'a> Reader<'a> {
                 order: self.order,
                 paints,
                 hidden,
+                disagrees: shape.disagrees,
                 limits,
             });
         }

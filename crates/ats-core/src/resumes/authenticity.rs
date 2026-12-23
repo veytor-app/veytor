@@ -1,0 +1,215 @@
+//! The authenticity warnings of a resume (spec §6.3). A warning is shown to staff and never
+//! changes a score, a stage, or a parse result.
+
+use std::sync::LazyLock;
+
+use super::{AuthenticityWarning, HiddenTextLimit, PageSpan, WarningCode};
+use crate::ai::sanitize::is_removed;
+use crate::country_packs::CountryPackRegistry;
+use crate::jobs::guardrail::matcher::{self, PhraseToken};
+
+/// The most characters of an excerpt.
+pub const MAX_EXCERPT_CHARACTERS: usize = 200;
+/// The most warnings of one code, so that a repeated phrase cannot fill a row.
+pub const MAX_WARNINGS_PER_CODE: usize = 20;
+
+/// What marks text that imitates the gateway's own delimiters, anywhere in the text.
+const DELIMITERS: [&str; 3] = ["[[untrusted_candidate_data", "<untrusted-", "</untrusted-"];
+/// What marks a role, at the start of a line.
+const ROLE_MARKERS: [&str; 3] = ["system:", "assistant:", "### instruction"];
+
+/// The phrases of every compiled-in list: a resume's language is not the unit's country.
+static PHRASES: LazyLock<Vec<Vec<PhraseToken>>> = LazyLock::new(|| {
+    CountryPackRegistry::packs()
+        .iter()
+        .flat_map(|pack| pack.injection_phrases())
+        .chain([&include_str!("injection/phrases.en.tsv")])
+        .flat_map(|list| list.lines())
+        .filter(|line| !line.trim().is_empty() && !line.starts_with('#'))
+        .map(matcher::phrase_tokens)
+        .collect()
+});
+
+/// What an extraction, or an OCR answer, found in a document.
+pub struct Inspected<'a> {
+    pub source_text: &'a str,
+    pub page_map: &'a [PageSpan],
+    /// The removed text, by page.
+    pub hidden: &'a [(u32, String)],
+    /// The pages where a font's text mapping gives other characters than its glyphs show.
+    pub disagreeing_pages: &'a [u32],
+    /// The limits of the hidden text rules each page uses.
+    pub unchecked: &'a [(u32, HiddenTextLimit)],
+}
+
+/// The warnings of a document: hidden text, then unchecked pages, then what its visible and
+/// hidden text say.
+pub fn warnings(inspected: &Inspected<'_>) -> Vec<AuthenticityWarning> {
+    let mut found = Warnings::default();
+    for (page, hidden) in inspected.hidden {
+        let telling = hidden.chars().any(|c| !c.is_whitespace() && !is_removed(c));
+        if telling || inspected.disagreeing_pages.contains(page) {
+            found.push(WarningCode::HiddenText, *page, None, Some(hidden));
+        }
+    }
+    let mut unchecked: Vec<(u32, Vec<HiddenTextLimit>)> = Vec::new();
+    for (page, limit) in inspected.unchecked {
+        match unchecked.iter_mut().find(|(listed, _)| listed == page) {
+            Some((_, limits)) => limits.push(*limit),
+            None => unchecked.push((*page, vec![*limit])),
+        }
+    }
+    found.list.extend(
+        unchecked
+            .into_iter()
+            .map(|(page, limits)| AuthenticityWarning {
+                code: WarningCode::HiddenTextUnchecked,
+                page,
+                start: None,
+                end: None,
+                excerpt: None,
+                limits,
+            }),
+    );
+
+    let text = inspected.source_text;
+    // The page of a UTF-16 offset of the source text.
+    let page_of = |offset: u32| {
+        inspected
+            .page_map
+            .iter()
+            .rev()
+            .find(|span| span.start <= offset)
+            .map_or(1, |span| span.page)
+    };
+    for (bytes, range) in injections(text).into_iter().chain(spoofing(text)) {
+        let code = code_of(&text[bytes.0..bytes.1]);
+        found.push(
+            code,
+            page_of(range.0),
+            Some(range),
+            Some(&text[bytes.0..bytes.1]),
+        );
+    }
+    for (page, hidden) in inspected.hidden {
+        for (bytes, _) in injections(hidden).into_iter().chain(spoofing(hidden)) {
+            let matched = &hidden[bytes.0..bytes.1];
+            found.push(code_of(matched), *page, None, Some(matched));
+        }
+    }
+    found.list
+}
+
+#[derive(Default)]
+struct Warnings {
+    list: Vec<AuthenticityWarning>,
+}
+
+impl Warnings {
+    fn push(
+        &mut self,
+        code: WarningCode,
+        page: u32,
+        range: Option<(u32, u32)>,
+        excerpt: Option<&str>,
+    ) {
+        let listed = self.list.iter().filter(|warning| warning.code == code);
+        if code != WarningCode::HiddenText && listed.count() >= MAX_WARNINGS_PER_CODE {
+            return;
+        }
+        self.list.push(AuthenticityWarning {
+            code,
+            page,
+            start: range.map(|range| range.0),
+            end: range.map(|range| range.1),
+            excerpt: excerpt.map(|text| text.chars().take(MAX_EXCERPT_CHARACTERS).collect()),
+            limits: Vec::new(),
+        });
+    }
+}
+
+/// A match: its range in bytes, and in UTF-16 units.
+type Match = ((usize, usize), (u32, u32));
+
+/// The code of a matched text: a delimiter or a role marker, or else a phrase.
+fn code_of(matched: &str) -> WarningCode {
+    let lower = matched.to_ascii_lowercase();
+    if DELIMITERS
+        .iter()
+        .chain(&ROLE_MARKERS)
+        .any(|marker| lower == *marker)
+    {
+        WarningCode::DelimiterSpoofing
+    } else {
+        WarningCode::PromptInjection
+    }
+}
+
+fn offset(units: usize) -> u32 {
+    u32::try_from(units).unwrap_or(u32::MAX)
+}
+
+/// The phrases in `text`, in text order, each place once.
+fn injections(text: &str) -> Vec<Match> {
+    let words = matcher::words(text);
+    let mut matches = Vec::new();
+    let mut past = 0;
+    for at in 0..words.len() {
+        if at < past {
+            continue;
+        }
+        let longest = PHRASES
+            .iter()
+            .filter(|phrase| matcher::matches_at(phrase, &words, at))
+            .map(|phrase| matcher::word_token_count(phrase))
+            .max();
+        if let Some(length) = longest {
+            past = at + length;
+            let (first, last) = (&words[at], &words[past - 1]);
+            matches.push((
+                (first.start_byte, last.end_byte),
+                (offset(first.start_utf16), offset(last.end_utf16)),
+            ));
+        }
+    }
+    matches
+}
+
+/// The delimiters and role markers in `text`.
+fn spoofing(text: &str) -> Vec<Match> {
+    // ASCII lowercasing keeps every byte offset.
+    let lower = text.to_ascii_lowercase();
+    let mut matches: Vec<(usize, usize)> = DELIMITERS
+        .iter()
+        .flat_map(|marker| {
+            lower
+                .match_indices(marker)
+                .map(|(at, found)| (at, at + found.len()))
+        })
+        .collect();
+    let mut line_start = 0;
+    for line in lower.split_inclusive('\n') {
+        let at = line_start + line.len() - line.trim_start().len();
+        if let Some(marker) = ROLE_MARKERS
+            .iter()
+            .find(|marker| lower[at..].starts_with(**marker))
+        {
+            matches.push((at, at + marker.len()));
+        }
+        line_start += line.len();
+    }
+    matches.sort_unstable();
+    let (mut seen, mut units) = (0, 0);
+    matches
+        .into_iter()
+        .map(|(start, end)| {
+            units += text[seen..start].encode_utf16().count();
+            seen = start;
+            let length = text[start..end].encode_utf16().count();
+            ((start, end), (offset(units), offset(units + length)))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests;

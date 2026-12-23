@@ -205,6 +205,12 @@ pub trait CountryPack: Send + Sync {
     /// §4).
     fn job_rule_files(&self) -> &'static JobRuleFiles;
 
+    /// The pack's lists of instructions aimed at an AI system, one for each language it owns
+    /// (resume parsing spec §6.3). English has its list in `resumes`.
+    fn injection_phrases(&self) -> &'static [&'static str] {
+        &[]
+    }
+
     /// The pack's own guardrail rules and phrases, parsed once. The generic pack's are the
     /// baseline every job is also checked against ([`CountryPackRegistry::baseline_job_rules`]).
     fn job_rules(&self) -> &'static PackJobRules;

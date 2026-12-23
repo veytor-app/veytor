@@ -211,6 +211,9 @@ fn emit(
         start: 0,
         end: u32::try_from(end).map_err(|_| ExtractError::TooLarge)?,
     }];
+    if !extraction.hidden_text.is_empty() {
+        extraction.hidden_pages = vec![(1, extraction.hidden_text.clone())];
+    }
     extraction.unchecked = unchecked.into_iter().map(|limit| (1, limit)).collect();
     Ok(extraction)
 }

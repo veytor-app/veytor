@@ -127,7 +127,7 @@ fn properties_resolve_through_defaults_and_styles() {
     ]);
     let extraction = docx::extract(&bytes).unwrap();
     assert_eq!(extraction.source_text, "Seen\nTwice\nShown");
-    assert_eq!(extraction.hidden_text, "Secret");
+    assert_eq!(extraction.hidden_text, "Sec ret");
 }
 
 #[test]
