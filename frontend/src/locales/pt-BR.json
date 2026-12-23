@@ -1338,7 +1338,7 @@
         }
       },
       "inactive": "Inativo",
-      "inactiveNote": "Revisor do cliente é uma função da edição Enterprise. Ela fica inativa sem uma licença que inclua unidades de clientes externos (white label)."
+      "inactiveNote": "Revisor do cliente é um papel da Enterprise Edition. Ele fica inativo sem uma licença que inclua unidades de clientes externos (white label)."
     },
     "businessUnits": {
       "description": "Subsidiárias, escritórios em outros países e clientes externos. Cada unidade tem país, moeda e unidade de distância próprios.",
