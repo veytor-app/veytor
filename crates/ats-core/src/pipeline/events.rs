@@ -674,6 +674,44 @@ impl CursorKeys {
         URL_SAFE_NO_PAD.encode(wire)
     }
 
+    /// Seals `plaintext` for another surface's cursor, bound to `context`, which names that
+    /// surface and its scope and so never equals a board's.
+    pub fn seal_opaque(&self, context: &[u8], plaintext: &[u8]) -> String {
+        let mut nonce = [0u8; NONCE_LEN];
+        self.random
+            .fill(&mut nonce)
+            .expect("secure randomness required for cursor sealing");
+        let sealed = self.keys[0]
+            .encrypt(
+                XNonce::from_slice(&nonce),
+                Payload {
+                    msg: plaintext,
+                    aad: context,
+                },
+            )
+            .expect("a cursor fits the tag limit");
+        let mut wire = Vec::with_capacity(NONCE_LEN + sealed.len());
+        wire.extend_from_slice(&nonce);
+        wire.extend_from_slice(&sealed);
+        URL_SAFE_NO_PAD.encode(wire)
+    }
+
+    /// Opens a value [`Self::seal_opaque`] sealed for exactly `context`.
+    pub fn open_opaque(&self, context: &[u8], cursor: &str) -> Option<Vec<u8>> {
+        let wire = URL_SAFE_NO_PAD.decode(cursor).ok()?;
+        let (nonce, sealed) = wire.split_at_checked(NONCE_LEN)?;
+        self.keys.iter().find_map(|key| {
+            key.decrypt(
+                XNonce::from_slice(nonce),
+                Payload {
+                    msg: sealed,
+                    aad: context,
+                },
+            )
+            .ok()
+        })
+    }
+
     /// Opens a cursor for exactly this board. `None` for a value of another
     /// board, an altered or malformed one, or one sealed with an unknown key.
     pub fn open(&self, organization: OrganizationId, job: JobId, cursor: &str) -> Option<Position> {

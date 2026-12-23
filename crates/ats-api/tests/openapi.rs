@@ -217,6 +217,19 @@ fn the_committed_document_is_up_to_date() {
     }
 }
 
+#[test]
+fn the_committed_mcp_tool_catalog_is_up_to_date() {
+    let committed = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../openapi/mcp-tools.json"
+    ))
+    .unwrap_or_default();
+
+    if committed != openapi::mcp_tools_json() {
+        panic!("run \"cargo run -p ats-api -- mcp-tools > openapi/mcp-tools.json\"");
+    }
+}
+
 #[tokio::test]
 async fn runtime_routes_match_documented_operation_availability() {
     let router = app::router(
