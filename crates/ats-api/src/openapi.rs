@@ -29,11 +29,11 @@ use crate::error::{PROBLEM_JSON, ProblemDetails};
 use crate::health;
 use crate::routes::{
     ai_audit_logs, api_keys, application_submissions, audit_logs, auth, business_units,
-    candidate_exports, candidates, code_channel, compliance_exports, countries, erasure,
-    fast_apply, files, invitations, job_workflow, jobs, llm_credentials, organization,
-    password_reset, phone_enrollment, pipeline, portal, portal_codes, privacy_requests,
-    public_jobs, recorded_requests, recovery_code, roles, scorecards, sso, staff_intake,
-    submission_erasure, users,
+    candidate_exports, candidates, career_site, code_channel, compliance_exports, countries,
+    erasure, fast_apply, files, invitations, job_workflow, jobs, license, llm_credentials,
+    organization, password_reset, phone_enrollment, pipeline, portal, portal_codes,
+    privacy_requests, public_jobs, recorded_requests, recovery_code, roles, scorecards, sso,
+    staff_intake, submission_erasure, users,
 };
 
 /// The fixed parts of the document. The version is the API contract's version, written here by
@@ -59,6 +59,7 @@ use crate::routes::{
         (name = "candidates", description = "Candidate records of a business unit, with retention dates from the effective privacy profile."),
         (name = "public-jobs", description = "Public job pages: the open jobs of an organization, with no credential."),
         (name = "jobs", description = "Job requisitions of a business unit: drafts, content, and openings."),
+        (name = "license", description = "The license status of the organization."),
         (name = "roles", description = "The built-in roles and the role matrix."),
         (name = "api-keys", description = "Management of an organization's API keys."),
         (name = "team", description = "Invitations, users, roles, and business unit memberships."),
@@ -144,6 +145,19 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(scorecards::list_scorecard_requests))
         .routes(routes!(jobs::replace_job_openings))
         .routes(routes!(jobs::architect_job))
+        .routes(routes!(
+            career_site::get_career_site_settings,
+            career_site::update_career_site_settings
+        ))
+        .routes(routes!(
+            career_site::list_career_site_revisions,
+            career_site::save_career_site_revision
+        ))
+        .routes(routes!(career_site::get_career_site_revision))
+        .routes(routes!(career_site::generate_career_site_revision))
+        .routes(routes!(career_site::publish_career_site_revision))
+        .routes(routes!(career_site::list_public_career_sites))
+        .routes(routes!(career_site::get_public_career_site))
         .routes(routes!(public_jobs::list_public_jobs))
         .routes(routes!(public_jobs::get_public_job))
         .routes(routes!(fast_apply::get_application_form))
@@ -164,6 +178,7 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(job_workflow::cancel_job_opening))
         .routes(routes!(job_workflow::reopen_job_opening))
         .routes(routes!(roles::get_roles))
+        .routes(routes!(license::get_license))
         .routes(routes!(
             invitations::list_invitations,
             invitations::create_invitation
@@ -247,9 +262,15 @@ pub fn served_document() -> utoipa::openapi::OpenApi {
 /// The OpenAPI document of [`routes`].
 pub fn document() -> utoipa::openapi::OpenApi {
     let mut document = served_document();
+    ats_core::career_site::document::close_block_variants(
+        document
+            .components
+            .as_mut()
+            .and_then(|components| components.schemas.get_mut("CareerSiteBlock"))
+            .expect("career site blocks"),
+    );
     document.merge(crate::pipeline_contract::document());
     crate::pipeline_contract::enforce_automation_input_schema(&mut document);
-    crate::career_site_contract::add_to(&mut document);
     for item in document.paths.paths.values_mut() {
         for operation in [
             &mut item.get,

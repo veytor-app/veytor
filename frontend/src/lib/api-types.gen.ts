@@ -730,14 +730,20 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Career site contract preview. Requires a user session with career_site.manage. */
+        /**
+         * The unit's career site settings.
+         * @description Requires a user session with career_site.manage.
+         */
         get: operations["getCareerSiteSettings"];
         put?: never;
         post?: never;
         delete?: never;
         options?: never;
         head?: never;
-        /** @description Career site contract preview. Requires a user session with career_site.manage. */
+        /**
+         * Sets the public address of the unit's career site.
+         * @description Requires a user session with career_site.manage.
+         */
         patch: operations["updateCareerSiteSettings"];
         trace?: never;
     };
@@ -748,10 +754,16 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Career site contract preview. Requires a user session with career_site.manage. */
+        /**
+         * The unit's revisions, newest first, without their documents.
+         * @description Requires a user session with career_site.manage.
+         */
         get: operations["listCareerSiteRevisions"];
         put?: never;
-        /** @description Career site contract preview. Requires a user session with career_site.manage. */
+        /**
+         * Stores a document edited by hand as a new draft.
+         * @description Requires a user session with career_site.manage.
+         */
         post: operations["saveCareerSiteRevision"];
         delete?: never;
         options?: never;
@@ -768,7 +780,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Career site contract preview. Requires a user session with career_site.manage. */
+        /**
+         * Writes a new draft from a prompt: a whole site, or a change of the parent revision.
+         * @description Requires a user session with career_site.manage.
+         */
         post: operations["generateCareerSiteRevision"];
         delete?: never;
         options?: never;
@@ -783,7 +798,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Career site contract preview. Requires a user session with career_site.manage. */
+        /**
+         * One revision with its document and prompt history.
+         * @description Requires a user session with career_site.manage.
+         */
         get: operations["getCareerSiteRevision"];
         put?: never;
         post?: never;
@@ -802,7 +820,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Career site contract preview. Requires a user session with career_site.manage. */
+        /**
+         * Makes a revision the live one. Publishing an earlier revision is a rollback.
+         * @description Requires a user session with career_site.manage.
+         */
         post: operations["publishCareerSiteRevision"];
         delete?: never;
         options?: never;
@@ -829,8 +850,6 @@ export interface paths {
          * @description Needs `jobs.manage` in the unit. A draft needs only a title. The location defaults to the
          *     unit's country and the currency to the unit's; the job gets one opening unless `openings`
          *     says otherwise. Records `job.created` in the audit trail, with the job's ID only.
-         *
-         *     The live API returns 422 for `department` until S1. See `CreateJobCareerSitePreview` for the future request shape.
          */
         post: operations["createJob"];
         delete?: never;
@@ -860,8 +879,6 @@ export interface paths {
          * Update a draft job.
          * @description Needs `jobs.manage` in the unit. Any content field of `createJob` may change; missing fields
          *     keep their values, and the whole content is validated again. Only a `draft` changes.
-         *
-         *     The live API returns 422 for `department` until S1. See `UpdateJobCareerSitePreview` for the future request shape.
          */
         patch: operations["updateJob"];
         trace?: never;
@@ -1666,6 +1683,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/license": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the license status.
+         * @description The license of the caller's organization, the modules it allows now, and the seats used.
+         *     Needs `license.read`. No license key is ever returned.
+         */
+        get: operations["getLicense"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/llm-credentials": {
         parameters: {
             query?: never;
@@ -2314,6 +2352,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /**
+         * An organization's published career sites.
+         * @description Public: no credential. An unknown organization and one without a published site get the same
+         *     `404`.
+         */
         get: operations["listPublicCareerSites"];
         put?: never;
         post?: never;
@@ -2330,6 +2373,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /**
+         * A published career site. Drafts and prompt history are never served.
+         * @description Public: no credential. Every way of finding nothing is the same `404`.
+         */
         get: operations["getPublicCareerSite"];
         put?: never;
         post?: never;
@@ -2350,8 +2397,6 @@ export interface paths {
          * An organization's open jobs.
          * @description Public: no credential. Only `open` jobs exist here. An unknown organization, an organization
          *     with no open job, and anything else without a job to show all get the same `404`.
-         *
-         *     The career site filters and facets are a contract preview.
          */
         get: operations["listPublicJobs"];
         put?: never;
@@ -3833,42 +3878,7 @@ export interface components {
             contract_type?: string | null;
             /** @description ISO 4217. Default: the business unit's currency. */
             currency?: string | null;
-            /** @description Plain text, at most 20,000 characters. */
-            description?: string | null;
-            /** @description At most 10. */
-            knockout_questions?: components["schemas"]["KnockoutQuestionRequest"][] | null;
-            language?: null | components["schemas"]["JobLanguageName"];
-            /** @description 1 to 120 characters after trimming. */
-            location_city?: string | null;
-            /** @description ISO 3166-1 alpha-2, uppercase. Default: the business unit's country. */
-            location_country_code?: string | null;
-            /** @description ISO 3166-2, a subdivision of `location_country_code`, such as `US-CO`. */
-            location_subdivision_code?: string | null;
-            /** @description 1 to 100 openings. Default: one opening without a target start date. */
-            openings?: components["schemas"]["OpeningRequest"][] | null;
-            requirements_json?: null | components["schemas"]["RequirementsRequest"];
-            /** Format: int64 */
-            salary_max_cents?: number | null;
-            /**
-             * Format: int64
-             * @description Minor units of `currency`. Both bounds or neither; `0 ≤ min ≤ max ≤ 100000000000`.
-             */
-            salary_min_cents?: number | null;
-            salary_period?: null | components["schemas"]["SalaryPeriodName"];
-            scorecard_template?: null | components["schemas"]["ScorecardTemplateRequest"];
-            /** @description 1 to 200 characters after trimming. */
-            title: string;
-            workplace_type?: null | components["schemas"]["WorkplaceTypeName"];
-        };
-        /** @description Career site contract preview. S1 will accept this job request. */
-        CreateJobCareerSitePreview: {
-            /** @description Only `off` exists. */
-            autopilot_mode?: string | null;
-            /** @description A contract type ID of the pack of `location_country_code`. */
-            contract_type?: string | null;
-            /** @description ISO 4217. Default: the business unit's currency. */
-            currency?: string | null;
-            /** @description Job content field. 1 to 80 characters after trimming. Null clears the department. */
+            /** @description 1 to 80 characters after trimming. */
             department?: string | null;
             /** @description Plain text, at most 20,000 characters. */
             description?: string | null;
@@ -4045,6 +4055,11 @@ export interface components {
              */
             received_via: string;
         };
+        /**
+         * @description An Enterprise module a license can enable.
+         * @enum {string}
+         */
+        EnterpriseModule: "sso_saml" | "white_label_rpo" | "outcome_ledger" | "enterprise_country_packs" | "advanced_compliance_exports";
         /** @description The erasure receipt. Erasing again returns the same receipt. */
         ErasureBody: {
             /**
@@ -4578,6 +4593,45 @@ export interface components {
             /** Format: int64 */
             sent: number;
         };
+        /** @description The verified fields of the organization's license. */
+        License: {
+            /** @description The modules of the license that this version knows. */
+            enabled_modules: components["schemas"]["EnterpriseModule"][];
+            /** Format: date-time */
+            expires_at: string;
+            /** @description The license is valid and expires within 30 days. */
+            expires_soon: boolean;
+            /** Format: date-time */
+            issued_at: string;
+            /** Format: uuid */
+            license_id: string;
+            licensee: string;
+            /** Format: int64 */
+            max_seats: number;
+            test_license: boolean;
+            tier: string;
+            /** @description The module names this version does not know, sorted. */
+            unsupported_modules: string[];
+        };
+        /** @enum {string} */
+        LicenseStateName: "community_build" | "absent" | "valid" | "expired";
+        LicenseStatus: {
+            /** @description The modules allowed now; empty unless `state` is `valid`. */
+            active_modules: components["schemas"]["EnterpriseModule"][];
+            /** @description The edition of the server. */
+            build: components["schemas"]["EditionName"];
+            /** @description The effective edition of the caller's organization. */
+            edition: components["schemas"]["EditionName"];
+            license?: null | components["schemas"]["License"];
+            over_seat_limit: boolean;
+            rejected_keys: components["schemas"]["RejectedLicenseKey"][];
+            /**
+             * Format: int64
+             * @description The organization's active users.
+             */
+            seats_used: number;
+            state: components["schemas"]["LicenseStateName"];
+        };
         /** @enum {string} */
         LiveStatus: "ok";
         /** @description The `/healthz` body. */
@@ -4624,6 +4678,11 @@ export interface components {
             api_key?: components["schemas"]["MeApiKey"];
             business_units: components["schemas"]["MeBusinessUnit"][];
             edition: components["schemas"]["EditionName"];
+            /**
+             * @description The Enterprise modules the organization's license allows now; empty in the Community
+             *     Edition.
+             */
+            enterprise_modules: components["schemas"]["EnterpriseModule"][];
             organization: components["schemas"]["MeOrganization"];
             permissions: components["schemas"]["MePermissions"];
             user?: null | components["schemas"]["MeUser"];
@@ -5431,6 +5490,7 @@ export interface components {
         };
         /** @description A page of an organization's open jobs. */
         PublicJobListBody: {
+            /** @description Present when `career_site` was given: what its open roles can be filtered by. */
             facets?: components["schemas"]["CareerSiteJobFacets"];
             /** @description Newest `opened_at` first. */
             items: components["schemas"]["PublicJobSummaryBody"][];
@@ -5441,7 +5501,7 @@ export interface components {
         /** @description A job in the public list. */
         PublicJobSummaryBody: {
             business_unit: components["schemas"]["PublicBusinessUnitBody"];
-            /** @description The unit's slug if it has a published career site. */
+            /** @description The unit's slug when its career site is published. */
             career_site_slug?: string | null;
             contract_type?: null | components["schemas"]["PublicContractTypeBody"];
             department?: string | null;
@@ -5592,6 +5652,8 @@ export interface components {
             /** @description `in_person`, `phone_call`, `letter`, or `other`. */
             received_via: string;
         };
+        /** @enum {string} */
+        RejectReasonName: "malformed" | "bad_signature" | "invalid_payload";
         /** @description The rejection of a pending submission. */
         RejectRequest: {
             /**
@@ -5601,6 +5663,15 @@ export interface components {
             approval_id: string;
             /** @description Why the job is rejected: 1 to 1,000 characters, visible in the approvals list. */
             comment: string;
+        };
+        /** @description A configured key that was rejected. It names no organization. */
+        RejectedLicenseKey: {
+            /**
+             * Format: int64
+             * @description The 1-based place of the key in the configured list.
+             */
+            position: number;
+            reason: components["schemas"]["RejectReasonName"];
         };
         RequestEntry: {
             /** Format: uuid */
@@ -6135,39 +6206,7 @@ export interface components {
             /** @description `null` removes the contract type. */
             contract_type?: string | null;
             currency?: string;
-            description?: string;
-            /** @description Replaces every question. */
-            knockout_questions?: components["schemas"]["KnockoutQuestionRequest"][];
-            language?: components["schemas"]["JobLanguageName"];
-            location_city?: string | null;
-            /**
-             * @description A change keeps the contract type and the subdivision only if they belong to the new
-             *     country, unless the same request changes them too.
-             */
-            location_country_code?: string;
-            location_subdivision_code?: string | null;
-            /** @description Replaces every criterion. */
-            requirements_json?: components["schemas"]["RequirementsRequest"];
-            /** Format: int64 */
-            salary_max_cents?: number | null;
-            /**
-             * Format: int64
-             * @description `null` on both bounds (and the period) removes the salary.
-             */
-            salary_min_cents?: number | null;
-            salary_period?: null | components["schemas"]["SalaryPeriodName"];
-            /** @description Replaces every attribute. */
-            scorecard_template?: components["schemas"]["ScorecardTemplateRequest"];
-            title?: string;
-            workplace_type?: components["schemas"]["WorkplaceTypeName"];
-        };
-        /** @description Career site contract preview. S1 will accept this job request. */
-        UpdateJobCareerSitePreview: {
-            autopilot_mode?: string;
-            /** @description `null` removes the contract type. */
-            contract_type?: string | null;
-            currency?: string;
-            /** @description Job content field. 1 to 80 characters after trimming. Null clears the department. */
+            /** @description `null` clears the department. */
             department?: string | null;
             description?: string;
             /** @description Replaces every question. */
@@ -9265,6 +9304,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
+            /** @description Retryable lock timeout. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
         };
     };
     listCareerSiteRevisions: {
@@ -9517,6 +9565,15 @@ export interface operations {
             };
             /** @description Provider or structured output failure. */
             502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Retryable lock timeout. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -9802,7 +9859,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Validation Failed. Codes: `title.invalid_length`, `title.control_characters`, `location_country_code.unknown`, `location_subdivision_code.unknown`, `location_subdivision_code.not_in_country`, `location_city.invalid_length`, `location_city.control_characters`, `contract_type.not_in_pack`, `currency.unknown`, `salary.incomplete`, `salary.out_of_range`, `salary.min_above_max`, `salary_period.required`, `salary_period.without_salary`, `description.too_long`, `description.control_characters`, `requirements.too_many`, `requirements.weights_sum`, `criterion.duplicate_id`, `criterion.name_invalid_length`, `criterion.name_control_characters`, `criterion.description_too_long`, `criterion.description_control_characters`, `criterion.weight_out_of_range`, `knockout_questions.too_many`, `knockout_question.duplicate_id`, `knockout_question.invalid_length`, `knockout_question.control_characters`, `scorecard.too_many`, `scorecard_attribute.duplicate_id`, `scorecard_attribute.name_invalid_length`, `scorecard_attribute.name_control_characters`, `scorecard_attribute.description_too_long`, `scorecard_attribute.description_control_characters`, `scorecard_attribute.unknown_criterion`, `autopilot_mode.unavailable`, `openings.count`, `opening.target_start_date_invalid`, `opening.unknown_id`; or a field is missing, unknown, or of the wrong type. */
+            /** @description Validation Failed. Codes: `title.invalid_length`, `title.control_characters`, `location_country_code.unknown`, `location_subdivision_code.unknown`, `location_subdivision_code.not_in_country`, `location_city.invalid_length`, `location_city.control_characters`, `department.invalid_length`, `department.control_characters`, `contract_type.not_in_pack`, `currency.unknown`, `salary.incomplete`, `salary.out_of_range`, `salary.min_above_max`, `salary_period.required`, `salary_period.without_salary`, `description.too_long`, `description.control_characters`, `requirements.too_many`, `requirements.weights_sum`, `criterion.duplicate_id`, `criterion.name_invalid_length`, `criterion.name_control_characters`, `criterion.description_too_long`, `criterion.description_control_characters`, `criterion.weight_out_of_range`, `knockout_questions.too_many`, `knockout_question.duplicate_id`, `knockout_question.invalid_length`, `knockout_question.control_characters`, `scorecard.too_many`, `scorecard_attribute.duplicate_id`, `scorecard_attribute.name_invalid_length`, `scorecard_attribute.name_control_characters`, `scorecard_attribute.description_too_long`, `scorecard_attribute.description_control_characters`, `scorecard_attribute.unknown_criterion`, `autopilot_mode.unavailable`, `openings.count`, `opening.target_start_date_invalid`, `opening.unknown_id`; or a field is missing, unknown, or of the wrong type. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -13202,6 +13259,53 @@ export interface operations {
             };
         };
     };
+    getLicense: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The license status. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LicenseStatus"];
+                };
+            };
+            /** @description Unauthenticated: no session or API key, or it expired, ended, or was revoked. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the role lacks `license.read`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     getLlmCredentials: {
         parameters: {
             query?: never;
@@ -15593,7 +15697,7 @@ export interface operations {
                     "application/json": components["schemas"]["PublicJobListBody"];
                 };
             };
-            /** @description Malformed Request: `limit` is outside 1 to 100, or `cursor` is not one this API returned. */
+            /** @description Malformed Request: `limit` is outside 1 to 100, `cursor` is not one this API returned, or a filter holds a control character. */
             400: {
                 headers: {
                     [name: string]: unknown;

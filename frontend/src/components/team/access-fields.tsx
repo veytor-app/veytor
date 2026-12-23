@@ -4,7 +4,6 @@ import { useTranslation } from "react-i18next";
 
 import { FieldShell } from "@/components/forms/field-shell";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import type { Me } from "@/lib/session";
 import type { MeBusinessUnit, Membership, OrgRole } from "@/lib/team";
 
 import { MembershipsEditor } from "./memberships-editor";
@@ -19,7 +18,6 @@ export function AccessFields({
   role,
   onRoleChange,
   units,
-  edition,
   memberships,
   onMembershipsChange,
   roleError,
@@ -29,7 +27,6 @@ export function AccessFields({
   role: OrgRole;
   onRoleChange: (role: OrgRole) => void;
   units: readonly MeBusinessUnit[];
-  edition: Me["edition"] | undefined;
   memberships: readonly Membership[];
   onMembershipsChange: (memberships: Membership[]) => void;
   roleError?: string | undefined;
@@ -66,13 +63,7 @@ export function AccessFields({
           <p id={hintId} className="text-muted-foreground text-xs">
             {t("settings.team.memberships.hint")}
           </p>
-          <MembershipsEditor
-            units={units}
-            edition={edition}
-            value={memberships}
-            onChange={onMembershipsChange}
-            describedBy={hintId}
-          />
+          <MembershipsEditor units={units} value={memberships} onChange={onMembershipsChange} describedBy={hintId} />
         </div>
       ) : null}
     </>

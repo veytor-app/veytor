@@ -27,6 +27,12 @@ macro_rules! summary_columns {
        j.location_subdivision_code, j.location_city, j.salary_min_cents, j.salary_max_cents,
        j.currency, j.salary_period, o.name AS organization_name,
        coalesce(nullif(b.branding_config ->> 'display_name', ''), o.name) AS display_name,
+       j.department,
+       CASE WHEN EXISTS (
+           SELECT 1 FROM career_site_revisions r
+           WHERE r.organization_id = j.organization_id
+             AND r.business_unit_id = j.business_unit_id AND r.status = 'published'
+       ) THEN b.career_site_slug END AS career_site_slug,
        (extract(epoch FROM j.opened_at) * 1000000)::bigint AS opened_at"
     };
 }
@@ -41,6 +47,9 @@ JOIN organizations o ON o.id = j.organization_id
 WHERE /*tenant*/j.organization_id = $1 AND j.status = 'open'
   AND ($2::bigint IS NULL
        OR (j.opened_at, j.id) < (to_timestamp($2::float8 / 1000000), $3::uuid))
+  AND ($5::text IS NULL OR b.career_site_slug = $5)
+  AND ($6::text IS NULL OR j.location_country_code = $6)
+  AND ($7::text IS NULL OR j.department = $7)
 ORDER BY j.opened_at DESC, j.id DESC
 LIMIT $4"
 );
@@ -70,6 +79,49 @@ JOIN organizations o ON o.id = j.organization_id
 WHERE /*tenant*/j.organization_id = $1 AND j.status = 'open' AND j.id = $2"
 );
 
+// The organization's name, when `$2` is the slug of one of its published sites, with the
+// countries and departments of that unit's open jobs.
+const PUBLISHED_SITE_FACETS: &str = "
+SELECT o.name,
+       ARRAY(SELECT DISTINCT j.location_country_code::text FROM jobs j
+             WHERE j.organization_id = b.organization_id AND j.business_unit_id = b.id
+               AND j.status = 'open' ORDER BY 1) AS countries,
+       ARRAY(SELECT DISTINCT j.department FROM jobs j
+             WHERE j.organization_id = b.organization_id AND j.business_unit_id = b.id
+               AND j.status = 'open' AND j.department IS NOT NULL ORDER BY 1) AS departments
+FROM business_units b
+JOIN organizations o ON o.id = b.organization_id
+WHERE /*tenant*/b.organization_id = $1 AND b.career_site_slug = $2
+  AND EXISTS (
+      SELECT 1 FROM career_site_revisions r
+      WHERE r.organization_id = b.organization_id AND r.business_unit_id = b.id
+        AND r.status = 'published'
+  )";
+
+/// The queries of this module, for the REL-01 test.
+pub const QUERIES: [&str; 5] = [
+    LIST_OPEN,
+    GET_OPEN,
+    ORGANIZATION_WITH_OPEN_JOBS,
+    PUBLISHED_SITE_FACETS,
+    GET_FORM,
+];
+
+/// The filters of the public list; a `None` filters nothing.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct JobFilters {
+    pub career_site: Option<String>,
+    pub country_code: Option<String>,
+    pub department: Option<String>,
+}
+
+/// The values the open roles board of one site can filter by.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JobFacets {
+    pub countries: Vec<String>,
+    pub departments: Vec<String>,
+}
+
 /// What the application form needs beyond the public page. The knockout questions are read with
 /// their disqualifying answers only to compute the keyed `form_revision`; no public shape holds
 /// an answer.
@@ -83,9 +135,6 @@ FROM jobs j
 JOIN business_units b ON b.organization_id = j.organization_id AND b.id = j.business_unit_id
 JOIN organizations o ON o.id = j.organization_id
 WHERE /*tenant*/j.organization_id = $1 AND j.status = 'open' AND j.id = $2";
-
-/// The queries of this module, for the REL-01 test.
-pub const QUERIES: [&str; 4] = [LIST_OPEN, GET_OPEN, ORGANIZATION_WITH_OPEN_JOBS, GET_FORM];
 
 /// The row behind an application form.
 pub struct FormRow {
@@ -152,6 +201,9 @@ pub struct PublicSummaryRow {
     pub organization_name: String,
     /// The unit's `branding_config.display_name`, else the organization's name.
     pub display_name: String,
+    pub department: Option<String>,
+    /// The unit's slug when its site is published.
+    pub career_site_slug: Option<String>,
     pub opened_at: Timestamp,
 }
 
@@ -216,6 +268,8 @@ fn read_summary(row: &PgRow) -> Result<PublicSummaryRow, DbError> {
         currency: text("currency")?,
         organization_name: text("organization_name")?,
         display_name: text("display_name")?,
+        department: row.try_get("department")?,
+        career_site_slug: row.try_get("career_site_slug")?,
         // An open job has been approved (`opened_at` is set by a CHECK constraint).
         opened_at: from_micros(opened_at.ok_or_else(|| unknown("jobs.opened_at"))?),
     })
@@ -227,6 +281,7 @@ pub async fn list_open(
     tx: &mut PublicReadTx,
     after: Option<ListCursor>,
     limit: u32,
+    filters: &JobFilters,
 ) -> Result<Vec<PublicSummaryRow>, DbError> {
     let organization_id = tx.organization_id();
     let rows = sqlx::query(&tenant_sql(LIST_OPEN))
@@ -234,6 +289,9 @@ pub async fn list_open(
         .bind(after.map(|cursor| micros(cursor.created_at)))
         .bind(after.map(|cursor| cursor.id.as_uuid()))
         .bind(i64::from(limit))
+        .bind(filters.career_site.as_deref())
+        .bind(filters.country_code.as_deref())
+        .bind(filters.department.as_deref())
         .fetch_all(tx.conn())
         .await?;
     rows.iter().map(read_summary).collect()
@@ -245,6 +303,30 @@ pub async fn organization_with_open_jobs(tx: &mut PublicReadTx) -> Result<Option
         .bind(tx.organization_id().as_uuid())
         .fetch_optional(tx.conn())
         .await?)
+}
+
+/// The organization's name and the facets of the published site `site`, or `None` when the
+/// organization has no published site with that slug.
+pub async fn published_site_facets(
+    tx: &mut PublicReadTx,
+    site: &str,
+) -> Result<Option<(String, JobFacets)>, DbError> {
+    let organization_id = tx.organization_id();
+    let row = sqlx::query(&tenant_sql(PUBLISHED_SITE_FACETS))
+        .bind(organization_id.as_uuid())
+        .bind(site)
+        .fetch_optional(tx.conn())
+        .await?;
+    row.map(|row| {
+        Ok((
+            row.try_get("name")?,
+            JobFacets {
+                countries: row.try_get("countries")?,
+                departments: row.try_get("departments")?,
+            },
+        ))
+    })
+    .transpose()
 }
 
 /// The open job `id` of the transaction's organization, or `None` for a job in any other

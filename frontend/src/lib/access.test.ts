@@ -9,6 +9,7 @@ const UNIT_B = "6f1f1c3e-0000-4000-8000-00000000000b";
 /** A member who is a recruiter in unit A and an interviewer in unit B. */
 const MEMBER: Me = {
   edition: "community",
+  enterprise_modules: [],
   organization: { id: "6f1f1c3e-0000-4000-8000-000000000001", name: "Acme", slug: "acme" },
   user: {
     id: "6f1f1c3e-0000-4000-8000-000000000002",

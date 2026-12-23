@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "theme": {
+    "theme_mode": "light",
+    "brand_primary_color": "#1F6FEB",
+    "font_pair": "veytor"
+  },
+  "blocks": [
+    {
+      "type": "hero",
+      "headline": "Build what comes next",
+      "subheadline": "Meet the team and find your place in it.",
+      "cta_label": "See open roles"
+    },
+    {
+      "type": "open_roles_board",
+      "title": "Open roles",
+      "filters": {
+        "country": true,
+        "department": true
+      }
+    },
+    {
+      "type": "culture_values",
+      "title": "How we work",
+      "items": [
+        {
+          "title": "Work together",
+          "description": "We share context early and help each other.",
+          "icon": "users"
+        },
+        {
+          "title": "Keep learning",
+          "description": "We make time to try ideas and improve.",
+          "icon": "lightbulb"
+        }
+      ]
+    },
+    {
+      "type": "faq_accordion",
+      "title": "Questions",
+      "items": [
+        {
+          "question": "How do I apply?",
+          "answer": "Choose an open role and follow the steps on its page."
+        }
+      ]
+    },
+    {
+      "type": "cta_banner",
+      "headline": "Ready to join us?",
+      "button_label": "See open roles"
+    }
+  ]
+}

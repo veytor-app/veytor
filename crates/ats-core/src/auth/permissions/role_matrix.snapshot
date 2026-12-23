@@ -12,6 +12,7 @@ llm_credentials.manage | organization | owner, admin | - | -
 privacy.read | organization | owner, admin | - | admin
 privacy.manage | organization | owner, admin | - | -
 sso.manage | organization | owner | - | -
+license.read | organization | owner, admin | - | admin
 business_unit.read | business_unit | owner, admin | recruiter, hiring_manager, interviewer, client_reviewer | admin, recruiter, hiring_manager, interviewer
 jobs.read | business_unit | owner, admin | recruiter, hiring_manager, interviewer, client_reviewer | admin, recruiter, hiring_manager, interviewer
 jobs.manage | business_unit | owner, admin | recruiter | admin, recruiter
@@ -23,3 +24,4 @@ candidates.manage | business_unit | owner, admin | recruiter | admin, recruiter
 candidates.pii.read | business_unit | owner, admin | recruiter, hiring_manager | admin, recruiter, hiring_manager
 interviews.feedback.write | business_unit | owner, admin | recruiter, hiring_manager, interviewer | admin, recruiter, hiring_manager, interviewer
 scorecards.read_all | business_unit | owner, admin | recruiter, hiring_manager | -
+career_site.manage | business_unit | owner, admin | recruiter | -

@@ -72,6 +72,7 @@ pub async fn serve(mut extensions: Extensions) -> Result<(), Box<dyn std::error:
         .with_writer(std::io::stderr)
         .init();
     ats_api::error::install_panic_hook();
+    extensions.log_startup_warnings();
     let mut terminate = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
     let mut config = ApiConfig::from_env()?;

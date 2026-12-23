@@ -19,6 +19,7 @@ use crate::ids::JobId;
 use crate::jobs::drafts::ListCursor;
 use crate::jobs::{JobLanguage, SalaryPeriod, WorkplaceType};
 use crate::repo::job_public::{self, PublicJobRow, PublicSummaryRow};
+pub use crate::repo::job_public::{JobFacets, JobFilters};
 use crate::tenancy::PublicReadTx;
 
 /// The largest page of the public list.
@@ -88,6 +89,9 @@ pub struct PublicJobSummary {
     pub workplace_type: WorkplaceType,
     pub contract_type: Option<PublicContractType>,
     pub salary: Option<PublicSalary>,
+    pub department: Option<String>,
+    /// The unit's slug when its career site is published.
+    pub career_site_slug: Option<String>,
     pub opened_at: jiff::Timestamp,
 }
 
@@ -115,6 +119,8 @@ pub struct PublicJobList {
     pub organization_name: String,
     pub items: Vec<PublicJobSummary>,
     pub next_cursor: Option<ListCursor>,
+    /// Present when the list is filtered to one career site.
+    pub facets: Option<JobFacets>,
 }
 
 fn summary(row: PublicSummaryRow) -> PublicJobSummary {
@@ -143,29 +149,55 @@ fn summary(row: PublicSummaryRow) -> PublicJobSummary {
             currency: row.currency,
             period: salary.period,
         }),
+        department: row.department,
+        career_site_slug: row.career_site_slug,
         opened_at: row.opened_at,
     }
 }
 
 /// The open jobs of the organization with `slug`, newest `opened_at` first, one page.
-/// `NotFound` for an unknown slug and for an organization with no open job. A cursor past
-/// the last open job returns an empty terminal page while the organization still has open jobs.
+/// `NotFound` for an unknown slug, for an organization with no open job, and for a career site
+/// filter that names no published site of it. A filter or a cursor that leaves nothing returns
+/// an empty terminal page.
 pub async fn list_open(
     pool: &PgPool,
     slug: &str,
     page: Page,
+    filters: &JobFilters,
 ) -> Result<PublicJobList, PublicError> {
     let organization_id = crate::organizations::public_id_by_slug(pool, slug)
         .await?
         .ok_or(PublicError::NotFound)?;
+    if filters
+        .career_site
+        .as_deref()
+        .is_some_and(|site| !crate::career_site::revisions::is_valid_slug(site))
+    {
+        return Err(PublicError::NotFound);
+    }
     let limit = page.limit.clamp(1, MAX_PAGE);
     let mut tx = PublicReadTx::begin(pool, organization_id).await?;
     // One more than the page, to know whether another page follows.
-    let mut rows = job_public::list_open(&mut tx, page.after, limit + 1).await?;
-    let organization_name = match rows.first() {
-        Some(row) => Some(row.organization_name.clone()),
-        None if page.after.is_some() => job_public::organization_with_open_jobs(&mut tx).await?,
+    let site = match &filters.career_site {
+        Some(site) => Some(
+            job_public::published_site_facets(&mut tx, site)
+                .await?
+                .ok_or(PublicError::NotFound)?,
+        ),
         None => None,
+    };
+    let mut rows = job_public::list_open(&mut tx, page.after, limit + 1, filters).await?;
+    let filtered = page.after.is_some() || *filters != JobFilters::default();
+    let (organization_name, facets) = match site {
+        Some((name, facets)) => (Some(name), Some(facets)),
+        None => {
+            let name = match rows.first() {
+                Some(row) => Some(row.organization_name.clone()),
+                None if filtered => job_public::organization_with_open_jobs(&mut tx).await?,
+                None => None,
+            };
+            (name, None)
+        }
     };
     tx.commit().await?;
     let organization_name = organization_name.ok_or(PublicError::NotFound)?;
@@ -184,6 +216,7 @@ pub async fn list_open(
         organization_name,
         items: rows.into_iter().map(summary).collect(),
         next_cursor,
+        facets,
     })
 }
 

@@ -50,6 +50,7 @@ const SETTINGS_PAGES = [
   { testId: "nav-settings-api-keys", labelKey: "nav.settingsApiKeys" },
   { testId: "nav-settings-ai", labelKey: "nav.settingsAi" },
   { testId: "nav-settings-privacy", labelKey: "nav.settingsPrivacy" },
+  { testId: "nav-settings-license", labelKey: "nav.settingsLicense" },
 ] as const;
 
 /**
