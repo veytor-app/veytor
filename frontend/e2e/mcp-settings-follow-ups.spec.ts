@@ -125,7 +125,7 @@ test("two rotations in flight keep both secrets, and an account switch drops the
   account,
   app,
   page,
-}) => {
+}, testInfo) => {
   const origin = app.monitor.appOrigin;
   const owner = await OwnerApi.signIn(origin, account);
   try {
@@ -155,6 +155,10 @@ test("two rotations in flight keep both secrets, and an account switch drops the
       // The first secret waits behind the second.
       await expect(secretUrl).toHaveText(second);
       await expect(secret).toHaveValue(REDACTED);
+      await page.screenshot({ path: testInfo.outputPath("rotated-secret.png") });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.screenshot({ path: testInfo.outputPath("rotated-secret-390.png") });
+      await page.setViewportSize({ width: 1440, height: 900 });
       await page.getByTestId("webhook-secret-done").click();
       await expect(secretUrl).toHaveText(first);
       await expect(secret).toHaveValue("redacted-first");
@@ -192,7 +196,7 @@ test("raw arguments the form cannot hold keep the editor open, and a password-le
   account,
   app,
   page,
-}) => {
+}, testInfo) => {
   const owner = await OwnerApi.signIn(app.monitor.appOrigin, account);
   try {
     await openAsNewAdmin(app, owner);
@@ -205,6 +209,10 @@ test("raw arguments the form cannot hold keep the editor open, and a password-le
       await page.getByTestId("mcp-raw-toggle").click();
       await expect(page.getByTestId("mcp-raw-unheld")).toContainText("unknown_member");
       await expect(editor).toHaveValue('{"unknown_member": 1}');
+      await page.getByTestId("mcp-playground").screenshot({ path: testInfo.outputPath("raw-unheld.png") });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.getByTestId("mcp-playground").screenshot({ path: testInfo.outputPath("raw-unheld-390.png") });
+      await page.setViewportSize({ width: 1440, height: 900 });
       await editor.fill("{}");
       await expect(page.getByTestId("mcp-raw-unheld")).toHaveCount(0);
       await page.getByTestId("mcp-raw-toggle").click();
