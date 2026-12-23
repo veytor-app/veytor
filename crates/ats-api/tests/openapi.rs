@@ -274,6 +274,7 @@ fn concrete_path(template: &str) -> String {
         .split('/')
         .map(|segment| match segment {
             "{country_code}" => "US",
+            "{career_site_slug}" => "careers",
             "{job_id}" => "00000000-0000-4000-8000-000000000001",
             _ if segment.starts_with('{') && segment.ends_with('}') => "x",
             _ => segment,

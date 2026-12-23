@@ -19,6 +19,8 @@ pub mod authorization;
 pub mod business_units;
 pub(crate) mod candidate_data;
 pub mod candidates;
+pub mod career_site_public;
+pub mod career_site_revisions;
 pub mod identity_quota;
 pub mod invitations;
 pub mod job_public;

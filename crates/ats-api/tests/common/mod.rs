@@ -450,6 +450,7 @@ pub fn default_test_gateway(pool: &PgPool, clock: Arc<ManualClock>) -> ats_core:
     };
     let fake = Arc::new(FakeProvider::new());
     ats_core::jobs::architect::register_fixtures(&fake);
+    ats_core::career_site::generate::register_fixtures(&fake);
     LlmGateway::new(
         GatewaySettings::default(),
         Arc::new(StaticCredentialResolver::new(ProviderConfig {

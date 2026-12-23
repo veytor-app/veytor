@@ -205,6 +205,7 @@ The migration adds a foreign key to `organizations(id)` on `organization_id` in 
 | `candidates.pii.read` | unit | owner, admin, recruiter, hiring_manager |
 | `interviews.feedback.write` | unit | owner, admin, recruiter, hiring_manager, interviewer |
 | `scorecards.read_all` | unit | owner, admin, recruiter, hiring_manager (users only) |
+| `career_site.manage` | unit | owner, admin, recruiter (users only, never a key; career site spec §7.1) |
 
 - The `jobs.*`, `candidates.*`, and `interviews.*` rows are reserved here so later epics enforce them without changing roles. A later epic may narrow a grant to "assigned only" (for example interviewers on their own interviews), and may add permissions through a change to this spec.
 - The matrix is code in `ats-core`, exposed read-only by `GET /v1/roles`, and covered by a snapshot test so any change is visible in review.
