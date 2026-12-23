@@ -1500,6 +1500,22 @@ fn plans(
             ));
             plans
         }
+        // Screening sessions (spec §7.5): foreign units, and under a unit where the caller holds
+        // the permission, the other organization's application or session.
+        (
+            "get",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/screening/channels",
+        )
+        | (
+            "get" | "post",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/screening-sessions",
+        )
+        | ("get", "/v1/business-units/{business_unit_id}/screening-sessions/{session_id}")
+        | (
+            "post",
+            "/v1/business-units/{business_unit_id}/screening-sessions/{session_id}/cancel"
+            | "/v1/business-units/{business_unit_id}/screening-sessions/{session_id}/confirm-recipient",
+        ) => screening_plans(method, path, own, caller, target),
         // Messaging accounts (async screening spec §7.3): the list and the creation take no ID
         // of another organization (the creation also names the other organization's SMS account,
         // which is refused and changes nothing there); the others are called with every foreign
@@ -1597,6 +1613,48 @@ fn plans(
         _ => return None,
     };
     Some(plans)
+}
+
+fn screening_plans(
+    method: &str,
+    path: &str,
+    own: &Tenant,
+    caller: &User,
+    target: &Tenant,
+) -> Vec<Plan> {
+    use ats_core::auth::permissions::{Permissions, UnitPermission};
+
+    let verb = if method == "get" { "GET" } else { "POST" };
+    let permission = if path.ends_with("/confirm-recipient") {
+        UnitPermission::ScreeningManage
+    } else if method == "get" && !path.ends_with("/channels") {
+        UnitPermission::ScreeningRead
+    } else {
+        UnitPermission::ApplicationsManage
+    };
+    let body = if path.ends_with("/confirm-recipient") {
+        Some(json!({ "confirmation": true }))
+    } else if method == "post" && path.ends_with("/screening-sessions") {
+        Some(json!({ "channel": "email" }))
+    } else {
+        None
+    };
+    let path = path
+        .replace(
+            "{application_id}",
+            &target.pipeline.application_id.to_string(),
+        )
+        .replace("{session_id}", &target.screening_session.to_string());
+    let under = |unit: &str| path.replace("{business_unit_id}", unit);
+    let mut plans: Vec<Plan> = foreign_ids(target)
+        .into_iter()
+        .map(|id| Plan::foreign(verb, under(&id), body.clone()))
+        .collect();
+    let unit = own.units[0].id;
+    if Permissions::for_user(caller.role, &caller.memberships).has_in(unit, permission) {
+        plans.push(Plan::foreign(verb, under(&unit.to_string()), body));
+    }
+    plans
 }
 
 /// The export and review operations with a staff session. A separate request property also
@@ -2891,7 +2949,8 @@ fn check(seed: u64, cases: u32) {
     let result = runner.run(&case(), |case| {
         let n = counter.fetch_add(1, Ordering::SeqCst);
         runtime.block_on(async {
-            let app = AuthApp::with_email(email.clone()).await;
+            let mut app = AuthApp::with_email(email.clone()).await;
+            app.configure_screening();
             common::assert_rls_applies(&app.pool).await;
             run_case(&app, &digest, &email, case, n).await;
         });
@@ -2953,6 +3012,8 @@ fn every_documented_operation_has_a_request_builder() {
         mcp_key: ats_core::ids::ApiKeyId::new(),
         account: ats_core::ids::ChannelAccountId::new(),
         question_sets: vec![ats_core::ids::ScreeningQuestionSetId::new()],
+        screening_session: uuid::Uuid::new_v4(),
+        screening_message: uuid::Uuid::new_v4(),
         career_site_slug: format!("site-{slug}"),
         career_site_revision: ats_core::ids::CareerSiteRevisionId::new(),
     };

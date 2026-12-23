@@ -470,6 +470,7 @@ const exportEnvelope = z.strictObject({
   consents: rows,
   files: rows,
   requests: rows,
+  screenings: rows,
   application_submissions: rows,
   status: z.enum(["complete", "partial"]),
   omitted: rows,

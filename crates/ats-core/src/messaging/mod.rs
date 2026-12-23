@@ -11,9 +11,20 @@
 //! provider data: no type here prints them through `Debug`, and no error carries them.
 
 pub mod accounts;
+pub(crate) mod candidate_data;
+pub mod delivery;
 pub mod guard;
 pub mod hash_key;
+pub mod inbound;
+pub mod operations;
+pub mod routing;
 pub mod screening;
+pub mod session;
+pub mod start;
+pub mod tokens;
+pub mod turns;
+pub mod view;
+pub mod window;
 
 use std::fmt;
 use std::time::Duration;
@@ -140,6 +151,8 @@ pub enum OutboundBody {
         /// The provider's language code, such as `en_US`.
         language: String,
         parameters: Vec<Secret<String>>,
+        /// The payloads of the template's quick-reply buttons, in order.
+        buttons: Vec<Secret<String>>,
     },
 }
 

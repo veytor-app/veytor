@@ -227,6 +227,7 @@ test("recruiters intake and move applications, manage stages, and reconcile stal
     const stages = page.getByRole("listitem").filter({ has: page.getByTestId(/^pipeline-stage-rename-/) });
     const added = stages.filter({ hasText: "Technical test" });
     await expect(added).toHaveCount(1);
+    await expect(added).toContainText(app.t("pipeline.settings.automationCount_zero", { count: "0" }));
     const audit = await owner.readJobAudit(job.id, "pipeline.stage_created");
     expect(audit.items).toHaveLength(1);
     expect(audit.next_cursor).toBeNull();

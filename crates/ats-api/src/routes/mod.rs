@@ -37,6 +37,7 @@ pub mod recovery_code;
 pub mod roles;
 pub mod scorecards;
 pub mod screening_questions;
+pub mod screening_sessions;
 pub mod sso;
 pub mod staff_intake;
 pub mod submission_erasure;
