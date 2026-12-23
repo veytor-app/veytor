@@ -180,6 +180,9 @@ pub struct Tenant {
     pub pending_approval: ats_core::ids::JobApprovalId,
     pub pipeline: testing::pipeline::PipelineApplicationFixture,
     pub api_key: ats_core::ids::ApiKeyId,
+    /// The published career site of the first unit.
+    pub career_site_slug: String,
+    pub career_site_revision: ats_core::ids::CareerSiteRevisionId,
 }
 
 impl Tenant {
@@ -197,6 +200,7 @@ impl Tenant {
             ids.insert(job.opening.to_string());
         }
         ids.insert(self.pending_approval.to_string());
+        ids.insert(self.career_site_revision.to_string());
         ids.extend([
             self.pipeline.job_id.to_string(),
             self.pipeline.candidate_id.to_string(),
@@ -432,6 +436,8 @@ pub async fn create(pool: &PgPool, spec: &TenantSpec) -> Tenant {
     .await
     .expect("seed API key");
     tx.commit().await.expect("commit API key");
+    let (career_site_slug, career_site_revision) =
+        published_career_site(pool, id, first_unit, users[0].id).await;
     Tenant {
         id,
         slug,
@@ -453,5 +459,62 @@ pub async fn create(pool: &PgPool, spec: &TenantSpec) -> Tenant {
         pending_approval,
         pipeline,
         api_key,
+        career_site_slug,
+        career_site_revision,
     }
+}
+
+/// A published site of `unit`, under a slug no other organization uses.
+async fn published_career_site(
+    pool: &PgPool,
+    organization: OrganizationId,
+    unit: BusinessUnitId,
+    author: UserId,
+) -> (String, ats_core::ids::CareerSiteRevisionId) {
+    use ats_core::career_site::publish::{Publish, PublishOutcome, publish};
+    use ats_core::career_site::revisions::{self, NewDraft};
+    use ats_core::privacy::audit::Actor;
+
+    let slug = format!("s-{}", uuid::Uuid::new_v4().simple());
+    let mut document: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../ats-core/src/career_site/fixtures/generate.en-US.json"
+    ))
+    .expect("the fixture is JSON");
+    document["theme"]["logo_url"] = serde_json::Value::Null;
+    let mut tx = testing::tenant_tx(pool, organization).await;
+    ats_core::repo::business_units::set_career_site_slug(&mut tx, unit, &slug)
+        .await
+        .expect("seed the slug");
+    let revision = revisions::insert(
+        &mut tx,
+        NewDraft {
+            unit,
+            parent_revision_id: None,
+            language: ats_core::jobs::JobLanguage::EnUs,
+            document: serde_json::from_value(document).expect("a document"),
+            prompt: None,
+            author,
+            actor: Actor::User(author),
+            trace_id: None,
+            at: super::start_time(),
+        },
+    )
+    .await
+    .expect("seed a revision");
+    let outcome = publish(
+        &mut tx,
+        Publish {
+            unit,
+            target: revision.id,
+            expected: None,
+            actor: Actor::User(author),
+            trace_id: None,
+            at: super::start_time(),
+        },
+    )
+    .await
+    .expect("publish the seed");
+    assert!(matches!(outcome, PublishOutcome::Published(_)));
+    tx.commit().await.expect("commit the site");
+    (slug, revision.id)
 }
