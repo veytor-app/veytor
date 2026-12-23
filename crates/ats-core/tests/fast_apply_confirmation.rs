@@ -6,16 +6,18 @@ use std::time::Duration;
 use ats_core::ai::ManualClock;
 use ats_core::auth::link_token::LinkToken;
 use ats_core::candidates::identity::DigestKeys;
-use ats_core::country_packs::privacy::NoticeLocale;
+use ats_core::country_packs::CountryCode;
+use ats_core::country_packs::privacy::{NoticeKind, NoticeLocale, Purpose};
 use ats_core::db;
 use ats_core::fast_apply::confirmation::{ConfirmError, Confirmation, Confirming, ConsentResult};
 use ats_core::fast_apply::intake::{self, NewSubmission};
 use ats_core::fast_apply::session::{self, EmailProof};
 use ats_core::fast_apply::{
-    ContactKeyKind, DocumentContentKind, ShownPrivacyNotice, SubmissionSource, SubmissionUpload,
-    SubmittedContact,
+    ContactKeyKind, DocumentContentKind, PendingConsent, ShownPrivacyNotice, SubmissionSource,
+    SubmissionUpload, SubmittedContact,
 };
 use ats_core::ids::{ApplicationSubmissionId, BusinessUnitId, JobId, OrganizationId, UserId};
+use ats_core::jobs::{DisqualifyingAnswer, KnockoutQuestion};
 use ats_core::testing::{self, TestDatabase, pipeline::insert_application};
 use jiff::Timestamp;
 use sqlx::PgPool;
@@ -107,6 +109,19 @@ impl Fixture {
 
     /// Stores a submission under [`EMAIL`] with a file of the given hash digit.
     async fn submit(&self, name: &str, file: char) -> ApplicationSubmissionId {
+        self.submit_with(EMAIL, name, file, &[], Vec::new()).await
+    }
+
+    /// Stores a submission that answers each of the job's `questions` with its disqualifying
+    /// answer and ticks `pending`.
+    async fn submit_with(
+        &self,
+        email: &str,
+        name: &str,
+        file: char,
+        questions: &[KnockoutQuestion],
+        pending: Vec<PendingConsent>,
+    ) -> ApplicationSubmissionId {
         let orphan = Uuid::new_v4();
         let key = format!("orgs/{}/resumes/{orphan}", self.org.as_uuid());
         self.run(&format!(
@@ -120,7 +135,7 @@ impl Fixture {
         let digest = self.keys.proof_key_digest(
             self.org,
             ats_core::candidates::identity::ProofKind::Email,
-            EMAIL,
+            email,
         );
         let new = NewSubmission {
             id,
@@ -132,7 +147,7 @@ impl Fixture {
             contact_key_digest: digest.to_array(),
             submitted_contact: SubmittedContact {
                 full_name: name.to_owned(),
-                email: Some(EMAIL.to_owned()),
+                email: Some(email.to_owned()),
                 phone: None,
                 linkedin_url: None,
                 country_code: None,
@@ -147,8 +162,11 @@ impl Fixture {
             },
             confirmation_token_sha256: None,
             challenge_token: None,
-            form_revision: self.keys.form_revision(self.org, &[]),
-            answers: Vec::new(),
+            form_revision: self.keys.form_revision(self.org, questions),
+            answers: questions
+                .iter()
+                .map(|question| (question.id, question.disqualifying_answer))
+                .collect(),
             privacy_notice: ShownPrivacyNotice {
                 pack: "generic".to_owned(),
                 version: 1,
@@ -157,7 +175,7 @@ impl Fixture {
             },
             source: SubmissionSource::CareerSite,
             source_detail: None,
-            pending_consents: Vec::new(),
+            pending_consents: pending,
         };
         let ip = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1));
         intake::store(
@@ -390,4 +408,131 @@ async fn an_expired_submission_cannot_be_confirmed() {
         matches!(refused, Err(ConfirmError::NotFound)),
         "{refused:?}"
     );
+}
+
+/// The unit's current notice of `purpose`, ticked.
+async fn ticked(fixture: &Fixture, purpose: Purpose) -> PendingConsent {
+    let country: String = fixture
+        .scalar(&format!(
+            "SELECT country_code FROM business_units WHERE id = '{}'",
+            fixture.unit.as_uuid()
+        ))
+        .await;
+    let profile =
+        ats_core::candidates::effective_profile(CountryCode::parse(&country).unwrap(), None);
+    let notice = profile
+        .notices
+        .get(NoticeKind::Purpose(purpose), NoticeLocale::EnUs);
+    PendingConsent {
+        purpose,
+        notice_pack_id: notice.pack().as_str().to_owned(),
+        notice_version: notice.version(),
+        notice_sha256: notice.sha256_hex(),
+        locale: notice.locale(),
+    }
+}
+
+#[tokio::test]
+async fn a_ticked_purpose_is_granted_only_at_the_confirmation_with_the_link_as_evidence() {
+    let fixture = fixture().await;
+    let current = ticked(&fixture, Purpose::AiScoring).await;
+    let mut changed = ticked(&fixture, Purpose::TalentPool).await;
+    changed.notice_sha256 = "0".repeat(64);
+    let submission = fixture
+        .submit_with(EMAIL, "New Person", 'a', &[], vec![current, changed])
+        .await;
+    let proof = fixture.session(submission).await;
+    assert_eq!(fixture.count("privacy_consents").await, 0);
+
+    let confirmed = fixture.confirm(&proof, submission).await.unwrap();
+
+    assert_eq!(confirmed.consent, ConsentResult::Granted);
+    assert_eq!(confirmed.granted, [Purpose::AiScoring]);
+    let granted: i64 = fixture
+        .scalar(
+            "SELECT count(*) FROM privacy_consents WHERE purpose = 'ai_scoring'
+             AND source = 'application_form' AND evidence_message_id IS NOT NULL",
+        )
+        .await;
+    assert_eq!(granted, 1);
+    assert_eq!(fixture.count("privacy_consents").await, 1);
+    assert_eq!(
+        fixture.confirm(&proof, submission).await.unwrap(),
+        confirmed
+    );
+}
+
+#[tokio::test]
+async fn a_submission_to_a_staff_application_changes_nothing_at_application_level() {
+    let fixture = fixture().await;
+    let question = KnockoutQuestion {
+        id: Uuid::new_v4(),
+        question: "Can you work on site?".to_owned(),
+        disqualifying_answer: DisqualifyingAnswer::No,
+    };
+    fixture
+        .run(&format!(
+            "UPDATE jobs SET knockout_questions = '{}'::jsonb WHERE id = '{}'",
+            serde_json::to_string(std::slice::from_ref(&question)).unwrap(),
+            fixture.job.as_uuid()
+        ))
+        .await;
+    let consent = ticked(&fixture, Purpose::AiScoring).await;
+    let submission = fixture
+        .submit_with(
+            "existing@example.test",
+            "Existing Person",
+            'a',
+            std::slice::from_ref(&question),
+            vec![consent],
+        )
+        .await;
+    let proof = fixture.session(submission).await;
+    let stage: Uuid = fixture
+        .scalar("SELECT current_stage_id FROM applications")
+        .await;
+
+    let confirmed = fixture.confirm(&proof, submission).await.unwrap();
+
+    assert_eq!(confirmed.granted, [Purpose::AiScoring]);
+    assert_eq!(fixture.count("applications").await, 1);
+    let unchanged: i64 = fixture
+        .scalar(&format!(
+            "SELECT count(*) FROM applications WHERE source = 'staff'
+             AND NOT knockout_flagged AND current_stage_id = '{stage}'"
+        ))
+        .await;
+    assert_eq!(unchanged, 1);
+    let flagged: i64 = fixture
+        .scalar(
+            "SELECT count(*) FROM application_submissions
+             WHERE knockout_flagged AND confirmed_at IS NOT NULL AND kind = 'resubmission'",
+        )
+        .await;
+    assert_eq!(flagged, 1);
+}
+
+#[tokio::test]
+async fn two_confirmations_of_the_same_new_email_create_one_candidate() {
+    let fixture = fixture().await;
+    let first = fixture.submit("New Person", 'a').await;
+    let second = fixture.submit("New Person", 'b').await;
+    let first_proof = fixture.session(first).await;
+    let second_proof = fixture.session(second).await;
+
+    let (one, other) = tokio::join!(
+        fixture.confirm(&first_proof, first),
+        fixture.confirm(&second_proof, second)
+    );
+
+    one.unwrap();
+    other.unwrap();
+    let created: i64 = fixture
+        .scalar(&format!(
+            "SELECT count(*) FROM candidates WHERE email = '{EMAIL}'"
+        ))
+        .await;
+    assert_eq!(created, 1);
+    assert_eq!(fixture.count("applications").await, 2);
+    assert_eq!(fixture.count("candidate_documents").await, 2);
 }
