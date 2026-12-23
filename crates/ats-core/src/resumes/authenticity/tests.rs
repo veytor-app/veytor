@@ -20,17 +20,21 @@ fn codes(warnings: &[AuthenticityWarning]) -> Vec<WarningCode> {
 }
 
 #[test]
-fn every_committed_vector_is_flagged_as_it_says() {
-    for vectors in [
-        include_str!("../injection/vectors.en.tsv"),
-        include_str!("../../country_packs/br/injection_vectors.pt-BR.tsv"),
-    ] {
-        for line in vectors.lines().filter(|line| !line.starts_with('#')) {
-            let (expected, text) = line.split_once('\t').unwrap();
+fn every_list_has_vectors_that_are_flagged_as_they_say() {
+    for list in lists() {
+        let (mut flagged_vectors, mut kept_vectors) = (0, 0);
+        for (expected, text) in rows(list.vectors) {
             let flagged = codes(&of(text, &[])).contains(&WarningCode::PromptInjection);
-            assert_eq!(flagged, expected == "flag", "{line}");
+            assert_eq!(flagged, expected == "prompt_injection", "{text}");
+            if flagged {
+                flagged_vectors += 1;
+            } else {
+                kept_vectors += 1;
+            }
         }
+        assert!(flagged_vectors > 0 && kept_vectors > 0, "{}", list.phrases);
     }
+    assert_eq!(lists().count(), 2);
 }
 
 #[test]

@@ -13,6 +13,29 @@ pub const MAX_EXCERPT_CHARACTERS: usize = 200;
 /// The most warnings of one code, so that a repeated phrase cannot fill a row.
 pub const MAX_WARNINGS_PER_CODE: usize = 20;
 
+/// A language's phrases and the vectors that test them, both in the rule file format of ADR
+/// 0005 §4. A list cannot be added without its vectors.
+#[derive(Debug, Clone, Copy)]
+pub struct PhraseList {
+    /// Columns: code, phrase.
+    pub phrases: &'static str,
+    /// Columns: expected (the code, or `none`), text. Test data only.
+    pub vectors: &'static str,
+}
+
+const ENGLISH: PhraseList = PhraseList {
+    phrases: include_str!("injection/phrases.en.tsv"),
+    vectors: include_str!("injection/vectors.en.tsv"),
+};
+
+/// Every compiled-in list.
+fn lists() -> impl Iterator<Item = &'static PhraseList> {
+    CountryPackRegistry::packs()
+        .iter()
+        .flat_map(|pack| pack.injection_phrases())
+        .chain([&ENGLISH])
+}
+
 /// What marks text that imitates the gateway's own delimiters, anywhere in the text.
 const DELIMITERS: [&str; 3] = ["[[untrusted_candidate_data", "<untrusted-", "</untrusted-"];
 /// What marks a role, at the start of a line.
@@ -20,15 +43,21 @@ const ROLE_MARKERS: [&str; 3] = ["system:", "assistant:", "### instruction"];
 
 /// The phrases of every compiled-in list: a resume's language is not the unit's country.
 static PHRASES: LazyLock<Vec<Vec<PhraseToken>>> = LazyLock::new(|| {
-    CountryPackRegistry::packs()
-        .iter()
-        .flat_map(|pack| pack.injection_phrases())
-        .chain([&include_str!("injection/phrases.en.tsv")])
-        .flat_map(|list| list.lines())
-        .filter(|line| !line.trim().is_empty() && !line.starts_with('#'))
-        .map(matcher::phrase_tokens)
+    lists()
+        .flat_map(|list| rows(list.phrases))
+        .map(|(_, phrase)| matcher::phrase_tokens(phrase))
         .collect()
 });
+
+/// The two columns of each row of a rule file.
+fn rows(file: &'static str) -> impl Iterator<Item = (&'static str, &'static str)> {
+    file.lines()
+        .filter(|line| !line.trim().is_empty() && !line.starts_with('#'))
+        .map(|line| {
+            line.split_once('\t')
+                .unwrap_or_else(|| panic!("phrase list: malformed line {line:?}"))
+        })
+}
 
 /// What an extraction, or an OCR answer, found in a document.
 pub struct Inspected<'a> {

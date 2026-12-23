@@ -441,6 +441,7 @@ fn fonts(document: &mut Document) -> lopdf::Dictionary {
     };
     let glyphs = composite("<0001> <005A>", Some(described));
     let blind = composite("<0001> <0041>", None);
+    let tagged = composite("<0001> <0041200BDB40DC41202E>", None);
     let paints = document.add_object(Stream::new(dictionary! {}, b"0 0 500 700 re f".to_vec()));
     let nothing = document.add_object(Stream::new(dictionary! {}, b"500 0 d0".to_vec()));
     let drawn = document.add_object(dictionary! {
@@ -453,7 +454,7 @@ fn fonts(document: &mut Document) -> lopdf::Dictionary {
     dictionary! {
         "Font" => dictionary! {
             "Lying" => lying, "Embedded" => embedded, "Glyphs" => glyphs, "Blind" => blind,
-            "Drawn" => drawn,
+            "Drawn" => drawn, "Tagged" => tagged,
         },
     }
 }
@@ -585,4 +586,11 @@ async fn the_isolated_child_extracts_a_pdf() {
     assert_eq!(outcome.ok().unwrap().source_text, "Seen");
     let outcome = launcher.extract(b"not a document").await.unwrap();
     assert_eq!(outcome.err(), Some(ExtractError::Unreadable));
+}
+
+#[test]
+fn zero_width_bidirectional_and_tag_characters_are_removed() {
+    let (source, hidden, _) = read_in("Tagged", "<0001>");
+    assert_eq!(source, "A");
+    assert_eq!(hidden, "\u{200B}\u{E0041}\u{202E}");
 }

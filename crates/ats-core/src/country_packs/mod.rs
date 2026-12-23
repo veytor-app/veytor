@@ -207,7 +207,7 @@ pub trait CountryPack: Send + Sync {
 
     /// The pack's lists of instructions aimed at an AI system, one for each language it owns
     /// (resume parsing spec §6.3). English has its list in `resumes`.
-    fn injection_phrases(&self) -> &'static [&'static str] {
+    fn injection_phrases(&self) -> &'static [crate::resumes::authenticity::PhraseList] {
         &[]
     }
 

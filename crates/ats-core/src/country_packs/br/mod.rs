@@ -244,8 +244,11 @@ static MESSAGES: MessageFiles = MessageFiles {
 };
 
 impl CountryPack for BrPack {
-    fn injection_phrases(&self) -> &'static [&'static str] {
-        &[include_str!("injection_phrases.pt-BR.tsv")]
+    fn injection_phrases(&self) -> &'static [crate::resumes::authenticity::PhraseList] {
+        &[crate::resumes::authenticity::PhraseList {
+            phrases: include_str!("injection_phrases.pt-BR.tsv"),
+            vectors: include_str!("injection_vectors.pt-BR.tsv"),
+        }]
     }
 
     fn job_rule_files(&self) -> &'static JobRuleFiles {
