@@ -1,0 +1,538 @@
+//! Delivery of one outbound message (spec §7.7, §7.8; ADR 0018 A4), with the claim, send, and
+//! fenced result write of ADR 0008 §2: a guarded transaction claims the message and counts the
+//! attempt, the send happens after it commits with no lock held, and a second transaction writes
+//! the result only while the claim is still this delivery's.
+//!
+//! The page token and the button payloads are derived here, into what is sent; the stored row
+//! keeps its placeholders.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use jiff::Timestamp;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+use super::accounts::{SecretError, decrypt_secret};
+use super::inbound::{self, Held, Services};
+use super::session::{Digit, SessionStatus};
+use super::{
+    ChannelAccount, ChannelKind, MessagingChannel, OutboundBody, OutboundMessage, SendFailure,
+    SendResult, WindowDecision, window,
+};
+use crate::country_packs::messaging::{MessageKind, fill, placeholders};
+use crate::db::DbError;
+use crate::ids::{ChannelAccountId, OrganizationId};
+use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject};
+use crate::queue::MessageDeliveryInput;
+use crate::repo::{self, messaging_sessions as sessions};
+use crate::secret::Secret;
+use crate::secrets::SecretKeys;
+use crate::tenancy::{TenantScope, TenantTx};
+
+/// The attempts one message gets.
+const MAX_ATTEMPTS: i16 = 5;
+/// How long a claim lasts.
+const CLAIM: Duration = Duration::from_secs(45);
+/// How long one send may take, inside its claim.
+pub const SEND_DEADLINE: Duration = Duration::from_secs(15);
+
+/// What a delivery needs besides the database.
+pub struct Settings<'a> {
+    pub session: Services<'a>,
+    /// One channel per kind.
+    pub channels: &'a [Arc<dyn MessagingChannel>],
+    pub secret_keys: Option<&'a SecretKeys>,
+    /// The origin of the answer page's links.
+    pub public_origin: &'a str,
+    /// `SCREENING_REPLY_DAYS`.
+    pub reply_days: u32,
+    pub lock_timeout: Duration,
+    pub monotonic: &'a (dyn Fn() -> Instant + Send + Sync),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    Sent,
+    /// The message must not go, and is marked so.
+    Skipped,
+    /// The message ended `failed`.
+    Failed,
+    /// Still deliverable: try again later.
+    Retry,
+    /// Another delivery holds it.
+    Busy,
+    /// Nothing to do.
+    Nothing,
+}
+
+/// A claim that may send.
+struct Claimed {
+    token: Uuid,
+    account: Option<ChannelAccount>,
+    channel: Arc<dyn MessagingChannel>,
+    message: OutboundMessage,
+    window: WindowDecision,
+    address_hash: Option<[u8; 32]>,
+    since: Instant,
+}
+
+enum Guarded {
+    Send(Box<Claimed>),
+    Done(Outcome),
+}
+
+/// Delivers the message of `input`, once at most per call.
+pub async fn deliver(
+    pool: &PgPool,
+    settings: &Settings<'_>,
+    input: MessageDeliveryInput,
+) -> Result<Outcome, DbError> {
+    let scope = TenantScope::new(OrganizationId::from_uuid(input.organization_id));
+    let mut tx = TenantTx::begin_guarded(pool, &scope, settings.lock_timeout).await?;
+    let guarded = claim(&mut tx, settings, input.message_id).await?;
+    tx.commit().await?;
+    let claimed = match guarded {
+        Guarded::Send(claimed) => claimed,
+        Guarded::Done(outcome) => return Ok(outcome),
+    };
+
+    // Send only when the whole deadline fits in the claim and in the provider's window.
+    let elapsed = (settings.monotonic)().saturating_duration_since(claimed.since);
+    let needed = elapsed + SEND_DEADLINE;
+    let in_window = match claimed.window {
+        WindowDecision::FreeForm { remaining } => needed < remaining,
+        WindowDecision::NotApplicable | WindowDecision::TemplateRequired => true,
+    };
+    if needed >= CLAIM || !in_window {
+        return Ok(Outcome::Retry);
+    }
+    let send = claimed
+        .channel
+        .send(claimed.account.as_ref(), &claimed.message, claimed.window);
+    let result = tokio::time::timeout(SEND_DEADLINE, send)
+        .await
+        .unwrap_or(Err(SendFailure::Retryable));
+
+    let mut tx = TenantTx::begin_guarded(pool, &scope, settings.lock_timeout).await?;
+    let outcome = record(&mut tx, settings, input.message_id, &claimed, result).await?;
+    tx.commit().await?;
+    Ok(outcome)
+}
+
+fn invalid(what: &'static str) -> DbError {
+    DbError::Query(format!("a screening delivery found an unknown {what}").into())
+}
+
+fn is_prompt(role: &str) -> bool {
+    matches!(role, "opening" | "question" | "follow_up" | "resume")
+}
+
+async fn claim(
+    tx: &mut TenantTx,
+    settings: &Settings<'_>,
+    message: Uuid,
+) -> Result<Guarded, DbError> {
+    let done = |outcome| Ok(Guarded::Done(outcome));
+    let Some(subject) = sessions::message_subject(tx, message).await? else {
+        return done(Outcome::Nothing);
+    };
+    let held = inbound::load(tx, &subject).await?;
+    let Some(row) = sessions::lock_delivery_unless_held(tx, held.unit, message).await? else {
+        return done(Outcome::Busy);
+    };
+    match row.delivery_status.as_str() {
+        "pending" => {}
+        "sending" if row.claim_is_live => return done(Outcome::Busy),
+        "sending" => {}
+        _ => return done(Outcome::Nothing),
+    }
+    let facts = sessions::send_facts(tx, held.unit, held.id)
+        .await?
+        .ok_or_else(|| invalid("session"))?;
+    let now = sessions::database_now(tx).await?;
+
+    // The two messages a session still owes once it has ended (spec §7.8).
+    let acknowledgement = row.role == "opt_out_ack" && held.status == SessionStatus::OptedOut;
+    let owed =
+        acknowledgement || (row.role == "closing" && held.status == SessionStatus::Completed);
+    let overdue = matches!(row.role.as_str(), "question" | "follow_up" | "resume")
+        && held.row.reply_due_at.is_some_and(|due| now >= due);
+    let skip = if held.anonymized || facts.recipient_address.is_none() {
+        Some("candidate_erased")
+    } else if (!held.status.is_open() && !owed) || overdue {
+        Some("session_ended")
+    } else {
+        None
+    };
+    if let Some(reason) = skip {
+        sessions::set_delivery(tx, held.unit, message, "skipped", Some(reason), None).await?;
+        return done(Outcome::Skipped);
+    }
+    let recipient = facts
+        .recipient_address
+        .ok_or_else(|| invalid("recipient"))?;
+
+    let Some(channel) = settings
+        .channels
+        .iter()
+        .find(|channel| channel.kind() == held.channel)
+    else {
+        return done(Outcome::Retry);
+    };
+    // A disabled account claims nothing; the sweep expires its sessions (ADR 0018 A4).
+    let account = match facts.account_id.map(ChannelAccountId::from_uuid) {
+        Some(id) => {
+            if !sessions::lock_active_account(tx, id).await? {
+                return done(Outcome::Nothing);
+            }
+            Some(account(tx, settings, id).await?)
+        }
+        None => None,
+    };
+    let address_hash = facts
+        .address_hash
+        .and_then(|hash| <[u8; 32]>::try_from(hash).ok());
+    if let Some(hash) = address_hash {
+        sessions::lock_address(tx, &hash).await?;
+        if !acknowledgement
+            && sessions::suppression(tx, held.channel, &hash)
+                .await?
+                .is_some()
+        {
+            sessions::set_delivery(tx, held.unit, message, "skipped", Some("suppressed"), None)
+                .await?;
+            return done(Outcome::Skipped);
+        }
+    }
+
+    let last_inbound = facts
+        .last_inbound_at_micros
+        .and_then(|micros| Timestamp::from_microsecond(micros).ok());
+    let window = window::outbound_kind(now, last_inbound, channel.capabilities());
+    if row.template.is_none() && window == WindowDecision::TemplateRequired {
+        sessions::set_delivery(
+            tx,
+            held.unit,
+            message,
+            "skipped",
+            Some("window_closed"),
+            None,
+        )
+        .await?;
+        resume(tx, settings, &held, account.as_ref(), now).await?;
+        return done(Outcome::Skipped);
+    }
+    if row.attempts >= MAX_ATTEMPTS {
+        fail(tx, &held, message, &row.role, now).await?;
+        return done(Outcome::Failed);
+    }
+
+    let outbound = OutboundMessage {
+        recipient: Secret::new(recipient),
+        body: body(settings, &held, &row)?,
+    };
+    let since = (settings.monotonic)();
+    let token = sessions::claim(tx, held.unit, message, CLAIM).await?;
+    Ok(Guarded::Send(Box::new(Claimed {
+        token,
+        account,
+        channel: Arc::clone(channel),
+        message: outbound,
+        window,
+        address_hash,
+        since,
+    })))
+}
+
+/// The account with its secrets decrypted.
+async fn account(
+    tx: &mut TenantTx,
+    settings: &Settings<'_>,
+    id: ChannelAccountId,
+) -> Result<ChannelAccount, DbError> {
+    let stored = repo::messaging_accounts::get(tx, id)
+        .await?
+        .ok_or_else(|| invalid("account"))?;
+    let organization = tx.organization_id();
+    let open = |column, value: &[u8]| {
+        decrypt_secret(settings.secret_keys, organization, column, value)
+            .map_err(|err: SecretError| DbError::Query(Box::new(err)))
+    };
+    Ok(ChannelAccount {
+        id,
+        kind: stored.kind,
+        access_secret: open("access_secret", &stored.access_secret)?,
+        webhook_secret: stored
+            .webhook_secret
+            .as_deref()
+            .map(|value| open("webhook_secret", value))
+            .transpose()?,
+        sender_id: stored.sender_id,
+        provider_account_id: stored.provider_account_id,
+    })
+}
+
+/// What is sent: the stored content with the link filled in, and the choice buttons of an
+/// opening template.
+fn body(
+    settings: &Settings<'_>,
+    held: &Held,
+    row: &sessions::DeliveryRow,
+) -> Result<OutboundBody, DbError> {
+    let key = settings.session.page_key;
+    let link = format!(
+        "{}/screening/open#token={}",
+        settings.public_origin.trim_end_matches('/'),
+        key.page_token(held.id).expose()
+    );
+    let filled = |text: &str| Secret::new(fill(text, &[("link", link.as_str())]));
+    let Some(template) = &row.template else {
+        let text = row.body.as_deref().ok_or_else(|| invalid("body"))?;
+        return Ok(OutboundBody::Text(filled(text)));
+    };
+    let text = |value: &Value| value.as_str().map(str::to_owned);
+    let buttons = if row.role == "opening" && held.channel == ChannelKind::Whatsapp {
+        vec![
+            key.choice_payload(held.id, Digit::One),
+            key.choice_payload(held.id, Digit::Two),
+        ]
+    } else {
+        Vec::new()
+    };
+    Ok(OutboundBody::Template {
+        name: text(&template.0["name"]).ok_or_else(|| invalid("template"))?,
+        language: text(&template.0["language"]).ok_or_else(|| invalid("template"))?,
+        parameters: template.0["parameters"]
+            .as_array()
+            .ok_or_else(|| invalid("template"))?
+            .iter()
+            .map(|parameter| parameter.as_str().map(filled))
+            .collect::<Option<_>>()
+            .ok_or_else(|| invalid("template"))?,
+        buttons,
+    })
+}
+
+/// The window closed on a free-form message: asks the candidate to reply, once, when the session
+/// still waits for an answer (spec §7.7).
+async fn resume(
+    tx: &mut TenantTx,
+    settings: &Settings<'_>,
+    held: &Held,
+    account: Option<&ChannelAccount>,
+    now: Timestamp,
+) -> Result<(), DbError> {
+    let Some(prompt) = held.current() else {
+        return Ok(());
+    };
+    if !held.status.is_open() || held.row.resume_pending {
+        return Ok(());
+    }
+    let id = account.ok_or_else(|| invalid("account"))?.id;
+    let template = repo::messaging_accounts::get(tx, id)
+        .await?
+        .and_then(|account| account.templates.resume);
+    // Without the template nothing can reach the candidate: the reply deadline ends it.
+    let Some(template) = template else {
+        return Ok(());
+    };
+    let text = held
+        .pack()
+        .messaging_files()
+        .text(MessageKind::Resume, held.locale)
+        .ok_or_else(|| invalid("message pack"))?;
+    let values = [("job_title", held.job_title.as_str())];
+    let parameters: Vec<String> = placeholders(text)
+        .map_err(|_| invalid("message pack"))?
+        .into_iter()
+        .map(|name| fill(&format!("{{{name}}}"), &values))
+        .collect();
+    let message = Uuid::new_v4();
+    sessions::insert_outbound(
+        tx,
+        held.unit,
+        sessions::NewOutbound {
+            id: message,
+            session: held.id,
+            candidate: held.candidate,
+            channel: held.channel,
+            role: "resume",
+            turn: held.turn,
+            question_id: prompt.question_id,
+            body: None,
+            template: Some(json!({
+                "name": template.name,
+                "language": template.languages.code(held.locale),
+                "parameters": parameters,
+            })),
+            now,
+        },
+    )
+    .await?;
+    sessions::set_resume_pending(tx, held.unit, held.id).await?;
+    let input = MessageDeliveryInput {
+        organization_id: tx.organization_id().as_uuid(),
+        message_id: message,
+    };
+    settings.session.delivery.enqueue(tx.conn(), &input).await
+}
+
+/// Ends the message `failed`; a prompt takes its session with it (spec §7.8).
+async fn fail(
+    tx: &mut TenantTx,
+    held: &Held,
+    message: Uuid,
+    role: &str,
+    now: Timestamp,
+) -> Result<(), DbError> {
+    sessions::set_delivery(tx, held.unit, message, "failed", Some("send_failed"), None).await?;
+    if is_prompt(role) && held.status.is_open() {
+        end(
+            tx,
+            held,
+            SessionStatus::Expired,
+            Some("delivery_failed"),
+            now,
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+async fn end(
+    tx: &mut TenantTx,
+    held: &Held,
+    status: SessionStatus,
+    reason: Option<&'static str>,
+    now: Timestamp,
+) -> Result<(), DbError> {
+    sessions::end(tx, held.unit, held.id, status.as_str(), reason, now).await?;
+    sessions::skip_pending(tx, held.unit, held.id, now).await?;
+    let event = AuditEvent::ScreeningStatusChanged {
+        session_id: held.id,
+        from: held.status.as_str(),
+        to: status.as_str(),
+        end_reason: reason,
+    };
+    audit(tx, held, event, now).await
+}
+
+async fn audit(
+    tx: &mut TenantTx,
+    held: &Held,
+    event: AuditEvent,
+    now: Timestamp,
+) -> Result<(), DbError> {
+    repo::audit_logs::append(
+        tx,
+        &NewAuditEntry {
+            business_unit_id: Some(held.unit),
+            actor: Actor::System,
+            subject: Subject::Candidate(held.candidate),
+            event,
+            trace_id: None,
+            occurred_at: now,
+        },
+    )
+    .await?;
+    Ok(())
+}
+
+/// Writes the result of a send, fenced on the claim.
+async fn record(
+    tx: &mut TenantTx,
+    settings: &Settings<'_>,
+    message: Uuid,
+    claimed: &Claimed,
+    result: SendResult,
+) -> Result<Outcome, DbError> {
+    let Some(subject) = sessions::message_subject(tx, message).await? else {
+        return Ok(Outcome::Nothing);
+    };
+    let held = inbound::load(tx, &subject).await?;
+    let now = sessions::database_now(tx).await?;
+    let opted_out = result == Err(SendFailure::OptedOut);
+    // The provider's opt-out holds whoever owns the claim by now (ADR 0018 A4).
+    if opted_out && let Some(hash) = claimed.address_hash {
+        sessions::lock_address(tx, &hash).await?;
+        sessions::suppress(tx, held.channel, &hash, Some(held.unit), "provider", now).await?;
+    }
+    let row = sessions::lock_delivery(tx, held.unit, message)
+        .await?
+        .ok_or_else(|| invalid("message"))?;
+    let owned = row.delivery_status == "sending" && row.claim_token == Some(claimed.token);
+
+    if opted_out {
+        if owned {
+            let status = "failed";
+            sessions::set_delivery(tx, held.unit, message, status, Some("suppressed"), None)
+                .await?;
+        }
+        if held.status.is_open() {
+            end(tx, &held, SessionStatus::OptedOut, None, now).await?;
+        }
+        return Ok(Outcome::Failed);
+    }
+
+    let sent = match result {
+        Ok(sent) => sent,
+        Err(failure) => {
+            if !owned {
+                return Ok(Outcome::Nothing);
+            }
+            if failure == SendFailure::Retryable && row.attempts < MAX_ATTEMPTS {
+                sessions::set_delivery(tx, held.unit, message, "pending", None, None).await?;
+                return Ok(Outcome::Retry);
+            }
+            fail(tx, &held, message, &row.role, now).await?;
+            return Ok(Outcome::Failed);
+        }
+    };
+    let erased = row.outcome_code.as_deref() == Some("candidate_erased");
+    if !owned && !erased {
+        return Ok(Outcome::Nothing);
+    }
+    let event = AuditEvent::MessagingMessageSent {
+        session_id: held.id,
+        message_id: message,
+        role: row.role.clone(),
+        outcome: if owned { "sent" } else { "sent_after_erasure" },
+    };
+    audit(tx, &held, event, now).await?;
+    if !owned {
+        return Ok(Outcome::Sent);
+    }
+    // Email has no account: its message IDs are hashed under the nil account.
+    let account = claimed
+        .account
+        .as_ref()
+        .map_or(ChannelAccountId::from_uuid(Uuid::nil()), |account| {
+            account.id
+        });
+    let hash = settings.session.hash_key.message_id_digest(
+        tx.organization_id(),
+        held.channel,
+        account,
+        sent.provider_message_id.expose(),
+    );
+    sessions::set_delivery(tx, held.unit, message, "sent", None, Some(&hash)).await?;
+    let reply_days = is_prompt(&row.role).then_some(settings.reply_days);
+    let opening = row.role == "opening";
+    sessions::mark_sent(tx, held.unit, held.id, now, reply_days, opening).await?;
+    if opening && held.status == SessionStatus::Initiated {
+        let event = AuditEvent::ScreeningStatusChanged {
+            session_id: held.id,
+            from: held.status.as_str(),
+            to: SessionStatus::AwaitingConsent.as_str(),
+            end_reason: None,
+        };
+        audit(tx, &held, event, now).await?;
+    }
+    if is_prompt(&row.role) {
+        let mut held = inbound::load(tx, &subject).await?;
+        inbound::settle(tx, &settings.session, &mut held, now).await?;
+    }
+    Ok(Outcome::Sent)
+}

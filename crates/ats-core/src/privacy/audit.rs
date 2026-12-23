@@ -94,6 +94,8 @@ pub enum AuditAction {
     ScreeningStarted,
     /// A screening session moved to another status (spec §6.1).
     ScreeningStatusChanged,
+    /// A screening message reached its provider (spec §7.8).
+    MessagingMessageSent,
     /// A job was submitted for approval (job requisitions spec §7.4).
     JobSubmitted,
     /// A submission was withdrawn before it was decided.
@@ -124,7 +126,7 @@ pub enum AuditAction {
 }
 
 impl AuditAction {
-    pub const ALL: [Self; 61] = [
+    pub const ALL: [Self; 62] = [
         Self::CandidateCreated,
         Self::CandidateUpdated,
         Self::CandidateContactKeyChanged,
@@ -171,6 +173,7 @@ impl AuditAction {
         Self::ScreeningQuestionsUpdated,
         Self::ScreeningStarted,
         Self::ScreeningStatusChanged,
+        Self::MessagingMessageSent,
         Self::JobSubmitted,
         Self::JobWithdrawn,
         Self::JobApproved,
@@ -237,6 +240,7 @@ impl AuditAction {
             Self::ScreeningQuestionsUpdated => "screening.questions_updated",
             Self::ScreeningStarted => "screening.started",
             Self::ScreeningStatusChanged => "screening.status_changed",
+            Self::MessagingMessageSent => "messaging.message_sent",
             Self::JobSubmitted => "job.submitted",
             Self::JobWithdrawn => "job.withdrawn",
             Self::JobApproved => "job.approved",
@@ -562,6 +566,14 @@ pub enum AuditEvent {
         from: &'static str,
         to: &'static str,
         end_reason: Option<&'static str>,
+    },
+    /// A message was sent: `outcome` is `sent` or `sent_after_erasure`, never a body or an
+    /// address.
+    MessagingMessageSent {
+        session_id: Uuid,
+        message_id: Uuid,
+        role: String,
+        outcome: &'static str,
     },
     /// A grant the candidate made in a screening session (spec §5.7).
     ScreeningConsentGranted {
@@ -913,6 +925,7 @@ impl AuditEvent {
                 AuditAction::ConsentGranted
             }
             Self::ScreeningStatusChanged { .. } => AuditAction::ScreeningStatusChanged,
+            Self::MessagingMessageSent { .. } => AuditAction::MessagingMessageSent,
             Self::ConsentWithdrawn { .. } => AuditAction::ConsentWithdrawn,
             Self::ConsentExpired { .. } => AuditAction::ConsentExpired,
             Self::PortalLinkSent { .. } => AuditAction::PortalLinkSent,
@@ -975,6 +988,17 @@ impl AuditEvent {
                 "from": from,
                 "to": to,
                 "end_reason": end_reason,
+            }),
+            Self::MessagingMessageSent {
+                session_id,
+                message_id,
+                role,
+                outcome,
+            } => json!({
+                "session_id": session_id,
+                "message_id": message_id,
+                "role": role,
+                "outcome": outcome,
             }),
             Self::ScreeningConsentGranted {
                 purpose,

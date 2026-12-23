@@ -11,19 +11,28 @@ use ats_core::candidates::identity::DigestKeys;
 use ats_core::db::{self, DbError};
 use ats_core::ids::{BusinessUnitId, OrganizationId, UserId};
 use ats_core::messaging::ChannelKind;
+use ats_core::messaging::accounts::encrypt_secret;
 use ats_core::messaging::hash_key::HashKey;
 use ats_core::messaging::routing::CallerScope;
 use ats_core::messaging::start::{Services, Start, StartError, Started, start};
+use ats_core::messaging::tokens::PageTokenKey;
 use ats_core::queue::{
     MessageDeliveryInput, MessageDeliveryQueue, ScreeningTurnInput, ScreeningTurnQueue,
 };
 use ats_core::repo::candidates::CreatedBy;
+use ats_core::secret::Secret;
+use ats_core::secrets::SecretKeys;
 use ats_core::testing::{self, TestDatabase, pipeline::insert_application, tenant_tx};
 use base64::Engine as _;
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 pub const PHONE: &str = "+15551230000";
+
+fn secret_keys() -> SecretKeys {
+    let key = base64::engine::general_purpose::STANDARD.encode([9u8; 32]);
+    SecretKeys::parse(&Secret::new(format!("1:{key}"))).unwrap()
+}
 
 #[derive(Default)]
 pub struct RecordingQueue {
@@ -55,6 +64,8 @@ pub struct Fixture {
     pub user: UserId,
     pub hash_key: HashKey,
     pub digest_keys: DigestKeys,
+    pub page_key: PageTokenKey,
+    pub secret_keys: SecretKeys,
 }
 
 impl Fixture {
@@ -70,7 +81,12 @@ impl Fixture {
         let digest_keys = DigestKeys::load_with(&pool, |_| Some(encoded.clone()))
             .await
             .unwrap();
+        let page_key = PageTokenKey::from_lookup(&|_| Some(encoded.clone()))
+            .unwrap()
+            .unwrap();
         Self {
+            page_key,
+            secret_keys: secret_keys(),
             _database: database,
             pool,
             org,
@@ -151,18 +167,27 @@ impl Fixture {
         sqlx::query_scalar(sql).fetch_one(&mut *tx).await.unwrap()
     }
 
+    fn sealed(&self, column: &'static str) -> String {
+        let value = Secret::new("provider-secret".to_owned());
+        hex::encode(encrypt_secret(Some(&self.secret_keys), self.org, column, &value).unwrap())
+    }
+
     pub async fn whatsapp_account(&self) {
+        let languages = r#""languages": {"en-US": "en_US", "pt-BR": "pt_BR"}"#;
         self.run(&format!(
             "INSERT INTO messaging_channel_accounts
                 (id, organization_id, kind, adapter, display_name, sender_id,
                  provider_account_id, access_secret, webhook_secret, webhook_secret_digest,
                  verify_token, templates, created_at, updated_at)
              VALUES (gen_random_uuid(), '{}', 'whatsapp', 'whatsapp_cloud', 'WhatsApp', '100',
-                 '200', decode(repeat('ab', 40), 'hex'), decode(repeat('cd', 40), 'hex'),
+                 '200', decode('{}', 'hex'), decode('{}', 'hex'),
                  decode(repeat('ef', 32), 'hex'), decode(repeat('12', 40), 'hex'),
-                 '{{\"opening\": {{\"name\": \"opening\", \"languages\": {{\"en-US\": \"en_US\", \"pt-BR\": \"pt_BR\"}}}}}}'::jsonb,
+                 '{{\"opening\": {{\"name\": \"opening\", {languages}}},
+                    \"resume\": {{\"name\": \"resume\", {languages}}}}}'::jsonb,
                  now(), now())",
-            self.org.as_uuid()
+            self.org.as_uuid(),
+            self.sealed("access_secret"),
+            self.sealed("webhook_secret"),
         ))
         .await;
     }
@@ -173,8 +198,9 @@ impl Fixture {
                 (id, organization_id, kind, adapter, display_name, sender_id,
                  provider_account_id, access_secret, created_at, updated_at)
              VALUES (gen_random_uuid(), '{}', 'sms', 'twilio', 'SMS', '+15550000000', 'AC1',
-                 decode(repeat('ab', 40), 'hex'), now(), now())",
-            self.org.as_uuid()
+                 decode('{}', 'hex'), now(), now())",
+            self.org.as_uuid(),
+            self.sealed("access_secret"),
         ))
         .await;
     }

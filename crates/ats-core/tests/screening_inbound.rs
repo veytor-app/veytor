@@ -119,6 +119,7 @@ impl Conversation {
             hash_key: &self.fixture.hash_key,
             delivery: &self.delivery,
             turns: &self.turns,
+            page_key: &self.fixture.page_key,
         };
         let mut tx = tenant_tx(&self.fixture.pool, self.fixture.org).await;
         let outcome = receive(
@@ -132,6 +133,7 @@ impl Conversation {
                 precision: Duration::from_secs(1),
                 content: Content::Text(Secret::new(text.to_owned())),
                 context_id: context.map(|id| Secret::new(id.to_owned())),
+                button_payload: None,
             },
             at(received),
         )
