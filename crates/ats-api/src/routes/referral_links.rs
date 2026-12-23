@@ -6,19 +6,17 @@ use ats_core::auth::permissions::UnitPermission;
 use ats_core::ids::{JobId, ReferralLinkId, UserId};
 use ats_core::jobs::drafts::ListCursor;
 use ats_core::referrals::{self, CreateError};
+use axum::Json;
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
-use axum::Json;
 use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::app::AppState;
 use crate::auth::BusinessUnitScope;
 use crate::error::{ApiError, ProblemDetails};
-use crate::referral_contract::{
-    ReferralLink, ReferralLinkItem, ReferralLinkJob, ReferralLinkList,
-};
+use crate::referral_contract::{ReferralLink, ReferralLinkItem, ReferralLinkJob, ReferralLinkList};
 use crate::routes::jobs::{DEFAULT_LIMIT, MAX_LIMIT};
 
 /// The caller, who holds `referrals.create` in the unit.

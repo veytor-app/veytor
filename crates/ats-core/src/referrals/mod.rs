@@ -2,8 +2,8 @@
 //! job, the code that attributes a submission to it, and the user's own list with the count of
 //! the applications it brought. A referrer never reads those applications.
 
-use jiff::Timestamp;
 use argon2::password_hash::rand_core::{OsRng, RngCore};
+use jiff::Timestamp;
 use sqlx::Row;
 use uuid::Uuid;
 
@@ -22,7 +22,8 @@ const INSERT: &str = "INSERT INTO referral_links
 VALUES ($2, $1, $3, $4, $5, $6, to_timestamp($7::float8 / 1000000))
 ON CONFLICT (organization_id, job_id, referrer_user_id) DO NOTHING";
 
-const OWN: &str = "SELECT id, code, (extract(epoch FROM created_at) * 1000000)::bigint AS created_at
+const OWN: &str =
+    "SELECT id, code, (extract(epoch FROM created_at) * 1000000)::bigint AS created_at
 FROM referral_links
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND job_id = $3
   AND referrer_user_id = $4";
@@ -294,7 +295,12 @@ mod tests {
 
     #[test]
     fn text_without_the_form_of_a_code_is_no_code() {
-        for code in ["", "short", "aaaaaaaaaaaaaaaaaaaaa\0", "aaaaaaaaaaaaaaaaaaaaaaa"] {
+        for code in [
+            "",
+            "short",
+            "aaaaaaaaaaaaaaaaaaaaa\0",
+            "aaaaaaaaaaaaaaaaaaaaaaa",
+        ] {
             assert!(!has_code_form(code));
         }
     }

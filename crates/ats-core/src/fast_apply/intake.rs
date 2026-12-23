@@ -9,8 +9,6 @@ use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::ids::ReferralLinkId;
-use crate::referrals;
 use crate::auth::link_token::LinkToken;
 use crate::auth::password_reset::{take_window, window_start};
 use crate::auth::throttle::ip_key;
@@ -22,9 +20,11 @@ use crate::fast_apply::{
     SubmissionSource, SubmissionUpload, SubmittedContact,
 };
 use crate::identity::challenge::{self, SubmissionCode};
+use crate::ids::ReferralLinkId;
 use crate::ids::{ApplicationSubmissionId, BusinessUnitId, JobId, OrganizationId};
 use crate::jobs::{DisqualifyingAnswer, accepts_applications};
 use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject};
+use crate::referrals;
 use crate::repo::object_deletions::{self, DeletionReason, Due, NewDeletion};
 use crate::repo::{self, jobs, micros, record_query, tenant_sql};
 use crate::storage::ObjectKey;

@@ -13,8 +13,8 @@
 
 use ats_core::ids::JobId;
 use ats_core::jobs::distribution;
-use ats_core::jobs::feed;
 use ats_core::jobs::drafts::{self, ListCursor};
+use ats_core::jobs::feed;
 use ats_core::jobs::public::{
     self, JobFilters, Page, PublicError, PublicJob, PublicJobList, PublicJobSummary,
 };

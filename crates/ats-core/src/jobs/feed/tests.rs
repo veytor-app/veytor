@@ -151,7 +151,10 @@ fn the_source_names_the_publisher_and_the_build_time() {
     let (source, jobs) = parse(&feed("Northstar & Co", &[]));
     assert!(jobs.is_empty());
     assert_eq!(source["publisher"], "Northstar & Co");
-    assert_eq!(source["publisherurl"], format!("{ORIGIN}/careers/northstar"));
+    assert_eq!(
+        source["publisherurl"],
+        format!("{ORIGIN}/careers/northstar")
+    );
     assert_eq!(source["lastBuildDate"], "Wed, 23 Dec 2026 08:30:00 GMT");
 }
 

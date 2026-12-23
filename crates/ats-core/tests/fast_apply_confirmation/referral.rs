@@ -1,10 +1,10 @@
 //! Referral links and source attribution (career-site-and-fast-apply §§7.7, 7.10; S3 criteria
 //! 5 to 7).
 
+use ats_core::auth::{OrgRole, UserStatus};
 use ats_core::jobs::JobStatus;
 use ats_core::jobs::public::{self, PublicError};
-use ats_core::referrals::{self, Created, CreateError, OwnLink};
-use ats_core::auth::{OrgRole, UserStatus};
+use ats_core::referrals::{self, CreateError, Created, OwnLink};
 use proptest::test_runner::{Config, TestRunner};
 use serde_json::{Value, json};
 

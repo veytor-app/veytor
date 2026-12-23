@@ -5,10 +5,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use jiff::Timestamp;
 use uuid::Uuid;
 
-use crate::ids::ReferralLinkId;
 use crate::candidates;
 use crate::country_packs::CountryCode;
 use crate::db::DbError;
+use crate::ids::ReferralLinkId;
 use crate::ids::{ApplicationId, BusinessUnitId, CandidateId, JobId, PipelineStageId};
 use crate::jobs::{JobStatus, accepts_applications};
 use crate::pipeline::automations::{self, StageEntryDispatch, StageEntryPurpose};

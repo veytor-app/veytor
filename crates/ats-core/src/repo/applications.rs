@@ -5,8 +5,8 @@ use jiff::Timestamp;
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::ids::ReferralLinkId;
 use crate::db::DbError;
+use crate::ids::ReferralLinkId;
 use crate::ids::{BusinessUnitId, CandidateId, JobId, StageTransitionId};
 use crate::repo::{micros, record_query, tenant_sql};
 use crate::tenancy::TenantTx;

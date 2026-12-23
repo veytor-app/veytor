@@ -13,9 +13,9 @@ use sqlx::types::Json;
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
-use crate::ids::ReferralLinkId;
 use crate::ai::Clock;
 use crate::candidates::identity::{Digest, DigestKeys, IdentityValues, identity_mismatch};
+use crate::ids::ReferralLinkId;
 
 pub mod phone;
 use crate::candidates::{self, ValidCandidate};

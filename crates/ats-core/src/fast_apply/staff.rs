@@ -9,9 +9,9 @@ use sqlx::postgres::PgRow;
 use uuid::Uuid;
 
 use super::{DocumentContentKind, DocumentKind, IntakeDropReason};
-use crate::referrals::{self, Referrer};
 use crate::db::DbError;
 use crate::ids::{ApplicationId, BusinessUnitId, CandidateDocumentId, CandidateId, JobId};
+use crate::referrals::{self, Referrer};
 use crate::repo::{from_micros, micros, tenant_sql};
 use crate::storage::ObjectKey;
 use crate::tenancy::TenantTx;

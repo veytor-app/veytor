@@ -24,8 +24,8 @@ use crate::app::AppState;
 use crate::auth::{AuthContext, BusinessUnitScope};
 use crate::error::{ApiError, ApiJson, FieldError, ProblemDetails};
 use crate::fast_apply_contract::{
-    ApplicationDuplicateHint, ApplicationIntake, ApplicationIntakeSubmission, ApplicationReferral, ApplicationReferrer,
-    CandidateDocumentDownload, CandidateDocumentItem, CandidateDocumentList,
+    ApplicationDuplicateHint, ApplicationIntake, ApplicationIntakeSubmission, ApplicationReferral,
+    ApplicationReferrer, CandidateDocumentDownload, CandidateDocumentItem, CandidateDocumentList,
     ConfirmationEmailUsage, IntakeKnockout, IntakeSubmittedContact, JobIntakeDrop, JobIntakeDrops,
     UpdateConfirmationEmails,
 };
