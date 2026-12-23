@@ -175,6 +175,7 @@ export type JobFieldError = { path: string; code: string | undefined };
 /** Request members whose pointer is the editor field of the same name. */
 const DIRECT_FIELDS = new Set([
   "title",
+  "department",
   "language",
   "contract_type",
   "workplace_type",
