@@ -13,6 +13,9 @@ pub enum ExtractError {
     Unreadable,
     #[error("the document is past the extraction limits")]
     TooLarge,
+    /// A PDF that draws no character at all, such as a scan.
+    #[error("the document has no text layer")]
+    NoTextLayer,
     #[error("the document has no text")]
     NoText,
 }

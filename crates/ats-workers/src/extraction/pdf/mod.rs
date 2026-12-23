@@ -90,14 +90,19 @@ pub fn extract(bytes: &[u8]) -> Result<Extraction, ExtractError> {
     let mut text = Collector::default();
     let mut page_map = Vec::new();
     let mut unchecked = Vec::new();
+    let mut text_layer = false;
     for (number, id) in (1..).zip(pages) {
         let page = reader.page(id)?;
+        text_layer |= !page.glyphs.is_empty();
         let before = text.utf16_length();
         let mut limits = Vec::new();
         emit(&page, &mut text, &mut limits)?;
         text.end_line();
         page_map.push(text.page_span(number, before)?);
         unchecked.extend(limits.into_iter().map(|limit| (number, limit)));
+    }
+    if !text_layer {
+        return Err(ExtractError::NoTextLayer);
     }
     let mut extraction = text.finish()?;
     extraction.page_map = page_map;

@@ -295,7 +295,7 @@ fn documents_past_the_limits_or_unreadable_give_their_codes() {
     assert_eq!(code(&document(&pages, states)), ExtractError::TooLarge);
     assert_eq!(
         code(&document(&["0 0 10 10 re f"], states)),
-        ExtractError::NoText
+        ExtractError::NoTextLayer
     );
 
     let mut bomb = Document::load_mem(&document(&[SECRET], states)).unwrap();
@@ -330,4 +330,222 @@ fn an_encrypted_document_is_unreadable() {
             "{password:?}"
         );
     }
+}
+
+/// A TrueType font of 1000 units an em. `A` is 700 units high, `B` has no outline and `C` is
+/// 100 units high.
+fn true_type() -> Vec<u8> {
+    fn be16(values: &[u16]) -> Vec<u8> {
+        values.iter().flat_map(|v| v.to_be_bytes()).collect()
+    }
+    fn be32(values: &[u32]) -> Vec<u8> {
+        values.iter().flat_map(|v| v.to_be_bytes()).collect()
+    }
+    // One rectangle contour, 500 wide.
+    let rectangle = |height: u16| {
+        let mut glyph = be16(&[1, 0, 0, 500, height, 3, 0]);
+        glyph.extend([1_u8; 4]);
+        glyph.extend(be16(&[0, 500, 0, 500_u16.wrapping_neg()]));
+        glyph.extend(be16(&[0, 0, height, 0]));
+        glyph
+    };
+    let (tall, short) = (rectangle(700), rectangle(100));
+    let end_of_tall = u16::try_from(tall.len() / 2).unwrap();
+    let end_of_short = end_of_tall + u16::try_from(short.len() / 2).unwrap();
+    // `.notdef`, `A`, `B`, `C`.
+    let loca = be16(&[0, 0, end_of_tall, end_of_tall, end_of_short]);
+    let glyf = [tall, short].concat();
+    let mut head = vec![0; 54];
+    head[..4].copy_from_slice(&be32(&[0x0001_0000]));
+    head[18..20].copy_from_slice(&be16(&[1000]));
+    let mut hhea = vec![0; 36];
+    hhea[..4].copy_from_slice(&be32(&[0x0001_0000]));
+    hhea[34..].copy_from_slice(&be16(&[1]));
+    let maxp = [be32(&[0x0000_5000]), be16(&[4])].concat();
+    // Format 12: `A` to `C` are glyphs 1 to 3.
+    let cmap = [
+        be16(&[0, 1, 3, 10]),
+        be32(&[12]),
+        be16(&[12, 0]),
+        be32(&[28, 0, 1, 65, 67, 1]),
+    ]
+    .concat();
+    let tables: [(&[u8; 4], Vec<u8>); 6] = [
+        (b"cmap", cmap),
+        (b"glyf", glyf),
+        (b"head", head),
+        (b"hhea", hhea),
+        (b"loca", loca),
+        (b"maxp", maxp),
+    ];
+    let mut font = [be32(&[0x0001_0000]), be16(&[6, 64, 2, 32])].concat();
+    let mut offset = 12 + 16 * tables.len();
+    let mut data = Vec::new();
+    for (tag, table) in &tables {
+        font.extend_from_slice(*tag);
+        font.extend(be32(&[
+            0,
+            u32::try_from(offset).unwrap(),
+            u32::try_from(table.len()).unwrap(),
+        ]));
+        data.extend_from_slice(table);
+        data.resize(data.len().next_multiple_of(4), 0);
+        offset = 12 + 16 * tables.len() + data.len();
+    }
+    font.extend(data);
+    font
+}
+
+/// A `ToUnicode` map of `source target` pairs in hexadecimal.
+fn to_unicode(document: &mut Document, pairs: &str) -> lopdf::ObjectId {
+    let map = format!("1 beginbfchar {pairs} endbfchar");
+    document.add_object(Stream::new(dictionary! {}, map.into_bytes()))
+}
+
+fn descriptor(document: &mut Document) -> lopdf::ObjectId {
+    let program = document.add_object(Stream::new(dictionary! {}, true_type()));
+    document.add_object(dictionary! {
+        "Type" => "FontDescriptor", "FontName" => "Test", "Flags" => 32,
+        "FontFile2" => program,
+    })
+}
+
+/// `/Lying` is Helvetica whose map reads `S` as `X`, `/Embedded` the test font by character,
+/// `/Glyphs` the test font by glyph number with a map that reads glyph 1 as `Z`, `/Blind` a
+/// glyph number font with nothing to check its map against, and `/Drawn` a Type 3 font whose
+/// `a` paints and whose `b` does not.
+fn fonts(document: &mut Document) -> lopdf::Dictionary {
+    let map = to_unicode(document, "<53> <0058>");
+    let lying = document.add_object(dictionary! {
+        "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica",
+        "Encoding" => "WinAnsiEncoding", "ToUnicode" => map,
+    });
+    let described = descriptor(document);
+    let embedded = document.add_object(dictionary! {
+        "Type" => "Font", "Subtype" => "TrueType", "BaseFont" => "Test",
+        "Encoding" => "WinAnsiEncoding", "FontDescriptor" => described,
+    });
+    let mut composite = |pairs: &str, described: Option<lopdf::ObjectId>| {
+        let map = to_unicode(document, pairs);
+        let mut descendant =
+            dictionary! { "Type" => "Font", "Subtype" => "CIDFontType2", "BaseFont" => "Test" };
+        if let Some(described) = described {
+            descendant.set("FontDescriptor", described);
+        }
+        let descendant = document.add_object(descendant);
+        document.add_object(dictionary! {
+            "Type" => "Font", "Subtype" => "Type0", "BaseFont" => "Test",
+            "Encoding" => "Identity-H", "DescendantFonts" => vec![descendant.into()],
+            "ToUnicode" => map,
+        })
+    };
+    let glyphs = composite("<0001> <005A>", Some(described));
+    let blind = composite("<0001> <0041>", None);
+    let paints = document.add_object(Stream::new(dictionary! {}, b"0 0 500 700 re f".to_vec()));
+    let nothing = document.add_object(Stream::new(dictionary! {}, b"500 0 d0".to_vec()));
+    let drawn = document.add_object(dictionary! {
+        "Type" => "Font", "Subtype" => "Type3",
+        "FontMatrix" => vec![Object::Real(0.001), 0.into(), 0.into(), Object::Real(0.001),
+            0.into(), 0.into()],
+        "Encoding" => dictionary! { "Differences" => vec![97.into(), "a".into(), "b".into()] },
+        "CharProcs" => dictionary! { "a" => paints, "b" => nothing },
+    });
+    dictionary! {
+        "Font" => dictionary! {
+            "Lying" => lying, "Embedded" => embedded, "Glyphs" => glyphs, "Blind" => blind,
+            "Drawn" => drawn,
+        },
+    }
+}
+
+/// The source text, the hidden text and the limits of `shown` in `font`.
+fn read_in(font: &str, shown: &str) -> (String, String, Vec<HiddenTextLimit>) {
+    let content = format!("BT /{font} 12 Tf 72 600 Td {shown} Tj ET");
+    let extraction = pdf::extract(&document(&[&content], fonts)).unwrap();
+    let limits = extraction.unchecked.iter().map(|(_, limit)| *limit);
+    (
+        extraction.source_text,
+        extraction.hidden_text,
+        limits.collect(),
+    )
+}
+
+#[test]
+fn characters_a_text_map_reads_differently_from_the_glyphs_are_hidden() {
+    assert_eq!(read_in("Lying", "(AkS)"), ("Ak".into(), "X".into(), vec![]));
+    assert_eq!(
+        read_in("Glyphs", "<0001> Tj /Lying 12 Tf (k)"),
+        ("k".into(), "Z".into(), vec![])
+    );
+    let all_hidden = document(&["BT /Glyphs 12 Tf 72 600 Td <0001> Tj ET"], fonts);
+    assert_eq!(pdf::extract(&all_hidden).err(), Some(ExtractError::NoText));
+}
+
+#[test]
+fn a_font_that_cannot_be_checked_and_glyphs_without_paint_are_limits() {
+    use HiddenTextLimit as L;
+    let kept = |text: &str, limit| (text.to_owned(), String::new(), vec![limit]);
+    assert_eq!(read_in("Blind", "<0001>"), kept("A", L::UnverifiedEncoding));
+    assert_eq!(read_in("Embedded", "(B)"), kept("B", L::EmptyGlyph));
+    assert_eq!(read_in("Drawn", "(ab)"), kept("ab", L::Type3NoPaint));
+    assert_eq!(read_in("Drawn", "(a)"), ("a".into(), String::new(), vec![]));
+}
+
+#[test]
+fn a_letter_with_a_tiny_outline_is_hidden() {
+    assert_eq!(
+        read_in("Embedded", "(AC)"),
+        ("A".into(), "C".into(), vec![])
+    );
+}
+
+/// A page with `Seen` and one annotation that shows `Secret` in the box `rect`.
+fn annotated(subtype: &str, flags: i64, rect: [i64; 4]) -> ats_workers::extraction::Extraction {
+    let mut document = Document::load_mem(&self::document(&[SEEN], states)).unwrap();
+    let font = document.add_object(dictionary! {
+        "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica",
+        "Encoding" => "WinAnsiEncoding",
+    });
+    let appearance = document.add_object(Stream::new(
+        dictionary! {
+            "Type" => "XObject", "Subtype" => "Form",
+            "BBox" => vec![0.into(), 0.into(), 100.into(), 30.into()],
+            "Resources" => dictionary! { "Font" => dictionary! { "F1" => font } },
+        },
+        b"BT /F1 12 Tf 5 10 Td (Secret) Tj ET".to_vec(),
+    ));
+    let annotation = document.add_object(dictionary! {
+        "Type" => "Annot", "Subtype" => subtype, "F" => flags,
+        "Rect" => rect.map(Object::from).to_vec(),
+        "AP" => dictionary! { "N" => appearance },
+    });
+    let page = document.get_pages()[&1];
+    document
+        .get_dictionary_mut(page)
+        .unwrap()
+        .set("Annots", vec![annotation.into()]);
+    pdf::extract(&save(document)).unwrap()
+}
+
+#[test]
+fn only_a_printed_form_field_adds_to_the_page() {
+    const PRINT: i64 = 4;
+    const APART: [i64; 4] = [72, 500, 172, 530];
+    let field = annotated("Widget", PRINT, APART);
+    assert_eq!(field.source_text, "Seen\nSecret");
+    assert!(field.unchecked.is_empty(), "{:?}", field.unchecked);
+    for (subtype, flags) in [("Widget", 0), ("Widget", PRINT | 32), ("FreeText", PRINT)] {
+        let extraction = annotated(subtype, flags, APART);
+        assert_eq!(extraction.source_text, "Seen", "{subtype} {flags}");
+        assert_eq!(extraction.hidden_text, "Secret", "{subtype} {flags}");
+    }
+}
+
+#[test]
+fn an_annotation_shown_over_text_is_a_limit() {
+    const OVER: [i64; 4] = [72, 710, 172, 740];
+    let shown = annotated("FreeText", 0, OVER);
+    assert_eq!(shown.unchecked, [(1, HiddenTextLimit::AnnotationOverText)]);
+    let not_shown = annotated("FreeText", 2, OVER);
+    assert!(not_shown.unchecked.is_empty(), "{:?}", not_shown.unchecked);
 }
