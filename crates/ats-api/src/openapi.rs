@@ -30,7 +30,7 @@ use crate::routes::{
     job_workflow, jobs, license, llm_credentials, mcp_keys, messaging_accounts, organization,
     password_reset, phone_enrollment, pipeline, portal, portal_codes, privacy_requests,
     public_jobs, recorded_requests, recovery_code, roles, scorecards, screening_questions, sso,
-    users,
+    users, webhooks,
 };
 
 /// The fixed parts of the document. The version is the API contract's version, written here by
@@ -189,6 +189,19 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(mcp_keys::list_mcp_keys))
         .routes(routes!(mcp_keys::revoke_mcp_key))
         .routes(routes!(crate::mcp::transport::mcp))
+        .routes(routes!(
+            webhooks::list_webhook_endpoints,
+            webhooks::create_webhook_endpoint
+        ))
+        .routes(routes!(
+            webhooks::get_webhook_endpoint,
+            webhooks::update_webhook_endpoint,
+            webhooks::delete_webhook_endpoint
+        ))
+        .routes(routes!(webhooks::rotate_webhook_secret))
+        .routes(routes!(webhooks::test_webhook_endpoint))
+        .routes(routes!(webhooks::list_webhook_deliveries))
+        .routes(routes!(webhooks::redeliver_webhook))
         .routes(routes!(users::list_users))
         .routes(routes!(users::update_user))
         .routes(routes!(users::replace_user_memberships))

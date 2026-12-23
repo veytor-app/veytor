@@ -13,6 +13,7 @@ use crate::db::DbError;
 pub mod cutover;
 mod protected;
 mod stage_entry;
+mod webhooks;
 mod worker;
 pub use protected::{
     OrdinaryQueue, PROTECTED_QUEUE_SQL, ProtectedQueueRuntime, QUEUE_AUTHORITY_SQL, QueueLease,
@@ -116,4 +117,5 @@ impl StageEntryPolicy {
     }
 }
 
+pub use webhooks::ProtectedWebhookQueue;
 pub use worker::{DeterministicQueue, QueueBackend, QueueHandler, RunOutcome, run_one};

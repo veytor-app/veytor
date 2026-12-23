@@ -44,6 +44,8 @@ pub fn user_holds(
                     .iter()
                     .any(|role| matches!(role, Recruiter | HiringManager))
         }
+        // MCP and webhooks spec §7.1.
+        OrgPermission::WebhooksManage => owner_or_admin,
     }
 }
 
@@ -95,6 +97,7 @@ pub fn admin_key_holds(permission: OrgPermission) -> bool {
             OrgPermission::ApiKeysManage
                 | OrgPermission::LlmCredentialsManage
                 | OrgPermission::PrivacyManage
+                | OrgPermission::WebhooksManage
                 | OrgPermission::MessagingManage
                 // MCP spec §7.1: users only.
                 | OrgPermission::McpKeysManageOwn

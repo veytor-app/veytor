@@ -52,6 +52,9 @@ pub enum OrgPermission {
     LicenseRead,
     /// Create, list, and revoke the caller's own MCP keys (MCP spec §7.1). Users only.
     McpKeysManageOwn,
+    /// Manage webhook endpoints and read their deliveries (MCP and webhooks spec §7.1). Users
+    /// only, never an API key.
+    WebhooksManage,
 }
 
 /// A permission checked in one business unit.
@@ -81,7 +84,7 @@ pub enum UnitPermission {
 }
 
 impl OrgPermission {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::OrganizationRead,
         Self::OrganizationManage,
         Self::OwnersManage,
@@ -97,6 +100,7 @@ impl OrgPermission {
         Self::MessagingManage,
         Self::LicenseRead,
         Self::McpKeysManageOwn,
+        Self::WebhooksManage,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -116,6 +120,7 @@ impl OrgPermission {
             Self::MessagingManage => "messaging.manage",
             Self::LicenseRead => "license.read",
             Self::McpKeysManageOwn => "mcp_keys.manage_own",
+            Self::WebhooksManage => "webhooks.manage",
         }
     }
 
@@ -131,6 +136,7 @@ impl OrgPermission {
                 | Self::LlmCredentialsManage
                 | Self::PrivacyManage
                 | Self::SsoManage
+                | Self::WebhooksManage
                 | Self::MessagingManage
                 | Self::McpKeysManageOwn
         )
@@ -325,7 +331,7 @@ const fn unit(
 }
 
 /// The role matrix of spec §6.2, one row per permission, in the spec's order.
-pub const MATRIX: [MatrixRow; 28] = [
+pub const MATRIX: [MatrixRow; 29] = [
     org(
         OrgPermission::OrganizationRead,
         &[Owner, Admin, Member],
@@ -359,6 +365,7 @@ pub const MATRIX: [MatrixRow; 28] = [
         &[Owner, Admin],
         &[Recruiter, HiringManager],
     ),
+    org(OrgPermission::WebhooksManage, &[Owner, Admin], &[]),
     unit(
         UnitPermission::BusinessUnitRead,
         &[Recruiter, HiringManager, Interviewer, ClientReviewer],

@@ -26,11 +26,14 @@ pub enum OrdinaryQueue {
     DeleteDueObjects,
     EnqueueDueDeletions,
     StageEntry,
+    WebhooksDispatch,
+    WebhooksRecovery,
+    WebhooksRetention,
 }
 
 impl OrdinaryQueue {
     /// Every ordinary queue a protected worker registers at startup.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 13] = [
         Self::Noop,
         Self::PurgeRateWindows,
         Self::DeleteObjects,
@@ -41,6 +44,9 @@ impl OrdinaryQueue {
         Self::DeleteDueObjects,
         Self::EnqueueDueDeletions,
         Self::StageEntry,
+        Self::WebhooksDispatch,
+        Self::WebhooksRecovery,
+        Self::WebhooksRetention,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -55,6 +61,9 @@ impl OrdinaryQueue {
             Self::DeleteDueObjects => "storage.delete_due_objects",
             Self::EnqueueDueDeletions => "storage.enqueue_due_deletions",
             Self::StageEntry => super::STAGE_ENTRY_QUEUE,
+            Self::WebhooksDispatch => crate::webhooks::DISPATCH_QUEUE,
+            Self::WebhooksRecovery => "webhooks.recovery",
+            Self::WebhooksRetention => "webhooks.retention",
         }
     }
 }
