@@ -77,6 +77,15 @@
               "null"
             ]
           },
+          "department": {
+            "description": "1 to 80 characters after trimming.",
+            "maxLength": 80,
+            "minLength": 1,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "description": {
             "description": "Plain text, at most 20,000 characters.",
             "type": [
