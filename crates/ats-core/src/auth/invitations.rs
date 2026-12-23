@@ -177,7 +177,7 @@ impl From<sqlx::Error> for AcceptError {
 
 /// An accepted invitation: the new user's session token (for the cookie only) and principal.
 #[derive(Debug)]
-pub struct Accepted {
+pub struct AcceptedInvitation {
     pub invitation_id: InvitationId,
     pub token: SessionToken,
     pub principal: SessionPrincipal,
@@ -243,7 +243,7 @@ pub async fn accept(
     acceptance: Acceptance,
     clock: &dyn Clock,
     lock_timeout: std::time::Duration,
-) -> Result<Accepted, AcceptError> {
+) -> Result<AcceptedInvitation, AcceptError> {
     let found = find(pool, &acceptance.token, clock.now())
         .await?
         .ok_or(AcceptError::InvalidToken)?;
@@ -320,7 +320,7 @@ pub async fn accept(
     tx.commit().await?;
     let principal = SessionPrincipal::new(scope, session_id, user_id, found.org_role);
     let staff_principal = Some(StaffPrincipal::new(&principal));
-    Ok(Accepted {
+    Ok(AcceptedInvitation {
         invitation_id: found.id,
         token,
         principal,
