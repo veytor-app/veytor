@@ -32,6 +32,7 @@ pub mod jobs;
 pub mod llm_credentials;
 pub mod memberships;
 pub mod messaging_accounts;
+pub(crate) mod messaging_sessions;
 pub mod number_locks;
 pub mod object_deletions;
 pub mod organizations;

@@ -11,6 +11,7 @@
 //! provider data: no type here prints them through `Debug`, and no error carries them.
 
 pub mod accounts;
+pub(crate) mod candidate_data;
 pub mod guard;
 pub mod hash_key;
 pub mod screening;
