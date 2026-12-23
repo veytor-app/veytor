@@ -23,12 +23,14 @@ export type OrgPermission =
   | "license.read"
   | "privacy.read"
   | "privacy.manage"
-  | "messaging.manage";
+  | "messaging.manage"
+  | "webhooks.manage";
 
 /** Permissions checked in one business unit (spec §6.2). */
 export type UnitPermission =
   | "business_unit.read"
   | "jobs.read"
+  | "career_site.manage"
   | "jobs.manage"
   | "applications.read"
   | "applications.manage"

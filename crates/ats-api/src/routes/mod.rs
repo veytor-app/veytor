@@ -41,3 +41,4 @@ pub mod staff_intake;
 pub mod submission_erasure;
 pub mod team;
 pub mod users;
+pub mod webhooks;

@@ -237,5 +237,6 @@ pub fn client_secret_context(organization_id: OrganizationId) -> SecretContext {
         organization_id,
         table: "sso_oidc_configurations",
         column: "client_secret_ciphertext",
+        row_id: None,
     }
 }

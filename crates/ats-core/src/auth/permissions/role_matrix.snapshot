@@ -14,6 +14,7 @@ privacy.manage | organization | owner, admin | - | -
 sso.manage | organization | owner | - | -
 messaging.manage | organization | owner, admin | - | -
 license.read | organization | owner, admin | - | admin
+webhooks.manage | organization | owner, admin | - | -
 business_unit.read | business_unit | owner, admin | recruiter, hiring_manager, interviewer, client_reviewer | admin, recruiter, hiring_manager, interviewer
 jobs.read | business_unit | owner, admin | recruiter, hiring_manager, interviewer, client_reviewer | admin, recruiter, hiring_manager, interviewer
 jobs.manage | business_unit | owner, admin | recruiter | admin, recruiter

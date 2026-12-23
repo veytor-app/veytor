@@ -26,8 +26,8 @@ export type JobLabels = {
   ) => string | null;
 };
 
-export function useJobLabels(): JobLabels {
-  const { t, i18n } = useTranslation();
+export function useJobLabels(locale?: JobLanguage): JobLabels {
+  const { t, i18n } = useTranslation(undefined, { lng: locale });
 
   return {
     status: (status) => t(`jobs.statuses.${status}`),
@@ -46,7 +46,7 @@ export function useJobLabels(): JobLabels {
       if (exponent === undefined) {
         return null;
       }
-      const amount = formatSalaryRange(i18n.language, salary, exponent);
+      const amount = formatSalaryRange(locale ?? i18n.language, salary, exponent);
       return t(`jobs.salaryPerPeriod.${salary.period}`, { amount });
     },
   };

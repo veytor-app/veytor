@@ -9,6 +9,8 @@
 
 pub mod fast_apply_jobs;
 pub mod stage_entry;
+pub mod webhook_transport;
+pub mod webhooks;
 
 use std::sync::Arc;
 
@@ -256,6 +258,7 @@ pub struct WorkerSettings {
     /// Sends the queued confirmation emails of applications. `None` without an email provider
     /// and a public origin: then they stay queued until their links expire.
     pub confirmation_mail: Option<ConfirmationMail>,
+    pub webhooks: Option<webhooks::WebhookWorkerSettings>,
 }
 
 impl std::fmt::Debug for WorkerSettings {
@@ -281,6 +284,7 @@ impl WorkerSettings {
             phone_notices: None,
             stage_entry: None,
             confirmation_mail: None,
+            webhooks: None,
             retention_sweep: retention_sweep_schedule(DEFAULT_RETENTION_SWEEP_SCHEDULE)
                 .expect("the default retention sweep schedule parses"),
         }
@@ -288,8 +292,8 @@ impl WorkerSettings {
 }
 
 /// The connections the started jobs hold while idle: two notification listeners per job's
-/// worker (up to 14 jobs), and an advisory lock and a listener per scheduler of a scheduled job (7).
-pub const IDLE_CONNECTIONS: u32 = 2 * 14 + 2 * 7;
+/// worker (up to 17 jobs), and an advisory lock and a listener per scheduler of a scheduled job (9).
+pub const IDLE_CONNECTIONS: u32 = 2 * 17 + 2 * 9;
 
 /// The size of the workers' own pool: the idle connections, and as many again as the API's
 /// default pool for the tasks that run.
@@ -309,6 +313,7 @@ pub struct Workers {
     pipeline_events_sweep: SweepPipelineEventsJob,
     deliver_notice: Option<privacy_jobs::DeliverNoticeJob>,
     stage_entry: Option<stage_entry::StageEntryJob>,
+    webhook_queue: webhooks::DispatchQueue,
     handles: Vec<JobHandle>,
 }
 
@@ -439,7 +444,7 @@ impl Workers {
             pool.clone(),
             sweep_organization.clone(),
             recover_key_notices.clone(),
-            settings.clock,
+            settings.clock.clone(),
         )
         .await?;
         retention_sweep
@@ -464,7 +469,16 @@ impl Workers {
             None => None,
         };
         let confirmation_email = match settings.confirmation_mail {
-            Some(mail) => Some(fast_apply_jobs::start_confirmation_email(pool, mail).await?),
+            Some(mail) => {
+                Some(fast_apply_jobs::start_confirmation_email(pool.clone(), mail).await?)
+            }
+            None => None,
+        };
+        let webhook_queue = webhooks::DispatchQueue::build(pool.clone()).await?;
+        let webhook_handles = match settings.webhooks {
+            Some(webhooks) => {
+                Some(webhooks::start(pool, webhooks, settings.clock, webhook_queue.clone()).await?)
+            }
             None => None,
         };
         let mut handles = vec![
@@ -488,6 +502,7 @@ impl Workers {
             handles.push(recovery);
             queue
         });
+        handles.extend(webhook_handles.into_iter().flatten());
         Ok(Self {
             pool: workers_pool,
             noop,
@@ -500,6 +515,7 @@ impl Workers {
             pipeline_events_sweep,
             deliver_notice,
             stage_entry,
+            webhook_queue,
             handles,
         })
     }
@@ -551,6 +567,11 @@ impl Workers {
 
     pub fn stage_entry(&self) -> Option<&stage_entry::StageEntryJob> {
         self.stage_entry.as_ref()
+    }
+
+    /// The producer of delivery attempts.
+    pub fn webhook_queue(&self) -> &webhooks::DispatchQueue {
+        &self.webhook_queue
     }
 
     /// Stops every worker. Each one finishes the tasks it is running (up to the task timeout),
