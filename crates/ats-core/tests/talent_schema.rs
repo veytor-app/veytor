@@ -5,8 +5,11 @@
 //! that needs one runs the statements under a role name of its own. The event trigger of
 //! `docs/deployment/database.md` needs a superuser and is not exercised here.
 
+use ats_core::ai::ManualClock;
 use ats_core::db;
 use ats_core::ids::{OrganizationId, UserId};
+use ats_core::portal::sessions;
+use ats_core::privacy::ExportAudience;
 use ats_core::privacy::registry::{self, CandidateRef, PROVIDERS};
 use ats_core::testing::{self, TestDatabase, tenant_tx};
 use sqlx::{Connection, PgConnection, PgPool, Postgres, Transaction};
@@ -294,6 +297,27 @@ async fn a_candidate_with_a_profile_is_never_exported_or_erased_without_it() {
     let mut tx = tenant_tx(&pool, a.org).await;
     let erased = provider.erase(&mut tx, &reference).await;
     assert!(matches!(erased, Err(registry::PrivacyError::Database(_))));
+    drop(tx);
+
+    let at = reference.at;
+    let (_, token) = testing::insert_portal_session(
+        &pool,
+        a.org,
+        reference.business_unit_id,
+        reference.candidate_id,
+        "talent@example.test",
+        at,
+    )
+    .await;
+    let clock = ManualClock::new(at);
+    let principal = sessions::authenticate(&pool, &testing::digest_keys(), &token, &clock)
+        .await
+        .unwrap()
+        .unwrap();
+    let audience = ExportAudience::Candidate(principal);
+    let mut tx = tenant_tx(&pool, a.org).await;
+    let exported = provider.export(&mut tx, &reference, &audience).await;
+    assert!(matches!(exported, Err(registry::PrivacyError::Database(_))));
 }
 
 #[tokio::test]

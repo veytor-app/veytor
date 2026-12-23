@@ -156,7 +156,7 @@ CREATE EVENT TRIGGER talvoro_index_guard ON ddl_command_start
 If the host does not allow event triggers, do not run the index executor with this role: every
 search then uses the exact form, which is correct and slower. Even with the event trigger, the role
 can read, change, and delete the embeddings of every organization by setting
-`talvoro.system_access`, and it can read and update every organization's rows of
+`talvoro.system_access`, and it can read, update, and delete every organization's rows of
 `talent_hnsw_indexes` the same way. It has no privilege on any other table.
 
 The pipeline migration backfills default stages while the application fleet is stopped.
