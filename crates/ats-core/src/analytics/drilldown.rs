@@ -274,16 +274,12 @@ async fn selection(
 pub(super) const PAGE: &str = concat!(
     cohort!(),
     r#", bar AS MATERIALIZED (
-    SELECT p.application_id, p.business_unit_id, p.job_id, p.created_at, a.source,
-           a.candidate_id, a.current_stage_id,
+    SELECT p.application_id, p.business_unit_id, p.job_id, p.created_at,
            CASE WHEN $14 THEN p.hired_at ELSE p.created_at END AS event_at
     FROM progress p
-    CROSS JOIN LATERAL (
-        SELECT source, candidate_id, current_stage_id FROM applications
-        WHERE /*tenant*/organization_id = $1 AND business_unit_id = p.business_unit_id
-          AND job_id = p.job_id AND id = p.application_id
-        LIMIT 1
-    ) a
+    LEFT JOIN applications a ON $13::text IS NOT NULL AND a.organization_id = $1
+        AND a.business_unit_id = p.business_unit_id AND a.job_id = p.job_id
+        AND a.id = p.application_id
     WHERE ($7::int IS NULL OR p.rank >= $7)
       AND ($8::int IS NULL OR coalesce(p.rank, 0) < $8)
       AND ($9::text IS NULL OR p.hired_at IS NOT NULL OR p.furthest >= $9 COLLATE "C")
@@ -295,9 +291,9 @@ pub(super) const PAGE: &str = concat!(
 SELECT (SELECT count(*) FROM bar) AS total, page.*
 FROM (SELECT) AS one
 LEFT JOIN LATERAL (
-    SELECT b.application_id, b.business_unit_id, b.job_id, j.title, b.candidate_id, c.full_name,
+    SELECT b.application_id, b.business_unit_id, b.job_id, j.title, a.candidate_id, c.full_name,
            c.anonymized_at IS NOT NULL AS anonymized, s.id AS stage_id, s.name AS stage_name,
-           s.default_key, s.category, b.source,
+           s.default_key, s.category, a.source,
            (extract(epoch FROM b.created_at) * 1000000)::bigint AS created_micros,
            (extract(epoch FROM b.event_at) * 1000000)::bigint AS event_micros
     FROM (
@@ -306,11 +302,17 @@ LEFT JOIN LATERAL (
         ORDER BY event_at, application_id
         LIMIT $17
     ) b
+    CROSS JOIN LATERAL (
+        SELECT source, candidate_id, current_stage_id FROM applications
+        WHERE /*tenant*/organization_id = $1 AND business_unit_id = b.business_unit_id
+          AND job_id = b.job_id AND id = b.application_id
+        LIMIT 1
+    ) a
     JOIN jobs j ON j.organization_id = $1 AND j.business_unit_id = b.business_unit_id AND j.id = b.job_id
     JOIN candidates c ON c.organization_id = $1 AND c.business_unit_id = b.business_unit_id
-        AND c.id = b.candidate_id
+        AND c.id = a.candidate_id
     JOIN pipeline_stages s ON s.organization_id = $1 AND s.business_unit_id = b.business_unit_id
-        AND s.job_id = b.job_id AND s.id = b.current_stage_id
+        AND s.job_id = b.job_id AND s.id = a.current_stage_id
 ) page ON true
 ORDER BY page.event_micros, page.application_id"#
 );

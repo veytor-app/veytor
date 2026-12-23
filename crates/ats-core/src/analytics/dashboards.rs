@@ -171,49 +171,76 @@ async fn duration(
     })
 }
 
-pub(super) const ORGANIZATION_FUNNEL: &str = concat!(
+/// The organization funnel over the cohort: one row for the whole cohort, whose week is `NULL`,
+/// and one for every ISO week that has an application.
+pub(super) const COHORT: &str = concat!(
     cohort!(),
     r"
-SELECT r1, r2, r3, r4, r5,
-       veytor_round2(r2 * 100, r1), veytor_round2(r3 * 100, r2),
-       veytor_round2(r4 * 100, r3), veytor_round2(r5 * 100, r4)
-FROM (SELECT count(*) FILTER (WHERE rank >= 1) AS r1, count(*) FILTER (WHERE rank >= 2) AS r2,
+SELECT week, r1, r2, r3, r4, r5,
+       veytor_round2(r2 * 100, r1) AS p1, veytor_round2(r3 * 100, r2) AS p2,
+       veytor_round2(r4 * 100, r3) AS p3, veytor_round2(r5 * 100, r4) AS p4, received
+FROM (SELECT week, count(*) AS received,
+             count(*) FILTER (WHERE rank >= 1) AS r1, count(*) FILTER (WHERE rank >= 2) AS r2,
              count(*) FILTER (WHERE rank >= 3) AS r3, count(*) FILTER (WHERE rank >= 4) AS r4,
              count(*) FILTER (WHERE rank >= 5) AS r5
-      FROM progress) AS reached"
+      FROM (SELECT rank, to_char(date_trunc('week', created_at AT TIME ZONE 'UTC'),
+                                 'YYYY-MM-DD') AS week
+            FROM progress) AS dated
+      GROUP BY GROUPING SETS ((week), ())) AS reached"
 );
 
-async fn organization_funnel(
+/// The cohort's funnel, its size, and its applications per week.
+struct Cohort {
+    funnel: Widget,
+    received: i64,
+    weekly: BTreeMap<String, i64>,
+}
+
+async fn cohort_widgets(
     snapshot: &mut AnalyticsSnapshot,
     scope: &Scope,
-) -> Result<Widget, sqlx::Error> {
-    let row = sqlx::query(ORGANIZATION_FUNNEL)
+) -> Result<Cohort, sqlx::Error> {
+    let rows = sqlx::query(COHORT)
         .bind(scope.organization)
         .bind(scope.units.clone())
         .bind(scope.from.clone())
         .bind(scope.end.clone())
         .bind(scope.as_of.clone())
         .bind(None::<Uuid>)
-        .fetch_one(snapshot.statement("funnel"))
+        .fetch_all(snapshot.statement("funnel"))
         .await?;
     let mut bars = Vec::with_capacity(ORGANIZATION_BARS.len());
-    for (index, key) in ORGANIZATION_BARS.into_iter().enumerate() {
-        let passthrough_rate = if index + 1 < ORGANIZATION_BARS.len() {
-            decimal(row.try_get(ORGANIZATION_BARS.len() + index)?)?
-        } else {
-            None
-        };
-        bars.push(FunnelBar {
-            key: key.to_owned(),
-            stage_id: None,
-            label: None,
-            reached: row.try_get(index)?,
-            passthrough_rate,
-        });
+    let mut received = 0;
+    let mut weekly = BTreeMap::new();
+    for row in rows {
+        if let Some(week) = row.try_get::<Option<String>, _>("week")? {
+            weekly.insert(week, row.try_get("received")?);
+            continue;
+        }
+        received = row.try_get("received")?;
+        // The columns are the week, the five counts, then the four rates.
+        for (index, key) in ORGANIZATION_BARS.into_iter().enumerate() {
+            let passthrough_rate = if index + 1 < ORGANIZATION_BARS.len() {
+                decimal(row.try_get(1 + ORGANIZATION_BARS.len() + index)?)?
+            } else {
+                None
+            };
+            bars.push(FunnelBar {
+                key: key.to_owned(),
+                stage_id: None,
+                label: None,
+                reached: row.try_get(1 + index)?,
+                passthrough_rate,
+            });
+        }
     }
-    Ok(Widget::Funnel {
-        key: "funnel".to_owned(),
-        bars,
+    Ok(Cohort {
+        funnel: Widget::Funnel {
+            key: "funnel".to_owned(),
+            bars,
+        },
+        received,
+        weekly,
     })
 }
 
@@ -289,7 +316,6 @@ pub(super) async fn job_bars(
     Ok(bars)
 }
 
-pub(super) const APPLICATIONS_RECEIVED: &str = concat!(cohort!(), " SELECT count(*) FROM progress");
 pub(super) const HIRES: &str = concat!("WITH ", hires!(), " SELECT count(*) FROM hires");
 pub(super) const TIME_TO_HIRE: &str = concat!(
     "WITH ",
@@ -307,11 +333,6 @@ pub(super) const TIME_TO_HIRE: &str = concat!(
     duration_in_days!("times")
 );
 pub(super) const TIME_TO_FILL: &str = concat!("WITH ", fills!(), " ", duration_in_days!("fills"));
-pub(super) const APPLICATIONS_PER_WEEK: &str = concat!(
-    cohort!(),
-    r" SELECT to_char(date_trunc('week', created_at AT TIME ZONE 'UTC'), 'YYYY-MM-DD'), count(*)
-FROM progress GROUP BY 1"
-);
 pub(super) const HIRES_PER_WEEK: &str = concat!(
     "WITH ",
     hires!(),
@@ -322,21 +343,21 @@ pub(super) const OPEN_JOBS: &str = "
 SELECT count(*) FROM jobs
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = ANY($2) AND status = 'open'";
 
-async fn weekly(
+async fn hires_per_week(
     snapshot: &mut AnalyticsSnapshot,
     scope: &Scope,
-    period: Period,
-    key: &'static str,
-    sql: &'static str,
-) -> Result<Widget, sqlx::Error> {
-    let counted: BTreeMap<String, i64> = scope
-        .bind(sqlx::query_as::<_, (String, i64)>(sql))
+) -> Result<BTreeMap<String, i64>, sqlx::Error> {
+    Ok(scope
+        .bind(sqlx::query_as::<_, (String, i64)>(HIRES_PER_WEEK))
         .bind(None::<Uuid>)
-        .fetch_all(snapshot.statement(key))
+        .fetch_all(snapshot.statement("hires_per_week"))
         .await?
         .into_iter()
-        .collect();
-    Ok(Widget::Series {
+        .collect())
+}
+
+fn weekly(key: &str, period: Period, counted: &BTreeMap<String, i64>) -> Widget {
+    Widget::Series {
         key: key.to_owned(),
         unit: MeasureUnit::Count,
         points: weeks(period)
@@ -349,7 +370,7 @@ async fn weekly(
                 }
             })
             .collect(),
-    })
+    }
 }
 
 /// The Monday of every ISO week the period touches, and whether the period holds only part of
@@ -378,31 +399,20 @@ async fn executive(
         .bind(scope.units.clone())
         .fetch_one(snapshot.statement("open_jobs"))
         .await?;
+    let hires = count(snapshot, scope, "hires", HIRES).await?;
+    let time_to_hire = duration(snapshot, scope, "time_to_hire", TIME_TO_HIRE).await?;
+    let time_to_fill = duration(snapshot, scope, "time_to_fill", TIME_TO_FILL).await?;
+    let cohort = cohort_widgets(snapshot, scope).await?;
+    let hired = hires_per_week(snapshot, scope).await?;
     Ok(vec![
         kpi("open_jobs", open_jobs),
-        kpi(
-            "applications_received",
-            count(
-                snapshot,
-                scope,
-                "applications_received",
-                APPLICATIONS_RECEIVED,
-            )
-            .await?,
-        ),
-        kpi("hires", count(snapshot, scope, "hires", HIRES).await?),
-        duration(snapshot, scope, "time_to_hire", TIME_TO_HIRE).await?,
-        duration(snapshot, scope, "time_to_fill", TIME_TO_FILL).await?,
-        organization_funnel(snapshot, scope).await?,
-        weekly(
-            snapshot,
-            scope,
-            period,
-            "applications_per_week",
-            APPLICATIONS_PER_WEEK,
-        )
-        .await?,
-        weekly(snapshot, scope, period, "hires_per_week", HIRES_PER_WEEK).await?,
+        kpi("applications_received", cohort.received),
+        kpi("hires", hires),
+        time_to_hire,
+        time_to_fill,
+        cohort.funnel,
+        weekly("applications_per_week", period, &cohort.weekly),
+        weekly("hires_per_week", period, &hired),
     ])
 }
 
@@ -461,7 +471,7 @@ async fn jobs_funnel(
                 .map(|bar| bar.bar)
                 .collect(),
         },
-        None => organization_funnel(snapshot, scope).await?,
+        None => cohort_widgets(snapshot, scope).await?.funnel,
     };
     let rows: Vec<JobRow> = scope
         .bind(sqlx::query_as(JOBS))
@@ -503,12 +513,8 @@ SELECT a.source, count(*), count(*) FILTER (WHERE p.rank >= 3), count(p.hired_at
        veytor_round2(count(p.hired_at) * 100, count(*)),
        veytor_round2(count(p.hired_at) * 100, sum(count(p.hired_at)) OVER ())
 FROM progress p
-CROSS JOIN LATERAL (
-    SELECT source FROM applications
-    WHERE /*tenant*/organization_id = $1 AND business_unit_id = p.business_unit_id
-      AND job_id = p.job_id AND id = p.application_id
-    LIMIT 1
-) a
+JOIN applications a ON a.organization_id = $1 AND a.business_unit_id = p.business_unit_id
+    AND a.job_id = p.job_id AND a.id = p.application_id
 GROUP BY a.source
 ORDER BY a.source COLLATE "C""#
 );
@@ -570,44 +576,35 @@ async fn sourcing(
     ])
 }
 
-/// The latest ledger row of every candidate and purpose: a candidate without one is never
-/// active, so the predicate is asked only of these.
-macro_rules! latest_consents {
-    () => {
-        "latest AS MATERIALIZED (
-    SELECT DISTINCT ON (candidate_id, purpose) business_unit_id, candidate_id, purpose, id, action
-    FROM privacy_consents
-    WHERE /*tenant*/organization_id = $1 AND business_unit_id = ANY($2)
-    ORDER BY candidate_id, purpose, occurred_at DESC, id DESC
-)"
-    };
-}
-
-pub(super) const TALENT_POOL: &str = concat!(
-    "WITH ",
-    latest_consents!(),
-    "
-SELECT count(*) FROM (
-    SELECT candidate_id FROM latest
-    WHERE purpose IN ('talent_pool', 'ai_scoring') AND action = 'granted'
-      AND talvoro_consent_active($1, business_unit_id, candidate_id, purpose, id,
-                                 $3::text::timestamptz)
-    GROUP BY candidate_id
-    HAVING count(*) = 2
-) AS pool"
-);
-
-pub(super) const CONSENTS: &str = concat!(
-    "WITH purposes (purpose, ordinal) AS (
+/// The active consents of `as_of` (`$3` the period start, `$4` its end, `$5` `as_of`), and what
+/// the ledger recorded in the period. The predicate is asked once of the latest row of each
+/// candidate and purpose that is a grant, so the talent pool and the `active` counts come from one
+/// pass, which parallel workers share. It accepts no row that has a later one, so only rows of the
+/// same instant are ordered here, by ID.
+pub(super) const CONSENTS: &str = "
+WITH purposes (purpose, ordinal) AS (
     VALUES ('ai_scoring', 1), ('interview_recording', 2), ('talent_pool', 3)
-), ",
-    latest_consents!(),
-    ", active AS (
-    SELECT purpose, count(*) AS n FROM latest
-    WHERE action = 'granted'
-      AND talvoro_consent_active($1, business_unit_id, candidate_id, purpose, id,
+), active AS MATERIALIZED (
+    SELECT c.candidate_id, c.purpose
+    FROM privacy_consents c
+    WHERE /*tenant*/c.organization_id = $1 AND c.business_unit_id = ANY($2)
+      AND c.action = 'granted'
+      AND talvoro_consent_active($1, c.business_unit_id, c.candidate_id, c.purpose, c.id,
                                  $5::text::timestamptz)
-    GROUP BY purpose
+      AND NOT EXISTS (
+          SELECT 1 FROM privacy_consents n
+          WHERE /*tenant*/n.organization_id = $1 AND n.business_unit_id = c.business_unit_id
+            AND n.candidate_id = c.candidate_id AND n.purpose = c.purpose
+            AND n.occurred_at = c.occurred_at AND n.id > c.id)
+), counted AS (
+    SELECT purpose, count(*) AS n FROM active GROUP BY purpose
+), pool AS (
+    SELECT count(*) AS n FROM (
+        SELECT candidate_id FROM active
+        WHERE purpose IN ('talent_pool', 'ai_scoring')
+        GROUP BY candidate_id
+        HAVING count(*) = 2
+    ) AS both_purposes
 ), recorded AS (
     SELECT purpose, count(*) FILTER (WHERE action = 'granted') AS granted,
            count(*) FILTER (WHERE action = 'withdrawn') AS withdrawn,
@@ -619,12 +616,12 @@ pub(super) const CONSENTS: &str = concat!(
     GROUP BY purpose
 )
 SELECT p.purpose, coalesce(a.n, 0), coalesce(r.granted, 0), coalesce(r.withdrawn, 0),
-       coalesce(r.expired, 0)
+       coalesce(r.expired, 0), pool.n
 FROM purposes p
-LEFT JOIN active a ON a.purpose = p.purpose
+CROSS JOIN pool
+LEFT JOIN counted a ON a.purpose = p.purpose
 LEFT JOIN recorded r ON r.purpose = p.purpose
-ORDER BY p.ordinal"
-);
+ORDER BY p.ordinal";
 
 pub(super) const PRIVACY_REQUESTS: &str = "
 WITH kinds (kind, ordinal) AS (
@@ -677,21 +674,16 @@ async fn talent_privacy(
 ) -> Result<Vec<Widget>, AnalyticsError> {
     let day_ago = (snapshot.as_of() - 24.hours()).to_string();
 
-    let (pool_size,): (i64,) = sqlx::query_as(TALENT_POOL)
-        .bind(scope.organization)
-        .bind(scope.units.clone())
-        .bind(scope.as_of.clone())
-        .fetch_one(snapshot.statement("talent_pool_size"))
-        .await?;
-
-    let consents: Vec<(String, i64, i64, i64, i64)> = scope
+    let consents: Vec<(String, i64, i64, i64, i64, i64)> = scope
         .bind(sqlx::query_as(CONSENTS))
         .fetch_all(snapshot.statement("consents"))
         .await?;
+    // Every row repeats the size of the pool.
+    let pool_size = consents.first().map_or(0, |row| row.5);
     let consents = consents
         .into_iter()
         .map(
-            |(purpose, active, granted, withdrawn, expired)| BreakdownRow {
+            |(purpose, active, granted, withdrawn, expired, _)| BreakdownRow {
                 key: purpose,
                 label: None,
                 values: values([

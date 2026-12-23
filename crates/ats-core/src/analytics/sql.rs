@@ -29,7 +29,7 @@ macro_rules! cohort {
     FROM pipeline_stages s
     WHERE /*tenant*/s.organization_id = $1 AND s.business_unit_id = ANY($2)
       AND ($6::uuid IS NULL OR s.job_id = $6)
-), moves AS MATERIALIZED (
+), moves AS (
     SELECT t.application_id, s.business_unit_id, s.job_id, s.category, s.position, s.rank,
            t.from_stage_id, t.moved_at
     FROM stages s

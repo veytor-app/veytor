@@ -176,6 +176,11 @@ impl TenantTx {
 
     /// Begins the read-only snapshot of one analytics request (ADR 0021 A1), with a ceiling on
     /// every statement and lock wait.
+    ///
+    /// Its statements aggregate many rows and run a few times each, so it also sets, for this
+    /// transaction only: no JIT, whose compile time exceeded half a second a statement at
+    /// volume; a `work_mem` that keeps a year's cohort out of temporary files; and a plan for the
+    /// parameters of each execution.
     pub(crate) async fn begin_analytics(
         pool: &PgPool,
         scope: &TenantScope,
@@ -186,7 +191,10 @@ impl TenantTx {
         sqlx::query(
             "SELECT set_config('talvoro.organization_id', $1, true), \
                     set_config('statement_timeout', $2, true), \
-                    set_config('lock_timeout', $3, true)",
+                    set_config('lock_timeout', $3, true), \
+                    set_config('jit', 'off', true), \
+                    set_config('work_mem', '64MB', true), \
+                    set_config('plan_cache_mode', 'force_custom_plan', true)",
         )
         .bind(scope.organization_id.to_string())
         .bind(statement_timeout.as_millis().to_string())

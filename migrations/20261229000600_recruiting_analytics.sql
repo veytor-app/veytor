@@ -16,3 +16,10 @@ $$;
 CREATE INDEX IF NOT EXISTS stage_transitions_analytics_idx
     ON stage_transitions (organization_id, business_unit_id, to_stage_id, moved_at)
     INCLUDE (application_id, from_stage_id);
+
+-- The tenant policies call these two functions, and a function is parallel unsafe unless it says
+-- otherwise, so no statement on a tenant table could use parallel workers. Both only read a
+-- transaction-local setting, which PostgreSQL copies to its workers. The consent counts of
+-- Talent Pool & Privacy Health need the workers to meet their budget (spec §10).
+ALTER FUNCTION public.talvoro_current_organization() PARALLEL SAFE;
+ALTER FUNCTION public.talvoro_system_access() PARALLEL SAFE;
