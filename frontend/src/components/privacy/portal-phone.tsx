@@ -11,12 +11,19 @@ import { recordPortalSession } from "@/lib/portal-session";
 
 const api = portalCodes();
 
-export function CodeHelp({ controller }: { controller?: components["schemas"]["PortalController"] }) {
+export function CodeHelp({
+  controller,
+  noCode = false,
+}: {
+  controller?: components["schemas"]["PortalController"];
+  /** No code can be sent from the page, so the heading must not speak of one. */
+  noCode?: boolean;
+}) {
   const contact = controller?.privacy_contact_email?.trim();
   const { t } = useTranslation();
   return (
     <section className="space-y-2 border-t pt-4 text-sm" data-testid="portal-code-help">
-      <h2 className="font-display font-semibold">{t("privacy.phone.help")}</h2>
+      <h2 className="font-display font-semibold">{t(noCode ? "privacy.phone.otherHelp" : "privacy.phone.help")}</h2>
       <ul className="text-muted-foreground list-disc space-y-1 pl-5">
         <li>{t("privacy.phone.requestHelp")}</li>
         <li>{t("privacy.phone.recoveryHelp")}</li>
