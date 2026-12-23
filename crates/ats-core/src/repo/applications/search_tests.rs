@@ -199,9 +199,40 @@ fn paging_under_filters_returns_every_match_exactly_once() {
 const AT: &str = "2026-01-01T00:00:00Z";
 const VOLUME: i64 = 20_000;
 
+/// Seeds the job under test next to another tenant's job of the same size, so that reading one
+/// job is never reading the whole table. The vacuum runs under an older open snapshot, so no row
+/// is marked all-visible: a concurrent auto-analyze can cause the same at any time, and the plans
+/// must hold then too.
+async fn seed_volume(
+    pool: &sqlx::PgPool,
+    org: crate::ids::OrganizationId,
+    unit: BusinessUnitId,
+) -> (JobId, Uuid) {
+    let mut snapshot = pool.begin().await.unwrap();
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        .execute(&mut *snapshot)
+        .await
+        .unwrap();
+    sqlx::query("SELECT count(*) FROM jobs")
+        .execute(&mut *snapshot)
+        .await
+        .unwrap();
+    let seeded = insert_volume(pool, org, unit).await;
+    let (other_org, other_unit) = testing::create_organization(pool, "pipeline-neighbour").await;
+    insert_volume(pool, other_org, other_unit).await;
+    for table in ["applications", "candidates"] {
+        sqlx::query(&format!("VACUUM (ANALYZE) {table}"))
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+    snapshot.rollback().await.unwrap();
+    seeded
+}
+
 /// One job with 20,000 applications in one stage, a rare name, and scorecard counters on 1% of
 /// the cards for each partial index, after `ANALYZE`.
-async fn seed_volume(
+async fn insert_volume(
     pool: &sqlx::PgPool,
     org: crate::ids::OrganizationId,
     unit: BusinessUnitId,
@@ -246,12 +277,6 @@ async fn seed_volume(
     .await
     .unwrap();
     tx.commit().await.unwrap();
-    for table in ["applications", "candidates"] {
-        sqlx::query(&format!("VACUUM (ANALYZE) {table}"))
-            .execute(pool)
-            .await
-            .unwrap();
-    }
     (job, stage)
 }
 
