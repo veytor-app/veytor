@@ -349,6 +349,14 @@ test.describe("Business units", () => {
 
     // Read-only: nothing in the matrix can be changed.
     await expect(matrix.locator("input, button, select, textarea, [role='checkbox'], [role='switch']")).toHaveCount(0);
+    // At 1280 px the whole matrix fits: the last role column needs no sideways scrolling.
+    expect(page.viewportSize()?.width).toBe(1280);
+    await expect(page.getByTestId("role-column-client_reviewer")).toBeInViewport({ ratio: 1 });
+    const overflow = await matrix.evaluate((table) => {
+      const container = table.parentElement as HTMLElement;
+      return container.scrollWidth - container.clientWidth;
+    });
+    expect(overflow).toBe(0);
     await app.expectGlobalCriteria("nav.settingsRoles", { apiRequests: [rolesUrl] });
     await screenshot(page, `roles-${testInfo.project.name}.png`, (name) => testInfo.outputPath(name));
   });
