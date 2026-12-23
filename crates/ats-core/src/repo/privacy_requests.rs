@@ -7,6 +7,7 @@ use sqlx::postgres::PgRow;
 use uuid::Uuid;
 
 use crate::db::DbError;
+use crate::fast_apply::ExportCompleteness;
 use crate::ids::{AiAuditEntryId, BusinessUnitId, CandidateId, UserId};
 use crate::privacy::audit::ReceivedVia;
 use crate::privacy::requests::{
@@ -20,7 +21,7 @@ macro_rules! columns {
     () => {
         "id, business_unit_id, candidate_id, kind, status, ai_audit_entry_id, message, resolution,
          response, resolved_by, requested_by, received_via, identity_checked_by,
-         identity_confirmed_via, identity_checked_phone_revision,
+         identity_confirmed_via, identity_checked_phone_revision, completeness,
          (extract(epoch FROM due_at) * 1000000)::bigint AS due_at,
          (extract(epoch FROM execute_after) * 1000000)::bigint AS execute_after,
          (extract(epoch FROM created_at) * 1000000)::bigint AS created_at,
@@ -130,6 +131,10 @@ fn read(row: PgRow) -> Result<PrivacyRequest, DbError> {
                 .transpose()?,
             identity_checked_phone_revision: row.try_get("identity_checked_phone_revision")?,
         },
+        completeness: row
+            .try_get::<Option<&str>, _>("completeness")?
+            .map(|value| closed(value, ExportCompleteness::parse))
+            .transpose()?,
     })
 }
 
@@ -506,4 +511,41 @@ pub async fn schedule_erasure(
         .await?
         .map(read)
         .transpose()
+}
+
+/// Records whether the completed export `id` left anything out.
+pub(crate) async fn set_completeness(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    id: Uuid,
+    completeness: ExportCompleteness,
+) -> Result<(), DbError> {
+    const SET: &str = "UPDATE privacy_requests SET completeness = $4
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3 AND kind = 'export'";
+    sqlx::query(&tenant_sql(SET))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(id)
+        .bind(completeness.as_str())
+        .execute(tx.conn())
+        .await?;
+    Ok(())
+}
+
+pub(crate) async fn set_response(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    id: Uuid,
+    response: &str,
+) -> Result<(), DbError> {
+    const SET: &str = "UPDATE privacy_requests SET response = $4
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3";
+    sqlx::query(&tenant_sql(SET))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(id)
+        .bind(response)
+        .execute(tx.conn())
+        .await?;
+    Ok(())
 }

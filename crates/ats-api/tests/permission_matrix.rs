@@ -540,6 +540,12 @@ fn requirement(
             "/v1/public/organizations/nobody/jobs/{j}",
             None,
         ),
+        ("get", "/v1/public/organizations/{organization_slug}/jobs/{job_id}/application-form") => (
+            Nothing,
+            "GET",
+            "/v1/public/organizations/nobody/jobs/{j}/application-form",
+            None,
+        ),
         // Every signed-in user changes their own password; a wrong current one is `401`.
         ("post", "/v1/me/password") => (
             Nothing,
@@ -643,10 +649,39 @@ fn requirement(
             "/v1/portal/sessions",
             Some(json!({ "token": "unknown" })),
         ),
+        // Fast Apply confirmation (career-site spec §7.6): public, or for an applicant session
+        // only.
+        ("post", "/v1/portal/application-confirmations") => (
+            Nothing,
+            "POST",
+            "/v1/portal/application-confirmations",
+            Some(json!({ "token": "unknown" })),
+        ),
+        ("get", "/v1/portal/application-submissions") => {
+            (Nothing, "GET", "/v1/portal/application-submissions", None)
+        }
+        ("post", "/v1/portal/application-submissions/{submission_id}/confirmation") => (
+            Nothing,
+            "POST",
+            "/v1/portal/application-submissions/00000000-0000-4000-8000-000000000000/confirmation",
+            None,
+        ),
         ("delete", "/v1/portal/sessions/current") => {
             (Nothing, "DELETE", "/v1/portal/sessions/current", None)
         }
         // Sign-in by a one-time phone code (ADR 0010 section 5): public.
+        ("post", "/v1/public/organizations/{organization_slug}/jobs/{job_id}/applications") => (
+            Nothing,
+            "POST",
+            "/v1/public/organizations/nobody/jobs/{j}/applications",
+            None,
+        ),
+        ("post", "/v1/public/organizations/{organization_slug}/application-codes") => (
+            Nothing,
+            "POST",
+            "/v1/public/organizations/nobody/application-codes",
+            Some(json!({ "confirmation_token": "nobody" })),
+        ),
         ("post", "/v1/portal/codes") => (
             Nothing,
             "POST",
@@ -918,6 +953,45 @@ fn requirement(
             "PUT",
             "/v1/privacy/code-channel",
             Some(json!({ "daily_ceiling": 100 })),
+        ),
+        ("get", "/v1/privacy/confirmation-emails") => (
+            Organization(OrgPermission::PrivacyRead),
+            "GET",
+            "/v1/privacy/confirmation-emails",
+            None,
+        ),
+        ("put", "/v1/privacy/confirmation-emails") => (
+            Organization(OrgPermission::PrivacyManage),
+            "PUT",
+            "/v1/privacy/confirmation-emails",
+            Some(json!({ "daily_ceiling": 100 })),
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/intake-drops") => (
+            Unit(UnitPermission::ApplicationsRead),
+            "GET",
+            "/v1/business-units/{u}/jobs/{pj}/intake-drops",
+            None,
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents") => (
+            Unit(UnitPermission::CandidatesRead),
+            "GET",
+            "/v1/business-units/{u}/candidates/{c}/documents",
+            None,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents/{document_id}/download",
+        ) => (
+            Unit(UnitPermission::CandidatesRead),
+            "POST",
+            "/v1/business-units/{u}/candidates/{c}/documents/00000000-0000-0000-0000-000000000000/download",
+            None,
+        ),
+        ("post", "/v1/privacy/application-submission-erasures") => (
+            Organization(OrgPermission::PrivacyManage),
+            "POST",
+            "/v1/privacy/application-submission-erasures",
+            Some(json!({ "email": "matrix@example.com", "identity_checked": true })),
         ),
         ("put", "/v1/privacy/code-channel/today") => (
             Organization(OrgPermission::PrivacyManage),
@@ -1505,6 +1579,11 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                                 "POST",
                                 "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/privacy-notice",
                             ) => 200,
+                            // The matrix names no stored document.
+                            (
+                                "POST",
+                                "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents/{document_id}/download",
+                            ) => 404,
                             ("POST", _) => 201,
                             _ => 200,
                         };

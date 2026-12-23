@@ -187,6 +187,7 @@ pub async fn start(
     let actor = match input.started_by {
         CreatedBy::User(id) => Actor::User(id),
         CreatedBy::ApiKey(id) => Actor::ApiKey(id),
+        CreatedBy::Candidate(id) => Actor::Candidate(id),
     };
     let started_by: Value = serde_json::from_str(&input.started_by.to_json())
         .map_err(|err| DbError::Query(Box::new(err)))?;

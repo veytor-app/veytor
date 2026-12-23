@@ -74,7 +74,7 @@ export function RequestIdentity({ candidate, request }: { candidate: Candidate; 
         }}
       >
         {seen && (
-          <DialogContent>
+          <DialogContent className="top-1/2 max-h-[calc(100dvh-2rem)] -translate-y-1/2 gap-4 overflow-y-auto p-6">
             <DialogTitle>{t("privacy.staffRecord.check")}</DialogTitle>
             <DialogDescription className="font-mono break-all">{request.id}</DialogDescription>
             <form
@@ -85,7 +85,7 @@ export function RequestIdentity({ candidate, request }: { candidate: Candidate; 
                 if (body && !writing && !changed && !unknown && !mutation.isPending) mutation.mutate(body);
               }}
             >
-              <Label htmlFor="request-via">{t("candidates.notice.method")}</Label>
+              <Label htmlFor="request-via">{t("privacy.staffPhone.via")}</Label>
               <select
                 id="request-via"
                 data-testid="request-via"
@@ -103,12 +103,12 @@ export function RequestIdentity({ candidate, request }: { candidate: Candidate; 
                   </option>
                 ))}
               </select>
-              <Label>
+              <Label className="items-start leading-5">
                 <Checkbox name="identity_checked" required data-testid="request-identity-checked" />
                 {t("privacy.staffPhone.identity")}
               </Label>
               {seen.phone && (
-                <Label>
+                <Label className="items-start leading-5">
                   <Checkbox name="phone_checked" data-testid="request-phone-checked" />
                   <span>
                     {t("privacy.staffPhone.phone")} <bdi className="font-mono">{seen.phone}</bdi>

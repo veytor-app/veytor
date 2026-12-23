@@ -2,6 +2,7 @@
 
 pub mod ai_audit_logs;
 pub mod api_keys;
+pub mod application_submissions;
 pub mod audit_logs;
 pub mod auth;
 pub mod business_units;
@@ -12,6 +13,7 @@ pub mod code_channel;
 pub mod compliance_exports;
 pub mod countries;
 pub mod erasure;
+pub mod fast_apply;
 pub mod files;
 pub mod invitations;
 pub mod job_workflow;
@@ -37,6 +39,8 @@ pub mod scorecards;
 pub mod screening_questions;
 pub mod screening_sessions;
 pub mod sso;
+pub mod staff_intake;
+pub mod submission_erasure;
 pub mod team;
 pub mod users;
 pub mod webhooks;

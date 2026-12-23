@@ -76,6 +76,10 @@ pub enum AuditAction {
     PipelineStageUpdated,
     PipelineStageArchived,
     ApplicationCreated,
+    ApplicationResubmitted,
+    ApplicationSubmissionConfirmed,
+    ApplicationSubmissionDropped,
+    ApplicationSubmissionsErased,
     ApplicationStageMoved,
     AutomationEmailSent,
     ScorecardPanelChanged,
@@ -124,6 +128,12 @@ pub enum AuditAction {
     CodeChannelCeilingChanged,
     /// A `privacy.manage` user raised today's code send ceiling; it adds to recovery only.
     CodeChannelCeilingRaisedToday,
+    /// The first confirmation email of a day refused at the organization's ceiling
+    /// (career-site spec §7.6).
+    ConfirmationEmailCeilingReached,
+    /// A `privacy.manage` user changed that ceiling.
+    ConfirmationEmailCeilingChanged,
+    CandidateDocumentDownloaded,
     /// A user created an MCP key (MCP spec §7.3).
     McpKeyCreated,
     /// An MCP key was revoked: by its user, an administrator, or an account recovery.
@@ -140,7 +150,7 @@ pub enum AuditAction {
 }
 
 impl AuditAction {
-    pub const ALL: [Self; 72] = [
+    pub const ALL: [Self; 79] = [
         Self::ScreeningCancelled,
         Self::ScreeningRecipientConfirmed,
         Self::CandidateCreated,
@@ -178,6 +188,10 @@ impl AuditAction {
         Self::PipelineStageUpdated,
         Self::PipelineStageArchived,
         Self::ApplicationCreated,
+        Self::ApplicationResubmitted,
+        Self::ApplicationSubmissionConfirmed,
+        Self::ApplicationSubmissionDropped,
+        Self::ApplicationSubmissionsErased,
         Self::ApplicationStageMoved,
         Self::AutomationEmailSent,
         Self::ScorecardPanelChanged,
@@ -205,6 +219,9 @@ impl AuditAction {
         Self::CareerSiteAiGenerated,
         Self::CodeChannelCeilingChanged,
         Self::CodeChannelCeilingRaisedToday,
+        Self::ConfirmationEmailCeilingReached,
+        Self::ConfirmationEmailCeilingChanged,
+        Self::CandidateDocumentDownloaded,
         Self::McpKeyCreated,
         Self::McpKeyRevoked,
         Self::WebhookEndpointCreated,
@@ -253,6 +270,10 @@ impl AuditAction {
             Self::PipelineStageUpdated => "pipeline.stage_updated",
             Self::PipelineStageArchived => "pipeline.stage_archived",
             Self::ApplicationCreated => "application.created",
+            Self::ApplicationResubmitted => "application.resubmitted",
+            Self::ApplicationSubmissionConfirmed => "application.submission_confirmed",
+            Self::ApplicationSubmissionDropped => "application.submission_dropped",
+            Self::ApplicationSubmissionsErased => "application.submissions_erased",
             Self::ApplicationStageMoved => "application.stage_moved",
             Self::AutomationEmailSent => "automation.email_sent",
             Self::ScorecardPanelChanged => "scorecard.panel_changed",
@@ -282,6 +303,9 @@ impl AuditAction {
             Self::CareerSiteAiGenerated => "career_site.ai_generated",
             Self::CodeChannelCeilingChanged => "code_channel.ceiling_changed",
             Self::CodeChannelCeilingRaisedToday => "code_channel.ceiling_raised_today",
+            Self::ConfirmationEmailCeilingReached => "confirmation_email.ceiling_reached",
+            Self::ConfirmationEmailCeilingChanged => "confirmation_email.ceiling_changed",
+            Self::CandidateDocumentDownloaded => "candidate_document.downloaded",
             Self::McpKeyCreated => "mcp_key.created",
             Self::McpKeyRevoked => "mcp_key.revoked",
             Self::WebhookEndpointCreated => "webhook_endpoint.created",
@@ -676,9 +700,38 @@ pub enum AuditEvent {
     PipelineStageArchived {
         stage_id: Uuid,
     },
+    /// A confirmed submission reached an application that already existed.
+    ApplicationResubmitted {
+        application_id: Uuid,
+        job_id: JobId,
+    },
+    /// An applicant proved their contact key. `source` is set when this confirmation created the
+    /// application.
+    ApplicationSubmissionConfirmed {
+        application_id: Uuid,
+        job_id: JobId,
+        confirmed_via: &'static str,
+        source: Option<&'static str>,
+    },
+    /// An unconfirmed submission was deleted. The reason is a fixed code.
+    ApplicationSubmissionDropped {
+        job_id: JobId,
+        reason: &'static str,
+    },
+    /// Staff deleted a person's unconfirmed submissions. Only the count, never the email.
+    ApplicationSubmissionsErased {
+        count: u64,
+    },
+    /// A consent ticked on the application form, granted at its confirmation.
+    ConsentGrantedByConfirmation {
+        purpose: Purpose,
+        consent_id: ConsentId,
+        notice_version: u32,
+    },
     ApplicationCreated {
         application_id: Uuid,
         job_id: JobId,
+        source: &'static str,
     },
     AutomationEmailSent {
         run_id: StageAutomationRunId,
@@ -945,6 +998,15 @@ pub enum AuditEvent {
         notice_version: u32,
         received_via: ReceivedVia,
     },
+    /// The confirmation email ceiling changed: the old and the new value.
+    ConfirmationEmailCeilingChanged {
+        previous: i64,
+        ceiling: i64,
+    },
+    /// Staff opened a candidate's document. Only its ID, never its name.
+    CandidateDocumentDownloaded {
+        document_id: Uuid,
+    },
     /// The daily code send ceiling changed (consent spec §7.13): the old and the new value.
     CodeChannelCeilingChanged {
         previous: i64,
@@ -956,6 +1018,8 @@ pub enum AuditEvent {
         previous: i64,
         today_ceiling: i64,
     },
+    /// The row says only which organization and when.
+    ConfirmationEmailCeilingReached,
     /// An MCP key was created; the subject is its user.
     McpKeyCreated {
         api_key_id: ApiKeyId,
@@ -1005,6 +1069,13 @@ impl AuditEvent {
             Self::PipelineStageUpdated { .. } => AuditAction::PipelineStageUpdated,
             Self::PipelineStageArchived { .. } => AuditAction::PipelineStageArchived,
             Self::ApplicationCreated { .. } => AuditAction::ApplicationCreated,
+            Self::ApplicationResubmitted { .. } => AuditAction::ApplicationResubmitted,
+            Self::ApplicationSubmissionConfirmed { .. } => {
+                AuditAction::ApplicationSubmissionConfirmed
+            }
+            Self::ApplicationSubmissionDropped { .. } => AuditAction::ApplicationSubmissionDropped,
+            Self::ApplicationSubmissionsErased { .. } => AuditAction::ApplicationSubmissionsErased,
+            Self::ConsentGrantedByConfirmation { .. } => AuditAction::ConsentGranted,
             Self::ApplicationStageMoved { .. } => AuditAction::ApplicationStageMoved,
             Self::AutomationEmailSent { .. } => AuditAction::AutomationEmailSent,
             Self::ScorecardPanelChanged { .. } => AuditAction::ScorecardPanelChanged,
@@ -1067,6 +1138,11 @@ impl AuditEvent {
             Self::CodeChannelCeilingRaisedToday { .. } => {
                 AuditAction::CodeChannelCeilingRaisedToday
             }
+            Self::ConfirmationEmailCeilingReached => AuditAction::ConfirmationEmailCeilingReached,
+            Self::ConfirmationEmailCeilingChanged { .. } => {
+                AuditAction::ConfirmationEmailCeilingChanged
+            }
+            Self::CandidateDocumentDownloaded { .. } => AuditAction::CandidateDocumentDownloaded,
             Self::McpKeyCreated { .. } => AuditAction::McpKeyCreated,
             Self::McpKeyRevoked { .. } => AuditAction::McpKeyRevoked,
         }
@@ -1188,9 +1264,46 @@ impl AuditEvent {
             Self::ApplicationCreated {
                 application_id,
                 job_id,
+                source,
+            } => {
+                json!({ "application_id": application_id, "job_id": job_id, "source": source })
+            }
+            Self::ApplicationResubmitted {
+                application_id,
+                job_id,
             } => {
                 json!({ "application_id": application_id, "job_id": job_id })
             }
+            Self::ApplicationSubmissionConfirmed {
+                application_id,
+                job_id,
+                confirmed_via,
+                source,
+            } => {
+                let mut details = json!({
+                    "application_id": application_id,
+                    "job_id": job_id,
+                    "confirmed_via": confirmed_via,
+                });
+                if let Some(source) = source {
+                    details["source"] = json!(source);
+                }
+                details
+            }
+            Self::ApplicationSubmissionDropped { job_id, reason } => {
+                json!({ "job_id": job_id, "reason": reason })
+            }
+            Self::ApplicationSubmissionsErased { count } => json!({ "count": count }),
+            Self::ConsentGrantedByConfirmation {
+                purpose,
+                consent_id,
+                notice_version,
+            } => json!({
+                "purpose": purpose.as_str(),
+                "consent_id": consent_id,
+                "notice_version": notice_version,
+                "source": "application_form",
+            }),
             Self::AutomationEmailSent {
                 run_id,
                 transition_id,
@@ -1430,6 +1543,13 @@ impl AuditEvent {
                 "received_via": received_via.as_str(),
                 "identity_checked": true,
             }),
+            Self::ConfirmationEmailCeilingReached => json!({}),
+            Self::ConfirmationEmailCeilingChanged { previous, ceiling } => {
+                json!({ "previous": previous, "ceiling": ceiling })
+            }
+            Self::CandidateDocumentDownloaded { document_id } => {
+                json!({ "document_id": document_id })
+            }
             Self::CodeChannelCeilingChanged { previous, ceiling } => {
                 json!({ "previous": previous, "ceiling": ceiling })
             }
@@ -1655,6 +1775,9 @@ mod tests {
                 AuditEvent::ConsentWithdrawnByStaff { purpose, consent_id: ConsentId::new(), notice_version: version, received_via: ReceivedVia::InPerson },
                 AuditEvent::CodeChannelCeilingChanged { previous: i64::from(version), ceiling: i64::from(version) },
                 AuditEvent::CodeChannelCeilingRaisedToday { previous: i64::from(version), today_ceiling: i64::from(version) },
+                AuditEvent::ConfirmationEmailCeilingReached,
+                AuditEvent::ConfirmationEmailCeilingChanged { previous: i64::from(version), ceiling: i64::from(version) },
+                AuditEvent::CandidateDocumentDownloaded { document_id: Uuid::new_v4() },
             ];
             let allowed = |text: &str| {
                 Uuid::try_parse(text).is_ok()

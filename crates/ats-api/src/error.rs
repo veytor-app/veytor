@@ -192,6 +192,16 @@ pub enum ApiError {
     /// privacy spec §4).
     #[error("notice changed")]
     NoticeChanged,
+    /// The job's knockout questions changed after the applicant read the form
+    /// (career-site-and-fast-apply §7.6).
+    #[error("form changed")]
+    FormChanged,
+    /// A resume that is no PDF, DOCX, JPEG, or PNG by its magic bytes.
+    #[error("unsupported file")]
+    UnsupportedFile,
+    /// A resume over the size limit of one file, inside the body limit of its route.
+    #[error("resume too large")]
+    ResumeTooLarge,
     /// The displayed overview belongs to a different portal session.
     #[error("portal session changed")]
     PortalSessionChanged,
@@ -222,6 +232,9 @@ pub enum ApiError {
     /// is not a draft (job requisitions spec §4). `detail` names the status.
     #[error("job state conflict")]
     JobStateConflict { status: ats_core::jobs::JobStatus },
+    /// A confirmation that would add a sixth submission to an application.
+    #[error("submission cap")]
+    SubmissionCap,
     /// A workflow transition is not allowed in the job's current status, such as approving a job
     /// that is not pending, or the second of two racing approvals (spec §7.4). `detail` names
     /// the status.
@@ -354,6 +367,8 @@ impl ApiError {
             Self::ScreeningSessionActive { .. } => &SCREENING_SESSION_ACTIVE,
             Self::ScreeningNotConfigured => &SCREENING_NOT_CONFIGURED,
             Self::NoticeChanged => &NOTICE_CHANGED,
+            Self::FormChanged => &FORM_CHANGED,
+            Self::UnsupportedFile | Self::ResumeTooLarge => &UNSUPPORTED_FILE,
             Self::PortalSessionChanged => &PORTAL_SESSION_CHANGED,
             Self::ErasureScheduled => &ERASURE_SCHEDULED,
             Self::PhoneChanged => &PHONE_CHANGED,
@@ -362,6 +377,7 @@ impl ApiError {
             Self::PhoneSharedNumber => &PHONE_SHARED_NUMBER,
             Self::IdentityCheckRequired => &IDENTITY_CHECK_REQUIRED,
             Self::RecentSignInRequired => &RECENT_SIGN_IN_REQUIRED,
+            Self::SubmissionCap => &SUBMISSION_CAP,
             Self::JobStateConflict { .. }
             | Self::JobTransitionConflict { .. }
             | Self::OpeningStateConflict { .. } => &JOB_STATE_CONFLICT,
@@ -390,6 +406,7 @@ impl ApiError {
             | Self::PipelineConflict { detail }
             | Self::CareerSiteConflict { detail, .. } => detail,
             Self::JobStateConflict { status } => job_state_detail(*status),
+            Self::ResumeTooLarge => "A resume file can be at most 10 MiB.",
             Self::JobTransitionConflict { status } => job_transition_detail(*status),
             Self::OpeningStateConflict { status } => opening_state_detail(*status),
             Self::PasswordRequired => "Creating an MCP key needs a password on this account.",
@@ -643,6 +660,10 @@ kinds! {
         "This application already has an open screening session.";
     SCREENING_NOT_CONFIGURED: "screening-not-configured", CONFLICT, "Screening Not Configured",
         "This job has no screening questions, or the messaging account has no opening template.";
+    FORM_CHANGED: "form-changed", CONFLICT, "Form Changed",
+        "The application form changed. Load it again and answer it.";
+    UNSUPPORTED_FILE: "unsupported-file", UNPROCESSABLE_ENTITY, "Unsupported File",
+        "Send the resume as a PDF, DOCX, JPEG, or PNG file.";
     NOTICE_CHANGED: "notice-changed", CONFLICT, "Notice Changed",
         "The notice changed since it was shown. Read the current notice and decide again.";
     PORTAL_SESSION_CHANGED: "portal-session-changed", CONFLICT, "Portal Session Changed",
@@ -663,6 +684,8 @@ kinds! {
         "Erasing your data needs a sign-in from the last 15 minutes. Request a new link and try again.";
     JOB_STATE_CONFLICT: "job-state-conflict", CONFLICT, "Job State Conflict",
         "The operation is not allowed in the job's current status.";
+    SUBMISSION_CAP: "submission-cap", CONFLICT, "Submission Cap",
+        "This application already has the most submissions it can hold. What you sent was deleted.";
     SELF_APPROVAL_NOT_ALLOWED: "self-approval-not-allowed", FORBIDDEN, "Self Approval Not Allowed",
         "You submitted this job, so another user must approve it.";
     JOB_NOT_READY: "job-not-ready", UNPROCESSABLE_ENTITY, "Job Not Ready",

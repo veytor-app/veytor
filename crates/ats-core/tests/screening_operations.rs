@@ -13,7 +13,7 @@ use ats_core::messaging::view::{self, Session};
 use ats_core::privacy::ExportAudience;
 use ats_core::privacy::audit::Actor;
 use ats_core::privacy::consents::{ConsentAction, ConsentRecord, ConsentSource, NoticeIdentity};
-use ats_core::privacy::registry::{CandidateRef, PROVIDERS};
+use ats_core::privacy::registry::{CandidateRef, CurrentKeys, PROVIDERS};
 use ats_core::repo;
 use ats_core::testing::{self, tenant_tx};
 use jiff::Timestamp;
@@ -418,7 +418,7 @@ async fn exports(fixture: &Fixture) -> [String; 2] {
     ] {
         let mut tx = tenant_tx(&fixture.pool, fixture.org).await;
         let section = provider
-            .export(&mut tx, &reference, &audience)
+            .export(&mut tx, &reference, &audience, &CurrentKeys::default())
             .await
             .unwrap();
         out.push(serde_json::to_string(&section["screenings"]).unwrap());

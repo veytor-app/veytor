@@ -307,6 +307,10 @@ impl CountryPack for BrPack {
         }
     }
 
+    fn application_tax_id(&self, country: CountryCode) -> Option<TaxIdKind> {
+        COUNTRIES.contains(&country).then_some(TaxIdKind::CPF)
+    }
+
     fn validate_tax_id(
         &self,
         country: CountryCode,

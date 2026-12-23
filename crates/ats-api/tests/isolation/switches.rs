@@ -270,6 +270,16 @@ pub const SWITCH_STEPS: [(&str, &str); 90] = [
 pub const SWITCH_EXCLUSIONS: &[(&str, &str, &str)] = &[
     (
         "post",
+        "/v1/portal/application-confirmations",
+        "Public, scoped by the link alone: the operations pass covers it, fast_apply_apply its writes.",
+    ),
+    (
+        "post",
+        "/v1/portal/application-submissions/{submission_id}/confirmation",
+        "Scoped by an applicant session alone: the operations pass covers foreign IDs, fast_apply_confirmation its writes.",
+    ),
+    (
+        "post",
         "/v1/compliance-exports",
         "Enterprise only: the Community build refuses before it reads, the Enterprise tests cover its isolation.",
     ),
@@ -300,6 +310,16 @@ pub const SWITCH_EXCLUSIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "post",
+        "/v1/public/organizations/{organization_slug}/jobs/{job_id}/applications",
+        "Public and multipart: the fast_apply_apply and fast_apply_intake tests cover its tenant rows.",
+    ),
+    (
+        "post",
+        "/v1/public/organizations/{organization_slug}/application-codes",
+        "Public: the fast_apply_apply and identity_delivery tests cover its tenant rows.",
+    ),
+    (
+        "post",
         "/v1/portal/codes",
         "Public and needs a code channel: the portal_codes and identity_issue tests cover its tenant rows.",
     ),
@@ -319,9 +339,24 @@ pub const SWITCH_EXCLUSIONS: &[(&str, &str, &str)] = &[
         "Public and needs a verified code: the identity_verify and portal_codes tests cover its tenant rows.",
     ),
     (
+        "post",
+        "/v1/privacy/application-submission-erasures",
+        "No path ID, scoped by the session's organization: fast_apply_apply covers the write and the scope.",
+    ),
+    (
         "put",
         "/v1/privacy/code-channel",
         "Organization-level settings with no path ID: code_channel covers the write, tenancy the row-level security of organizations.",
+    ),
+    (
+        "put",
+        "/v1/privacy/confirmation-emails",
+        "Organization-level setting with no path ID: fast_apply_apply covers the write, tenancy the row-level security of organizations.",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents/{document_id}/download",
+        "Writes one audit row for a document only a confirmation creates: fast_apply_apply covers it, the isolation pass its foreign IDs.",
     ),
     (
         "put",

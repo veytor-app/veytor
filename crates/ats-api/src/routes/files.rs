@@ -39,7 +39,7 @@ impl ToSchema for FileContent {}
 /// Storage is not configured on this deployment.
 #[derive(Debug, thiserror::Error)]
 #[error("object storage is not configured")]
-struct StorageNotConfigured;
+pub(crate) struct StorageNotConfigured;
 
 /// Download a file through a signed URL.
 ///

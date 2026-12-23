@@ -57,6 +57,9 @@ function apiEnvironment(
     SMTP_HOST: "127.0.0.1",
     SMTP_PORT: smtpPort,
     SMTP_TLS: "none",
+    // The webhook journey's receiver listens on loopback (spec §10).
+    WEBHOOK_ALLOW_HTTP: "true",
+    WEBHOOK_ALLOWED_CIDRS: "127.0.0.1/32",
     // The static server stands in for the deployment's reverse proxy, so the API reads the
     // client address from `X-Forwarded-For`, as behind a real proxy. A scenario that asks for
     // password reset emails sends its own address (`support/client-address.ts`), so the

@@ -8,7 +8,7 @@ use std::time::Duration;
 use ats_core::ids::{CandidateId, ChannelAccountId};
 use ats_core::messaging::ChannelKind;
 use ats_core::messaging::inbound::{Account, Content, InboundEvent, Received, Services, receive};
-use ats_core::privacy::registry::{CandidateRef, PROVIDERS};
+use ats_core::privacy::registry::{CandidateRef, CurrentKeys, PROVIDERS};
 use ats_core::repo;
 use ats_core::secret::Secret;
 use ats_core::tenancy::TenantTx;
@@ -105,7 +105,10 @@ impl Race {
             .iter()
             .find(|provider| provider.tables().contains(&"messaging_sessions"))
             .unwrap();
-        provider.erase(tx, &self.reference).await.unwrap();
+        provider
+            .erase(tx, &self.reference, &CurrentKeys::default())
+            .await
+            .unwrap();
     }
 
     async fn no_canary(&self) {

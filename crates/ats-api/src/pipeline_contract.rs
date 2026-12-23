@@ -404,6 +404,10 @@ pub struct PipelineApplication {
     #[serde(default)]
     #[schema(required = true)]
     pub automation_runs: Vec<PipelineAutomationRun>,
+    /// Null for an application without submissions.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub intake: Option<crate::fast_apply_contract::ApplicationIntake>,
 }
 
 #[derive(Deserialize, Serialize, ToSchema)]

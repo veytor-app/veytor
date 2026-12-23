@@ -10,7 +10,9 @@ use super::session::{EndReason, SessionStatus};
 use crate::db::DbError;
 use crate::privacy::ExportAudience;
 use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject};
-use crate::privacy::registry::{CandidateDataProvider, CandidateRef, ExportSection, PrivacyError};
+use crate::privacy::registry::{
+    CandidateDataProvider, CandidateRef, CurrentKeys, ExportSection, PrivacyError,
+};
 use crate::repo::{self, from_micros};
 use crate::storage::{BoxFuture, ObjectKey};
 use crate::tenancy::TenantTx;
@@ -29,6 +31,7 @@ impl CandidateDataProvider for Screenings {
         tx: &'a mut TenantTx,
         reference: &'a CandidateRef,
         _audience: &'a ExportAudience,
+        _current: &'a CurrentKeys,
     ) -> BoxFuture<'a, Result<ExportSection, PrivacyError>> {
         Box::pin(async move {
             let (unit, candidate) = (reference.business_unit_id, reference.candidate_id);
@@ -84,6 +87,7 @@ impl CandidateDataProvider for Screenings {
         &'a self,
         tx: &'a mut TenantTx,
         reference: &'a CandidateRef,
+        _current: &'a CurrentKeys,
     ) -> BoxFuture<'a, Result<Vec<ObjectKey>, PrivacyError>> {
         Box::pin(async move {
             let ended = repo::messaging_sessions::erase(

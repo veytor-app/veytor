@@ -16,7 +16,7 @@ use ats_core::messaging::{
     AudioMedia, Capabilities, ChannelAccount, ChannelKind, MediaError, MediaRef, MessagingChannel,
     OutboundMessage, SendFailure, SendResult, WindowDecision,
 };
-use ats_core::privacy::registry::{CandidateRef, PROVIDERS};
+use ats_core::privacy::registry::{CandidateRef, CurrentKeys, PROVIDERS};
 use ats_core::queue::MessageDeliveryInput;
 use ats_core::secret::Secret;
 use ats_core::storage::BoxFuture;
@@ -650,7 +650,10 @@ impl MessagingChannel for ErasesDuringSend {
                 .iter()
                 .find(|provider| provider.tables().contains(&"messaging_sessions"))
                 .unwrap();
-            provider.erase(&mut tx, &self.reference).await.unwrap();
+            provider
+                .erase(&mut tx, &self.reference, &CurrentKeys::default())
+                .await
+                .unwrap();
             tx.commit().await.unwrap();
             self.inner.send(account, message, window).await
         })

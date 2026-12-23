@@ -4,7 +4,7 @@
 use ats_core::db;
 use ats_core::ids::OrganizationId;
 use ats_core::privacy::ExportAudience;
-use ats_core::privacy::registry::{CandidateRef, PROVIDERS};
+use ats_core::privacy::registry::{CandidateRef, CurrentKeys, PROVIDERS};
 use ats_core::testing::{self, TestDatabase, pipeline::insert_application};
 use serde_json::json;
 use sqlx::{PgPool, Postgres, Transaction};
@@ -149,7 +149,7 @@ async fn export_lists_sessions_and_erasure_removes_their_content() {
 
     let mut tx = testing::tenant_tx(&pool, org).await;
     let section = provider
-        .export(&mut tx, &reference, &audience)
+        .export(&mut tx, &reference, &audience, &CurrentKeys::default())
         .await
         .unwrap();
     drop(tx);
@@ -171,7 +171,10 @@ async fn export_lists_sessions_and_erasure_removes_their_content() {
     assert!(hidden_entry.get("questions").is_none());
 
     let mut tx = testing::tenant_tx(&pool, org).await;
-    provider.erase(&mut tx, &reference).await.unwrap();
+    provider
+        .erase(&mut tx, &reference, &CurrentKeys::default())
+        .await
+        .unwrap();
     tx.commit().await.unwrap();
 
     let sessions = testing::snapshot(&pool, "messaging_sessions").await;

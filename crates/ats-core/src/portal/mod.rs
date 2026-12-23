@@ -53,6 +53,11 @@ pub fn open_path(organization_slug: &str) -> String {
     format!("/privacy/{organization_slug}/open")
 }
 
+/// The page that redeems an application confirmation link. The token travels in the fragment.
+pub fn confirm_path(organization_slug: &str) -> String {
+    format!("/privacy/{organization_slug}/confirm")
+}
+
 /// The domain of the Message-IDs Veytor generates for portal emails: the host of
 /// `PUBLIC_ORIGIN` (`https://ats.example.com:8443` gives `ats.example.com`).
 pub fn message_domain(public_origin: &str) -> String {
