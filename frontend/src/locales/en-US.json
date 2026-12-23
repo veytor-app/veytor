@@ -356,6 +356,7 @@
       "confirmPublish": "Publish this version?",
       "confirmDescription": "This revision will replace the live career site at the address below.",
       "slug": "Site address slug",
+      "slugTaken": "Another business unit already uses this address slug. Choose a different one.",
       "cancel": "Cancel",
       "adjusted": "The brand color was adjusted to meet contrast rules.",
       "requested": "Requested",
