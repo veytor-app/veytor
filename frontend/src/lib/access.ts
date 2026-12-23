@@ -29,6 +29,7 @@ export type OrgPermission =
 export type UnitPermission =
   | "business_unit.read"
   | "jobs.read"
+  | "career_site.manage"
   | "jobs.manage"
   | "applications.read"
   | "applications.manage"
