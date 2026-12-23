@@ -1,0 +1,44 @@
+//! Sandboxed document extraction (resume parsing spec §6.2, ADR 0016 A1).
+//!
+//! A hostile file is parsed only in a child process. [`Launcher`] starts it with an empty
+//! environment and two pipes; [`child_main`] is the child's side, which isolates itself
+//! ([`sandbox`]) before it reads the first byte of the document.
+
+mod launcher;
+pub mod sandbox;
+
+pub use launcher::{ChildError, Launcher, MAX_INPUT_BYTES, MAX_OUTPUT_BYTES, TIME_LIMIT};
+
+use std::io::{Read, Write};
+
+/// Exit status of a child that could not isolate itself. It has read nothing.
+const EXIT_NOT_ISOLATED: i32 = 71;
+/// Exit status of a child that could not read its input or write its result.
+const EXIT_PIPE: i32 = 74;
+
+/// The child's side of the boundary: isolate, read the input, run `handle`, write its result.
+///
+/// Call it first thing in `main`, before anything starts a thread. It never returns.
+pub fn child_main(handle: impl FnOnce(&[u8]) -> Vec<u8>) -> ! {
+    if sandbox::enter().is_err() {
+        std::process::exit(EXIT_NOT_ISOLATED);
+    }
+    let mut input = Vec::new();
+    if std::io::stdin()
+        .take(MAX_INPUT_BYTES as u64)
+        .read_to_end(&mut input)
+        .is_err()
+    {
+        std::process::exit(EXIT_PIPE);
+    }
+    let output = handle(&input);
+    let mut stdout = std::io::stdout().lock();
+    if stdout
+        .write_all(&output)
+        .and_then(|()| stdout.flush())
+        .is_err()
+    {
+        std::process::exit(EXIT_PIPE);
+    }
+    std::process::exit(0);
+}
