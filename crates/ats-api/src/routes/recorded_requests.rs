@@ -9,12 +9,13 @@ use ats_core::portal::PortalAccess;
 use ats_core::privacy::ExportAudience;
 use ats_core::privacy::audit::{Actor, AuditEvent, ReceivedVia, TraceId};
 use ats_core::privacy::erasure::Requester;
-use ats_core::privacy::registry::{self, CandidateRef, ExportFor, PrivacyError};
+use ats_core::privacy::registry::{self, CandidateRef, ExportContext, ExportFor, PrivacyError};
 use ats_core::privacy::requests::{
     self, IdentityConfirmedVia, Intake, PrivacyRequest, RequestKind, RequestStatus, RequestedBy,
 };
 use ats_core::repo::privacy_requests::{self as store, Release};
 use ats_core::repo::{self};
+use ats_core::storage::ConfiguredStore;
 use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
@@ -405,6 +406,7 @@ pub async fn record_request(
             identity_confirmed_via: Some(IdentityConfirmedVia::StaffCheck),
             identity_checked_phone_revision: phone_revision,
         },
+        completeness: None,
     };
     store::insert(&mut tx, &request)
         .await
@@ -651,6 +653,15 @@ pub async fn confirm_portal_request(
                 Actor::Candidate(principal.candidate_id),
                 ExportFor::Request(id),
                 trace,
+                &ExportContext {
+                    keys: &state.digest_keys,
+                    store: state
+                        .storage
+                        .as_ref()
+                        .map(ConfiguredStore::store)
+                        .as_deref(),
+                    clock: state.clock.as_ref(),
+                },
             )
             .await
             .map_err(privacy_error)?;

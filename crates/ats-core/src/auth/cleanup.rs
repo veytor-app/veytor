@@ -22,6 +22,7 @@ pub struct PurgeReport {
     pub portal_links: u64,
     pub portal_sessions: u64,
     pub sso_flows: u64,
+    pub submissions: u64,
     pub identity: crate::identity::cleanup::PurgeReport,
 }
 
@@ -29,7 +30,8 @@ pub struct PurgeReport {
 /// or was used, every login or reset throttling window that ended before `now` (the portal link
 /// counters share the reset windows), every portal link that expired or was used, and every
 /// portal session that expired, every SSO sign-in flow that expired or was used, and the
-/// phone-proof rows that aged out ([`crate::identity::cleanup::purge_expired`]).
+/// phone-proof rows that aged out ([`crate::identity::cleanup::purge_expired`]), and every
+/// expired unconfirmed application ([`crate::fast_apply::purge::expired`]).
 pub async fn purge_expired(pool: &PgPool, now: Timestamp) -> Result<PurgeReport, DbError> {
     Ok(PurgeReport {
         sessions: sessions::purge_expired(pool, now).await?,
@@ -39,6 +41,7 @@ pub async fn purge_expired(pool: &PgPool, now: Timestamp) -> Result<PurgeReport,
         portal_links: crate::portal::links::purge_expired(pool, now).await?,
         portal_sessions: crate::portal::sessions::purge_expired(pool, now).await?,
         sso_flows: purge_sso_flows(pool, now).await?,
+        submissions: crate::fast_apply::purge::expired(pool, now).await?,
         identity: crate::identity::cleanup::purge_expired(pool, now).await?,
     })
 }

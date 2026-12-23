@@ -66,6 +66,8 @@ export function PortalPhone({
           setPending(false);
           return;
         }
+        // The code of an application opens no session; the sign-in form never asks for one.
+        if ("confirmed_at" in result) throw new Error("not a sign-in code");
         me = result;
       } else {
         const result = await api.request(organizationSlug, value.trim(), i18n.resolvedLanguage ?? i18n.language);

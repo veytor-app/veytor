@@ -828,6 +828,7 @@ fn require_draft(job: &Job) -> Result<(), ApiError> {
 
 pub(crate) fn created_by_body(created_by: CreatedBy) -> CreatedByBody {
     match created_by {
+        CreatedBy::Candidate(_) => unreachable!("a job's principals are read as staff only"),
         CreatedBy::User(id) => CreatedByBody {
             kind: PrincipalKind::User,
             id: id.as_uuid(),

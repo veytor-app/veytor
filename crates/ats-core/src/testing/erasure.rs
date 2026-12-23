@@ -13,7 +13,7 @@ use serde_json::Map;
 
 use crate::ids::CandidateId;
 use crate::privacy::registry::{
-    CandidateDataProvider, CandidateRef, ExportSection, PROVIDERS, PrivacyError,
+    CandidateDataProvider, CandidateRef, CurrentKeys, ExportSection, PROVIDERS, PrivacyError,
 };
 use crate::storage::{
     BackendFailure, BoxFuture, ContentKind, ErasureReceipt, ObjectContent, ObjectKey, ObjectStore,
@@ -51,6 +51,7 @@ impl CandidateDataProvider for CandidateFiles {
         _tx: &'a mut TenantTx,
         _candidate: &'a CandidateRef,
         _audience: &'a crate::privacy::ExportAudience,
+        _current: &'a CurrentKeys,
     ) -> BoxFuture<'a, Result<ExportSection, PrivacyError>> {
         Box::pin(async { Ok(Map::new()) })
     }
@@ -59,6 +60,7 @@ impl CandidateDataProvider for CandidateFiles {
         &'a self,
         tx: &'a mut TenantTx,
         candidate: &'a CandidateRef,
+        _current: &'a CurrentKeys,
     ) -> BoxFuture<'a, Result<Vec<ObjectKey>, PrivacyError>> {
         let organization = tx.organization_id().as_uuid();
         Box::pin(async move {
@@ -101,6 +103,7 @@ impl CandidateDataProvider for FailingProvider {
         _tx: &'a mut TenantTx,
         _candidate: &'a CandidateRef,
         _audience: &'a crate::privacy::ExportAudience,
+        _current: &'a CurrentKeys,
     ) -> BoxFuture<'a, Result<ExportSection, PrivacyError>> {
         Box::pin(async { Ok(Map::new()) })
     }
@@ -109,6 +112,7 @@ impl CandidateDataProvider for FailingProvider {
         &'a self,
         _tx: &'a mut TenantTx,
         candidate: &'a CandidateRef,
+        _current: &'a CurrentKeys,
     ) -> BoxFuture<'a, Result<Vec<ObjectKey>, PrivacyError>> {
         let fail = self.armed.load(Ordering::SeqCst)
             && self
