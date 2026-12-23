@@ -410,6 +410,108 @@ scenario("keeps the public page while it refetches on focus", async ({ page, app
   release();
 });
 
+const sitePath = `/career-sites/${ids.careerSiteSlug}`;
+const jobsPath = `/${ids.organizationSlug}/jobs`;
+
+/** Opens the published site under a fake clock, so a return to the tab finds stale data. */
+async function openPublished(page: Page, locale: string, theme: string) {
+  await page.clock.install();
+  await prepare(page, locale, theme);
+  // biome-ignore lint/correctness/useHookAtTopLevel: This is a Playwright HTTP fixture, not a React hook.
+  await useCareerSiteFixture(page, { published: true });
+  await page.goto(publicPath);
+  await expect(page.getByRole("link", { name: "Software Engineer" })).toBeVisible();
+}
+
+/** Answers the public reads whose path ends in `path` with a problem. Returns the attempts so far. */
+async function failReads(page: Page, path: string, status: number) {
+  const attempts = { count: 0 };
+  await page.route(
+    ({ pathname }) => pathname.endsWith(path),
+    (route) => {
+      attempts.count += 1;
+      return route.fulfill(problem(status, "failed"));
+    },
+  );
+  return attempts;
+}
+
+scenario("keeps the loaded page when a refetch fails", async ({ page, appLocale, appTheme }, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 600 });
+  await openPublished(page, appLocale, appTheme);
+  const question = page.getByTestId("career-block-faq_accordion").locator("details");
+  await question.locator("summary").click();
+  const scrolled = await page.evaluate(() => window.scrollY);
+  expect(scrolled).toBeGreaterThan(0);
+
+  // Each read fails on its three attempts. The next refetch is held: a query keeps its error while
+  // it is in flight, so the page is checked with both reads known to have failed.
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const attempts = new Map([
+    [sitePath, 0],
+    [jobsPath, 0],
+  ]);
+  for (const path of attempts.keys()) {
+    await page.route(
+      ({ pathname }) => pathname.endsWith(path),
+      async (route) => {
+        const attempt = (attempts.get(path) ?? 0) + 1;
+        attempts.set(path, attempt);
+        if (attempt <= 3) return route.fulfill(problem(503, "service-unavailable"));
+        await held;
+        return route.fallback();
+      },
+    );
+  }
+  await expect(async () => {
+    await returnToTab(page);
+    expect(Math.min(...attempts.values())).toBeGreaterThan(3);
+  }).toPass();
+  await expect(page.getByRole("link", { name: "Software Engineer" })).toBeVisible();
+  await expect(question).toHaveAttribute("open", "");
+  expect(await page.evaluate(() => window.scrollY)).toBe(scrolled);
+  await expect(page.getByTestId("careers-error")).toHaveCount(0);
+  await expect(page.getByTestId("careers-loading")).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath("refetch-failed.png") });
+  release();
+});
+
+scenario("replaces the page when a refetch finds no site", async ({ page, appLocale, appTheme }) => {
+  await openPublished(page, appLocale, appTheme);
+  await failReads(page, sitePath, 404);
+  await returnToTab(page);
+  await expect(page.getByTestId("careers-not-found")).toBeVisible();
+  await expect(page.getByTestId("career-site-renderer")).toHaveCount(0);
+
+  // A later transient failure does not bring the withdrawn page back.
+  await failReads(page, sitePath, 503);
+  await returnToTab(page);
+  await expect(page.getByTestId("careers-error")).toBeVisible();
+  await expect(page.getByTestId("career-site-renderer")).toHaveCount(0);
+});
+
+scenario("replaces the jobs list when a refetch finds no jobs", async ({ page, appLocale, appTheme }) => {
+  await openPublished(page, appLocale, appTheme);
+  await failReads(page, jobsPath, 404);
+  await returnToTab(page);
+  await expect(page.getByTestId("careers-not-found")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Software Engineer" })).toHaveCount(0);
+});
+
+scenario("shows the load error when the first read fails", async ({ page, appLocale, appTheme }) => {
+  await prepare(page, appLocale, appTheme);
+  // biome-ignore lint/correctness/useHookAtTopLevel: This is a Playwright HTTP fixture, not a React hook.
+  await useCareerSiteFixture(page, { published: true });
+  const attempts = await failReads(page, sitePath, 503);
+  await page.goto(publicPath);
+  await expect(page.getByTestId("careers-error")).toBeVisible();
+  await expect(page.getByTestId("career-site-renderer")).toHaveCount(0);
+  expect(attempts.count).toBe(3);
+});
+
 const publishConflicts = [
   { rule: "needsSlug", slug: null },
   { rule: "slugFixed", slug: "earlier-address" },
