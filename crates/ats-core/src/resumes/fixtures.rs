@@ -71,8 +71,9 @@ fn profile_of(text: &str) -> Value {
                     .collect();
                 skills.push(json!({ "name": member(&parts, 0), "windows": windows }));
             }
-            "Language" => languages
-                .push(json!({ "language": member(&parts, 0), "level": member(&parts, 1) })),
+            "Language" => {
+                languages.push(json!({ "language": member(&parts, 0), "level": member(&parts, 1) }))
+            }
             _ => {}
         }
     }

@@ -29,7 +29,8 @@ impl Month {
     #[must_use]
     pub fn parse(text: &str) -> Option<Self> {
         let (year, month) = text.split_once('-')?;
-        let digits = |part: &str, len| part.len() == len && part.bytes().all(|b| b.is_ascii_digit());
+        let digits =
+            |part: &str, len| part.len() == len && part.bytes().all(|b| b.is_ascii_digit());
         if !digits(year, 4) || !digits(month, 2) {
             return None;
         }
@@ -48,7 +49,8 @@ impl fmt::Display for Month {
 #[must_use]
 pub fn schema() -> Value {
     let text = json!({ "type": "string", "minLength": 1, "maxLength": MAX_TEXT });
-    let optional_text = json!({ "type": ["string", "null"], "minLength": 1, "maxLength": MAX_TEXT });
+    let optional_text =
+        json!({ "type": ["string", "null"], "minLength": 1, "maxLength": MAX_TEXT });
     let pattern = "^[0-9]{4}-(0[1-9]|1[0-2])$";
     let month = json!({ "type": "string", "pattern": pattern });
     let optional_month = json!({ "type": ["string", "null"], "pattern": pattern });
@@ -60,11 +62,9 @@ pub fn schema() -> Value {
             "required": required,
         })
     };
-    let list = |items: Value, max: usize| json!({ "type": "array", "maxItems": max, "items": items });
-    let window = object(
-        json!({ "start": month, "end": optional_month }),
-        &["start"],
-    );
+    let list =
+        |items: Value, max: usize| json!({ "type": "array", "maxItems": max, "items": items });
+    let window = object(json!({ "start": month, "end": optional_month }), &["start"]);
     object(
         json!({
             "version": { "type": "integer", "enum": [1] },
@@ -210,7 +210,13 @@ pub fn last_used(skill: &ProfileSkill, received: Month) -> Option<Month> {
     skill
         .windows
         .iter()
-        .map(|window| window.end.as_deref().and_then(Month::parse).unwrap_or(received))
+        .map(|window| {
+            window
+                .end
+                .as_deref()
+                .and_then(Month::parse)
+                .unwrap_or(received)
+        })
         .max()
 }
 

@@ -6,9 +6,9 @@
 //! Offsets are UTF-16 code units into the parse's source text.
 
 pub mod authenticity;
+pub mod fixtures;
 pub mod location;
 pub(crate) mod privacy;
-pub mod fixtures;
 pub mod profile;
 
 use serde::{Deserialize, Serialize};
