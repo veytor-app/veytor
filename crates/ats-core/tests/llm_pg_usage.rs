@@ -535,7 +535,7 @@ async fn purging_removes_only_expired_rate_windows() {
 async fn no_migration_adds_another_vector_column_or_stores_provider_keys() {
     let test_db = TestDatabase::create().await;
     let pool = migrated(&test_db).await;
-    // The only vector columns are the tenant-owned embeddings of ADR 0016 A4.
+    // The only vector columns are the tenant-owned embeddings of ADR 0012 and ADR 0016 A4.
     let vector_columns: Vec<String> = sqlx::query_scalar(
         "SELECT table_name || '.' || column_name FROM information_schema.columns
          WHERE table_schema = 'public' AND udt_name = 'vector' ORDER BY 1",
@@ -547,7 +547,9 @@ async fn no_migration_adds_another_vector_column_or_stores_provider_keys() {
         vector_columns,
         [
             "candidate_skill_embeddings.embedding",
-            "job_criterion_embeddings.embedding"
+            "job_criterion_embeddings.embedding",
+            "talent_profile_embeddings.embedding",
+            "talent_query_embeddings.embedding"
         ]
     );
     let key_columns: Vec<String> = sqlx::query_scalar(
@@ -585,6 +587,8 @@ async fn no_migration_adds_another_vector_column_or_stores_provider_keys() {
         // single-use flow without storing the cookie.
         "sso_sign_in_flows.lookup_key",
         "users.password_hash",
+        // Talent pool spec §6.4: the normalized skill names of a profile, not key material.
+        "talent_profiles.skill_keys",
     ];
     // ATS-001 S9a stores each organization's provider key only as AES-256-GCM ciphertext, bound
     // to its organization, table, and column (ADR 0003 §6): one binary column, never text.

@@ -28,6 +28,7 @@ pub mod scorecards;
 pub mod secret;
 pub mod secrets;
 pub mod storage;
+pub mod talent;
 pub mod tenancy;
 #[cfg(feature = "test-support")]
 pub mod testing;
