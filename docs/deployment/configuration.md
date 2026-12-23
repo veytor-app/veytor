@@ -1,7 +1,7 @@
-# Configuration: the identity digest key
+# Configuration: identity and screening keys
 
-This page documents `IDENTITY_DIGEST_KEY`. It follows ADR 0010 section 2 (candidate identity keys
-and their keyed digests). The database roles are on `database.md`; the other variables are read by
+This page documents `IDENTITY_DIGEST_KEY` (ADR 0010 section 2) and
+`SCREENING_HASH_KEY` (ADR 0018 A6). The database roles are on `database.md`; the other variables are read by
 `ApiConfig` and `DatabaseSettings` in the code.
 
 ## What the key is for
@@ -152,6 +152,19 @@ measures the age of the oldest committed event still waiting for an earlier
 transaction. At three seconds of lag or three seconds without a successful poll,
 boards enter delayed mode. Check long-running writing transactions and poller
 connectivity before increasing stream limits.
+
+## Screening hash key
+
+`SCREENING_HASH_KEY` holds 32 independent random bytes encoded in standard base64
+(ADR 0018 A6). Provision and back it up through secret management before storing
+messaging account secrets. The API refuses account-secret writes when the key
+is absent. An invalid encoding or length is a startup configuration error.
+
+The first configured API records a keyed check in the database. Subsequent
+starts with a different key fail. Keep the key stable across encryption-key
+rotation and database restores: replacing it in place would invalidate the
+cross-organization app-secret ownership check. Use a distinct key from the
+identity digest, encryption, page-token, and provider keys.
 
 ## License key
 

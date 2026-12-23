@@ -22,7 +22,8 @@ export type OrgPermission =
   | "sso.manage"
   | "license.read"
   | "privacy.read"
-  | "privacy.manage";
+  | "privacy.manage"
+  | "messaging.manage";
 
 /** Permissions checked in one business unit (spec §6.2). */
 export type UnitPermission =
@@ -36,7 +37,8 @@ export type UnitPermission =
   | "candidates.read"
   | "candidates.manage"
   | "candidates.pii.read"
-  | "interviews.feedback.write";
+  | "interviews.feedback.write"
+  | "screening.read";
 
 /** What a page needs: an organization permission, or a permission in the active business unit. */
 export type PageAccess = { org: OrgPermission } | { unit: UnitPermission };

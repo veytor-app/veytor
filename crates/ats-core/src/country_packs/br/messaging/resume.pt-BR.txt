@@ -1,0 +1,1 @@
+Olá novamente! Você ainda não terminou a triagem para a vaga de {job_title} em {organization_name}. Responda esta mensagem para continuar. Detalhes: {link}
