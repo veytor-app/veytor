@@ -46,9 +46,9 @@ export type UnitPermission =
 
 /**
  * What a page needs: an organization permission, any one of several, a permission in the active
-  * business unit, or, for a page that covers several units, a permission in any of them or an
-  * organization permission.
-  */
+ * business unit, or, for a page that covers several units, a permission in any of them or an
+ * organization permission.
+ */
 export type PageAccess =
   | { org: OrgPermission }
   | { anyOrg: readonly OrgPermission[] }
