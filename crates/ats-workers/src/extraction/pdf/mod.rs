@@ -1,0 +1,241 @@
+//! PDF text extraction and the hidden text rules on glyphs (spec §6.2, ADR 0016 A1).
+//!
+//! Each page is read in two passes: [`interpret`] places every glyph and every fill in drawing
+//! order, then this module judges what lies under and over each glyph.
+
+use std::cell::Cell;
+
+use ats_core::resumes::{HiddenTextLimit, MIN_CONTRAST_RATIO, MIN_COVERED_OPACITY, MIN_OPACITY};
+use lopdf::{Document, LoadOptions, Object, ObjectId, Stream};
+
+mod fonts;
+mod geometry;
+mod interpret;
+
+use geometry::{Coverage, samples};
+use interpret::{Fill, Glyph, PageContent};
+
+use super::color::{Rgb, WHITE};
+use super::text::Collector;
+use super::{ExtractError, Extraction};
+
+/// The most pages read (ADR 0016 A1).
+pub const MAX_PAGES: usize = 50;
+/// The most that is decompressed from one document (ADR 0016 A1).
+pub const MAX_EXPANDED_BYTES: usize = 50 * 1024 * 1024;
+
+/// The expansion budget shared by every stream of a document. A stream read again costs again,
+/// which also bounds forms that paint each other over and over.
+struct Budget(Cell<usize>);
+
+impl Budget {
+    fn read(&self, stream: &Stream) -> Result<Vec<u8>, ExtractError> {
+        let left = self.0.get();
+        let content = if stream.dict.has(b"Filter") {
+            stream
+                .decompressed_content_with_limit(left)
+                .map_err(|error| match error {
+                    lopdf::Error::Decompress(lopdf::DecompressError::MemoryLimitExceeded {
+                        ..
+                    }) => ExtractError::TooLarge,
+                    _ => ExtractError::Unreadable,
+                })?
+        } else {
+            stream.content.clone()
+        };
+        // Every read costs something, so that empty streams cannot be read without end.
+        let cost = content.len().max(64);
+        self.0
+            .set(left.checked_sub(cost).ok_or(ExtractError::TooLarge)?);
+        Ok(content)
+    }
+}
+
+/// `object`, or what it refers to.
+fn resolve<'a>(document: &'a Document, object: &'a Object) -> Option<&'a Object> {
+    document.dereference(object).ok().map(|(_, object)| object)
+}
+
+/// A finite number of the file.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "page coordinates and widths are far below the precision of a float"
+)]
+fn number(object: &Object) -> Option<f64> {
+    match object {
+        Object::Integer(value) => Some(*value as f64),
+        Object::Real(value) => Some(*value),
+        _ => None,
+    }
+    .filter(|value| value.is_finite())
+}
+
+pub fn extract(bytes: &[u8]) -> Result<Extraction, ExtractError> {
+    let options = LoadOptions::with_max_decompressed_size(MAX_EXPANDED_BYTES);
+    let document =
+        Document::load_mem_with_options(bytes, options).map_err(|_| ExtractError::Unreadable)?;
+    if document.is_encrypted() || document.encryption_state.is_some() {
+        return Err(ExtractError::Unreadable);
+    }
+    let pages: Vec<ObjectId> = document.page_iter().take(MAX_PAGES + 1).collect();
+    if pages.len() > MAX_PAGES {
+        return Err(ExtractError::TooLarge);
+    }
+    if pages.is_empty() {
+        return Err(ExtractError::Unreadable);
+    }
+
+    let budget = Budget(Cell::new(MAX_EXPANDED_BYTES));
+    let mut reader = interpret::Reader::new(&document, &budget);
+    let mut text = Collector::default();
+    let mut page_map = Vec::new();
+    let mut unchecked = Vec::new();
+    for (number, id) in (1..).zip(pages) {
+        let page = reader.page(id)?;
+        let before = text.utf16_length();
+        let mut limits = Vec::new();
+        emit(&page, &mut text, &mut limits)?;
+        text.end_line();
+        page_map.push(text.page_span(number, before)?);
+        unchecked.extend(limits.into_iter().map(|limit| (number, limit)));
+    }
+    let mut extraction = text.finish()?;
+    extraction.page_map = page_map;
+    extraction.unchecked = unchecked;
+    Ok(extraction)
+}
+
+fn note(limits: &mut Vec<HiddenTextLimit>, limit: HiddenTextLimit) {
+    if !limits.contains(&limit) {
+        limits.push(limit);
+    }
+}
+
+/// Collects a page's glyphs in content order, with the line breaks and spaces their places
+/// imply.
+fn emit(
+    page: &PageContent,
+    text: &mut Collector,
+    limits: &mut Vec<HiddenTextLimit>,
+) -> Result<(), ExtractError> {
+    for limit in &page.limits {
+        note(limits, *limit);
+    }
+    let mut last: Option<&Glyph> = None;
+    for glyph in &page.glyphs {
+        let blank = glyph.text.chars().all(char::is_whitespace);
+        let shown = !glyph.hidden && shows(glyph, &page.fills, limits, blank);
+        if shown {
+            if !blank {
+                for limit in &glyph.limits {
+                    note(limits, *limit);
+                }
+            }
+            if let Some(last) = last {
+                separate(last, glyph, text)?;
+            }
+            last = Some(glyph);
+        }
+        text.push(&glyph.text, !shown)?;
+    }
+    Ok(())
+}
+
+/// A line break when `next` is on another baseline than `last`, a space when it starts well
+/// after `last` ends.
+fn separate(last: &Glyph, next: &Glyph, text: &mut Collector) -> Result<(), ExtractError> {
+    let (dx, dy) = (next.origin.x - last.end.x, next.origin.y - last.end.y);
+    let (ux, uy) = last.direction;
+    let along = dx * ux + dy * uy;
+    let across = dy * ux - dx * uy;
+    let size = last.size.max(next.size);
+    let spaced = |glyph: &Glyph| glyph.text.chars().all(char::is_whitespace);
+    if across.abs() > size * 0.5 || along < -size {
+        text.end_line();
+    } else if along > size * 0.15 && !spaced(last) && !spaced(next) {
+        text.push(" ", false)?;
+    }
+    Ok(())
+}
+
+/// Whether a reader sees `glyph`: not covered, and with a visible component in contrast with
+/// what is under it. Notes the limits its surroundings bring.
+fn shows(glyph: &Glyph, fills: &[Fill], limits: &mut Vec<HiddenTextLimit>, blank: bool) -> bool {
+    let mut background = WHITE;
+    let mut uneven = false;
+    let mut veils: Vec<(Rgb, f64)> = Vec::new();
+    let mut partial_covers = Vec::new();
+    for fill in fills {
+        let coverage = fill.coverage(&glyph.quad);
+        if coverage == Coverage::Outside {
+            continue;
+        }
+        if let Some(limit) = fill.limit {
+            if !blank {
+                note(limits, limit);
+            }
+            continue;
+        }
+        let later = fill.order > glyph.order;
+        match (later, coverage) {
+            (false, Coverage::Inside) => match fill.color {
+                Some(color) => {
+                    background = color.over(background, fill.alpha);
+                    // A uniform fill over the whole box replaces what was uneven under it.
+                    uneven &= fill.alpha < MIN_COVERED_OPACITY;
+                }
+                None => uneven = true,
+            },
+            (false, _) => {
+                uneven |= fill
+                    .color
+                    .is_none_or(|color| color.over(background, fill.alpha) != background);
+            }
+            (true, Coverage::Inside) => {
+                if fill.alpha >= MIN_COVERED_OPACITY {
+                    return false;
+                }
+                match fill.color {
+                    Some(color) => veils.push((color, fill.alpha)),
+                    None => uneven = true,
+                }
+            }
+            (true, _) => {
+                if fill.alpha >= MIN_COVERED_OPACITY {
+                    partial_covers.push(fill);
+                }
+            }
+        }
+    }
+    let buried = partial_covers.len() > 1
+        && samples(&glyph.quad).all(|point| partial_covers.iter().any(|fill| fill.contains(point)));
+    let veil = |color: Rgb| {
+        veils
+            .iter()
+            .fold(color, |under, (color, alpha)| color.over(under, *alpha))
+    };
+    let visible = glyph.paints.iter().any(|paint| {
+        paint.alpha >= MIN_OPACITY
+            && paint.color.is_none_or(|color| {
+                veil(color.over(background, paint.alpha)).contrast(veil(background))
+                    >= MIN_CONTRAST_RATIO
+            })
+    });
+    // A paint that is no one colour, or a background that is none, cannot be judged.
+    let unjudged = uneven
+        || glyph
+            .paints
+            .iter()
+            .any(|paint| paint.alpha >= MIN_OPACITY && paint.color.is_none());
+    let painted = glyph.paints.iter().any(|paint| paint.alpha >= MIN_OPACITY);
+    let shown = visible || (uneven && painted);
+    if shown && !blank {
+        if unjudged {
+            note(limits, HiddenTextLimit::NonUniformBackground);
+        }
+        if buried {
+            note(limits, HiddenTextLimit::MultiShapeCover);
+        }
+    }
+    shown
+}

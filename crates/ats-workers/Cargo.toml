@@ -21,6 +21,12 @@ ats-core = { path = "../ats-core", version = "0.1.0" }
 # DOCX packages and their XML parts, read in the extraction child (ADR 0016 A1). roxmltree
 # refuses a document type declaration, so there are no XML entities.
 roxmltree = "0.20"
+# PDF content streams (ADR 0016 A1), with no default feature: no clock, no thread pool. Font
+# programs are read for their glyph outlines only. Both are MIT OR Apache-2.0 or MIT.
+# Text encodings of PDF fonts (Apache-2.0 OR MIT, and BSD-3-Clause), already in the tree.
+encoding_rs = "0.8"
+lopdf = { version = "0.48", default-features = false }
+ttf-parser = "0.25"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 # The webhook transport (ADR 0020 B4): one connection per attempt, to a checked address, with no
 # pool, proxy, or redirect. Every crate here is already in the tree.

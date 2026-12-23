@@ -211,7 +211,7 @@ fn emit(
         start: 0,
         end: u32::try_from(end).map_err(|_| ExtractError::TooLarge)?,
     }];
-    extraction.unchecked = unchecked;
+    extraction.unchecked = unchecked.into_iter().map(|limit| (1, limit)).collect();
     Ok(extraction)
 }
 

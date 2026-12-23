@@ -4,8 +4,10 @@
 //! environment and two pipes; [`child_main`] is the child's side, which isolates itself
 //! ([`sandbox`]) before it reads the first byte of the document.
 
+mod color;
 pub mod docx;
 mod launcher;
+pub mod pdf;
 pub mod sandbox;
 mod text;
 

@@ -28,8 +28,8 @@ pub struct Extraction {
     pub hidden_text: String,
     /// The span of each page in `source_text`, in UTF-16 units.
     pub page_map: Vec<PageSpan>,
-    /// The limits of the hidden text rules the document uses, each once.
-    pub unchecked: Vec<HiddenTextLimit>,
+    /// The limits of the hidden text rules each page uses, each once per page.
+    pub unchecked: Vec<(u32, HiddenTextLimit)>,
 }
 
 /// Collects the runs of a document into an [`Extraction`], within the character limit.
@@ -37,6 +37,8 @@ pub struct Extraction {
 pub(super) struct Collector {
     extraction: Extraction,
     characters: usize,
+    /// The length of `source_text` in UTF-16 units.
+    utf16: usize,
     /// A block ended: the next visible character starts a new line.
     line_ended: bool,
 }
@@ -58,13 +60,36 @@ impl Collector {
                 } else {
                     if std::mem::take(&mut self.line_ended) {
                         self.extraction.source_text.push('\n');
+                        self.utf16 += 1;
                     }
                     self.extraction.source_text.push(c);
+                    self.utf16 += c.len_utf16();
                 }
             }
             previous = Some(c);
         }
         Ok(())
+    }
+
+    /// Where the next page's span starts, given where it ends: after the line break that
+    /// separates it from the text before it.
+    pub(super) fn page_span(&self, page: u32, before: usize) -> Result<PageSpan, ExtractError> {
+        let end = self.utf16_length();
+        let start = if before > 0 && end > before {
+            before + 1
+        } else {
+            before
+        };
+        let unit = |value| u32::try_from(value).map_err(|_| ExtractError::TooLarge);
+        Ok(PageSpan {
+            page,
+            start: unit(start)?,
+            end: unit(end)?,
+        })
+    }
+
+    pub(super) fn utf16_length(&self) -> usize {
+        self.utf16
     }
 
     pub(super) fn end_line(&mut self) {

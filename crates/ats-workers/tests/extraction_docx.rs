@@ -477,7 +477,12 @@ fn limits(parts: &[(&str, &str)], body: &str) -> Vec<HiddenTextLimit> {
     );
     let mut all = vec![("word/document.xml", document.as_str())];
     all.extend_from_slice(parts);
-    docx::extract(&package(&all)).unwrap().unchecked
+    let extraction = docx::extract(&package(&all)).unwrap();
+    extraction
+        .unchecked
+        .into_iter()
+        .map(|(_, limit)| limit)
+        .collect()
 }
 
 /// Spec §6.2: the closed list of DOCX limits.
