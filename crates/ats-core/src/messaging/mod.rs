@@ -14,6 +14,8 @@ pub mod accounts;
 pub mod guard;
 pub mod hash_key;
 pub mod screening;
+pub mod session;
+pub mod window;
 
 use std::fmt;
 use std::time::Duration;

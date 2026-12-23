@@ -11,6 +11,7 @@ Three rules hold for the whole design:
 - **Time is the database clock.** Every deadline, lease, window and expiry in this ADR is read from PostgreSQL (`now()` or `clock_timestamp()`) in the transaction that decides on it. A failover or a restore from backup is an operator procedure in `docs/deployment/database.md`; this ADR adds no recovery protocol of its own.
 - **A stop, a withdrawal and an erasure always commit.** A stop keyword, the answer page's stop, a provider opt-out, a consent withdrawal and an erasure are never refused by a screening rule. The only failures are those of any request: a failed webhook authentication (`401`) or an unavailable database (`503`, so the provider or the client retries).
 - **Lock order.** ADR 0004 §1 governs candidate data locks: candidate → application → session → message. The channel account row (A2, A4) comes after the candidate data locks an operation needs, and the address lock (A4) comes last. A transaction that holds the account row or an address lock never waits for a candidate data lock afterwards. Account changes and disable lock only the account row.
+- **One address lock with outreach.** The address lock is the advisory lock of [ADR 0017](0017-outreach-dispatch-and-inbound-routing.md) B5, taken after the candidate, application, screening session and screening message locks and before any outreach enrollment or outreach message lock, and a transaction that holds it never waits for a screening session or message lock.
 
 ## A1. Channel trait and adapters
 
@@ -47,6 +48,15 @@ The Axum route caps the raw body before parsing: 1 MiB for WhatsApp, 64 KiB for 
 ## A3. Turn fencing, transcription attempts, and audio
 
 **Turn claim.** Schedule each counted inbound trigger with the configured debounce (10 seconds by default, 0–60). A job reads its turn, latest counted trigger and the ordered IDs of the counted inbound messages. A superseded trigger returns before provider work. A current trigger takes an execution claim under the session lock: a fresh `turn_claim_token` and a `turn_claimed_until` lease of 5 minutes on the database clock, committed before any slow work. Each slow step (media download, upload, transcription, scoring, criteria repair) starts only when the lease has at least that step's deadline left, read from the database clock in the transaction that authorizes the step. When it has less, the job first renews the lease to 5 minutes from the database clock, in a short transaction under the session lock that requires its own token and an unexpired lease; a renewal that fails ends the job without further provider work.
+
+**Which prompt a message answers.** An inbound message counts for a prompt only when that prompt can have been seen. Stop keywords are outside this rule and always act at once, and the `resume_reply` rule of spec §6.1 is unchanged.
+
+1. The prompt's message row keeps the database time of its first delivery claim. A retry never changes it.
+2. Current prompt never claimed: the message is a late part of the previous answer. It is stored with its body under the previous turn and question and is not counted: no trigger, no score, no advance. Staff can read it.
+3. Current prompt claimed, send result not written: the message is stored under the current turn, held and not counted. The transaction that writes the result `sent` settles the held messages by rule 4 and enqueues the turn job for those that count. If the prompt fails for good, the session expires and nothing held is counted.
+4. Current prompt sent: the message counts when its `received_at` is not earlier than the first claim, compared at the precision of the provider's timestamp. Otherwise rule 2 applies.
+5. Where the channel gives a reply context that names a prompt of the session, that binding decides instead of the time. A context that names an older prompt gives rule 2.
+6. The opening follows the same rules: a choice validly bound to the opening that arrives before its send result is held. Before the opening's first claim, and for an unbound message before its result, the message is `ignored`, as there is no previous turn.
 
 **Fenced commit.** After the slow work, under the candidate → application → session → message lock order, recheck all of these:
 
