@@ -1872,7 +1872,7 @@
       }
     },
     "mcp": {
-      "description": "Conecte agentes de IA ao Veytor com MCP e teste cada ferramenta aqui.",
+      "description": "Conecte agentes de IA ao Veytor com MCP, teste cada ferramenta aqui e envie eventos aos seus sistemas com webhooks.",
       "loading": "Carregando…",
       "retry": "Tentar novamente",
       "cancel": "Cancelar",
@@ -1987,6 +1987,97 @@
       "decisions": {
         "title": "Decisões que aguardam você",
         "empty": "Nenhuma decisão aguarda a sua confirmação."
+      }
+    },
+    "webhooks": {
+      "title": "Webhooks",
+      "description": "O Veytor envia um evento assinado ao seu endpoint quando uma pessoa precisa decidir. Os eventos levam apenas IDs.",
+      "loading": "Carregando webhooks",
+      "loadFailed": "Não foi possível carregar os endpoints.",
+      "retry": "Tentar novamente",
+      "cancel": "Cancelar",
+      "done": "Concluir",
+      "edit": "Editar",
+      "test": "Enviar evento de teste",
+      "enabled": "Ativado",
+      "disabled": "Desativado",
+      "enabledLabel": "Entregar eventos para {{url}}",
+      "empty": {
+        "title": "Nenhum endpoint de webhook",
+        "description": "Adicione um endpoint para receber eventos."
+      },
+      "form": {
+        "createTitle": "Adicionar endpoint",
+        "editTitle": "Editar endpoint",
+        "description": "Desativar um endpoint cancela as entregas pendentes.",
+        "url": "URL do endpoint",
+        "note": "Descrição (opcional)",
+        "events": "Eventos",
+        "create": "Criar endpoint",
+        "save": "Salvar alterações"
+      },
+      "urlRules": {
+        "scheme": "Use uma URL https.",
+        "userinfo": "Remova o usuário e a senha da URL.",
+        "length": "Use no máximo 2.048 caracteres.",
+        "blocked_address": "Este endereço não é permitido. Redes privadas e reservadas são bloqueadas.",
+        "own_origin": "Um endpoint não pode apontar para o próprio Veytor.",
+        "unresolvable": "Não foi possível resolver o nome do host.",
+        "other": "Esta URL não é permitida."
+      },
+      "secret": {
+        "title": "Segredo de assinatura",
+        "warning": "Copie agora. Ele não será exibido novamente.",
+        "label": "Valor do segredo de assinatura"
+      },
+      "rotate": {
+        "title": "Trocar o segredo de assinatura?",
+        "description": "A próxima entrega será assinada com o novo segredo. Atualize o seu receptor.",
+        "confirm": "Trocar segredo"
+      },
+      "delete": {
+        "title": "Excluir este endpoint?",
+        "description": "O registro de entregas é excluído, e as entregas pendentes não serão enviadas.",
+        "confirm": "Excluir"
+      },
+      "deliveries": {
+        "title": "Registro de entregas",
+        "filter": "Filtrar por situação",
+        "all": "Todas as situações",
+        "status": {
+          "pending": "Pendente",
+          "succeeded": "Entregue",
+          "failed": "Falhou",
+          "cancelled": "Cancelada"
+        },
+        "errors": {
+          "timeout": "Tempo esgotado",
+          "connect": "Falha de conexão",
+          "dns": "Nome não resolvido",
+          "blocked_address": "Endereço bloqueado",
+          "tls": "Falha de TLS",
+          "redirect": "Redirecionamento recusado",
+          "http_status": "Resposta de erro"
+        },
+        "refresh": "Atualizar",
+        "loadFailed": "Não foi possível carregar o registro de entregas.",
+        "empty": "Nenhuma entrega para exibir.",
+        "more": "Carregar mais",
+        "redeliver": "Reenviar",
+        "attempts": "Tentativas",
+        "responseCode": "Código de resposta",
+        "lastError": "Último erro",
+        "created": "Criada em",
+        "lastAttempt": "Última tentativa",
+        "nextAttempt": "Próxima tentativa",
+        "succeeded": "Entregue em"
+      },
+      "errors": {
+        "encryption": "A criptografia não está configurada neste servidor. Peça ao operador para configurá-la.",
+        "limit": "Uma organização pode ter 10 endpoints. Exclua um para adicionar outro.",
+        "gone": "Este item não existe mais. Recarregue a página.",
+        "stillPending": "Esta entrega ainda está pendente.",
+        "failed": "A solicitação falhou. Confira a lista antes de tentar novamente."
       }
     }
   },

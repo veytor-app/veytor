@@ -1,0 +1,34 @@
+import { QueryClient } from "@tanstack/react-query";
+
+import { describe, expect, it, vi } from "vitest";
+
+import type { ApiClient } from "./api-client";
+import { createWebhookEndpoint, known, URL_RULES, webhookDeliveriesQueryOptions } from "./webhooks";
+
+describe("webhooks", () => {
+  it("hands the secret to the caller and keeps it out of the caches", async () => {
+    const queryClient = new QueryClient();
+    const client = { POST: vi.fn().mockResolvedValue({ id: "e1", secret: "whsec_once" }) } as unknown as ApiClient;
+    const onSecret = vi.fn();
+
+    await createWebhookEndpoint(queryClient, { url: "https://a.example", events: [] }, onSecret, client);
+
+    expect(onSecret).toHaveBeenCalledWith("whsec_once");
+    expect(JSON.stringify(queryClient.getQueryCache().getAll())).not.toContain("whsec_once");
+  });
+
+  it("asks for the next page with the cursor and the status filter", async () => {
+    const GET = vi.fn().mockResolvedValue({ items: [], next_cursor: null });
+    const options = webhookDeliveriesQueryOptions("e1", "failed", { GET } as unknown as ApiClient);
+
+    await new QueryClient().fetchInfiniteQuery(options);
+
+    expect(GET.mock.calls[0]?.[1].params).toEqual({ path: { endpoint_id: "e1" }, query: { status: "failed" } });
+    expect(options.getNextPageParam({ items: [], next_cursor: "c2" }, [], "", [])).toBe("c2");
+  });
+
+  it("knows only the codes it can translate", () => {
+    expect(known(URL_RULES, "own_origin")).toBe("own_origin");
+    expect(known(URL_RULES, "other")).toBeUndefined();
+  });
+});

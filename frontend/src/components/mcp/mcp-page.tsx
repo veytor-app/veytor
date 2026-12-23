@@ -7,6 +7,7 @@ import { ConnectPanel } from "./connect-panel";
 import { MyKeysSection, OrganizationKeysSection } from "./keys-section";
 import { DECISIONS_SECTION_ID, Playground } from "./playground";
 import { Section } from "./shared";
+import { WebhooksSection } from "./webhooks-section";
 
 /**
  * `/settings/mcp-and-webhooks` (MCP server and webhooks spec §9 S5). Each section is shown only
@@ -34,6 +35,7 @@ export function McpPage() {
           </Section>
         </>
       ) : null}
+      {hasOrgPermission(me, "webhooks.manage") ? <WebhooksSection /> : null}
     </div>
   );
 }

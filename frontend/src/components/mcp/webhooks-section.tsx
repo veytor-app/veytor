@@ -1,0 +1,193 @@
+import { useState } from "react";
+
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+
+import { History, KeyRound, Pencil, Plus, Send, Trash2, Webhook } from "lucide-react";
+import { useTranslation } from "react-i18next";
+
+import { EmptyState } from "@/components/shell/empty-state";
+import { QueryError, QueryLoading } from "@/components/shell/query-status";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
+import {
+  deleteWebhookEndpoint,
+  rotateWebhookSecret,
+  sendWebhookTest,
+  updateWebhookEndpoint,
+  type WebhookEndpoint,
+  webhookEndpointsQueryOptions,
+} from "@/lib/webhooks";
+
+import { ConfirmAction, type ConfirmRequest } from "./confirm-action";
+import { ErrorText, Section } from "./shared";
+import { CODE_CLASSES, USER_CONTENT } from "./user-content";
+import { DeliveryLog } from "./webhook-deliveries";
+import { WebhookDialog, WebhookSecretDialog } from "./webhook-dialog";
+import { webhookErrorMessage } from "./webhook-errors";
+
+/** The organization's webhook endpoints, for `webhooks.manage`. */
+export function WebhooksSection() {
+  const { t } = useTranslation();
+  const endpoints = useQuery(webhookEndpointsQueryOptions());
+  // `null` creates; an endpoint edits it; `undefined` is closed.
+  const [editing, setEditing] = useState<WebhookEndpoint | null | undefined>(undefined);
+
+  return (
+    <Section
+      testId="webhooks"
+      title={t("settings.webhooks.title")}
+      description={t("settings.webhooks.description")}
+      actions={
+        <Button onClick={() => setEditing(null)} data-testid="webhook-create-open">
+          <Plus size={16} strokeWidth={1.75} aria-hidden="true" />
+          {t("settings.webhooks.form.createTitle")}
+        </Button>
+      }
+    >
+      {endpoints.isPending ? <QueryLoading testId="webhooks-loading" label={t("settings.webhooks.loading")} /> : null}
+      {endpoints.isError ? (
+        <QueryError
+          error={endpoints.error}
+          testId="webhooks-error"
+          message={t("settings.webhooks.loadFailed")}
+          retryLabel={t("settings.webhooks.retry")}
+          onRetry={() => void endpoints.refetch()}
+        />
+      ) : null}
+      {endpoints.isSuccess ? (
+        endpoints.data.length > 0 ? (
+          <ul className="bg-card flex flex-col divide-y rounded-md border">
+            {endpoints.data.map((endpoint) => (
+              <EndpointRow key={endpoint.id} endpoint={endpoint} onEdit={() => setEditing(endpoint)} />
+            ))}
+          </ul>
+        ) : (
+          <EmptyState
+            icon={Webhook}
+            title={t("settings.webhooks.empty.title")}
+            description={t("settings.webhooks.empty.description")}
+          />
+        )
+      ) : null}
+      <WebhookDialog endpoint={editing} onClose={() => setEditing(undefined)} />
+    </Section>
+  );
+}
+
+function EndpointRow({ endpoint, onEdit }: { endpoint: WebhookEndpoint; onEdit: () => void }) {
+  const { t } = useTranslation();
+  const queryClient = useQueryClient();
+  const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
+  const [secret, setSecret] = useState<string | null>(null);
+  const [showLog, setShowLog] = useState(false);
+  const toggle = useMutation({
+    mutationFn: (enabled: boolean) => updateWebhookEndpoint(queryClient, endpoint.id, { enabled }),
+  });
+  const test = useMutation({
+    mutationFn: () => sendWebhookTest(queryClient, endpoint.id),
+    onSuccess: () => setShowLog(true),
+  });
+  const failed = toggle.error ?? test.error;
+
+  return (
+    <li data-testid="webhook-endpoint" className="flex min-w-0 flex-col gap-3 p-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex min-w-0 flex-col gap-1">
+          <span className={`${CODE_CLASSES} break-all`} data-testid="webhook-url" {...USER_CONTENT}>
+            {endpoint.url}
+          </span>
+          {endpoint.description ? (
+            <span className="text-muted-foreground text-sm break-words" {...USER_CONTENT}>
+              {endpoint.description}
+            </span>
+          ) : null}
+          <span className="flex flex-wrap gap-1">
+            {endpoint.events.map((event) => (
+              <Badge key={event} variant="outline" className="font-mono font-normal" {...USER_CONTENT}>
+                {event}
+              </Badge>
+            ))}
+          </span>
+        </div>
+        <span className="flex items-center gap-2 text-sm">
+          <Switch
+            checked={endpoint.enabled}
+            disabled={toggle.isPending}
+            onCheckedChange={(enabled) => toggle.mutate(enabled)}
+            aria-label={t("settings.webhooks.enabledLabel", { url: endpoint.url })}
+            data-testid="webhook-enabled"
+          />
+          {t(endpoint.enabled ? "settings.webhooks.enabled" : "settings.webhooks.disabled")}
+        </span>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={test.isPending}
+          onClick={() => test.mutate()}
+          data-testid="webhook-test"
+        >
+          <Send size={16} strokeWidth={1.75} aria-hidden="true" />
+          {t("settings.webhooks.test")}
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          aria-expanded={showLog}
+          onClick={() => setShowLog(!showLog)}
+          data-testid="webhook-log-toggle"
+        >
+          <History size={16} strokeWidth={1.75} aria-hidden="true" />
+          {t("settings.webhooks.deliveries.title")}
+        </Button>
+        <Button variant="outline" size="sm" onClick={onEdit} data-testid="webhook-edit">
+          <Pencil size={16} strokeWidth={1.75} aria-hidden="true" />
+          {t("settings.webhooks.edit")}
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          data-testid="webhook-rotate"
+          onClick={() =>
+            setConfirm({
+              testId: "webhook-rotate-dialog",
+              title: t("settings.webhooks.rotate.title"),
+              description: t("settings.webhooks.rotate.description"),
+              confirm: t("settings.webhooks.rotate.confirm"),
+              run: () => rotateWebhookSecret(queryClient, endpoint.id, setSecret),
+              errorMessage: (error) => webhookErrorMessage(t, error),
+            })
+          }
+        >
+          <KeyRound size={16} strokeWidth={1.75} aria-hidden="true" />
+          {t("settings.webhooks.rotate.confirm")}
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          data-testid="webhook-delete"
+          onClick={() =>
+            setConfirm({
+              testId: "webhook-delete-dialog",
+              title: t("settings.webhooks.delete.title"),
+              description: t("settings.webhooks.delete.description"),
+              confirm: t("settings.webhooks.delete.confirm"),
+              destructive: true,
+              run: () => deleteWebhookEndpoint(queryClient, endpoint.id),
+              errorMessage: (error) => webhookErrorMessage(t, error),
+            })
+          }
+        >
+          <Trash2 size={16} strokeWidth={1.75} aria-hidden="true" />
+          {t("settings.webhooks.delete.confirm")}
+        </Button>
+      </div>
+      {failed ? <ErrorText testId="webhook-action-error">{webhookErrorMessage(t, failed)}</ErrorText> : null}
+      {showLog ? <DeliveryLog endpointId={endpoint.id} /> : null}
+      <ConfirmAction request={confirm} onClose={() => setConfirm(null)} />
+      <WebhookSecretDialog secret={secret} onClose={() => setSecret(null)} />
+    </li>
+  );
+}
