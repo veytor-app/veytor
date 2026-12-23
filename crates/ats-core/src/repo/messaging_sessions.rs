@@ -188,3 +188,176 @@ WHERE /*tenant*/organization_id = $1 AND account_id = $2 AND address_hash = $3
         .fetch_one(tx.conn())
         .await?)
 }
+
+/// The candidate and job of `application` in `unit`, read before any lock.
+pub(crate) async fn application_subject(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    application: Uuid,
+) -> Result<Option<(Uuid, Uuid)>, DbError> {
+    const SUBJECT: &str = "SELECT candidate_id, job_id FROM applications
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3";
+    Ok(sqlx::query_as(&tenant_sql(SUBJECT))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(application)
+        .fetch_optional(tx.conn())
+        .await?)
+}
+
+/// Locks the application `FOR SHARE`. The caller holds the candidate lock.
+pub(crate) async fn lock_application(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    application: Uuid,
+) -> Result<bool, DbError> {
+    const LOCK: &str = "SELECT id FROM applications
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+FOR SHARE";
+    let found: Option<Uuid> = sqlx::query_scalar(&tenant_sql(LOCK))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(application)
+        .fetch_optional(tx.conn())
+        .await?;
+    Ok(found.is_some())
+}
+
+/// Whether the application has an open session.
+pub(crate) async fn has_open_session(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    application: Uuid,
+) -> Result<bool, DbError> {
+    const OPEN: &str = "SELECT EXISTS (SELECT 1 FROM messaging_sessions
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND application_id = $3
+    AND status IN ('initiated', 'awaiting_consent', 'in_question_loop'))";
+    Ok(sqlx::query_scalar(&tenant_sql(OPEN))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(application)
+        .fetch_one(tx.conn())
+        .await?)
+}
+
+/// The transaction-level lock of one (organization, channel, address), which every start,
+/// outbound claim, and suppression writer takes after its row locks (ADR 0018 A4). The keyed
+/// digest already covers the organization and the channel.
+pub(crate) async fn lock_address(
+    tx: &mut TenantTx,
+    address_hash: &[u8; 32],
+) -> Result<(), DbError> {
+    let mut first = [0u8; 8];
+    first.copy_from_slice(&address_hash[..8]);
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(i64::from_be_bytes(first))
+        .execute(tx.conn())
+        .await?;
+    Ok(())
+}
+
+/// A draw of the order sequence of phone proofs (ADR 0010 section 5).
+pub(crate) async fn draw_proof_issue_seq(tx: &mut TenantTx) -> Result<i64, DbError> {
+    Ok(sqlx::query_scalar("SELECT nextval('identity_order_seq')")
+        .fetch_one(tx.conn())
+        .await?)
+}
+
+/// A session as its start writes it: `initiated`, turn 1.
+pub(crate) struct NewSession<'a> {
+    pub id: Uuid,
+    pub job: Uuid,
+    pub application: Uuid,
+    pub candidate: CandidateId,
+    pub channel: ChannelKind,
+    pub account: Option<ChannelAccountId>,
+    pub address: &'a str,
+    pub address_hash: &'a [u8; 32],
+    pub locale: &'a str,
+    pub questions: Value,
+    pub notices: Value,
+    pub contact_permission: Option<Value>,
+    pub started_by: Value,
+    pub now: Timestamp,
+}
+
+pub(crate) async fn insert_session(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    new: NewSession<'_>,
+) -> Result<(), DbError> {
+    const INSERT: &str = "INSERT INTO messaging_sessions
+    (id, organization_id, business_unit_id, job_id, application_id, candidate_id, channel,
+     account_id, recipient_address, address_hash, locale, status, ai_review, turn,
+     questions_snapshot, notice_snapshot, contact_permission, started_by, started_at)
+SELECT $4, $1, $2, $5, $3, $6, $7, $8, $9, $10, $11, 'initiated', 'pending', 1, $12, $13, $14,
+    $15, to_timestamp($16::float8 / 1000000)
+WHERE EXISTS (SELECT 1 FROM applications
+    WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3)";
+    sqlx::query(&tenant_sql(INSERT))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(new.application)
+        .bind(new.id)
+        .bind(new.job)
+        .bind(new.candidate.as_uuid())
+        .bind(new.channel.as_str())
+        .bind(new.account.map(ChannelAccountId::as_uuid))
+        .bind(new.address)
+        .bind(&new.address_hash[..])
+        .bind(new.locale)
+        .bind(Json(new.questions))
+        .bind(Json(new.notices))
+        .bind(new.contact_permission.map(Json))
+        .bind(Json(new.started_by))
+        .bind(micros(new.now))
+        .execute(tx.conn())
+        .await?;
+    Ok(())
+}
+
+/// The opening of a session, `pending` delivery.
+pub(crate) struct NewOpening<'a> {
+    pub id: Uuid,
+    pub session: Uuid,
+    pub candidate: CandidateId,
+    pub channel: ChannelKind,
+    pub body: Option<&'a str>,
+    pub template: Option<Value>,
+    pub proof_issue_seq: Option<i64>,
+    pub now: Timestamp,
+}
+
+pub(crate) async fn insert_opening(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    new: NewOpening<'_>,
+) -> Result<(), DbError> {
+    const INSERT: &str = "INSERT INTO messaging_messages
+    (id, organization_id, business_unit_id, session_id, candidate_id, channel, direction, role,
+     turn, content_kind, body, template, proof_issue_seq, delivery_status, created_at, updated_at)
+SELECT $4, $1, $2, $3, $5, $6, 'outbound', 'opening', 1, $7, $8, $9, $10, 'pending',
+    to_timestamp($11::float8 / 1000000), to_timestamp($11::float8 / 1000000)
+WHERE EXISTS (SELECT 1 FROM messaging_sessions
+    WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3)";
+    let kind = if new.template.is_some() {
+        "template"
+    } else {
+        "text"
+    };
+    sqlx::query(&tenant_sql(INSERT))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(new.session)
+        .bind(new.id)
+        .bind(new.candidate.as_uuid())
+        .bind(new.channel.as_str())
+        .bind(kind)
+        .bind(new.body)
+        .bind(new.template.map(Json))
+        .bind(new.proof_issue_seq)
+        .bind(micros(new.now))
+        .execute(tx.conn())
+        .await?;
+    Ok(())
+}

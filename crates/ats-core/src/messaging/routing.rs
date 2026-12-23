@@ -124,7 +124,7 @@ pub async fn channels(
 }
 
 /// The two checks of an address: the opt-out list, then another application's open session.
-async fn check_address(
+pub(super) async fn check_address(
     tx: &mut TenantTx,
     scope: &CallerScope,
     channel: ChannelKind,

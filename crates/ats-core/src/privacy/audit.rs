@@ -90,6 +90,8 @@ pub enum AuditAction {
     MessagingAccountDisabled,
     /// A job's screening questions were saved (async screening spec §7.4).
     ScreeningQuestionsUpdated,
+    /// Staff started a screening session (async screening spec §7.5).
+    ScreeningStarted,
     /// A job was submitted for approval (job requisitions spec §7.4).
     JobSubmitted,
     /// A submission was withdrawn before it was decided.
@@ -120,7 +122,7 @@ pub enum AuditAction {
 }
 
 impl AuditAction {
-    pub const ALL: [Self; 59] = [
+    pub const ALL: [Self; 60] = [
         Self::CandidateCreated,
         Self::CandidateUpdated,
         Self::CandidateContactKeyChanged,
@@ -165,6 +167,7 @@ impl AuditAction {
         Self::MessagingAccountUpdated,
         Self::MessagingAccountDisabled,
         Self::ScreeningQuestionsUpdated,
+        Self::ScreeningStarted,
         Self::JobSubmitted,
         Self::JobWithdrawn,
         Self::JobApproved,
@@ -229,6 +232,7 @@ impl AuditAction {
             Self::MessagingAccountUpdated => "messaging.account_updated",
             Self::MessagingAccountDisabled => "messaging.account_disabled",
             Self::ScreeningQuestionsUpdated => "screening.questions_updated",
+            Self::ScreeningStarted => "screening.started",
             Self::JobSubmitted => "job.submitted",
             Self::JobWithdrawn => "job.withdrawn",
             Self::JobApproved => "job.approved",
@@ -540,6 +544,14 @@ pub enum AuditEvent {
         job_id: JobId,
         questions: u64,
     },
+    /// Staff started a screening. `contact_permission` is the attested permission to message
+    /// the number (basis, attesting principal, and text identity), never the number.
+    ScreeningStarted {
+        session_id: Uuid,
+        application_id: Uuid,
+        channel: &'static str,
+        contact_permission: Option<serde_json::Value>,
+    },
     /// A job was created as a draft. The subject is the job; the details hold nothing more, so
     /// no job text ever reaches the trail (job requisitions spec §7.4).
     JobCreated,
@@ -844,6 +856,7 @@ impl AuditEvent {
             Self::MessagingAccountUpdated { .. } => AuditAction::MessagingAccountUpdated,
             Self::MessagingAccountDisabled => AuditAction::MessagingAccountDisabled,
             Self::ScreeningQuestionsUpdated { .. } => AuditAction::ScreeningQuestionsUpdated,
+            Self::ScreeningStarted { .. } => AuditAction::ScreeningStarted,
             Self::CareerSiteRevisionCreated { .. } => AuditAction::CareerSiteRevisionCreated,
             Self::CareerSitePublished { .. } => AuditAction::CareerSitePublished,
             Self::CareerSiteAiGenerated { .. } => AuditAction::CareerSiteAiGenerated,
@@ -920,6 +933,17 @@ impl AuditEvent {
             Self::ScreeningQuestionsUpdated { job_id, questions } => {
                 json!({ "job_id": job_id, "questions": questions })
             }
+            Self::ScreeningStarted {
+                session_id,
+                application_id,
+                channel,
+                contact_permission,
+            } => json!({
+                "session_id": session_id,
+                "application_id": application_id,
+                "channel": channel,
+                "contact_permission": contact_permission,
+            }),
             Self::CareerSiteRevisionCreated { revision_id, kind } => {
                 json!({ "revision_id": revision_id, "kind": kind.as_str() })
             }

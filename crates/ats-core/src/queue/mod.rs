@@ -49,6 +49,23 @@ pub trait StageEntryRecovery: Send + Sync {
     ) -> Pin<Box<dyn Future<Output = Result<bool, DbError>> + Send + 'a>>;
 }
 
+/// The identity of one outbound screening message to deliver (async screening spec §7.8). No
+/// recipient and no body are carried in the queue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MessageDeliveryInput {
+    pub organization_id: Uuid,
+    pub message_id: Uuid,
+}
+
+/// Transactional producer of `messaging.deliver`. The caller keeps its tenant transaction.
+pub trait MessageDeliveryQueue: Send + Sync {
+    fn enqueue<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        input: &'a MessageDeliveryInput,
+    ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>>;
+}
+
 /// Execution and retry policy for an entire stage-entry task. Recipient deliveries keep their
 /// own independent attempt limit in the pipeline domain.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
