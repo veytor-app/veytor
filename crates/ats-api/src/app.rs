@@ -22,6 +22,7 @@ use ats_core::extensions::license::LicenseStatus;
 use ats_core::ids::OrganizationId;
 use ats_core::jobs::architect;
 use ats_core::llm_credentials::{CredentialsFallback, PrivateEndpoints, StoredKeyCheckError};
+use ats_core::messaging::ChannelKind;
 use ats_core::messaging::hash_key::{HashKey, HashKeyError};
 use ats_core::pipeline::automations::StageEntryDispatch;
 use ats_core::pipeline::events::{CursorKeys, LiveSettings};
@@ -30,6 +31,7 @@ use ats_core::privacy::jobs::DEFAULT_RETENTION_SWEEP_SCHEDULE;
 use ats_core::secret::Secret;
 use ats_core::secrets::SecretKeys;
 use ats_core::storage::{ConfiguredStore, StorageError, StorageSettings};
+use ats_workers::screening::{ScreeningQueues, ScreeningSettings};
 use ats_workers::stage_entry::{StageEntryJob, StageEntrySettings};
 use ats_workers::{WorkerError, WorkerSettings, Workers};
 use axum::Router;
@@ -47,6 +49,7 @@ use crate::error::{self, ApiError};
 use crate::health::ReadinessConfig;
 use crate::live::LiveHub;
 use crate::request_id::{self, RequestId};
+use crate::screening::ScreeningConfig;
 
 /// The default of `VEYTOR_EMAIL_SEND_DEADLINE_SECS`.
 pub const DEFAULT_EMAIL_SEND_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
@@ -77,6 +80,8 @@ pub struct ApiConfig {
     pub secrets: Option<Arc<SecretKeys>>,
     /// Stable independent screening hash key (ADR 0018 A6). Without it, account-secret writes are disabled.
     pub screening_hash_key: Option<HashKey>,
+    /// `SCREENING_PAGE_TOKEN_KEY` and the turn settings; `None` while the key is unset.
+    pub screening: Option<ScreeningConfig>,
     /// Transactional email (`EMAIL_BACKEND`, `EMAIL_FROM`, `SMTP_*`, `RESEND_*`). `None` when
     /// `EMAIL_BACKEND` is unset. Parsed at startup so an unknown backend or a missing value
     /// stops the process before it serves.
@@ -218,6 +223,7 @@ impl ApiConfig {
             llm_private_endpoints: PrivateEndpoints::from_lookup(&lookup)?,
             secrets: SecretKeys::from_lookup(&lookup)?.map(Arc::new),
             screening_hash_key: HashKey::from_lookup(&lookup)?,
+            screening: ScreeningConfig::from_lookup(&lookup)?,
             email: EmailSettings::from_lookup(&lookup)?,
             email_send_deadline: {
                 let secs: u64 = parse_var(
@@ -331,6 +337,9 @@ pub struct AppState {
     pub secrets: Option<Arc<SecretKeys>>,
     /// Stable independent screening hash key (ADR 0018 A6). Without it, account-secret writes are disabled.
     pub screening_hash_key: Option<HashKey>,
+    /// What screening sends with; `None` while screening messaging is not configured.
+    pub screening: Option<ScreeningConfig>,
+    screening_queues: Arc<OnceCell<ScreeningQueues>>,
     /// Erases candidates (consent and privacy spec §7.6) and enqueues the deletion of their
     /// stored objects on the job queue of `pool`.
     pub erasure: Erasure,
@@ -410,6 +419,8 @@ impl AppState {
             stage_entry: Arc::new(OnceCell::new()),
             secrets: None,
             screening_hash_key: None,
+            screening: None,
+            screening_queues: Arc::new(OnceCell::new()),
             lock_timeout: DatabaseSettings::DEFAULT_LOCK_TIMEOUT,
             email_send_deadline: DEFAULT_EMAIL_SEND_DEADLINE,
             llm_gateway: None,
@@ -455,6 +466,48 @@ impl AppState {
             })
             .await?;
         Ok(queue.as_ref())
+    }
+
+    /// The screening producers. Production takes them from its running workers; a directly
+    /// composed router builds them on first use.
+    pub(crate) async fn screening_queues(&self) -> Result<&ScreeningQueues, ApiError> {
+        let debounce = self
+            .screening
+            .as_ref()
+            .map_or(std::time::Duration::ZERO, |config| config.turn_debounce);
+        self.screening_queues
+            .get_or_try_init(|| async {
+                ScreeningQueues::build(self.pool.clone(), debounce)
+                    .await
+                    .map_err(ApiError::internal)
+            })
+            .await
+    }
+
+    /// The channel kinds this process can send on. Email also needs an email sender.
+    pub(crate) fn screening_served(&self) -> Vec<ChannelKind> {
+        self.screening.as_ref().map_or_else(Vec::new, |config| {
+            config
+                .channels
+                .iter()
+                .map(|channel| channel.kind())
+                .filter(|kind| *kind != ChannelKind::Email || self.email.is_some())
+                .collect()
+        })
+    }
+
+    fn screening_settings(&self) -> Option<ScreeningSettings> {
+        let config = self.screening.as_ref()?;
+        Some(ScreeningSettings {
+            hash_key: self.screening_hash_key.clone()?,
+            page_key: config.page_key.clone(),
+            channels: config.channels.clone(),
+            secret_keys: self.secrets.clone(),
+            public_origin: self.auth.public_origin.clone()?,
+            reply_days: config.reply_days,
+            turn_debounce: config.turn_debounce,
+            lock_timeout: self.lock_timeout,
+        })
     }
 
     /// What sends the privacy notice emails (consent and privacy spec §7.12): `None` without an
@@ -828,6 +881,7 @@ impl PreparedApi {
         state.email = email;
         state.secrets = config.secrets.clone();
         state.screening_hash_key = config.screening_hash_key.clone();
+        state.screening = config.screening.clone();
         // The live board: its cursor key, its limits, and a one-connection pool for the
         // poller so streams and refetches cannot starve it (ADR 0009 §2).
         let cursor_keys = Arc::new(CursorKeys::parse(
@@ -901,7 +955,7 @@ impl PreparedApi {
             notice_dispatcher: self.state.notice_dispatcher(),
             phone_notices: self.state.phone_notice_lane(),
             stage_entry: Some(self.state.stage_entry_settings()),
-            screening: None,
+            screening: self.state.screening_settings(),
         };
         let workers = match Workers::start_with(self.state.pool.clone(), settings).await {
             Ok(workers) => workers,
@@ -915,6 +969,9 @@ impl PreparedApi {
             self.state.stage_entry = Arc::new(OnceCell::new_with(Some(
                 Arc::new(queue.clone()) as Arc<dyn StageEntryDispatch>
             )));
+        }
+        if let Some(jobs) = workers.screening() {
+            self.state.screening_queues = Arc::new(OnceCell::new_with(Some(jobs.queues().clone())));
         }
         let app = self.router();
         if let Ok(addr) = listener.local_addr() {

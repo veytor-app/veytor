@@ -224,7 +224,7 @@ impl Fixture {
         attested: bool,
     ) -> Result<Started, StartError> {
         let services = Services {
-            hash_key: &self.hash_key,
+            hash_key: Some(&self.hash_key),
             digest_keys: &self.digest_keys,
             queue,
         };
@@ -239,7 +239,7 @@ impl Fixture {
                 contact_attestation: attested,
                 started_by: CreatedBy::User(self.user),
                 scope: CallerScope::Organization,
-                email_configured: true,
+                served: ChannelKind::ALL.to_vec(),
                 trace_id: None,
                 at: "2026-02-01T09:00:00Z".parse().unwrap(),
             },

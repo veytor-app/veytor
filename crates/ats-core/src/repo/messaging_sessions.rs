@@ -227,19 +227,19 @@ FOR SHARE";
 }
 
 /// Whether the application has an open session.
-pub(crate) async fn has_open_session(
+pub(crate) async fn open_session(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     application: Uuid,
-) -> Result<bool, DbError> {
-    const OPEN: &str = "SELECT EXISTS (SELECT 1 FROM messaging_sessions
+) -> Result<Option<Uuid>, DbError> {
+    const OPEN: &str = "SELECT id FROM messaging_sessions
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND application_id = $3
-    AND status IN ('initiated', 'awaiting_consent', 'in_question_loop'))";
+    AND status IN ('initiated', 'awaiting_consent', 'in_question_loop')";
     Ok(sqlx::query_scalar(&tenant_sql(OPEN))
         .bind(tx.organization_id().as_uuid())
         .bind(unit.as_uuid())
         .bind(application)
-        .fetch_one(tx.conn())
+        .fetch_optional(tx.conn())
         .await?)
 }
 

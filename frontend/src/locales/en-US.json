@@ -1358,7 +1358,8 @@
           "manage": "Manage messaging accounts"
         },
         "screening": {
-          "read": "View screening sessions"
+          "read": "View screening sessions",
+          "manage": "Confirm screening recipients"
         },
         "offers": {
           "read": "View offers",

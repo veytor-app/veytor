@@ -402,6 +402,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/business-units/{business_unit_id}/applications/{application_id}/screening-sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * An application's screening sessions, newest first.
+         * @description Needs `screening.read` in the unit.
+         */
+        get: operations["listScreeningSessions"];
+        put?: never;
+        /**
+         * Start a screening.
+         * @description Needs `applications.manage` and `candidates.pii.read` in the unit. The session, its opening
+         *     message, and the message's delivery are written together.
+         */
+        post: operations["startScreening"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/applications/{application_id}/screening/channels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The channels that can reach the candidate of an application.
+         * @description Needs `applications.manage` and `candidates.pii.read` in the unit.
+         */
+        get: operations["listScreeningChannels"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/business-units/{business_unit_id}/applications/{application_id}/stages/{stage_id}/panel": {
         parameters: {
             query?: never;
@@ -1420,6 +1465,67 @@ export interface paths {
         get: operations["listScorecardRequests"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/screening-sessions/{session_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One screening session with its questions and messages.
+         * @description Needs `screening.read` in the unit.
+         */
+        get: operations["getScreeningSession"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/screening-sessions/{session_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel an open screening session.
+         * @description Needs `applications.manage` in the unit. Nothing pending is sent.
+         */
+        post: operations["cancelScreeningSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/screening-sessions/{session_id}/confirm-recipient": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm that a session's historical recipient was the candidate.
+         * @description Needs `screening.manage` in the unit, which no API key holds. It releases the content that a
+         *     contact correction hid, and gives no withdrawn consent back.
+         */
+        post: operations["confirmScreeningRecipient"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3692,6 +3798,9 @@ export interface components {
             confirm: boolean;
             /** @description Reference from the displayed overview; required after session authentication. */
             session_reference: string;
+        };
+        ConfirmScreeningRecipient: {
+            confirmation?: boolean | null;
         };
         ConfirmationEmailUsage: {
             /** Format: int32 */
@@ -6070,6 +6179,36 @@ export interface components {
         ScorecardTemplateRequest: {
             attributes?: components["schemas"]["ScorecardAttributeRequest"][];
         };
+        /** @description A user or an API key. */
+        ScreeningActor: {
+            /** Format: uuid */
+            id: string;
+            /** @description `user` or `api_key`. */
+            kind: string;
+        };
+        ScreeningAudio: {
+            /** Format: int64 */
+            bytes: number;
+            /** Format: int32 */
+            seconds: number;
+        };
+        /** @description One channel of the job's Country Pack, and why it cannot be used when it cannot. */
+        ScreeningChannel: {
+            available: boolean;
+            /** @description `whatsapp`, `sms`, or `email`. */
+            channel: string;
+            /** @description `not_configured`, `no_address`, `suppressed`, `address_busy`, or `unavailable`. */
+            reason?: string | null;
+        };
+        ScreeningChannelList: {
+            /** @description In the Country Pack's order. */
+            items: components["schemas"]["ScreeningChannel"][];
+        };
+        ScreeningConfirmation: {
+            /** Format: date-time */
+            at: string;
+            by: components["schemas"]["ScreeningActor"];
+        };
         /** @description What a good answer contains. */
         ScreeningCriterionBody: {
             /** Format: uuid */
@@ -6126,6 +6265,99 @@ export interface components {
             questions: components["schemas"]["ScreeningQuestionBody"][];
             /** Format: date-time */
             updated_at: string;
+        };
+        /** @description The score of one question's answer. */
+        ScreeningScore: {
+            criteria_results: Record<string, never>[];
+            reason?: string | null;
+            /** Format: int32 */
+            score?: number | null;
+            sender_unverified: boolean;
+            status: string;
+            vague: boolean;
+        };
+        ScreeningSessionBody: components["schemas"]["ScreeningSessionSummary"] & {
+            questions: components["schemas"]["ScreeningSessionQuestion"][];
+            timeline: components["schemas"]["ScreeningTimelineEntry"][];
+        };
+        ScreeningSessionCriterion: {
+            /** Format: uuid */
+            id: string;
+            text: string;
+        };
+        ScreeningSessionList: {
+            /** @description Newest first. */
+            items: components["schemas"]["ScreeningSessionSummary"][];
+        };
+        /** @description A question as it was at the start. */
+        ScreeningSessionQuestion: {
+            criteria: components["schemas"]["ScreeningSessionCriterion"][];
+            follow_up?: string | null;
+            /** Format: uuid */
+            id: string;
+            score?: null | components["schemas"]["ScreeningScore"];
+            text: string;
+        };
+        ScreeningSessionSummary: {
+            /** @description `granted`, `declined`, or `pending`. */
+            ai_review: string;
+            ai_review_refusal?: string | null;
+            /** Format: uuid */
+            application_id: string;
+            /** Format: uuid */
+            candidate_id: string;
+            channel: string;
+            end_reason?: string | null;
+            /** Format: date-time */
+            ended_at?: string | null;
+            /** Format: uuid */
+            id: string;
+            locale: string;
+            /**
+             * Format: int32
+             * @description Null until a question is scored. Advisory.
+             */
+            overall_score?: number | null;
+            overall_score_sender_unverified: boolean;
+            recipient_confirmed?: null | components["schemas"]["ScreeningConfirmation"];
+            /** @description The recipient's contact was corrected: every content field is null. */
+            recipient_unverified: boolean;
+            /** Format: date-time */
+            started_at: string;
+            started_by: components["schemas"]["ScreeningActor"];
+            status: string;
+        };
+        /** @description `409` of a start: no channel, an open session, or no configuration. */
+        ScreeningStartConflict: components["schemas"]["ProblemDetails"] & {
+            /** @description The reason per kind tried, only on `messaging-channel-unavailable`. */
+            channels?: components["schemas"]["ScreeningChannel"][];
+            /**
+             * Format: uuid
+             * @description The open session, only on `screening-session-active`.
+             */
+            session_id?: string;
+        };
+        ScreeningTimelineEntry: {
+            /** Format: date-time */
+            at: string;
+            audio?: null | components["schemas"]["ScreeningAudio"];
+            /** @description Null for candidate text the caller may not see, and when `recipient_unverified`. */
+            body?: string | null;
+            content_kind: string;
+            delivery_status?: string | null;
+            direction: string;
+            /** Format: uuid */
+            id: string;
+            outcome_code?: string | null;
+            /** Format: uuid */
+            question_id?: string | null;
+            role: string;
+            sender_unverified: boolean;
+            template?: Record<string, never> | null;
+            transcript?: string | null;
+            transcript_status?: string | null;
+            /** Format: int32 */
+            turn: number;
         };
         /** @description The identity statement of the user who checked the person and their phone. */
         SendRecoveryCode: {
@@ -6255,6 +6487,12 @@ export interface components {
             application_id: string;
             /** Format: uuid */
             current_stage_id: string;
+        };
+        StartScreening: {
+            /** @description Absent: the first channel of the pack that can be used. */
+            channel?: string | null;
+            /** @description Required `true` for `whatsapp` and `sms`. */
+            contact_attestation?: boolean | null;
         };
         StartSso: {
             email: string;
@@ -7887,6 +8125,225 @@ export interface operations {
             };
             /** @description A required lock was unavailable; retry. */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    listScreeningSessions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                application_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The sessions. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScreeningSessionList"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The resource is outside the caller's scope or does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    startScreening: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                application_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartScreening"];
+            };
+        };
+        responses: {
+            /** @description The started session. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScreeningSessionBody"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden, or CSRF Rejected. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The resource is outside the caller's scope or does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `messaging-channel-unavailable` (with `channels`), `screening-session-active` (with `session_id`), or `screening-not-configured`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ScreeningStartConflict"];
+                };
+            };
+            /** @description Candidate Anonymized. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed: `channel`, or `/contact_attestation` for `whatsapp` and `sms`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A database lock wait timed out. Retry the request. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    listScreeningChannels: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                application_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The channels, in the Country Pack's order. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScreeningChannelList"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The resource is outside the caller's scope or does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -12802,6 +13259,236 @@ export interface operations {
             /** @description Internal Error: the server could not complete the request. */
             500: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getScreeningSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The session. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScreeningSessionBody"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The resource is outside the caller's scope or does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    cancelScreeningSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The cancelled session. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScreeningSessionBody"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden, or CSRF Rejected. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The resource is outside the caller's scope or does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Conflict: the session has already ended. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A database lock wait timed out. Retry the request. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    confirmScreeningRecipient: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfirmScreeningRecipient"];
+            };
+        };
+        responses: {
+            /** @description The session. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScreeningSessionBody"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden, or CSRF Rejected. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The resource is outside the caller's scope or does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Conflict: the session is not marked. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed: `confirmation` is not `true`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A database lock wait timed out. Retry the request. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {

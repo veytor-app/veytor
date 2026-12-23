@@ -43,14 +43,16 @@ pub struct Start {
     pub contact_attestation: bool,
     pub started_by: CreatedBy,
     pub scope: CallerScope,
-    pub email_configured: bool,
+    /// The kinds this process can send on.
+    pub served: Vec<ChannelKind>,
     pub trace_id: Option<TraceId>,
     pub at: Timestamp,
 }
 
 /// The keys and the queue a start needs.
 pub struct Services<'a> {
-    pub hash_key: &'a HashKey,
+    /// `None` while screening messaging is not configured.
+    pub hash_key: Option<&'a HashKey>,
     pub digest_keys: &'a DigestKeys,
     pub queue: &'a dyn MessageDeliveryQueue,
 }
@@ -70,7 +72,7 @@ pub enum StartError {
     Anonymized,
     /// The application already has an open session.
     #[error("a screening session is already open")]
-    AlreadyActive,
+    AlreadyActive(Uuid),
     /// No channel can be used: the reason of each channel tried.
     #[error("no messaging channel is available")]
     ChannelUnavailable(Vec<(ChannelKind, Unavailable)>),
@@ -109,8 +111,8 @@ pub async fn start(
     if !sessions::lock_application(tx, unit, input.application).await? {
         return Err(StartError::NotFound);
     }
-    if sessions::has_open_session(tx, unit, input.application).await? {
-        return Err(StartError::AlreadyActive);
+    if let Some(open) = sessions::open_session(tx, unit, input.application).await? {
+        return Err(StartError::AlreadyActive(open));
     }
     let questions = repo::screening_question_sets::get(tx, unit, job.id)
         .await?
@@ -123,7 +125,7 @@ pub async fn start(
         unit,
         input.application,
         &input.scope,
-        input.email_configured,
+        &input.served,
     )
     .await?
     .ok_or(StartError::NotFound)?;

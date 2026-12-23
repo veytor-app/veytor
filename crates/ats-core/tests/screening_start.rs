@@ -57,7 +57,7 @@ async fn an_email_start_writes_the_session_the_opening_and_its_delivery() {
     let again = fixture
         .start(&queue, application, ChannelKind::Email, false)
         .await;
-    assert!(matches!(again, Err(StartError::AlreadyActive)));
+    assert!(matches!(again, Err(StartError::AlreadyActive(_))));
 }
 
 #[tokio::test]

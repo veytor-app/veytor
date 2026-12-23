@@ -72,14 +72,15 @@ impl Route {
 struct UnknownCountry;
 
 /// The channels of the pack of the application's job, in the pack's order; `None` when the unit
-/// has no such application.
+/// has no such application. A channel is configured only when this process has an adapter for it
+/// (`served`), the screening key, and, for a phone channel, an active account.
 pub async fn channels(
     tx: &mut TenantTx,
-    key: &HashKey,
+    key: Option<&HashKey>,
     unit: BusinessUnitId,
     application: Uuid,
     scope: &CallerScope,
-    email_configured: bool,
+    served: &[ChannelKind],
 ) -> Result<Option<Vec<Route>>, DbError> {
     let Some(row) = repo::messaging_sessions::routed_application(tx, unit, application).await?
     else {
@@ -95,9 +96,9 @@ pub async fn channels(
             .find(|account| account.kind == channel && account.status == AccountStatus::Active)
             .map(|account| account.id);
         let configured = match channel {
-            ChannelKind::Email => email_configured,
+            ChannelKind::Email => true,
             ChannelKind::Whatsapp | ChannelKind::Sms => account.is_some(),
-        };
+        } && served.contains(&channel);
         let address = match channel {
             ChannelKind::Email => row.email.as_deref().and_then(normalize_email),
             ChannelKind::Whatsapp | ChannelKind::Sms => row
@@ -105,10 +106,10 @@ pub async fn channels(
                 .as_deref()
                 .and_then(|phone| normalize_phone(phone, Some(country)).ok()),
         };
-        let target = match address {
-            _ if !configured => Err(Unavailable::NotConfigured),
-            None => Err(Unavailable::NoAddress),
-            Some(address) => {
+        let target = match (key.filter(|_| configured), address) {
+            (None, _) => Err(Unavailable::NotConfigured),
+            (_, None) => Err(Unavailable::NoAddress),
+            (Some(key), Some(address)) => {
                 let address_hash = key.address_digest(tx.organization_id(), channel, &address);
                 let target = Target {
                     account,

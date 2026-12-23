@@ -172,11 +172,11 @@ impl Fixture {
         let mut tx = tenant_tx(&self.pool, self.org).await;
         channels(
             &mut tx,
-            &self.key,
+            Some(&self.key),
             unit,
             application,
             scope,
-            email_configured,
+            served(email_configured),
         )
         .await
         .unwrap()
@@ -184,6 +184,15 @@ impl Fixture {
         .into_iter()
         .map(|route| (route.channel, route.unavailable()))
         .collect()
+    }
+}
+
+/// Every phone adapter, and email when a sender is configured.
+fn served(email: bool) -> &'static [ChannelKind] {
+    if email {
+        &ChannelKind::ALL
+    } else {
+        &ChannelKind::WITH_ACCOUNT
     }
 }
 
@@ -284,11 +293,11 @@ async fn another_organizations_application_does_not_exist() {
     let mut tx = tenant_tx(&fixture.pool, stranger).await;
     let routes = channels(
         &mut tx,
-        &fixture.key,
+        Some(&fixture.key),
         fixture.unit,
         application,
         &CallerScope::Organization,
-        true,
+        served(true),
     )
     .await
     .unwrap();

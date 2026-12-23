@@ -1,0 +1,266 @@
+//! ATS-008 S1b: the session operations of async screening spec §7.5 over HTTP, with the fake
+//! channel.
+
+mod common;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use ats_api::app::{AppState, AuthConfig, LayerConfig};
+use ats_api::screening::ScreeningConfig;
+use ats_core::auth::permissions::BusinessUnitRole;
+use ats_core::auth::{OrgRole, SessionSettings};
+use ats_core::ids::{BusinessUnitId, OrganizationId};
+use ats_core::messaging::ChannelKind;
+use ats_core::messaging::tokens::PageTokenKey;
+use ats_core::testing::{self, fake_channel::FakeChannel, pipeline::insert_application};
+use axum::Router;
+use base64::Engine as _;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use common::{AuthApp, ORIGIN, TestResponse, call, session_for, start_time};
+
+struct World {
+    app: AuthApp,
+    router: Router,
+    org: OrganizationId,
+    unit: BusinessUnitId,
+    admin: String,
+    recruiter: String,
+    interviewer: String,
+    application: Uuid,
+}
+
+impl World {
+    async fn new() -> Self {
+        let app = AuthApp::new().await;
+        let pool = &app.pool;
+        let (org, unit) = testing::create_organization(pool, "screening-api").await;
+        let admin =
+            testing::insert_user(pool, org, "admin@example.com", OrgRole::Admin, None).await;
+        let mut members = Vec::new();
+        for (email, role) in [
+            ("recruiter@example.com", BusinessUnitRole::Recruiter),
+            ("interviewer@example.com", BusinessUnitRole::Interviewer),
+        ] {
+            let user = testing::insert_user(pool, org, email, OrgRole::Member, None).await;
+            testing::insert_membership(pool, org, user, unit, role).await;
+            members.push(session_for(pool, org, user).await);
+        }
+        let candidate = testing::insert_candidate(
+            pool,
+            org,
+            unit,
+            admin,
+            "Candidate",
+            "candidate@example.com",
+            start_time(),
+        )
+        .await;
+        let application = insert_application(pool, org, unit, candidate, admin, start_time())
+            .await
+            .application_id;
+
+        let mut state = AppState::new(pool.clone(), testing::digest_keys())
+            .with_clock(app.clock.clone())
+            .with_passwords(app.passwords.clone())
+            .with_auth(AuthConfig {
+                public_origin: Some(ORIGIN.to_owned()),
+                sessions: SessionSettings::default(),
+                trusted_proxies: Vec::new(),
+            });
+        state.email = Some(Arc::new(ats_core::email::RecordingEmailSender::default()));
+        state.screening_hash_key = Some(testing::screening_hash_key());
+        let key = base64::engine::general_purpose::STANDARD.encode([7u8; 32]);
+        state.screening = Some(ScreeningConfig {
+            page_key: PageTokenKey::from_lookup(&|_| Some(key.clone()))
+                .unwrap()
+                .unwrap(),
+            reply_days: 7,
+            turn_debounce: Duration::ZERO,
+            channels: vec![Arc::new(FakeChannel::new(ChannelKind::Email))],
+        });
+        Self {
+            router: ats_api::app::router(state, LayerConfig::default()),
+            admin: session_for(pool, org, admin).await,
+            recruiter: members.remove(0),
+            interviewer: members.remove(0),
+            app,
+            org,
+            unit,
+            application,
+        }
+    }
+
+    async fn questions(&self) {
+        let job: Uuid = self.scalar("SELECT job_id FROM applications").await;
+        let uri = format!(
+            "/v1/business-units/{}/jobs/{job}/screening-questions",
+            self.unit.as_uuid()
+        );
+        let body = json!({ "questions": [
+            { "text": "Why this role?", "criteria": [{ "text": "A reason" }] }
+        ]});
+        let response = call(&self.router, "PUT", &uri, &self.admin, Some(body)).await;
+        assert_eq!(response.status, 200, "{}", response.text);
+    }
+
+    async fn scalar<T>(&self, sql: &str) -> T
+    where
+        T: for<'r> sqlx::Decode<'r, sqlx::Postgres> + sqlx::Type<sqlx::Postgres> + Send + Unpin,
+    {
+        let mut tx = self.app.pool.begin().await.unwrap();
+        sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+            .bind(self.org.as_uuid().to_string())
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        sqlx::query_scalar(sql).fetch_one(&mut *tx).await.unwrap()
+    }
+
+    fn uri(&self, rest: &str) -> String {
+        format!("/v1/business-units/{}/{rest}", self.unit.as_uuid())
+    }
+
+    fn application_uri(&self, rest: &str) -> String {
+        self.uri(&format!("applications/{}/{rest}", self.application))
+    }
+
+    async fn start(&self, session: &str, body: Value) -> TestResponse {
+        let uri = self.application_uri("screening-sessions");
+        call(&self.router, "POST", &uri, session, Some(body)).await
+    }
+
+    async fn get(&self, session: &str, uri: &str) -> TestResponse {
+        call(&self.router, "GET", uri, session, None).await
+    }
+
+    async fn post(&self, session: &str, uri: &str, body: Option<Value>) -> TestResponse {
+        call(&self.router, "POST", uri, session, body).await
+    }
+}
+
+fn problem(response: &TestResponse, status: u16, slug: &str) {
+    assert_eq!(response.status, status, "{}", response.text);
+    assert_eq!(
+        response.json()["type"],
+        format!("urn:talvoro:problem:{slug}"),
+        "{}",
+        response.text
+    );
+}
+
+#[tokio::test]
+async fn a_recruiter_starts_reads_and_cancels_a_screening() {
+    let world = World::new().await;
+    let recruiter = world.recruiter.as_str();
+
+    problem(
+        &world.start(recruiter, json!({})).await,
+        409,
+        "screening-not-configured",
+    );
+    world.questions().await;
+
+    let channels = world
+        .get(recruiter, &world.application_uri("screening/channels"))
+        .await;
+    assert_eq!(channels.status, 200, "{}", channels.text);
+    let channels = channels.json();
+    let email = channels["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["channel"] == "email")
+        .unwrap();
+    assert_eq!(email["available"], true);
+
+    let started = world.start(recruiter, json!({ "channel": "email" })).await;
+    assert_eq!(started.status, 201, "{}", started.text);
+    let session = started.json();
+    assert_eq!(session["status"], "initiated");
+    assert_eq!(session["channel"], "email");
+    assert_eq!(session["questions"][0]["text"], "Why this role?");
+    assert_eq!(session["questions"][0]["score"], Value::Null);
+    assert_eq!(session["timeline"].as_array().unwrap().len(), 1);
+    let id = session["id"].as_str().unwrap();
+
+    let again = world.start(recruiter, json!({})).await;
+    problem(&again, 409, "screening-session-active");
+    assert_eq!(again.json()["session_id"], id);
+
+    let list = world
+        .get(recruiter, &world.application_uri("screening-sessions"))
+        .await;
+    assert_eq!(list.json()["items"][0]["id"], id, "{}", list.text);
+    let read = world
+        .get(recruiter, &world.uri(&format!("screening-sessions/{id}")))
+        .await;
+    assert_eq!(read.status, 200, "{}", read.text);
+
+    let cancel = world.uri(&format!("screening-sessions/{id}/cancel"));
+    let cancelled = world.post(recruiter, &cancel, None).await;
+    assert_eq!(cancelled.status, 200, "{}", cancelled.text);
+    assert_eq!(cancelled.json()["end_reason"], "cancelled");
+    problem(&world.post(recruiter, &cancel, None).await, 409, "conflict");
+}
+
+#[tokio::test]
+async fn an_interviewer_and_a_recruiter_are_refused_what_they_may_not_do() {
+    let world = World::new().await;
+    world.questions().await;
+    let started = world.start(&world.admin, json!({})).await;
+    assert_eq!(started.status, 201, "{}", started.text);
+    let id = started.json()["id"].as_str().unwrap().to_owned();
+    let session = world.uri(&format!("screening-sessions/{id}"));
+
+    let interviewer = world.interviewer.as_str();
+    for response in [
+        world
+            .get(interviewer, &world.application_uri("screening/channels"))
+            .await,
+        world.start(interviewer, json!({})).await,
+        world
+            .get(interviewer, &world.application_uri("screening-sessions"))
+            .await,
+        world.get(interviewer, &session).await,
+        world
+            .post(interviewer, &format!("{session}/cancel"), None)
+            .await,
+    ] {
+        problem(&response, 403, "forbidden");
+    }
+
+    let confirm = format!("{session}/confirm-recipient");
+    let confirmation = Some(json!({ "confirmation": true }));
+    problem(
+        &world
+            .post(&world.recruiter, &confirm, confirmation.clone())
+            .await,
+        403,
+        "forbidden",
+    );
+    problem(
+        &world.post(&world.admin, &confirm, Some(json!({}))).await,
+        422,
+        "validation-failed",
+    );
+    problem(
+        &world.post(&world.admin, &confirm, confirmation).await,
+        409,
+        "conflict",
+    );
+}
+
+#[tokio::test]
+async fn a_process_without_an_adapter_offers_no_channel() {
+    let world = World::new().await;
+    world.questions().await;
+    let response = world.start(&world.admin, json!({ "channel": "sms" })).await;
+    problem(&response, 409, "messaging-channel-unavailable");
+    assert_eq!(
+        response.json()["channels"],
+        json!([{ "channel": "sms", "available": false, "reason": "not_configured" }])
+    );
+}

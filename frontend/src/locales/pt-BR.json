@@ -1358,7 +1358,8 @@
           "manage": "Gerenciar contas de mensagens"
         },
         "screening": {
-          "read": "Ver sessões de triagem"
+          "read": "Ver sessões de triagem",
+          "manage": "Confirmar destinatários de triagem"
         },
         "offers": {
           "read": "Ver propostas",

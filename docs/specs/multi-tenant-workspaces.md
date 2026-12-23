@@ -205,6 +205,7 @@ The migration adds a foreign key to `organizations(id)` on `organization_id` in 
 | `candidates.pii.read` | unit | owner, admin, recruiter, hiring_manager |
 | `interviews.feedback.write` | unit | owner, admin, recruiter, hiring_manager, interviewer |
 | `screening.read` | unit | owner, admin, recruiter, hiring_manager (never `client_reviewer`; async screening spec §7.1) |
+| `screening.manage` | unit | owner, admin; users only, never a key (async screening spec §7.1) |
 | `scorecards.read_all` | unit | owner, admin, recruiter, hiring_manager (users only) |
 | `career_site.manage` | unit | owner, admin, recruiter (users only, never a key; career site spec §7.1) |
 

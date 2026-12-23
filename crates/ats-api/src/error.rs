@@ -163,6 +163,16 @@ pub enum ApiError {
     /// §4).
     #[error("candidate anonymized")]
     CandidateAnonymized,
+    /// No channel of the job's Country Pack can reach the candidate: the reason per kind.
+    #[error("no messaging channel is available")]
+    MessagingChannelUnavailable {
+        channels: Vec<crate::screening_contract::ScreeningChannel>,
+    },
+    /// The application already has an open screening session.
+    #[error("a screening session is already open")]
+    ScreeningSessionActive { session_id: uuid::Uuid },
+    #[error("screening is not configured")]
+    ScreeningNotConfigured,
     /// A consent grant names a notice version or hash that is no longer current (consent and
     /// privacy spec §4).
     #[error("notice changed")]
@@ -313,6 +323,9 @@ impl ApiError {
             Self::StageConflict { .. } | Self::BulkStageConflict { .. } => &STAGE_CONFLICT,
             Self::CareerSiteConflict { .. } => &CAREER_SITE_CONFLICT,
             Self::CandidateAnonymized => &CANDIDATE_ANONYMIZED,
+            Self::MessagingChannelUnavailable { .. } => &MESSAGING_CHANNEL_UNAVAILABLE,
+            Self::ScreeningSessionActive { .. } => &SCREENING_SESSION_ACTIVE,
+            Self::ScreeningNotConfigured => &SCREENING_NOT_CONFIGURED,
             Self::NoticeChanged => &NOTICE_CHANGED,
             Self::PortalSessionChanged => &PORTAL_SESSION_CHANGED,
             Self::ErasureScheduled => &ERASURE_SCHEDULED,
@@ -565,6 +578,12 @@ kinds! {
         "The request conflicts with the current state of the career site.";
     CANDIDATE_ANONYMIZED: "candidate-anonymized", GONE, "Candidate Anonymized",
         "This candidate's personal data was erased; the record can no longer change.";
+    MESSAGING_CHANNEL_UNAVAILABLE: "messaging-channel-unavailable", CONFLICT, "Messaging Channel Unavailable",
+        "No messaging channel can reach this candidate now. See channels for the reason of each.";
+    SCREENING_SESSION_ACTIVE: "screening-session-active", CONFLICT, "Screening Session Active",
+        "This application already has an open screening session.";
+    SCREENING_NOT_CONFIGURED: "screening-not-configured", CONFLICT, "Screening Not Configured",
+        "This job has no screening questions, or the messaging account has no opening template.";
     NOTICE_CHANGED: "notice-changed", CONFLICT, "Notice Changed",
         "The notice changed since it was shown. Read the current notice and decide again.";
     PORTAL_SESSION_CHANGED: "portal-session-changed", CONFLICT, "Portal Session Changed",
@@ -717,6 +736,20 @@ fn render(
             serde_json::to_vec(&crate::career_site_contract::CareerSitePublishConflict {
                 problem: body,
                 current_published_revision_id: *current,
+            })
+        }
+        ApiError::MessagingChannelUnavailable { channels } => {
+            serde_json::to_vec(&crate::screening_contract::ScreeningStartConflict {
+                problem: body,
+                channels: Some(channels.clone()),
+                session_id: None,
+            })
+        }
+        ApiError::ScreeningSessionActive { session_id } => {
+            serde_json::to_vec(&crate::screening_contract::ScreeningStartConflict {
+                problem: body,
+                channels: None,
+                session_id: Some(*session_id),
             })
         }
         _ => serde_json::to_vec(&body),
