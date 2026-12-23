@@ -33,19 +33,38 @@ use std::sync::OnceLock;
 
 use axum::extract::{MatchedPath, Request, State};
 use axum::http::HeaderName;
-use axum::http::header::ORIGIN;
+use axum::http::header::{AUTHORIZATION, ORIGIN};
 use axum::http::{HeaderMap, Method};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 
 use crate::app::AppState;
-use crate::auth::{ResolvedBearer, resolve_bearer};
+use crate::auth::{ResolvedBearer, ResolvedMcpBearer, resolve_bearer, resolve_mcp_bearer};
 use crate::error::ApiError;
 
 /// Unsafe operations whose route accepts an API key as its principal (§7.1): every route
 /// that authenticates a session or a key through `AuthContext`, `BusinessUnitScope`, or
 /// `DeferredSession`. `(method, matched path)` pairs, as served.
-const KEY_ROUTES: [(&str, &str); 64] = [
+const KEY_ROUTES: [(&str, &str); 77] = [
+    ("PUT", "/v1/privacy/confirmation-emails"),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents/{document_id}/download",
+    ),
+    ("POST", "/v1/privacy/application-submission-erasures"),
+    ("POST", "/mcp"),
+    ("POST", "/v1/me/mcp-keys"),
+    ("DELETE", "/v1/me/mcp-keys/{mcp_key_id}"),
+    ("DELETE", "/v1/mcp-keys/{mcp_key_id}"),
+    ("POST", "/v1/webhook-endpoints"),
+    ("PATCH", "/v1/webhook-endpoints/{endpoint_id}"),
+    ("DELETE", "/v1/webhook-endpoints/{endpoint_id}"),
+    ("POST", "/v1/webhook-endpoints/{endpoint_id}/rotate-secret"),
+    ("POST", "/v1/webhook-endpoints/{endpoint_id}/test"),
+    (
+        "POST",
+        "/v1/webhook-endpoints/{endpoint_id}/deliveries/{delivery_id}/redeliver",
+    ),
     ("PATCH", "/v1/business-units/{business_unit_id}/career-site"),
     (
         "POST",
@@ -222,7 +241,15 @@ const KEY_ROUTES: [(&str, &str); 64] = [
 /// session cookie and invitation acceptance (they refuse one with `401` after this
 /// check), and every privacy portal route (a portal request is never authenticated by a
 /// key). Their unsafe methods always need the public `Origin`.
-const NON_KEY_ROUTES: [(&str, &str); 18] = [
+const NON_KEY_ROUTES: [(&str, &str); 22] = [
+    (
+        "POST",
+        "/v1/public/organizations/{organization_slug}/application-codes",
+    ),
+    (
+        "POST",
+        "/v1/public/organizations/{organization_slug}/jobs/{job_id}/applications",
+    ),
     ("POST", "/v1/auth/password-reset"),
     ("POST", "/v1/auth/password-reset/confirm"),
     ("POST", "/v1/auth/sessions"),
@@ -230,6 +257,11 @@ const NON_KEY_ROUTES: [(&str, &str); 18] = [
     ("DELETE", "/v1/auth/sessions/current"),
     ("POST", "/v1/invitations/accept"),
     ("POST", "/v1/invitations/lookup"),
+    ("POST", "/v1/portal/application-confirmations"),
+    (
+        "POST",
+        "/v1/portal/application-submissions/{submission_id}/confirmation",
+    ),
     ("PUT", "/v1/portal/consents/{purpose}"),
     ("POST", "/v1/portal/codes"),
     ("POST", "/v1/portal/codes/recover"),
@@ -263,6 +295,9 @@ pub async fn require_origin(
         *request.method(),
         Method::POST | Method::PUT | Method::PATCH | Method::DELETE
     );
+    if unsafe_method && serves(&request) && matched_path(&request) == Some(MCP_PATH) {
+        return require_mcp_origin(state, request, next).await;
+    }
     if unsafe_method && serves(&request) {
         let key = if matched_path(&request)
             .is_some_and(|path| accepts_api_key(request.method().as_str(), path))
@@ -282,6 +317,30 @@ pub async fn require_origin(
             }
             Err(err) => return err.into_response(),
         }
+    }
+    next.run(request).await
+}
+
+/// The `/mcp` path, where both kinds of key authenticate.
+pub(crate) const MCP_PATH: &str = "/mcp";
+
+/// Steps 1 and 2 on `/mcp` (MCP spec §6.1). A request with an `Authorization` header needs no
+/// `Origin`, as agents send none, and authentication answers for a bad key; an `Origin` it does
+/// send must be the public one, so a page that rebinds a name to this server cannot use a key.
+/// That is safe without a key too: with this header nothing falls back to the session cookie.
+/// A request without it is a session's, and needs the public `Origin`.
+async fn require_mcp_origin(state: AppState, mut request: Request, next: Next) -> Response {
+    let headers = request.headers();
+    let matches = origin_matches(headers, state.auth.public_origin.as_deref());
+    let needs_origin = !headers.contains_key(AUTHORIZATION) || headers.contains_key(ORIGIN);
+    if needs_origin && !matches {
+        return ApiError::CsrfRejected.into_response();
+    }
+    match resolve_mcp_bearer(headers, &state).await {
+        Ok(bearer) => {
+            request.extensions_mut().insert(ResolvedMcpBearer(bearer));
+        }
+        Err(err) => return err.into_response(),
     }
     next.run(request).await
 }

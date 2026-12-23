@@ -149,6 +149,19 @@ ORDER BY created_at DESC, id DESC
 LIMIT $6"
 );
 
+const LIST_OPEN: &str = concat!(
+    "SELECT ",
+    columns!(),
+    "
+FROM jobs
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND status = 'open'
+  AND ($3::bigint IS NULL
+       OR opened_at < to_timestamp($3::float8 / 1000000)
+       OR (opened_at = to_timestamp($3::float8 / 1000000) AND id > $4::uuid))
+ORDER BY opened_at DESC, id
+LIMIT $5"
+);
+
 // These defaults match the backfill in the pipeline contract migration (ADR 0008 §5).
 const INSERT: &str = "\
 WITH created_job AS (
@@ -294,7 +307,7 @@ fn read(row: PgRow) -> Result<Job, DbError> {
             autopilot_mode: AutopilotMode::parse(&text("autopilot_mode")?)
                 .ok_or_else(|| unknown("jobs.autopilot_mode"))?,
         },
-        created_by: CreatedBy::from_json(&text("created_by")?)
+        created_by: CreatedBy::staff_from_json(&text("created_by")?)
             .ok_or_else(|| unknown("jobs.created_by"))?,
         created_at: from_micros(row.try_get("created_at")?),
         updated_at: from_micros(row.try_get("updated_at")?),
@@ -384,6 +397,26 @@ pub async fn list(
         .bind(status.map(JobStatus::as_str))
         .bind(after.map(|cursor| micros(cursor.created_at)))
         .bind(after.map(|cursor| cursor.id.as_uuid()))
+        .bind(i64::from(limit))
+        .fetch_all(tx.conn())
+        .await?;
+    rows.into_iter().map(read).collect()
+}
+
+/// Up to `limit` open jobs of `unit`, latest opened first and then by ID, starting after the
+/// `(opened_at, id)` position `after`.
+pub async fn list_open(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    after: Option<(Timestamp, JobId)>,
+    limit: u32,
+) -> Result<Vec<Job>, DbError> {
+    let organization_id = tx.organization_id();
+    let rows = sqlx::query(&tenant_sql(LIST_OPEN))
+        .bind(organization_id.as_uuid())
+        .bind(unit.as_uuid())
+        .bind(after.map(|(opened_at, _)| micros(opened_at)))
+        .bind(after.map(|(_, id)| id.as_uuid()))
         .bind(i64::from(limit))
         .fetch_all(tx.conn())
         .await?;

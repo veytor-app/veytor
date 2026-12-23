@@ -1493,6 +1493,90 @@ pub async fn run(binary: &Binary) -> String {
         )
         .await;
     assert_eq!(fcra.status, 422, "{}", fcra.body);
+    // MCP keys and `/mcp` (ATS-014 S1). Job bodies inside a tool's text carry timestamps, so
+    // the tool calls here are refused ones.
+    let mcp_key = run
+        .call(
+            "the owner creates an MCP key",
+            owner,
+            Method::POST,
+            "/v1/me/mcp-keys",
+            Request::json(json!({
+                "name": "Parity agent",
+                "expires_at": (jiff::Timestamp::now() + jiff::SignedDuration::from_hours(24))
+                    .to_string(),
+                "current_password": OWNER_PASSWORD,
+            })),
+        )
+        .await;
+    assert_eq!(mcp_key.status, 201, "{}", mcp_key.body);
+    let mcp_key_id = id(&mcp_key.body["id"]);
+    let mcp_key = mcp_key.body["key"]
+        .as_str()
+        .expect("the full key")
+        .to_owned();
+    let agent = As::Key(&mcp_key);
+    for (title, method, params) in [
+        (
+            "the MCP client initializes",
+            "initialize",
+            json!({ "protocolVersion": "2025-11-25" }),
+        ),
+        ("the MCP client pings", "ping", json!({})),
+        ("the MCP client lists the tools", "tools/list", json!({})),
+        (
+            "the MCP client asks for more jobs than a page holds",
+            "tools/call",
+            json!({ "name": "ats_list_open_jobs", "arguments": { "limit": 51 } }),
+        ),
+        (
+            "the MCP client calls an unknown tool",
+            "tools/call",
+            json!({ "name": "ats_drop_database" }),
+        ),
+    ] {
+        let answer = run
+            .call(
+                title,
+                agent,
+                Method::POST,
+                "/mcp",
+                Request {
+                    without_origin: true,
+                    ..Request::json(json!({
+                        "jsonrpc": "2.0", "id": 1, "method": method, "params": params,
+                    }))
+                },
+            )
+            .await;
+        assert_eq!(answer.status, 200, "{}", answer.body);
+    }
+    let revoked = run
+        .call(
+            "the owner revokes the MCP key",
+            owner,
+            Method::DELETE,
+            &format!("/v1/me/mcp-keys/{mcp_key_id}"),
+            Request::default(),
+        )
+        .await;
+    assert_eq!(revoked.status, 204, "{}", revoked.body);
+
+    // Signed webhooks (ATS-014 S2). Disabled, so no event is ever sent from a parity run.
+    let endpoint = run
+        .call(
+            "the owner creates a webhook endpoint",
+            owner,
+            Method::POST,
+            "/v1/webhook-endpoints",
+            Request::json(json!({
+                "url": "https://hooks.example.com/veytor",
+                "events": ["job.approval_requested"],
+                "enabled": false,
+            })),
+        )
+        .await;
+    assert_eq!(endpoint.status, 201, "{}", endpoint.body);
     // Stops the server.
     run.server = None;
     run.out

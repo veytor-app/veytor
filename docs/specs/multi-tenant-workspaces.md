@@ -190,10 +190,12 @@ The migration adds a foreign key to `organizations(id)` on `organization_id` in 
 | `roles.read` | org | everyone except users who are only `client_reviewer` |
 | `api_keys.manage` | org | owner, admin (users only, never a key) |
 | `llm_credentials.manage` | org | owner, admin (users only, never a key) |
+| `webhooks.manage` | org | owner, admin (users only, never a key; MCP and webhooks spec §7.1) |
 | `privacy.read` | org | owner, admin, organization-wide admin API keys (consent and privacy spec §7.10) |
 | `privacy.manage` | org | owner, admin (users only, never a key; consent and privacy spec §7.10) |
 | `messaging.manage` | org | owner, admin (users only, never a key; async screening spec §7.1) |
 | `sso.manage` | org | owner (users only, never a key). **EE** routes (§9.2.2); the permission is in the matrix of both builds. |
+| `mcp_keys.manage_own` | org | owner, admin; a member who holds `recruiter` or `hiring_manager` in at least one active business unit (users only, never a key). Creates, lists, and revokes the caller's own MCP keys (MCP and webhooks spec §7.1). |
 | `business_unit.read` | unit | owner, admin, and every membership role in that unit |
 | `jobs.read` | unit | owner, admin, recruiter, hiring_manager, interviewer, client_reviewer |
 | `jobs.manage` | unit | owner, admin, recruiter |

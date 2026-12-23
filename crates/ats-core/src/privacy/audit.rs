@@ -17,7 +17,7 @@ use crate::extensions::compliance::Pack;
 use crate::ids::{
     AiAuditEntryId, ApiKeyId, AuditLogId, BusinessUnitId, CandidateId, CareerSiteRevisionId,
     ChannelAccountId, ConsentId, JobApprovalId, JobId, JobOpeningId, OrganizationId, PortalLinkId,
-    PortalSessionId, StageAutomationRunId, UserId,
+    PortalSessionId, StageAutomationRunId, UserId, WebhookDeliveryId, WebhookEndpointId,
 };
 use crate::jobs::JobStatus;
 use crate::privacy::requests::{IdentityConfirmedVia, RequestKind};
@@ -76,6 +76,10 @@ pub enum AuditAction {
     PipelineStageUpdated,
     PipelineStageArchived,
     ApplicationCreated,
+    ApplicationResubmitted,
+    ApplicationSubmissionConfirmed,
+    ApplicationSubmissionDropped,
+    ApplicationSubmissionsErased,
     ApplicationStageMoved,
     AutomationEmailSent,
     ScorecardPanelChanged,
@@ -114,13 +118,29 @@ pub enum AuditAction {
     CodeChannelCeilingChanged,
     /// A `privacy.manage` user raised today's code send ceiling; it adds to recovery only.
     CodeChannelCeilingRaisedToday,
+    /// The first confirmation email of a day refused at the organization's ceiling
+    /// (career-site spec §7.6).
+    ConfirmationEmailCeilingReached,
+    /// A `privacy.manage` user changed that ceiling.
+    ConfirmationEmailCeilingChanged,
+    CandidateDocumentDownloaded,
+    /// A user created an MCP key (MCP spec §7.3).
+    McpKeyCreated,
+    /// An MCP key was revoked: by its user, an administrator, or an account recovery.
+    McpKeyRevoked,
     CareerSiteRevisionCreated,
     CareerSitePublished,
     CareerSiteAiGenerated,
+    WebhookEndpointCreated,
+    WebhookEndpointUpdated,
+    WebhookEndpointDeleted,
+    WebhookEndpointSecretRotated,
+    WebhookEndpointTestSent,
+    WebhookDeliveryRedelivered,
 }
 
 impl AuditAction {
-    pub const ALL: [Self; 59] = [
+    pub const ALL: [Self; 74] = [
         Self::CandidateCreated,
         Self::CandidateUpdated,
         Self::CandidateContactKeyChanged,
@@ -156,6 +176,10 @@ impl AuditAction {
         Self::PipelineStageUpdated,
         Self::PipelineStageArchived,
         Self::ApplicationCreated,
+        Self::ApplicationResubmitted,
+        Self::ApplicationSubmissionConfirmed,
+        Self::ApplicationSubmissionDropped,
+        Self::ApplicationSubmissionsErased,
         Self::ApplicationStageMoved,
         Self::AutomationEmailSent,
         Self::ScorecardPanelChanged,
@@ -180,6 +204,17 @@ impl AuditAction {
         Self::CareerSiteAiGenerated,
         Self::CodeChannelCeilingChanged,
         Self::CodeChannelCeilingRaisedToday,
+        Self::ConfirmationEmailCeilingReached,
+        Self::ConfirmationEmailCeilingChanged,
+        Self::CandidateDocumentDownloaded,
+        Self::McpKeyCreated,
+        Self::McpKeyRevoked,
+        Self::WebhookEndpointCreated,
+        Self::WebhookEndpointUpdated,
+        Self::WebhookEndpointDeleted,
+        Self::WebhookEndpointSecretRotated,
+        Self::WebhookEndpointTestSent,
+        Self::WebhookDeliveryRedelivered,
     ];
 
     /// The stable name, such as `consent.granted`.
@@ -220,6 +255,10 @@ impl AuditAction {
             Self::PipelineStageUpdated => "pipeline.stage_updated",
             Self::PipelineStageArchived => "pipeline.stage_archived",
             Self::ApplicationCreated => "application.created",
+            Self::ApplicationResubmitted => "application.resubmitted",
+            Self::ApplicationSubmissionConfirmed => "application.submission_confirmed",
+            Self::ApplicationSubmissionDropped => "application.submission_dropped",
+            Self::ApplicationSubmissionsErased => "application.submissions_erased",
             Self::ApplicationStageMoved => "application.stage_moved",
             Self::AutomationEmailSent => "automation.email_sent",
             Self::ScorecardPanelChanged => "scorecard.panel_changed",
@@ -244,6 +283,17 @@ impl AuditAction {
             Self::CareerSiteAiGenerated => "career_site.ai_generated",
             Self::CodeChannelCeilingChanged => "code_channel.ceiling_changed",
             Self::CodeChannelCeilingRaisedToday => "code_channel.ceiling_raised_today",
+            Self::ConfirmationEmailCeilingReached => "confirmation_email.ceiling_reached",
+            Self::ConfirmationEmailCeilingChanged => "confirmation_email.ceiling_changed",
+            Self::CandidateDocumentDownloaded => "candidate_document.downloaded",
+            Self::McpKeyCreated => "mcp_key.created",
+            Self::McpKeyRevoked => "mcp_key.revoked",
+            Self::WebhookEndpointCreated => "webhook_endpoint.created",
+            Self::WebhookEndpointUpdated => "webhook_endpoint.updated",
+            Self::WebhookEndpointDeleted => "webhook_endpoint.deleted",
+            Self::WebhookEndpointSecretRotated => "webhook_endpoint.secret_rotated",
+            Self::WebhookEndpointTestSent => "webhook_endpoint.test_sent",
+            Self::WebhookDeliveryRedelivered => "webhook_delivery.redelivered",
         }
     }
 
@@ -265,6 +315,12 @@ impl fmt::Display for AuditAction {
 pub enum Actor {
     User(UserId),
     ApiKey(ApiKeyId),
+    /// A user through `/mcp`: with their MCP key, or `None` for a session call from the
+    /// playground (ADR 0020 B6). Stored as the user, plus how they came.
+    UserViaMcp {
+        user: UserId,
+        api_key_id: Option<ApiKeyId>,
+    },
     /// A candidate, through the privacy portal.
     Candidate(CandidateId),
     /// Veytor itself, such as a request nobody signed in to make, or a job.
@@ -274,7 +330,7 @@ pub enum Actor {
 impl Actor {
     pub fn kind(self) -> &'static str {
         match self {
-            Self::User(_) => "user",
+            Self::User(_) | Self::UserViaMcp { .. } => "user",
             Self::ApiKey(_) => "api_key",
             Self::Candidate(_) => "candidate",
             Self::System => "system",
@@ -283,7 +339,7 @@ impl Actor {
 
     pub fn id(self) -> Option<Uuid> {
         match self {
-            Self::User(id) => Some(id.as_uuid()),
+            Self::User(id) | Self::UserViaMcp { user: id, .. } => Some(id.as_uuid()),
             Self::ApiKey(id) => Some(id.as_uuid()),
             Self::Candidate(id) => Some(id.as_uuid()),
             Self::System => None,
@@ -291,7 +347,14 @@ impl Actor {
     }
 
     pub fn to_json(self) -> Value {
-        json!({ "kind": self.kind(), "id": self.id() })
+        let mut value = json!({ "kind": self.kind(), "id": self.id() });
+        if let Self::UserViaMcp { api_key_id, .. } = self {
+            value["via"] = json!("mcp");
+            if let Some(key) = api_key_id {
+                value["via_api_key_id"] = json!(key.as_uuid());
+            }
+        }
+        value
     }
 
     pub fn from_json(value: &Value) -> Option<Self> {
@@ -302,7 +365,17 @@ impl Actor {
                 .and_then(|id| Uuid::try_parse(id).ok())
         };
         match value.get("kind")?.as_str()? {
-            "user" => Some(Self::User(UserId::from_uuid(id()?))),
+            "user" => {
+                let user = UserId::from_uuid(id()?);
+                if value.get("via").and_then(Value::as_str) != Some("mcp") {
+                    return Some(Self::User(user));
+                }
+                let api_key_id = match value.get("via_api_key_id") {
+                    Some(key) => Some(ApiKeyId::from_uuid(Uuid::try_parse(key.as_str()?).ok()?)),
+                    None => None,
+                };
+                Some(Self::UserViaMcp { user, api_key_id })
+            }
             "api_key" => Some(Self::ApiKey(ApiKeyId::from_uuid(id()?))),
             "candidate" => Some(Self::Candidate(CandidateId::from_uuid(id()?))),
             "system" => Some(Self::System),
@@ -321,8 +394,12 @@ pub enum Subject {
     Job(JobId),
     /// A business unit, such as its retention setting.
     BusinessUnit(BusinessUnitId),
+    /// A webhook endpoint (MCP and webhooks spec §7.5).
+    WebhookEndpoint(WebhookEndpointId),
     /// A messaging channel account (async screening spec §7.3).
     MessagingAccount(ChannelAccountId),
+    /// A user, such as the owner of an MCP key.
+    User(UserId),
 }
 
 impl Subject {
@@ -332,7 +409,9 @@ impl Subject {
             Self::Organization(_) => "organization",
             Self::Job(_) => "job",
             Self::BusinessUnit(_) => "business_unit",
+            Self::WebhookEndpoint(_) => "webhook_endpoint",
             Self::MessagingAccount(_) => "messaging_account",
+            Self::User(_) => "user",
         }
     }
 
@@ -342,7 +421,9 @@ impl Subject {
             Self::Organization(id) => id.as_uuid(),
             Self::Job(id) => id.as_uuid(),
             Self::BusinessUnit(id) => id.as_uuid(),
+            Self::WebhookEndpoint(id) => id.as_uuid(),
             Self::MessagingAccount(id) => id.as_uuid(),
+            Self::User(id) => id.as_uuid(),
         }
     }
 
@@ -553,9 +634,38 @@ pub enum AuditEvent {
     PipelineStageArchived {
         stage_id: Uuid,
     },
+    /// A confirmed submission reached an application that already existed.
+    ApplicationResubmitted {
+        application_id: Uuid,
+        job_id: JobId,
+    },
+    /// An applicant proved their contact key. `source` is set when this confirmation created the
+    /// application.
+    ApplicationSubmissionConfirmed {
+        application_id: Uuid,
+        job_id: JobId,
+        confirmed_via: &'static str,
+        source: Option<&'static str>,
+    },
+    /// An unconfirmed submission was deleted. The reason is a fixed code.
+    ApplicationSubmissionDropped {
+        job_id: JobId,
+        reason: &'static str,
+    },
+    /// Staff deleted a person's unconfirmed submissions. Only the count, never the email.
+    ApplicationSubmissionsErased {
+        count: u64,
+    },
+    /// A consent ticked on the application form, granted at its confirmation.
+    ConsentGrantedByConfirmation {
+        purpose: Purpose,
+        consent_id: ConsentId,
+        notice_version: u32,
+    },
     ApplicationCreated {
         application_id: Uuid,
         job_id: JobId,
+        source: &'static str,
     },
     AutomationEmailSent {
         run_id: StageAutomationRunId,
@@ -822,6 +932,15 @@ pub enum AuditEvent {
         notice_version: u32,
         received_via: ReceivedVia,
     },
+    /// The confirmation email ceiling changed: the old and the new value.
+    ConfirmationEmailCeilingChanged {
+        previous: i64,
+        ceiling: i64,
+    },
+    /// Staff opened a candidate's document. Only its ID, never its name.
+    CandidateDocumentDownloaded {
+        document_id: Uuid,
+    },
     /// The daily code send ceiling changed (consent spec §7.13): the old and the new value.
     CodeChannelCeilingChanged {
         previous: i64,
@@ -833,11 +952,43 @@ pub enum AuditEvent {
         previous: i64,
         today_ceiling: i64,
     },
+    /// The row says only which organization and when.
+    ConfirmationEmailCeilingReached,
+    /// An MCP key was created; the subject is its user.
+    McpKeyCreated {
+        api_key_id: ApiKeyId,
+    },
+    /// An MCP key was revoked; the subject is its user. `revoked_by` names the administrator
+    /// when someone other than the user revoked it.
+    McpKeyRevoked {
+        api_key_id: ApiKeyId,
+        revoked_by: Option<UserId>,
+    },
+    WebhookEndpointCreated,
+    /// The names of the changed fields, never a value.
+    WebhookEndpointUpdated {
+        fields: Vec<&'static str>,
+    },
+    WebhookEndpointDeleted,
+    WebhookEndpointSecretRotated,
+    WebhookEndpointTestSent {
+        delivery_id: WebhookDeliveryId,
+    },
+    WebhookDeliveryRedelivered {
+        delivery_id: WebhookDeliveryId,
+        redelivery_of: WebhookDeliveryId,
+    },
 }
 
 impl AuditEvent {
     pub fn action(&self) -> AuditAction {
         match self {
+            Self::WebhookEndpointCreated => AuditAction::WebhookEndpointCreated,
+            Self::WebhookEndpointUpdated { .. } => AuditAction::WebhookEndpointUpdated,
+            Self::WebhookEndpointDeleted => AuditAction::WebhookEndpointDeleted,
+            Self::WebhookEndpointSecretRotated => AuditAction::WebhookEndpointSecretRotated,
+            Self::WebhookEndpointTestSent { .. } => AuditAction::WebhookEndpointTestSent,
+            Self::WebhookDeliveryRedelivered { .. } => AuditAction::WebhookDeliveryRedelivered,
             Self::CandidateCreated => AuditAction::CandidateCreated,
             Self::JobCreated => AuditAction::JobCreated,
             Self::MessagingAccountCreated { .. } => AuditAction::MessagingAccountCreated,
@@ -851,6 +1002,13 @@ impl AuditEvent {
             Self::PipelineStageUpdated { .. } => AuditAction::PipelineStageUpdated,
             Self::PipelineStageArchived { .. } => AuditAction::PipelineStageArchived,
             Self::ApplicationCreated { .. } => AuditAction::ApplicationCreated,
+            Self::ApplicationResubmitted { .. } => AuditAction::ApplicationResubmitted,
+            Self::ApplicationSubmissionConfirmed { .. } => {
+                AuditAction::ApplicationSubmissionConfirmed
+            }
+            Self::ApplicationSubmissionDropped { .. } => AuditAction::ApplicationSubmissionDropped,
+            Self::ApplicationSubmissionsErased { .. } => AuditAction::ApplicationSubmissionsErased,
+            Self::ConsentGrantedByConfirmation { .. } => AuditAction::ConsentGranted,
             Self::ApplicationStageMoved { .. } => AuditAction::ApplicationStageMoved,
             Self::AutomationEmailSent { .. } => AuditAction::AutomationEmailSent,
             Self::ScorecardPanelChanged { .. } => AuditAction::ScorecardPanelChanged,
@@ -906,12 +1064,28 @@ impl AuditEvent {
             Self::CodeChannelCeilingRaisedToday { .. } => {
                 AuditAction::CodeChannelCeilingRaisedToday
             }
+            Self::ConfirmationEmailCeilingReached => AuditAction::ConfirmationEmailCeilingReached,
+            Self::ConfirmationEmailCeilingChanged { .. } => {
+                AuditAction::ConfirmationEmailCeilingChanged
+            }
+            Self::CandidateDocumentDownloaded { .. } => AuditAction::CandidateDocumentDownloaded,
+            Self::McpKeyCreated { .. } => AuditAction::McpKeyCreated,
+            Self::McpKeyRevoked { .. } => AuditAction::McpKeyRevoked,
         }
     }
 
     /// The `details` column.
     pub fn details(&self) -> Value {
         match self {
+            Self::WebhookEndpointCreated
+            | Self::WebhookEndpointDeleted
+            | Self::WebhookEndpointSecretRotated => json!({}),
+            Self::WebhookEndpointUpdated { fields } => json!({ "fields": fields }),
+            Self::WebhookEndpointTestSent { delivery_id } => json!({ "delivery_id": delivery_id }),
+            Self::WebhookDeliveryRedelivered {
+                delivery_id,
+                redelivery_of,
+            } => json!({ "delivery_id": delivery_id, "redelivery_of": redelivery_of }),
             Self::CandidateCreated | Self::JobCreated | Self::MessagingAccountDisabled => {
                 json!({})
             }
@@ -953,9 +1127,46 @@ impl AuditEvent {
             Self::ApplicationCreated {
                 application_id,
                 job_id,
+                source,
+            } => {
+                json!({ "application_id": application_id, "job_id": job_id, "source": source })
+            }
+            Self::ApplicationResubmitted {
+                application_id,
+                job_id,
             } => {
                 json!({ "application_id": application_id, "job_id": job_id })
             }
+            Self::ApplicationSubmissionConfirmed {
+                application_id,
+                job_id,
+                confirmed_via,
+                source,
+            } => {
+                let mut details = json!({
+                    "application_id": application_id,
+                    "job_id": job_id,
+                    "confirmed_via": confirmed_via,
+                });
+                if let Some(source) = source {
+                    details["source"] = json!(source);
+                }
+                details
+            }
+            Self::ApplicationSubmissionDropped { job_id, reason } => {
+                json!({ "job_id": job_id, "reason": reason })
+            }
+            Self::ApplicationSubmissionsErased { count } => json!({ "count": count }),
+            Self::ConsentGrantedByConfirmation {
+                purpose,
+                consent_id,
+                notice_version,
+            } => json!({
+                "purpose": purpose.as_str(),
+                "consent_id": consent_id,
+                "notice_version": notice_version,
+                "source": "application_form",
+            }),
             Self::AutomationEmailSent {
                 run_id,
                 transition_id,
@@ -1195,6 +1406,13 @@ impl AuditEvent {
                 "received_via": received_via.as_str(),
                 "identity_checked": true,
             }),
+            Self::ConfirmationEmailCeilingReached => json!({}),
+            Self::ConfirmationEmailCeilingChanged { previous, ceiling } => {
+                json!({ "previous": previous, "ceiling": ceiling })
+            }
+            Self::CandidateDocumentDownloaded { document_id } => {
+                json!({ "document_id": document_id })
+            }
             Self::CodeChannelCeilingChanged { previous, ceiling } => {
                 json!({ "previous": previous, "ceiling": ceiling })
             }
@@ -1202,6 +1420,19 @@ impl AuditEvent {
                 previous,
                 today_ceiling,
             } => json!({ "previous": previous, "today_ceiling": today_ceiling }),
+            Self::McpKeyCreated { api_key_id } => {
+                json!({ "api_key_id": api_key_id.as_uuid() })
+            }
+            Self::McpKeyRevoked {
+                api_key_id,
+                revoked_by,
+            } => {
+                let mut details = json!({ "api_key_id": api_key_id.as_uuid() });
+                if let Some(user) = revoked_by {
+                    details["revoked_by"] = json!(user.as_uuid());
+                }
+                details
+            }
             Self::BusinessUnitRetentionChanged {
                 previous_days,
                 retention_days,
@@ -1320,6 +1551,14 @@ mod tests {
         for actor in [
             Actor::User(UserId::new()),
             Actor::ApiKey(ApiKeyId::new()),
+            Actor::UserViaMcp {
+                user: UserId::new(),
+                api_key_id: Some(ApiKeyId::new()),
+            },
+            Actor::UserViaMcp {
+                user: UserId::new(),
+                api_key_id: None,
+            },
             Actor::Candidate(CandidateId::new()),
             Actor::System,
         ] {
@@ -1358,6 +1597,9 @@ mod tests {
             let events = [
                 AuditEvent::CandidateCreated,
                 AuditEvent::JobCreated,
+                AuditEvent::McpKeyCreated { api_key_id: ApiKeyId::new() },
+                AuditEvent::McpKeyRevoked { api_key_id: ApiKeyId::new(), revoked_by: Some(UserId::new()) },
+                AuditEvent::McpKeyRevoked { api_key_id: ApiKeyId::new(), revoked_by: None },
                 AuditEvent::CareerSiteRevisionCreated { revision_id: CareerSiteRevisionId::new(), kind: RevisionKind::Refine },
                 AuditEvent::CareerSitePublished { revision_id: CareerSiteRevisionId::new(), previous_revision_id: None },
                 AuditEvent::CareerSiteAiGenerated { provider: Some("fake"), model: Some("fake-model".to_owned()), usage_record_id: Uuid::new_v4(), outcome: "success" },
@@ -1396,6 +1638,9 @@ mod tests {
                 AuditEvent::ConsentWithdrawnByStaff { purpose, consent_id: ConsentId::new(), notice_version: version, received_via: ReceivedVia::InPerson },
                 AuditEvent::CodeChannelCeilingChanged { previous: i64::from(version), ceiling: i64::from(version) },
                 AuditEvent::CodeChannelCeilingRaisedToday { previous: i64::from(version), today_ceiling: i64::from(version) },
+                AuditEvent::ConfirmationEmailCeilingReached,
+                AuditEvent::ConfirmationEmailCeilingChanged { previous: i64::from(version), ceiling: i64::from(version) },
+                AuditEvent::CandidateDocumentDownloaded { document_id: Uuid::new_v4() },
             ];
             let allowed = |text: &str| {
                 Uuid::try_parse(text).is_ok()

@@ -1815,6 +1815,12 @@
             },
             "type": "array"
           },
+          "application_submissions": {
+            "items": {
+              "$ref": "#/components/schemas/ExportSubmission"
+            },
+            "type": "array"
+          },
           "applications": {
             "items": {
               "$ref": "#/components/schemas/ExportApplication"
@@ -1847,6 +1853,12 @@
             "format": "date-time",
             "type": "string"
           },
+          "omitted": {
+            "items": {
+              "$ref": "#/components/schemas/ExportOmission"
+            },
+            "type": "array"
+          },
           "requests": {
             "items": {
               "$ref": "#/components/schemas/ExportRequest"
@@ -1855,6 +1867,10 @@
           },
           "scorecards": {
             "$ref": "#/components/schemas/ScorecardExport"
+          },
+          "status": {
+            "description": "`complete`, or `partial` when `omitted` says what was left out.",
+            "type": "string"
           },
           "version": {
             "format": "int32",
@@ -1873,7 +1889,10 @@
           "requests",
           "files",
           "applications",
-          "scorecards"
+          "scorecards",
+          "application_submissions",
+          "status",
+          "omitted"
         ],
         "type": "object"
       },
@@ -3850,6 +3869,31 @@
         ],
         "type": "object"
       },
+      "CreateMcpKey": {
+        "additionalProperties": false,
+        "description": "A new MCP key.",
+        "properties": {
+          "current_password": {
+            "description": "The signed-in user's password.",
+            "type": "string"
+          },
+          "expires_at": {
+            "description": "An RFC 3339 timestamp after now and at most 90 days ahead.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "name": {
+            "description": "1 to 80 characters after trimming. Names need not be unique.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "expires_at",
+          "current_password"
+        ],
+        "type": "object"
+      },
       "CreateMessagingAccount": {
         "additionalProperties": false,
         "description": "An account to create.",
@@ -3981,6 +4025,40 @@
         ],
         "type": "object"
       },
+      "CreateWebhookEndpoint": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "description": "At most 200 characters.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "enabled": {
+            "description": "Default `true`.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "events": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "url": {
+            "description": "An absolute `https` URL of at most 2,048 characters.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "events"
+        ],
+        "type": "object"
+      },
       "CreatedApiKey": {
         "description": "A created API key and the full key, shown this once.",
         "properties": {
@@ -4013,6 +4091,43 @@
         "required": [
           "kind",
           "id"
+        ],
+        "type": "object"
+      },
+      "CreatedMcpKey": {
+        "description": "A created MCP key with the full key, shown this once.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "display_prefix": {
+            "description": "`tlv_<key_id>`: identifies the key and cannot authenticate.",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "key": {
+            "description": "`tlv_<key_id>_<secret>`, returned only in this response.",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "display_prefix",
+          "expires_at",
+          "created_at",
+          "key"
         ],
         "type": "object"
       },
@@ -4076,7 +4191,10 @@
           "id": {
             "description": "Assigned when missing; keep it to keep the criterion's identity.",
             "format": "uuid",
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "must_have": {
             "type": "boolean"
@@ -4312,6 +4430,10 @@
               "null"
             ]
           },
+          "notice": {
+            "description": "What this erasure does not reach. The same sentence whatever the data.",
+            "type": "string"
+          },
           "request_id": {
             "description": "The erasure request in the privacy request register.",
             "format": "uuid",
@@ -4323,7 +4445,8 @@
         },
         "required": [
           "request_id",
-          "status"
+          "status",
+          "notice"
         ],
         "type": "object"
       },
@@ -4487,6 +4610,22 @@
           "eu_ai_act"
         ],
         "type": "string"
+      },
+      "ExportAnswer": {
+        "properties": {
+          "answer": {
+            "description": "`yes` or `no`.",
+            "type": "string"
+          },
+          "question": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "question",
+          "answer"
+        ],
+        "type": "object"
       },
       "ExportApplication": {
         "properties": {
@@ -4692,6 +4831,10 @@
             "minimum": 0,
             "type": "integer"
           },
+          "submission_confirmed_at": {
+            "format": "date-time",
+            "type": "string"
+          },
           "url": {
             "description": "Signed URL valid for one hour.",
             "type": "string"
@@ -4701,7 +4844,8 @@
           "kind",
           "size_bytes",
           "url",
-          "expires_at"
+          "expires_at",
+          "submission_confirmed_at"
         ],
         "type": "object"
       },
@@ -4756,6 +4900,29 @@
           "version",
           "locale",
           "sha256"
+        ],
+        "type": "object"
+      },
+      "ExportOmission": {
+        "properties": {
+          "count": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "reason": {
+            "description": "`confirmed_under_previous_address`.",
+            "type": "string"
+          },
+          "section": {
+            "description": "`application_submissions`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "section",
+          "count",
+          "reason"
         ],
         "type": "object"
       },
@@ -4876,6 +5043,95 @@
           "from_stage",
           "to_stage",
           "moved_at"
+        ],
+        "type": "object"
+      },
+      "ExportSubmission": {
+        "description": "One application the candidate sent through a public form and confirmed.",
+        "properties": {
+          "answers": {
+            "items": {
+              "$ref": "#/components/schemas/ExportAnswer"
+            },
+            "type": "array"
+          },
+          "confirmed_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "confirmed_via": {
+            "description": "`email_link` or `phone_code`.",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "job_title": {
+            "type": "string"
+          },
+          "privacy_notice": {
+            "$ref": "#/components/schemas/ExportNoticeIdentity"
+          },
+          "purposes": {
+            "description": "Purposes the person ticked on the form and the confirmation granted.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "reference": {
+            "type": "string"
+          },
+          "submitted_contact": {
+            "$ref": "#/components/schemas/ExportSubmittedContact"
+          }
+        },
+        "required": [
+          "reference",
+          "job_title",
+          "created_at",
+          "confirmed_at",
+          "confirmed_via",
+          "submitted_contact",
+          "answers",
+          "privacy_notice",
+          "purposes"
+        ],
+        "type": "object"
+      },
+      "ExportSubmittedContact": {
+        "properties": {
+          "country_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "full_name": {
+            "type": "string"
+          },
+          "linkedin_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "full_name"
         ],
         "type": "object"
       },
@@ -5674,6 +5930,95 @@
         ],
         "type": "string"
       },
+      "JsonRpcError": {
+        "properties": {
+          "code": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "data": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "type": "object"
+      },
+      "JsonRpcMessage": {
+        "description": "A JSON-RPC 2.0 message from the client.",
+        "properties": {
+          "id": {
+            "description": "A string of at most 128 characters or a 64-bit integer; absent on a notification.",
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "jsonrpc": {
+            "description": "`2.0`.",
+            "type": "string"
+          },
+          "method": {
+            "description": "Absent on a response of the client.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "params": {
+            "type": [
+              "object",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "jsonrpc"
+        ],
+        "type": "object"
+      },
+      "JsonRpcResponse": {
+        "description": "A JSON-RPC 2.0 response: `result` or `error`, never both.",
+        "properties": {
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/JsonRpcError"
+              }
+            ]
+          },
+          "id": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "jsonrpc": {
+            "type": "string"
+          },
+          "result": {
+            "type": [
+              "object",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "jsonrpc"
+        ],
+        "type": "object"
+      },
       "KeyConflict": {
         "description": "One key of a write that another candidate holds (ADR 0010 section 3).",
         "properties": {
@@ -5731,7 +6076,10 @@
           "id": {
             "description": "Assigned when missing.",
             "format": "uuid",
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "question": {
             "description": "1 to 300 characters after trimming.",
@@ -5987,6 +6335,85 @@
         },
         "required": [
           "country_code"
+        ],
+        "type": "object"
+      },
+      "McpKeyBody": {
+        "description": "An MCP key of the signed-in user.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "display_prefix": {
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "last_used_at": {
+            "description": "Recorded at most once per minute; `null` until the key is first used.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "revoked_at": {
+            "description": "`null` until the key is revoked.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "display_prefix",
+          "created_at",
+          "expires_at"
+        ],
+        "type": "object"
+      },
+      "McpKeyList": {
+        "properties": {
+          "items": {
+            "description": "Newest first, revoked and expired keys included.",
+            "items": {
+              "$ref": "#/components/schemas/McpKeyBody"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "McpKeyUser": {
+        "description": "The user an MCP key acts as.",
+        "properties": {
+          "display_name": {
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "display_name"
         ],
         "type": "object"
       },
@@ -6609,7 +7036,10 @@
           "id": {
             "description": "An opening of the job, to keep it; without one, a new `open` opening.",
             "format": "uuid",
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "target_start_date": {
             "description": "`YYYY-MM-DD`, or `null`.",
@@ -6664,6 +7094,47 @@
           "slug",
           "name",
           "created_at"
+        ],
+        "type": "object"
+      },
+      "OrganizationMcpKeyBody": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/McpKeyBody"
+          },
+          {
+            "properties": {
+              "user": {
+                "$ref": "#/components/schemas/McpKeyUser"
+              }
+            },
+            "required": [
+              "user"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "An MCP key of the organization."
+      },
+      "OrganizationMcpKeyList": {
+        "properties": {
+          "items": {
+            "description": "Newest first.",
+            "items": {
+              "$ref": "#/components/schemas/OrganizationMcpKeyBody"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "description": "Pass it as `cursor` for the next page; `null` on the last page.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
         ],
         "type": "object"
       },
@@ -6986,7 +7457,8 @@
             },
             "required": [
               "history",
-              "automation_runs"
+              "automation_runs",
+              "intake"
             ],
             "type": "object"
           }
@@ -7659,6 +8131,10 @@
           {
             "$ref": "#/components/schemas/PortalCodeUnits",
             "description": "Several units hold the number: choose one."
+          },
+          {
+            "$ref": "#/components/schemas/ApplicationConfirmation",
+            "description": "The code of an application: it is confirmed, and no portal session opens."
           }
         ]
       },
@@ -7930,7 +8406,7 @@
               },
               {
                 "$ref": "#/components/schemas/PrivacyRequestCompleteness",
-                "description": "Set on a completed export. Null otherwise."
+                "description": "Set on a completed export. Null otherwise. Absent in a phone session."
               }
             ]
           },
@@ -8225,6 +8701,10 @@
               "$ref": "#/components/schemas/Check"
             },
             "type": "array"
+          },
+          "code": {
+            "description": "The cause, on a problem type that has more than one, such as `password-required`; on\n`webhook-url-rejected`, the URL rule.",
+            "type": "string"
           },
           "conflicts": {
             "description": "The keys of the request that another candidate holds, each with that candidate, for the\nkeys the caller may see; empty when it may see none. Only on `candidate-key-held`.",
@@ -9644,7 +10124,10 @@
           "id": {
             "description": "Assigned when missing.",
             "format": "uuid",
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "name": {
             "description": "1 to 120 characters after trimming.",
@@ -11026,6 +11509,41 @@
         },
         "type": "object"
       },
+      "UpdateWebhookEndpoint": {
+        "additionalProperties": false,
+        "description": "Any of the members; an absent one stays as it is.",
+        "properties": {
+          "description": {
+            "description": "`null` clears it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "events": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "UserBody": {
         "description": "A user of the caller's organization.",
         "properties": {
@@ -11156,6 +11674,212 @@
         ],
         "type": "object"
       },
+      "WebhookDelivery": {
+        "properties": {
+          "attempts": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "event": {
+            "$ref": "#/components/schemas/WebhookDeliveryEvent"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "last_attempt_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_error": {
+            "description": "`timeout`, `connect`, `dns`, `blocked_address`, `tls`, `redirect`, or `http_status`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_status_code": {
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "next_attempt_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "redelivery_of": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "description": "`pending`, `succeeded`, `failed`, or `cancelled`.",
+            "type": "string"
+          },
+          "succeeded_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "event",
+          "status",
+          "attempts"
+        ],
+        "type": "object"
+      },
+      "WebhookDeliveryAccepted": {
+        "properties": {
+          "delivery_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "delivery_id"
+        ],
+        "type": "object"
+      },
+      "WebhookDeliveryEvent": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "WebhookDeliveryList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/WebhookDelivery"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "description": "Pass it as `cursor` for the next page; `null` on the last page.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "WebhookEndpoint": {
+        "description": "A webhook endpoint. Never its secret.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "events": {
+            "description": "`job.approval_requested`, `shortlist.ready_for_review`, or `offer.approval_requested`.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "secret_rotated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "url",
+          "events",
+          "enabled",
+          "secret_rotated_at",
+          "created_at",
+          "updated_at"
+        ],
+        "type": "object"
+      },
+      "WebhookEndpointList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/WebhookEndpoint"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "WebhookEndpointWithSecret": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/WebhookEndpoint"
+          },
+          {
+            "properties": {
+              "secret": {
+                "description": "The signing secret. It is not returned again.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "secret"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "An endpoint with its new signing secret."
+      },
       "WeightedCriterionBody": {
         "description": "One criterion of an evaluation and its relative weight.",
         "properties": {
@@ -11255,6 +11979,131 @@
         "summary": "Liveness: the process is up.",
         "tags": [
           "health"
+        ]
+      }
+    },
+    "/mcp": {
+      "post": {
+        "description": "One JSON-RPC 2.0 message per request (Streamable HTTP, stateless). Authenticate with an MCP\nkey in `Authorization: Bearer`, or with a session. Methods: `initialize`,\n`notifications/initialized`, `ping`, `tools/list`, and `tools/call`. The tools are in\n`openapi/mcp-tools.json`. At most 120 `tools/call` requests per minute per key or user.",
+        "operationId": "mcp",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JsonRpcMessage"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JsonRpcResponse"
+                }
+              }
+            },
+            "description": "The JSON-RPC response. A tool's failure is a result with `isError`."
+          },
+          "202": {
+            "description": "A notification or a response of the client was accepted."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "MCP Protocol Version: the `MCP-Protocol-Version` header names an unsupported version."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: no valid MCP key or session."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Scope Required: an API key without `mcp:invoke`; or CSRF Rejected: `Origin` is not the public origin."
+          },
+          "406": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Acceptable: `Accept` does not allow `application/json`."
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Payload Too Large: the body is over 1 MiB."
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unsupported Media Type: the body is not `application/json`."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate Limited: too many tool calls.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the next call.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "Call the MCP server.",
+        "tags": [
+          "mcp"
         ]
       }
     },
@@ -14008,7 +14857,7 @@
     },
     "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents": {
       "get": {
-        "description": "Fast Apply contract preview. Requires candidates.read.",
+        "description": "Requires `candidates.read`.",
         "operationId": "listCandidateDocuments",
         "parameters": [
           {
@@ -14082,15 +14931,15 @@
             "description": "Internal Error: the server could not complete the request."
           }
         },
+        "summary": "A candidate's documents, newest first.",
         "tags": [
           "candidates"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents/{document_id}/download": {
       "post": {
-        "description": "Fast Apply contract preview. Requires candidates.read.",
+        "description": "Requires `candidates.read`, and a viewer who is not masked.",
         "operationId": "downloadCandidateDocument",
         "parameters": [
           {
@@ -14181,12 +15030,22 @@
               }
             },
             "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable: object storage is not configured."
           }
         },
+        "summary": "A signed URL that reads one document for 5 minutes.",
         "tags": [
           "candidates"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/erasure": {
@@ -17022,7 +17881,7 @@
     },
     "/v1/business-units/{business_unit_id}/jobs/{job_id}/intake-drops": {
       "get": {
-        "description": "Fast Apply contract preview. Requires applications.read.",
+        "description": "Requires `applications.read`.",
         "operationId": "getJobIntakeDrops",
         "parameters": [
           {
@@ -17096,10 +17955,10 @@
             "description": "Internal Error: the server could not complete the request."
           }
         },
+        "summary": "How many submissions to a job were dropped, and whether today's email ceiling was reached.",
         "tags": [
           "fast-apply"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings": {
@@ -21155,6 +22014,166 @@
         ]
       }
     },
+    "/v1/mcp-keys": {
+      "get": {
+        "description": "Needs `api_keys.manage`.",
+        "operationId": "listMcpKeys",
+        "parameters": [
+          {
+            "description": "The `next_cursor` of the previous page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrganizationMcpKeyList"
+                }
+              }
+            },
+            "description": "A page of keys."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed Request: `cursor` is not one this API returned."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: no live user session."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: the caller lacks `api_keys.manage`."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "List the organization's MCP keys.",
+        "tags": [
+          "mcp-keys"
+        ]
+      }
+    },
+    "/v1/mcp-keys/{mcp_key_id}": {
+      "delete": {
+        "description": "Idempotent. Needs `api_keys.manage`.",
+        "operationId": "revokeMcpKey",
+        "parameters": [
+          {
+            "description": "The key's ID.",
+            "in": "path",
+            "name": "mcp_key_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Revoked, now or before."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: no live user session."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: the caller lacks `api_keys.manage`; or CSRF Rejected."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found: no MCP key with this ID in the caller's organization."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A database lock wait timed out. Retry the request.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Revoke any MCP key of the organization.",
+        "tags": [
+          "mcp-keys"
+        ]
+      }
+    },
     "/v1/me": {
       "get": {
         "description": "The user, their organization, the business units they can read, their permissions, and the\nbuild's edition.",
@@ -21194,6 +22213,265 @@
         "summary": "The signed-in user.",
         "tags": [
           "auth"
+        ]
+      }
+    },
+    "/v1/me/mcp-keys": {
+      "get": {
+        "description": "Needs `mcp_keys.manage_own`.",
+        "operationId": "listMyMcpKeys",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpKeyList"
+                }
+              }
+            },
+            "description": "Your keys."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: no live user session."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: the caller lacks `mcp_keys.manage_own` or is an API key."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "List your MCP keys.",
+        "tags": [
+          "mcp-keys"
+        ]
+      },
+      "post": {
+        "description": "The key acts as the signed-in user, on `/mcp` only, until it expires or is revoked. Returns\nthe full key in this response only. Needs `mcp_keys.manage_own` and the current password; a\nwrong one counts toward the sign-in limits. The user is told by email.",
+        "operationId": "createMcpKey",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateMcpKey"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedMcpKey"
+                }
+              }
+            },
+            "description": "Created. The only response that carries the full key."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: no live user session; or Invalid Credentials: the current password is wrong."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: the caller lacks `mcp_keys.manage_own`, is an API key, or has no password (`code` `password-required`); or CSRF Rejected."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Conflict: 5 live keys already (`code` `mcp_keys.limit`)."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed. Codes: `name.invalid_length`, `name.control_characters`, `expires_at.invalid`, `expires_at.in_past`, `expires_at.too_far`; or a field is missing, unknown, or of the wrong type."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate Limited: too many failed password attempts. The password was not checked.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the limit resets.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A database lock wait timed out. Retry the request.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Create an MCP key.",
+        "tags": [
+          "mcp-keys"
+        ]
+      }
+    },
+    "/v1/me/mcp-keys/{mcp_key_id}": {
+      "delete": {
+        "description": "Idempotent. Needs `mcp_keys.manage_own`.",
+        "operationId": "revokeMyMcpKey",
+        "parameters": [
+          {
+            "description": "The key's ID.",
+            "in": "path",
+            "name": "mcp_key_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Revoked, now or before."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: no live user session."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: the caller lacks `mcp_keys.manage_own` or is an API key; or CSRF Rejected."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found: you have no MCP key with this ID."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A database lock wait timed out. Retry the request.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Revoke one of your MCP keys.",
+        "tags": [
+          "mcp-keys"
         ]
       }
     },
@@ -21776,7 +23054,6 @@
     },
     "/v1/portal/application-confirmations": {
       "post": {
-        "description": "Fast Apply contract preview. Requires Origin.",
         "operationId": "redeemApplicationConfirmation",
         "requestBody": {
           "content": {
@@ -21793,7 +23070,7 @@
             "description": "The confirmation session is open. Nothing is confirmed.",
             "headers": {
               "Set-Cookie": {
-                "description": "The `__Host-` confirmation session cookie.",
+                "description": "The `__Host-talvoro_confirmation` session cookie.",
                 "schema": {
                   "type": "string"
                 }
@@ -21808,7 +23085,17 @@
                 }
               }
             },
-            "description": "Invalid-token."
+            "description": "Invalid Token: the link is unknown, expired, or used."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: the request carries an `Authorization` header."
           },
           "403": {
             "content": {
@@ -21818,7 +23105,17 @@
                 }
               }
             },
-            "description": "Forbidden."
+            "description": "CSRF Rejected: `Origin` is missing or not the public origin. The link still works."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed."
           },
           "500": {
             "content": {
@@ -21829,17 +23126,27 @@
               }
             },
             "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable."
           }
         },
+        "summary": "Open the session of an application's confirmation link. It confirms nothing.",
         "tags": [
           "fast-apply"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/portal/application-submissions": {
       "get": {
-        "description": "Fast Apply contract preview. Requires a confirmation session, or a portal session opened by an email link.",
+        "description": "Requires a confirmation session, or a portal session opened by an email link.",
         "operationId": "listApplicationSubmissions",
         "responses": {
           "200": {
@@ -21850,7 +23157,7 @@
                 }
               }
             },
-            "description": "Success."
+            "description": "The unconfirmed submissions, newest first."
           },
           "401": {
             "content": {
@@ -21860,7 +23167,7 @@
                 }
               }
             },
-            "description": "Unauthenticated."
+            "description": "Unauthenticated: no such session, or it ended, or its candidate no longer holds the proven email."
           },
           "500": {
             "content": {
@@ -21871,17 +23178,27 @@
               }
             },
             "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable."
           }
         },
+        "summary": "List the applications waiting for confirmation under the proven email.",
         "tags": [
           "fast-apply"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/portal/application-submissions/{submission_id}/confirmation": {
       "post": {
-        "description": "Fast Apply contract preview. Requires a confirmation session, or a portal session opened by an email link. Requires Origin.",
+        "description": "Requires a confirmation session, or a portal session opened by an email link. Idempotent.",
         "operationId": "confirmApplicationSubmission",
         "parameters": [
           {
@@ -21903,7 +23220,7 @@
                 }
               }
             },
-            "description": "Success."
+            "description": "Confirmed."
           },
           "401": {
             "content": {
@@ -21923,7 +23240,7 @@
                 }
               }
             },
-            "description": "Forbidden."
+            "description": "CSRF Rejected: `Origin` is missing or not the public origin."
           },
           "404": {
             "content": {
@@ -21933,7 +23250,7 @@
                 }
               }
             },
-            "description": "Not found."
+            "description": "Unknown, older than 48 hours, or made under another email or unit."
           },
           "409": {
             "content": {
@@ -21943,7 +23260,7 @@
                 }
               }
             },
-            "description": "Submission-cap or job-state-conflict."
+            "description": "submission-cap or job-state-conflict. The submission is deleted."
           },
           "500": {
             "content": {
@@ -21954,12 +23271,22 @@
               }
             },
             "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable. Nothing was done; retry."
           }
         },
+        "summary": "Confirm one application with the email it was made under.",
         "tags": [
           "fast-apply"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/portal/capabilities": {
@@ -22277,7 +23604,7 @@
     },
     "/v1/portal/codes/verify": {
       "post": {
-        "description": "A correct code for a number that one candidate holds opens a portal session and sets the\n`__Host-talvoro_portal` cookie. For a number held in several units it opens none and lists the\nunits, each with a selection token. Every failure is the same `422 code.invalid`: a wrong,\nexpired, used, exhausted, revoked, throttled or unknown code, and one that was never sent.\n\nContract preview: the code of a Fast Apply submission confirms it, answers with `ApplicationConfirmation`, and sets no portal cookie.",
+        "description": "A correct code for a number that one candidate holds opens a portal session and sets the\n`__Host-talvoro_portal` cookie. For a number held in several units it opens none and lists the\nunits, each with a selection token. Every failure is the same `422 code.invalid`: a wrong,\nexpired, used, exhausted, revoked, throttled or unknown code, and one that was never sent.",
         "operationId": "verifyPortalCode",
         "requestBody": {
           "content": {
@@ -22298,7 +23625,7 @@
                 }
               }
             },
-            "description": "Signed in (the overview, with the cookie), or the units to choose from (no cookie).",
+            "description": "Signed in (the overview, with the cookie), the units to choose from, or the confirmation of an application (no cookie).",
             "headers": {
               "Set-Cookie": {
                 "description": "The `__Host-talvoro_portal` session cookie, when signed in.",
@@ -22327,6 +23654,16 @@
               }
             },
             "description": "CSRF Rejected: `Origin` is missing or not the public origin."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "submission-cap or job-state-conflict, for the code of an application. The submission is deleted."
           },
           "422": {
             "content": {
@@ -23362,14 +24699,14 @@
     },
     "/v1/portal/sessions/current": {
       "delete": {
-        "description": "Ends the current portal session and clears the cookie. Without a valid portal session it\nstill returns `204` and clears the cookie; a staff session is never touched. The request must\ncarry `Origin` equal to the public origin.",
+        "description": "Ends every applicant session the request's cookies name, the portal's and the confirmation's,\nand clears both cookies. Without a valid session it still returns `204`; a staff session is\nnever touched. The request must carry `Origin` equal to the public origin.",
         "operationId": "deleteCurrentPortalSession",
         "responses": {
           "204": {
-            "description": "Signed out, or there was no portal session. The cookie is cleared.",
+            "description": "Signed out, or there was no applicant session. Both cookies are cleared.",
             "headers": {
               "Set-Cookie": {
-                "description": "Clears the `__Host-talvoro_portal` cookie.",
+                "description": "Clears the `__Host-talvoro_portal` and `__Host-talvoro_confirmation` cookies.",
                 "schema": {
                   "type": "string"
                 }
@@ -23384,7 +24721,7 @@
                 }
               }
             },
-            "description": "CSRF Rejected: `Origin` is missing or not the public origin. The session is kept."
+            "description": "CSRF Rejected: `Origin` is missing or not the public origin. The sessions are kept."
           },
           "500": {
             "content": {
@@ -23404,10 +24741,10 @@
                 }
               }
             },
-            "description": "Service Unavailable: the session could not be checked in time: the candidate's record stayed locked by another change, or too many portal requests are in progress. The session and the cookie are kept; retry the request."
+            "description": "Service Unavailable: too many portal requests are in progress. The sessions and cookies are kept; retry the request."
           }
         },
-        "summary": "Sign out of the privacy portal.",
+        "summary": "Sign out of the privacy portal and of the application confirmation page.",
         "tags": [
           "portal"
         ]
@@ -23515,7 +24852,7 @@
     },
     "/v1/privacy/application-submission-erasures": {
       "post": {
-        "description": "Fast Apply contract preview. Requires a user session with organization-wide privacy.manage.",
+        "description": "Phone submissions are not selected: a number can be shared, so they expire on their own.",
         "operationId": "eraseApplicationSubmissions",
         "requestBody": {
           "content": {
@@ -23536,7 +24873,7 @@
                 }
               }
             },
-            "description": "Success."
+            "description": "How many submissions were deleted."
           },
           "401": {
             "content": {
@@ -23546,7 +24883,7 @@
                 }
               }
             },
-            "description": "Unauthenticated."
+            "description": "A staff session is required."
           },
           "403": {
             "content": {
@@ -23556,7 +24893,7 @@
                 }
               }
             },
-            "description": "Forbidden."
+            "description": "Requires a user with organization-wide privacy.manage."
           },
           "422": {
             "content": {
@@ -23586,13 +24923,13 @@
                 }
               }
             },
-            "description": "Retryable: service unavailable."
+            "description": "Retryable: too many erasures are in progress."
           }
         },
+        "summary": "Delete the unconfirmed submissions a person sent under an email, in every unit.",
         "tags": [
           "privacy"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/privacy/code-channel": {
@@ -23821,7 +25158,7 @@
     },
     "/v1/privacy/confirmation-emails": {
       "get": {
-        "description": "Fast Apply contract preview. Requires privacy.read.",
+        "description": "Requires `privacy.read`.",
         "operationId": "getConfirmationEmails",
         "responses": {
           "200": {
@@ -23865,13 +25202,13 @@
             "description": "Internal Error: the server could not complete the request."
           }
         },
+        "summary": "Today's confirmation emails against the organization's daily ceiling.",
         "tags": [
           "privacy"
-        ],
-        "x-contract-only": true
+        ]
       },
       "put": {
-        "description": "Fast Apply contract preview. Requires privacy.manage.",
+        "description": "Requires `privacy.manage`.",
         "operationId": "updateConfirmationEmails",
         "requestBody": {
           "content": {
@@ -23935,18 +25272,19 @@
             "description": "Internal Error: the server could not complete the request."
           }
         },
+        "summary": "Change the daily confirmation email ceiling, from 100 to 100,000.",
         "tags": [
           "privacy"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/public/organizations/{organization_slug}/application-codes": {
       "post": {
-        "description": "Fast Apply contract preview. Public. Requires Origin.",
+        "description": "Public: no credential. The answer has the same form whether or not a code is sent.",
         "operationId": "requestApplicationCode",
         "parameters": [
           {
+            "description": "The organization's slug.",
             "in": "path",
             "name": "organization_slug",
             "required": true,
@@ -23976,6 +25314,16 @@
             },
             "description": "Accepted. The same shape in every case."
           },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: the request carries an `Authorization` header."
+          },
           "403": {
             "content": {
               "application/problem+json": {
@@ -23984,7 +25332,7 @@
                 }
               }
             },
-            "description": "Forbidden."
+            "description": "CSRF Rejected."
           },
           "422": {
             "content": {
@@ -23994,7 +25342,7 @@
                 }
               }
             },
-            "description": "Validation failed."
+            "description": "Validation Failed."
           },
           "429": {
             "content": {
@@ -24004,12 +25352,14 @@
                 }
               }
             },
-            "description": "Rate limited.",
+            "description": "Rate Limited.",
             "headers": {
               "Retry-After": {
-                "description": "When the client may retry.",
+                "description": "Seconds until the limit resets.",
                 "schema": {
-                  "type": "string"
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
                 }
               }
             }
@@ -24025,10 +25375,10 @@
             "description": "Internal Error: the server could not complete the request."
           }
         },
+        "summary": "Send a new code for a phone submission.",
         "tags": [
           "fast-apply"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/public/organizations/{organization_slug}/career-sites": {
@@ -24318,10 +25668,11 @@
     },
     "/v1/public/organizations/{organization_slug}/jobs/{job_id}/application-form": {
       "get": {
-        "description": "Fast Apply contract preview. Public.",
+        "description": "Public: no credential. A job in any status but `open`, another organization's job, an unknown\njob, and an unknown organization all get the same `404`.",
         "operationId": "getApplicationForm",
         "parameters": [
           {
+            "description": "The organization's slug.",
             "in": "path",
             "name": "organization_slug",
             "required": true,
@@ -24330,6 +25681,7 @@
             }
           },
           {
+            "description": "The job's ID.",
             "in": "path",
             "name": "job_id",
             "required": true,
@@ -24339,7 +25691,7 @@
             }
           },
           {
-            "description": "en-US when absent.",
+            "description": "The notices' language. en-US when absent.",
             "in": "query",
             "name": "locale",
             "required": false,
@@ -24357,7 +25709,7 @@
                 }
               }
             },
-            "description": "Success."
+            "description": "The form."
           },
           "404": {
             "content": {
@@ -24367,7 +25719,7 @@
                 }
               }
             },
-            "description": "Not found."
+            "description": "Not Found: the same answer whatever the cause."
           },
           "500": {
             "content": {
@@ -24380,18 +25732,19 @@
             "description": "Internal Error: the server could not complete the request."
           }
         },
+        "summary": "The application form of an open job.",
         "tags": [
           "fast-apply"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/public/organizations/{organization_slug}/jobs/{job_id}/applications": {
       "post": {
-        "description": "Fast Apply contract preview. Public. Requires Origin.",
+        "description": "Public: no credential. The request must carry `Origin` equal to the public origin. Every\n`202` has the same form, whatever exists.",
         "operationId": "submitApplication",
         "parameters": [
           {
+            "description": "The organization's slug.",
             "in": "path",
             "name": "organization_slug",
             "required": true,
@@ -24400,6 +25753,7 @@
             }
           },
           {
+            "description": "The job's ID.",
             "in": "path",
             "name": "job_id",
             "required": true,
@@ -24430,6 +25784,16 @@
             },
             "description": "Accepted. The same shape in every case."
           },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: the request carries an `Authorization` header."
+          },
           "403": {
             "content": {
               "application/problem+json": {
@@ -24438,7 +25802,7 @@
                 }
               }
             },
-            "description": "Forbidden."
+            "description": "CSRF Rejected."
           },
           "404": {
             "content": {
@@ -24448,7 +25812,7 @@
                 }
               }
             },
-            "description": "Not found."
+            "description": "Not Found."
           },
           "409": {
             "content": {
@@ -24458,7 +25822,7 @@
                 }
               }
             },
-            "description": "Notice-changed or form-changed."
+            "description": "`notice-changed` or `form-changed`. Nothing was stored."
           },
           "413": {
             "content": {
@@ -24468,7 +25832,7 @@
                 }
               }
             },
-            "description": "Payload too large."
+            "description": "Payload Too Large."
           },
           "422": {
             "content": {
@@ -24478,7 +25842,7 @@
                 }
               }
             },
-            "description": "Validation-failed or unsupported-file."
+            "description": "`validation-failed` or `unsupported-file`."
           },
           "429": {
             "content": {
@@ -24488,12 +25852,14 @@
                 }
               }
             },
-            "description": "Rate limited.",
+            "description": "Rate Limited: 10 applications per address per hour.",
             "headers": {
               "Retry-After": {
-                "description": "When the client may retry.",
+                "description": "Seconds until the limit resets.",
                 "schema": {
-                  "type": "string"
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
                 }
               }
             }
@@ -24516,13 +25882,13 @@
                 }
               }
             },
-            "description": "Retryable: service unavailable."
+            "description": "Service Unavailable. Nothing was stored; retry later."
           }
         },
+        "summary": "Apply for an open job.",
         "tags": [
           "fast-apply"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/roles": {
@@ -25231,6 +26597,757 @@
           "team"
         ]
       }
+    },
+    "/v1/webhook-endpoints": {
+      "get": {
+        "operationId": "listWebhookEndpoints",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookEndpointList"
+                }
+              }
+            },
+            "description": "Every endpoint of the organization, oldest first."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "List the webhook endpoints.",
+        "tags": [
+          "webhooks"
+        ]
+      },
+      "post": {
+        "operationId": "createWebhookEndpoint",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateWebhookEndpoint"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookEndpointWithSecret"
+                }
+              }
+            },
+            "description": "The endpoint and its signing secret, shown only here."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: the principal lacks `webhooks.manage`; or CSRF Rejected."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Conflict: 10 endpoints exist (`code` `webhooks.limit`)."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed, or Webhook URL Rejected with the rule in `code`."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Encryption Not Configured (nothing was stored), or a lock timeout."
+          }
+        },
+        "summary": "Create a webhook endpoint.",
+        "tags": [
+          "webhooks"
+        ]
+      }
+    },
+    "/v1/webhook-endpoints/{endpoint_id}": {
+      "delete": {
+        "operationId": "deleteWebhookEndpoint",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "endpoint_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted with its deliveries; none is attempted again."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden, or CSRF Rejected."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Retryable lock timeout."
+          }
+        },
+        "summary": "Delete a webhook endpoint.",
+        "tags": [
+          "webhooks"
+        ]
+      },
+      "get": {
+        "operationId": "getWebhookEndpoint",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "endpoint_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookEndpoint"
+                }
+              }
+            },
+            "description": "The endpoint."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "Read a webhook endpoint.",
+        "tags": [
+          "webhooks"
+        ]
+      },
+      "patch": {
+        "description": "Disabling cancels the pending deliveries; enabling again does not resume them.",
+        "operationId": "updateWebhookEndpoint",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "endpoint_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateWebhookEndpoint"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookEndpoint"
+                }
+              }
+            },
+            "description": "The endpoint after the change."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden, or CSRF Rejected."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed, or Webhook URL Rejected."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Retryable lock timeout."
+          }
+        },
+        "summary": "Change a webhook endpoint.",
+        "tags": [
+          "webhooks"
+        ]
+      }
+    },
+    "/v1/webhook-endpoints/{endpoint_id}/deliveries": {
+      "get": {
+        "operationId": "listWebhookDeliveries",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "endpoint_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only deliveries of this status.",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `next_cursor` of the previous page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookDeliveryList"
+                }
+              }
+            },
+            "description": "A page, newest first. Deliveries are kept 30 days."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed Request: an unknown `status` or `cursor`."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "The delivery log of an endpoint.",
+        "tags": [
+          "webhooks"
+        ]
+      }
+    },
+    "/v1/webhook-endpoints/{endpoint_id}/deliveries/{delivery_id}/redeliver": {
+      "post": {
+        "operationId": "redeliverWebhook",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "endpoint_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "delivery_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookDeliveryAccepted"
+                }
+              }
+            },
+            "description": "A new delivery of the same event is queued."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden, or CSRF Rejected."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Conflict: the original is still pending."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Retryable lock timeout."
+          }
+        },
+        "summary": "Send one delivery again.",
+        "tags": [
+          "webhooks"
+        ]
+      }
+    },
+    "/v1/webhook-endpoints/{endpoint_id}/rotate-secret": {
+      "post": {
+        "operationId": "rotateWebhookSecret",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "endpoint_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookEndpointWithSecret"
+                }
+              }
+            },
+            "description": "The endpoint and its new secret, shown only here."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden, or CSRF Rejected."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Encryption Not Configured, or a lock timeout."
+          }
+        },
+        "summary": "Replace a webhook signing secret.",
+        "tags": [
+          "webhooks"
+        ]
+      }
+    },
+    "/v1/webhook-endpoints/{endpoint_id}/test": {
+      "post": {
+        "operationId": "testWebhookEndpoint",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "endpoint_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookDeliveryAccepted"
+                }
+              }
+            },
+            "description": "A `webhook.test` delivery is queued, also for a disabled endpoint."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden, or CSRF Rejected."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Retryable lock timeout."
+          }
+        },
+        "summary": "Send a test event.",
+        "tags": [
+          "webhooks"
+        ]
+      }
     }
   },
   "tags": [
@@ -25313,10 +27430,6 @@
     {
       "description": "Pipeline stages, applications, and stage moves.",
       "name": "pipeline"
-    },
-    {
-      "description": "Fast Apply contract preview.",
-      "name": "fast-apply"
     },
     {
       "description": "Referral link contract preview.",

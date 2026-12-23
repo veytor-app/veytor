@@ -4,8 +4,8 @@
 //!
 //! The SQL of every read has `status = 'open'` in its `WHERE` clause and selects only the
 //! columns of the public shapes (never `SELECT *`): nothing is filtered in Rust after loading,
-//! and the weights, knockout questions, scorecard, approvals, openings, and user IDs are never
-//! read. The business unit is joined only for its public display name.
+//! and the weights, scorecard, approvals, openings, and user IDs are never read. Only the
+//! application form reads the knockout questions. The business unit is joined only for its public display name.
 
 use jiff::Timestamp;
 use serde::Deserialize;
@@ -14,9 +14,9 @@ use sqlx::postgres::PgRow;
 
 use crate::country_packs::CountryCode;
 use crate::db::DbError;
-use crate::ids::JobId;
+use crate::ids::{BusinessUnitId, JobId};
 use crate::jobs::drafts::ListCursor;
-use crate::jobs::{JobLanguage, SalaryPeriod, WorkplaceType};
+use crate::jobs::{JobLanguage, KnockoutQuestion, SalaryPeriod, WorkplaceType};
 use crate::repo::{from_micros, micros, tenant_sql};
 use crate::tenancy::PublicReadTx;
 
@@ -104,11 +104,12 @@ WHERE /*tenant*/b.organization_id = $1 AND b.career_site_slug = $2
   )";
 
 /// The queries of this module, for the REL-01 test.
-pub const QUERIES: [&str; 4] = [
+pub const QUERIES: [&str; 5] = [
     LIST_OPEN,
     GET_OPEN,
     ORGANIZATION_WITH_OPEN_JOBS,
     PUBLISHED_SITE_FACETS,
+    GET_FORM,
 ];
 
 /// The filters of the public list; a `None` filters nothing.
@@ -124,6 +125,69 @@ pub struct JobFilters {
 pub struct JobFacets {
     pub countries: Vec<String>,
     pub departments: Vec<String>,
+}
+
+/// What the application form needs beyond the public page. The knockout questions are read with
+/// their disqualifying answers only to compute the keyed `form_revision`; no public shape holds
+/// an answer.
+const GET_FORM: &str = "
+SELECT j.business_unit_id, j.title, j.language, j.location_country_code,
+       j.knockout_questions::text AS knockout_questions,
+       b.name AS unit_name, b.country_code AS unit_country_code, b.privacy_contact_email,
+       b.retention_days, o.name AS organization_name,
+       coalesce(nullif(b.branding_config ->> 'display_name', ''), o.name) AS display_name
+FROM jobs j
+JOIN business_units b ON b.organization_id = j.organization_id AND b.id = j.business_unit_id
+JOIN organizations o ON o.id = j.organization_id
+WHERE /*tenant*/j.organization_id = $1 AND j.status = 'open' AND j.id = $2";
+
+/// The row behind an application form.
+pub struct FormRow {
+    pub business_unit_id: BusinessUnitId,
+    pub title: String,
+    pub language: JobLanguage,
+    pub job_country: CountryCode,
+    pub knockout_questions: Vec<KnockoutQuestion>,
+    pub unit_name: String,
+    pub unit_country: CountryCode,
+    pub privacy_contact_email: Option<String>,
+    pub retention_days: Option<u32>,
+    pub organization_name: String,
+    /// The unit's `branding_config.display_name`, else the organization's name.
+    pub display_name: String,
+}
+
+/// The application form of the open job `id` of the transaction's organization.
+pub async fn get_form(tx: &mut PublicReadTx, id: JobId) -> Result<Option<FormRow>, DbError> {
+    let organization_id = tx.organization_id();
+    let row = sqlx::query(&tenant_sql(GET_FORM))
+        .bind(organization_id.as_uuid())
+        .bind(id.as_uuid())
+        .fetch_optional(tx.conn())
+        .await?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let country = |column: &'static str| -> Result<CountryCode, DbError> {
+        CountryCode::parse(&row.try_get::<String, _>(column)?).ok_or_else(|| unknown(column))
+    };
+    let questions: String = row.try_get("knockout_questions")?;
+    let retention_days: Option<i32> = row.try_get("retention_days")?;
+    Ok(Some(FormRow {
+        business_unit_id: BusinessUnitId::from_uuid(row.try_get("business_unit_id")?),
+        title: row.try_get("title")?,
+        language: JobLanguage::parse(&row.try_get::<String, _>("language")?)
+            .ok_or_else(|| unknown("jobs.language"))?,
+        job_country: country("location_country_code")?,
+        knockout_questions: serde_json::from_str(&questions)
+            .map_err(|_| unknown("jobs.knockout_questions"))?,
+        unit_name: row.try_get("unit_name")?,
+        unit_country: country("unit_country_code")?,
+        privacy_contact_email: row.try_get("privacy_contact_email")?,
+        retention_days: retention_days.and_then(|days| u32::try_from(days).ok()),
+        organization_name: row.try_get("organization_name")?,
+        display_name: row.try_get("display_name")?,
+    }))
 }
 
 /// What the public list and page show of a job (spec §7.6).

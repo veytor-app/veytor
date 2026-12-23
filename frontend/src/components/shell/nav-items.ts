@@ -12,10 +12,12 @@ import {
   LayoutGrid,
   LockKeyhole,
   LogIn,
+  PanelsTopLeft,
   Settings,
   ShieldCheck,
   Users,
   UsersRound,
+  Webhook,
 } from "lucide-react";
 
 import type { PageAccess } from "@/lib/access";
@@ -34,6 +36,8 @@ type NavLabelKey = `nav.${
   | "settingsBusinessUnits"
   | "settingsRoles"
   | "settingsApiKeys"
+  | "settingsCareerSite"
+  | "settingsMcp"
   | "settingsAi"
   | "settingsSso"
   | "settingsPrivacy"
@@ -126,6 +130,13 @@ export const SETTINGS_SUB_NAV: readonly NavItem[] = [
     access: { org: "api_keys.manage" },
   },
   {
+    labelKey: "nav.settingsMcp",
+    to: "/settings/mcp-and-webhooks",
+    testId: "nav-settings-mcp",
+    icon: Webhook,
+    access: { anyOrg: ["mcp_keys.manage_own", "webhooks.manage"] },
+  },
+  {
     labelKey: "nav.settingsAi",
     to: "/settings/ai",
     testId: "nav-settings-ai",
@@ -146,6 +157,13 @@ export const SETTINGS_SUB_NAV: readonly NavItem[] = [
     testId: "nav-settings-privacy",
     icon: LockKeyhole,
     access: { org: "privacy.read" },
+  },
+  {
+    labelKey: "nav.settingsCareerSite",
+    to: "/settings/career-site",
+    testId: "nav-settings-career-site",
+    icon: PanelsTopLeft,
+    access: { unit: "career_site.manage" },
   },
   {
     labelKey: "nav.settingsLicense",

@@ -265,6 +265,8 @@ test.describe("API keys page", () => {
       await expect(dialog.getByRole("heading")).toHaveText(app.t("settings.apiKeys.form.title"));
       await expect(page.getByTestId("field-role")).toHaveText(app.t("settings.roles.roleNames.admin"));
       await expect(page.getByTestId("field-business-unit")).toHaveCount(0);
+      await expect(dialog).toHaveCSS("row-gap", "16px");
+      await screenshot(page, `api-keys-form-${testInfo.project.name}.png`, (n) => testInfo.outputPath(n));
       await page.getByTestId("field-name").fill(name);
       const created = await submitCreate(app);
       createdId = created.api_key.id;
@@ -277,6 +279,7 @@ test.describe("API keys page", () => {
       await expect(page.getByRole("heading", { name: app.t("settings.apiKeys.created.title") })).toBeVisible();
       // The reveal field shows the key of the create response, which the test replaced.
       await expect(page.getByTestId("api-key-created-value")).toHaveValue(REDACTED_KEY);
+      await expect(page.getByTestId("api-key-create-dialog")).toHaveCSS("row-gap", "16px");
       await screenshot(page, `api-keys-created-${testInfo.project.name}.png`, (n) => testInfo.outputPath(n));
 
       // The key authenticates a plain HTTP request to GET /v1/me as the organization-wide admin.
@@ -582,6 +585,7 @@ test.describe("API keys page", () => {
         await page.clock.fastForward(CREATE_DEADLINE_MS + 1_000);
         await expect(page.getByTestId("api-key-unknown-outcome")).toBeVisible();
         await expect(page.getByTestId("api-key-created")).toHaveCount(0);
+        await expect(page.getByTestId("api-key-create-dialog")).toHaveCSS("row-gap", "16px");
         await screenshot(page, `api-keys-unknown-outcome-${testInfo.project.name}.png`, (n) => testInfo.outputPath(n));
 
         const listed = (await api.list()).some((key) => key.name === name);

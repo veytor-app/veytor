@@ -30,6 +30,7 @@ pub mod job_workflow {
 }
 pub mod jobs;
 pub mod llm_credentials;
+pub mod mcp_keys;
 pub mod memberships;
 pub mod messaging_accounts;
 pub mod number_locks;
@@ -48,6 +49,7 @@ pub mod sessions;
 pub mod sso;
 pub mod stage_automation_runs;
 pub mod users;
+pub mod webhooks;
 
 /// Marks the explicit tenant filter in a query.
 const TENANT_FILTER: &str = "/*tenant*/";

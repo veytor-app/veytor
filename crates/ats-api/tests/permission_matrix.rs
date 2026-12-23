@@ -32,6 +32,12 @@ enum Requirement {
     /// An organization permission on an Enterprise-only route: a caller who holds it gets
     /// `403 enterprise-feature` in the Community build, one who does not `403 forbidden`.
     EnterpriseOrganization(OrgPermission),
+    /// An organization permission checked before the object is looked up: `403` exactly when
+    /// the matrix denies it.
+    OrganizationLookup(OrgPermission),
+    /// An organization permission on a route that then verifies the current password: a holder
+    /// is refused for the password only.
+    OrganizationThenPassword(OrgPermission),
     /// A permission in the unit of the path, through `BusinessUnitScope` (an archived unit is
     /// `404` without `business_units.manage`).
     Unit(UnitPermission),
@@ -530,6 +536,12 @@ fn requirement(
             "/v1/public/organizations/nobody/jobs/{j}",
             None,
         ),
+        ("get", "/v1/public/organizations/{organization_slug}/jobs/{job_id}/application-form") => (
+            Nothing,
+            "GET",
+            "/v1/public/organizations/nobody/jobs/{j}/application-form",
+            None,
+        ),
         // Every signed-in user changes their own password; a wrong current one is `401`.
         ("post", "/v1/me/password") => (
             Nothing,
@@ -633,10 +645,39 @@ fn requirement(
             "/v1/portal/sessions",
             Some(json!({ "token": "unknown" })),
         ),
+        // Fast Apply confirmation (career-site spec §7.6): public, or for an applicant session
+        // only.
+        ("post", "/v1/portal/application-confirmations") => (
+            Nothing,
+            "POST",
+            "/v1/portal/application-confirmations",
+            Some(json!({ "token": "unknown" })),
+        ),
+        ("get", "/v1/portal/application-submissions") => {
+            (Nothing, "GET", "/v1/portal/application-submissions", None)
+        }
+        ("post", "/v1/portal/application-submissions/{submission_id}/confirmation") => (
+            Nothing,
+            "POST",
+            "/v1/portal/application-submissions/00000000-0000-4000-8000-000000000000/confirmation",
+            None,
+        ),
         ("delete", "/v1/portal/sessions/current") => {
             (Nothing, "DELETE", "/v1/portal/sessions/current", None)
         }
         // Sign-in by a one-time phone code (ADR 0010 section 5): public.
+        ("post", "/v1/public/organizations/{organization_slug}/jobs/{job_id}/applications") => (
+            Nothing,
+            "POST",
+            "/v1/public/organizations/nobody/jobs/{j}/applications",
+            None,
+        ),
+        ("post", "/v1/public/organizations/{organization_slug}/application-codes") => (
+            Nothing,
+            "POST",
+            "/v1/public/organizations/nobody/application-codes",
+            Some(json!({ "confirmation_token": "nobody" })),
+        ),
         ("post", "/v1/portal/codes") => (
             Nothing,
             "POST",
@@ -858,6 +899,45 @@ fn requirement(
             "/v1/privacy/code-channel",
             Some(json!({ "daily_ceiling": 100 })),
         ),
+        ("get", "/v1/privacy/confirmation-emails") => (
+            Organization(OrgPermission::PrivacyRead),
+            "GET",
+            "/v1/privacy/confirmation-emails",
+            None,
+        ),
+        ("put", "/v1/privacy/confirmation-emails") => (
+            Organization(OrgPermission::PrivacyManage),
+            "PUT",
+            "/v1/privacy/confirmation-emails",
+            Some(json!({ "daily_ceiling": 100 })),
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/intake-drops") => (
+            Unit(UnitPermission::ApplicationsRead),
+            "GET",
+            "/v1/business-units/{u}/jobs/{pj}/intake-drops",
+            None,
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents") => (
+            Unit(UnitPermission::CandidatesRead),
+            "GET",
+            "/v1/business-units/{u}/candidates/{c}/documents",
+            None,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents/{document_id}/download",
+        ) => (
+            Unit(UnitPermission::CandidatesRead),
+            "POST",
+            "/v1/business-units/{u}/candidates/{c}/documents/00000000-0000-0000-0000-000000000000/download",
+            None,
+        ),
+        ("post", "/v1/privacy/application-submission-erasures") => (
+            Organization(OrgPermission::PrivacyManage),
+            "POST",
+            "/v1/privacy/application-submission-erasures",
+            Some(json!({ "email": "matrix@example.com", "identity_checked": true })),
+        ),
         ("put", "/v1/privacy/code-channel/today") => (
             Organization(OrgPermission::PrivacyManage),
             "PUT",
@@ -912,10 +992,108 @@ fn requirement(
             "/v1/api-keys",
             Some(json!({ "name": "{k}", "grant": { "role": "admin" } })),
         ),
+        ("get", "/v1/me/mcp-keys") => (
+            Organization(OrgPermission::McpKeysManageOwn),
+            "GET",
+            "/v1/me/mcp-keys",
+            None,
+        ),
+        ("post", "/v1/me/mcp-keys") => (
+            OrganizationThenPassword(OrgPermission::McpKeysManageOwn),
+            "POST",
+            "/v1/me/mcp-keys",
+            Some(json!({
+                "name": "{k}",
+                "current_password": "wrong password",
+                // Thirty days after the test clock's start.
+                "expires_at": "2026-12-30T10:00:00Z",
+            })),
+        ),
+        ("delete", "/v1/me/mcp-keys/{mcp_key_id}") => (
+            OrganizationLookup(OrgPermission::McpKeysManageOwn),
+            "DELETE",
+            "/v1/me/mcp-keys/00000000-0000-4000-8000-000000000000",
+            None,
+        ),
+        ("get", "/v1/mcp-keys") => (
+            Organization(OrgPermission::ApiKeysManage),
+            "GET",
+            "/v1/mcp-keys",
+            None,
+        ),
+        ("delete", "/v1/mcp-keys/{mcp_key_id}") => (
+            OrganizationLookup(OrgPermission::ApiKeysManage),
+            "DELETE",
+            "/v1/mcp-keys/00000000-0000-4000-8000-000000000000",
+            None,
+        ),
+        // Every signed-in user may speak to `/mcp`; each tool checks its own permission.
+        ("post", "/mcp") => (
+            Nothing,
+            "POST",
+            "/mcp",
+            Some(json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" })),
+        ),
         ("delete", "/v1/api-keys/{api_key_id}") => (
             Organization(OrgPermission::ApiKeysManage),
             "DELETE",
             "/v1/api-keys/{key}",
+            None,
+        ),
+        ("get", "/v1/webhook-endpoints") => (
+            Organization(OrgPermission::WebhooksManage),
+            "GET",
+            "/v1/webhook-endpoints",
+            None,
+        ),
+        ("post", "/v1/webhook-endpoints") => (
+            Organization(OrgPermission::WebhooksManage),
+            "POST",
+            "/v1/webhook-endpoints",
+            Some(
+                json!({ "url": "https://hooks.example.com/matrix", "events": ["job.approval_requested"] }),
+            ),
+        ),
+        ("get", "/v1/webhook-endpoints/{endpoint_id}") => (
+            Organization(OrgPermission::WebhooksManage),
+            "GET",
+            "/v1/webhook-endpoints/{wh}",
+            None,
+        ),
+        ("patch", "/v1/webhook-endpoints/{endpoint_id}") => (
+            Organization(OrgPermission::WebhooksManage),
+            "PATCH",
+            "/v1/webhook-endpoints/{wh}",
+            Some(json!({ "description": "Matrix" })),
+        ),
+        ("delete", "/v1/webhook-endpoints/{endpoint_id}") => (
+            Organization(OrgPermission::WebhooksManage),
+            "DELETE",
+            "/v1/webhook-endpoints/{whd}",
+            None,
+        ),
+        ("post", "/v1/webhook-endpoints/{endpoint_id}/rotate-secret") => (
+            Organization(OrgPermission::WebhooksManage),
+            "POST",
+            "/v1/webhook-endpoints/{wh}/rotate-secret",
+            None,
+        ),
+        ("post", "/v1/webhook-endpoints/{endpoint_id}/test") => (
+            Organization(OrgPermission::WebhooksManage),
+            "POST",
+            "/v1/webhook-endpoints/{wh}/test",
+            None,
+        ),
+        ("get", "/v1/webhook-endpoints/{endpoint_id}/deliveries") => (
+            Organization(OrgPermission::WebhooksManage),
+            "GET",
+            "/v1/webhook-endpoints/{wh}/deliveries",
+            None,
+        ),
+        ("post", "/v1/webhook-endpoints/{endpoint_id}/deliveries/{delivery_id}/redeliver") => (
+            Organization(OrgPermission::WebhooksManage),
+            "POST",
+            "/v1/webhook-endpoints/{wh}/deliveries/{wd}/redeliver",
             None,
         ),
         _ => return None,
@@ -1138,6 +1316,36 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
     .expect("store LLM credentials");
     tx.commit().await.expect("commit");
 
+    // A webhook endpoint with a finished delivery to redeliver, and another one to delete.
+    let [webhook, deleted_webhook, event, delivery] = [(); 4].map(|()| uuid::Uuid::new_v4());
+    let mut tx = ats_core::testing::tenant_tx(&app.pool, tenant.id).await;
+    let creator = tenant.users[0].id.as_uuid();
+    let endpoint = "INSERT INTO webhook_endpoints (id, organization_id, url, events, \
+        secret_ciphertext, secret_rotated_at, created_by, created_at, updated_by, updated_at) \
+        VALUES ($1, talvoro_current_organization(), 'https://hooks.example.com/matrix', \
+        ARRAY['job.approval_requested'], '\\x00', now(), $2, now(), $2, now())";
+    let finished = "INSERT INTO webhook_deliveries (id, organization_id, endpoint_id, event_id, \
+        status, attempts, created_at) \
+        VALUES ($1, talvoro_current_organization(), $2, \
+        (SELECT id FROM webhook_events LIMIT 1), 'succeeded', 1, now())";
+    for (sql, first, second) in [
+        (endpoint, webhook, creator),
+        (endpoint, deleted_webhook, creator),
+        (
+            "INSERT INTO webhook_events (id, organization_id, type, data, created_at) \
+             SELECT $1, talvoro_current_organization(), 'webhook.test', '{}', now() \
+             WHERE $2::uuid IS NOT NULL",
+            event,
+            creator,
+        ),
+        (finished, delivery, webhook),
+    ] {
+        ats_core::testing::try_execute(&mut tx, sql, first, second)
+            .await
+            .expect("insert the webhook fixtures");
+    }
+    tx.commit().await.expect("commit");
+
     let pipeline_placeholders = |text: &str| {
         text.replace("{pj}", &pipeline.job_id.to_string())
             .replace("{pa}", &pipeline.application_id.to_string())
@@ -1174,6 +1382,9 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
             .replace("{revoked}", &invitations[1])
             .replace("{review}", &review)
             .replace("{key}", &tenant.api_key.to_string())
+            .replace("{wh}", &webhook.to_string())
+            .replace("{whd}", &deleted_webhook.to_string())
+            .replace("{wd}", &delivery.to_string())
             .replace("{account}", &account.to_string())
             .replace("{rev}", &revision.to_string());
         let body = body.map(|body| {
@@ -1230,6 +1441,26 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
             "{verb} {uri} as {:?} with {:?} (unit archived: {archived}): {} {}",
             user.role, user.memberships, response.status, diagnostic
         );
+        // A membership in an archived unit gives no organization permission of its own.
+        let holds = |permission| {
+            if permission == OrgPermission::McpKeysManageOwn {
+                let active: Vec<BusinessUnitRole> = user
+                    .memberships
+                    .iter()
+                    .filter(|(id, _)| {
+                        if **id == unit.id {
+                            !archived
+                        } else {
+                            tenant.units.iter().any(|u| u.id == **id && !u.archived)
+                        }
+                    })
+                    .map(|(_, role)| *role)
+                    .collect();
+                spec_matrix::user_holds(user.role, &active, permission)
+            } else {
+                holds(permission)
+            }
+        };
         match needs {
             Requirement::Nothing => assert_ne!(response.status, 403, "{what}"),
             Requirement::EnterpriseFeature => assert_eq!(response.status, 403, "{what}"),
@@ -1237,8 +1468,13 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
             Requirement::Organization(permission) if holds(permission) => {
                 assert!(response.status.is_success(), "{what}");
             }
-            Requirement::Organization(permission) => {
+            Requirement::Organization(permission) | Requirement::OrganizationLookup(permission) => {
                 assert_eq!(response.status == 403, !holds(permission), "{what}");
+            }
+            Requirement::OrganizationThenPassword(permission) => {
+                let denied =
+                    response.status == 403 && response.json()["code"] != "password-required";
+                assert_eq!(denied, !holds(permission), "{what}");
             }
             Requirement::EnterpriseOrganization(permission) => {
                 assert_eq!(response.status, 403, "{what}");
@@ -1288,6 +1524,11 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                                 "POST",
                                 "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/privacy-notice",
                             ) => 200,
+                            // The matrix names no stored document.
+                            (
+                                "POST",
+                                "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents/{document_id}/download",
+                            ) => 404,
                             ("POST", _) => 201,
                             _ => 200,
                         };

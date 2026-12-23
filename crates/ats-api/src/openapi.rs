@@ -22,14 +22,18 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use crate::app::AppState;
+use axum::extract::DefaultBodyLimit;
+use utoipa_axum::router::UtoipaMethodRouterExt;
+
 use crate::error::{PROBLEM_JSON, ProblemDetails};
 use crate::health;
 use crate::routes::{
-    ai_audit_logs, api_keys, audit_logs, auth, business_units, candidate_exports, candidates,
-    career_site, code_channel, compliance_exports, countries, erasure, files, invitations,
-    job_workflow, jobs, license, llm_credentials, messaging_accounts, organization, password_reset,
-    phone_enrollment, pipeline, portal, portal_codes, privacy_requests, public_jobs,
-    recorded_requests, recovery_code, roles, scorecards, screening_questions, sso, users,
+    ai_audit_logs, api_keys, application_submissions, audit_logs, auth, business_units,
+    candidate_exports, candidates, career_site, code_channel, compliance_exports, countries,
+    erasure, fast_apply, files, invitations, job_workflow, jobs, license, llm_credentials,
+    mcp_keys, messaging_accounts, organization, password_reset, phone_enrollment, pipeline, portal,
+    portal_codes, privacy_requests, public_jobs, recorded_requests, recovery_code, roles,
+    scorecards, screening_questions, sso, staff_intake, submission_erasure, users, webhooks,
 };
 
 /// The fixed parts of the document. The version is the API contract's version, written here by
@@ -158,6 +162,13 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(career_site::get_public_career_site))
         .routes(routes!(public_jobs::list_public_jobs))
         .routes(routes!(public_jobs::get_public_job))
+        .routes(routes!(fast_apply::get_application_form))
+        .routes(
+            routes!(fast_apply::submit_application).layer(DefaultBodyLimit::max(
+                fast_apply::MAX_APPLICATION_BODY_BYTES,
+            )),
+        )
+        .routes(routes!(fast_apply::request_application_code))
         .routes(routes!(job_workflow::submit_job))
         .routes(routes!(job_workflow::withdraw_job))
         .routes(routes!(job_workflow::approve_job))
@@ -180,6 +191,27 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(invitations::accept_invitation))
         .routes(routes!(api_keys::list_api_keys, api_keys::create_api_key))
         .routes(routes!(api_keys::revoke_api_key))
+        .routes(routes!(
+            mcp_keys::list_my_mcp_keys,
+            mcp_keys::create_mcp_key
+        ))
+        .routes(routes!(mcp_keys::revoke_my_mcp_key))
+        .routes(routes!(mcp_keys::list_mcp_keys))
+        .routes(routes!(mcp_keys::revoke_mcp_key))
+        .routes(routes!(crate::mcp::transport::mcp))
+        .routes(routes!(
+            webhooks::list_webhook_endpoints,
+            webhooks::create_webhook_endpoint
+        ))
+        .routes(routes!(
+            webhooks::get_webhook_endpoint,
+            webhooks::update_webhook_endpoint,
+            webhooks::delete_webhook_endpoint
+        ))
+        .routes(routes!(webhooks::rotate_webhook_secret))
+        .routes(routes!(webhooks::test_webhook_endpoint))
+        .routes(routes!(webhooks::list_webhook_deliveries))
+        .routes(routes!(webhooks::redeliver_webhook))
         .routes(routes!(users::list_users))
         .routes(routes!(users::update_user))
         .routes(routes!(users::replace_user_memberships))
@@ -193,6 +225,15 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(portal_codes::recover_portal_code))
         .routes(routes!(portal_codes::select_portal_code_unit))
         .routes(routes!(portal::delete_current_portal_session))
+        .routes(routes!(
+            application_submissions::redeem_application_confirmation
+        ))
+        .routes(routes!(
+            application_submissions::list_application_submissions
+        ))
+        .routes(routes!(
+            application_submissions::confirm_application_submission
+        ))
         .routes(routes!(portal::get_portal_me))
         .routes(routes!(portal::put_portal_consent))
         .routes(routes!(portal::get_portal_consent_receipt))
@@ -205,6 +246,14 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(privacy_requests::list_unit_requests))
         .routes(routes!(privacy_requests::list_requests))
         .routes(routes!(privacy_requests::resolve_request))
+        .routes(routes!(submission_erasure::erase_application_submissions))
+        .routes(routes!(
+            staff_intake::get_confirmation_emails,
+            staff_intake::update_confirmation_emails
+        ))
+        .routes(routes!(staff_intake::get_job_intake_drops))
+        .routes(routes!(staff_intake::list_candidate_documents))
+        .routes(routes!(staff_intake::download_candidate_document))
         .routes(routes!(recorded_requests::identity_check))
         .routes(routes!(recorded_requests::record_request))
         .routes(routes!(recorded_requests::record_withdrawal))
@@ -255,7 +304,6 @@ pub fn document() -> utoipa::openapi::OpenApi {
     );
     document.merge(crate::pipeline_contract::document());
     crate::pipeline_contract::enforce_automation_input_schema(&mut document);
-    crate::fast_apply_contract::add_to(&mut document);
     crate::referral_contract::add_to(&mut document);
     for item in document.paths.paths.values_mut() {
         for operation in [
@@ -320,6 +368,15 @@ pub fn to_json() -> String {
     let value = serde_json::to_value(document()).expect("the OpenAPI document always serializes");
     let mut text =
         serde_json::to_string_pretty(&sorted(value)).expect("a JSON value always serializes");
+    text.push('\n');
+    text
+}
+
+/// The MCP tool catalog (`tools/list`'s result) as canonical JSON, committed as
+/// `openapi/mcp-tools.json` (MCP spec §7.2).
+pub fn mcp_tools_json() -> String {
+    let mut text = serde_json::to_string_pretty(&sorted(crate::mcp::registry::catalog()))
+        .expect("a JSON value always serializes");
     text.push('\n');
     text
 }

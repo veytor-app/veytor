@@ -29,9 +29,12 @@ use crate::ids::{CandidateId, ConsentId, PortalSessionId, UserId};
 use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject, TraceId};
 use crate::privacy::consents::{ConsentAction, ConsentRecord, next_occurred_at};
 use crate::privacy::jobs::{self, DeleteObjects, DeleteObjectsJob};
-use crate::privacy::registry::{CandidateDataProvider, CandidateRef, PROVIDERS, PrivacyError};
+use crate::privacy::registry::{
+    CandidateDataProvider, CandidateRef, CurrentKeys, PROVIDERS, PrivacyError,
+};
 use crate::privacy::requests::{PrivacyRequest, RequestKind, RequestStatus, RequestedBy};
 use crate::repo;
+use crate::repo::candidates::Candidate;
 use crate::storage::ObjectKey;
 use crate::tenancy::TenantTx;
 
@@ -308,7 +311,7 @@ impl Erasure {
                     reference,
                     &request,
                     &Requester::Retention,
-                    candidate.phone.as_deref(),
+                    &candidate,
                     trace_id,
                 )
                 .await?;
@@ -349,6 +352,7 @@ impl Erasure {
                         .ok_or_else(|| {
                             DbError::Query("an open erasure changed under its lock".into())
                         })?;
+                note_phone_submissions(tx, reference, request.id).await?;
                 withdraw_active_consents(tx, reference, &requester, trace_id.clone()).await?;
                 audit(
                     tx,
@@ -365,14 +369,7 @@ impl Erasure {
                 return Ok(ErasureReceipt::of(&request)?);
             }
             let completed = self
-                .execute(
-                    tx,
-                    reference,
-                    &request,
-                    &requester,
-                    candidate.phone.as_deref(),
-                    trace_id,
-                )
+                .execute(tx, reference, &request, &requester, &candidate, trace_id)
                 .await?;
             return Ok(ErasureReceipt::of(&completed)?);
         }
@@ -397,9 +394,11 @@ impl Erasure {
             created_at: now,
             completed_at: hold.is_none().then_some(now),
             intake: crate::privacy::requests::Intake::default(),
+            completeness: None,
         };
         repo::privacy_requests::insert(tx, &request).await?;
         if let Some(hold_until) = hold {
+            note_phone_submissions(tx, reference, request.id).await?;
             withdraw_active_consents(tx, reference, &requester, trace_id.clone()).await?;
             audit(
                 tx,
@@ -416,14 +415,7 @@ impl Erasure {
             return Ok(ErasureReceipt::of(&request)?);
         }
         let completed = self
-            .execute(
-                tx,
-                reference,
-                &request,
-                &requester,
-                candidate.phone.as_deref(),
-                trace_id,
-            )
+            .execute(tx, reference, &request, &requester, &candidate, trace_id)
             .await?;
         Ok(ErasureReceipt::of(&completed)?)
     }
@@ -436,16 +428,22 @@ impl Erasure {
         reference: &CandidateRef,
         request: &PrivacyRequest,
         requester: &Requester,
-        phone: Option<&str>,
+        candidate: &Candidate,
         trace_id: Option<TraceId>,
     ) -> Result<PrivacyRequest, PrivacyError> {
         // The candidate is already locked. Retention batches pre-acquire all their number
         // locks in ascending order, so this acquisition is reentrant in those transactions.
-        repo::number_locks::lock(tx, &self.keys, phone).await?;
+        repo::number_locks::lock(tx, &self.keys, candidate.phone.as_deref()).await?;
         let organization = tx.organization_id().as_uuid();
+        let current = CurrentKeys::of(
+            &self.keys,
+            tx.organization_id(),
+            candidate.email.as_deref(),
+            candidate.phone.as_deref(),
+        );
         let mut keys = BTreeSet::<ObjectKey>::new();
         for provider in self.providers {
-            for key in provider.erase(tx, reference).await? {
+            for key in provider.erase(tx, reference, &current).await? {
                 if !key.belongs_to(organization) {
                     return Err(DbError::Query(
                         "a candidate data provider returned another organization's object".into(),
@@ -474,6 +472,7 @@ impl Erasure {
             .await?
             .ok_or_else(|| DbError::Query("a scheduled erasure changed under its lock".into()))?
         };
+        note_phone_submissions(tx, reference, request.id).await?;
         let objects = keys.len() as u64;
         let event = match requester {
             Requester::Retention if request.requested_by == RequestedBy::System => {
@@ -497,6 +496,26 @@ impl Erasure {
         .await?;
         Ok(request)
     }
+}
+
+/// What every erasure says about the submissions it cannot reach, whatever the data (career site
+/// and Fast Apply §5.7).
+pub const UNCONFIRMED_PHONE_NOTICE: &str = "This request does not erase unconfirmed phone \
+submissions. A phone submission that is not confirmed within 48 hours of its submission is \
+deleted within 72 hours of its submission, and its file is queued for deletion.";
+
+async fn note_phone_submissions(
+    tx: &mut TenantTx,
+    reference: &CandidateRef,
+    request_id: Uuid,
+) -> Result<(), DbError> {
+    repo::privacy_requests::set_response(
+        tx,
+        reference.business_unit_id,
+        request_id,
+        UNCONFIRMED_PHONE_NOTICE,
+    )
+    .await
 }
 
 /// Writes a `withdrawn` row for every pair whose latest row is a grant that has not expired, with

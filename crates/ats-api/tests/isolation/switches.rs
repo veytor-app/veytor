@@ -61,7 +61,7 @@ use crate::common::{self, AuthApp, TestResponse};
 
 /// The steps of the pass, in order: one documented operation each, its path as documented. A
 /// step's request fills the path's parameters from what the caller's earlier steps created.
-pub const SWITCH_STEPS: [(&str, &str); 74] = [
+pub const SWITCH_STEPS: [(&str, &str); 86] = [
     ("get", "/v1/organization"),
     ("patch", "/v1/organization"),
     ("get", "/v1/me"),
@@ -203,6 +203,19 @@ pub const SWITCH_STEPS: [(&str, &str); 74] = [
     ("post", "/v1/users/{user_id}/reactivate"),
     ("post", "/v1/api-keys"),
     ("delete", "/v1/api-keys/{api_key_id}"),
+    ("post", "/v1/me/mcp-keys"),
+    ("get", "/v1/me/mcp-keys"),
+    ("delete", "/v1/me/mcp-keys/{mcp_key_id}"),
+    // A second key, for the administrator's routes.
+    ("post", "/v1/me/mcp-keys"),
+    ("get", "/v1/mcp-keys"),
+    ("delete", "/v1/mcp-keys/{mcp_key_id}"),
+    ("post", "/mcp"),
+    ("post", "/v1/webhook-endpoints"),
+    ("patch", "/v1/webhook-endpoints/{endpoint_id}"),
+    ("post", "/v1/webhook-endpoints/{endpoint_id}/rotate-secret"),
+    ("post", "/v1/webhook-endpoints/{endpoint_id}/test"),
+    ("delete", "/v1/webhook-endpoints/{endpoint_id}"),
     ("put", "/v1/llm-credentials"),
     ("delete", "/v1/llm-credentials"),
     ("put", "/v1/sso/oidc"),
@@ -240,6 +253,16 @@ pub const SWITCH_STEPS: [(&str, &str); 74] = [
 pub const SWITCH_EXCLUSIONS: &[(&str, &str, &str)] = &[
     (
         "post",
+        "/v1/portal/application-confirmations",
+        "Public, scoped by the link alone: the operations pass covers it, fast_apply_apply its writes.",
+    ),
+    (
+        "post",
+        "/v1/portal/application-submissions/{submission_id}/confirmation",
+        "Scoped by an applicant session alone: the operations pass covers foreign IDs, fast_apply_confirmation its writes.",
+    ),
+    (
+        "post",
         "/v1/compliance-exports",
         "Enterprise only: the Community build refuses before it reads, the Enterprise tests cover its isolation.",
     ),
@@ -270,6 +293,16 @@ pub const SWITCH_EXCLUSIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "post",
+        "/v1/public/organizations/{organization_slug}/jobs/{job_id}/applications",
+        "Public and multipart: the fast_apply_apply and fast_apply_intake tests cover its tenant rows.",
+    ),
+    (
+        "post",
+        "/v1/public/organizations/{organization_slug}/application-codes",
+        "Public: the fast_apply_apply and identity_delivery tests cover its tenant rows.",
+    ),
+    (
+        "post",
         "/v1/portal/codes",
         "Public and needs a code channel: the portal_codes and identity_issue tests cover its tenant rows.",
     ),
@@ -289,9 +322,24 @@ pub const SWITCH_EXCLUSIONS: &[(&str, &str, &str)] = &[
         "Public and needs a verified code: the identity_verify and portal_codes tests cover its tenant rows.",
     ),
     (
+        "post",
+        "/v1/privacy/application-submission-erasures",
+        "No path ID, scoped by the session's organization: fast_apply_apply covers the write and the scope.",
+    ),
+    (
         "put",
         "/v1/privacy/code-channel",
         "Organization-level settings with no path ID: code_channel covers the write, tenancy the row-level security of organizations.",
+    ),
+    (
+        "put",
+        "/v1/privacy/confirmation-emails",
+        "Organization-level setting with no path ID: fast_apply_apply covers the write, tenancy the row-level security of organizations.",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents/{document_id}/download",
+        "Writes one audit row for a document only a confirmation creates: fast_apply_apply covers it, the isolation pass its foreign IDs.",
     ),
     (
         "put",
@@ -302,6 +350,11 @@ pub const SWITCH_EXCLUSIONS: &[(&str, &str, &str)] = &[
         "post",
         "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/consents/{purpose}/withdrawal",
         "Withdraws a consent for a candidate: the operations pass covers foreign IDs, recorded_withdrawal its write.",
+    ),
+    (
+        "post",
+        "/v1/webhook-endpoints/{endpoint_id}/deliveries/{delivery_id}/redeliver",
+        "Needs a finished delivery: the operations pass covers foreign IDs, webhooks its write.",
     ),
 ];
 
@@ -339,6 +392,8 @@ struct Caller {
     /// The job's pending approval, as the last submission returned it.
     approval: Option<String>,
     api_key: Option<String>,
+    mcp_key: Option<String>,
+    webhook: Option<String>,
     account: Option<String>,
     /// The career site revision the manual save made.
     revision: Option<String>,
@@ -732,6 +787,8 @@ impl Caller {
             ("{opening_id}", &self.target_opening, "target opening"),
             ("{revision_id}", &self.revision, "revision"),
             ("{api_key_id}", &self.api_key, "API key"),
+            ("{mcp_key_id}", &self.mcp_key, "MCP key"),
+            ("{endpoint_id}", &self.webhook, "webhook endpoint"),
             ("{account_id}", &self.account, "messaging account"),
             ("{invitation_id}", &self.invitation, "invitation"),
             ("{user_id}", &self.invitee, "invitee"),
@@ -857,6 +914,8 @@ async fn run_switch_pass(
             target_opening: None,
             approval: None,
             api_key: None,
+            mcp_key: None,
+            webhook: None,
             account: None,
             revision: None,
             invitation: None,
@@ -956,6 +1015,20 @@ async fn switch(
             names.get_mut(&own_id).unwrap().0 = name.clone();
             (Auth::Staff, Some(json!({ "name": name })), 200)
         }
+        ("post", "/v1/webhook-endpoints") => (
+            Auth::Staff,
+            Some(json!({
+                "url": "https://hooks.example.com/switch",
+                "events": ["job.approval_requested"],
+            })),
+            201,
+        ),
+        ("patch", "/v1/webhook-endpoints/{endpoint_id}") => {
+            (Auth::Staff, Some(json!({ "description": "Switched" })), 200)
+        }
+        ("post", "/v1/webhook-endpoints/{endpoint_id}/rotate-secret") => (Auth::Staff, None, 200),
+        ("post", "/v1/webhook-endpoints/{endpoint_id}/test") => (Auth::Staff, None, 202),
+        ("delete", "/v1/webhook-endpoints/{endpoint_id}") => (Auth::Staff, None, 204),
         ("post", "/v1/business-units") => (
             Auth::Staff,
             Some(json!({ "name": format!("Switch {n} {}", caller.index), "country_code": "US" })),
@@ -974,7 +1047,25 @@ async fn switch(
         | ("post", "/v1/users/{user_id}/deactivate")
         | ("post", "/v1/users/{user_id}/reactivate")
         | ("post", "/v1/ai-audit-logs/verify") => (Auth::Staff, None, 200),
-        ("delete", "/v1/api-keys/{api_key_id}")
+        ("get", "/v1/me/mcp-keys") | ("get", "/v1/mcp-keys") => (Auth::Staff, None, 200),
+        ("post", "/v1/me/mcp-keys") => (
+            Auth::Staff,
+            Some(json!({
+                "name": "Tenant switch agent",
+                "current_password": PASSWORDS[0],
+                // Thirty days after the test clock's start.
+                "expires_at": "2026-12-30T10:00:00Z",
+            })),
+            201,
+        ),
+        ("post", "/mcp") => (
+            Auth::Staff,
+            Some(json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" })),
+            200,
+        ),
+        ("delete", "/v1/me/mcp-keys/{mcp_key_id}")
+        | ("delete", "/v1/mcp-keys/{mcp_key_id}")
+        | ("delete", "/v1/api-keys/{api_key_id}")
         | ("delete", "/v1/invitations/{invitation_id}")
         | ("delete", "/v1/llm-credentials")
         | ("delete", "/v1/auth/sessions/current") => (Auth::Staff, None, 204),
@@ -1519,6 +1610,33 @@ async fn switch(
     // A deletion may leave no row.
     let mut may_be_gone = false;
     match (method, path) {
+        ("post", "/v1/webhook-endpoints") => {
+            let id = json["id"].as_str().expect("an endpoint ID").to_owned();
+            caller.created.insert(id.clone());
+            caller.webhook = Some(id.clone());
+            stored = Some(("webhook_endpoints", "id", id));
+        }
+        ("patch", "/v1/webhook-endpoints/{endpoint_id}")
+        | ("post", "/v1/webhook-endpoints/{endpoint_id}/rotate-secret") => {
+            let id = Caller::id(&caller.webhook, "webhook endpoint");
+            assert_eq!(json["id"], id.as_str(), "{what}");
+            stored = Some(("webhook_endpoints", "id", id));
+        }
+        ("post", "/v1/webhook-endpoints/{endpoint_id}/test") => {
+            let id = json["delivery_id"]
+                .as_str()
+                .expect("a delivery ID")
+                .to_owned();
+            caller.created.insert(id.clone());
+            stored = Some(("webhook_deliveries", "id", id));
+        }
+        ("delete", "/v1/webhook-endpoints/{endpoint_id}") => {
+            let id = Caller::id(&caller.webhook, "webhook endpoint");
+            let left = rows_where(&app.pool, "webhook_endpoints", "id", &id).await;
+            assert!(left.is_empty(), "the endpoint is deleted: {what}");
+            may_be_gone = true;
+            stored = Some(("webhook_endpoints", "id", id));
+        }
         ("post", "/v1/api-keys") => {
             let key = &json["api_key"];
             let id = key["id"].as_str().expect("an API key ID").to_owned();
@@ -1530,6 +1648,24 @@ async fn switch(
         ("delete", "/v1/api-keys/{api_key_id}") => {
             stored = Some(("api_keys", "id", Caller::id(&caller.api_key, "API key")));
         }
+        ("post", "/v1/me/mcp-keys") => {
+            let id = json["id"].as_str().expect("an MCP key ID").to_owned();
+            caller.created.insert(id.clone());
+            caller.mcp_key = Some(id.clone());
+            stored = Some(("api_keys", "id", id));
+        }
+        ("get", "/v1/me/mcp-keys") | ("get", "/v1/mcp-keys") => {
+            let items = json["items"].as_array().expect("MCP keys");
+            let listed = Caller::id(&caller.mcp_key, "MCP key");
+            assert!(
+                items.iter().any(|key| key["id"] == listed.as_str()),
+                "{what}"
+            );
+        }
+        ("delete", "/v1/me/mcp-keys/{mcp_key_id}") | ("delete", "/v1/mcp-keys/{mcp_key_id}") => {
+            stored = Some(("api_keys", "id", Caller::id(&caller.mcp_key, "MCP key")));
+        }
+        ("post", "/mcp") => assert_eq!(json["result"], json!({}), "{what}"),
         ("get", "/v1/organization") | ("patch", "/v1/organization") => organization_is_own(&json),
         ("get", "/v1/me") => {
             assert_eq!(json["user"]["id"], caller.owner.to_string(), "{what}");
@@ -2671,6 +2807,20 @@ async fn switch(
             assert!(
                 !row["revoked_at"].is_null(),
                 "the API key is revoked: {what}"
+            );
+        }
+        ("delete", "/v1/me/mcp-keys/{mcp_key_id}") | ("delete", "/v1/mcp-keys/{mcp_key_id}") => {
+            let row = one_row(
+                &app.pool,
+                "api_keys",
+                "id",
+                &Caller::id(&caller.mcp_key, "MCP key"),
+                &what,
+            )
+            .await;
+            assert!(
+                !row["revoked_at"].is_null(),
+                "the MCP key is revoked: {what}"
             );
         }
         ("put", "/v1/llm-credentials") => {

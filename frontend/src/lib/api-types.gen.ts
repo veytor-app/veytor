@@ -21,6 +21,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/mcp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Call the MCP server.
+         * @description One JSON-RPC 2.0 message per request (Streamable HTTP, stateless). Authenticate with an MCP
+         *     key in `Authorization: Bearer`, or with a session. Methods: `initialize`,
+         *     `notifications/initialized`, `ping`, `tools/list`, and `tools/call`. The tools are in
+         *     `openapi/mcp-tools.json`. At most 120 `tools/call` requests per minute per key or user.
+         */
+        post: operations["mcp"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/openapi.json": {
         parameters: {
             query?: never;
@@ -558,7 +581,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Fast Apply contract preview. Requires candidates.read. */
+        /**
+         * A candidate's documents, newest first.
+         * @description Requires `candidates.read`.
+         */
         get: operations["listCandidateDocuments"];
         put?: never;
         post?: never;
@@ -577,7 +603,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Fast Apply contract preview. Requires candidates.read. */
+        /**
+         * A signed URL that reads one document for 5 minutes.
+         * @description Requires `candidates.read`, and a viewer who is not masked.
+         */
         post: operations["downloadCandidateDocument"];
         delete?: never;
         options?: never;
@@ -1008,7 +1037,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Fast Apply contract preview. Requires applications.read. */
+        /**
+         * How many submissions to a job were dropped, and whether today's email ceiling was reached.
+         * @description Requires `applications.read`.
+         */
         get: operations["getJobIntakeDrops"];
         put?: never;
         post?: never;
@@ -1798,6 +1830,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/mcp-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the organization's MCP keys.
+         * @description Needs `api_keys.manage`.
+         */
+        get: operations["listMcpKeys"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/mcp-keys/{mcp_key_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke any MCP key of the organization.
+         * @description Idempotent. Needs `api_keys.manage`.
+         */
+        delete: operations["revokeMcpKey"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me": {
         parameters: {
             query?: never;
@@ -1814,6 +1886,52 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/mcp-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List your MCP keys.
+         * @description Needs `mcp_keys.manage_own`.
+         */
+        get: operations["listMyMcpKeys"];
+        put?: never;
+        /**
+         * Create an MCP key.
+         * @description The key acts as the signed-in user, on `/mcp` only, until it expires or is revoked. Returns
+         *     the full key in this response only. Needs `mcp_keys.manage_own` and the current password; a
+         *     wrong one counts toward the sign-in limits. The user is told by email.
+         */
+        post: operations["createMcpKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/mcp-keys/{mcp_key_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke one of your MCP keys.
+         * @description Idempotent. Needs `mcp_keys.manage_own`.
+         */
+        delete: operations["revokeMyMcpKey"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1950,7 +2068,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Fast Apply contract preview. Requires Origin. */
+        /** Open the session of an application's confirmation link. It confirms nothing. */
         post: operations["redeemApplicationConfirmation"];
         delete?: never;
         options?: never;
@@ -1965,7 +2083,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Fast Apply contract preview. Requires a confirmation session, or a portal session opened by an email link. */
+        /**
+         * List the applications waiting for confirmation under the proven email.
+         * @description Requires a confirmation session, or a portal session opened by an email link.
+         */
         get: operations["listApplicationSubmissions"];
         put?: never;
         post?: never;
@@ -1984,7 +2105,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Fast Apply contract preview. Requires a confirmation session, or a portal session opened by an email link. Requires Origin. */
+        /**
+         * Confirm one application with the email it was made under.
+         * @description Requires a confirmation session, or a portal session opened by an email link. Idempotent.
+         */
         post: operations["confirmApplicationSubmission"];
         delete?: never;
         options?: never;
@@ -2092,8 +2216,6 @@ export interface paths {
          *     `__Host-talvoro_portal` cookie. For a number held in several units it opens none and lists the
          *     units, each with a selection token. Every failure is the same `422 code.invalid`: a wrong,
          *     expired, used, exhausted, revoked, throttled or unknown code, and one that was never sent.
-         *
-         *     Contract preview: the code of a Fast Apply submission confirms it, answers with `ApplicationConfirmation`, and sets no portal cookie.
          */
         post: operations["verifyPortalCode"];
         delete?: never;
@@ -2331,10 +2453,10 @@ export interface paths {
         put?: never;
         post?: never;
         /**
-         * Sign out of the privacy portal.
-         * @description Ends the current portal session and clears the cookie. Without a valid portal session it
-         *     still returns `204` and clears the cookie; a staff session is never touched. The request must
-         *     carry `Origin` equal to the public origin.
+         * Sign out of the privacy portal and of the application confirmation page.
+         * @description Ends every applicant session the request's cookies name, the portal's and the confirmation's,
+         *     and clears both cookies. Without a valid session it still returns `204`; a staff session is
+         *     never touched. The request must carry `Origin` equal to the public origin.
          */
         delete: operations["deleteCurrentPortalSession"];
         options?: never;
@@ -2368,7 +2490,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Fast Apply contract preview. Requires a user session with organization-wide privacy.manage. */
+        /**
+         * Delete the unconfirmed submissions a person sent under an email, in every unit.
+         * @description Phone submissions are not selected: a number can be shared, so they expire on their own.
+         */
         post: operations["eraseApplicationSubmissions"];
         delete?: never;
         options?: never;
@@ -2433,9 +2558,15 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Fast Apply contract preview. Requires privacy.read. */
+        /**
+         * Today's confirmation emails against the organization's daily ceiling.
+         * @description Requires `privacy.read`.
+         */
         get: operations["getConfirmationEmails"];
-        /** @description Fast Apply contract preview. Requires privacy.manage. */
+        /**
+         * Change the daily confirmation email ceiling, from 100 to 100,000.
+         * @description Requires `privacy.manage`.
+         */
         put: operations["updateConfirmationEmails"];
         post?: never;
         delete?: never;
@@ -2453,7 +2584,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Fast Apply contract preview. Public. Requires Origin. */
+        /**
+         * Send a new code for a phone submission.
+         * @description Public: no credential. The answer has the same form whether or not a code is sent.
+         */
         post: operations["requestApplicationCode"];
         delete?: never;
         options?: never;
@@ -2551,7 +2685,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Fast Apply contract preview. Public. */
+        /**
+         * The application form of an open job.
+         * @description Public: no credential. A job in any status but `open`, another organization's job, an unknown
+         *     job, and an unknown organization all get the same `404`.
+         */
         get: operations["getApplicationForm"];
         put?: never;
         post?: never;
@@ -2570,7 +2708,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Fast Apply contract preview. Public. Requires Origin. */
+        /**
+         * Apply for an open job.
+         * @description Public: no credential. The request must carry `Origin` equal to the public origin. Every
+         *     `202` has the same form, whatever exists.
+         */
         post: operations["submitApplication"];
         delete?: never;
         options?: never;
@@ -2732,6 +2874,114 @@ export interface paths {
          *     Only a user session issues or manages an `owner` or `admin` invitation, or changes or ends an owner or an admin: an API key acts on `member` users and `member` invitations only (spec §6.2).
          */
         post: operations["reactivateUser"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/webhook-endpoints": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the webhook endpoints. */
+        get: operations["listWebhookEndpoints"];
+        put?: never;
+        /** Create a webhook endpoint. */
+        post: operations["createWebhookEndpoint"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/webhook-endpoints/{endpoint_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read a webhook endpoint. */
+        get: operations["getWebhookEndpoint"];
+        put?: never;
+        post?: never;
+        /** Delete a webhook endpoint. */
+        delete: operations["deleteWebhookEndpoint"];
+        options?: never;
+        head?: never;
+        /**
+         * Change a webhook endpoint.
+         * @description Disabling cancels the pending deliveries; enabling again does not resume them.
+         */
+        patch: operations["updateWebhookEndpoint"];
+        trace?: never;
+    };
+    "/v1/webhook-endpoints/{endpoint_id}/deliveries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The delivery log of an endpoint. */
+        get: operations["listWebhookDeliveries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/webhook-endpoints/{endpoint_id}/deliveries/{delivery_id}/redeliver": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send one delivery again. */
+        post: operations["redeliverWebhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/webhook-endpoints/{endpoint_id}/rotate-secret": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Replace a webhook signing secret. */
+        post: operations["rotateWebhookSecret"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/webhook-endpoints/{endpoint_id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send a test event. */
+        post: operations["testWebhookEndpoint"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3383,6 +3633,7 @@ export interface components {
         /** @description The schema of the document assembled by the registered candidate data providers. */
         CandidateExport: {
             ai_evaluations: components["schemas"]["ExportEvaluation"][];
+            application_submissions: components["schemas"]["ExportSubmission"][];
             applications: components["schemas"]["ExportApplication"][];
             candidate: components["schemas"]["ExportCandidate"];
             consents: components["schemas"]["ExportConsent"][];
@@ -3392,8 +3643,11 @@ export interface components {
             format: string;
             /** Format: date-time */
             generated_at: string;
+            omitted: components["schemas"]["ExportOmission"][];
             requests: components["schemas"]["ExportRequest"][];
             scorecards: components["schemas"]["ScorecardExport"];
+            /** @description `complete`, or `partial` when `omitted` says what was left out. */
+            status: string;
             /** Format: int32 */
             version: number;
         };
@@ -4011,6 +4265,18 @@ export interface components {
             title: string;
             workplace_type?: null | components["schemas"]["WorkplaceTypeName"];
         };
+        /** @description A new MCP key. */
+        CreateMcpKey: {
+            /** @description The signed-in user's password. */
+            current_password: string;
+            /**
+             * Format: date-time
+             * @description An RFC 3339 timestamp after now and at most 90 days ahead.
+             */
+            expires_at: string;
+            /** @description 1 to 80 characters after trimming. Names need not be unique. */
+            name: string;
+        };
         /** @description An account to create. */
         CreateMessagingAccount: {
             /**
@@ -4064,6 +4330,15 @@ export interface components {
             /** @description Reference from the displayed overview; required after session authentication. */
             session_reference: string;
         };
+        CreateWebhookEndpoint: {
+            /** @description At most 200 characters. */
+            description?: string | null;
+            /** @description Default `true`. */
+            enabled?: boolean | null;
+            events: string[];
+            /** @description An absolute `https` URL of at most 2,048 characters. */
+            url: string;
+        };
         /** @description A created API key and the full key, shown this once. */
         CreatedApiKey: {
             api_key: components["schemas"]["ApiKeyBody"];
@@ -4081,6 +4356,20 @@ export interface components {
              */
             id: string;
             kind: components["schemas"]["PrincipalKind"];
+        };
+        /** @description A created MCP key with the full key, shown this once. */
+        CreatedMcpKey: {
+            /** Format: date-time */
+            created_at: string;
+            /** @description `tlv_<key_id>`: identifies the key and cannot authenticate. */
+            display_prefix: string;
+            /** Format: date-time */
+            expires_at: string;
+            /** Format: uuid */
+            id: string;
+            /** @description `tlv_<key_id>_<secret>`, returned only in this response. */
+            key: string;
+            name: string;
         };
         /** @description A created account. `verify_token` is shown in this response only. */
         CreatedMessagingAccount: components["schemas"]["MessagingAccount"] & {
@@ -4112,7 +4401,7 @@ export interface components {
              * Format: uuid
              * @description Assigned when missing; keep it to keep the criterion's identity.
              */
-            id?: string;
+            id?: string | null;
             must_have?: boolean;
             /** @description 1 to 120 characters after trimming. */
             name: string;
@@ -4209,6 +4498,8 @@ export interface components {
              * @description When a scheduled erasure runs: the end of the legal hold. Absent otherwise.
              */
             execute_after?: string | null;
+            /** @description What this erasure does not reach. The same sentence whatever the data. */
+            notice: string;
             /**
              * Format: uuid
              * @description The erasure request in the privacy request register.
@@ -4260,6 +4551,11 @@ export interface components {
         };
         /** @enum {string} */
         EuAiActPack: "eu_ai_act";
+        ExportAnswer: {
+            /** @description `yes` or `no`. */
+            answer: string;
+            question: string;
+        };
         ExportApplication: {
             job_title: string;
             stage_history: components["schemas"]["ExportStageTransition"][];
@@ -4320,6 +4616,8 @@ export interface components {
             kind: string;
             /** Format: int64 */
             size_bytes: number;
+            /** Format: date-time */
+            submission_confirmed_at: string;
             /** @description Signed URL valid for one hour. */
             url: string;
         };
@@ -4337,6 +4635,14 @@ export interface components {
             sha256: string;
             /** Format: int32 */
             version: number;
+        };
+        ExportOmission: {
+            /** Format: int64 */
+            count: number;
+            /** @description `confirmed_under_previous_address`. */
+            reason: string;
+            /** @description `application_submissions`. */
+            section: string;
         };
         ExportPeriod: {
             /** Format: uuid */
@@ -4372,6 +4678,29 @@ export interface components {
             /** Format: date-time */
             moved_at: string;
             to_stage: string;
+        };
+        /** @description One application the candidate sent through a public form and confirmed. */
+        ExportSubmission: {
+            answers: components["schemas"]["ExportAnswer"][];
+            /** Format: date-time */
+            confirmed_at: string;
+            /** @description `email_link` or `phone_code`. */
+            confirmed_via: string;
+            /** Format: date-time */
+            created_at: string;
+            job_title: string;
+            privacy_notice: components["schemas"]["ExportNoticeIdentity"];
+            /** @description Purposes the person ticked on the form and the confirmation granted. */
+            purposes: string[];
+            reference: string;
+            submitted_contact: components["schemas"]["ExportSubmittedContact"];
+        };
+        ExportSubmittedContact: {
+            country_code?: string | null;
+            email?: string | null;
+            full_name: string;
+            linkedin_url?: string | null;
+            phone?: string | null;
         };
         ExportTaxId: {
             /** @description The kind of the country pack, such as `cpf`. */
@@ -4653,6 +4982,29 @@ export interface components {
          * @enum {string}
          */
         JobStatusName: "draft" | "pending_approval" | "open" | "closed" | "filled";
+        JsonRpcError: {
+            /** Format: int64 */
+            code: number;
+            data?: Record<string, never> | null;
+            message: string;
+        };
+        /** @description A JSON-RPC 2.0 message from the client. */
+        JsonRpcMessage: {
+            /** @description A string of at most 128 characters or a 64-bit integer; absent on a notification. */
+            id?: Record<string, never> | null;
+            /** @description `2.0`. */
+            jsonrpc: string;
+            /** @description Absent on a response of the client. */
+            method?: string | null;
+            params?: Record<string, never> | null;
+        };
+        /** @description A JSON-RPC 2.0 response: `result` or `error`, never both. */
+        JsonRpcResponse: {
+            error?: null | components["schemas"]["JsonRpcError"];
+            id?: Record<string, never> | null;
+            jsonrpc: string;
+            result?: Record<string, never> | null;
+        };
         /** @description One key of a write that another candidate holds (ADR 0010 section 3). */
         KeyConflict: {
             /**
@@ -4679,7 +5031,7 @@ export interface components {
              * Format: uuid
              * @description Assigned when missing.
              */
-            id?: string;
+            id?: string | null;
             /** @description 1 to 300 characters after trimming. */
             question: string;
         };
@@ -4765,6 +5117,37 @@ export interface components {
             country_code: string;
             /** @description ISO 3166-2, such as `US-CO`. */
             subdivision_code?: string | null;
+        };
+        /** @description An MCP key of the signed-in user. */
+        McpKeyBody: {
+            /** Format: date-time */
+            created_at: string;
+            display_prefix: string;
+            /** Format: date-time */
+            expires_at: string;
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: date-time
+             * @description Recorded at most once per minute; `null` until the key is first used.
+             */
+            last_used_at?: string | null;
+            name: string;
+            /**
+             * Format: date-time
+             * @description `null` until the key is revoked.
+             */
+            revoked_at?: string | null;
+        };
+        McpKeyList: {
+            /** @description Newest first, revoked and expired keys included. */
+            items: components["schemas"]["McpKeyBody"][];
+        };
+        /** @description The user an MCP key acts as. */
+        McpKeyUser: {
+            display_name: string;
+            /** Format: uuid */
+            id: string;
         };
         /**
          * @description The caller (the signed-in user, or the API key), their organization, the business units
@@ -5011,7 +5394,7 @@ export interface components {
              * Format: uuid
              * @description An opening of the job, to keep it; without one, a new `open` opening.
              */
-            id?: string;
+            id?: string | null;
             /**
              * Format: date
              * @description `YYYY-MM-DD`, or `null`.
@@ -5037,6 +5420,16 @@ export interface components {
             name: string;
             /** @description Fixed at creation. */
             slug: string;
+        };
+        /** @description An MCP key of the organization. */
+        OrganizationMcpKeyBody: components["schemas"]["McpKeyBody"] & {
+            user: components["schemas"]["McpKeyUser"];
+        };
+        OrganizationMcpKeyList: {
+            /** @description Newest first. */
+            items: components["schemas"]["OrganizationMcpKeyBody"][];
+            /** @description Pass it as `cursor` for the next page; `null` on the last page. */
+            next_cursor?: string | null;
         };
         /** @description An organization role. */
         OrganizationRoleInfo: {
@@ -5152,7 +5545,7 @@ export interface components {
             automation_runs: components["schemas"]["PipelineAutomationRun"][];
             /** @description Most recent transition first. */
             history: components["schemas"]["PipelineTransition"][];
-            intake?: null | components["schemas"]["ApplicationIntake"];
+            intake: null | components["schemas"]["ApplicationIntake"];
         };
         PipelineApplicationCard: {
             candidate: components["schemas"]["PipelineCandidate"];
@@ -5356,7 +5749,7 @@ export interface components {
             units: components["schemas"]["PortalUnitChoice"][];
         };
         /** @description What a verified code answers. */
-        PortalCodeVerified: components["schemas"]["PortalMe"] | components["schemas"]["PortalCodeUnits"];
+        PortalCodeVerified: components["schemas"]["PortalMe"] | components["schemas"]["PortalCodeUnits"] | components["schemas"]["ApplicationConfirmation"];
         /** @description A code to check. */
         PortalCodeVerifyRequest: {
             challenge_token: string;
@@ -5566,6 +5959,11 @@ export interface components {
         ProblemDetails: {
             /** @description The readiness check results. Only on `not-ready`. */
             checks?: components["schemas"]["Check"][];
+            /**
+             * @description The cause, on a problem type that has more than one, such as `password-required`; on
+             *     `webhook-url-rejected`, the URL rule.
+             */
+            code?: string;
             /**
              * @description The keys of the request that another candidate holds, each with that candidate, for the
              *     keys the caller may see; empty when it may see none. Only on `candidate-key-held`.
@@ -6088,7 +6486,7 @@ export interface components {
              * Format: uuid
              * @description Assigned when missing.
              */
-            id?: string;
+            id?: string | null;
             /** @description 1 to 120 characters after trimming. */
             name: string;
         };
@@ -6542,6 +6940,14 @@ export interface components {
              */
             org_role?: components["schemas"]["OrgRoleName"];
         };
+        /** @description Any of the members; an absent one stays as it is. */
+        UpdateWebhookEndpoint: {
+            /** @description `null` clears it. */
+            description?: string | null;
+            enabled?: boolean | null;
+            events?: string[] | null;
+            url?: string | null;
+        };
         /** @description A user of the caller's organization. */
         UserBody: {
             /** Format: date-time */
@@ -6585,6 +6991,67 @@ export interface components {
             /** Format: date-time */
             submitted_at: string;
             template_snapshot: components["schemas"]["ScorecardAttribute"][];
+        };
+        WebhookDelivery: {
+            /** Format: int32 */
+            attempts: number;
+            event: components["schemas"]["WebhookDeliveryEvent"];
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            last_attempt_at?: string | null;
+            /** @description `timeout`, `connect`, `dns`, `blocked_address`, `tls`, `redirect`, or `http_status`. */
+            last_error?: string | null;
+            /** Format: int32 */
+            last_status_code?: number | null;
+            /** Format: date-time */
+            next_attempt_at?: string | null;
+            /** Format: uuid */
+            redelivery_of?: string | null;
+            /** @description `pending`, `succeeded`, `failed`, or `cancelled`. */
+            status: string;
+            /** Format: date-time */
+            succeeded_at?: string | null;
+        };
+        WebhookDeliveryAccepted: {
+            /** Format: uuid */
+            delivery_id: string;
+        };
+        WebhookDeliveryEvent: {
+            /** Format: date-time */
+            created_at: string;
+            /** Format: uuid */
+            id: string;
+            type: string;
+        };
+        WebhookDeliveryList: {
+            items: components["schemas"]["WebhookDelivery"][];
+            /** @description Pass it as `cursor` for the next page; `null` on the last page. */
+            next_cursor?: string | null;
+        };
+        /** @description A webhook endpoint. Never its secret. */
+        WebhookEndpoint: {
+            /** Format: date-time */
+            created_at: string;
+            description?: string | null;
+            enabled: boolean;
+            /** @description `job.approval_requested`, `shortlist.ready_for_review`, or `offer.approval_requested`. */
+            events: string[];
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            secret_rotated_at: string;
+            /** Format: date-time */
+            updated_at: string;
+            url: string;
+        };
+        WebhookEndpointList: {
+            items: components["schemas"]["WebhookEndpoint"][];
+        };
+        /** @description An endpoint with its new signing secret. */
+        WebhookEndpointWithSecret: components["schemas"]["WebhookEndpoint"] & {
+            /** @description The signing secret. It is not returned again. */
+            secret: string;
         };
         /** @description One criterion of an evaluation and its relative weight. */
         WeightedCriterionBody: {
@@ -6634,6 +7101,111 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Liveness"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    mcp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["JsonRpcMessage"];
+            };
+        };
+        responses: {
+            /** @description The JSON-RPC response. A tool's failure is a result with `isError`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JsonRpcResponse"];
+                };
+            };
+            /** @description A notification or a response of the client was accepted. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description MCP Protocol Version: the `MCP-Protocol-Version` header names an unsupported version. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthenticated: no valid MCP key or session. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Scope Required: an API key without `mcp:invoke`; or CSRF Rejected: `Origin` is not the public origin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Acceptable: `Accept` does not allow `application/json`. */
+            406: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Payload Too Large: the body is over 1 MiB. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unsupported Media Type: the body is not `application/json`. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Rate Limited: too many tool calls. */
+            429: {
+                headers: {
+                    /** @description Seconds until the next call. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
             /** @description Internal Error: the server could not complete the request. */
@@ -8842,6 +9414,15 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable: object storage is not configured. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -14052,6 +14633,133 @@ export interface operations {
             };
         };
     };
+    listMcpKeys: {
+        parameters: {
+            query?: {
+                /** @description The `next_cursor` of the previous page. */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of keys. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganizationMcpKeyList"];
+                };
+            };
+            /** @description Malformed Request: `cursor` is not one this API returned. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthenticated: no live user session. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the caller lacks `api_keys.manage`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    revokeMcpKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The key's ID. */
+                mcp_key_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Revoked, now or before. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthenticated: no live user session. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the caller lacks `api_keys.manage`; or CSRF Rejected. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found: no MCP key with this ID in the caller's organization. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A database lock wait timed out. Retry the request. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     getMe: {
         parameters: {
             query?: never;
@@ -14082,6 +14790,212 @@ export interface operations {
             /** @description Internal Error: the server could not complete the request. */
             500: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    listMyMcpKeys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Your keys. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpKeyList"];
+                };
+            };
+            /** @description Unauthenticated: no live user session. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the caller lacks `mcp_keys.manage_own` or is an API key. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    createMcpKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateMcpKey"];
+            };
+        };
+        responses: {
+            /** @description Created. The only response that carries the full key. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedMcpKey"];
+                };
+            };
+            /** @description Unauthenticated: no live user session; or Invalid Credentials: the current password is wrong. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the caller lacks `mcp_keys.manage_own`, is an API key, or has no password (`code` `password-required`); or CSRF Rejected. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Conflict: 5 live keys already (`code` `mcp_keys.limit`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed. Codes: `name.invalid_length`, `name.control_characters`, `expires_at.invalid`, `expires_at.in_past`, `expires_at.too_far`; or a field is missing, unknown, or of the wrong type. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Rate Limited: too many failed password attempts. The password was not checked. */
+            429: {
+                headers: {
+                    /** @description Seconds until the limit resets. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A database lock wait timed out. Retry the request. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    revokeMyMcpKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The key's ID. */
+                mcp_key_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Revoked, now or before. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthenticated: no live user session. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the caller lacks `mcp_keys.manage_own` or is an API key; or CSRF Rejected. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found: you have no MCP key with this ID. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A database lock wait timed out. Retry the request. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -14578,13 +15492,13 @@ export interface operations {
             /** @description The confirmation session is open. Nothing is confirmed. */
             200: {
                 headers: {
-                    /** @description The `__Host-` confirmation session cookie. */
+                    /** @description The `__Host-talvoro_confirmation` session cookie. */
                     "Set-Cookie"?: string;
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description Invalid-token. */
+            /** @description Invalid Token: the link is unknown, expired, or used. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -14593,8 +15507,26 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Forbidden. */
+            /** @description Unauthenticated: the request carries an `Authorization` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description CSRF Rejected: `Origin` is missing or not the public origin. The link still works. */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed. */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -14604,6 +15536,15 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -14622,7 +15563,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Success. */
+            /** @description The unconfirmed submissions, newest first. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -14631,7 +15572,7 @@ export interface operations {
                     "application/json": components["schemas"]["UnconfirmedSubmissions"];
                 };
             };
-            /** @description Unauthenticated. */
+            /** @description Unauthenticated: no such session, or it ended, or its candidate no longer holds the proven email. */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -14642,6 +15583,15 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -14662,7 +15612,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Success. */
+            /** @description Confirmed. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -14680,7 +15630,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Forbidden. */
+            /** @description CSRF Rejected: `Origin` is missing or not the public origin. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -14689,7 +15639,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Not found. */
+            /** @description Unknown, older than 48 hours, or made under another email or unit. */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -14698,7 +15648,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Submission-cap or job-state-conflict. */
+            /** @description submission-cap or job-state-conflict. The submission is deleted. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -14709,6 +15659,15 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable. Nothing was done; retry. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -14982,7 +15941,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Signed in (the overview, with the cookie), or the units to choose from (no cookie). */
+            /** @description Signed in (the overview, with the cookie), the units to choose from, or the confirmation of an application (no cookie). */
             200: {
                 headers: {
                     /** @description The `__Host-talvoro_portal` session cookie, when signed in. */
@@ -15004,6 +15963,15 @@ export interface operations {
             };
             /** @description CSRF Rejected: `Origin` is missing or not the public origin. */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description submission-cap or job-state-conflict, for the code of an application. The submission is deleted. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -15845,16 +16813,16 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Signed out, or there was no portal session. The cookie is cleared. */
+            /** @description Signed out, or there was no applicant session. Both cookies are cleared. */
             204: {
                 headers: {
-                    /** @description Clears the `__Host-talvoro_portal` cookie. */
+                    /** @description Clears the `__Host-talvoro_portal` and `__Host-talvoro_confirmation` cookies. */
                     "Set-Cookie"?: string;
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description CSRF Rejected: `Origin` is missing or not the public origin. The session is kept. */
+            /** @description CSRF Rejected: `Origin` is missing or not the public origin. The sessions are kept. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -15872,7 +16840,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Service Unavailable: the session could not be checked in time: the candidate's record stayed locked by another change, or too many portal requests are in progress. The session and the cookie are kept; retry the request. */
+            /** @description Service Unavailable: too many portal requests are in progress. The sessions and cookies are kept; retry the request. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -15961,7 +16929,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Success. */
+            /** @description How many submissions were deleted. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -15970,7 +16938,7 @@ export interface operations {
                     "application/json": components["schemas"]["SubmissionErasureResult"];
                 };
             };
-            /** @description Unauthenticated. */
+            /** @description A staff session is required. */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -15979,7 +16947,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Forbidden. */
+            /** @description Requires a user with organization-wide privacy.manage. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -16006,7 +16974,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Retryable: service unavailable. */
+            /** @description Retryable: too many erasures are in progress. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -16323,6 +17291,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
+                /** @description The organization's slug. */
                 organization_slug: string;
             };
             cookie?: never;
@@ -16342,7 +17311,16 @@ export interface operations {
                     "application/json": components["schemas"]["ApplicationCodeChallenge"];
                 };
             };
-            /** @description Forbidden. */
+            /** @description Unauthenticated: the request carries an `Authorization` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description CSRF Rejected. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -16351,7 +17329,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Validation failed. */
+            /** @description Validation Failed. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -16360,11 +17338,11 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Rate limited. */
+            /** @description Rate Limited. */
             429: {
                 headers: {
-                    /** @description When the client may retry. */
-                    "Retry-After"?: string;
+                    /** @description Seconds until the limit resets. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -16569,19 +17547,21 @@ export interface operations {
     getApplicationForm: {
         parameters: {
             query?: {
-                /** @description en-US when absent. */
+                /** @description The notices' language. en-US when absent. */
                 locale?: components["schemas"]["JobLanguageName"];
             };
             header?: never;
             path: {
+                /** @description The organization's slug. */
                 organization_slug: string;
+                /** @description The job's ID. */
                 job_id: string;
             };
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description Success. */
+            /** @description The form. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -16590,7 +17570,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApplicationForm"];
                 };
             };
-            /** @description Not found. */
+            /** @description Not Found: the same answer whatever the cause. */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -16615,7 +17595,9 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
+                /** @description The organization's slug. */
                 organization_slug: string;
+                /** @description The job's ID. */
                 job_id: string;
             };
             cookie?: never;
@@ -16635,7 +17617,16 @@ export interface operations {
                     "application/json": components["schemas"]["ApplicationReceipt"];
                 };
             };
-            /** @description Forbidden. */
+            /** @description Unauthenticated: the request carries an `Authorization` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description CSRF Rejected. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -16644,7 +17635,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Not found. */
+            /** @description Not Found. */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -16653,7 +17644,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Notice-changed or form-changed. */
+            /** @description `notice-changed` or `form-changed`. Nothing was stored. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -16662,7 +17653,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Payload too large. */
+            /** @description Payload Too Large. */
             413: {
                 headers: {
                     [name: string]: unknown;
@@ -16671,7 +17662,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Validation-failed or unsupported-file. */
+            /** @description `validation-failed` or `unsupported-file`. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -16680,11 +17671,11 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Rate limited. */
+            /** @description Rate Limited: 10 applications per address per hour. */
             429: {
                 headers: {
-                    /** @description When the client may retry. */
-                    "Retry-After"?: string;
+                    /** @description Seconds until the limit resets. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -16700,7 +17691,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Retryable: service unavailable. */
+            /** @description Service Unavailable. Nothing was stored; retry later. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -17293,6 +18284,617 @@ export interface operations {
                 };
             };
             /** @description Service Unavailable: a lock wait timed out (`Retry-After` says when to retry). Nothing changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    listWebhookEndpoints: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every endpoint of the organization, oldest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookEndpointList"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    createWebhookEndpoint: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateWebhookEndpoint"];
+            };
+        };
+        responses: {
+            /** @description The endpoint and its signing secret, shown only here. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookEndpointWithSecret"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the principal lacks `webhooks.manage`; or CSRF Rejected. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Conflict: 10 endpoints exist (`code` `webhooks.limit`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed, or Webhook URL Rejected with the rule in `code`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Encryption Not Configured (nothing was stored), or a lock timeout. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getWebhookEndpoint: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                endpoint_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The endpoint. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookEndpoint"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    deleteWebhookEndpoint: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                endpoint_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted with its deliveries; none is attempted again. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden, or CSRF Rejected. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Retryable lock timeout. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    updateWebhookEndpoint: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                endpoint_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateWebhookEndpoint"];
+            };
+        };
+        responses: {
+            /** @description The endpoint after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookEndpoint"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden, or CSRF Rejected. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed, or Webhook URL Rejected. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Retryable lock timeout. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    listWebhookDeliveries: {
+        parameters: {
+            query?: {
+                /** @description Only deliveries of this status. */
+                status?: string;
+                /** @description The `next_cursor` of the previous page. */
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                endpoint_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page, newest first. Deliveries are kept 30 days. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookDeliveryList"];
+                };
+            };
+            /** @description Malformed Request: an unknown `status` or `cursor`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    redeliverWebhook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                endpoint_id: string;
+                delivery_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A new delivery of the same event is queued. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookDeliveryAccepted"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden, or CSRF Rejected. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Conflict: the original is still pending. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Retryable lock timeout. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    rotateWebhookSecret: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                endpoint_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The endpoint and its new secret, shown only here. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookEndpointWithSecret"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden, or CSRF Rejected. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Encryption Not Configured, or a lock timeout. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    testWebhookEndpoint: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                endpoint_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A `webhook.test` delivery is queued, also for a disabled endpoint. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookDeliveryAccepted"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden, or CSRF Rejected. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Retryable lock timeout. */
             503: {
                 headers: {
                     [name: string]: unknown;

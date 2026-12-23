@@ -6,6 +6,7 @@
 //! - `serve` (also with no command): serves the API.
 //! - `migrate`: applies the migrations and exits.
 //! - `openapi`: prints the OpenAPI document and exits; it reads no configuration.
+//! - `mcp-tools`: prints the MCP tool catalog (`openapi/mcp-tools.json`) the same way.
 //! - `bootstrap --org-slug <slug> --org-name <name> --country <ISO> --owner-email <email>
 //!   --owner-name <name> [--org-id <uuid>] [--if-absent]`: creates an organization, its first business unit, and
 //!   its owner. The owner's password is read from standard input only.
@@ -28,7 +29,7 @@ use crate::app::{self, ApiConfig};
 const EXIT_STARTUP: u8 = 1;
 const EXIT_CONFIG: u8 = 2;
 
-const USAGE: &str = "[serve | migrate | openapi | bootstrap --org-slug <slug> \
+const USAGE: &str = "[serve | migrate | openapi | mcp-tools | bootstrap --org-slug <slug> \
 --org-name <name> --country <ISO 3166-1 code> --owner-email <email> --owner-name <name> \
 [--org-id <uuid>] [--if-absent]]; bootstrap reads the owner's password from standard input";
 
@@ -38,7 +39,10 @@ pub fn main(extensions: Extensions) -> ExitCode {
     let command = args.first().map(String::as_str);
     // Before logging, configuration, the runtime, or a pool: the document needs none of them.
     if command == Some("openapi") && args.len() == 1 {
-        return print_openapi();
+        return print(&crate::openapi::to_json(), "the OpenAPI document");
+    }
+    if command == Some("mcp-tools") && args.len() == 1 {
+        return print(&crate::openapi::mcp_tools_json(), "the MCP tool catalog");
     }
     init_logging();
 
@@ -79,15 +83,15 @@ fn usage_error(message: &str) -> ExitCode {
     ExitCode::from(EXIT_CONFIG)
 }
 
-fn print_openapi() -> ExitCode {
+fn print(document: &str, name: &str) -> ExitCode {
     let mut stdout = std::io::stdout().lock();
     match stdout
-        .write_all(crate::openapi::to_json().as_bytes())
+        .write_all(document.as_bytes())
         .and_then(|()| stdout.flush())
     {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
-            eprintln!("{}: cannot write the OpenAPI document: {err}", program());
+            eprintln!("{}: cannot write {name}: {err}", program());
             ExitCode::from(EXIT_STARTUP)
         }
     }

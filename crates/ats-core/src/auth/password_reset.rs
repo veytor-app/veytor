@@ -26,11 +26,13 @@ use uuid::Uuid;
 use crate::ai::clock;
 use crate::auth::UserStatus;
 use crate::auth::link_token::LinkToken;
+use crate::auth::mcp_keys;
 use crate::auth::password::PasswordHasher;
 use crate::auth::throttle::ip_key;
 use crate::auth::validate::{self, Invalid, normalize_email, normalize_slug};
 use crate::db::DbError;
 use crate::ids::{OrganizationId, UserId};
+use crate::privacy::audit::Actor;
 use crate::repo;
 use crate::repo::micros;
 use crate::secret::Secret;
@@ -141,7 +143,7 @@ impl ResetThrottle {
 /// its `limit` there. The fixed-window counters of ADR 0003 §2, shared by every limit that keys
 /// on hashes with its own domain prefix (password reset links, privacy portal links).
 pub(crate) async fn take_window(
-    pool: &PgPool,
+    executor: impl sqlx::PgExecutor<'_>,
     key: &[u8; 32],
     start: Timestamp,
     limit: i32,
@@ -150,7 +152,7 @@ pub(crate) async fn take_window(
         .bind(&key[..])
         .bind(start.as_second())
         .bind(limit)
-        .fetch_optional(pool)
+        .fetch_optional(executor)
         .await?;
     Ok(taken.is_some())
 }
@@ -308,6 +310,9 @@ pub async fn confirm(
     // it serializes with a sign-in that holds the user row and with an
     // erasure's final phase, held through commit.
     repo::authorization::lock_user(&mut tx, user_id).await?;
+    // Every MCP key of the user goes with their sessions, before the `users` write
+    // (ADR 0020 B1). A refused token rolls the revocation back.
+    mcp_keys::revoke_all_for_user(&mut tx, user_id, Actor::User(user_id), None, now).await?;
     if !repo::password_resets::consume(&mut tx, token_id, token.hash(), now).await? {
         return Err(ConfirmError::InvalidToken);
     }

@@ -60,6 +60,8 @@ test.describe("Tenant isolation", () => {
       await expect(page.getByTestId("settings-subnav").getByRole("link")).toHaveText([
         app.t("nav.settingsTeam"),
         app.t("nav.settingsRoles"),
+        app.t("nav.settingsMcp"),
+        app.t("nav.settingsCareerSite"),
       ]);
       await expect(page.getByTestId("nav-settings-business-units")).toHaveCount(0);
       // A member who may read the directory sees it, without any action.

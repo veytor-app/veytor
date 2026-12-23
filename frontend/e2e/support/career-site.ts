@@ -2,7 +2,9 @@
 
 import type { Page } from "@playwright/test";
 
-import portugueseCopy from "../../../crates/ats-core/src/country_packs/generic/fixtures/career_site.pt-BR.json";
+import portugueseCopy from "../../../crates/ats-core/src/country_packs/generic/fixtures/career_site.pt-BR.json" with {
+  type: "json",
+};
 import type { components } from "../../src/lib/api-types.gen";
 
 type Schema = components["schemas"];
@@ -204,7 +206,9 @@ function pageOf<T>(items: T[], url: URL, key: (item: T) => string) {
   return { items: page, next_cursor: last && first + limit < items.length ? key(last) : null };
 }
 
-export function careerSiteFixture({ published = false }: { published?: boolean } = {}) {
+type FixtureOptions = { published?: boolean; themeMode?: Document["theme"]["theme_mode"] };
+
+export function careerSiteFixture({ published = false, themeMode }: FixtureOptions = {}) {
   let slug: string | null = null;
   let publication: Revision | undefined;
   const revisions: Revision[] = [];
@@ -257,7 +261,9 @@ export function careerSiteFixture({ published = false }: { published?: boolean }
 
   if (published) {
     slug = ids.careerSiteSlug;
-    publish(create(generatedDocument("en-US"), "en-US", undefined));
+    const document = generatedDocument("en-US");
+    if (themeMode) document.theme.theme_mode = themeMode;
+    publish(create(document, "en-US", undefined));
   }
 
   const settings = (): Schema["CareerSiteSettings"] => ({
@@ -387,7 +393,7 @@ export function careerSiteFixture({ published = false }: { published?: boolean }
 }
 
 /** Intercept the fixture unit's career site and the fixture organization's public reads. */
-export async function useCareerSiteFixture(page: Page, options?: { published?: boolean }) {
+export async function useCareerSiteFixture(page: Page, options?: FixtureOptions) {
   const fetchCareerSite = careerSiteFixture(options);
   await page.route(
     ({ pathname }) =>

@@ -15,6 +15,7 @@ pub mod bootstrap;
 pub mod cleanup;
 pub mod invitations;
 pub mod link_token;
+pub mod mcp_keys;
 pub mod password;
 pub mod password_reset;
 pub mod permissions;

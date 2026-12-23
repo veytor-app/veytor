@@ -121,6 +121,21 @@ pub enum ApiError {
     /// unit (spec §4).
     #[error("forbidden")]
     Forbidden,
+    /// MCP key creation by a user who signs in without a password (MCP spec §7.3).
+    #[error("password required")]
+    PasswordRequired,
+    /// The user already has the most live MCP keys (MCP spec §5.1).
+    #[error("too many MCP keys")]
+    McpKeyLimit,
+    /// A valid API key without the `mcp:invoke` scope on `/mcp` (MCP spec §6.1).
+    #[error("scope required")]
+    ScopeRequired,
+    /// An `MCP-Protocol-Version` the server does not support (MCP spec §6.2).
+    #[error("unsupported MCP protocol version")]
+    McpProtocolVersion,
+    /// The `Accept` header allows no response the route can send.
+    #[error("not acceptable")]
+    NotAcceptable,
     /// The request needs an Enterprise feature and this is the Community build (ADR 0003 §5).
     #[error("enterprise feature")]
     EnterpriseFeature,
@@ -167,6 +182,16 @@ pub enum ApiError {
     /// privacy spec §4).
     #[error("notice changed")]
     NoticeChanged,
+    /// The job's knockout questions changed after the applicant read the form
+    /// (career-site-and-fast-apply §7.6).
+    #[error("form changed")]
+    FormChanged,
+    /// A resume that is no PDF, DOCX, JPEG, or PNG by its magic bytes.
+    #[error("unsupported file")]
+    UnsupportedFile,
+    /// A resume over the size limit of one file, inside the body limit of its route.
+    #[error("resume too large")]
+    ResumeTooLarge,
     /// The displayed overview belongs to a different portal session.
     #[error("portal session changed")]
     PortalSessionChanged,
@@ -197,6 +222,9 @@ pub enum ApiError {
     /// is not a draft (job requisitions spec §4). `detail` names the status.
     #[error("job state conflict")]
     JobStateConflict { status: ats_core::jobs::JobStatus },
+    /// A confirmation that would add a sixth submission to an application.
+    #[error("submission cap")]
+    SubmissionCap,
     /// A workflow transition is not allowed in the job's current status, such as approving a job
     /// that is not pending, or the second of two racing approvals (spec §7.4). `detail` names
     /// the status.
@@ -232,6 +260,14 @@ pub enum ApiError {
     /// is not set. Nothing was stored (ADR 0003 §6).
     #[error("encryption not configured")]
     EncryptionNotConfigured,
+    /// A webhook URL fails a rule of MCP and webhooks spec §6.6.
+    #[error("webhook url rejected")]
+    WebhookUrlRejected {
+        rule: ats_core::webhooks::settings::UrlRule,
+    },
+    /// The organization has the most webhook endpoints it can have.
+    #[error("webhook endpoint limit")]
+    WebhookLimit,
     /// A guarded write did not get a lock within its `lock_timeout`, rolled back, and wrote
     /// nothing (ADR 0007 §1). `503` with a `Retry-After` of the `lock_timeout` in whole seconds,
     /// rounded up, at least one.
@@ -300,7 +336,11 @@ impl ApiError {
             Self::SsoNotAvailable => &SSO_NOT_AVAILABLE,
             Self::SsoProviderUnavailable => &SSO_PROVIDER_UNAVAILABLE,
             Self::CsrfRejected => &CSRF_REJECTED,
-            Self::Forbidden => &FORBIDDEN,
+            Self::Forbidden | Self::PasswordRequired => &FORBIDDEN,
+            Self::McpKeyLimit => &CONFLICT,
+            Self::ScopeRequired => &SCOPE_REQUIRED,
+            Self::McpProtocolVersion => &MCP_PROTOCOL_VERSION,
+            Self::NotAcceptable => &NOT_ACCEPTABLE,
             Self::EnterpriseFeature => &ENTERPRISE_FEATURE,
             Self::InvalidToken => &INVALID_TOKEN,
             Self::Conflict { .. } => &CONFLICT,
@@ -314,6 +354,8 @@ impl ApiError {
             Self::CareerSiteConflict { .. } => &CAREER_SITE_CONFLICT,
             Self::CandidateAnonymized => &CANDIDATE_ANONYMIZED,
             Self::NoticeChanged => &NOTICE_CHANGED,
+            Self::FormChanged => &FORM_CHANGED,
+            Self::UnsupportedFile | Self::ResumeTooLarge => &UNSUPPORTED_FILE,
             Self::PortalSessionChanged => &PORTAL_SESSION_CHANGED,
             Self::ErasureScheduled => &ERASURE_SCHEDULED,
             Self::PhoneChanged => &PHONE_CHANGED,
@@ -322,6 +364,7 @@ impl ApiError {
             Self::PhoneSharedNumber => &PHONE_SHARED_NUMBER,
             Self::IdentityCheckRequired => &IDENTITY_CHECK_REQUIRED,
             Self::RecentSignInRequired => &RECENT_SIGN_IN_REQUIRED,
+            Self::SubmissionCap => &SUBMISSION_CAP,
             Self::JobStateConflict { .. }
             | Self::JobTransitionConflict { .. }
             | Self::OpeningStateConflict { .. } => &JOB_STATE_CONFLICT,
@@ -333,6 +376,8 @@ impl ApiError {
             Self::AiNotConfigured => &AI_NOT_CONFIGURED,
             Self::NotReady { .. } => &NOT_READY,
             Self::EncryptionNotConfigured => &ENCRYPTION_NOT_CONFIGURED,
+            Self::WebhookUrlRejected { .. } => &WEBHOOK_URL_REJECTED,
+            Self::WebhookLimit => &CONFLICT,
             Self::ServiceUnavailable(_) | Self::LockTimeout { .. } => &SERVICE_UNAVAILABLE,
             Self::PortalLinkConsumed(_) => &PORTAL_LINK_CONSUMED,
             Self::OutcomeUnknown(_) => &OUTCOME_UNKNOWN,
@@ -348,10 +393,35 @@ impl ApiError {
             | Self::PipelineConflict { detail }
             | Self::CareerSiteConflict { detail, .. } => detail,
             Self::JobStateConflict { status } => job_state_detail(*status),
+            Self::ResumeTooLarge => "A resume file can be at most 10 MiB.",
             Self::JobTransitionConflict { status } => job_transition_detail(*status),
             Self::OpeningStateConflict { status } => opening_state_detail(*status),
+            Self::PasswordRequired => "Creating an MCP key needs a password on this account.",
+            Self::McpKeyLimit => "You already have 5 live MCP keys. Revoke one first.",
             _ => self.kind().detail,
         }
+    }
+
+    /// The `code` member, for a problem type with more than one cause.
+    fn code(&self) -> Option<&'static str> {
+        match self {
+            Self::PasswordRequired => Some("password-required"),
+            Self::McpKeyLimit => Some("mcp_keys.limit"),
+            Self::WebhookLimit => Some("webhooks.limit"),
+            Self::WebhookUrlRejected { rule } => Some(rule.as_str()),
+            _ => None,
+        }
+    }
+
+    /// The Problem Details object of this error, built as the response body is: a tool error of
+    /// `/mcp` carries it.
+    pub(crate) fn problem_value(
+        &self,
+        instance: &str,
+        trace_id: Option<&str>,
+    ) -> serde_json::Value {
+        serde_json::from_slice(&problem_bytes(self, Some(instance), trace_id))
+            .expect("Problem Details always serialize")
     }
 
     fn retry_after(&self) -> Option<Duration> {
@@ -537,6 +607,12 @@ kinds! {
         "Single sign-on is unavailable for this organization and email domain.";
     SSO_PROVIDER_UNAVAILABLE: "sso-provider-unavailable", BAD_GATEWAY, "SSO Provider Unavailable",
         "The organization's identity provider is unavailable. Try again later.";
+    SCOPE_REQUIRED: "scope-required", FORBIDDEN, "Scope Required",
+        "This API key does not have the mcp:invoke scope. Use an MCP key.";
+    MCP_PROTOCOL_VERSION: "mcp-protocol-version", BAD_REQUEST, "Unsupported MCP Protocol Version",
+        "Use protocol version 2025-06-18 or 2025-11-25.";
+    NOT_ACCEPTABLE: "not-acceptable", NOT_ACCEPTABLE, "Not Acceptable",
+        "This resource answers with application/json only.";
     CSRF_REJECTED: "csrf-rejected", FORBIDDEN, "CSRF Rejected",
         "The request did not come from this application's origin.";
     FORBIDDEN: "forbidden", FORBIDDEN, "Forbidden",
@@ -565,6 +641,10 @@ kinds! {
         "The request conflicts with the current state of the career site.";
     CANDIDATE_ANONYMIZED: "candidate-anonymized", GONE, "Candidate Anonymized",
         "This candidate's personal data was erased; the record can no longer change.";
+    FORM_CHANGED: "form-changed", CONFLICT, "Form Changed",
+        "The application form changed. Load it again and answer it.";
+    UNSUPPORTED_FILE: "unsupported-file", UNPROCESSABLE_ENTITY, "Unsupported File",
+        "Send the resume as a PDF, DOCX, JPEG, or PNG file.";
     NOTICE_CHANGED: "notice-changed", CONFLICT, "Notice Changed",
         "The notice changed since it was shown. Read the current notice and decide again.";
     PORTAL_SESSION_CHANGED: "portal-session-changed", CONFLICT, "Portal Session Changed",
@@ -585,6 +665,8 @@ kinds! {
         "Erasing your data needs a sign-in from the last 15 minutes. Request a new link and try again.";
     JOB_STATE_CONFLICT: "job-state-conflict", CONFLICT, "Job State Conflict",
         "The operation is not allowed in the job's current status.";
+    SUBMISSION_CAP: "submission-cap", CONFLICT, "Submission Cap",
+        "This application already has the most submissions it can hold. What you sent was deleted.";
     SELF_APPROVAL_NOT_ALLOWED: "self-approval-not-allowed", FORBIDDEN, "Self Approval Not Allowed",
         "You submitted this job, so another user must approve it.";
     JOB_NOT_READY: "job-not-ready", UNPROCESSABLE_ENTITY, "Job Not Ready",
@@ -600,6 +682,8 @@ kinds! {
     NOT_READY: "not-ready", SERVICE_UNAVAILABLE, "Not Ready", GENERIC_5XX_DETAIL;
     ENCRYPTION_NOT_CONFIGURED: "encryption-not-configured", SERVICE_UNAVAILABLE, "Encryption Not Configured",
         "The server cannot store secrets until an operator configures secret encryption. Nothing was stored.";
+    WEBHOOK_URL_REJECTED: "webhook-url-rejected", UNPROCESSABLE_ENTITY, "Webhook URL Rejected",
+        "The webhook URL is not allowed. The code names the rule.";
     SERVICE_UNAVAILABLE: "service-unavailable", SERVICE_UNAVAILABLE, "Service Unavailable", GENERIC_5XX_DETAIL;
     PORTAL_LINK_CONSUMED: "portal-link-consumed", SERVICE_UNAVAILABLE, "Portal Link Consumed",
         "The link was used, but sign-in could not finish. Request a new link.";
@@ -623,6 +707,11 @@ pub struct ProblemDetails<'a> {
     status: u16,
     /// An `en-US` explanation that is safe to show to an end user.
     detail: &'a str,
+    /// The cause, on a problem type that has more than one, such as `password-required`; on
+    /// `webhook-url-rejected`, the URL rule.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    code: Option<&'a str>,
     /// The request path.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
@@ -667,18 +756,14 @@ impl IntoResponse for ApiError {
     }
 }
 
-fn render(
-    error: &ApiError,
-    instance: Option<&str>,
-    trace_id: Option<&str>,
-    mut headers: HeaderMap,
-) -> Response {
+fn problem_bytes(error: &ApiError, instance: Option<&str>, trace_id: Option<&str>) -> Vec<u8> {
     let kind = error.kind();
     let body = ProblemDetails {
         problem_type: kind.problem_type,
         title: kind.title,
         status: kind.status.as_u16(),
         detail: error.detail(),
+        code: error.code(),
         instance,
         trace_id,
         errors: match error {
@@ -694,7 +779,7 @@ fn render(
             _ => None,
         },
     };
-    let bytes = match error {
+    match error {
         ApiError::ApplicationExists { application_id } => {
             serde_json::to_vec(&crate::pipeline_contract::PipelineIntakeConflict {
                 problem: body,
@@ -721,7 +806,17 @@ fn render(
         }
         _ => serde_json::to_vec(&body),
     }
-    .expect("Problem Details always serialize");
+    .expect("Problem Details always serialize")
+}
+
+fn render(
+    error: &ApiError,
+    instance: Option<&str>,
+    trace_id: Option<&str>,
+    mut headers: HeaderMap,
+) -> Response {
+    let kind = error.kind();
+    let bytes = problem_bytes(error, instance, trace_id);
     headers.remove(CONTENT_LENGTH);
     headers.insert(CONTENT_TYPE, HeaderValue::from_static(PROBLEM_JSON));
     if matches!(error, ApiError::PortalSessionChanged) {

@@ -35,6 +35,16 @@ function job(overrides: Partial<Job> = {}): Job {
 }
 
 describe("job form conversion", () => {
+  it("trims the department, clears a previous value, and omits an unchanged value", () => {
+    const previous = job({ department: "Design" });
+    const values = jobFormValues(previous, "BRL");
+    expect(values.department).toBe("Design");
+    expect(updateJobBody(values, previous)).not.toHaveProperty("department");
+    expect(updateJobBody({ ...values, department: " Engineering " }, previous).department).toBe("Engineering");
+    expect(updateJobBody({ ...values, department: "" }, previous).department).toBeNull();
+    expect(jobFormSchema.safeParse({ ...values, department: "a".repeat(81) }).success).toBe(false);
+  });
+
   it("proposes the unit's currency for a job without a salary, and the salary's otherwise", () => {
     expect(jobFormValues(job(), "BRL").currency).toBe("BRL");
     const paid = job({ salary: { min_cents: 800_000, max_cents: 1_200_050, currency: "USD", period: "month" } });

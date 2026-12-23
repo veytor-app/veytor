@@ -143,6 +143,9 @@ pub struct PublicJobBody {
     /// no public origin configured.
     #[schema(required = true, value_type = Option<Object>)]
     pub posting_json_ld: Option<serde_json::Value>,
+    /// The `form_revision` of the application form.
+    #[schema(required = false)]
+    pub form_revision: String,
 }
 
 /// A page of an organization's open jobs.
@@ -222,6 +225,7 @@ fn job_body(job: PublicJob, public_origin: Option<&str>) -> PublicJobBody {
         posting_json_ld,
         summary: summary_body(job.summary),
         description: job.description,
+        form_revision: job.form_revision,
         requirements: job
             .requirements
             .into_iter()
@@ -324,7 +328,7 @@ pub async fn get_public_job(
     let id = Uuid::parse_str(&raw_id)
         .map(JobId::from_uuid)
         .map_err(|_| PublicRouteError::NotFound)?;
-    let job = public::get_open(&state.pool, &slug, id).await?;
+    let job = public::get_open(&state.pool, &state.digest_keys, &slug, id).await?;
     let body = job_body(job, state.auth.public_origin.as_deref());
     Ok(no_store((StatusCode::OK, Json(body))))
 }

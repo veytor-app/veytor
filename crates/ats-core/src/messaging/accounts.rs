@@ -37,6 +37,7 @@ pub fn secret_context(organization_id: OrganizationId, column: &'static str) -> 
         organization_id,
         table: TABLE,
         column,
+        row_id: None,
     }
 }
 

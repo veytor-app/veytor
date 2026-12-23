@@ -170,6 +170,96 @@ fn readable_unit(own: &Tenant, caller: &User) -> Option<ats_core::ids::BusinessU
     }
 }
 
+/// The webhook rows of one organization, with IDs derived from its own so that a plan can name
+/// them: the endpoint the operations act on, the one a deletion removes, and a finished delivery
+/// of the first one.
+struct WebhookIds {
+    endpoint: uuid::Uuid,
+    disposable: uuid::Uuid,
+    delivery: uuid::Uuid,
+    event: uuid::Uuid,
+}
+
+fn webhook_ids(tenant: &Tenant) -> WebhookIds {
+    let derived = |salt: u128| uuid::Uuid::from_u128(tenant.id.as_uuid().as_u128() ^ salt);
+    WebhookIds {
+        endpoint: derived(1),
+        disposable: derived(2),
+        delivery: derived(3),
+        event: derived(4),
+    }
+}
+
+async fn store_webhooks(pool: &sqlx::PgPool, tenant: &Tenant) {
+    let ids = webhook_ids(tenant);
+    let creator = tenant.users[0].id.as_uuid();
+    let endpoint = "INSERT INTO webhook_endpoints (id, organization_id, url, events, \
+        secret_ciphertext, secret_rotated_at, created_by, created_at, updated_by, updated_at) \
+        VALUES ($1, talvoro_current_organization(), 'https://hooks.example.com/isolation', \
+        ARRAY['job.approval_requested'], '\\x00', now(), $2, now(), $2, now())";
+    let event = "INSERT INTO webhook_events (id, organization_id, type, data, created_at) \
+        SELECT $1, talvoro_current_organization(), 'webhook.test', '{}', now() \
+        WHERE $2::uuid IS NOT NULL";
+    let delivery = "INSERT INTO webhook_deliveries (id, organization_id, endpoint_id, event_id, \
+        status, attempts, created_at) \
+        VALUES ($1, talvoro_current_organization(), $2, \
+        (SELECT id FROM webhook_events LIMIT 1), 'succeeded', 1, now())";
+    let mut tx = ats_core::testing::tenant_tx(pool, tenant.id).await;
+    for (sql, first, second) in [
+        (endpoint, ids.endpoint, creator),
+        (endpoint, ids.disposable, creator),
+        (event, ids.event, creator),
+        (delivery, ids.delivery, ids.endpoint),
+    ] {
+        ats_core::testing::try_execute(&mut tx, sql, first, second)
+            .await
+            .expect("insert the webhook rows");
+    }
+    tx.commit().await.expect("commit");
+}
+
+fn webhook_plans(method: &str, path: &str, own: &Tenant, target: &Tenant) -> Option<Vec<Plan>> {
+    let (mine, theirs) = (webhook_ids(own), webhook_ids(target));
+    let root = "/v1/webhook-endpoints";
+    let one = |method: &'static str, suffix: &str, body: Option<Value>, endpoint: uuid::Uuid| {
+        vec![
+            Plan::own(method, format!("{root}/{endpoint}{suffix}"), body.clone()),
+            Plan::foreign(method, format!("{root}/{}{suffix}", theirs.endpoint), body),
+        ]
+    };
+    let id = mine.endpoint;
+    Some(match (method, path.strip_prefix(root)?) {
+        ("get", "") => vec![Plan::own("GET", root, None)],
+        ("post", "") => vec![Plan::own(
+            "POST",
+            root,
+            Some(json!({
+                "url": "https://hooks.example.com/isolation",
+                "events": ["job.approval_requested"],
+            })),
+        )],
+        ("get", "/{endpoint_id}") => one("GET", "", None, id),
+        ("patch", "/{endpoint_id}") => {
+            one("PATCH", "", Some(json!({ "description": "Isolation" })), id)
+        }
+        ("delete", "/{endpoint_id}") => one("DELETE", "", None, mine.disposable),
+        ("post", "/{endpoint_id}/rotate-secret") => one("POST", "/rotate-secret", None, id),
+        ("post", "/{endpoint_id}/test") => one("POST", "/test", None, id),
+        ("get", "/{endpoint_id}/deliveries") => one("GET", "/deliveries", None, id),
+        ("post", "/{endpoint_id}/deliveries/{delivery_id}/redeliver") => {
+            let redeliver = |endpoint: uuid::Uuid, delivery: uuid::Uuid| {
+                format!("{root}/{endpoint}/deliveries/{delivery}/redeliver")
+            };
+            vec![
+                Plan::own("POST", redeliver(id, mine.delivery), None),
+                Plan::foreign("POST", redeliver(theirs.endpoint, theirs.delivery), None),
+                Plan::foreign("POST", redeliver(id, theirs.delivery), None),
+            ]
+        }
+        _ => return None,
+    })
+}
+
 /// The caller's organization's own channel account, as the path of an operation names it.
 fn own_account(own: &Tenant) -> Option<String> {
     Some(own.account.to_string())
@@ -383,6 +473,29 @@ fn pipeline_plans(
             None,
             UnitPermission::ApplicationsRead,
         ),
+        ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/intake-drops") => (
+            "GET",
+            format!("/jobs/{job}/intake-drops"),
+            None,
+            UnitPermission::ApplicationsRead,
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents") => (
+            "GET",
+            format!("/candidates/{candidate}/documents"),
+            None,
+            UnitPermission::CandidatesRead,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents/{document_id}/download",
+        ) => (
+            "POST",
+            format!(
+                "/candidates/{candidate}/documents/00000000-0000-0000-0000-000000000000/download"
+            ),
+            None,
+            UnitPermission::CandidatesRead,
+        ),
         ("get", "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/applications") => {
             (
                 "GET",
@@ -562,6 +675,9 @@ fn plans(
     target: &Tenant,
     n: u32,
 ) -> Option<Vec<Plan>> {
+    if let Some(plans) = webhook_plans(method, path, own, target) {
+        return Some(plans);
+    }
     if let Some(plans) = pipeline_plans(method, path, own, caller, target) {
         return Some(plans);
     }
@@ -846,6 +962,20 @@ fn plans(
             "/v1/privacy/code-channel",
             Some(json!({ "daily_ceiling": 100 })),
         )],
+        // No path ID: an email of neither organization deletes nothing.
+        ("post", "/v1/privacy/application-submission-erasures") => vec![Plan::own(
+            "POST",
+            "/v1/privacy/application-submission-erasures",
+            Some(json!({ "email": "nobody@example.com", "identity_checked": true })),
+        )],
+        ("get", "/v1/privacy/confirmation-emails") => {
+            vec![Plan::own("GET", "/v1/privacy/confirmation-emails", None)]
+        }
+        ("put", "/v1/privacy/confirmation-emails") => vec![Plan::own(
+            "PUT",
+            "/v1/privacy/confirmation-emails",
+            Some(json!({ "daily_ceiling": 100 })),
+        )],
         ("put", "/v1/privacy/code-channel/today") => vec![Plan::own(
             "PUT",
             "/v1/privacy/code-channel/today",
@@ -1035,6 +1165,27 @@ fn plans(
                 None,
             ),
         ],
+        ("get", "/v1/public/organizations/{organization_slug}/jobs/{job_id}/application-form") => [
+            (&own.slug, target.open_job.id),
+            (&target.slug, own.open_job.id),
+        ]
+        .into_iter()
+        .map(|(slug, job)| {
+            Plan::foreign(
+                "GET",
+                format!("/v1/public/organizations/{slug}/jobs/{job}/application-form"),
+                None,
+            )
+        })
+        .chain([Plan::own(
+            "GET",
+            format!(
+                "/v1/public/organizations/{}/jobs/{}/application-form",
+                own.slug, own.open_job.id
+            ),
+            None,
+        )])
+        .collect(),
         // A wrong current password: `401`; only the login throttle (no tenant table) changes.
         ("post", "/v1/me/password") => vec![Plan::own(
             "POST",
@@ -1083,6 +1234,32 @@ fn plans(
             Plan::own("DELETE", format!("/v1/api-keys/{}", own.api_key), None),
             Plan::foreign("DELETE", format!("/v1/api-keys/{}", target.api_key), None),
         ],
+        ("get", "/v1/me/mcp-keys") => vec![Plan::own("GET", "/v1/me/mcp-keys", None)],
+        ("post", "/v1/me/mcp-keys") => vec![Plan::own(
+            "POST",
+            "/v1/me/mcp-keys",
+            Some(json!({
+                "name": "Isolation request",
+                "expires_at": "2026-02-01T00:00:00Z",
+                "current_password": "not the password of anyone",
+            })),
+        )],
+        ("delete", "/v1/me/mcp-keys/{mcp_key_id}") => vec![Plan::foreign(
+            "DELETE",
+            format!("/v1/me/mcp-keys/{}", target.mcp_key),
+            None,
+        )],
+        ("get", "/v1/mcp-keys") => vec![Plan::own("GET", "/v1/mcp-keys", None)],
+        ("delete", "/v1/mcp-keys/{mcp_key_id}") => vec![
+            Plan::own("DELETE", format!("/v1/mcp-keys/{}", own.mcp_key), None),
+            Plan::foreign("DELETE", format!("/v1/mcp-keys/{}", target.mcp_key), None),
+        ],
+        // A tool's foreign ID answers inside a `200`: `tests/mcp.rs` covers it.
+        ("post", "/mcp") => vec![Plan::own(
+            "POST",
+            "/mcp",
+            Some(json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" })),
+        )],
         ("get", "/v1/invitations") => vec![Plan::own("GET", "/v1/invitations", None)],
         ("post", "/v1/invitations") => {
             let mut plans: Vec<Plan> = foreign_memberships()
@@ -1176,6 +1353,27 @@ fn plans(
             "/v1/portal/links",
             Some(json!({ "organization_slug": target.slug, "email": email })),
         )],
+        ("post", "/v1/portal/application-confirmations") => vec![Plan::own(
+            "POST",
+            "/v1/portal/application-confirmations",
+            Some(json!({ "token": UNKNOWN_TOKEN })),
+        )],
+        // A staff session is not an applicant session: `401`, whatever the ID.
+        ("get", "/v1/portal/application-submissions") => {
+            vec![Plan::own("GET", "/v1/portal/application-submissions", None)]
+        }
+        ("post", "/v1/portal/application-submissions/{submission_id}/confirmation") => {
+            foreign_ids(target)
+                .into_iter()
+                .map(|id| {
+                    Plan::own(
+                        "POST",
+                        format!("/v1/portal/application-submissions/{id}/confirmation"),
+                        None,
+                    )
+                })
+                .collect()
+        }
         ("post", "/v1/portal/sessions") => vec![Plan::own(
             "POST",
             "/v1/portal/sessions",
@@ -1183,6 +1381,25 @@ fn plans(
         )],
         // The sign-in by code is public: a request for a number of the other organization
         // answers the same `202` and stores nothing there, and an unknown token or code is `422`.
+        // Multipart, which a plan cannot send: the fast_apply_apply tests cover another
+        // organization's job under this slug.
+        ("post", "/v1/public/organizations/{organization_slug}/jobs/{job_id}/applications") => {
+            vec![Plan::own(
+                "POST",
+                format!(
+                    "/v1/public/organizations/{}/jobs/{}/applications",
+                    target.slug, target.open_job.id
+                ),
+                None,
+            )]
+        }
+        ("post", "/v1/public/organizations/{organization_slug}/application-codes") => {
+            vec![Plan::own(
+                "POST",
+                format!("/v1/public/organizations/{}/application-codes", target.slug),
+                Some(json!({ "confirmation_token": UNKNOWN_TOKEN })),
+            )]
+        }
         ("post", "/v1/portal/codes") => vec![Plan::own(
             "POST",
             "/v1/portal/codes",
@@ -1479,6 +1696,26 @@ fn portal_plans(
             "/v1/portal/links",
             Some(json!({ "organization_slug": target.slug, "email": email })),
         )],
+        ("post", "/v1/portal/application-confirmations") => vec![Plan::own(
+            "POST",
+            "/v1/portal/application-confirmations",
+            Some(json!({ "token": UNKNOWN_TOKEN })),
+        )],
+        ("get", "/v1/portal/application-submissions") => {
+            vec![Plan::own("GET", "/v1/portal/application-submissions", None)]
+        }
+        ("post", "/v1/portal/application-submissions/{submission_id}/confirmation") => {
+            foreign_ids(target)
+                .into_iter()
+                .map(|id| {
+                    Plan::foreign(
+                        "POST",
+                        format!("/v1/portal/application-submissions/{id}/confirmation"),
+                        None,
+                    )
+                })
+                .collect()
+        }
         ("post", "/v1/portal/sessions") => vec![Plan::own(
             "POST",
             "/v1/portal/sessions",
@@ -1751,6 +1988,7 @@ async fn run_case(
     }
     for tenant in &tenants {
         store_llm_credentials(&app.pool, tenant).await;
+        store_webhooks(&app.pool, tenant).await;
     }
     let mut entries = Vec::new();
     for tenant in &tenants {
@@ -1766,7 +2004,14 @@ async fn run_case(
         .iter()
         .enumerate()
         .filter(|(i, _)| *i != own_index)
-        .flat_map(|(_, tenant)| tenant.ids())
+        .flat_map(|(_, tenant)| {
+            let webhooks = webhook_ids(tenant);
+            let webhooks = [webhooks.endpoint, webhooks.disposable, webhooks.delivery];
+            tenant
+                .ids()
+                .into_iter()
+                .chain(webhooks.map(|id| id.to_string()))
+        })
         .chain(
             entries
                 .iter()
@@ -1810,7 +2055,21 @@ async fn run_case(
             // A caller without `users.manage` is refused before any lookup and any lock
             // (spec §7.5, ADR 0007 §1): `403`, whatever ID the request names.
             let unmanaged = caller.role == ats_core::auth::OrgRole::Member
-                && KEY_TEAM_OPERATIONS.contains(&(method, path.as_str()));
+                && KEY_TEAM_OPERATIONS.contains(&(method, path.as_str()))
+                // `webhooks.manage` too: owners and admins only, checked before any lookup.
+                || caller.role == ats_core::auth::OrgRole::Member
+                    && path.starts_with("/v1/webhook-endpoints");
+            // The MCP key routes check their permission before the lookup, too.
+            let holds_own_keys = caller.role != ats_core::auth::OrgRole::Member
+                || caller.memberships.iter().any(|(unit, role)| {
+                    use ats_core::auth::permissions::BusinessUnitRole::{HiringManager, Recruiter};
+                    matches!(role, Recruiter | HiringManager)
+                        && own.units.iter().any(|u| u.id == *unit && !u.archived)
+                });
+            let unmanaged = unmanaged
+                || (path == "/v1/me/mcp-keys/{mcp_key_id}" && !holds_own_keys)
+                || (path == "/v1/mcp-keys/{mcp_key_id}"
+                    && caller.role == ats_core::auth::OrgRole::Member);
             if plan.foreign && unmanaged {
                 assert_eq!(response.status, 403, "{what}");
                 assert_eq!(
@@ -1869,6 +2128,13 @@ fn key_open(method: &str, path: &str) -> bool {
             | ("get", "/v1/files/{token}")
             | ("get", "/v1/countries")
             | ("get", "/v1/edition")
+            // MCP keys are managed by signed-in users only, and `/mcp` takes an MCP key or
+            // a session, never an organization key.
+            | ("get" | "post", "/v1/me/mcp-keys")
+            | ("delete", "/v1/me/mcp-keys/{mcp_key_id}")
+            | ("get", "/v1/mcp-keys")
+            | ("delete", "/v1/mcp-keys/{mcp_key_id}")
+            | ("post", "/mcp")
             // The live stream accepts cookie sessions only.
             | ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/pipeline/events")
             // The owner-only Enterprise configuration cannot be exercised by a key.
@@ -1882,6 +2148,7 @@ fn key_open(method: &str, path: &str) -> bool {
                 "get",
                 "/v1/public/organizations/{organization_slug}/jobs/{job_id}"
             )
+            | ("get", "/v1/public/organizations/{organization_slug}/jobs/{job_id}/application-form")
             | ("post", "/v1/auth/sessions")
             | ("post", "/v1/auth/sso/start")
             | ("get", "/v1/auth/sso/callback")
@@ -1896,6 +2163,11 @@ fn key_open(method: &str, path: &str) -> bool {
             | ("get", "/v1/business-units/{business_unit_id}/scorecard-requests")
             | ("post", "/v1/portal/links")
             | ("post", "/v1/portal/sessions")
+            | ("post", "/v1/portal/application-confirmations")
+            | ("get", "/v1/portal/application-submissions")
+            | ("post", "/v1/portal/application-submissions/{submission_id}/confirmation")
+            | ("post", "/v1/public/organizations/{organization_slug}/jobs/{job_id}/applications")
+            | ("post", "/v1/public/organizations/{organization_slug}/application-codes")
             | ("post", "/v1/portal/codes")
             | ("post", "/v1/portal/codes/verify")
             | ("post", "/v1/portal/codes/recover")
@@ -1964,20 +2236,34 @@ async fn send_as_key(app: &AuthApp, presented: &str, plan: &Plan) -> common::Tes
 
 /// Own-phase operations no API key can pass the permission check of (item 16): the
 /// permission is one `available_to_api_keys` is false for (`api_keys.manage`,
-/// `llm_credentials.manage`, `messaging.manage`, `privacy.manage`), so every key answers
-/// `403 forbidden`
+/// `llm_credentials.manage`, `messaging.manage`, `privacy.manage`, `webhooks.manage`),
+/// so every key answers `403 forbidden`
 /// before any scope resolution. No pair of these operations is counted; their `403`
 /// is asserted separately in the own phase.
-const KEY_FORBIDDEN_EVERY_KEY: [(&str, &str); 9] = [
+const KEY_FORBIDDEN_EVERY_KEY: [(&str, &str); 20] = [
+    ("delete", "/v1/webhook-endpoints/{endpoint_id}"),
+    ("get", "/v1/webhook-endpoints"),
+    ("get", "/v1/webhook-endpoints/{endpoint_id}"),
+    ("get", "/v1/webhook-endpoints/{endpoint_id}/deliveries"),
+    ("patch", "/v1/webhook-endpoints/{endpoint_id}"),
+    ("post", "/v1/webhook-endpoints"),
+    (
+        "post",
+        "/v1/webhook-endpoints/{endpoint_id}/deliveries/{delivery_id}/redeliver",
+    ),
+    ("post", "/v1/webhook-endpoints/{endpoint_id}/rotate-secret"),
+    ("post", "/v1/webhook-endpoints/{endpoint_id}/test"),
     ("delete", "/v1/llm-credentials"),
     ("get", "/v1/api-keys"),
     ("get", "/v1/llm-credentials"),
     ("get", "/v1/messaging/accounts"),
     ("post", "/v1/ai-audit-logs/verify"),
     ("post", "/v1/messaging/accounts"),
+    ("post", "/v1/privacy/application-submission-erasures"),
     ("put", "/v1/llm-credentials"),
     ("put", "/v1/privacy/code-channel"),
     ("put", "/v1/privacy/code-channel/today"),
+    ("put", "/v1/privacy/confirmation-emails"),
 ];
 
 /// Own-phase operations an organization-wide key passes but a business-unit key never
@@ -1985,12 +2271,13 @@ const KEY_FORBIDDEN_EVERY_KEY: [(&str, &str); 9] = [
 /// a unit key holds (`business_units.manage`, `organization.manage`, `roles.read`,
 /// `users.read`, `privacy.read`). The admin pair is counted on its `2xx`; the unit
 /// pairs are dropped from the expected set and their `403` is asserted separately.
-const KEY_ADMIN_ONLY: [(&str, &str); 17] = [
+const KEY_ADMIN_ONLY: [(&str, &str); 18] = [
     ("delete", "/v1/invitations/{invitation_id}"),
     ("get", "/v1/ai-audit-logs"),
     ("get", "/v1/audit-logs"),
     ("get", "/v1/privacy-requests"),
     ("get", "/v1/privacy/code-channel"),
+    ("get", "/v1/privacy/confirmation-emails"),
     ("get", "/v1/invitations"),
     ("get", "/v1/license"),
     ("get", "/v1/roles"),
@@ -2153,19 +2440,23 @@ async fn run_key_case(
                 "{} {} as key {:?}: {} {}",
                 plan.method, plan.uri, principal.kind, response.status, response.text
             );
-            // A business unit key lacks `users.manage`: `403` before any lookup, so the pair
-            // is not counted (item 16); its `403` is declared and asserted.
-            if let Some(kind) = principal.kind
-                && kind != "admin"
-                && KEY_TEAM_OPERATIONS.contains(&(*method, path.as_str()))
-            {
+            // A business unit key lacks `users.manage`, and no key holds the permission of a
+            // `KEY_FORBIDDEN_EVERY_KEY` operation: `403` before any lookup, so the pair is
+            // not counted (item 16); its `403` is declared and asserted.
+            let refused = KEY_FORBIDDEN_EVERY_KEY.contains(&(*method, path.as_str()))
+                || principal.kind.is_some_and(|kind| {
+                    kind != "admin" && KEY_TEAM_OPERATIONS.contains(&(*method, path.as_str()))
+                });
+            if refused {
                 assert_eq!(response.status, 403, "{what}");
                 assert_eq!(
                     response.json()["type"],
                     "urn:talvoro:problem:forbidden",
                     "{what}"
                 );
-                forbidden.insert((kind.to_owned(), method.to_string(), path.clone()));
+                if let Some(kind) = principal.kind {
+                    forbidden.insert((kind.to_owned(), method.to_string(), path.clone()));
+                }
                 continue;
             }
             assert_eq!(response.status, 404, "{what}");
@@ -2587,6 +2878,9 @@ fn check(seed: u64, cases: u32) {
         "privacy_requests",
         "sessions",
         "llm_credentials",
+        "webhook_deliveries",
+        "webhook_endpoints",
+        "webhook_events",
         "sso_oidc_configurations",
         "sso_sign_in_flows",
     ] {
@@ -2656,6 +2950,7 @@ fn every_documented_operation_has_a_request_builder() {
             transition_id: uuid::Uuid::new_v4(),
         },
         api_key: ats_core::ids::ApiKeyId::new(),
+        mcp_key: ats_core::ids::ApiKeyId::new(),
         account: ats_core::ids::ChannelAccountId::new(),
         question_sets: vec![ats_core::ids::ScreeningQuestionSetId::new()],
         career_site_slug: format!("site-{slug}"),

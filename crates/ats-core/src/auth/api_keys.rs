@@ -61,7 +61,7 @@ pub const MAX_NAME_CHARS: usize = 80;
 const ALPHABET: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
 
 /// RFC 4648 base32, lowercase, without padding.
-fn base32(bytes: &[u8]) -> String {
+pub(crate) fn base32(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len().div_ceil(5) * 8);
     let mut buffer: u32 = 0;
     let mut bits = 0;
@@ -318,7 +318,7 @@ pub struct Guard<'a> {
 /// both `FOR SHARE`), then reads the clock: the decision time. The caller must still be an active
 /// user whose session exists and has passed neither expiry at that time, and must still hold
 /// `api_keys.manage`.
-async fn recheck_caller(
+pub(crate) async fn recheck_caller(
     tx: &mut TenantTx,
     caller: &SessionPrincipal,
     clock: &dyn Clock,
@@ -369,7 +369,7 @@ impl ApiKeyPrincipal {
 
 /// Whether the stored secret hash equals the presented one, compared in constant time
 /// (ADR 0003 §4): `ct_eq` rejects a length mismatch without an early exit on the bytes.
-fn secret_matches(stored: &[u8], presented: &[u8; 32]) -> bool {
+pub(crate) fn secret_matches(stored: &[u8], presented: &[u8; 32]) -> bool {
     bool::from(stored.ct_eq(presented.as_slice()))
 }
 
@@ -378,7 +378,7 @@ SELECT id, organization_id, secret_hash, grant_role, business_unit_id, created_b
        (extract(epoch FROM expires_at) * 1000000)::bigint AS expires_at,
        revoked_at IS NOT NULL AS revoked
 FROM api_keys
-WHERE key_id = $1";
+WHERE key_id = $1 AND kind = 'organization'";
 
 /// Records a use of an accepted key, at most once per minute (spec §5.5, item 11). The
 /// row is claimed `FOR NO KEY UPDATE SKIP LOCKED` inside the statement, so a row another
@@ -457,10 +457,20 @@ pub async fn record_use(
     key: &ApiKeyPrincipal,
     now: Timestamp,
 ) -> Result<(), DbError> {
-    let mut tx = TenantTx::begin(pool, &key.scope).await?;
+    touch(pool, &key.scope, key.api_key_id, now).await
+}
+
+/// [`record_use`] for a key of either kind.
+pub(crate) async fn touch(
+    pool: &PgPool,
+    scope: &TenantScope,
+    api_key_id: ApiKeyId,
+    now: Timestamp,
+) -> Result<(), DbError> {
+    let mut tx = TenantTx::begin(pool, scope).await?;
     sqlx::query(TOUCH)
-        .bind(key.organization_id().as_uuid())
-        .bind(key.api_key_id.as_uuid())
+        .bind(scope.organization_id().as_uuid())
+        .bind(api_key_id.as_uuid())
         .bind(crate::repo::micros(now))
         .execute(tx.conn())
         .await?;

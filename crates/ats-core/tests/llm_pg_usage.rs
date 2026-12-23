@@ -561,6 +561,8 @@ async fn no_migration_adds_a_vector_column_or_stores_provider_keys() {
         // confirmation session proves (ADR 0010 section 2).
         "application_confirmation_sessions.proof_key_digest",
         "application_submissions.contact_key_digest",
+        // The same digest, counting one day of confirmation emails to an address (A9).
+        "confirmation_email_windows.contact_key_digest",
         // Which kind of key it is, `email` or `phone`: no key material.
         "application_submissions.contact_key_kind",
         "login_throttle_windows.key_hash",
@@ -583,6 +585,9 @@ async fn no_migration_adds_a_vector_column_or_stores_provider_keys() {
     let encrypted = [
         "llm_credentials.api_key_ciphertext",
         "sso_oidc_configurations.client_secret_ciphertext",
+        // The webhook signing secret, encrypted the same way, and when it last changed.
+        "webhook_endpoints.secret_ciphertext",
+        "webhook_endpoints.secret_rotated_at",
         // ATS-008 S1a: a messaging account's provider secrets, the same way (ADR 0018 A1).
         "messaging_channel_accounts.access_secret",
         "messaging_channel_accounts.verify_token",

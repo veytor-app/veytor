@@ -181,6 +181,11 @@ pub struct Subscription {
 }
 
 impl LiveHub {
+    /// The keys that seal every cursor of this API.
+    pub(crate) fn cursor_keys(&self) -> &CursorKeys {
+        &self.keys
+    }
+
     pub fn new(
         settings: LiveSettings,
         keys: Arc<CursorKeys>,

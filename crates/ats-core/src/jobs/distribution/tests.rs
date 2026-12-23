@@ -11,6 +11,7 @@ const ORIGIN: &str = "https://jobs.example.test";
 
 fn job() -> PublicJob {
     PublicJob {
+        form_revision: "revision".to_owned(),
         summary: PublicJobSummary {
             id: JobId::from_uuid(uuid::Uuid::from_u128(1)),
             title: "Backend Engineer".to_owned(),

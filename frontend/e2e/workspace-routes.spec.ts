@@ -48,8 +48,10 @@ const SETTINGS_PAGES = [
   { testId: "nav-settings-business-units", labelKey: "nav.settingsBusinessUnits" },
   { testId: "nav-settings-roles", labelKey: "nav.settingsRoles" },
   { testId: "nav-settings-api-keys", labelKey: "nav.settingsApiKeys" },
+  { testId: "nav-settings-mcp", labelKey: "nav.settingsMcp" },
   { testId: "nav-settings-ai", labelKey: "nav.settingsAi" },
   { testId: "nav-settings-privacy", labelKey: "nav.settingsPrivacy" },
+  { testId: "nav-settings-career-site", labelKey: "nav.settingsCareerSite" },
   { testId: "nav-settings-license", labelKey: "nav.settingsLicense" },
 ] as const;
 
