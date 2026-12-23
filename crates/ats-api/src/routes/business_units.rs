@@ -221,6 +221,9 @@ fn validate(draft: BusinessUnitDraft) -> Result<business_units::ValidBusinessUni
 fn write_error(err: WriteError) -> ApiError {
     match err {
         WriteError::NameTaken => ApiError::Conflict { detail: NAME_TAKEN },
+        WriteError::SlugTaken => ApiError::Conflict {
+            detail: "Another business unit has this career site slug.",
+        },
         WriteError::Database(err) => err.into(),
     }
 }

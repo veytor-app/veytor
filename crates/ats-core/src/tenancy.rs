@@ -268,7 +268,7 @@ fn lock_timeout_setting(timeout: Duration) -> String {
 /// A read-only transaction bound to one organization, for the public job reads (ADR 0005 §2).
 ///
 /// It is not a [`TenantTx`]: no [`TenantScope`] opens it, and no repository function of a
-/// tenant accepts it. Only the functions of `jobs::public` take it, so a public route reaches no
+/// tenant accepts it. Only the public reads (`jobs::public`, `career_site::public`) take it, so a public route reaches no
 /// other tenant data, even by mistake. PostgreSQL refuses writes in the read-only snapshot, and
 /// row-level security applies as for any tenant transaction.
 #[derive(Debug)]

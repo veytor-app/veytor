@@ -301,6 +301,22 @@ proptest! {
         prop_assert!(api_key_grants(Permission::BusinessUnit(UnitPermission::ScorecardsReadAll)).is_empty());
     }
 
+    /// No key grant can generate or publish a career site.
+    #[test]
+    fn career_site_permission_is_user_only(
+        role in unit_role(),
+        organization_key in any::<bool>(),
+    ) {
+        let unit = BusinessUnitId::new();
+        let grant = if organization_key {
+            ApiKeyGrant::OrganizationAdmin
+        } else {
+            ApiKeyGrant::BusinessUnit { business_unit_id: unit, role }
+        };
+        prop_assert!(!Permissions::for_api_key(&grant).has_in(unit, UnitPermission::CareerSiteManage));
+        prop_assert!(api_key_grants(Permission::BusinessUnit(UnitPermission::CareerSiteManage)).is_empty());
+    }
+
     /// For random members with random memberships, every permission in every unit (their own
     /// and others) agrees with the spec's table.
     #[test]
