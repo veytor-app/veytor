@@ -200,6 +200,12 @@ pub enum ApiError {
     OfferRecipientChanged,
     #[error("recipient change needs a user")]
     RecipientChangeNeedsUser,
+    /// An answer to an offer past its expiry (offers spec §7.6).
+    #[error("offer expired")]
+    OfferExpired,
+    /// A phone share that the phone cannot carry (offers spec §7.6).
+    #[error("offer contact unavailable")]
+    OfferContactUnavailable,
     /// A job or opening operation a live offer refuses (offers spec §7.14).
     #[error("an offer holds the opening")]
     OfferHoldsOpening,
@@ -389,6 +395,8 @@ impl ApiError {
             Self::NotAnApprover => &NOT_AN_APPROVER,
             Self::OfferRecipientChanged => &OFFER_RECIPIENT_CHANGED,
             Self::RecipientChangeNeedsUser => &RECIPIENT_CHANGE_NEEDS_USER,
+            Self::OfferExpired => &OFFER_EXPIRED,
+            Self::OfferContactUnavailable => &OFFER_CONTACT_UNAVAILABLE,
             Self::OfferHoldsOpening => &JOB_STATE_CONFLICT,
             Self::JobNotReady(_) => &JOB_NOT_READY,
             Self::RateLimited { .. } => &RATE_LIMITED,
@@ -700,6 +708,10 @@ kinds! {
         "The candidate's contact changed since the offer was submitted. Recall it and submit it again.";
     RECIPIENT_CHANGE_NEEDS_USER: "recipient-change-needs-user", FORBIDDEN, "Recipient Change Needs a User",
         "The candidate's contact changed since approval, so a user must send the offer.";
+    OFFER_EXPIRED: "offer-expired", CONFLICT, "Offer Expired",
+        "This offer has expired.";
+    OFFER_CONTACT_UNAVAILABLE: "offer-contact-unavailable", CONFLICT, "Offer Contact Unavailable",
+        "This phone cannot receive a code. Share the link instead.";
     JOB_NOT_READY: "job-not-ready", UNPROCESSABLE_ENTITY, "Job Not Ready",
         "The job is incomplete or breaks a legal guardrail rule. See errors for details.";
     RATE_LIMITED: "rate-limited", TOO_MANY_REQUESTS, "Rate Limited",

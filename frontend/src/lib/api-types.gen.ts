@@ -1497,6 +1497,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/business-units/{business_unit_id}/offers/{offer_id}/resend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Offer sending contract preview. Requires offers.manage. */
+        post: operations["resendOffer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/offers/{offer_id}/send": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Offer sending contract preview. Requires offers.manage. */
+        post: operations["sendOffer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/offers/{offer_id}/share": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Offer sending contract preview. Requires offers.manage and a signed-in user: an API key is refused. */
+        post: operations["shareOffer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/business-units/{business_unit_id}/offers/{offer_id}/submit": {
         parameters: {
             query?: never;
@@ -2158,6 +2209,91 @@ export interface paths {
          *     sessions. Needs `messaging.manage`.
          */
         post: operations["disableMessagingAccount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/offers/current": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Candidate offer page contract preview. Public, with the link's token. A phone-bound offer also needs the proof grant. */
+        get: operations["getCurrentOffer"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/offers/current/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Candidate offer page contract preview. Public, with the link's token. Requires Origin. An identical retry of an accepted offer answers 200. */
+        post: operations["acceptCurrentOffer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/offers/current/decline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Candidate offer page contract preview. Public, with the link's token. Requires Origin. */
+        post: operations["declineCurrentOffer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/offers/current/proof/request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Candidate offer page contract preview. Public, with the entry token of a phone-bound offer. Requires Origin. The answer is the same whether or not a code was sent. */
+        post: operations["requestOfferProof"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/offers/current/proof/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Candidate offer page contract preview. Public, with the entry token of a phone-bound offer. Requires Origin. */
+        post: operations["verifyOfferProof"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3105,6 +3241,15 @@ export interface components {
             password: string;
             /** @description From the link's fragment. */
             token: string;
+        };
+        AcceptOfferRequest: {
+            /** @description Must be `true`. */
+            agree_to_electronic_signature: boolean;
+            disclosure_sha256: string;
+            /** Format: int32 */
+            disclosure_version: number;
+            letter_sha256: string;
+            signature_name: string;
         };
         /** @description The outcome of a chain verification. */
         AiAuditChainVerification: {
@@ -4526,6 +4671,7 @@ export interface components {
             /** Format: int32 */
             weight: number;
         };
+        CurrentOffer: components["schemas"]["OfferState"] | components["schemas"]["ExpiredOfferState"];
         DeadlineAdherence: {
             kind: string;
             /** Format: int64 */
@@ -4538,6 +4684,10 @@ export interface components {
             unresolved_overdue: number;
             /** Format: int64 */
             unresolved_within_deadline: number;
+        };
+        DeclineOfferRequest: {
+            note?: string | null;
+            reason: components["schemas"]["OfferDeclineReason"];
         };
         /**
          * @description The answer to a knockout question that does not meet the requirement.
@@ -4659,6 +4809,16 @@ export interface components {
         };
         /** @enum {string} */
         EuAiActPack: "eu_ai_act";
+        /** @description An offer past its expiry discloses no offer content. */
+        ExpiredOfferState: {
+            /** @description Always true. */
+            expired: boolean;
+            /** Format: date-time */
+            expires_at: string;
+            language: string;
+            notice: components["schemas"]["OfferStateNotice"];
+            organization_name: string;
+        };
         ExportApplication: {
             job_title: string;
             stage_history: components["schemas"]["ExportStageTransition"][];
@@ -5554,10 +5714,39 @@ export interface components {
             /** Format: uuid */
             id: string;
         };
+        /**
+         * @description What the last code request of a phone-bound offer did. Staff only.
+         * @enum {string}
+         */
+        OfferCodeRequestOutcome: "sent" | "throttled" | "capped" | "channel_unavailable" | "ineligible";
         OfferContractType: {
             id: string;
             label: string;
         };
+        /** @enum {string} */
+        OfferDeclineReason: "compensation" | "accepted_other_offer" | "role_or_scope" | "location_or_remote" | "start_date" | "personal" | "other";
+        /** @description One email of the candidate about an offer. */
+        OfferDelivery: {
+            /** Format: date-time */
+            at: string;
+            kind: components["schemas"]["OfferDeliveryKind"];
+            skip_reason: null | components["schemas"]["OfferDeliverySkipReason"];
+            status: components["schemas"]["OfferDeliveryStatus"];
+        };
+        /**
+         * @description The kinds of email the candidate gets.
+         * @enum {string}
+         */
+        OfferDeliveryKind: "offer_sent" | "offer_accepted_receipt" | "onboarding_invitation" | "onboarding_reupload_requested" | "onboarding_completed" | "onboarding_document_alert";
+        /** @enum {string} */
+        OfferDeliverySkipReason: "no_email" | "candidate_erased" | "link_superseded" | "offer_withdrawn" | "recipient_inactive" | "recipient_changed" | "shared_record" | "recipient_no_access";
+        /** @enum {string} */
+        OfferDeliveryStatus: "pending" | "sending" | "sent" | "skipped" | "failed";
+        /**
+         * @description The contact a share issues the entry credential for.
+         * @enum {string}
+         */
+        OfferDispatchContact: "phone";
         /**
          * @description An offer's fields. Every member is optional; only `job_opening_id` is required to create.
          *     In an edit, an absent member keeps its value and `null` clears a date or an amount.
@@ -5582,6 +5771,11 @@ export interface components {
             /** Format: int64 */
             variable_pay_target_cents?: number | null;
         };
+        /**
+         * @description How the current link version reached the candidate.
+         * @enum {string}
+         */
+        OfferLinkDelivery: "email" | "no_email" | "phone" | "shared";
         OfferList: {
             items: components["schemas"]["Offer"][];
         };
@@ -5599,6 +5793,14 @@ export interface components {
             /** Format: uuid */
             offer_id?: string;
         };
+        /** @description Sent back as `Offer-Proof` on every later request. */
+        OfferProofGrant: {
+            proof_grant: string;
+        };
+        /** @description An acknowledgement only: the handle redeems nothing. */
+        OfferProofRequested: {
+            handle: string;
+        };
         OfferRecipient: {
             changed_since_submission: boolean;
             email: string | null;
@@ -5610,6 +5812,63 @@ export interface components {
             comment?: string | null;
             /** Format: int32 */
             revision: number;
+        };
+        /** @description What the candidate's offer page reads. */
+        OfferState: {
+            answer: null | components["schemas"]["OfferStateAnswer"];
+            business_unit_name: string;
+            disclosure: components["schemas"]["OfferStateDisclosure"];
+            expired: boolean;
+            /** Format: date-time */
+            expires_at: string;
+            job_title: string;
+            /** @description The language of the letter. */
+            language: string;
+            letter: components["schemas"]["OfferStateLetter"];
+            notice: components["schemas"]["OfferStateNotice"];
+            /** @description False when no receipt will be emailed: a shared link, or a candidate without an email. */
+            notified_by_email: boolean;
+            organization_name: string;
+            /** @description `sent_to_candidate`, `accepted`, or `declined`. */
+            status: components["schemas"]["OfferStatus"];
+            terms: components["schemas"]["OfferStateTerms"];
+        };
+        OfferStateAnswer: {
+            /** Format: date-time */
+            answered_at: string;
+            signature_name: string | null;
+            /** @description `accepted` or `declined`. */
+            status: components["schemas"]["OfferStatus"];
+        };
+        OfferStateDisclosure: {
+            locale: string;
+            sha256: string;
+            text: string;
+            /** Format: int32 */
+            version: number;
+        };
+        OfferStateLetter: {
+            /** @description The digest of the canonical offer snapshot: the letter and every displayed term. */
+            sha256: string;
+            text: string;
+        };
+        OfferStateNotice: {
+            privacy_portal_url: string;
+        };
+        /** @description The terms frozen at submission. */
+        OfferStateTerms: {
+            additional_terms: string;
+            /** Format: int64 */
+            base_salary_cents: number;
+            contract_type_label: string;
+            currency: string;
+            salary_period: string;
+            /** Format: int64 */
+            sign_on_bonus_cents: number | null;
+            /** Format: date */
+            start_date: string;
+            /** Format: int64 */
+            variable_pay_target_cents: number | null;
         };
         /** @enum {string} */
         OfferStatus: "draft" | "pending_approver" | "approved" | "sent_to_candidate" | "accepted" | "declined" | "withdrawn";
@@ -5813,7 +6072,7 @@ export interface components {
             next_cursor: string | null;
         };
         /** @enum {string} */
-        PipelineAutomationOutcome: "stage_left" | "candidate_erased" | "no_email" | "no_recipient" | "send_failed";
+        PipelineAutomationOutcome: "stage_left" | "candidate_erased" | "no_email" | "no_recipient" | "shared_record" | "send_failed";
         PipelineAutomationRun: {
             /** Format: uuid */
             automation_id: string;
@@ -6814,6 +7073,14 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
+        /** @description The body of a send and of a resend. */
+        SendOfferRequest: {
+            /**
+             * Format: int32
+             * @description The answer window from now. The offer's own when absent.
+             */
+            expires_in_days?: number | null;
+        };
         /** @description The identity statement of the user who checked the person and their phone. */
         SendRecoveryCode: {
             /** @description Must be `true`: the user checked the person's identity. */
@@ -6850,6 +7117,16 @@ export interface components {
          * @enum {string}
          */
         SeverityName: "block" | "warn";
+        ShareOfferRequest: {
+            contact?: null | components["schemas"]["OfferDispatchContact"];
+            /** Format: int32 */
+            expires_in_days?: number | null;
+        };
+        /** @description The only response that shows a link to a staff user. It is never stored. */
+        SharedOffer: {
+            offer: components["schemas"]["Offer"];
+            url: string;
+        };
         /** @description Sign-in credentials. */
         SignInRequest: {
             /** @description Compared case-insensitively after trimming. */
@@ -7205,6 +7482,9 @@ export interface components {
          * @enum {string}
          */
         UserStatusName: "active" | "deactivated";
+        VerifyOfferProof: {
+            code: string;
+        };
         /** @description Submitted content can be constructed only after the blind rule permits its reader. */
         VisibleSubmission: {
             /** Format: uuid */
@@ -14192,6 +14472,305 @@ export interface operations {
             };
         };
     };
+    resendOffer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                offer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SendOfferRequest"];
+            };
+        };
+        responses: {
+            /** @description Success. Every older link has stopped. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Offer"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden or recipient-change-needs-user. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Offer-state-conflict. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Candidate anonymized. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation failed. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Retryable: service unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    sendOffer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                offer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SendOfferRequest"];
+            };
+        };
+        responses: {
+            /** @description The offer, in sent_to_candidate. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Offer"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden or recipient-change-needs-user. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Offer-state-conflict or job-state-conflict. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Candidate anonymized. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation failed. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Retryable: service unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    shareOffer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                offer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShareOfferRequest"];
+            };
+        };
+        responses: {
+            /** @description The link, shown once. */
+            200: {
+                headers: {
+                    /** @description no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SharedOffer"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Offer-state-conflict or offer-contact-unavailable. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Candidate anonymized. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation failed. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Retryable: service unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     submitOffer: {
         parameters: {
             query?: never;
@@ -16528,6 +17107,405 @@ export interface operations {
                 headers: {
                     /** @description Seconds to wait before retrying. */
                     "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getCurrentOffer: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description `Offer <token>`, from the link. */
+                Authorization: string;
+                /** @description The proof grant of a phone-bound offer. */
+                "Offer-Proof"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The offer, or its expired state. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CurrentOffer"];
+                };
+            };
+            /** @description Invalid-token: one body for every refusal. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Rate limited. */
+            429: {
+                headers: {
+                    /** @description When the client may retry. */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Retryable: service unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    acceptCurrentOffer: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description `Offer <token>`, from the link. */
+                Authorization: string;
+                /** @description The proof grant of a phone-bound offer. */
+                "Offer-Proof"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AcceptOfferRequest"];
+            };
+        };
+        responses: {
+            /** @description Accepted. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OfferState"];
+                };
+            };
+            /** @description Invalid-token. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Csrf-rejected. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Offer-expired or offer-state-conflict. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A digest or version that is not current, no agreement, or the name's length. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Rate limited. */
+            429: {
+                headers: {
+                    /** @description When the client may retry. */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Retryable: service unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    declineCurrentOffer: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description `Offer <token>`, from the link. */
+                Authorization: string;
+                /** @description The proof grant of a phone-bound offer. */
+                "Offer-Proof"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeclineOfferRequest"];
+            };
+        };
+        responses: {
+            /** @description Declined. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OfferState"];
+                };
+            };
+            /** @description Invalid-token. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Csrf-rejected. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Offer-expired or offer-state-conflict. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation failed. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Rate limited. */
+            429: {
+                headers: {
+                    /** @description When the client may retry. */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Retryable: service unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    requestOfferProof: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description `Offer <token>`, the entry credential. */
+                Authorization: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Acknowledged. */
+            202: {
+                headers: {
+                    /** @description no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OfferProofRequested"];
+                };
+            };
+            /** @description Invalid-token. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Csrf-rejected. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Rate limited. */
+            429: {
+                headers: {
+                    /** @description When the client may retry. */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Retryable: service unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    verifyOfferProof: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description `Offer <token>`, the entry credential. */
+                Authorization: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VerifyOfferProof"];
+            };
+        };
+        responses: {
+            /** @description The proof grant. */
+            200: {
+                headers: {
+                    /** @description no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OfferProofGrant"];
+                };
+            };
+            /** @description Invalid-token: one body for every refusal. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Csrf-rejected. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Rate limited. */
+            429: {
+                headers: {
+                    /** @description When the client may retry. */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Retryable: service unavailable. */
+            503: {
+                headers: {
                     [name: string]: unknown;
                 };
                 content: {
