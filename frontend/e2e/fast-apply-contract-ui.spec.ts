@@ -154,6 +154,7 @@ scenario.describe("for staff", () => {
       ],
       organization: { id: pipeline.businessUnit, name: "Example", slug: "example" },
       edition: "community",
+      enterprise_modules: [],
       permissions: {
         organization: ["organization.read"],
         business_units: { [pipeline.businessUnit]: ["applications.read", "candidates.read", "jobs.read"] },
@@ -207,6 +208,7 @@ scenario.describe("for staff", () => {
       ],
       organization: { id: ids.businessUnit, name: "Example", slug: "example" },
       edition: "community",
+      enterprise_modules: [],
       permissions: {
         organization: ["organization.read"],
         business_units: { [ids.businessUnit]: ["candidates.read"] },
