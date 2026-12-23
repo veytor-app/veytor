@@ -237,6 +237,11 @@ async fn runtime_routes_match_documented_operation_availability() {
         LayerConfig::default(),
     );
     let doc = document();
+    let served: std::collections::HashSet<String> = operations(&doc)
+        .into_iter()
+        .filter(|(_, _, operation)| operation["x-contract-only"] != true)
+        .map(|(path, _, _)| path)
+        .collect();
 
     for (path, method, operation) in operations(&doc) {
         let uri = concrete_path(&path);
@@ -250,8 +255,10 @@ async fn runtime_routes_match_documented_operation_availability() {
         let response = common::send(&router, request).await;
 
         if operation["x-contract-only"] == true {
+            // A path that already serves another method refuses this one with 405.
+            let not_served = if served.contains(&path) { 405 } else { 404 };
             assert_eq!(
-                response.status, 404,
+                response.status, not_served,
                 "{method} {path} is a preview operation"
             );
             continue;
