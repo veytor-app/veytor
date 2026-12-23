@@ -147,7 +147,7 @@ Append-only (`talvoro_append_only()`), one row per review.
 ### 6.1 Period, units, and freshness
 
 - **Period.** `from` and `to` are dates (`YYYY-MM-DD`), inclusive, in UTC: the period is `[from 00:00:00Z, (to + 1 day) 00:00:00Z)`. Default: the last 90 days ending today. At most 366 days (`422 analytics-period-invalid`). Weekly series use ISO weeks (Monday start, UTC); a partial first or last week is shown as partial.
-- **Units.** `business_unit_id` may be repeated. Without it, the dashboard covers every unit where the caller holds `analytics.read`; naming a unit where the caller does not hold it answers `403`. An organization without such a unit answers `403`.
+- **Units.** `business_unit_id` may be repeated. Without it, the dashboard covers every unit where the caller holds `analytics.read`; naming a unit where the caller does not hold it answers `403`, except for an API key bound to one unit that names another, which answers `404` (multi-tenant spec §7.2). An organization without such a unit answers `403`.
 - **Freshness.** Every response carries `as_of`, the database time of its snapshot. There is no cache, materialized view, or precomputed table: a dashboard request reads the live tables (A1). The pages refetch every 60 seconds while visible and when the window regains focus (§9, S4). This is what "real-time" means in this epic.
 - **Anonymized candidates count.** Erasure keeps the rows every count depends on (consent spec §5.8, ATS-015 §7.13); dashboards count them like any other and never show their names (§7.9).
 - **Current stage positions.** Funnels order stages by their current `position`. A stage reordered later changes how earlier history reads; an archived stage keeps its position and counts where it stands.
@@ -155,7 +155,7 @@ Append-only (`talvoro_append_only()`), one row per review.
 ### 6.2 Arithmetic and rounding
 
 - Durations are computed in whole seconds (`floor` of the `timestamptz` difference) and converted to days (÷ 86,400) or hours (÷ 3,600) only at the end.
-- A **mean** is the exact quotient of the sum and the count. A **median** of an even count is the mean of the two middle values (PostgreSQL `percentile_cont(0.5)` on `numeric`).
+- A **mean** is the exact quotient of the sum and the count. A **median** of an even count is the mean of the two middle values, taken exactly from the sorted values (not `percentile_cont`, which computes in floating point; ADR 0021 A2).
 - A **rate** is `numerator × 100 ÷ denominator`.
 - Every result is rounded **once**, to 2 decimals, **half away from zero**. PostgreSQL computes in `numeric`; the reference fold computes in integers (`i128`) and rational halves; neither side uses floating point (A2). A value with a zero denominator or an empty set is `null`, never `0`.
 
@@ -286,11 +286,11 @@ S1 delivers the whole `Widget` schema and the four dashboards of S1; S2 adds the
 
 ### 7.8 Talent Pool & Privacy Health (CE, S1)
 
-Organization-wide (candidates and the consent ledger are organization-level). Needs `privacy.read`.
+Organization-wide: candidates and the consent ledger belong to business units, and the dashboard covers every unit of the organization. Needs `privacy.read`, an organization permission.
 
 | Key | Kind | Definition |
 | :--- | :--- | :--- |
-| `talent_pool_size` | kpi | Candidates not anonymized for whom both `talent_pool` and `ai_scoring` are **active** at `as_of` by the shared active-consent predicate, the SQL function `talvoro_consent_active(candidate_id, purpose, grant_id, at)` of ATS-007 C5 (the latest row is a grant, not past `expires_at`, and its notice version at least the Country Pack's minimum). A grant on an older notice version does not count (the ATS-007 definition of the talent pool). |
+| `talent_pool_size` | kpi | Candidates not anonymized for whom both `talent_pool` and `ai_scoring` are **active** at `as_of` by the shared active-consent predicate, the SQL function `talvoro_consent_active(p_org, p_unit, p_candidate, p_purpose, p_grant, p_at)` (ADR 0012 §5, which answers ATS-007 C5), called with each candidate's own unit (the latest row is a grant, not past `expires_at`, and its notice version at least the Country Pack's minimum). A grant on an older notice version does not count (the ATS-007 definition of the talent pool). |
 | `consents` | breakdown | Per purpose (`ai_scoring`, `interview_recording`, `talent_pool`): `active` at `as_of` by the same predicate (so a grant on a notice version below the pack's minimum is not active), and `granted`, `withdrawn`, `expired` rows with `occurred_at` in the period. |
 | `privacy_requests` | breakdown | Per kind (`export`, `erasure`, `human_review`, `dispute`): `opened` and `completed` in the period, `open` at `as_of`, `overdue` (`open` with `due_at < as_of`), `on_time_rate` (completed in the period with `completed_at ≤ due_at`). |
 | `legal_holds` | kpi | Erasure requests with `status = 'scheduled'` at `as_of` (consent spec §7.6). |

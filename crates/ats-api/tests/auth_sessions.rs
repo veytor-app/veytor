@@ -144,6 +144,7 @@ async fn me_describes_the_owner_and_requires_a_session() {
                         "applications.read", "applications.manage",
                         "candidates.read", "candidates.manage", "candidates.pii.read", "interviews.feedback.write",
                         "scorecards.read_all",
+                        "analytics.read",
                     ],
                 },
             },

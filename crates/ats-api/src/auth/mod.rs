@@ -11,6 +11,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 use std::collections::BTreeMap;
 
+use ats_core::analytics::AnalyticsSnapshot;
 use ats_core::auth::OrgRole;
 use ats_core::auth::api_keys::{self, ApiKeyPrincipal};
 use ats_core::auth::permissions::{
@@ -298,6 +299,21 @@ impl AuthContext {
     /// One writable snapshot for an export and its audit entry.
     pub(crate) async fn tenant_write_snapshot(&self) -> Result<TenantTx, ApiError> {
         Ok(TenantTx::begin_repeatable_read(&self.pool, self.credential.scope()).await?)
+    }
+
+    /// The read-only snapshot of one analytics request (ADR 0021 A1).
+    pub(crate) async fn analytics_snapshot(
+        &self,
+        statement_timeout: std::time::Duration,
+        lock_timeout: std::time::Duration,
+    ) -> Result<AnalyticsSnapshot, ApiError> {
+        Ok(AnalyticsSnapshot::begin(
+            &self.pool,
+            self.credential.scope(),
+            statement_timeout,
+            lock_timeout,
+        )
+        .await?)
     }
 
     /// Begins a guarded transaction (ADR 0007 §1): `READ COMMITTED` as its first statement, and

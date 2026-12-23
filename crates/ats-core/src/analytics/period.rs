@@ -77,7 +77,11 @@ mod tests {
     }
 
     fn resolve(from: &str, to: &str) -> Result<Period, InvalidPeriod> {
-        Period::resolve(Some(from.parse().unwrap()), Some(to.parse().unwrap()), now())
+        Period::resolve(
+            Some(from.parse().unwrap()),
+            Some(to.parse().unwrap()),
+            now(),
+        )
     }
 
     #[test]

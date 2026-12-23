@@ -1,0 +1,365 @@
+//! The dashboard and drill-down operations (analytics spec §7.2 and §7.9, §9 S1): permissions
+//! and units, the period, the response, masking, paging, and the statement ceiling. The numbers
+//! are compared with the reference fold in `ats-core`.
+
+mod common;
+
+use std::sync::Arc;
+
+use ats_core::auth::{OrgRole, permissions::BusinessUnitRole};
+use ats_core::extensions::pii::{FieldView, PiiField, PiiMasker, Viewer};
+use ats_core::ids::{BusinessUnitId, CandidateId, JobId, OrganizationId};
+use ats_core::jobs::{JobStatus, testing as jobs_testing};
+use ats_core::testing;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use common::{AuthApp, TestResponse, call};
+
+struct World {
+    app: AuthApp,
+    org: OrganizationId,
+    unit: BusinessUnitId,
+    job: String,
+    owner: String,
+}
+
+impl World {
+    async fn new() -> Self {
+        let app = AuthApp::new().await;
+        let (org, unit) = testing::create_organization(&app.pool, "analytics").await;
+        let owner =
+            testing::insert_user(&app.pool, org, "owner@example.com", OrgRole::Owner, None).await;
+        let owner = common::session_for(&app.pool, org, owner).await;
+        let job = call(
+            &app.router,
+            "POST",
+            &format!("/v1/business-units/{unit}/jobs"),
+            &owner,
+            Some(json!({"title": "Engineer"})),
+        )
+        .await;
+        assert_eq!(job.status, 201, "{}", job.text);
+        let job = job.json()["id"].as_str().unwrap().to_owned();
+        jobs_testing::set_job_status(
+            &app.pool,
+            JobId::from_uuid(Uuid::parse_str(&job).unwrap()),
+            JobStatus::Open,
+            common::start_time(),
+        )
+        .await;
+        Self {
+            app,
+            org,
+            unit,
+            job,
+            owner,
+        }
+    }
+
+    /// A candidate with an application to the job, created through the API at the test clock.
+    async fn apply(&self, number: usize) -> (Value, Value) {
+        let scope = format!("/v1/business-units/{}", self.unit);
+        let candidate = call(
+            &self.app.router,
+            "POST",
+            &format!("{scope}/candidates"),
+            &self.owner,
+            Some(json!({
+                "full_name": format!("Candidate {number}"),
+                "email": format!("candidate-{number}@example.com"),
+            })),
+        )
+        .await;
+        assert_eq!(candidate.status, 201, "{}", candidate.text);
+        let application = call(
+            &self.app.router,
+            "POST",
+            &format!("{scope}/jobs/{}/applications", self.job),
+            &self.owner,
+            Some(json!({"candidate_id": candidate.json()["id"]})),
+        )
+        .await;
+        assert_eq!(application.status, 201, "{}", application.text);
+        (candidate.json(), application.json())
+    }
+
+    async fn get(&self, session: &str, path: &str) -> TestResponse {
+        call(&self.app.router, "GET", path, session, None).await
+    }
+
+    async fn member(&self, email: &str, role: BusinessUnitRole, unit: BusinessUnitId) -> String {
+        let user =
+            testing::insert_user(&self.app.pool, self.org, email, OrgRole::Member, None).await;
+        testing::insert_membership(&self.app.pool, self.org, user, unit, role).await;
+        common::session_for(&self.app.pool, self.org, user).await
+    }
+
+    /// The period around the test clock, which the applications are created at.
+    fn period(&self) -> String {
+        let day = common::start_time()
+            .to_zoned(jiff::tz::TimeZone::UTC)
+            .date();
+        format!("from={day}&to={day}")
+    }
+}
+
+fn widget<'a>(dashboard: &'a Value, key: &str) -> &'a Value {
+    dashboard["widgets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|widget| widget["key"] == key)
+        .unwrap_or_else(|| panic!("widget {key} in {dashboard}"))
+}
+
+#[tokio::test]
+async fn a_dashboard_answers_its_widgets_from_live_data() {
+    let world = World::new().await;
+    world.apply(1).await;
+    world.apply(2).await;
+    let path = format!("/v1/analytics/dashboards/executive?{}", world.period());
+
+    let response = world.get(&world.owner, &path).await;
+    assert_eq!(response.status, 200, "{}", response.text);
+    let body = response.json();
+    assert_eq!(body["dashboard"], "executive");
+    assert!(body["as_of"].is_string());
+    assert_eq!(body["business_unit_ids"], json!([world.unit.to_string()]));
+    assert_eq!(widget(&body, "open_jobs")["value"], 1);
+    assert_eq!(widget(&body, "applications_received")["value"], 2);
+    assert_eq!(
+        widget(&body, "time_to_hire"),
+        &json!({"kind": "duration", "key": "time_to_hire", "unit": "days",
+                "median": null, "mean": null, "count": 0})
+    );
+    assert_eq!(
+        widget(&body, "funnel")["bars"][0],
+        json!({"key": "applied", "reached": 2, "passthrough_rate": "0.00"})
+    );
+
+    // The cohort reads creation transitions, so each carries its application's creation time.
+    let mut tx = world.app.pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+        .bind(world.org.to_string())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let (creations, matching): (i64, i64) = sqlx::query_as(
+        "SELECT count(*), count(*) FILTER (WHERE t.moved_at = a.created_at) \
+         FROM stage_transitions t JOIN applications a ON a.id = t.application_id \
+         WHERE t.from_stage_id IS NULL",
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    assert_eq!((creations, matching), (2, 2));
+    tx.rollback().await.unwrap();
+
+    // A change committed before a request is in its answer.
+    world.apply(3).await;
+    let body = world.get(&world.owner, &path).await.json();
+    assert_eq!(widget(&body, "applications_received")["value"], 3);
+
+    for dashboard in ["jobs_funnel", "sourcing", "talent_privacy"] {
+        let response = world
+            .get(
+                &world.owner,
+                &format!("/v1/analytics/dashboards/{dashboard}"),
+            )
+            .await;
+        assert_eq!(response.status, 200, "{}", response.text);
+    }
+    let body = world
+        .get(
+            &world.owner,
+            &format!(
+                "/v1/analytics/dashboards/jobs_funnel?job_id={}&{}",
+                world.job,
+                world.period()
+            ),
+        )
+        .await
+        .json();
+    assert_eq!(widget(&body, "funnel")["bars"][0]["reached"], 3);
+    assert!(widget(&body, "funnel")["bars"][0]["stage_id"].is_string());
+}
+
+#[tokio::test]
+async fn units_periods_and_permissions_follow_the_spec() {
+    let world = World::new().await;
+    let other_unit = testing::create_business_unit(&world.app.pool, world.org, "Second unit").await;
+    let recruiter = world
+        .member(
+            "recruiter@example.com",
+            BusinessUnitRole::Recruiter,
+            world.unit,
+        )
+        .await;
+    let interviewer = world
+        .member(
+            "interviewer@example.com",
+            BusinessUnitRole::Interviewer,
+            world.unit,
+        )
+        .await;
+    let executive = "/v1/analytics/dashboards/executive";
+
+    let response = world.get(&recruiter, executive).await;
+    assert_eq!(response.status, 200, "{}", response.text);
+    assert_eq!(
+        response.json()["business_unit_ids"],
+        json!([world.unit.to_string()])
+    );
+    for (session, path) in [
+        (
+            &recruiter,
+            format!("{executive}?business_unit_id={other_unit}"),
+        ),
+        (&interviewer, executive.to_owned()),
+        (
+            &recruiter,
+            "/v1/analytics/dashboards/talent_privacy".to_owned(),
+        ),
+        (
+            &recruiter,
+            format!(
+                "/v1/analytics/drilldown?dashboard=executive&widget=funnel&bar=applied&business_unit_id={other_unit}"
+            ),
+        ),
+    ] {
+        let response = world.get(session, &path).await;
+        assert_eq!(response.status, 403, "{path}: {}", response.text);
+    }
+    for path in [
+        format!("{executive}?business_unit_id={}", Uuid::new_v4()),
+        "/v1/analytics/dashboards/offers".to_owned(),
+        format!(
+            "/v1/analytics/dashboards/jobs_funnel?job_id={}",
+            Uuid::new_v4()
+        ),
+        // The job is not in the units the request names.
+        format!(
+            "/v1/analytics/dashboards/jobs_funnel?job_id={}&business_unit_id={other_unit}",
+            world.job
+        ),
+    ] {
+        let response = world.get(&world.owner, &path).await;
+        assert_eq!(response.status, 404, "{path}: {}", response.text);
+    }
+    for query in [
+        "from=2026-02-02&to=2026-02-01",
+        "from=2024-01-01&to=2025-01-01",
+        "from=1999-12-31&to=2000-01-01",
+        "to=9999-01-01",
+    ] {
+        let path = format!("{executive}?{query}");
+        world.get(&world.owner, &path).await.assert_problem(
+            "urn:talvoro:problem:analytics-period-invalid",
+            "Invalid Analytics Period",
+            422,
+            executive,
+        );
+    }
+    for query in [
+        "from=yesterday",
+        "business_unit_id=unit",
+        "from=2026-01-01&from=2026-01-02",
+        &format!("job_id={}", world.job),
+    ] {
+        let response = world
+            .get(&world.owner, &format!("{executive}?{query}"))
+            .await;
+        assert_eq!(response.status, 400, "{query}: {}", response.text);
+    }
+    for query in [
+        "dashboard=executive&widget=funnel",
+        "dashboard=executive&widget=hires&bar=applied",
+        "dashboard=executive&widget=funnel&bar=hired&measure=moved_on",
+        "dashboard=talent_privacy&widget=consents&bar=ai_scoring",
+        "dashboard=sourcing&widget=sources&bar=nowhere&measure=hires",
+        "dashboard=executive&widget=funnel&bar=applied&cursor=broken",
+    ] {
+        let response = world
+            .get(&world.owner, &format!("/v1/analytics/drilldown?{query}"))
+            .await;
+        assert_eq!(response.status, 400, "{query}: {}", response.text);
+    }
+}
+
+/// Masks every name.
+#[derive(Debug)]
+struct MaskEverything;
+
+impl PiiMasker for MaskEverything {
+    fn mask(
+        &self,
+        _viewer: Viewer<'_>,
+        _business_unit: BusinessUnitId,
+        _field: PiiField,
+        _value: &str,
+    ) -> FieldView {
+        FieldView::Masked
+    }
+}
+
+#[tokio::test]
+async fn the_drilldown_masks_names_as_the_board_does_and_pages_through_ties() {
+    let world = World::new().await;
+    let mut expected = Vec::new();
+    let mut anonymized = String::new();
+    for number in 0..5 {
+        // The manual clock does not move, so all five tie on `event_at`.
+        let (candidate, application) = world.apply(number).await;
+        expected.push(application["id"].as_str().unwrap().to_owned());
+        if number == 0 {
+            anonymized = candidate["id"].as_str().unwrap().to_owned();
+        }
+    }
+    expected.sort();
+    testing::anonymize_candidate(
+        &world.app.pool,
+        CandidateId::from_uuid(Uuid::parse_str(&anonymized).unwrap()),
+        common::start_time(),
+    )
+    .await;
+
+    let base = format!(
+        "/v1/analytics/drilldown?dashboard=executive&widget=funnel&bar=applied&limit=2&{}",
+        world.period()
+    );
+    let mut path = base.clone();
+    let mut listed = Vec::new();
+    let mut names = Vec::new();
+    loop {
+        let response = world.get(&world.owner, &path).await;
+        assert_eq!(response.status, 200, "{}", response.text);
+        let page = response.json();
+        assert_eq!(page["total"], 5);
+        for item in page["items"].as_array().unwrap() {
+            listed.push(item["application_id"].as_str().unwrap().to_owned());
+            names.push((
+                item["candidate"]["id"].as_str().unwrap().to_owned(),
+                item["candidate"]["display_name"].clone(),
+                item["candidate"]["anonymized"].clone(),
+            ));
+        }
+        let Some(cursor) = page["next_cursor"].as_str() else {
+            break;
+        };
+        path = format!("{base}&cursor={cursor}");
+    }
+    assert_eq!(listed, expected);
+    for (candidate, name, erased) in &names {
+        assert_eq!(name.is_null(), *candidate == anonymized, "{candidate}");
+        assert_eq!(erased, &json!(*candidate == anonymized));
+    }
+
+    let masked = world.app.router_with_masker(Arc::new(MaskEverything));
+    let response = call(&masked, "GET", &base, &world.owner, None).await;
+    assert_eq!(response.status, 200, "{}", response.text);
+    for item in response.json()["items"].as_array().unwrap() {
+        assert!(item["candidate"]["display_name"].is_null(), "{item}");
+    }
+    assert!(!response.text.contains("Candidate "), "{}", response.text);
+}

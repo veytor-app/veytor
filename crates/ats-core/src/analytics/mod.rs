@@ -13,6 +13,8 @@ mod period;
 pub mod reference;
 mod snapshot;
 mod sql;
+#[cfg(all(test, feature = "test-support"))]
+mod tests;
 mod widgets;
 
 pub use dashboards::{Dashboard, DashboardRequest, dashboard};
@@ -22,9 +24,7 @@ pub use drilldown::{
 };
 pub use period::{InvalidPeriod, Period};
 pub use snapshot::AnalyticsSnapshot;
-pub use widgets::{
-    BreakdownRow, FunnelBar, MeasureUnit, MetricValue, SeriesPoint, Widget,
-};
+pub use widgets::{BreakdownRow, FunnelBar, MeasureUnit, MetricValue, SeriesPoint, Widget};
 
 use crate::db::DbError;
 

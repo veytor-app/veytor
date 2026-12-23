@@ -25,11 +25,11 @@ use crate::app::AppState;
 use crate::error::{PROBLEM_JSON, ProblemDetails};
 use crate::health;
 use crate::routes::{
-    ai_audit_logs, api_keys, audit_logs, auth, business_units, candidate_exports, candidates,
-    code_channel, compliance_exports, countries, erasure, files, invitations, job_workflow, jobs,
-    license, llm_credentials, organization, password_reset, phone_enrollment, pipeline, portal,
-    portal_codes, privacy_requests, public_jobs, recorded_requests, recovery_code, roles,
-    scorecards, sso, users,
+    ai_audit_logs, analytics, api_keys, audit_logs, auth, business_units, candidate_exports,
+    candidates, code_channel, compliance_exports, countries, erasure, files, invitations,
+    job_workflow, jobs, license, llm_credentials, organization, password_reset, phone_enrollment,
+    pipeline, portal, portal_codes, privacy_requests, public_jobs, recorded_requests,
+    recovery_code, roles, scorecards, sso, users,
 };
 
 /// The fixed parts of the document. The version is the API contract's version, written here by
@@ -116,6 +116,8 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(candidates::record_privacy_notice))
         .routes(routes!(phone_enrollment::enroll_candidate_phone))
         .routes(routes!(recovery_code::send_candidate_recovery_code))
+        .routes(routes!(analytics::get_analytics_dashboard))
+        .routes(routes!(analytics::get_analytics_drilldown))
         .routes(routes!(jobs::list_jobs, jobs::create_job))
         .routes(routes!(jobs::get_job, jobs::update_job))
         .routes(routes!(

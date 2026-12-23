@@ -12,8 +12,8 @@ use uuid::Uuid;
 
 use super::dashboards::{ORGANIZATION_BARS, weeks};
 use super::{
-    AnalyticsSnapshot, BreakdownRow, Dashboard, DashboardRequest, Decimal2, FunnelBar,
-    MeasureUnit, MetricValue, SeriesPoint, Widget,
+    AnalyticsSnapshot, BreakdownRow, Dashboard, DashboardRequest, Decimal2, FunnelBar, MeasureUnit,
+    MetricValue, SeriesPoint, Widget,
 };
 use crate::db::DbError;
 use crate::ids::{BusinessUnitId, OrganizationId};
@@ -236,9 +236,7 @@ impl<'a> Fold<'a> {
                     .stages
                     .iter()
                     .filter(|d| {
-                        d.job == stage.job
-                            && d.category == "active"
-                            && d.position <= stage.position
+                        d.job == stage.job && d.category == "active" && d.position <= stage.position
                     })
                     .filter_map(|d| {
                         let rank = key_rank(d.default_key?)?;
@@ -376,7 +374,9 @@ impl<'a> Fold<'a> {
                 .iter()
                 .enumerate()
                 .map(|(i, s)| FunnelBar {
-                    key: s.default_key.map_or_else(|| s.id.to_string(), str::to_owned),
+                    key: s
+                        .default_key
+                        .map_or_else(|| s.id.to_string(), str::to_owned),
                     stage_id: Some(s.id),
                     label: s.name.clone(),
                     reached: reached[i],
@@ -457,8 +457,10 @@ impl<'a> Fold<'a> {
             .iter()
             .filter(|j| self.units.contains(&j.unit))
             .filter_map(|j| {
-                let of_job: Vec<&Progress> =
-                    cohort.iter().filter(|p| p.application.job == j.id).collect();
+                let of_job: Vec<&Progress> = cohort
+                    .iter()
+                    .filter(|p| p.application.job == j.id)
+                    .collect();
                 if j.status != "open" && of_job.is_empty() {
                     return None;
                 }
@@ -561,8 +563,7 @@ impl<'a> Fold<'a> {
         latest.is_some_and(|c| {
             c.action == "granted"
                 && c.expires_at.is_none_or(|at| at > self.as_of)
-                && c.notice_version
-                    >= self.input.minimum_notice.get(purpose).copied().unwrap_or(1)
+                && c.notice_version >= self.input.minimum_notice.get(purpose).copied().unwrap_or(1)
                 && candidate.anonymized_at.is_none()
                 && !self.input.requests.iter().any(|r| {
                     r.candidate == candidate.id && r.kind == "erasure" && r.status == "scheduled"

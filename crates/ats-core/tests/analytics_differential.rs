@@ -8,8 +8,8 @@ use ats_core::analytics::reference::{
     fold, seed, snapshot_at, units,
 };
 use ats_core::analytics::{
-    Dashboard, DashboardRequest, DrilldownRequest, Measure, MetricValue, Period, Widget,
-    dashboard, decode_cursor, drilldown,
+    Dashboard, DashboardRequest, DrilldownRequest, Measure, MetricValue, Period, Widget, dashboard,
+    decode_cursor, drilldown,
 };
 use ats_core::db;
 use ats_core::ids::JobId;
@@ -105,18 +105,20 @@ fn job_spec() -> impl Strategy<Value = JobSpec> {
             0..2,
         ),
     )
-        .prop_map(|(unit, status, opened, active, openings, approvals)| JobSpec {
-            unit,
-            status,
-            opened: if matches!(status, "open" | "filled") {
-                opened.or(Some("2026-02-01T00:00:00Z".parse().unwrap()))
-            } else {
-                opened
+        .prop_map(
+            |(unit, status, opened, active, openings, approvals)| JobSpec {
+                unit,
+                status,
+                opened: if matches!(status, "open" | "filled") {
+                    opened.or(Some("2026-02-01T00:00:00Z".parse().unwrap()))
+                } else {
+                    opened
+                },
+                active,
+                openings,
+                approvals,
             },
-            active,
-            openings,
-            approvals,
-        })
+        )
 }
 
 #[derive(Debug, Clone)]
@@ -130,7 +132,13 @@ struct ApplicationSpec {
     hired_at_creation: bool,
     anonymized: Option<Timestamp>,
     retention: Timestamp,
-    consents: Vec<(&'static str, &'static str, i32, Timestamp, Option<Timestamp>)>,
+    consents: Vec<(
+        &'static str,
+        &'static str,
+        i32,
+        Timestamp,
+        Option<Timestamp>,
+    )>,
     requests: Vec<(&'static str, &'static str, Timestamp, Timestamp, Timestamp)>,
 }
 
@@ -168,7 +176,10 @@ fn application_spec() -> impl Strategy<Value = ApplicationSpec> {
                 Just("referral")
             ],
             time(),
-            proptest::collection::vec((prop_oneof![2 => 0_usize..16, 1 => Just(usize::MAX)], time()), 0..5),
+            proptest::collection::vec(
+                (prop_oneof![2 => 0_usize..16, 1 => Just(usize::MAX)], time()),
+                0..5,
+            ),
             prop::bool::weighted(0.08),
         ),
         proptest::option::weighted(0.15, time()),
@@ -177,7 +188,13 @@ fn application_spec() -> impl Strategy<Value = ApplicationSpec> {
         proptest::collection::vec(request, 0..3),
     )
         .prop_map(
-            |((job, source, created, moves, hired_at_creation), anonymized, retention, consents, requests)| {
+            |(
+                (job, source, created, moves, hired_at_creation),
+                anonymized,
+                retention,
+                consents,
+                requests,
+            )| {
                 ApplicationSpec {
                     job,
                     source,
@@ -296,7 +313,11 @@ fn build(history: &History) -> FoldInput {
             stages[0]
         };
         let mut moves = vec![(first, spec.created)];
-        let mut later: Vec<_> = spec.moves.iter().filter(|(_, at)| *at > spec.created).collect();
+        let mut later: Vec<_> = spec
+            .moves
+            .iter()
+            .filter(|(_, at)| *at > spec.created)
+            .collect();
         later.sort_by_key(|(_, at)| *at);
         later.dedup_by_key(|(_, at)| *at);
         for (pick, at) in later {
@@ -417,14 +438,20 @@ fn assert_funnel_bounds(widgets: &[Widget], applications_received: Option<i64>) 
                 }
                 if let (Some(received), Some(applied)) = (
                     applications_received,
-                    bars.iter().find(|b| b.key == "applied" && b.stage_id.is_none()),
+                    bars.iter()
+                        .find(|b| b.key == "applied" && b.stage_id.is_none()),
                 ) {
                     assert_eq!(applied.reached, received);
                 }
             }
             Widget::Breakdown { rows, .. } => {
                 for row in rows {
-                    for key in ["passthrough_to_interview", "conversion_rate", "share_of_hires", "on_time_rate"] {
+                    for key in [
+                        "passthrough_to_interview",
+                        "conversion_rate",
+                        "share_of_hires",
+                        "on_time_rate",
+                    ] {
                         if let Some(MetricValue::Decimal(Some(rate))) = row.values.get(key) {
                             assert!(bounded(&rate.to_string()), "{key} {row:?}");
                         }
@@ -474,7 +501,11 @@ fn drillable(request: &DashboardRequest, widgets: &[Widget]) -> Vec<(DrilldownRe
                 drillable: true,
             } => {
                 for row in rows {
-                    for measure in [Measure::Applications, Measure::ReachedInterview, Measure::Hires] {
+                    for measure in [
+                        Measure::Applications,
+                        Measure::ReachedInterview,
+                        Measure::Hires,
+                    ] {
                         let listed = match (key.as_str(), measure) {
                             ("jobs", Measure::ReachedInterview) => false,
                             ("hires_by_source", m) => m == Measure::Hires,

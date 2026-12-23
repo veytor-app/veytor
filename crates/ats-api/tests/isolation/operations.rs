@@ -1139,6 +1139,41 @@ fn plans(
             .into_iter()
             .map(|id| Plan::own("GET", format!("/v1/portal/consents/receipts/{id}"), None))
             .collect(),
+        // The dashboards cover the caller's units: another organization's unit or job is
+        // `404`, and a dashboard of the whole organization holds no other organization's ID.
+        ("get", "/v1/analytics/dashboards/{dashboard}") => {
+            let unit = target.units[0].id;
+            let job = target.pipeline.job_id;
+            vec![
+                Plan::own("GET", "/v1/analytics/dashboards/executive", None),
+                Plan::own("GET", "/v1/analytics/dashboards/jobs_funnel", None),
+                Plan::own("GET", "/v1/analytics/dashboards/talent_privacy", None),
+                Plan::foreign(
+                    "GET",
+                    format!("/v1/analytics/dashboards/executive?business_unit_id={unit}"),
+                    None,
+                ),
+                Plan::foreign(
+                    "GET",
+                    format!(
+                        "/v1/analytics/dashboards/jobs_funnel?job_id={job}&business_unit_id={unit}"
+                    ),
+                    None,
+                ),
+            ]
+        }
+        ("get", "/v1/analytics/drilldown") => {
+            let unit = target.units[0].id;
+            let query = "dashboard=executive&widget=funnel&bar=applied";
+            vec![
+                Plan::own("GET", format!("/v1/analytics/drilldown?{query}"), None),
+                Plan::foreign(
+                    "GET",
+                    format!("/v1/analytics/drilldown?{query}&business_unit_id={unit}"),
+                    None,
+                ),
+            ]
+        }
         // The trail of the caller's organization only, also when filtered on another's IDs.
         ("get", "/v1/audit-logs") => {
             let mut plans = vec![Plan::own("GET", "/v1/audit-logs", None)];

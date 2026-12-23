@@ -21,6 +21,7 @@ pub struct AnalyticsSnapshot {
     tx: TenantTx,
     as_of: Timestamp,
     statements: u32,
+    widget: &'static str,
 }
 
 impl AnalyticsSnapshot {
@@ -33,15 +34,17 @@ impl AnalyticsSnapshot {
     ) -> Result<Self, DbError> {
         let mut tx =
             TenantTx::begin_analytics(pool, scope, statement_timeout, lock_timeout).await?;
-        let micros: i64 = sqlx::query_scalar("SELECT (extract(epoch FROM now()) * 1000000)::bigint")
-            .fetch_one(tx.conn())
-            .await?;
+        let micros: i64 =
+            sqlx::query_scalar("SELECT (extract(epoch FROM now()) * 1000000)::bigint")
+                .fetch_one(tx.conn())
+                .await?;
         let as_of = Timestamp::from_microsecond(micros)
             .map_err(|error| DbError::from(sqlx::Error::Decode(Box::new(error))))?;
         Ok(Self {
             tx,
             as_of,
             statements: 0,
+            widget: "",
         })
     }
 
@@ -52,13 +55,8 @@ impl AnalyticsSnapshot {
         scope: &TenantScope,
         as_of: Timestamp,
     ) -> Result<Self, DbError> {
-        let mut snapshot = Self::begin(
-            pool,
-            scope,
-            Duration::from_secs(5),
-            Duration::from_secs(5),
-        )
-        .await?;
+        let mut snapshot =
+            Self::begin(pool, scope, Duration::from_secs(5), Duration::from_secs(5)).await?;
         snapshot.as_of = as_of;
         Ok(snapshot)
     }
@@ -71,6 +69,11 @@ impl AnalyticsSnapshot {
     /// The statements run for widgets and drill-downs since the snapshot opened.
     pub fn statements(&self) -> u32 {
         self.statements
+    }
+
+    /// The key of the widget the last statement ran for, for a log line.
+    pub fn last_widget(&self) -> &'static str {
+        self.widget
     }
 
     pub fn organization_id(&self) -> OrganizationId {
@@ -88,8 +91,9 @@ impl AnalyticsSnapshot {
         Ok(ids.into_iter().map(BusinessUnitId::from_uuid).collect())
     }
 
-    /// The connection for one statement of this module.
-    pub(super) fn statement(&mut self) -> &mut PgConnection {
+    /// The connection for one statement of this module, run for `widget`.
+    pub(super) fn statement(&mut self, widget: &'static str) -> &mut PgConnection {
+        self.widget = widget;
         self.statements += 1;
         self.tx.conn()
     }

@@ -271,7 +271,7 @@ async fn selection(
     }
 }
 
-const PAGE: &str = concat!(
+pub(super) const PAGE: &str = concat!(
     cohort!(),
     r#", bar AS MATERIALIZED (
     SELECT p.application_id, p.business_unit_id, p.job_id, p.created_at, a.source,
@@ -384,7 +384,7 @@ pub async fn drilldown(
         .bind(request.cursor.map(|cursor| cursor.entered_at.to_string()))
         .bind(request.cursor.map(|cursor| cursor.application))
         .bind(i64::from(request.limit) + 1)
-        .fetch_all(snapshot.statement())
+        .fetch_all(snapshot.statement("drilldown"))
         .await?;
     let total = rows.first().map_or(0, |row| row.total);
     let mut items = rows

@@ -24,3 +24,4 @@ candidates.manage | business_unit | owner, admin | recruiter | admin, recruiter
 candidates.pii.read | business_unit | owner, admin | recruiter, hiring_manager | admin, recruiter, hiring_manager
 interviews.feedback.write | business_unit | owner, admin | recruiter, hiring_manager, interviewer | admin, recruiter, hiring_manager, interviewer
 scorecards.read_all | business_unit | owner, admin | recruiter, hiring_manager | -
+analytics.read | business_unit | owner, admin | recruiter, hiring_manager | admin, recruiter, hiring_manager
