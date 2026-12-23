@@ -56,18 +56,18 @@ const openJob: Schema["JobBody"] = {
   status: "open",
   language: "en-US",
   autopilot_mode: "off",
-  compliance: { findings: [], rule_set_version: "1" } as unknown as Schema["ComplianceBody"],
+  compliance: { blocking: false, findings: [], rules_version: "1" },
   created_at: "2026-01-01T09:00:00Z",
   updated_at: "2026-01-01T09:00:00Z",
   opened_at: "2026-01-01T09:00:00Z",
-  created_by: { display_name: "Example Recruiter" } as unknown as Schema["CreatedByBody"],
+  created_by: { id: ids.openLink, kind: "user" },
   description: "Design hiring software.",
-  headcount: { total: 1, filled: 0 } as unknown as Schema["HeadcountBody"],
+  headcount: { total: 1, open: 1, filled: 0, cancelled: 0 },
   knockout_questions: [],
   location: { country_code: "US", city: "Denver" },
   openings: [],
-  requirements_json: { requirements: [] } as unknown as Schema["RequirementsBody"],
-  scorecard_template: { criteria: [] } as unknown as Schema["ScorecardTemplateBody"],
+  requirements_json: { criteria: [] },
+  scorecard_template: { attributes: [] },
   workplace_type: "remote",
 };
 
@@ -97,6 +97,10 @@ scenario("lists the caller's links and copies one", async ({ page, context, appL
 
 scenario("gets the link from an open job", async ({ page, appLocale }, testInfo) => {
   await signIn(page);
+  // The rest of the job page has no session on the live API, which would send the visitor to sign-in.
+  await page.route("**/v1/countries", (route) => route.fulfill({ json: { countries: [] } }));
+  await page.route("**/v1/countries/*/job-profile", (route) => route.fulfill({ status: 404, json: { status: 404 } }));
+  await page.route("**/jobs/*/approvals", (route) => route.fulfill({ json: { items: [] } }));
   await page.route(
     ({ pathname }) => pathname === `/v1/business-units/${ids.businessUnit}/jobs/${ids.openJob}`,
     (route) => route.fulfill({ json: openJob }),

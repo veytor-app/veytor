@@ -64,7 +64,11 @@ function UnitReferrals({ unitId }: { unitId: string }) {
                   <TableCell>
                     <JobStatusBadge status={link.job.status} testId="referral-job-status" />
                   </TableCell>
-                  <TableCell className="text-right font-mono tabular-nums" data-testid="referral-applications">
+                  <TableCell
+                    className="text-right font-mono tabular-nums"
+                    data-testid="referral-applications"
+                    {...USER_CONTENT}
+                  >
                     {link.applications}
                   </TableCell>
                   <TableCell>
