@@ -34,3 +34,4 @@ pub mod scorecards;
 pub mod sso;
 pub mod team;
 pub mod users;
+pub mod webhooks;
