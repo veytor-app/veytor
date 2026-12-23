@@ -9,7 +9,7 @@ import type { Page } from "@playwright/test";
 
 import { type AppDriver, expect, test } from "./support/app-test";
 import { holdRequest } from "./support/held-request";
-import { MEMBER_PASSWORD, OwnerApi, signInAs } from "./support/team-api";
+import { OwnerApi, signInAs } from "./support/team-api";
 import { randomUUID } from "node:crypto";
 
 const REDACTED = "redacted-by-the-e2e-test";
@@ -47,6 +47,7 @@ async function openAsNewAdmin(app: AppDriver, owner: OwnerApi) {
   const admin = await owner.createUser("mcp-follow-up", "admin");
   await signInAs(app.page, app.monitor.appOrigin, admin);
   await app.open("/settings/mcp-and-webhooks");
+  return admin;
 }
 
 async function createEndpoint(page: Page, url: string): Promise<void> {
@@ -67,7 +68,7 @@ test("a create submitted offline is not sent again after reconnect", async ({ ac
   const origin = app.monitor.appOrigin;
   const owner = await OwnerApi.signIn(origin, account);
   try {
-    await openAsNewAdmin(app, owner);
+    const admin = await openAsNewAdmin(app, owner);
     await expect(page.getByTestId("webhook-create-open")).toBeVisible();
     const url = `http://127.0.0.1:9/offline-${randomUUID()}`;
 
@@ -76,7 +77,7 @@ test("a create submitted offline is not sent again after reconnect", async ({ ac
       const fill = async () => {
         await page.getByTestId("mcp-key-create-open").click();
         await page.getByTestId("mcp-key-name").fill("Offline client");
-        await page.getByTestId("mcp-key-password").fill(MEMBER_PASSWORD);
+        await page.getByTestId("mcp-key-password").fill(admin.password);
       };
       await fill();
       app.monitor.expectFailedRequest(new URL("v1/me/mcp-keys", app.monitor.apiBase).toString());
