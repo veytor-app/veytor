@@ -1,13 +1,14 @@
 //! Where a candidate says they live in the resume an application is scored from (resume matching
 //! spec §§5.1, 5.1a, 6.5). It is AI-derived: it is read only under the candidate's active
-//! `ai_scoring` grant that it was stored under, and only from an eligible document.
+//! `ai_scoring` grant that it was stored under, and only from an eligible document. Active is the
+//! shared predicate `talvoro_consent_active` (ADR 0012 §5).
 
+use jiff::Timestamp;
 use sqlx::Row;
 use uuid::Uuid;
 
 use crate::candidates::identity::{DigestKeys, ProofKind};
 use crate::db::DbError;
-use crate::ids::ConsentId;
 use crate::repo::candidates::Candidate;
 use crate::repo::tenant_sql;
 use crate::tenancy::TenantTx;
@@ -33,7 +34,9 @@ ORDER BY (d.id = a.resume_document_id) IS TRUE DESC, d.created_at DESC, d.id DES
 
 /// The scoring parse: the latest `succeeded` parse of the document.
 const SCORING_PARSE: &str = "\
-SELECT consent_grant_id, (parsed_profile_json -> 'location')::text AS location
+SELECT talvoro_consent_active(organization_id, business_unit_id, candidate_id, 'ai_scoring',
+         consent_grant_id, to_timestamp($4::float8 / 1000000)) AS consented,
+  (parsed_profile_json -> 'location')::text AS location
 FROM resume_parses
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND document_id = $3
   AND status = 'succeeded'
@@ -41,14 +44,14 @@ ORDER BY created_at DESC, id DESC
 LIMIT 1";
 
 /// The location in the scoring parse of `application`, or `None`: no eligible resume document, no
-/// succeeded parse, or a parse stored under another grant than `grant`. A document that came
-/// under an address the candidate no longer holds is not eligible.
+/// succeeded parse, or a parse whose grant is not active at `now`. A document that came under an
+/// address the candidate no longer holds is not eligible.
 pub async fn scoring_location(
     tx: &mut TenantTx,
     keys: &DigestKeys,
     candidate: &Candidate,
     application: Uuid,
-    grant: ConsentId,
+    now: Timestamp,
 ) -> Result<Option<ProfileLocation>, DbError> {
     let organization = tx.organization_id();
     let unit = candidate.business_unit_id;
@@ -92,12 +95,13 @@ pub async fn scoring_location(
         .bind(organization.as_uuid())
         .bind(unit.as_uuid())
         .bind(document)
+        .bind(now.as_microsecond() as f64)
         .fetch_optional(tx.conn())
         .await?
     else {
         return Ok(None);
     };
-    if parse.try_get::<Option<Uuid>, _>("consent_grant_id")? != Some(grant.as_uuid()) {
+    if !parse.try_get::<bool, _>("consented")? {
         return Ok(None);
     }
     let location: Option<String> = parse.try_get("location")?;

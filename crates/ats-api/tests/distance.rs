@@ -7,10 +7,11 @@ use std::sync::Arc;
 
 use ats_core::ai::Clock;
 use ats_core::candidates::identity::ProofKind;
-use ats_core::country_packs::Purpose;
+use ats_core::country_packs::{CountryCode, Purpose};
 use ats_core::extensions::pii::{FieldView, PiiField, PiiMasker, Viewer};
 use ats_core::ids::{BusinessUnitId, CandidateId};
 use ats_core::privacy::consents::ConsentAction;
+use ats_core::privacy::notice_minimums::install_notice_minimums;
 use ats_core::testing::{self, ai_feature::append_consent};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -373,6 +374,23 @@ async fn the_resume_code_counts_only_under_the_grant_it_was_stored_under() {
     consent(&app, &org, &applied, ConsentAction::Withdrawn).await;
     assert_eq!(distance_of(&app, &org, &applied).await, Value::Null);
     consent(&app, &org, &applied, ConsentAction::Granted).await;
+    assert_eq!(distance_of(&app, &org, &applied).await, Value::Null);
+}
+
+// A process whose Country Pack is older than the stored minimum, as in a rolling upgrade.
+#[tokio::test]
+async fn a_grant_below_the_stored_notice_minimum_gives_no_distance_from_the_resume() {
+    let app = AuthApp::new().await;
+    let org = org(&app, "acme").await;
+    let applied = applied(&app, &org, new_york_job(), us_candidate(None)).await;
+    let grant = consent(&app, &org, &applied, ConsentAction::Granted).await;
+    parsed_resume(&app, &org, &applied, grant, None).await;
+    assert_eq!(distance_of(&app, &org, &applied).await["source"], "resume");
+
+    // The minimum is the one of the unit's country, whatever the job's.
+    let minimums =
+        ["BR", "DE", "US"].map(|code| (CountryCode::parse(code).unwrap(), Purpose::AiScoring, 2));
+    install_notice_minimums(&app.pool, &minimums).await.unwrap();
     assert_eq!(distance_of(&app, &org, &applied).await, Value::Null);
 }
 

@@ -2,9 +2,9 @@
 //! postal code, else the one in the resume the application is scored from, to the job's. Callers
 //! check first that the viewer may see it.
 
-use ats_core::country_packs::{CountryCode, DistanceUnit, Purpose};
+use ats_core::country_packs::{CountryCode, DistanceUnit};
 use ats_core::geo;
-use ats_core::ids::{CandidateId, ConsentId, JobId};
+use ats_core::ids::{CandidateId, JobId};
 use ats_core::jobs::WorkplaceType;
 use ats_core::repo;
 use ats_core::repo::applications::Card;
@@ -15,7 +15,6 @@ use crate::app::AppState;
 use crate::auth::BusinessUnitScope;
 use crate::error::ApiError;
 use crate::resume_matching_contract::{Distance, DistanceSource, DistanceUnit as UnitName};
-use crate::routes::candidates::consent_summaries;
 
 pub(crate) async fn of_application(
     tx: &mut TenantTx,
@@ -50,26 +49,12 @@ pub(crate) async fn of_application(
     let (from, source) = match &candidate.postal_code {
         Some(code) => (state.geocoder.locate(home, code), DistanceSource::Candidate),
         None => {
-            let grant = consent_summaries(
-                tx,
-                scope,
-                std::slice::from_ref(&candidate),
-                state.clock.now(),
-            )
-            .await?
-            .get(&candidate.id)
-            .and_then(|states| states.get(&Purpose::AiScoring))
-            .filter(|consent| consent.is_active())
-            .and_then(|consent| consent.latest);
-            let Some(grant) = grant else {
-                return Ok(None);
-            };
             let location = scoring_location(
                 tx,
                 &state.digest_keys,
                 &candidate,
                 card.id,
-                ConsentId::from_uuid(grant.as_uuid()),
+                state.clock.now(),
             )
             .await?;
             let from = location.and_then(|location| {
