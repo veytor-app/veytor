@@ -1120,11 +1120,7 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                     || user.memberships.iter().any(|(_, role)| {
                         spec_matrix::user_holds_in(user.role, Some(*role), permission)
                     });
-                assert_eq!(
-                    response.status,
-                    if allowed { 200 } else { 403 },
-                    "{what}"
-                );
+                assert_eq!(response.status, if allowed { 200 } else { 403 }, "{what}");
             }
             Requirement::LiveBoard => {
                 let allowed =

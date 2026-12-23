@@ -50,3 +50,4 @@ measurement, not the scenario.
 ## Scenarios
 
 - `pipeline-board`: ATS-004 §7.9. See `scenarios/pipeline-board/README.md`.
+- `analytics`: ATS-016 §10. See `scenarios/analytics/README.md`.

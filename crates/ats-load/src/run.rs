@@ -1,5 +1,7 @@
 //! One run: start the API, seed, load, stop the API, judge.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use ats_core::auth::api_keys::ApiKeyToken;
@@ -12,7 +14,7 @@ use uuid::Uuid;
 use crate::api::{ApiProcess, ApiSettings};
 use crate::budgets::Budgets;
 use crate::report::{Report, Runner, Tally, evaluate};
-use crate::scenario::pipeline_board;
+use crate::scenario::{analytics, pipeline_board};
 
 /// The command line of a run.
 #[derive(Debug, Clone)]
@@ -88,10 +90,11 @@ impl Options {
 /// Runs the scenario and returns its report. `Err` is a failure of the harness itself (the API
 /// does not start, the database refuses the seed); a missed budget is a report that did not pass.
 pub async fn run(options: Options) -> Result<Report, String> {
-    if options.scenario != pipeline_board::NAME {
-        return Err(format!("unknown scenario {}", options.scenario));
-    }
-    let budgets = Budgets::parse(pipeline_board::BUDGETS_JSON)?;
+    let budgets = Budgets::parse(match options.scenario.as_str() {
+        pipeline_board::NAME => pipeline_board::BUDGETS_JSON,
+        analytics::NAME => analytics::BUDGETS_JSON,
+        other => return Err(format!("unknown scenario {other}")),
+    })?;
     // A key for this run only: nothing it protects outlives the throwaway database.
     let digest_key = {
         let mut bytes = Uuid::new_v4().as_bytes().to_vec();
@@ -106,7 +109,11 @@ pub async fn run(options: Options) -> Result<Report, String> {
         identity_digest_key: &digest_key,
     };
     let mut api = ApiProcess::start(&settings, Duration::from_secs(300))?;
-    let outcome = measure(&options, &budgets, &mut api, &settings).await;
+    let outcome = if options.scenario == analytics::NAME {
+        measure_analytics(&options, &budgets, &mut api, &settings).await
+    } else {
+        measure(&options, &budgets, &mut api, &settings).await
+    };
     api.stop();
     let report = outcome?;
     if let Some(path) = &options.report_path {
@@ -194,6 +201,88 @@ async fn measure(
         elapsed_secs: elapsed.as_secs_f64(),
         results,
         heap_fetches: Some(heap),
+        passed: failures.is_empty(),
+        failures,
+    })
+}
+
+/// Each dashboard and the drill-down alone, then the board's load under dashboard readers.
+async fn measure_analytics(
+    options: &Options,
+    budgets: &Budgets,
+    api: &mut ApiProcess,
+    settings: &ApiSettings<'_>,
+) -> Result<Report, String> {
+    let connect_options = PgConnectOptions::from_str(&options.database_url)
+        .map_err(|_| "DATABASE_URL is not a PostgreSQL URL".to_owned())?;
+    let mut connection = PgConnection::connect_with(&connect_options)
+        .await
+        .map_err(|error| format!("cannot connect to the database: {error}"))?;
+    pipeline_board::seed(&mut connection).await?;
+    analytics::seed(&mut connection).await?;
+    let key = ApiKeyToken::generate();
+    pipeline_board::issue_key(&mut connection, &key).await?;
+    let dataset = pipeline_board::Dataset::load(&mut connection).await?;
+    let base = format!("http://{}", options.listen_addr);
+    api.stop();
+
+    let started = Instant::now();
+    let mut tally = Tally::default();
+    let mut requests = Vec::new();
+    for operation in analytics::OPERATIONS {
+        let mut process = ApiProcess::start(settings, Duration::from_secs(300))?;
+        let urls = analytics::urls(operation.name, &base, dataset.large.id);
+        analytics::alone(operation.name, &urls, key.expose(), &mut tally).await?;
+        requests.extend(analytics::relabel(operation.name, process.stop()));
+    }
+    let (mut results, mut failures) = evaluate(&analytics::OPERATIONS, budgets, &requests, &tally);
+
+    // The board's own budgets, without the live delivery that needs the live writer's run.
+    let mut board_budgets = Budgets::parse(pipeline_board::BUDGETS_JSON)?;
+    board_budgets.p95_ms.remove("live_delivery");
+    let board_operations: Vec<_> = pipeline_board::OPERATIONS
+        .into_iter()
+        .filter(|operation| operation.name != "live_delivery")
+        .collect();
+    let mut mixed = ApiProcess::start(settings, Duration::from_secs(300))?;
+    let done = Arc::new(AtomicBool::new(false));
+    let readers = tokio::spawn({
+        let (done, base, key) = (Arc::clone(&done), base.clone(), key.expose().to_owned());
+        let large = dataset.large.id;
+        async move { analytics::read_until(done, &base, &key, large).await }
+    });
+    let board = pipeline_board::drive(
+        &dataset,
+        &base,
+        key.expose(),
+        options.sessions,
+        options.operations,
+        options.seed,
+    )
+    .await;
+    done.store(true, Ordering::Release);
+    failures.extend(
+        readers
+            .await
+            .map_err(|error| format!("the readers panicked: {error}"))??,
+    );
+    let board = board?;
+    let (board_results, board_failures) =
+        evaluate(&board_operations, &board_budgets, &mixed.stop(), &board);
+    results.extend(board_results);
+    failures.extend(board_failures);
+    for sample in tally.samples.iter().chain(&board.samples) {
+        failures.push(format!("error sample: {sample}"));
+    }
+    Ok(Report {
+        scenario: options.scenario.clone(),
+        runner: Runner::detect(),
+        seed: options.seed,
+        sessions: options.sessions,
+        operations: options.operations,
+        elapsed_secs: started.elapsed().as_secs_f64(),
+        results,
+        heap_fetches: None,
         passed: failures.is_empty(),
         failures,
     })

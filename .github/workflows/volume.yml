@@ -73,17 +73,39 @@ jobs:
           target/release/ats-load run pipeline-board \
             --report "$RUNNER_TEMP/volume/pipeline-board.json" \
             --summary "$RUNNER_TEMP/volume/pipeline-board.md"
+      # A scenario seeds an empty database, so the second one gets its own.
+      - name: Create the analytics database (as the service superuser)
+        if: ${{ !cancelled() }}
+        env:
+          PGHOST: localhost
+          PGUSER: veytor
+          PGPASSWORD: veytor
+        run: |
+          psql -v ON_ERROR_STOP=1 -d talvoro_test \
+            -c 'CREATE DATABASE talvoro_analytics OWNER talvoro_app'
+          psql -v ON_ERROR_STOP=1 -d talvoro_analytics -c 'CREATE EXTENSION IF NOT EXISTS vector'
+      - name: Run the analytics scenario
+        if: ${{ !cancelled() }}
+        env:
+          ATS_LOAD_RUNNER: GitHub-hosted ${{ runner.name }}
+          ATS_LOAD_API_BIN: target/release/ats-api
+          DATABASE_URL: postgres://talvoro_app:veytor-app-ci-throwaway@localhost:5432/talvoro_analytics
+        run: |
+          mkdir -p "$RUNNER_TEMP/volume"
+          target/release/ats-load run analytics \
+            --report "$RUNNER_TEMP/volume/analytics.json" \
+            --summary "$RUNNER_TEMP/volume/analytics.md"
       - name: Show the report
         if: ${{ always() }}
         run: |
-          if [ -f "$RUNNER_TEMP/volume/pipeline-board.md" ]; then
-            cat "$RUNNER_TEMP/volume/pipeline-board.md" >> "$GITHUB_STEP_SUMMARY"
-          fi
+          for summary in "$RUNNER_TEMP"/volume/*.md; do
+            if [ -f "$summary" ]; then cat "$summary" >> "$GITHUB_STEP_SUMMARY"; fi
+          done
       - name: Upload the report
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: volume-pipeline-board-${{ github.run_attempt }}
+          name: volume-${{ github.run_attempt }}
           path: ${{ runner.temp }}/volume/
           if-no-files-found: warn
           retention-days: 90

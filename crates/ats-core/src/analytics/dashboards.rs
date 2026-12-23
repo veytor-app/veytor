@@ -570,37 +570,44 @@ async fn sourcing(
     ])
 }
 
-pub(super) const TALENT_POOL: &str = "
-SELECT count(*) FROM candidates c
-WHERE /*tenant*/c.organization_id = $1 AND c.business_unit_id = ANY($2)
-  AND c.anonymized_at IS NULL
-  AND (SELECT count(*) FROM (VALUES ('talent_pool'), ('ai_scoring')) AS needed (purpose)
-       CROSS JOIN LATERAL (
-           SELECT id FROM privacy_consents
-           WHERE /*tenant*/organization_id = $1 AND business_unit_id = c.business_unit_id
-             AND candidate_id = c.id AND purpose = needed.purpose
-           ORDER BY occurred_at DESC, id DESC LIMIT 1
-       ) latest
-       WHERE talvoro_consent_active($1, c.business_unit_id, c.id, needed.purpose, latest.id,
-                                    $3::text::timestamptz)) = 2";
+/// The latest ledger row of every candidate and purpose: a candidate without one is never
+/// active, so the predicate is asked only of these.
+macro_rules! latest_consents {
+    () => {
+        "latest AS MATERIALIZED (
+    SELECT DISTINCT ON (candidate_id, purpose) business_unit_id, candidate_id, purpose, id, action
+    FROM privacy_consents
+    WHERE /*tenant*/organization_id = $1 AND business_unit_id = ANY($2)
+    ORDER BY candidate_id, purpose, occurred_at DESC, id DESC
+)"
+    };
+}
 
-pub(super) const CONSENTS: &str = "
-WITH purposes (purpose, ordinal) AS (
+pub(super) const TALENT_POOL: &str = concat!(
+    "WITH ",
+    latest_consents!(),
+    "
+SELECT count(*) FROM (
+    SELECT candidate_id FROM latest
+    WHERE purpose IN ('talent_pool', 'ai_scoring') AND action = 'granted'
+      AND talvoro_consent_active($1, business_unit_id, candidate_id, purpose, id,
+                                 $3::text::timestamptz)
+    GROUP BY candidate_id
+    HAVING count(*) = 2
+) AS pool"
+);
+
+pub(super) const CONSENTS: &str = concat!(
+    "WITH purposes (purpose, ordinal) AS (
     VALUES ('ai_scoring', 1), ('interview_recording', 2), ('talent_pool', 3)
-), active AS (
-    SELECT p.purpose, count(*) AS n
-    FROM candidates c
-    CROSS JOIN purposes p
-    CROSS JOIN LATERAL (
-        SELECT id FROM privacy_consents
-        WHERE /*tenant*/organization_id = $1 AND business_unit_id = c.business_unit_id
-          AND candidate_id = c.id AND purpose = p.purpose
-        ORDER BY occurred_at DESC, id DESC LIMIT 1
-    ) latest
-    WHERE /*tenant*/c.organization_id = $1 AND c.business_unit_id = ANY($2)
-      AND talvoro_consent_active($1, c.business_unit_id, c.id, p.purpose, latest.id,
+), ",
+    latest_consents!(),
+    ", active AS (
+    SELECT purpose, count(*) AS n FROM latest
+    WHERE action = 'granted'
+      AND talvoro_consent_active($1, business_unit_id, candidate_id, purpose, id,
                                  $5::text::timestamptz)
-    GROUP BY p.purpose
+    GROUP BY purpose
 ), recorded AS (
     SELECT purpose, count(*) FILTER (WHERE action = 'granted') AS granted,
            count(*) FILTER (WHERE action = 'withdrawn') AS withdrawn,
@@ -616,7 +623,8 @@ SELECT p.purpose, coalesce(a.n, 0), coalesce(r.granted, 0), coalesce(r.withdrawn
 FROM purposes p
 LEFT JOIN active a ON a.purpose = p.purpose
 LEFT JOIN recorded r ON r.purpose = p.purpose
-ORDER BY p.ordinal";
+ORDER BY p.ordinal"
+);
 
 pub(super) const PRIVACY_REQUESTS: &str = "
 WITH kinds (kind, ordinal) AS (
