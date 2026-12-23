@@ -215,13 +215,6 @@ SET candidate_id = $3, application_id = $4, document_id = $5, kind = $6,
     upload = jsonb_set(upload, '{object_key}', to_jsonb($10::text))
 WHERE /*tenant*/organization_id = $1 AND id = $2 AND confirmed_at IS NULL";
 
-const COUNT_DROP: &str = "INSERT INTO job_intake_drops AS d
-    (organization_id, business_unit_id, job_id, reason, dropped_count, last_dropped_at)
-VALUES ($1, $2, $3, $4, 1, to_timestamp($5::float8 / 1000000))
-ON CONFLICT (job_id, reason) DO UPDATE
-    SET dropped_count = d.dropped_count + 1, last_dropped_at = EXCLUDED.last_dropped_at
-    WHERE /*tenant*/d.organization_id = $1";
-
 const GRANTED_AT: &str = "SELECT purpose FROM privacy_consents
 WHERE /*tenant*/organization_id = $1 AND candidate_id = $2 AND source = 'application_form'
   AND occurred_at >= to_timestamp($3::float8 / 1000000)
@@ -561,14 +554,7 @@ impl Confirming<'_> {
                     .await?;
                 if confirmed >= SUBMISSIONS_PER_APPLICATION {
                     dispose::unconfirmed(tx, id.as_uuid(), now).await?;
-                    sqlx::query(&tenant_sql(COUNT_DROP))
-                        .bind(organization)
-                        .bind(unit.as_uuid())
-                        .bind(submission.job.as_uuid())
-                        .bind(IntakeDropReason::Cap.as_str())
-                        .bind(micros(now))
-                        .execute(tx.conn())
-                        .await?;
+                    super::count_drop(tx, unit, submission.job, IntakeDropReason::Cap, now).await?;
                     self.audit_drop(tx, unit, submission.job, "cap", now)
                         .await?;
                     return Err(Stop::Cap);

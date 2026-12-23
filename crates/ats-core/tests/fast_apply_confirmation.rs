@@ -44,6 +44,8 @@ const EMAIL: &str = "new@example.test";
 
 #[path = "fast_apply_confirmation/phone.rs"]
 mod phone;
+#[path = "fast_apply_confirmation/purge.rs"]
+mod purge;
 
 /// The contact key of a test submission.
 enum Key<'a> {

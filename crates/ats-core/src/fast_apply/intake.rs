@@ -100,13 +100,6 @@ FOR UPDATE";
 const REMOVE_ORPHAN: &str = "DELETE FROM upload_orphans
 WHERE /*tenant*/organization_id = $1 AND id = $2";
 
-const COUNT_DROP: &str = "INSERT INTO job_intake_drops AS d
-    (organization_id, business_unit_id, job_id, reason, dropped_count, last_dropped_at)
-VALUES ($1, $2, $3, $4, 1, to_timestamp($5::float8 / 1000000))
-ON CONFLICT (job_id, reason) DO UPDATE
-    SET dropped_count = d.dropped_count + 1, last_dropped_at = EXCLUDED.last_dropped_at
-    WHERE /*tenant*/d.organization_id = $1";
-
 const INSERT: &str = "INSERT INTO application_submissions
     (id, organization_id, business_unit_id, job_id, reference, contact_key_kind,
      contact_key_digest, submitted_contact, tax_id_kind, tax_id_digest, upload,
@@ -218,14 +211,14 @@ async fn record(
     let answers = answers(questions, &new.answers)?;
 
     if !within_limits(tx, new, ip, now).await? {
-        sqlx::query(&tenant_sql(COUNT_DROP))
-            .bind(organization.as_uuid())
-            .bind(new.business_unit_id.as_uuid())
-            .bind(new.job_id.as_uuid())
-            .bind(IntakeDropReason::Limit.as_str())
-            .bind(micros(now))
-            .execute(tx.conn())
-            .await?;
+        super::count_drop(
+            tx,
+            new.business_unit_id,
+            new.job_id,
+            IntakeDropReason::Limit,
+            now,
+        )
+        .await?;
         return Ok(Outcome::Dropped);
     }
 
