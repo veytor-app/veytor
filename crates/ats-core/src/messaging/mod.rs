@@ -16,6 +16,7 @@ pub mod delivery;
 pub mod guard;
 pub mod hash_key;
 pub mod inbound;
+pub mod operations;
 pub mod routing;
 pub mod screening;
 pub mod session;

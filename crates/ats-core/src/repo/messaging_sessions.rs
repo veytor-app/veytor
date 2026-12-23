@@ -1149,3 +1149,99 @@ ORDER BY updated_at, id LIMIT $3";
         .fetch_all(tx.conn())
         .await?)
 }
+
+/// A session of a candidate whose recipient differs from a corrected contact.
+#[derive(sqlx::FromRow)]
+pub(crate) struct CorrectedRow {
+    pub id: Uuid,
+    pub application_id: Uuid,
+    pub status: String,
+}
+
+/// The sessions of `candidate` on `channels` whose snapshot is not `address`, in ID order.
+pub(crate) async fn sessions_on_another_address(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+    channels: &[&str],
+    address: Option<&str>,
+) -> Result<Vec<CorrectedRow>, DbError> {
+    const OTHER: &str = "SELECT id, application_id, status FROM messaging_sessions
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
+    AND channel = ANY($4) AND recipient_address IS DISTINCT FROM $5
+ORDER BY id";
+    Ok(sqlx::query_as(&tenant_sql(OTHER))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(candidate.as_uuid())
+        .bind(channels)
+        .bind(address)
+        .fetch_all(tx.conn())
+        .await?)
+}
+
+/// Marks a session `recipient_unverified`; a mark that is already set keeps its time.
+pub(crate) async fn mark_unverified(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    session: Uuid,
+    now: Timestamp,
+) -> Result<(), DbError> {
+    const MARK: &str = "UPDATE messaging_sessions
+SET recipient_unverified_at = coalesce(recipient_unverified_at, to_timestamp($4::float8 / 1000000))
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3";
+    sqlx::query(&tenant_sql(MARK))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(session)
+        .bind(micros(now))
+        .execute(tx.conn())
+        .await?;
+    Ok(())
+}
+
+/// Lifts the mark of a marked session and records who lifted it. False when it was not marked.
+pub(crate) async fn confirm_recipient(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    session: Uuid,
+    confirmed: &Value,
+) -> Result<bool, DbError> {
+    const CONFIRM: &str = "UPDATE messaging_sessions
+SET recipient_unverified_at = NULL, recipient_confirmed = $4
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+    AND recipient_unverified_at IS NOT NULL";
+    let done = sqlx::query(&tenant_sql(CONFIRM))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(session)
+        .bind(confirmed)
+        .execute(tx.conn())
+        .await?;
+    Ok(done.rows_affected() > 0)
+}
+
+/// Whether `message` belongs to a session of `candidate` on `channels` that ran on another
+/// address than `address`.
+pub(crate) async fn message_ran_elsewhere(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+    message: Uuid,
+    channels: &[&str],
+    address: Option<&str>,
+) -> Result<bool, DbError> {
+    const ELSEWHERE: &str = "SELECT EXISTS (SELECT 1 FROM messaging_messages m
+JOIN messaging_sessions s ON (s.organization_id, s.id) = (m.organization_id, m.session_id)
+WHERE /*tenant*/m.organization_id = $1 AND m.business_unit_id = $2 AND m.candidate_id = $3
+    AND m.id = $4 AND s.channel = ANY($5) AND s.recipient_address IS DISTINCT FROM $6)";
+    Ok(sqlx::query_scalar(&tenant_sql(ELSEWHERE))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(candidate.as_uuid())
+        .bind(message)
+        .bind(channels)
+        .bind(address)
+        .fetch_one(tx.conn())
+        .await?)
+}

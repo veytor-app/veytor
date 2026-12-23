@@ -1,0 +1,216 @@
+//! Cancelling a session, and what a contact correction does to sessions and grants
+//! (async screening spec §6.1, §6.2, §7.5).
+
+mod screening_support;
+
+use ats_core::candidates::{CandidateDraft, ValidationContext, validate};
+use ats_core::country_packs::{CountryCode, NoticeLocale, Purpose};
+use ats_core::ids::{BusinessUnitId, CandidateId, ConsentId};
+use ats_core::messaging::ChannelKind;
+use ats_core::messaging::operations::{OperationError, cancel, confirm_recipient};
+use ats_core::privacy::audit::Actor;
+use ats_core::privacy::consents::{ConsentAction, ConsentRecord, ConsentSource, NoticeIdentity};
+use ats_core::repo;
+use ats_core::testing::{self, tenant_tx};
+use screening_support::{Fixture, RecordingQueue};
+use uuid::Uuid;
+
+async fn started() -> (Fixture, Uuid) {
+    let fixture = Fixture::new().await;
+    fixture.sms_account().await;
+    let application = fixture.application("a@example.test").await;
+    fixture.questions(application).await;
+    let started = fixture
+        .start(
+            &RecordingQueue::default(),
+            application,
+            ChannelKind::Sms,
+            true,
+        )
+        .await
+        .unwrap();
+    (fixture, started.session)
+}
+
+async fn set_phone(fixture: &Fixture, phone: &str) {
+    let candidate = CandidateId::from_uuid(fixture.uuid("SELECT id FROM candidates").await);
+    let keys = testing::digest_keys();
+    let valid = validate(
+        CandidateDraft {
+            full_name: "Candidate".to_owned(),
+            email: Some("a@example.test".to_owned()),
+            phone: Some(phone.to_owned()),
+            phone_country_code: None,
+            tax_id: None,
+            linkedin_url: None,
+            country_code: None,
+            locale: None,
+        },
+        &ValidationContext {
+            organization: fixture.org,
+            unit_country: CountryCode::parse("US").unwrap(),
+            keys: &keys,
+        },
+    )
+    .unwrap();
+    let at = "2026-02-02T09:00:00Z".parse().unwrap();
+    let mut tx = tenant_tx(&fixture.pool, fixture.org).await;
+    repo::candidates::update(&mut tx, &keys, fixture.unit, candidate, &valid, at, at)
+        .await
+        .unwrap()
+        .unwrap();
+    tx.commit().await.unwrap();
+}
+
+/// A grant of `purpose`, evidenced by a message of the only session when `source` is screening.
+async fn grant(fixture: &Fixture, purpose: Purpose, source: ConsentSource) {
+    let message = fixture.uuid("SELECT id FROM messaging_messages").await;
+    let candidate = CandidateId::from_uuid(fixture.uuid("SELECT id FROM candidates").await);
+    let evidence = match source {
+        ConsentSource::Screening => message.to_string(),
+        _ => "a@b.test".to_owned(),
+    };
+    let record = ConsentRecord {
+        id: ConsentId::new(),
+        business_unit_id: fixture.unit,
+        candidate_id: candidate,
+        purpose,
+        action: ConsentAction::Granted,
+        notice: NoticeIdentity {
+            pack: "us".to_owned(),
+            version: 1,
+            locale: NoticeLocale::EnUs,
+            sha256: "0".repeat(64),
+        },
+        source,
+        evidence_message_id: Some(evidence),
+        expires_at: None,
+        occurred_at: "2026-02-01T10:00:00Z".parse().unwrap(),
+    };
+    let mut tx = tenant_tx(&fixture.pool, fixture.org).await;
+    repo::privacy_consents::append(&mut tx, &record)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+}
+
+async fn state(fixture: &Fixture) -> String {
+    fixture
+        .text(
+            "SELECT status || ' ' || coalesce(end_reason, '-') || ' '
+                 || (recipient_unverified_at IS NOT NULL)::text FROM messaging_sessions",
+        )
+        .await
+}
+
+async fn latest(fixture: &Fixture, purpose: &str) -> String {
+    fixture
+        .text(&format!(
+            "SELECT action || ' ' || source FROM privacy_consents WHERE purpose = '{purpose}'
+             ORDER BY occurred_at DESC LIMIT 1"
+        ))
+        .await
+}
+
+async fn cancel_in(
+    fixture: &Fixture,
+    unit: BusinessUnitId,
+    session: Uuid,
+) -> Result<(), OperationError> {
+    let mut tx = tenant_tx(&fixture.pool, fixture.org).await;
+    let now = "2026-02-02T10:00:00Z".parse().unwrap();
+    cancel(&mut tx, unit, session, Actor::User(fixture.user), None, now).await?;
+    tx.commit().await.unwrap();
+    Ok(())
+}
+
+async fn confirm(fixture: &Fixture, session: Uuid) -> Result<(), OperationError> {
+    let mut tx = tenant_tx(&fixture.pool, fixture.org).await;
+    let now = "2026-02-02T11:00:00Z".parse().unwrap();
+    confirm_recipient(
+        &mut tx,
+        fixture.unit,
+        session,
+        Actor::User(fixture.user),
+        None,
+        now,
+    )
+    .await?;
+    tx.commit().await.unwrap();
+    Ok(())
+}
+
+#[tokio::test]
+async fn cancel_ends_an_open_session_once() {
+    let (fixture, session) = started().await;
+    let elsewhere = cancel_in(&fixture, BusinessUnitId::new(), session).await;
+    assert!(matches!(elsewhere, Err(OperationError::NotFound)));
+
+    cancel_in(&fixture, fixture.unit, session).await.unwrap();
+
+    assert_eq!(state(&fixture).await, "expired cancelled false");
+    assert_eq!(
+        fixture
+            .text("SELECT delivery_status || ' ' || outcome_code FROM messaging_messages")
+            .await,
+        "skipped session_ended"
+    );
+    assert_eq!(
+        fixture
+            .count(
+                "SELECT count(*) FROM audit_logs
+                 WHERE action IN ('screening.cancelled', 'screening.status_changed')"
+            )
+            .await,
+        2
+    );
+    let again = cancel_in(&fixture, fixture.unit, session).await;
+    assert!(matches!(again, Err(OperationError::Conflict)));
+}
+
+#[tokio::test]
+async fn a_corrected_phone_ends_the_session_withdraws_its_grants_and_quarantines_it() {
+    let (fixture, session) = started().await;
+    grant(&fixture, Purpose::AiScoring, ConsentSource::Screening).await;
+    grant(&fixture, Purpose::InterviewRecording, ConsentSource::Portal).await;
+
+    set_phone(&fixture, "+15551239999").await;
+
+    assert_eq!(state(&fixture).await, "expired recipient_changed true");
+    assert_eq!(latest(&fixture, "ai_scoring").await, "withdrawn screening");
+    assert_eq!(
+        latest(&fixture, "interview_recording").await,
+        "granted portal"
+    );
+
+    // A correction back lifts nothing.
+    set_phone(&fixture, screening_support::PHONE).await;
+    assert_eq!(state(&fixture).await, "expired recipient_changed true");
+
+    confirm(&fixture, session).await.unwrap();
+    assert_eq!(state(&fixture).await, "expired recipient_changed false");
+    assert_eq!(latest(&fixture, "ai_scoring").await, "withdrawn screening");
+    assert_eq!(
+        fixture
+            .count(
+                "SELECT count(*) FROM messaging_sessions
+                 WHERE recipient_confirmed -> 'by' ->> 'kind' = 'user'"
+            )
+            .await,
+        1
+    );
+    let again = confirm(&fixture, session).await;
+    assert!(matches!(again, Err(OperationError::Conflict)));
+}
+
+#[tokio::test]
+async fn a_correction_reaches_a_session_that_already_ended() {
+    let (fixture, session) = started().await;
+    grant(&fixture, Purpose::AiScoring, ConsentSource::Screening).await;
+    cancel_in(&fixture, fixture.unit, session).await.unwrap();
+
+    set_phone(&fixture, "+15551239999").await;
+
+    assert_eq!(state(&fixture).await, "expired cancelled true");
+    assert_eq!(latest(&fixture, "ai_scoring").await, "withdrawn screening");
+}

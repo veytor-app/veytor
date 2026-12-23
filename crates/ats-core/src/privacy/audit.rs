@@ -96,6 +96,10 @@ pub enum AuditAction {
     ScreeningStatusChanged,
     /// A screening message reached its provider (spec §7.8).
     MessagingMessageSent,
+    /// Staff cancelled a screening session (spec §7.5).
+    ScreeningCancelled,
+    /// Staff confirmed the historical recipient of a session was the candidate (spec §6.2).
+    ScreeningRecipientConfirmed,
     /// A job was submitted for approval (job requisitions spec §7.4).
     JobSubmitted,
     /// A submission was withdrawn before it was decided.
@@ -126,7 +130,9 @@ pub enum AuditAction {
 }
 
 impl AuditAction {
-    pub const ALL: [Self; 62] = [
+    pub const ALL: [Self; 64] = [
+        Self::ScreeningCancelled,
+        Self::ScreeningRecipientConfirmed,
         Self::CandidateCreated,
         Self::CandidateUpdated,
         Self::CandidateContactKeyChanged,
@@ -241,6 +247,8 @@ impl AuditAction {
             Self::ScreeningStarted => "screening.started",
             Self::ScreeningStatusChanged => "screening.status_changed",
             Self::MessagingMessageSent => "messaging.message_sent",
+            Self::ScreeningCancelled => "screening.cancelled",
+            Self::ScreeningRecipientConfirmed => "screening.recipient_confirmed",
             Self::JobSubmitted => "job.submitted",
             Self::JobWithdrawn => "job.withdrawn",
             Self::JobApproved => "job.approved",
@@ -574,6 +582,22 @@ pub enum AuditEvent {
         message_id: Uuid,
         role: String,
         outcome: &'static str,
+    },
+    /// Staff cancelled a session.
+    ScreeningCancelled {
+        session_id: Uuid,
+    },
+    /// Staff confirmed who a session's recipient was: IDs only.
+    ScreeningRecipientConfirmed {
+        session_id: Uuid,
+        candidate_id: CandidateId,
+        confirmed_by: Uuid,
+    },
+    /// A contact correction withdrew a grant made in a session (spec §6.2).
+    ScreeningConsentWithdrawn {
+        purpose: Purpose,
+        consent_id: ConsentId,
+        notice_version: u32,
     },
     /// A grant the candidate made in a screening session (spec §5.7).
     ScreeningConsentGranted {
@@ -925,6 +949,9 @@ impl AuditEvent {
                 AuditAction::ConsentGranted
             }
             Self::ScreeningStatusChanged { .. } => AuditAction::ScreeningStatusChanged,
+            Self::ScreeningCancelled { .. } => AuditAction::ScreeningCancelled,
+            Self::ScreeningRecipientConfirmed { .. } => AuditAction::ScreeningRecipientConfirmed,
+            Self::ScreeningConsentWithdrawn { .. } => AuditAction::ConsentWithdrawn,
             Self::MessagingMessageSent { .. } => AuditAction::MessagingMessageSent,
             Self::ConsentWithdrawn { .. } => AuditAction::ConsentWithdrawn,
             Self::ConsentExpired { .. } => AuditAction::ConsentExpired,
@@ -988,6 +1015,25 @@ impl AuditEvent {
                 "from": from,
                 "to": to,
                 "end_reason": end_reason,
+            }),
+            Self::ScreeningCancelled { session_id } => json!({ "session_id": session_id }),
+            Self::ScreeningRecipientConfirmed {
+                session_id,
+                candidate_id,
+                confirmed_by,
+            } => json!({
+                "session_id": session_id,
+                "candidate_id": candidate_id,
+                "confirmed_by": confirmed_by,
+            }),
+            Self::ScreeningConsentWithdrawn {
+                purpose,
+                consent_id,
+                notice_version,
+            } => json!({
+                "purpose": purpose.to_string(),
+                "consent_id": consent_id,
+                "notice_version": notice_version,
             }),
             Self::MessagingMessageSent {
                 session_id,
