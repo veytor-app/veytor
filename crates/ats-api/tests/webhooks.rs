@@ -4,14 +4,18 @@
 mod common;
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use ats_api::app::{AppState, AuthConfig, LayerConfig};
+use ats_core::ai::Clock;
 use ats_core::auth::{OrgRole, SessionSettings};
-use ats_core::ids::{BusinessUnitId, OrganizationId};
+use ats_core::ids::{ApiKeyId, BusinessUnitId, JobId, OrganizationId};
+use ats_core::jobs::workflow;
+use ats_core::repo::candidates::CreatedBy;
 use ats_core::testing;
 use ats_core::webhooks::DispatchInput;
-use ats_core::webhooks::dispatch::{self, Dispatcher};
+use ats_core::webhooks::dispatch::{self, ATTEMPT_BUDGET, CLAIM, Dispatcher};
 use ats_core::webhooks::settings::WebhookSettings;
 use ats_core::webhooks::transport::{Outcome, RecordingWebhookTransport, SendError};
 use ats_workers::webhooks::DispatchQueue;
@@ -100,7 +104,23 @@ impl World {
         self.ok("POST", "/v1/webhook-endpoints", Some(body)).await
     }
 
-    async fn submit_job(&self) -> (Value, Value) {
+    /// A draft job, ready to submit.
+    async fn draft_job(&self) -> JobId {
+        let job = self.create_job().await;
+        JobId::from_uuid(Uuid::parse_str(job["id"].as_str().unwrap()).unwrap())
+    }
+
+    /// What `workflow::submit` needs, for a test that drives it on its own transaction.
+    fn submit_context(&self) -> workflow::Context {
+        workflow::Context {
+            unit: self.unit,
+            by: CreatedBy::ApiKey(ApiKeyId::new()),
+            trace_id: None,
+            now: Clock::now(self.app.clock.as_ref()),
+        }
+    }
+
+    async fn create_job(&self) -> Value {
         let jobs = format!("/v1/business-units/{}/jobs", self.unit);
         let content = json!({
             "title": "Engineer",
@@ -111,7 +131,12 @@ impl World {
                 { "name": "Rust", "description": "Services.", "weight": 100, "must_have": true },
             ] },
         });
-        let job = self.ok("POST", &jobs, Some(content)).await;
+        self.ok("POST", &jobs, Some(content)).await
+    }
+
+    async fn submit_job(&self) -> (Value, Value) {
+        let job = self.create_job().await;
+        let jobs = format!("/v1/business-units/{}/jobs", self.unit);
         let uri = format!("{jobs}/{}/submit", job["id"].as_str().unwrap());
         let submitted = self.ok("POST", &uri, None).await;
         (job, submitted)
@@ -404,31 +429,14 @@ async fn a_submission_writes_one_event_and_a_delivery_per_subscribed_endpoint() 
 
 #[tokio::test]
 async fn a_rolled_back_submission_writes_nothing() {
-    use ats_core::jobs::workflow;
-
     let world = World::new().await;
     world.endpoint(URL).await;
-    let jobs = format!("/v1/business-units/{}/jobs", world.unit);
-    let content = json!({
-        "title": "Engineer",
-        "description": "Build and run the services.",
-        "contract_type": "full_time",
-        "location_subdivision_code": "US-TX",
-        "requirements_json": { "criteria": [
-            { "name": "Rust", "description": "Services.", "weight": 100, "must_have": true },
-        ] },
-    });
-    let job = world.ok("POST", &jobs, Some(content)).await;
+    let job = world.draft_job().await;
     let queue = DispatchQueue::build(world.app.pool.clone()).await.unwrap();
     let mut tx = testing::tenant_tx(&world.app.pool, world.organization).await;
-    let ctx = workflow::Context {
-        unit: world.unit,
-        by: ats_core::repo::candidates::CreatedBy::ApiKey(ats_core::ids::ApiKeyId::new()),
-        trace_id: None,
-        now: ats_core::ai::Clock::now(world.app.clock.as_ref()),
-    };
-    let id = ats_core::ids::JobId::from_uuid(Uuid::parse_str(job["id"].as_str().unwrap()).unwrap());
-    workflow::submit(&mut tx, &ctx, id, &queue).await.unwrap();
+    workflow::submit(&mut tx, &world.submit_context(), job, &queue)
+        .await
+        .unwrap();
     // The transaction fails after the emit.
     drop(tx);
 
@@ -445,6 +453,85 @@ async fn a_rolled_back_submission_writes_nothing() {
             .is_empty()
     );
     assert_eq!(world.queued().await, 0);
+}
+
+#[tokio::test]
+async fn a_disable_waits_for_a_running_emit_and_cancels_its_delivery() {
+    let world = World::new().await;
+    let endpoint = world.endpoint(URL).await;
+    let job = world.create_job().await;
+    // Stops the emit at its event insert: the subscribers are selected, and no delivery row
+    // holds the endpoint yet.
+    let mut holder = testing::tenant_tx(&world.app.pool, world.organization).await;
+    testing::execute_plain(&mut holder, "LOCK TABLE webhook_events IN EXCLUSIVE MODE").await;
+    let pid = testing::backend_pid(&mut holder).await;
+
+    let (router, owner) = (world.router.clone(), world.owner.clone());
+    let uri = format!(
+        "/v1/business-units/{}/jobs/{}/submit",
+        world.unit,
+        job["id"].as_str().unwrap()
+    );
+    let submit = tokio::spawn(async move {
+        let response = call(&router, "POST", &uri, &owner, None).await;
+        (response.status, response.text)
+    });
+    testing::until_waiters_on(&world.app.pool, pid, 1).await;
+
+    let (router, owner, uri) = (world.router.clone(), world.owner.clone(), path(&endpoint));
+    let mut disable = tokio::spawn(async move {
+        let body = Some(json!({ "enabled": false }));
+        let response = call(&router, "PATCH", &uri, &owner, body).await;
+        (response.status, response.text)
+    });
+    // The disable queues behind the emit, which queues behind the holder.
+    testing::until_waiters_on_or_done(&world.app.pool, pid, 2, &mut disable).await;
+    holder.commit().await.unwrap();
+    for (status, text) in [submit.await.unwrap(), disable.await.unwrap()] {
+        assert!(status.is_success(), "{text}");
+    }
+    let enable = json!({ "enabled": true });
+    world.ok("PATCH", &path(&endpoint), Some(enable)).await;
+
+    let row = world.deliveries(&endpoint).await[0].clone();
+    assert_eq!(row["status"], "cancelled");
+    world.attempt(row["id"].as_str().unwrap()).await;
+    assert!(world.transport.sent().is_empty());
+}
+
+#[tokio::test]
+async fn an_attempt_too_close_to_the_end_of_its_claim_writes_nothing() {
+    // The claim outlasts the attempt budget by a wide margin.
+    assert!(CLAIM >= ATTEMPT_BUDGET + Duration::from_secs(14 * 60));
+
+    let world = World::new().await;
+    let (endpoint, delivery) = world.test_delivery().await;
+    let (base, passed) = (Instant::now(), Arc::new(AtomicU64::new(0)));
+    let mut stalled = world.dispatcher().await;
+    let elapsed = passed.clone();
+    stalled.monotonic =
+        Arc::new(move || base + Duration::from_millis(elapsed.load(Ordering::SeqCst)));
+    // The worker stalls between its claim and admission, until the rest of the budget no
+    // longer fits in the claim.
+    world.transport.before_admission(move || {
+        let stall = CLAIM - ATTEMPT_BUDGET;
+        passed.store(stall.as_millis().try_into().unwrap(), Ordering::SeqCst);
+        std::future::ready(())
+    });
+    stalled.attempt(world.input(&delivery)).await.unwrap();
+
+    assert!(world.transport.sent().is_empty());
+    let row = world.deliveries(&endpoint).await[0].clone();
+    assert_eq!(row["status"], "pending");
+    assert_eq!(row["attempts"], 1);
+
+    // Once the claim expires, another attempt takes a new one and its result stands.
+    world.app.clock.advance(CLAIM);
+    world.attempt(&delivery).await;
+    let row = world.deliveries(&endpoint).await[0].clone();
+    assert_eq!(row["status"], "succeeded");
+    assert_eq!(row["attempts"], 2);
+    assert_eq!(world.transport.sent().len(), 1);
 }
 
 #[tokio::test]
