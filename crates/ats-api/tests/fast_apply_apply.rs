@@ -10,6 +10,7 @@ use ats_core::auth::OrgRole;
 use ats_core::email::{BoxFuture, EmailError, EmailSender, OutboundEmail, SentEmail};
 use ats_core::extensions::pii::{FieldView, PiiField, PiiMasker, Viewer};
 use ats_core::fast_apply::delivery::ConfirmationMail;
+use ats_core::fast_apply::upload::Limits;
 use ats_core::identity::{CodeMessage, RecordingCodeChannel};
 use ats_core::ids::BusinessUnitId;
 use ats_core::storage::{ConfiguredStore, DEFAULT_MAX_OBJECT_BYTES, LocalFsObjectStore};
@@ -39,7 +40,14 @@ async fn fixture() -> Fixture {
     fixture_with(ats_core::extensions::Extensions::community()).await
 }
 
-async fn fixture_with(mut extensions: ats_core::extensions::Extensions) -> Fixture {
+async fn fixture_with(extensions: ats_core::extensions::Extensions) -> Fixture {
+    fixture_built(extensions, |state| state).await
+}
+
+async fn fixture_built(
+    mut extensions: ats_core::extensions::Extensions,
+    configure: impl FnOnce(AppState) -> AppState,
+) -> Fixture {
     let app = AuthApp::new().await;
     let (organization, unit) = testing::create_organization(&app.pool, "acme").await;
     let owner_id = testing::insert_user(
@@ -112,6 +120,7 @@ async fn fixture_with(mut extensions: ats_core::extensions::Extensions) -> Fixtu
         .with_extensions(extensions)
         .with_storage(ConfiguredStore::Local(store));
     state.background = app.background.clone();
+    let state = configure(state);
     let router = ats_api::app::router(state, LayerConfig::default());
     Fixture {
         app,
@@ -154,7 +163,7 @@ impl Fixture {
         })
     }
 
-    async fn apply_from(&self, input: &Value, file: &[u8], peer: &str) -> TestResponse {
+    fn request(&self, input: &Value, file: &[u8], peer: &str) -> Request<Body> {
         let mut body = Vec::new();
         body.extend_from_slice(
             format!(
@@ -175,7 +184,11 @@ impl Fixture {
         )
         .body(Body::from(body))
         .unwrap();
-        send(&self.router, from_peer(request, peer)).await
+        from_peer(request, peer)
+    }
+
+    async fn apply_from(&self, input: &Value, file: &[u8], peer: &str) -> TestResponse {
+        send(&self.router, self.request(input, file, peer)).await
     }
 
     async fn apply(&self, input: &Value) -> TestResponse {
@@ -771,6 +784,83 @@ async fn an_erasure_before_the_send_leaves_nothing_to_send() {
 
     assert_eq!(mail.drain().await.unwrap(), 0);
     assert_eq!(sender.entered.available_permits(), 0);
+}
+
+/// ADR 0014 A5: the permit is held through the final intake transaction, and an upload over
+/// the cap is refused before it writes anything.
+#[tokio::test]
+async fn an_upload_over_the_cap_is_refused_before_it_stores_while_others_are_served() {
+    let f = fixture_built(ats_core::extensions::Extensions::community(), |state| {
+        state
+            .with_upload_limits(Limits {
+                per_organization: 1,
+                total: 2,
+            })
+            .with_lock_timeout(std::time::Duration::from_secs(60))
+    })
+    .await;
+    let input = f.input().await;
+    // Intake shares the job's row in its final transaction, after the file is stored.
+    let (holder, pid) = lock(&f, "SELECT id FROM jobs FOR UPDATE").await;
+    let stalled = {
+        let (router, request) = (f.router.clone(), f.request(&input, PDF, PEER));
+        tokio::spawn(async move { send(&router, request).await })
+    };
+    testing::until_waiters_on(&f.app.pool, pid, 1).await;
+    let stored = f.count("upload_orphans").await;
+
+    let refused = f.apply(&input).await;
+
+    assert_eq!(refused.status, 503, "{}", refused.text);
+    assert!(refused.text.contains("service-unavailable"), "{}", refused.text);
+    assert_eq!(f.count("upload_orphans").await, stored);
+    let ceiling = "/v1/privacy/confirmation-emails";
+    assert_eq!(f.staff("GET", ceiling, None).await.status, 200);
+
+    // A client that goes away neither cancels the work nor frees its place (ADR 0014 A5).
+    stalled.abort();
+    assert!(stalled.await.is_err_and(|error| error.is_cancelled()));
+    assert_eq!(f.apply(&input).await.status, 503);
+    holder.commit().await.unwrap();
+    // The abandoned work commits, and only then is the place free.
+    until_count(&f, "application_submissions", 1).await;
+    assert_eq!(f.apply(&input).await.status, 202);
+}
+
+/// Waits, on the database alone, until `table` holds `expected` rows.
+async fn until_count(f: &Fixture, table: &str, expected: i64) {
+    while f.count(table).await < expected {
+        tokio::task::yield_now().await;
+    }
+}
+
+#[tokio::test]
+async fn an_erasure_over_the_cap_is_refused_and_a_denied_one_takes_no_place() {
+    let f = fixture_built(ats_core::extensions::Extensions::community(), |state| {
+        state
+            .with_erasure_limits(Limits {
+                per_organization: 1,
+                total: 3,
+            })
+            .with_lock_timeout(std::time::Duration::from_secs(60))
+    })
+    .await;
+    assert_eq!(f.apply(&f.input().await).await.status, 202);
+    let (_, admin) = f.user("admin@acme.example.com", OrgRole::Admin).await;
+    let (_, member) = f.user("member@acme.example.com", OrgRole::Member).await;
+    let (holder, pid) = lock(&f, HOLD_SUBMISSIONS).await;
+    let waiting = f.spawn_erasure(&admin);
+    testing::until_waiters_on(&f.app.pool, pid, 1).await;
+
+    let refused = f.erase(&admin, erasure_of("kate@example.com")).await;
+    assert_eq!(refused.status, 503, "{}", refused.text);
+    let denied = f.erase(&member, erasure_of("kate@example.com")).await;
+    assert_eq!(denied.status, 403, "{}", denied.text);
+
+    holder.commit().await.unwrap();
+    assert_eq!(waiting.await.unwrap().status, 200);
+    let next = f.erase(&admin, erasure_of("kate@example.com")).await;
+    assert_eq!(next.status, 200, "{}", next.text);
 }
 
 #[tokio::test]
