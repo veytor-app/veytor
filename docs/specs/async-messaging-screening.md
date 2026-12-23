@@ -164,6 +164,7 @@ An **open** session has status `initiated`, `awaiting_consent`, or `in_question_
 | `delivery_status` | text, nullable | Outbound: `pending`, `sending`, `sent`, `delivered`, `read`, `failed`, `skipped`. |
 | `claimed_until`, `claim_token`, `attempts` | | The delivery claim of ADR 0008 §2 (§7.8). |
 | `first_claimed_at` | timestamptz, nullable | Outbound: the database clock of the first claim. A retry never changes it. It decides which inbound messages can answer this prompt (§6.1). |
+| `counted` | boolean | Inbound: counts toward its turn's answer or choice. |
 | `held` | boolean | Inbound: stored under the current turn while the prompt's send result is not written, and not counted (§6.1). |
 | `outcome_code` | text, nullable | Why an outbound message was skipped or failed: `send_failed`, `window_closed`, `session_ended`, `candidate_erased`, `suppressed`. Never a provider's error text. |
 | `received_at` | timestamptz, nullable | Inbound: the provider's timestamp. |
