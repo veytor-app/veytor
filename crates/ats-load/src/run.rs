@@ -1,5 +1,6 @@
 //! One run: start the API, seed, load, stop the API, judge.
 
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -101,12 +102,24 @@ pub async fn run(options: Options) -> Result<Report, String> {
         bytes.extend_from_slice(Uuid::new_v4().as_bytes());
         base64::engine::general_purpose::STANDARD.encode(bytes)
     };
+    // The analytics run keeps the API's log next to its report: a failed run explains itself.
+    let log_path = options
+        .report_path
+        .as_deref()
+        .filter(|_| options.scenario == analytics::NAME)
+        .map(|report| Path::new(report).with_file_name("api.log"));
+    if let Some(path) = &log_path {
+        // Each process of the run appends: start from an empty file.
+        std::fs::File::create(path)
+            .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
+    }
     let settings = ApiSettings {
         binary: &options.api_binary,
         database_url: &options.database_url,
         listen_addr: &options.listen_addr,
         db_connections: options.db_connections,
         identity_digest_key: &digest_key,
+        log_path: log_path.as_deref(),
     };
     let mut api = ApiProcess::start(&settings, Duration::from_secs(300))?;
     let outcome = if options.scenario == analytics::NAME {

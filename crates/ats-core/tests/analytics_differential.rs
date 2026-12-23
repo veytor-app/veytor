@@ -13,6 +13,7 @@ use ats_core::analytics::{
 };
 use ats_core::db;
 use ats_core::ids::JobId;
+use ats_core::repo::applications::Cursor;
 use ats_core::testing::TestDatabase;
 use jiff::{Timestamp, ToSpan};
 use proptest::prelude::*;
@@ -591,8 +592,8 @@ fn every_drilldown_lists_as_many_applications_as_its_number() {
                         loop {
                             let before = snapshot.statements();
                             let page = drilldown(&mut snapshot, &ask).await.unwrap();
-                            // The total and the page, and the bars of a job's funnel.
-                            prop_assert!(snapshot.statements() - before <= 3, "{:?}", &ask);
+                            // The bar with its page, and the stages of a job's funnel.
+                            prop_assert!(snapshot.statements() - before <= 2, "{:?}", &ask);
                             prop_assert_eq!(page.total, total, "{:?}", &ask);
                             for item in &page.items {
                                 let key = (item.event_at, item.application_id);
@@ -606,6 +607,15 @@ fn every_drilldown_lists_as_many_applications_as_its_number() {
                             }
                         }
                         prop_assert_eq!(seen.len() as i64, total, "{:?}", &ask);
+
+                        // A page past the end has no items and still has the number.
+                        ask.cursor = Some(Cursor {
+                            entered_at: "9999-01-01T00:00:00Z".parse().unwrap(),
+                            application: Uuid::max(),
+                        });
+                        let past = drilldown(&mut snapshot, &ask).await.unwrap();
+                        prop_assert_eq!(past.total, total, "{:?}", &ask);
+                        prop_assert!(past.items.is_empty() && past.next_cursor.is_none());
                     }
                 }
                 snapshot.finish().await.unwrap();

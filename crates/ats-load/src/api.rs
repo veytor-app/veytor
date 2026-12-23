@@ -4,9 +4,11 @@
 //! logs with the route template and the status, never a path value (`ats-api`, `log_request`). The
 //! runner starts the API itself, so it reads those lines from the child's standard error.
 
-use std::io::{BufRead, BufReader};
+use std::fs::File;
+use std::io::{BufRead, BufReader, Write};
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -42,6 +44,47 @@ pub fn parse_request_line(line: &str) -> Option<RequestLine> {
     })
 }
 
+/// Reads the API's log to its end: a request line into `requests`, every other line into `log`.
+fn drain(
+    source: impl BufRead,
+    requests: &Mutex<Vec<RequestLine>>,
+    commits: &Mutex<Vec<u64>>,
+    serving: &Sender<()>,
+    mut log: Option<impl Write>,
+) {
+    let mut tail: Vec<String> = Vec::new();
+    for line in source.lines().map_while(Result::ok) {
+        if let Some(us) = line
+            .split_whitespace()
+            .find_map(|s| s.strip_prefix("commit_started_us=")?.parse::<u64>().ok())
+        {
+            commits.lock().expect("commit log").push(us);
+        }
+        if let Some(request) = parse_request_line(&line) {
+            requests.lock().expect("the log sink").push(request);
+            continue;
+        }
+        if line.contains("serving") {
+            let _ = serving.send(());
+        }
+        // The file explains a failed run; the run itself does not depend on it.
+        if let Some(file) = &mut log
+            && let Err(error) = writeln!(file, "{line}")
+        {
+            eprintln!("ats-load: cannot write the API log: {error}");
+            log = None;
+        }
+        if tail.len() == 20 {
+            tail.remove(0);
+        }
+        tail.push(line);
+    }
+    // The API exited: say why when nobody saw it serve.
+    for line in tail {
+        eprintln!("api: {line}");
+    }
+}
+
 /// The API and what it logged.
 pub struct ApiProcess {
     child: Child,
@@ -58,11 +101,23 @@ pub struct ApiSettings<'a> {
     pub db_connections: u32,
     /// `IDENTITY_DIGEST_KEY`, base64 of at least 16 bytes: the API refuses to start without one.
     pub identity_digest_key: &'a str,
+    /// A file that gets every line of the log that is not a request, appended.
+    pub log_path: Option<&'a Path>,
 }
 
 impl ApiProcess {
     /// Starts the API, which migrates the database, and returns once it logs that it serves.
     pub fn start(settings: &ApiSettings<'_>, ready_within: Duration) -> Result<Self, String> {
+        let log = settings
+            .log_path
+            .map(|path| {
+                File::options()
+                    .create(true)
+                    .append(true)
+                    .open(path)
+                    .map_err(|error| format!("cannot open {}: {error}", path.display()))
+            })
+            .transpose()?;
         let mut child = Command::new(settings.binary)
             .arg("serve")
             .env("DATABASE_URL", settings.database_url)
@@ -90,30 +145,7 @@ impl ApiProcess {
         let commits = Arc::new(Mutex::new(Vec::new()));
         let timestamps = Arc::clone(&commits);
         let reader = std::thread::spawn(move || {
-            let mut tail: Vec<String> = Vec::new();
-            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                if let Some(us) = line
-                    .split_whitespace()
-                    .find_map(|s| s.strip_prefix("commit_started_us=")?.parse::<u64>().ok())
-                {
-                    timestamps.lock().expect("commit log").push(us);
-                }
-                if let Some(request) = parse_request_line(&line) {
-                    sink.lock().expect("the log sink").push(request);
-                    continue;
-                }
-                if line.contains("serving") {
-                    let _ = serving_tx.send(());
-                }
-                if tail.len() == 20 {
-                    tail.remove(0);
-                }
-                tail.push(line);
-            }
-            // The API exited: say why when nobody saw it serve.
-            for line in tail {
-                eprintln!("api: {line}");
-            }
+            drain(BufReader::new(stderr), &sink, &timestamps, &serving_tx, log);
         });
         let mut api = Self {
             child,
@@ -173,6 +205,29 @@ mod tests {
                 latency_us: 3412,
             })
         );
+    }
+
+    #[test]
+    fn every_line_that_is_not_a_request_goes_to_the_log() {
+        let output = "INFO serving addr=1\n\
+INFO x: request method=GET route=\"/v1/a\" status=503 latency_ms=1 latency_us=1000\n\
+WARN ats_api::analytics: the statement timed out\n";
+        let requests = Mutex::new(Vec::new());
+        let (serving, served) = mpsc::channel();
+        let mut log = Vec::new();
+        drain(
+            output.as_bytes(),
+            &requests,
+            &Mutex::new(Vec::new()),
+            &serving,
+            Some(&mut log),
+        );
+        assert_eq!(
+            String::from_utf8(log).unwrap(),
+            "INFO serving addr=1\nWARN ats_api::analytics: the statement timed out\n"
+        );
+        assert_eq!(requests.lock().unwrap().len(), 1);
+        assert!(served.try_recv().is_ok());
     }
 
     #[test]

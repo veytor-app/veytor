@@ -307,36 +307,29 @@ async fn every_statement_reads_by_index() {
         application: Uuid::nil(),
     };
     for selection in selections {
-        let built = drilldown::statements(&selection, Some(cursor), 51);
-        for (sql, values) in [
-            (&built.total, built.values.clone()),
-            (
-                &built.page,
-                [built.values.clone(), built.page_values.clone()].concat(),
-            ),
-        ] {
-            let explain = format!("EXPLAIN (FORMAT JSON) {sql}");
-            let mut query = sqlx::query(&explain)
-                .bind(small)
-                .bind(units.clone())
-                .bind("2026-01-15T00:00:00Z")
-                .bind("2026-03-01T00:00:00Z")
-                .bind("2026-03-01T00:00:00Z")
-                .bind(None::<Uuid>);
-            for value in values {
-                query = match value {
-                    drilldown::Value::Rank(rank) => query.bind(rank),
-                    drilldown::Value::Text(text) => query.bind(text),
-                    drilldown::Value::Id(id) => query.bind(id),
-                    drilldown::Value::Count(count) => query.bind(count),
-                };
-            }
-            let row = query
-                .fetch_one(read.connection_for_tests())
-                .await
-                .unwrap_or_else(|error| panic!("{error}: {sql}"));
-            assert_read_by_index(&row.get(0), sql, true);
+        let built = drilldown::statement(&selection, Some(cursor), 51);
+        let sql = &built.sql;
+        let explain = format!("EXPLAIN (FORMAT JSON) {sql}");
+        let mut query = sqlx::query(&explain)
+            .bind(small)
+            .bind(units.clone())
+            .bind("2026-01-15T00:00:00Z")
+            .bind("2026-03-01T00:00:00Z")
+            .bind("2026-03-01T00:00:00Z")
+            .bind(None::<Uuid>);
+        for value in built.values.clone() {
+            query = match value {
+                drilldown::Value::Rank(rank) => query.bind(rank),
+                drilldown::Value::Text(text) => query.bind(text),
+                drilldown::Value::Id(id) => query.bind(id),
+                drilldown::Value::Count(count) => query.bind(count),
+            };
         }
+        let row = query
+            .fetch_one(read.connection_for_tests())
+            .await
+            .unwrap_or_else(|error| panic!("{error}: {sql}"));
+        assert_read_by_index(&row.get(0), sql, true);
     }
 
     // The base set of the drill-down: one creation transition for each application (ADR 0021 A1).
