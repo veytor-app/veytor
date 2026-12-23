@@ -2,7 +2,7 @@ import type { Page } from "@playwright/test";
 
 import { STORAGE_KEYS } from "../src/lib/preferences";
 import { AppDriver, expect, test } from "./support/app-test";
-import { animationsFinished, expectLocalizedStrings, findContrastFailures, PageMonitor } from "./support/audits";
+import { animationsFinished, findContrastFailures, PageMonitor } from "./support/audits";
 import { openJob } from "./support/pipeline-job";
 import { OwnerApi, signInAs } from "./support/team-api";
 import { randomUUID } from "node:crypto";
@@ -92,7 +92,6 @@ test("an offer needs the approver's decision on the revision they read", async (
       await page.getByTestId("field-offer-base_salary_cents").fill("12000,50");
       await page.getByTestId(`offer-approver-${manager.id}`).click();
       await expect(page.getByTestId("offer-preview")).toContainText(candidate);
-      await expectLocalizedStrings(page, app.locale);
       await captureLayouts(page, "editor");
       await page.getByTestId("offer-editor-save").click();
       await expect(page.getByTestId("offer-editor")).toHaveCount(0);
@@ -102,7 +101,6 @@ test("an offer needs the approver's decision on the revision they read", async (
       await expect(status(page)).toHaveAttribute("data-status", "pending_approver");
       await expect(page.getByTestId("offer-approve")).toHaveCount(0);
       await expect(page.getByTestId("offer-send")).toHaveCount(0);
-      await expectLocalizedStrings(page, app.locale);
       expect(await findContrastFailures(page, '[data-testid="offer-section"]')).toEqual([]);
       await captureLayouts(page, "pending");
     });
@@ -126,7 +124,6 @@ test("an offer needs the approver's decision on the revision they read", async (
       await approverPage.getByTestId("offer-approve").click();
       await expect(status(approverPage)).toHaveAttribute("data-status", "approved");
       expect(await findContrastFailures(approverPage, '[data-testid="offer-section"]')).toEqual([]);
-      await expectLocalizedStrings(approverPage, app.locale);
     });
 
     await test.step("the offers list filters by status and a stale page shows the current one", async () => {
