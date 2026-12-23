@@ -150,7 +150,7 @@ CREATE TABLE queue_runtime.binding (
         'system.noop', 'llm.purge_rate_windows', 'privacy.delete_objects',
         'privacy.sweep_organization', 'privacy.retention_sweep', 'privacy.recover_key_notices',
         'privacy.deliver_notice', 'storage.delete_due_objects', 'storage.enqueue_due_deletions',
-        'pipeline.stage_entry'
+        'pipeline.stage_entry', 'messaging.deliver', 'screening.turn', 'screening.expire_sweep'
     )),
     operation text NOT NULL CHECK (operation IN (
         'register', 'enqueue', 'schedule', 'claim', 'reclaim', 'renew',
@@ -396,7 +396,8 @@ CREATE INDEX protected_task_identity_idx
 CREATE FUNCTION queue_runtime.is_tenant_queue(queue_name text) RETURNS boolean
 LANGUAGE sql IMMUTABLE SET search_path = pg_catalog, pg_temp AS $$
     SELECT queue_name IN ('pipeline.stage_entry', 'privacy.delete_objects', 'privacy.deliver_notice',
-        'privacy.sweep_organization', 'privacy.recover_key_notices', 'storage.delete_due_objects')
+        'privacy.sweep_organization', 'privacy.recover_key_notices', 'storage.delete_due_objects',
+        'messaging.deliver', 'screening.turn')
 $$;
 
 -- Return only after the binding, committed cutover, and current independent approval have
@@ -456,6 +457,17 @@ LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $$
             AND task.canonical_input = jsonb_build_object('organization_id', task.canonical_organization_id,
                 'business_unit_id', task.canonical_input ->> 'business_unit_id',
                 'candidate_id', task.canonical_input ->> 'candidate_id', 'attempt_id', task.canonical_input ->> 'attempt_id')
+        WHEN 'messaging.deliver' THEN
+            queue_runtime.is_canonical_uuid(task.canonical_input ->> 'message_id')
+            AND task.canonical_input = jsonb_build_object('organization_id', task.canonical_organization_id,
+                'message_id', task.canonical_input ->> 'message_id')
+        WHEN 'screening.turn' THEN
+            queue_runtime.is_canonical_uuid(task.canonical_input ->> 'session_id')
+            AND queue_runtime.is_canonical_uuid(task.canonical_input ->> 'trigger_message_id')
+            AND jsonb_typeof(task.canonical_input -> 'turn') = 'number'
+            AND task.canonical_input = jsonb_build_object('organization_id', task.canonical_organization_id,
+                'session_id', task.canonical_input ->> 'session_id', 'turn', task.canonical_input -> 'turn',
+                'trigger_message_id', task.canonical_input ->> 'trigger_message_id')
         ELSE CASE WHEN queue_runtime.is_tenant_queue(task.task_queue_name) THEN
             task.canonical_input = jsonb_build_object('organization_id', task.canonical_organization_id)
         ELSE task.canonical_input = '{}'::jsonb END END
@@ -768,7 +780,7 @@ CREATE FUNCTION queue_runtime.is_known_queue(queue_name text) RETURNS boolean
 LANGUAGE sql IMMUTABLE SET search_path = pg_catalog, pg_temp AS $$
     SELECT queue_runtime.is_tenant_queue(queue_name) OR queue_name IN ('pipeline.stage_entry',
         'privacy.deliver_notice', 'system.noop', 'llm.purge_rate_windows',
-        'privacy.retention_sweep', 'storage.enqueue_due_deletions')
+        'privacy.retention_sweep', 'storage.enqueue_due_deletions', 'screening.expire_sweep')
 $$;
 
 -- Promote each legacy pending task whose envelope proves its identity; quarantine every

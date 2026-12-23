@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 use serde_json::Value;
+use sqlx::PgPool;
 use sqlx::types::Json;
 use uuid::Uuid;
 
@@ -11,7 +12,7 @@ use crate::db::DbError;
 use crate::ids::{BusinessUnitId, CandidateId, ChannelAccountId};
 use crate::messaging::ChannelKind;
 use crate::repo::{micros, record_query, tenant_sql};
-use crate::tenancy::TenantTx;
+use crate::tenancy::{SystemTx, TenantTx};
 
 #[derive(sqlx::FromRow)]
 pub(crate) struct ExportedSessionRow {
@@ -1148,6 +1149,23 @@ ORDER BY updated_at, id LIMIT $3";
         .bind(limit)
         .fetch_all(tx.conn())
         .await?)
+}
+
+/// System scope: the organizations with an open session or a deliverable message, in ID order.
+pub(crate) async fn organizations_with_open_work(pool: &PgPool) -> Result<Vec<Uuid>, DbError> {
+    let mut tx = SystemTx::begin(pool).await?;
+    let organizations = sqlx::query_scalar(
+        "SELECT organization_id FROM messaging_sessions
+WHERE status IN ('initiated', 'awaiting_consent', 'in_question_loop')
+UNION
+SELECT organization_id FROM messaging_messages
+WHERE direction = 'outbound' AND delivery_status IN ('pending', 'sending')
+ORDER BY organization_id",
+    )
+    .fetch_all(tx.conn())
+    .await?;
+    tx.commit().await?;
+    Ok(organizations)
 }
 
 /// A session of a candidate whose recipient differs from a corrected contact.

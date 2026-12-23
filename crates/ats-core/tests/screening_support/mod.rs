@@ -29,7 +29,7 @@ use uuid::Uuid;
 
 pub const PHONE: &str = "+15551230000";
 
-fn secret_keys() -> SecretKeys {
+pub fn secret_keys() -> SecretKeys {
     let key = base64::engine::general_purpose::STANDARD.encode([9u8; 32]);
     SecretKeys::parse(&Secret::new(format!("1:{key}"))).unwrap()
 }
@@ -218,7 +218,7 @@ impl Fixture {
     /// Starts in one transaction, committed only on success.
     pub async fn start(
         &self,
-        queue: &RecordingQueue,
+        queue: &dyn MessageDeliveryQueue,
         application: Uuid,
         channel: ChannelKind,
         attested: bool,

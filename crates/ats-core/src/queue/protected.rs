@@ -26,11 +26,14 @@ pub enum OrdinaryQueue {
     DeleteDueObjects,
     EnqueueDueDeletions,
     StageEntry,
+    MessageDelivery,
+    ScreeningTurn,
+    ScreeningExpireSweep,
 }
 
 impl OrdinaryQueue {
     /// Every ordinary queue a protected worker registers at startup.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 13] = [
         Self::Noop,
         Self::PurgeRateWindows,
         Self::DeleteObjects,
@@ -41,6 +44,9 @@ impl OrdinaryQueue {
         Self::DeleteDueObjects,
         Self::EnqueueDueDeletions,
         Self::StageEntry,
+        Self::MessageDelivery,
+        Self::ScreeningTurn,
+        Self::ScreeningExpireSweep,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -54,6 +60,9 @@ impl OrdinaryQueue {
             Self::DeliverNotice => "privacy.deliver_notice",
             Self::DeleteDueObjects => "storage.delete_due_objects",
             Self::EnqueueDueDeletions => "storage.enqueue_due_deletions",
+            Self::MessageDelivery => "messaging.deliver",
+            Self::ScreeningTurn => "screening.turn",
+            Self::ScreeningExpireSweep => "screening.expire_sweep",
             Self::StageEntry => super::STAGE_ENTRY_QUEUE,
         }
     }

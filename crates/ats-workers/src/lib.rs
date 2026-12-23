@@ -7,6 +7,7 @@
 //! queue once a minute in case it missed a notification, and a scheduler loop per queue enqueues
 //! cron-scheduled tasks; Veytor adds no polling loop of its own.
 
+pub mod screening;
 pub mod stage_entry;
 
 use std::sync::Arc;
@@ -251,6 +252,8 @@ pub struct WorkerSettings {
     /// The code channel and public origin for the phone privacy notice (ADR 0010 section 7).
     pub phone_notices: Option<ats_core::identity::notice::NoticeLane>,
     pub stage_entry: Option<stage_entry::StageEntrySettings>,
+    /// `None` while screening messaging is not configured.
+    pub screening: Option<screening::ScreeningSettings>,
 }
 
 impl std::fmt::Debug for WorkerSettings {
@@ -275,6 +278,7 @@ impl WorkerSettings {
             notice_dispatcher: None,
             phone_notices: None,
             stage_entry: None,
+            screening: None,
             retention_sweep: retention_sweep_schedule(DEFAULT_RETENTION_SWEEP_SCHEDULE)
                 .expect("the default retention sweep schedule parses"),
         }
@@ -282,8 +286,8 @@ impl WorkerSettings {
 }
 
 /// The connections the started jobs hold while idle: two notification listeners per job's
-/// worker (up to 12 jobs), and an advisory lock and a listener per scheduler of a scheduled job (5).
-pub const IDLE_CONNECTIONS: u32 = 2 * 12 + 2 * 5;
+/// worker (up to 15 jobs), and an advisory lock and a listener per scheduler of a scheduled job (6).
+pub const IDLE_CONNECTIONS: u32 = 2 * 15 + 2 * 6;
 
 /// The size of the workers' own pool: the idle connections, and as many again as the API's
 /// default pool for the tasks that run.
@@ -303,6 +307,7 @@ pub struct Workers {
     pipeline_events_sweep: SweepPipelineEventsJob,
     deliver_notice: Option<privacy_jobs::DeliverNoticeJob>,
     stage_entry: Option<stage_entry::StageEntryJob>,
+    screening: Option<screening::ScreeningJobs>,
     handles: Vec<JobHandle>,
 }
 
@@ -445,6 +450,12 @@ impl Workers {
             }
             None => None,
         };
+        let screening = match settings.screening {
+            Some(settings) => {
+                Some(screening::ScreeningJobs::build(workers_pool.clone(), settings).await?)
+            }
+            None => None,
+        };
         let mut handles = vec![
             noop.start(),
             purge_rate_windows.start(),
@@ -464,6 +475,9 @@ impl Workers {
             handles.push(recovery);
             queue
         });
+        if let Some(jobs) = &screening {
+            handles.extend(jobs.start());
+        }
         Ok(Self {
             pool: workers_pool,
             noop,
@@ -476,6 +490,7 @@ impl Workers {
             pipeline_events_sweep,
             deliver_notice,
             stage_entry,
+            screening,
             handles,
         })
     }
@@ -527,6 +542,10 @@ impl Workers {
 
     pub fn stage_entry(&self) -> Option<&stage_entry::StageEntryJob> {
         self.stage_entry.as_ref()
+    }
+
+    pub fn screening(&self) -> Option<&screening::ScreeningJobs> {
+        self.screening.as_ref()
     }
 
     /// Stops every worker. Each one finishes the tasks it is running (up to the task timeout),

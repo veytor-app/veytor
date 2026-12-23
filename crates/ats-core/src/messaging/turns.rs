@@ -207,6 +207,39 @@ pub struct Swept {
     pub deliveries: u32,
 }
 
+/// Sweeps every organization that has screening work, one at a time, at the database clock. A
+/// failing organization does not stop the others; the first failure is returned at the end.
+pub async fn sweep_all(
+    pool: &PgPool,
+    services: &Services<'_>,
+    lock_timeout: Duration,
+) -> Result<Swept, DbError> {
+    let mut total = Swept::default();
+    let mut first_error = None;
+    for id in sessions::organizations_with_open_work(pool).await? {
+        let organization = OrganizationId::from_uuid(id);
+        let outcome = async {
+            let scope = TenantScope::new(organization);
+            let mut tx = TenantTx::begin(pool, &scope).await?;
+            let now = sessions::database_now(&mut tx).await?;
+            tx.commit().await?;
+            sweep(pool, services, lock_timeout, organization, now).await
+        }
+        .await;
+        match outcome {
+            Ok(swept) => {
+                total.expired += swept.expired;
+                total.turns += swept.turns;
+                total.deliveries += swept.deliveries;
+            }
+            Err(error) => {
+                first_error.get_or_insert(error);
+            }
+        }
+    }
+    first_error.map_or(Ok(total), Err)
+}
+
 /// Maintains one organization's sessions at `now`: expires the silent ones and those of disabled
 /// accounts, and enqueues again the turns and deliveries whose execution was lost. Each item is
 /// its own transaction, and a contended one waits for the next sweep.

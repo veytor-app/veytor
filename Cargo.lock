@@ -227,6 +227,8 @@ name = "ats-workers"
 version = "0.1.0"
 dependencies = [
  "ats-core",
+ "base64 0.22.1",
+ "hex",
  "jiff 0.1.29",
  "serde",
  "serde_json",
