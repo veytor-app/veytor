@@ -9,6 +9,8 @@ use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use crate::ids::ReferralLinkId;
+use crate::referrals;
 use crate::auth::link_token::LinkToken;
 use crate::auth::password_reset::{take_window, window_start};
 use crate::auth::throttle::ip_key;
@@ -55,8 +57,11 @@ pub struct NewSubmission {
     /// One answer per knockout question of that form.
     pub answers: Vec<(Uuid, DisqualifyingAnswer)>,
     pub privacy_notice: ShownPrivacyNotice,
+    /// The attribution the page's `utm_source` gives, which a valid referral code replaces.
     pub source: SubmissionSource,
     pub source_detail: Option<String>,
+    /// The `ref` code of the job page's URL, as sent.
+    pub referral_code: Option<String>,
     pub pending_consents: Vec<PendingConsent>,
 }
 
@@ -105,9 +110,9 @@ const INSERT: &str = "INSERT INTO application_submissions
     (id, organization_id, business_unit_id, job_id, reference, contact_key_kind,
      contact_key_digest, submitted_contact, tax_id_kind, tax_id_digest, upload,
      confirmation_token_sha256, knockout_answers, knockout_flagged, privacy_notice,
-     form_revision, source, source_detail, pending_consents, created_at)
+     form_revision, source, source_detail, pending_consents, created_at, referral_link_id)
 VALUES ($2, $1, $3, $4, $5, $6, $7, $8::jsonb, $9, $10, $11::jsonb, $12, $13::jsonb, $14,
-    $15::jsonb, $16, $17, $18, $19::jsonb, to_timestamp($20::float8 / 1000000))";
+    $15::jsonb, $16, $17, $18, $19::jsonb, to_timestamp($20::float8 / 1000000), $21)";
 
 /// The advisory lock that orders intake against erasure of one contact key (§5.7, **Intake
 /// cutoff for erasure**). Take it before any row lock.
@@ -239,6 +244,15 @@ async fn record(
     }
 
     let flagged = answers.iter().any(|answer| answer.disqualifying);
+    // A code that does not resolve is ignored: a broken link never blocks an application (§7.7).
+    let referral = match &new.referral_code {
+        Some(code) => referrals::resolve(tx, new.business_unit_id, new.job_id, code).await?,
+        None => None,
+    };
+    let (source, source_detail) = match referral {
+        Some(_) => (SubmissionSource::Referral, None),
+        None => (new.source, new.source_detail.as_deref()),
+    };
     record_query(INSERT);
     sqlx::query(INSERT)
         .bind(organization.as_uuid())
@@ -257,10 +271,11 @@ async fn record(
         .bind(flagged)
         .bind(json(&new.privacy_notice)?)
         .bind(&new.form_revision)
-        .bind(new.source.as_str())
-        .bind(new.source_detail.as_deref())
+        .bind(source.as_str())
+        .bind(source_detail)
         .bind(json(&new.pending_consents)?)
         .bind(micros(now))
+        .bind(referral.map(ReferralLinkId::as_uuid))
         .execute(tx.conn())
         .await?;
     if new.contact_key_kind == ContactKeyKind::Email {

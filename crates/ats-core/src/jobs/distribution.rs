@@ -126,7 +126,7 @@ fn base_salary(salary: &PublicSalary) -> Option<Value> {
 }
 
 /// An amount in minor units as a decimal string of major units, without floating point.
-fn major_units(minor: i64, exponent: u8) -> String {
+pub(crate) fn major_units(minor: i64, exponent: u8) -> String {
     let sign = if minor < 0 { "-" } else { "" };
     let minor = minor.unsigned_abs();
     if exponent == 0 {

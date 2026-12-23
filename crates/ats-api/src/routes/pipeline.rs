@@ -654,6 +654,7 @@ pub async fn create_pipeline_application(
         created_by: created_by(&scope.ctx),
         dispatch: Dispatch::Enqueue,
         source: "staff",
+        referral_link: None,
         trace_id: TraceId::parse(trace_id(&request_id)),
         at: state.clock.now(),
     };
