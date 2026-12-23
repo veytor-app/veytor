@@ -1876,6 +1876,7 @@
       "loading": "Loading…",
       "retry": "Retry",
       "cancel": "Cancel",
+      "close": "Close",
       "done": "Done",
       "copy": {
         "copy": "Copy",
@@ -1928,7 +1929,8 @@
           "wrongPassword": "The password is wrong.",
           "passwordRequired": "Your account has no password, so it cannot create MCP keys. Set a password first.",
           "limit": "You already have 5 live keys. Revoke one first.",
-          "unknownOutcome": "No answer arrived, so the key may exist. Close this window and revoke any key you do not recognize before you try again."
+          "unknownOutcome": "No answer arrived, so the key may exist. Close this window and revoke any key you do not recognize before you try again.",
+          "closedBeforeAnswer": "No answer had arrived when you closed the window, so the key may exist. Revoke any key you do not recognize before you try again."
         },
         "revoke": {
           "label": "Revoke {{name}}",
@@ -1963,6 +1965,7 @@
         "onePerLine": "One per line.",
         "rawToggle": "Raw JSON",
         "rawLabel": "Arguments (JSON)",
+        "gate": "Gate",
         "invalidJson": "Enter a JSON object.",
         "run": "Run tool",
         "running": "Running…",
@@ -1996,6 +1999,7 @@
       "loadFailed": "The endpoints could not be loaded.",
       "retry": "Try again",
       "cancel": "Cancel",
+      "close": "Close",
       "done": "Done",
       "edit": "Edit",
       "test": "Send test event",
@@ -2078,6 +2082,10 @@
         "gone": "This item no longer exists. Reload the page.",
         "stillPending": "This delivery is still pending.",
         "failed": "The request failed. Check the list before you try again."
+      },
+      "abandoned": {
+        "create": "No answer had arrived when you closed the window, so the endpoint may exist. If it is in the list, rotate its secret to get a new one.",
+        "save": "No answer had arrived when you closed the window, so the change may or may not be saved. Check the list."
       }
     }
   },

@@ -7,6 +7,7 @@
  * the test keeps it and hands the page a placeholder.
  */
 import { expect, test } from "./support/app-test";
+import { holdRequest } from "./support/held-request";
 import { openJob } from "./support/pipeline-job";
 import { OwnerApi, signInAs } from "./support/team-api";
 import { createHmac, randomUUID } from "node:crypto";
@@ -113,6 +114,9 @@ test("an admin receives signed webhook events and reads the delivery log", async
       await page.getByTestId("webhook-url-input").fill(receiver.url);
       await page.getByTestId("webhook-submit").click();
       await expect(page.getByTestId("webhook-secret-value")).toHaveValue(REDACTED_SECRET);
+      await page.keyboard.press("Escape");
+      await page.mouse.click(5, 5);
+      await expect(page.getByTestId("webhook-secret-value")).toHaveValue(REDACTED_SECRET);
       await page.getByTestId("webhook-secret-done").click();
       await expect(page.getByTestId("webhook-secret-value")).toHaveCount(0);
       expect(secret).not.toBe("");
@@ -186,6 +190,39 @@ test("an admin receives signed webhook events and reads the delivery log", async
       apiRequests: app.monitor
         .apiRequests()
         .filter((url) => /\/(v1\/(webhook-endpoints|me\/mcp-keys|mcp-keys)|mcp)\b/.test(url)),
+    });
+
+    await test.step("a write with no answer can be closed, and the list is read again", async () => {
+      const unanswered = `${receiver.url}-unanswered`;
+      const created = await holdRequest(page, "**/v1/webhook-endpoints", (_body, method) => method === "POST", {
+        secret: REDACTED_SECRET,
+      });
+      await page.getByTestId("webhook-create-open").click();
+      await page.getByTestId("webhook-url-input").fill(unanswered);
+      await page.getByTestId("webhook-submit").click();
+      // The server has stored the endpoint; its answer has not reached the page.
+      await created.answered;
+      await page.keyboard.press("Escape");
+      await expect(page.getByTestId("webhook-dialog")).toBeVisible();
+      await page.getByTestId("webhook-cancel").click();
+      await expect(page.getByTestId("webhook-dialog")).toHaveCount(0);
+      await expect(page.getByTestId("webhook-unknown-outcome")).toHaveText(app.t("settings.webhooks.abandoned.create"));
+      const added = page.getByTestId("webhook-endpoint").filter({ hasText: unanswered });
+      await expect(added).toBeVisible();
+      await created.release();
+      await expect(page.getByTestId("webhook-secret-value")).toHaveCount(0);
+
+      const saved = await holdRequest(page, /\/v1\/webhook-endpoints\/[0-9a-f-]{36}$/, (_body, method) => {
+        return method === "PATCH";
+      });
+      await added.getByTestId("webhook-edit").click();
+      await page.getByTestId("webhook-description").fill("Unanswered change");
+      await page.getByTestId("webhook-submit").click();
+      await saved.answered;
+      await page.getByTestId("webhook-cancel").click();
+      await expect(page.getByTestId("webhook-unknown-outcome")).toHaveText(app.t("settings.webhooks.abandoned.save"));
+      await expect(added).toContainText("Unanswered change");
+      await saved.release();
     });
 
     await test.step("deleting asks first", async () => {

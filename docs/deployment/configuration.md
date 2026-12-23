@@ -168,6 +168,22 @@ decides what an endpoint can reach. An unreadable value stops the process at sta
 Veytor also refuses an endpoint on the host and port of `PUBLIC_ORIGIN`. It cannot know every
 service your network exposes: list the ones the worker can reach in `WEBHOOK_DENIED_CIDRS`.
 
+## Reverse proxy paths
+
+The web app and the API share one origin (ADR 0003 section 3). In production, the reverse proxy
+serves the app and forwards these paths to the API:
+
+| Path | Match |
+| :--- | :--- |
+| `/v1` | The path and everything under it. |
+| `/healthz` | Exactly. |
+| `/readyz` | Exactly. |
+| `/openapi.json` | Exactly. |
+| `/mcp` | Exactly. This is the MCP endpoint. |
+
+Forward `Origin`, `Authorization`, `Cookie` and `Set-Cookie` unchanged: the API checks the `Origin`
+the browser sent, and the session cookie must not be rewritten.
+
 ## Screening hash key
 
 `SCREENING_HASH_KEY` holds 32 independent random bytes encoded in standard base64

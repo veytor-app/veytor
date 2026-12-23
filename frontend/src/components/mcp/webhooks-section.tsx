@@ -35,6 +35,12 @@ export function WebhooksSection() {
   const [editing, setEditing] = useState<WebhookEndpoint | null | undefined>(undefined);
   // Held here, not on a row: a secret cannot be read again, so no list state may unmount it.
   const [rotated, setRotated] = useState<string | null>(null);
+  // The write whose dialog was closed before its answer arrived.
+  const [abandoned, setAbandoned] = useState<"create" | "save" | null>(null);
+  const openDialog = (endpoint: WebhookEndpoint | null) => {
+    setAbandoned(null);
+    setEditing(endpoint);
+  };
 
   return (
     <Section
@@ -42,12 +48,15 @@ export function WebhooksSection() {
       title={t("settings.webhooks.title")}
       description={t("settings.webhooks.description")}
       actions={
-        <Button onClick={() => setEditing(null)} data-testid="webhook-create-open">
+        <Button onClick={() => openDialog(null)} data-testid="webhook-create-open">
           <Plus size={16} strokeWidth={1.75} aria-hidden="true" />
           {t("settings.webhooks.form.createTitle")}
         </Button>
       }
     >
+      {abandoned ? (
+        <ErrorText testId="webhook-unknown-outcome">{t(`settings.webhooks.abandoned.${abandoned}`)}</ErrorText>
+      ) : null}
       {endpoints.isPending ? <QueryLoading testId="webhooks-loading" label={t("settings.webhooks.loading")} /> : null}
       {endpoints.isError ? (
         <QueryError
@@ -65,7 +74,7 @@ export function WebhooksSection() {
               <EndpointRow
                 key={endpoint.id}
                 endpoint={endpoint}
-                onEdit={() => setEditing(endpoint)}
+                onEdit={() => openDialog(endpoint)}
                 onRotated={setRotated}
               />
             ))}
@@ -78,7 +87,7 @@ export function WebhooksSection() {
           />
         )
       ) : null}
-      <WebhookDialog endpoint={editing} onClose={() => setEditing(undefined)} />
+      <WebhookDialog endpoint={editing} onClose={() => setEditing(undefined)} onAbandon={setAbandoned} />
       <WebhookSecretDialog secret={rotated} onClose={() => setRotated(null)} />
     </Section>
   );

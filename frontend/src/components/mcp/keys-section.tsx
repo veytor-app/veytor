@@ -21,13 +21,14 @@ import {
 
 import { ConfirmAction, type ConfirmRequest } from "./confirm-action";
 import { CreateMcpKeyDialog } from "./create-key-dialog";
-import { Section } from "./shared";
+import { ErrorText, Section } from "./shared";
 import { CODE_CLASSES, USER_CONTENT } from "./user-content";
 
 export function MyKeysSection() {
   const { t } = useTranslation();
   const keys = useQuery(myMcpKeysQueryOptions());
   const [creating, setCreating] = useState(false);
+  const [abandoned, setAbandoned] = useState(false);
 
   return (
     <Section
@@ -35,12 +36,21 @@ export function MyKeysSection() {
       title={t("settings.mcp.keys.title")}
       description={t("settings.mcp.keys.description")}
       actions={
-        <Button onClick={() => setCreating(true)} data-testid="mcp-key-create-open">
+        <Button
+          onClick={() => {
+            setAbandoned(false);
+            setCreating(true);
+          }}
+          data-testid="mcp-key-create-open"
+        >
           <Plus size={16} strokeWidth={1.75} aria-hidden="true" />
           {t("settings.mcp.keys.form.title")}
         </Button>
       }
     >
+      {abandoned ? (
+        <ErrorText testId="mcp-key-unknown-outcome">{t("settings.mcp.keys.errors.closedBeforeAnswer")}</ErrorText>
+      ) : null}
       {keys.isPending ? <QueryLoading testId="mcp-keys-loading" label={t("settings.mcp.loading")} /> : null}
       {keys.isError ? (
         <QueryError
@@ -62,7 +72,7 @@ export function MyKeysSection() {
           />
         )
       ) : null}
-      <CreateMcpKeyDialog open={creating} onClose={() => setCreating(false)} />
+      <CreateMcpKeyDialog open={creating} onClose={() => setCreating(false)} onAbandon={() => setAbandoned(true)} />
     </Section>
   );
 }
