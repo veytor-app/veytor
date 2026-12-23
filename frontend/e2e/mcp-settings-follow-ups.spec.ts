@@ -45,6 +45,8 @@ function createdAnswers(page: Page, path: string): number[] {
 
 async function openAsNewAdmin(app: AppDriver, owner: OwnerApi) {
   const admin = await owner.createUser("mcp-follow-up", "admin");
+  // The driver signs the run's account in first, so that `open` keeps the admin's session.
+  await app.signIn();
   await signInAs(app.page, app.monitor.appOrigin, admin);
   await app.open("/settings/mcp-and-webhooks");
   return admin;
