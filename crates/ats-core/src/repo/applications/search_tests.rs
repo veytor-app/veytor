@@ -247,10 +247,7 @@ async fn seed_volume(
     .unwrap();
     tx.commit().await.unwrap();
     for table in ["applications", "candidates"] {
-        sqlx::query(&format!("VACUUM (ANALYZE) {table}"))
-            .execute(pool)
-            .await
-            .unwrap();
+        testing::vacuum_all_visible(pool, table).await;
     }
     (job, stage)
 }
