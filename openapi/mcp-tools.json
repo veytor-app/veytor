@@ -160,6 +160,13 @@
               "null"
             ]
           },
+          "location_postal_code": {
+            "description": "A postal code of `location_country_code`, stored in its pack's form.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "location_subdivision_code": {
             "description": "ISO 3166-2, a subdivision of `location_country_code`, such as `US-CO`.",
             "type": [
