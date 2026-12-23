@@ -10,6 +10,7 @@ import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
+import { getIdentityEpoch } from "@/lib/session";
 import {
   deleteWebhookEndpoint,
   rotateWebhookSecret,
@@ -32,6 +33,8 @@ export function WebhooksSection() {
   const endpoints = useQuery(webhookEndpointsQueryOptions());
   // `null` creates; an endpoint edits it; `undefined` is closed.
   const [editing, setEditing] = useState<WebhookEndpoint | null | undefined>(undefined);
+  // Held here, not on a row: a secret cannot be read again, so no list state may unmount it.
+  const [rotated, setRotated] = useState<string | null>(null);
 
   return (
     <Section
@@ -55,11 +58,16 @@ export function WebhooksSection() {
           onRetry={() => void endpoints.refetch()}
         />
       ) : null}
-      {endpoints.isSuccess ? (
+      {endpoints.data ? (
         endpoints.data.length > 0 ? (
           <ul className="bg-card flex flex-col divide-y rounded-md border">
             {endpoints.data.map((endpoint) => (
-              <EndpointRow key={endpoint.id} endpoint={endpoint} onEdit={() => setEditing(endpoint)} />
+              <EndpointRow
+                key={endpoint.id}
+                endpoint={endpoint}
+                onEdit={() => setEditing(endpoint)}
+                onRotated={setRotated}
+              />
             ))}
           </ul>
         ) : (
@@ -71,15 +79,23 @@ export function WebhooksSection() {
         )
       ) : null}
       <WebhookDialog endpoint={editing} onClose={() => setEditing(undefined)} />
+      <WebhookSecretDialog secret={rotated} onClose={() => setRotated(null)} />
     </Section>
   );
 }
 
-function EndpointRow({ endpoint, onEdit }: { endpoint: WebhookEndpoint; onEdit: () => void }) {
+function EndpointRow({
+  endpoint,
+  onEdit,
+  onRotated,
+}: {
+  endpoint: WebhookEndpoint;
+  onEdit: () => void;
+  onRotated: (secret: string) => void;
+}) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
-  const [secret, setSecret] = useState<string | null>(null);
   const [showLog, setShowLog] = useState(false);
   const toggle = useMutation({
     mutationFn: (enabled: boolean) => updateWebhookEndpoint(queryClient, endpoint.id, { enabled }),
@@ -89,6 +105,15 @@ function EndpointRow({ endpoint, onEdit }: { endpoint: WebhookEndpoint; onEdit: 
     onSuccess: () => setShowLog(true),
   });
   const failed = toggle.error ?? test.error;
+  const rotate = () => {
+    // The section outlives an account change, so a late answer must not reach the next account.
+    const askedBy = getIdentityEpoch();
+    return rotateWebhookSecret(queryClient, endpoint.id, (secret) => {
+      if (getIdentityEpoch() === askedBy) {
+        onRotated(secret);
+      }
+    });
+  };
 
   return (
     <li data-testid="webhook-endpoint" className="flex min-w-0 flex-col gap-3 p-4">
@@ -156,7 +181,7 @@ function EndpointRow({ endpoint, onEdit }: { endpoint: WebhookEndpoint; onEdit: 
               title: t("settings.webhooks.rotate.title"),
               description: t("settings.webhooks.rotate.description"),
               confirm: t("settings.webhooks.rotate.confirm"),
-              run: () => rotateWebhookSecret(queryClient, endpoint.id, setSecret),
+              run: rotate,
               errorMessage: (error) => webhookErrorMessage(t, error),
             })
           }
@@ -187,7 +212,6 @@ function EndpointRow({ endpoint, onEdit }: { endpoint: WebhookEndpoint; onEdit: 
       {failed ? <ErrorText testId="webhook-action-error">{webhookErrorMessage(t, failed)}</ErrorText> : null}
       {showLog ? <DeliveryLog endpointId={endpoint.id} /> : null}
       <ConfirmAction request={confirm} onClose={() => setConfirm(null)} />
-      <WebhookSecretDialog secret={secret} onClose={() => setSecret(null)} />
     </li>
   );
 }

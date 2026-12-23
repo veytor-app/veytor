@@ -140,10 +140,21 @@ test("an admin receives signed webhook events and reads the delivery log", async
       await signInAs(page, origin, admin);
       await app.open("/settings/mcp-and-webhooks");
       const previous = secret;
+      // The new secret cannot be read again, so a list that fails to reload must not take it away.
+      const list = new URL("v1/webhook-endpoints", app.monitor.apiBase).toString();
+      app.monitor.expectFailedRequest(list);
+      await page.route(list, async (route) => {
+        if (route.request().method() === "GET") await route.abort();
+        else await route.fallback();
+      });
       await endpoint.getByTestId("webhook-rotate").click();
       await page.getByTestId("webhook-rotate-dialog-confirm").click();
+      // The alert dialog hides the page from the accessibility tree, not from a test id.
+      await expect(page.getByTestId("webhooks-error")).toBeVisible();
       await expect(page.getByTestId("webhook-secret-value")).toHaveValue(REDACTED_SECRET);
+      await expect(endpoint).toBeVisible();
       await page.getByTestId("webhook-secret-done").click();
+      await page.unroute(list);
       const event = await sendTest();
       expect(verifies(secret, event)).toBe(true);
       expect(verifies(previous, event)).toBe(false);
