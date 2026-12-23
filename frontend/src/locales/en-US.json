@@ -2967,7 +2967,6 @@
     "jobNotOpen": "This job is no longer open, so it has no new referral link.",
     "columns": {
       "job": "Job",
-      "status": "Status",
       "applications": "Applications",
       "link": "Link"
     },

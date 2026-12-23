@@ -2967,7 +2967,6 @@
     "jobNotOpen": "Esta vaga não está mais aberta, então não há novo link de indicação.",
     "columns": {
       "job": "Vaga",
-      "status": "Situação",
       "applications": "Candidaturas",
       "link": "Endereço"
     },

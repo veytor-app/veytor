@@ -90,6 +90,7 @@ scenario("lists the caller's links and copies one", async ({ page, context, appL
   await expectLocalizedStrings(page, appLocale);
   for (const width of [1440, 1024, 768, 390]) {
     await page.setViewportSize({ width, height: 900 });
+    await expect(page.getByTestId(`referral-copy-${ids.openLink}`)).toBeInViewport({ ratio: 1 });
     await page.screenshot({ path: testInfo.outputPath(`referrals-${width}.png`) });
   }
   expect(monitor.consoleErrors).toEqual([]);

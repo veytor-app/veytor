@@ -48,7 +48,6 @@ function UnitReferrals({ unitId }: { unitId: string }) {
             <TableHeader>
               <TableRow>
                 <TableHead>{t("referrals.columns.job")}</TableHead>
-                <TableHead>{t("referrals.columns.status")}</TableHead>
                 <TableHead className="text-right">{t("referrals.columns.applications")}</TableHead>
                 <TableHead>{t("referrals.columns.link")}</TableHead>
               </TableRow>
@@ -57,12 +56,12 @@ function UnitReferrals({ unitId }: { unitId: string }) {
               {items.map((link) => (
                 <TableRow key={link.id} data-testid={`referral-row-${link.id}`}>
                   <TableCell className="max-w-56 font-medium whitespace-normal">
-                    <span className="break-words" {...USER_CONTENT}>
-                      {link.job.title}
+                    <span className="flex flex-col items-start gap-1">
+                      <span className="break-words" {...USER_CONTENT}>
+                        {link.job.title}
+                      </span>
+                      <JobStatusBadge status={link.job.status} testId="referral-job-status" />
                     </span>
-                  </TableCell>
-                  <TableCell>
-                    <JobStatusBadge status={link.job.status} testId="referral-job-status" />
                   </TableCell>
                   <TableCell
                     className="text-right font-mono tabular-nums"
@@ -74,7 +73,7 @@ function UnitReferrals({ unitId }: { unitId: string }) {
                   <TableCell>
                     <span className="flex items-center gap-3">
                       <span
-                        className="text-muted-foreground block max-w-72 truncate font-mono text-xs"
+                        className="text-muted-foreground hidden max-w-72 truncate font-mono text-xs xl:block"
                         data-testid="referral-url"
                         {...USER_CONTENT}
                       >
