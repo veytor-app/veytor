@@ -7,7 +7,9 @@ use std::sync::Arc;
 
 use ats_api::app::{AppState, AuthConfig, LayerConfig};
 use ats_core::auth::OrgRole;
+use ats_core::email::{BoxFuture, EmailError, EmailSender, OutboundEmail, SentEmail};
 use ats_core::extensions::pii::{FieldView, PiiField, PiiMasker, Viewer};
+use ats_core::fast_apply::delivery::ConfirmationMail;
 use ats_core::identity::{CodeMessage, RecordingCodeChannel};
 use ats_core::ids::BusinessUnitId;
 use ats_core::storage::{ConfiguredStore, DEFAULT_MAX_OBJECT_BYTES, LocalFsObjectStore};
@@ -577,6 +579,198 @@ async fn a_sign_out_while_an_erasure_waits_for_a_submission_leaves_everything() 
     assert_eq!(response.status, 401, "{}", response.text);
     assert_eq!(f.count("application_submissions").await, 1);
     assert_eq!(f.count("object_deletions").await, 0);
+}
+
+/// A transaction holding the lock of `sql`, and its backend's pid.
+async fn lock(f: &Fixture, sql: &str) -> (sqlx::Transaction<'static, sqlx::Postgres>, i32) {
+    let mut tx = f.app.pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let pid = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query(sql).execute(&mut *tx).await.unwrap();
+    (tx, pid)
+}
+
+impl Fixture {
+    fn spawn_call(
+        &self,
+        method: &'static str,
+        path: String,
+        token: &str,
+        body: Value,
+    ) -> tokio::task::JoinHandle<TestResponse> {
+        let (router, token) = (self.router.clone(), token.to_owned());
+        tokio::spawn(async move { call(&router, method, &path, &token, Some(body)).await })
+    }
+
+    fn spawn_erasure(&self, token: &str) -> tokio::task::JoinHandle<TestResponse> {
+        self.spawn_call(
+            "POST",
+            ERASURES.to_owned(),
+            token,
+            erasure_of("kate@example.com"),
+        )
+    }
+
+    fn spawn_demotion(&self, user: ats_core::ids::UserId) -> tokio::task::JoinHandle<TestResponse> {
+        self.spawn_call(
+            "PATCH",
+            format!("/v1/users/{user}"),
+            &self.owner,
+            json!({ "org_role": "member" }),
+        )
+    }
+
+    async fn assert_nothing_erased(&self) {
+        assert_eq!(self.count("application_submissions").await, 1);
+        assert_eq!(self.count("confirmation_email_outbox").await, 1);
+        assert_eq!(self.count("portal_links").await, 1);
+        assert_eq!(self.count("object_deletions").await, 0);
+    }
+}
+
+const HOLD_SUBMISSIONS: &str = "SELECT id FROM application_submissions FOR UPDATE";
+
+#[tokio::test]
+async fn a_role_removed_while_an_erasure_waits_forbids_it() {
+    let f = fixture().await;
+    assert_eq!(f.apply(&f.input().await).await.status, 202);
+    let (user, admin) = f.user("admin@acme.example.com", OrgRole::Admin).await;
+    let (holder, pid) = lock(&f, HOLD_SUBMISSIONS).await;
+
+    let erasure = f.spawn_erasure(&admin);
+    testing::until_waiters_on(&f.app.pool, pid, 1).await;
+    let demoted = f.spawn_demotion(user).await.unwrap();
+    assert_eq!(demoted.status, 200, "{}", demoted.text);
+    holder.commit().await.unwrap();
+
+    let response = erasure.await.unwrap();
+    assert_eq!(response.status, 403, "{}", response.text);
+    f.assert_nothing_erased().await;
+}
+
+#[tokio::test]
+async fn a_role_change_waits_for_an_erasure_in_its_final_phase() {
+    let f = fixture().await;
+    assert_eq!(f.apply(&f.input().await).await.status, 202);
+    let (user, admin) = f.user("admin@acme.example.com", OrgRole::Admin).await;
+    // The final phase takes the user's authorization lock, then the organization's row.
+    let (holder, pid) = lock(&f, "SELECT id FROM organizations FOR UPDATE").await;
+
+    let erasure = f.spawn_erasure(&admin);
+    testing::until_waiters_on(&f.app.pool, pid, 1).await;
+    let demotion = f.spawn_demotion(user);
+    testing::until_waiters_on(&f.app.pool, pid, 2).await;
+    holder.commit().await.unwrap();
+
+    let erased = erasure.await.unwrap();
+    assert_eq!(erased.status, 200, "{}", erased.text);
+    assert_eq!(erased.json(), json!({ "deleted": 1 }));
+    let demoted = demotion.await.unwrap();
+    assert_eq!(demoted.status, 200, "{}", demoted.text);
+}
+
+#[tokio::test]
+async fn a_session_that_expires_while_an_erasure_waits_erases_nothing() {
+    for held in [HOLD_SUBMISSIONS, "SELECT id FROM organizations FOR UPDATE"] {
+        let f = fixture().await;
+        assert_eq!(f.apply(&f.input().await).await.status, 202);
+        let (_, admin) = f.user("admin@acme.example.com", OrgRole::Admin).await;
+        let (holder, pid) = lock(&f, held).await;
+
+        let erasure = f.spawn_erasure(&admin);
+        testing::until_waiters_on(&f.app.pool, pid, 1).await;
+        f.app
+            .clock
+            .advance(std::time::Duration::from_secs(400 * 24 * 3600));
+        holder.commit().await.unwrap();
+
+        let response = erasure.await.unwrap();
+        assert_eq!(response.status, 401, "{held}: {}", response.text);
+        f.assert_nothing_erased().await;
+    }
+}
+
+/// A provider that holds each send until the test releases it, and counts them.
+struct Barrier {
+    entered: tokio::sync::Semaphore,
+    release: tokio::sync::Semaphore,
+}
+
+impl EmailSender for Barrier {
+    fn send(&self, email: OutboundEmail) -> BoxFuture<'_, Result<SentEmail, EmailError>> {
+        Box::pin(async move {
+            self.entered.add_permits(1);
+            self.release.acquire().await.unwrap().forget();
+            Ok(SentEmail {
+                message_id: email.message_id().unwrap_or_default().to_owned(),
+            })
+        })
+    }
+}
+
+fn mail_worker(f: &Fixture) -> (ConfirmationMail, Arc<Barrier>) {
+    let sender = Arc::new(Barrier {
+        entered: tokio::sync::Semaphore::new(0),
+        release: tokio::sync::Semaphore::new(0),
+    });
+    let mail = ConfirmationMail::new(
+        f.app.pool.clone(),
+        testing::digest_keys(),
+        sender.clone(),
+        ORIGIN.to_owned(),
+        f.app.clock.clone(),
+        std::time::Duration::from_secs(5),
+        std::time::Duration::from_secs(600),
+    );
+    (mail, sender)
+}
+
+#[tokio::test]
+async fn an_erasure_waits_for_the_email_being_sent_and_then_retires_its_link() {
+    let f = fixture().await;
+    assert_eq!(f.apply(&f.input().await).await.status, 202);
+    let (_, admin) = f.user("admin@acme.example.com", OrgRole::Admin).await;
+    let (mail, sender) = mail_worker(&f);
+    let attempt = tokio::spawn(async move { mail.drain().await });
+    sender.entered.acquire().await.unwrap().forget();
+    let worker: i32 = sqlx::query_scalar(
+        "SELECT pid FROM pg_stat_activity
+         WHERE datname = current_database() AND state = 'idle in transaction'",
+    )
+    .fetch_one(&f.app.pool)
+    .await
+    .unwrap();
+
+    let erasure = f.spawn_erasure(&admin);
+    testing::until_waiters_on(&f.app.pool, worker, 1).await;
+    assert_eq!(f.count("application_submissions").await, 1);
+    sender.release.add_permits(1);
+
+    assert_eq!(attempt.await.unwrap().unwrap(), 1);
+    let erased = erasure.await.unwrap();
+    assert_eq!(erased.json(), json!({ "deleted": 1 }), "{}", erased.text);
+    assert_eq!(f.count("confirmation_email_outbox").await, 0);
+    assert_eq!(f.count("portal_links").await, 0);
+}
+
+#[tokio::test]
+async fn an_erasure_before_the_send_leaves_nothing_to_send() {
+    let f = fixture().await;
+    assert_eq!(f.apply(&f.input().await).await.status, 202);
+    let (_, admin) = f.user("admin@acme.example.com", OrgRole::Admin).await;
+    let erased = f.erase(&admin, erasure_of("kate@example.com")).await;
+    assert_eq!(erased.json(), json!({ "deleted": 1 }), "{}", erased.text);
+
+    let (mail, sender) = mail_worker(&f);
+
+    assert_eq!(mail.drain().await.unwrap(), 0);
+    assert_eq!(sender.entered.available_permits(), 0);
 }
 
 #[tokio::test]
