@@ -8,11 +8,15 @@
 pub mod authenticity;
 pub mod location;
 pub(crate) mod privacy;
+pub mod fixtures;
 pub mod profile;
 
 use serde::{Deserialize, Serialize};
 
 use crate::fast_apply::stored_names;
+
+/// The gateway purpose of the call that reads a profile from a resume's text.
+pub const PURPOSE_EXTRACT: &str = "resume.extract";
 
 stored_names! {
     /// `resume_parses.status` (§5.1).
