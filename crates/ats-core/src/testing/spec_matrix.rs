@@ -35,6 +35,8 @@ pub fn user_holds(
         OrgPermission::SsoManage => owner,
         // Async screening spec §7.1.
         OrgPermission::MessagingManage => owner_or_admin,
+        // Enterprise license spec §7.1.
+        OrgPermission::LicenseRead => owner_or_admin,
     }
 }
 

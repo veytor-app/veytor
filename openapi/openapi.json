@@ -4434,6 +4434,17 @@
         ],
         "type": "object"
       },
+      "EnterpriseModule": {
+        "description": "An Enterprise module a license can enable.",
+        "enum": [
+          "sso_saml",
+          "white_label_rpo",
+          "outcome_ledger",
+          "enterprise_country_packs",
+          "advanced_compliance_exports"
+        ],
+        "type": "string"
+      },
       "ErasureBody": {
         "description": "The erasure receipt. Erasing again returns the same receipt.",
         "properties": {
@@ -5905,6 +5916,134 @@
         ],
         "type": "object"
       },
+      "License": {
+        "description": "The verified fields of the organization's license.",
+        "properties": {
+          "enabled_modules": {
+            "description": "The modules of the license that this version knows.",
+            "items": {
+              "$ref": "#/components/schemas/EnterpriseModule"
+            },
+            "type": "array"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "expires_soon": {
+            "description": "The license is valid and expires within 30 days.",
+            "type": "boolean"
+          },
+          "issued_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "license_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "licensee": {
+            "type": "string"
+          },
+          "max_seats": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "test_license": {
+            "type": "boolean"
+          },
+          "tier": {
+            "type": "string"
+          },
+          "unsupported_modules": {
+            "description": "The module names this version does not know, sorted.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "license_id",
+          "licensee",
+          "tier",
+          "max_seats",
+          "issued_at",
+          "expires_at",
+          "enabled_modules",
+          "unsupported_modules",
+          "expires_soon",
+          "test_license"
+        ],
+        "type": "object"
+      },
+      "LicenseStateName": {
+        "enum": [
+          "community_build",
+          "absent",
+          "valid",
+          "expired"
+        ],
+        "type": "string"
+      },
+      "LicenseStatus": {
+        "properties": {
+          "active_modules": {
+            "description": "The modules allowed now; empty unless `state` is `valid`.",
+            "items": {
+              "$ref": "#/components/schemas/EnterpriseModule"
+            },
+            "type": "array"
+          },
+          "build": {
+            "$ref": "#/components/schemas/EditionName",
+            "description": "The edition of the server."
+          },
+          "edition": {
+            "$ref": "#/components/schemas/EditionName",
+            "description": "The effective edition of the caller's organization."
+          },
+          "license": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/License"
+              }
+            ]
+          },
+          "over_seat_limit": {
+            "type": "boolean"
+          },
+          "rejected_keys": {
+            "items": {
+              "$ref": "#/components/schemas/RejectedLicenseKey"
+            },
+            "type": "array"
+          },
+          "seats_used": {
+            "description": "The organization's active users.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "state": {
+            "$ref": "#/components/schemas/LicenseStateName"
+          }
+        },
+        "required": [
+          "build",
+          "edition",
+          "state",
+          "active_modules",
+          "seats_used",
+          "over_seat_limit",
+          "rejected_keys"
+        ],
+        "type": "object"
+      },
       "LiveStatus": {
         "enum": [
           "ok"
@@ -6021,6 +6160,13 @@
           "edition": {
             "$ref": "#/components/schemas/EditionName"
           },
+          "enterprise_modules": {
+            "description": "The Enterprise modules the organization's license allows now; empty in the Community\nEdition.",
+            "items": {
+              "$ref": "#/components/schemas/EnterpriseModule"
+            },
+            "type": "array"
+          },
           "organization": {
             "$ref": "#/components/schemas/MeOrganization"
           },
@@ -6041,6 +6187,7 @@
         },
         "required": [
           "edition",
+          "enterprise_modules",
           "organization",
           "business_units",
           "permissions"
@@ -8917,6 +9064,14 @@
         ],
         "type": "object"
       },
+      "RejectReasonName": {
+        "enum": [
+          "malformed",
+          "bad_signature",
+          "invalid_payload"
+        ],
+        "type": "string"
+      },
       "RejectRequest": {
         "additionalProperties": false,
         "description": "The rejection of a pending submission.",
@@ -8934,6 +9089,25 @@
         "required": [
           "approval_id",
           "comment"
+        ],
+        "type": "object"
+      },
+      "RejectedLicenseKey": {
+        "description": "A configured key that was rejected. It names no organization.",
+        "properties": {
+          "position": {
+            "description": "The 1-based place of the key in the configured list.",
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/RejectReasonName"
+          }
+        },
+        "required": [
+          "position",
+          "reason"
         ],
         "type": "object"
       },
@@ -20653,6 +20827,58 @@
         ]
       }
     },
+    "/v1/license": {
+      "get": {
+        "description": "The license of the caller's organization, the modules it allows now, and the seats used.\nNeeds `license.read`. No license key is ever returned.",
+        "operationId": "getLicense",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LicenseStatus"
+                }
+              }
+            },
+            "description": "The license status."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: no session or API key, or it expired, ended, or was revoked."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: the role lacks `license.read`."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "Read the license status.",
+        "tags": [
+          "license"
+        ]
+      }
+    },
     "/v1/llm-credentials": {
       "delete": {
         "description": "Deletes the configuration and its key; the organization's next LLM call fails as not\nconfigured. Idempotent. Needs `llm_credentials.manage`.",
@@ -24954,6 +25180,10 @@
     {
       "description": "Job requisitions of a business unit: drafts, content, and openings.",
       "name": "jobs"
+    },
+    {
+      "description": "The license status of the organization.",
+      "name": "license"
     },
     {
       "description": "The built-in roles and the role matrix.",

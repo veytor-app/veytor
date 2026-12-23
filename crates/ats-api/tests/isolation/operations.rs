@@ -689,6 +689,7 @@ fn plans(
             Some(json!({ "name": format!("Renamed {n}") })),
         )],
         ("get", "/v1/roles") => vec![Plan::own("GET", "/v1/roles", None)],
+        ("get", "/v1/license") => vec![Plan::own("GET", "/v1/license", None)],
         ("get", "/v1/business-units") => vec![
             Plan::own("GET", "/v1/business-units", None),
             Plan::own("GET", "/v1/business-units?include_archived=true", None),
@@ -1904,13 +1905,14 @@ const KEY_FORBIDDEN_EVERY_KEY: [(&str, &str); 9] = [
 /// a unit key holds (`business_units.manage`, `organization.manage`, `roles.read`,
 /// `users.read`, `privacy.read`). The admin pair is counted on its `2xx`; the unit
 /// pairs are dropped from the expected set and their `403` is asserted separately.
-const KEY_ADMIN_ONLY: [(&str, &str); 16] = [
+const KEY_ADMIN_ONLY: [(&str, &str); 17] = [
     ("delete", "/v1/invitations/{invitation_id}"),
     ("get", "/v1/ai-audit-logs"),
     ("get", "/v1/audit-logs"),
     ("get", "/v1/privacy-requests"),
     ("get", "/v1/privacy/code-channel"),
     ("get", "/v1/invitations"),
+    ("get", "/v1/license"),
     ("get", "/v1/roles"),
     ("get", "/v1/users"),
     ("patch", "/v1/organization"),

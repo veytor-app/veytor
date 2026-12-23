@@ -165,3 +165,13 @@ starts with a different key fail. Keep the key stable across encryption-key
 rotation and database restores: replacing it in place would invalidate the
 cross-organization app-secret ownership check. Use a distinct key from the
 identity digest, encryption, page-token, and provider keys.
+
+## License key
+
+Only the Enterprise build (`veytor-ee`) reads a license.
+
+| Variable | Value |
+| :--- | :--- |
+| `VEYTOR_LICENSE_KEY` | One or more license keys, separated by commas. Unset or empty: no organization has a license. |
+
+Set it in the server's environment and restart the server. **Settings > License** shows what each organization's license allows and which keys were rejected. A rejected key never stops the server from starting.

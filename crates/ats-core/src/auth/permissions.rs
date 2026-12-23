@@ -48,6 +48,8 @@ pub enum OrgPermission {
     /// Messaging channel accounts and their provider secrets (async screening spec §7.1). Users
     /// only, never an API key, like `llm_credentials.manage`.
     MessagingManage,
+    /// Read the organization's license status (enterprise license spec §7.1).
+    LicenseRead,
 }
 
 /// A permission checked in one business unit.
@@ -73,7 +75,7 @@ pub enum UnitPermission {
 }
 
 impl OrgPermission {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::OrganizationRead,
         Self::OrganizationManage,
         Self::OwnersManage,
@@ -87,6 +89,7 @@ impl OrgPermission {
         Self::PrivacyManage,
         Self::SsoManage,
         Self::MessagingManage,
+        Self::LicenseRead,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -104,6 +107,7 @@ impl OrgPermission {
             Self::PrivacyManage => "privacy.manage",
             Self::SsoManage => "sso.manage",
             Self::MessagingManage => "messaging.manage",
+            Self::LicenseRead => "license.read",
         }
     }
 
@@ -306,7 +310,7 @@ const fn unit(
 }
 
 /// The role matrix of spec §6.2, one row per permission, in the spec's order.
-pub const MATRIX: [MatrixRow; 25] = [
+pub const MATRIX: [MatrixRow; 26] = [
     org(
         OrgPermission::OrganizationRead,
         &[Owner, Admin, Member],
@@ -332,6 +336,7 @@ pub const MATRIX: [MatrixRow; 25] = [
     org(OrgPermission::PrivacyManage, &[Owner, Admin], &[]),
     org(OrgPermission::SsoManage, &[Owner], &[]),
     org(OrgPermission::MessagingManage, &[Owner, Admin], &[]),
+    org(OrgPermission::LicenseRead, &[Owner, Admin], &[]),
     unit(
         UnitPermission::BusinessUnitRead,
         &[Recruiter, HiringManager, Interviewer, ClientReviewer],

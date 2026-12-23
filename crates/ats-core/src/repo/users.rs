@@ -128,6 +128,9 @@ SET last_sign_in_at = GREATEST(last_sign_in_at, to_timestamp($3::float8 / 100000
     password_hash = COALESCE($4, password_hash)
 WHERE /*tenant*/organization_id = $1 AND id = $2";
 
+const COUNT_ACTIVE: &str = "\
+SELECT count(*) FROM users WHERE /*tenant*/organization_id = $1 AND status = 'active'";
+
 const EMAIL_TAKEN: &str = "\
 SELECT EXISTS (SELECT 1 FROM users WHERE /*tenant*/organization_id = $1 AND email = $2)";
 
@@ -315,6 +318,15 @@ pub async fn set_status(
 }
 
 /// How many active owners the transaction's organization has.
+/// The organization's seats: its active users (enterprise license spec §6.4).
+pub async fn count_active(tx: &mut TenantTx) -> Result<i64, DbError> {
+    let organization_id = tx.organization_id();
+    Ok(sqlx::query_scalar(&tenant_sql(COUNT_ACTIVE))
+        .bind(organization_id.as_uuid())
+        .fetch_one(tx.conn())
+        .await?)
+}
+
 pub async fn count_active_owners(tx: &mut TenantTx) -> Result<i64, DbError> {
     let organization_id = tx.organization_id();
     Ok(sqlx::query_scalar(&tenant_sql(COUNT_ACTIVE_OWNERS))

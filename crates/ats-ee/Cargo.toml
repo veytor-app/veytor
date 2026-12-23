@@ -15,6 +15,11 @@ enterprise = []
 [dependencies]
 ats-api = { path = "../ats-api", version = "0.1.0" }
 ats-core = { path = "../ats-core", version = "0.1.0" }
+# The license key segments, at the version the workspace declares.
+base64 = "0.22"
+# Ed25519 license signatures; already in the tree through ats-core and rustls.
+ring = "0.17"
+uuid = { workspace = true }
 # The ID token verifier's clock hooks take `chrono` times; it is already in the graph through
 # `oauth2`.
 chrono = { version = "0.4", default-features = false, features = ["std"] }
@@ -34,12 +39,10 @@ tokio = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
-uuid = { workspace = true }
 # The edition parity scenario and transcript (spec §9.3).
 ats-diff-oracle = { path = "../ats-diff-oracle", version = "0.1.0" }
 ats-core = { path = "../ats-core", version = "0.1.0", features = ["test-support"] }
 axum = { workspace = true, features = ["form"] }
-base64 = "0.22"
 http-body-util = { workspace = true }
 proptest = { workspace = true }
 # The fake identity provider signs its ID tokens with a test RSA key.
@@ -55,6 +58,19 @@ tracing-subscriber = { workspace = true }
 [[bin]]
 name = "veytor-ee"
 path = "src/bin/veytor-ee.rs"
+required-features = ["enterprise"]
+
+# Identical to `veytor-ee`, except that it trusts only the committed test key. For the E2E
+# servers and tests; never shipped.
+[[bin]]
+name = "veytor-ee-test"
+path = "src/bin/veytor-ee-test.rs"
+required-features = ["enterprise"]
+
+# Generates keys, issues licenses, and reads them (enterprise license spec §5.3).
+[[bin]]
+name = "veytor-license"
+path = "src/bin/veytor-license.rs"
 required-features = ["enterprise"]
 
 [[example]]

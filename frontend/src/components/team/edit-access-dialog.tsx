@@ -7,7 +7,6 @@ import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
-import type { Me } from "@/lib/session";
 import {
   accessChange,
   changeUserAccess,
@@ -32,19 +31,15 @@ export function EditAccessDialog({
   onClose,
   roles,
   units,
-  edition,
 }: {
   user: TeamUser | null;
   onClose: () => void;
   roles: readonly OrgRole[];
   units: readonly MeBusinessUnit[];
-  edition: Me["edition"] | undefined;
 }) {
   return (
     <Dialog open={user !== null} onOpenChange={(open) => (open ? undefined : onClose())}>
-      {user ? (
-        <EditAccessForm key={user.id} user={user} onDone={onClose} roles={roles} units={units} edition={edition} />
-      ) : null}
+      {user ? <EditAccessForm key={user.id} user={user} onDone={onClose} roles={roles} units={units} /> : null}
     </Dialog>
   );
 }
@@ -54,13 +49,11 @@ function EditAccessForm({
   onDone,
   roles,
   units,
-  edition,
 }: {
   user: TeamUser;
   onDone: () => void;
   roles: readonly OrgRole[];
   units: readonly MeBusinessUnit[];
-  edition: Me["edition"] | undefined;
 }) {
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
@@ -96,7 +89,6 @@ function EditAccessForm({
           role={role}
           onRoleChange={setRole}
           units={units}
-          edition={edition}
           memberships={memberships}
           onMembershipsChange={setMemberships}
         />

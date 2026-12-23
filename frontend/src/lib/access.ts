@@ -20,6 +20,7 @@ export type OrgPermission =
   | "api_keys.manage"
   | "llm_credentials.manage"
   | "sso.manage"
+  | "license.read"
   | "privacy.read"
   | "privacy.manage"
   | "messaging.manage";

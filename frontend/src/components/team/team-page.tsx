@@ -22,6 +22,7 @@ import {
   canManageRole,
   type Invitation,
   invitationsQueryOptions,
+  isInertMembership,
   type MeBusinessUnit,
   type Membership,
   membershipUnits,
@@ -78,6 +79,7 @@ function AccessSummary({
   testId: string;
 }) {
   const { t } = useTranslation();
+  const me = useMe();
   if (role !== "member") {
     return (
       <span data-testid={testId} className="text-muted-foreground text-sm">
@@ -110,6 +112,11 @@ function AccessSummary({
             <span className="text-muted-foreground truncate">{t("settings.team.access.unavailableUnit")}</span>
           )}
           <span className="text-muted-foreground text-xs">{t(`settings.roles.roleNames.${membership.role}`)}</span>
+          {isInertMembership(me, membership) ? (
+            <Badge variant="secondary" className="font-normal" data-testid="membership-inactive">
+              {t("settings.team.access.inactive")}
+            </Badge>
+          ) : null}
         </li>
       ))}
     </ul>
@@ -520,18 +527,11 @@ export function TeamPage() {
         onOpenChange={setInviting}
         roles={roles}
         units={units}
-        edition={me?.edition}
         onInvited={(invitation) =>
           setNotice({ tone: "info", text: t("settings.team.notices.invited", { email: invitation.email }) })
         }
       />
-      <EditAccessDialog
-        user={editing}
-        onClose={() => setEditing(null)}
-        roles={roles}
-        units={units}
-        edition={me?.edition}
-      />
+      <EditAccessDialog user={editing} onClose={() => setEditing(null)} roles={roles} units={units} />
       <ConfirmDialog request={confirm} onClose={() => setConfirm(null)} />
     </div>
   );

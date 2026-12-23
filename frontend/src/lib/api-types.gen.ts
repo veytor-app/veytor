@@ -1688,6 +1688,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/license": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the license status.
+         * @description The license of the caller's organization, the modules it allows now, and the seats used.
+         *     Needs `license.read`. No license key is ever returned.
+         */
+        get: operations["getLicense"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/llm-credentials": {
         parameters: {
             query?: never;
@@ -4148,6 +4169,11 @@ export interface components {
              */
             received_via: string;
         };
+        /**
+         * @description An Enterprise module a license can enable.
+         * @enum {string}
+         */
+        EnterpriseModule: "sso_saml" | "white_label_rpo" | "outcome_ledger" | "enterprise_country_packs" | "advanced_compliance_exports";
         /** @description The erasure receipt. Erasing again returns the same receipt. */
         ErasureBody: {
             /**
@@ -4641,6 +4667,45 @@ export interface components {
             /** Format: int64 */
             sent: number;
         };
+        /** @description The verified fields of the organization's license. */
+        License: {
+            /** @description The modules of the license that this version knows. */
+            enabled_modules: components["schemas"]["EnterpriseModule"][];
+            /** Format: date-time */
+            expires_at: string;
+            /** @description The license is valid and expires within 30 days. */
+            expires_soon: boolean;
+            /** Format: date-time */
+            issued_at: string;
+            /** Format: uuid */
+            license_id: string;
+            licensee: string;
+            /** Format: int64 */
+            max_seats: number;
+            test_license: boolean;
+            tier: string;
+            /** @description The module names this version does not know, sorted. */
+            unsupported_modules: string[];
+        };
+        /** @enum {string} */
+        LicenseStateName: "community_build" | "absent" | "valid" | "expired";
+        LicenseStatus: {
+            /** @description The modules allowed now; empty unless `state` is `valid`. */
+            active_modules: components["schemas"]["EnterpriseModule"][];
+            /** @description The edition of the server. */
+            build: components["schemas"]["EditionName"];
+            /** @description The effective edition of the caller's organization. */
+            edition: components["schemas"]["EditionName"];
+            license?: null | components["schemas"]["License"];
+            over_seat_limit: boolean;
+            rejected_keys: components["schemas"]["RejectedLicenseKey"][];
+            /**
+             * Format: int64
+             * @description The organization's active users.
+             */
+            seats_used: number;
+            state: components["schemas"]["LicenseStateName"];
+        };
         /** @enum {string} */
         LiveStatus: "ok";
         /** @description The `/healthz` body. */
@@ -4687,6 +4752,11 @@ export interface components {
             api_key?: components["schemas"]["MeApiKey"];
             business_units: components["schemas"]["MeBusinessUnit"][];
             edition: components["schemas"]["EditionName"];
+            /**
+             * @description The Enterprise modules the organization's license allows now; empty in the Community
+             *     Edition.
+             */
+            enterprise_modules: components["schemas"]["EnterpriseModule"][];
             organization: components["schemas"]["MeOrganization"];
             permissions: components["schemas"]["MePermissions"];
             user?: null | components["schemas"]["MeUser"];
@@ -5725,6 +5795,8 @@ export interface components {
             /** @description `in_person`, `phone_call`, `letter`, or `other`. */
             received_via: string;
         };
+        /** @enum {string} */
+        RejectReasonName: "malformed" | "bad_signature" | "invalid_payload";
         /** @description The rejection of a pending submission. */
         RejectRequest: {
             /**
@@ -5734,6 +5806,15 @@ export interface components {
             approval_id: string;
             /** @description Why the job is rejected: 1 to 1,000 characters, visible in the approvals list. */
             comment: string;
+        };
+        /** @description A configured key that was rejected. It names no organization. */
+        RejectedLicenseKey: {
+            /**
+             * Format: int64
+             * @description The 1-based place of the key in the configured list.
+             */
+            position: number;
+            reason: components["schemas"]["RejectReasonName"];
         };
         RequestEntry: {
             /** Format: uuid */
@@ -13541,6 +13622,53 @@ export interface operations {
             };
             /** @description Service Unavailable: email sending is not configured, or a lock wait timed out (`Retry-After` says when to retry). The previous link still works. */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getLicense: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The license status. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LicenseStatus"];
+                };
+            };
+            /** @description Unauthenticated: no session or API key, or it expired, ended, or was revoked. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the role lacks `license.read`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };

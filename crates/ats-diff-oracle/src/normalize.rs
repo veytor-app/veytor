@@ -12,6 +12,7 @@
 //! - **API keys**: a JSON string that is an API key (`tlv_…`) becomes `<api-key>`.
 //! - **The edition**: the `edition` field of `Me` and the public edition response becomes `<edition>`. The `edition` of
 //!   a role in `GET /v1/roles` is the same in both builds and stays.
+//! - **The license**: `build`, `state`, `license`, and `rejected_keys` of `GET /v1/license`.
 
 use std::collections::HashMap;
 
@@ -59,6 +60,17 @@ impl Normalizer {
             && let Some(edition) = object.get_mut("edition")
         {
             *edition = Value::String("<edition>".to_owned());
+        }
+        // The license status names the build and its license (enterprise license spec §10).
+        if let Value::Object(object) = &mut normalized
+            && object.contains_key("build")
+            && object.contains_key("state")
+        {
+            for field in ["build", "state", "license", "rejected_keys"] {
+                if let Some(value) = object.get_mut(field) {
+                    *value = Value::String(format!("<{field}>"));
+                }
+            }
         }
         normalized
     }
