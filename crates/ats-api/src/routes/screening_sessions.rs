@@ -1,0 +1,514 @@
+//! Screening sessions (async screening spec §7.5, ADR 0018).
+//!
+//! The session, its text, and every redaction rule live in `ats-core`: these handlers check the
+//! permission, run each write in one guarded transaction that re-reads the caller under the
+//! locks (ADR 0007 §1), and map the result to the wire.
+
+use ats_core::auth::permissions::{BusinessUnitFilter, UnitPermission};
+use ats_core::extensions::pii::PiiField;
+use ats_core::ids::BusinessUnitId;
+use ats_core::messaging::ChannelKind;
+use ats_core::messaging::guard::{self, Caller, GuardError};
+use ats_core::messaging::operations::{self, OperationError};
+use ats_core::messaging::routing::{self, CallerScope};
+use ats_core::messaging::start::{self, Services, Start, StartError};
+use ats_core::messaging::view;
+use ats_core::privacy::audit::TraceId;
+use ats_core::repo;
+use ats_core::tenancy::TenantTx;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::{Extension, Json};
+use serde_json::Value;
+use uuid::Uuid;
+
+use crate::app::AppState;
+use crate::auth::{AuthContext, BusinessUnitScope, scope};
+use crate::error::{ApiError, ApiJson, FieldError, ProblemDetails};
+use crate::request_id::RequestId;
+use crate::routes::auth::trace_id;
+use crate::routes::masking::PersonMasker;
+use crate::screening_contract::{
+    ConfirmScreeningRecipient, ScreeningChannel, ScreeningChannelList, ScreeningSessionBody,
+    ScreeningSessionCriterion, ScreeningSessionList, ScreeningSessionQuestion,
+    ScreeningSessionSummary, ScreeningStartConflict, ScreeningTimelineEntry, StartScreening,
+};
+
+fn id(raw: &str) -> Result<Uuid, ApiError> {
+    Uuid::parse_str(raw).map_err(|_| ApiError::NotFound)
+}
+
+fn caller_scope(ctx: &AuthContext) -> CallerScope {
+    match ctx.visible_business_units() {
+        BusinessUnitFilter::All => CallerScope::Organization,
+        BusinessUnitFilter::Only(units) => CallerScope::Units(units),
+    }
+}
+
+/// Starting a screening sends to the candidate's address, so it needs both.
+fn require_contact(scope: &BusinessUnitScope) -> Result<(), ApiError> {
+    let unit = scope.business_unit.id;
+    scope
+        .ctx
+        .require_in(unit, UnitPermission::ApplicationsManage)?;
+    scope
+        .ctx
+        .require_in(unit, UnitPermission::CandidatesPiiRead)?;
+    Ok(())
+}
+
+/// Whether the caller sees every PII field: free text can hold any of them (spec §8).
+fn reveals(state: &AppState, scope: &BusinessUnitScope) -> bool {
+    let masker = PersonMasker {
+        masker: state.extensions.pii_masker.as_ref(),
+        viewer: scope.ctx.viewer(),
+        business_unit: scope.business_unit.id,
+    };
+    PiiField::ALL.into_iter().all(|field| masker.reveals(field))
+}
+
+fn guard_error(error: GuardError, state: &AppState) -> ApiError {
+    match error {
+        GuardError::Unauthenticated => ApiError::Unauthenticated,
+        GuardError::Db(ats_core::db::DbError::LockTimeout) => {
+            ApiError::lock_timeout(state.lock_timeout)
+        }
+        GuardError::Db(error) => error.into(),
+    }
+}
+
+/// A guarded transaction whose caller still holds `permissions` in the unit under the locks.
+async fn guarded(
+    state: &AppState,
+    ctx: &AuthContext,
+    unit: BusinessUnitId,
+    permissions: &[UnitPermission],
+) -> Result<(TenantTx, jiff::Timestamp), ApiError> {
+    let caller = match ctx.session() {
+        Some(session) => Caller::Session {
+            user_id: session.user_id(),
+            session_id: session.session_id(),
+        },
+        None => Caller::ApiKey {
+            id: ctx.api_key_id().ok_or(ApiError::Forbidden)?,
+            permissions: ctx.permissions(),
+        },
+    };
+    let mut tx = ctx.guarded_tx(state.lock_timeout).await?;
+    repo::organizations::lock(&mut tx)
+        .await
+        .map_err(|error| guard_error(error.into(), state))?;
+    let checked = guard::recheck(&mut tx, caller, state.clock.as_ref())
+        .await
+        .map_err(|error| guard_error(error, state))?;
+    let current_unit = repo::business_units::get(&mut tx, unit).await?;
+    scope::resolve(&checked.permissions, current_unit)?;
+    for permission in permissions {
+        checked.permissions.require_in(unit, *permission)?;
+    }
+    Ok((tx, checked.now))
+}
+
+fn timestamp(at: jiff::Timestamp) -> String {
+    at.to_string()
+}
+
+fn stored<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, ApiError> {
+    serde_json::from_value(value).map_err(ApiError::internal)
+}
+
+fn summary(row: view::Summary) -> Result<ScreeningSessionSummary, ApiError> {
+    Ok(ScreeningSessionSummary {
+        id: row.id,
+        application_id: row.application_id,
+        candidate_id: row.candidate_id,
+        channel: row.channel,
+        status: row.status,
+        end_reason: row.end_reason,
+        recipient_unverified: row.recipient_unverified,
+        recipient_confirmed: row.recipient_confirmed.map(stored).transpose()?,
+        ai_review: row.ai_review,
+        ai_review_refusal: row.ai_review_refusal,
+        locale: row.locale,
+        started_by: stored(row.started_by)?,
+        started_at: timestamp(row.started_at),
+        ended_at: row.ended_at.map(timestamp),
+        overall_score: None,
+        overall_score_sender_unverified: false,
+    })
+}
+
+fn question(mut value: Value) -> Result<ScreeningSessionQuestion, ApiError> {
+    Ok(ScreeningSessionQuestion {
+        id: stored(value["id"].take())?,
+        text: stored(value["text"].take())?,
+        criteria: stored::<Vec<ScreeningSessionCriterion>>(value["criteria"].take())?,
+        follow_up: stored(value["follow_up"].take())?,
+        score: None,
+    })
+}
+
+async fn session_body(
+    tx: &mut TenantTx,
+    state: &AppState,
+    scope: &BusinessUnitScope,
+    session: Uuid,
+) -> Result<ScreeningSessionBody, ApiError> {
+    let found = view::session(tx, scope.business_unit.id, session, reveals(state, scope))
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    Ok(ScreeningSessionBody {
+        summary: summary(found.header)?,
+        questions: found
+            .questions
+            .into_iter()
+            .map(question)
+            .collect::<Result<_, _>>()?,
+        timeline: found
+            .timeline
+            .into_iter()
+            .map(|entry| ScreeningTimelineEntry {
+                id: entry.id,
+                direction: entry.direction,
+                role: entry.role,
+                turn: entry.turn,
+                question_id: entry.question_id,
+                content_kind: entry.content_kind,
+                body: entry.body,
+                template: entry.template,
+                delivery_status: entry.delivery_status,
+                outcome_code: entry.outcome_code,
+                sender_unverified: entry.sender_unverified,
+                audio: None,
+                transcript: None,
+                transcript_status: None,
+                at: timestamp(entry.at),
+            })
+            .collect(),
+    })
+}
+
+fn channel_body(channel: ChannelKind, reason: Option<routing::Unavailable>) -> ScreeningChannel {
+    ScreeningChannel {
+        channel: channel.as_str(),
+        available: reason.is_none(),
+        reason: reason.map(routing::Unavailable::as_str),
+    }
+}
+
+/// The channels that can reach the candidate of an application.
+///
+/// Needs `applications.manage` and `candidates.pii.read` in the unit.
+#[utoipa::path(
+    get,
+    path = "/v1/business-units/{business_unit_id}/applications/{application_id}/screening/channels",
+    tag = "screening",
+    operation_id = "listScreeningChannels",
+    params(("business_unit_id" = String, Path, format = "uuid"), ("application_id" = String, Path, format = "uuid")),
+    responses(
+        (status = 200, description = "The channels, in the Country Pack's order.", body = ScreeningChannelList),
+        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "The resource is outside the caller's scope or does not exist.", body = ProblemDetails, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn list_screening_channels(
+    State(state): State<AppState>,
+    scope: BusinessUnitScope,
+    Path((_, raw)): Path<(String, String)>,
+) -> Result<Json<ScreeningChannelList>, ApiError> {
+    let application = id(&raw)?;
+    require_contact(&scope)?;
+    let mut tx = scope.ctx.tenant_tx().await?;
+    let routes = routing::channels(
+        &mut tx,
+        state.screening_hash_key.as_ref(),
+        scope.business_unit.id,
+        application,
+        &caller_scope(&scope.ctx),
+        &state.screening_served(),
+    )
+    .await?
+    .ok_or(ApiError::NotFound)?;
+    tx.commit().await?;
+    Ok(Json(ScreeningChannelList {
+        items: routes
+            .iter()
+            .map(|route| channel_body(route.channel, route.unavailable()))
+            .collect(),
+    }))
+}
+
+fn start_error(error: StartError, state: &AppState) -> ApiError {
+    match error {
+        StartError::NotFound => ApiError::NotFound,
+        StartError::Anonymized => ApiError::CandidateAnonymized,
+        StartError::AlreadyActive(session_id) => ApiError::ScreeningSessionActive { session_id },
+        StartError::ChannelUnavailable(reasons) => ApiError::MessagingChannelUnavailable {
+            channels: reasons
+                .into_iter()
+                .map(|(channel, reason)| channel_body(channel, Some(reason)))
+                .collect(),
+        },
+        StartError::NotConfigured => ApiError::ScreeningNotConfigured,
+        StartError::AttestationRequired => ApiError::Validation(vec![FieldError::with_code(
+            "/contact_attestation".to_owned(),
+            "contact_attestation.required".to_owned(),
+            "Confirm that the candidate agreed to receive messages on this number.",
+        )]),
+        StartError::Db(ats_core::db::DbError::LockTimeout) => {
+            ApiError::lock_timeout(state.lock_timeout)
+        }
+        StartError::Db(error) => error.into(),
+    }
+}
+
+/// Start a screening.
+///
+/// Needs `applications.manage` and `candidates.pii.read` in the unit. The session, its opening
+/// message, and the message's delivery are written together.
+#[utoipa::path(
+    post,
+    path = "/v1/business-units/{business_unit_id}/applications/{application_id}/screening-sessions",
+    tag = "screening",
+    operation_id = "startScreening",
+    params(("business_unit_id" = String, Path, format = "uuid"), ("application_id" = String, Path, format = "uuid")),
+    request_body = StartScreening,
+    responses(
+        (status = 201, description = "The started session.", body = ScreeningSessionBody),
+        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "Forbidden, or CSRF Rejected.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "The resource is outside the caller's scope or does not exist.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "`messaging-channel-unavailable` (with `channels`), `screening-session-active` (with `session_id`), or `screening-not-configured`.", body = ScreeningStartConflict, content_type = "application/problem+json"),
+        (status = 410, description = "Candidate Anonymized.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Validation Failed: `channel`, or `/contact_attestation` for `whatsapp` and `sms`.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "A database lock wait timed out. Retry the request.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds to wait before retrying."))),
+    ),
+)]
+pub async fn start_screening(
+    State(state): State<AppState>,
+    request_id: Option<Extension<RequestId>>,
+    scope: BusinessUnitScope,
+    Path((_, raw)): Path<(String, String)>,
+    ApiJson(request): ApiJson<StartScreening>,
+) -> Result<(StatusCode, Json<ScreeningSessionBody>), ApiError> {
+    let application = id(&raw)?;
+    require_contact(&scope)?;
+    let channel = match request.channel.as_deref() {
+        None => None,
+        Some(name) => Some(ChannelKind::parse(name).ok_or_else(|| {
+            ApiError::Validation(vec![FieldError::with_code(
+                "/channel".to_owned(),
+                "channel.unknown".to_owned(),
+                "Use whatsapp, sms, or email.",
+            )])
+        })?),
+    };
+    let queue = state.screening_queues().await?;
+    let unit = scope.business_unit.id;
+    let (mut tx, now) = guarded(
+        &state,
+        &scope.ctx,
+        unit,
+        &[
+            UnitPermission::ApplicationsManage,
+            UnitPermission::CandidatesPiiRead,
+        ],
+    )
+    .await?;
+    let services = Services {
+        hash_key: state.screening_hash_key.as_ref(),
+        digest_keys: &state.digest_keys,
+        queue,
+    };
+    let input = Start {
+        application,
+        channel,
+        contact_attestation: request.contact_attestation == Some(true),
+        started_by: scope.ctx.created_by(),
+        scope: caller_scope(&scope.ctx),
+        served: state.screening_served(),
+        trace_id: TraceId::parse(trace_id(&request_id)),
+        at: now,
+    };
+    let started = start::start(&mut tx, &services, unit, input)
+        .await
+        .map_err(|error| start_error(error, &state))?;
+    let body = session_body(&mut tx, &state, &scope, started.session).await?;
+    tx.commit().await.map_err(ApiError::commit_failed)?;
+    Ok((StatusCode::CREATED, Json(body)))
+}
+
+/// An application's screening sessions, newest first.
+///
+/// Needs `screening.read` in the unit.
+#[utoipa::path(
+    get,
+    path = "/v1/business-units/{business_unit_id}/applications/{application_id}/screening-sessions",
+    tag = "screening",
+    operation_id = "listScreeningSessions",
+    params(("business_unit_id" = String, Path, format = "uuid"), ("application_id" = String, Path, format = "uuid")),
+    responses(
+        (status = 200, description = "The sessions.", body = ScreeningSessionList),
+        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "The resource is outside the caller's scope or does not exist.", body = ProblemDetails, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn list_screening_sessions(
+    scope: BusinessUnitScope,
+    Path((_, raw)): Path<(String, String)>,
+) -> Result<Json<ScreeningSessionList>, ApiError> {
+    let application = id(&raw)?;
+    let unit = scope.business_unit.id;
+    scope.ctx.require_in(unit, UnitPermission::ScreeningRead)?;
+    let mut tx = scope.ctx.tenant_read_snapshot().await?;
+    let rows = view::list(&mut tx, unit, application)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    tx.commit().await?;
+    Ok(Json(ScreeningSessionList {
+        items: rows.into_iter().map(summary).collect::<Result<_, _>>()?,
+    }))
+}
+
+/// One screening session with its questions and messages.
+///
+/// Needs `screening.read` in the unit.
+#[utoipa::path(
+    get,
+    path = "/v1/business-units/{business_unit_id}/screening-sessions/{session_id}",
+    tag = "screening",
+    operation_id = "getScreeningSession",
+    params(("business_unit_id" = String, Path, format = "uuid"), ("session_id" = String, Path, format = "uuid")),
+    responses(
+        (status = 200, description = "The session.", body = ScreeningSessionBody),
+        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "The resource is outside the caller's scope or does not exist.", body = ProblemDetails, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn get_screening_session(
+    State(state): State<AppState>,
+    scope: BusinessUnitScope,
+    Path((_, raw)): Path<(String, String)>,
+) -> Result<Json<ScreeningSessionBody>, ApiError> {
+    let session = id(&raw)?;
+    scope
+        .ctx
+        .require_in(scope.business_unit.id, UnitPermission::ScreeningRead)?;
+    let mut tx = scope.ctx.tenant_read_snapshot().await?;
+    let body = session_body(&mut tx, &state, &scope, session).await?;
+    tx.commit().await?;
+    Ok(Json(body))
+}
+
+fn operation_error(error: OperationError, state: &AppState, detail: &'static str) -> ApiError {
+    match error {
+        OperationError::NotFound => ApiError::NotFound,
+        OperationError::Conflict => ApiError::Conflict { detail },
+        OperationError::Db(ats_core::db::DbError::LockTimeout) => {
+            ApiError::lock_timeout(state.lock_timeout)
+        }
+        OperationError::Db(error) => error.into(),
+    }
+}
+
+/// Cancel an open screening session.
+///
+/// Needs `applications.manage` in the unit. Nothing pending is sent.
+#[utoipa::path(
+    post,
+    path = "/v1/business-units/{business_unit_id}/screening-sessions/{session_id}/cancel",
+    tag = "screening",
+    operation_id = "cancelScreeningSession",
+    params(("business_unit_id" = String, Path, format = "uuid"), ("session_id" = String, Path, format = "uuid")),
+    responses(
+        (status = 200, description = "The cancelled session.", body = ScreeningSessionBody),
+        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "Forbidden, or CSRF Rejected.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "The resource is outside the caller's scope or does not exist.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "Conflict: the session has already ended.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "A database lock wait timed out. Retry the request.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds to wait before retrying."))),
+    ),
+)]
+pub async fn cancel_screening_session(
+    State(state): State<AppState>,
+    request_id: Option<Extension<RequestId>>,
+    scope: BusinessUnitScope,
+    Path((_, raw)): Path<(String, String)>,
+) -> Result<Json<ScreeningSessionBody>, ApiError> {
+    let session = id(&raw)?;
+    let unit = scope.business_unit.id;
+    let permissions = [UnitPermission::ApplicationsManage];
+    scope.ctx.require_in(unit, permissions[0])?;
+    let (mut tx, now) = guarded(&state, &scope.ctx, unit, &permissions).await?;
+    operations::cancel(
+        &mut tx,
+        unit,
+        session,
+        scope.ctx.actor(),
+        TraceId::parse(trace_id(&request_id)),
+        now,
+    )
+    .await
+    .map_err(|error| operation_error(error, &state, "The session has already ended."))?;
+    let body = session_body(&mut tx, &state, &scope, session).await?;
+    tx.commit().await.map_err(ApiError::commit_failed)?;
+    Ok(Json(body))
+}
+
+/// Confirm that a session's historical recipient was the candidate.
+///
+/// Needs `screening.manage` in the unit, which no API key holds. It releases the content that a
+/// contact correction hid, and gives no withdrawn consent back.
+#[utoipa::path(
+    post,
+    path = "/v1/business-units/{business_unit_id}/screening-sessions/{session_id}/confirm-recipient",
+    tag = "screening",
+    operation_id = "confirmScreeningRecipient",
+    params(("business_unit_id" = String, Path, format = "uuid"), ("session_id" = String, Path, format = "uuid")),
+    request_body = ConfirmScreeningRecipient,
+    responses(
+        (status = 200, description = "The session.", body = ScreeningSessionBody),
+        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "Forbidden, or CSRF Rejected.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "The resource is outside the caller's scope or does not exist.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "Conflict: the session is not marked.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Validation Failed: `confirmation` is not `true`.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "A database lock wait timed out. Retry the request.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds to wait before retrying."))),
+    ),
+)]
+pub async fn confirm_screening_recipient(
+    State(state): State<AppState>,
+    request_id: Option<Extension<RequestId>>,
+    scope: BusinessUnitScope,
+    Path((_, raw)): Path<(String, String)>,
+    ApiJson(request): ApiJson<ConfirmScreeningRecipient>,
+) -> Result<Json<ScreeningSessionBody>, ApiError> {
+    let session = id(&raw)?;
+    let unit = scope.business_unit.id;
+    let permissions = [UnitPermission::ScreeningManage];
+    scope.ctx.require_in(unit, permissions[0])?;
+    if request.confirmation != Some(true) {
+        return Err(ApiError::Validation(vec![FieldError::with_code(
+            "/confirmation".to_owned(),
+            "confirmation.required".to_owned(),
+            "Confirm that the recipient was the candidate.",
+        )]));
+    }
+    let (mut tx, now) = guarded(&state, &scope.ctx, unit, &permissions).await?;
+    operations::confirm_recipient(
+        &mut tx,
+        unit,
+        session,
+        scope.ctx.actor(),
+        TraceId::parse(trace_id(&request_id)),
+        now,
+    )
+    .await
+    .map_err(|error| operation_error(error, &state, "The session is not marked."))?;
+    let body = session_body(&mut tx, &state, &scope, session).await?;
+    tx.commit().await.map_err(ApiError::commit_failed)?;
+    Ok(Json(body))
+}

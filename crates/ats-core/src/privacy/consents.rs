@@ -60,16 +60,24 @@ pub enum ConsentSource {
     StaffRecorded,
     /// Ticked on the public application form and granted at its confirmation.
     ApplicationForm,
+    /// The candidate chose AI review in a screening session (async screening spec §5.7).
+    Screening,
 }
 
 impl ConsentSource {
-    pub const ALL: [Self; 3] = [Self::Portal, Self::StaffRecorded, Self::ApplicationForm];
+    pub const ALL: [Self; 4] = [
+        Self::Portal,
+        Self::StaffRecorded,
+        Self::ApplicationForm,
+        Self::Screening,
+    ];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Portal => "portal",
             Self::StaffRecorded => "staff_recorded",
             Self::ApplicationForm => "application_form",
+            Self::Screening => "screening",
         }
     }
 
@@ -101,8 +109,8 @@ pub struct ConsentRecord {
     pub action: ConsentAction,
     pub notice: NoticeIdentity,
     pub source: ConsentSource,
-    /// The Message-ID of the magic link email that opened the portal session. `None` for
-    /// `expired`.
+    /// The Message-ID of the magic link email that opened the portal session, or for `screening`
+    /// the ID of the inbound message row that made the choice. `None` for `expired`.
     pub evidence_message_id: Option<String>,
     /// For grants of purposes with a validity period.
     pub expires_at: Option<Timestamp>,

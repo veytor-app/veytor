@@ -139,7 +139,11 @@ async fn panelist_cannot_read_peer_content_until_own_final_submission() {
         Actor::User(second),
         ats_core::privacy::registry::ExportFor::NewRequest,
         None,
-        &ats_core::testing::digest_keys(),
+        &registry::ExportContext {
+            keys: &ats_core::testing::digest_keys(),
+            store: None,
+            clock: &ats_core::ai::SystemClock,
+        },
     )
     .await
     .unwrap();
@@ -171,7 +175,11 @@ async fn panelist_cannot_read_peer_content_until_own_final_submission() {
         Actor::Candidate(candidate),
         ats_core::privacy::registry::ExportFor::NewRequest,
         None,
-        &ats_core::testing::digest_keys(),
+        &registry::ExportContext {
+            keys: &ats_core::testing::digest_keys(),
+            store: None,
+            clock: &clock,
+        },
     )
     .await
     .unwrap();
@@ -254,7 +262,11 @@ async fn panelist_cannot_read_peer_content_until_own_final_submission() {
         Actor::User(second),
         ats_core::privacy::registry::ExportFor::NewRequest,
         None,
-        &ats_core::testing::digest_keys(),
+        &registry::ExportContext {
+            keys: &ats_core::testing::digest_keys(),
+            store: None,
+            clock: &ats_core::ai::SystemClock,
+        },
     )
     .await
     .unwrap();
@@ -274,7 +286,10 @@ async fn panelist_cannot_read_peer_content_until_own_final_submission() {
         .await
         .unwrap()
         .unwrap();
-    provider.erase(&mut tx, &reference).await.unwrap();
+    provider
+        .erase(&mut tx, &reference, &Default::default())
+        .await
+        .unwrap();
     tx.commit().await.unwrap();
     let mut tx = testing::tenant_tx(&pool, org).await;
     let erased =

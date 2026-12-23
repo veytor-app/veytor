@@ -19,9 +19,12 @@ use ats_core::db::{self, DbError};
 use ats_core::email::{EmailSender, EmailSettings};
 use ats_core::extensions::Extensions;
 use ats_core::extensions::license::LicenseStatus;
+use ats_core::fast_apply::delivery::ConfirmationMail;
+use ats_core::fast_apply::upload::{Admission, AdmissionSettings, Limits};
 use ats_core::ids::OrganizationId;
 use ats_core::jobs::architect;
 use ats_core::llm_credentials::{CredentialsFallback, PrivateEndpoints, StoredKeyCheckError};
+use ats_core::messaging::ChannelKind;
 use ats_core::messaging::hash_key::{HashKey, HashKeyError};
 use ats_core::pipeline::automations::StageEntryDispatch;
 use ats_core::pipeline::events::{CursorKeys, LiveSettings};
@@ -32,6 +35,7 @@ use ats_core::secrets::SecretKeys;
 use ats_core::storage::{ConfiguredStore, StorageError, StorageSettings};
 use ats_core::webhooks::WebhookQueue;
 use ats_core::webhooks::settings::WebhookSettings;
+use ats_workers::screening::{ScreeningQueues, ScreeningSettings};
 use ats_workers::stage_entry::{StageEntryJob, StageEntrySettings};
 use ats_workers::webhook_transport::HttpWebhookTransport;
 use ats_workers::webhooks::{DispatchQueue, WebhookWorkerSettings};
@@ -51,6 +55,7 @@ use crate::error::{self, ApiError};
 use crate::health::ReadinessConfig;
 use crate::live::LiveHub;
 use crate::request_id::{self, RequestId};
+use crate::screening::ScreeningConfig;
 
 /// The default of `VEYTOR_EMAIL_SEND_DEADLINE_SECS`.
 pub const DEFAULT_EMAIL_SEND_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
@@ -83,6 +88,8 @@ pub struct ApiConfig {
     pub webhooks: WebhookSettings,
     /// Stable independent screening hash key (ADR 0018 A6). Without it, account-secret writes are disabled.
     pub screening_hash_key: Option<HashKey>,
+    /// `SCREENING_PAGE_TOKEN_KEY` and the turn settings; `None` while the key is unset.
+    pub screening: Option<ScreeningConfig>,
     /// Transactional email (`EMAIL_BACKEND`, `EMAIL_FROM`, `SMTP_*`, `RESEND_*`). `None` when
     /// `EMAIL_BACKEND` is unset. Parsed at startup so an unknown backend or a missing value
     /// stops the process before it serves.
@@ -96,6 +103,9 @@ pub struct ApiConfig {
     /// `storage` check. Parsed at startup so an unknown backend or a missing value stops the
     /// process before it serves.
     pub storage: Option<StorageSettings>,
+    /// The upload and erasure admission limits of this replica (ADR 0014 A5). Checked against
+    /// the pool size at startup when storage is configured.
+    pub admission: AdmissionSettings,
     /// Sign-in, sessions, and the CSRF check.
     pub auth: AuthConfig,
     /// `DATABASE_ALLOW_RLS_BYPASS` (`true` or `false`), default `false`. When `true`, the API
@@ -225,6 +235,7 @@ impl ApiConfig {
             secrets: SecretKeys::from_lookup(&lookup)?.map(Arc::new),
             webhooks: WebhookSettings::from_lookup(&lookup)?,
             screening_hash_key: HashKey::from_lookup(&lookup)?,
+            screening: ScreeningConfig::from_lookup(&lookup)?,
             email: EmailSettings::from_lookup(&lookup)?,
             email_send_deadline: {
                 let secs: u64 = parse_var(
@@ -240,6 +251,7 @@ impl ApiConfig {
                 std::time::Duration::from_secs(secs)
             },
             storage: StorageSettings::from_lookup(&lookup)?,
+            admission: admission_from_lookup(&lookup)?,
             auth: AuthConfig::from_lookup(&lookup)?,
             allow_rls_bypass: match lookup_var(&lookup, "DATABASE_ALLOW_RLS_BYPASS").as_deref() {
                 None | Some("false") => false,
@@ -292,6 +304,42 @@ impl ApiConfig {
     }
 }
 
+/// Admission limits that fit the default pool of 10 connections and leave 3 outside both.
+pub const DEFAULT_ADMISSION: AdmissionSettings = AdmissionSettings {
+    upload: Limits {
+        total: 3,
+        per_organization: 1,
+    },
+    erasure: Limits {
+        total: 3,
+        per_organization: 1,
+    },
+    reserve: 1,
+};
+
+fn admission_from_lookup(
+    lookup: impl Fn(&str) -> Option<String>,
+) -> Result<AdmissionSettings, ConfigError> {
+    let value = |name: &'static str, default: usize| parse_var(&lookup, name, default);
+    Ok(AdmissionSettings {
+        upload: Limits {
+            total: value("VEYTOR_UPLOAD_LIMIT", DEFAULT_ADMISSION.upload.total)?,
+            per_organization: value(
+                "VEYTOR_UPLOAD_LIMIT_PER_ORGANIZATION",
+                DEFAULT_ADMISSION.upload.per_organization,
+            )?,
+        },
+        erasure: Limits {
+            total: value("VEYTOR_ERASURE_LIMIT", DEFAULT_ADMISSION.erasure.total)?,
+            per_organization: value(
+                "VEYTOR_ERASURE_LIMIT_PER_ORGANIZATION",
+                DEFAULT_ADMISSION.erasure.per_organization,
+            )?,
+        },
+        reserve: value("VEYTOR_DB_RESERVED_CONNECTIONS", DEFAULT_ADMISSION.reserve)?,
+    })
+}
+
 /// Settings of the cross-cutting HTTP layers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LayerConfig {
@@ -313,6 +361,10 @@ pub struct AppState {
     pub pool: PgPool,
     pub(crate) portal_admission: Arc<Semaphore>,
     pub(crate) compliance_export_admission: Arc<Semaphore>,
+    /// Public resume uploads (ADR 0014 A5).
+    pub(crate) upload_admission: Arc<Admission>,
+    /// Staff erasures of submissions (ADR 0014 A5).
+    pub(crate) erasure_admission: Arc<Admission>,
     pub readiness: ReadinessConfig,
     /// The object store, when storage is configured.
     pub storage: Option<ConfiguredStore>,
@@ -341,6 +393,9 @@ pub struct AppState {
     pub secrets: Option<Arc<SecretKeys>>,
     /// Stable independent screening hash key (ADR 0018 A6). Without it, account-secret writes are disabled.
     pub screening_hash_key: Option<HashKey>,
+    /// What screening sends with; `None` while screening messaging is not configured.
+    pub screening: Option<ScreeningConfig>,
+    screening_queues: Arc<OnceCell<ScreeningQueues>>,
     /// Erases candidates (consent and privacy spec §7.6) and enqueues the deletion of their
     /// stored objects on the job queue of `pool`.
     pub erasure: Erasure,
@@ -405,6 +460,8 @@ impl AppState {
             compliance_export_admission: Arc::new(Semaphore::new(
                 (pool.options().get_max_connections() as usize / 2).clamp(1, 2),
             )),
+            upload_admission: Arc::new(Admission::new(DEFAULT_ADMISSION.upload)),
+            erasure_admission: Arc::new(Admission::new(DEFAULT_ADMISSION.erasure)),
             pool,
             readiness: ReadinessConfig::default(),
             storage: None,
@@ -422,6 +479,8 @@ impl AppState {
             webhooks: Arc::new(WebhookSettings::default()),
             secrets: None,
             screening_hash_key: None,
+            screening: None,
+            screening_queues: Arc::new(OnceCell::new()),
             lock_timeout: DatabaseSettings::DEFAULT_LOCK_TIMEOUT,
             email_send_deadline: DEFAULT_EMAIL_SEND_DEADLINE,
             llm_gateway: None,
@@ -469,6 +528,48 @@ impl AppState {
         Ok(queue.as_ref())
     }
 
+    /// The screening producers. Production takes them from its running workers; a directly
+    /// composed router builds them on first use.
+    pub(crate) async fn screening_queues(&self) -> Result<&ScreeningQueues, ApiError> {
+        let debounce = self
+            .screening
+            .as_ref()
+            .map_or(std::time::Duration::ZERO, |config| config.turn_debounce);
+        self.screening_queues
+            .get_or_try_init(|| async {
+                ScreeningQueues::build(self.pool.clone(), debounce)
+                    .await
+                    .map_err(ApiError::internal)
+            })
+            .await
+    }
+
+    /// The channel kinds this process can send on. Email also needs an email sender.
+    pub(crate) fn screening_served(&self) -> Vec<ChannelKind> {
+        self.screening.as_ref().map_or_else(Vec::new, |config| {
+            config
+                .channels
+                .iter()
+                .map(|channel| channel.kind())
+                .filter(|kind| *kind != ChannelKind::Email || self.email.is_some())
+                .collect()
+        })
+    }
+
+    fn screening_settings(&self) -> Option<ScreeningSettings> {
+        let config = self.screening.as_ref()?;
+        Some(ScreeningSettings {
+            hash_key: self.screening_hash_key.clone()?,
+            page_key: config.page_key.clone(),
+            channels: config.channels.clone(),
+            secret_keys: self.secrets.clone(),
+            public_origin: self.auth.public_origin.clone()?,
+            reply_days: config.reply_days,
+            turn_debounce: config.turn_debounce,
+            lock_timeout: self.lock_timeout,
+        })
+    }
+
     /// Production takes the queue from its running worker; a directly composed router registers
     /// its producer on first use.
     pub(crate) async fn webhook_queue(&self) -> Result<&dyn WebhookQueue, ApiError> {
@@ -504,6 +605,20 @@ impl AppState {
         })
     }
 
+    /// What sends the confirmation emails of applications: `None` without an email provider or
+    /// a `PUBLIC_ORIGIN`.
+    fn confirmation_mail(&self) -> Option<ConfirmationMail> {
+        Some(ConfirmationMail::new(
+            self.pool.clone(),
+            self.digest_keys.clone(),
+            Arc::clone(self.email.as_ref()?),
+            self.auth.public_origin.clone()?,
+            Arc::clone(&self.clock),
+            self.lock_timeout,
+            self.email_send_deadline,
+        ))
+    }
+
     /// What sends the privacy notice by phone: `None` without a `PUBLIC_ORIGIN`. Whether the
     /// organization has a messaging account is the channel's own answer, per organization.
     pub fn phone_notice_lane(&self) -> Option<ats_core::identity::notice::NoticeLane> {
@@ -521,6 +636,16 @@ impl AppState {
 
     pub fn with_lock_timeout(mut self, lock_timeout: std::time::Duration) -> Self {
         self.lock_timeout = lock_timeout;
+        self
+    }
+
+    pub fn with_upload_limits(mut self, limits: Limits) -> Self {
+        self.upload_admission = Arc::new(Admission::new(limits));
+        self
+    }
+
+    pub fn with_erasure_limits(mut self, limits: Limits) -> Self {
+        self.erasure_admission = Arc::new(Admission::new(limits));
         self
     }
 
@@ -652,6 +777,8 @@ pub enum StartupError {
     WebhookTls(#[from] ats_workers::webhook_transport::TlsSetupError),
     #[error("cannot set up the object store")]
     Storage(#[source] StorageError),
+    #[error(transparent)]
+    Admission(#[from] ats_core::fast_apply::upload::AdmissionConfigError),
     #[error("cannot set up the email sender")]
     Email(#[source] ats_core::email::EmailError),
     /// The database role skips row-level security and `DATABASE_ALLOW_RLS_BYPASS` is not `true`.
@@ -807,6 +934,12 @@ impl PreparedApi {
             .map(|settings| settings.build(Arc::new(SystemClock)))
             .transpose()
             .map_err(StartupError::Storage)?;
+        // Public uploads exist only with a store (ADR 0014 A5).
+        if storage.is_some() {
+            config
+                .admission
+                .validate(config.database.max_connections as usize)?;
+        }
         let email = config
             .email
             .as_ref()
@@ -856,7 +989,9 @@ impl PreparedApi {
         let mut state = AppState::new(pool, digest_keys)
             .with_auth(config.auth.clone())
             .with_lock_timeout(config.database.lock_timeout)
-            .with_email_send_deadline(config.email_send_deadline);
+            .with_email_send_deadline(config.email_send_deadline)
+            .with_upload_limits(config.admission.upload)
+            .with_erasure_limits(config.admission.erasure);
         state.privacy_notice_trusted_origins = config.privacy_notice_trusted_origins.clone();
         state.privacy_notice_recovery_origin = config.privacy_notice_recovery_origin.clone();
         state.storage = storage;
@@ -864,6 +999,7 @@ impl PreparedApi {
         state.secrets = config.secrets.clone();
         state.webhooks = Arc::new(config.webhooks.clone());
         state.screening_hash_key = config.screening_hash_key.clone();
+        state.screening = config.screening.clone();
         // The live board: its cursor key, its limits, and a one-connection pool for the
         // poller so streams and refetches cannot starve it (ADR 0009 §2).
         let cursor_keys = Arc::new(CursorKeys::parse(
@@ -937,6 +1073,8 @@ impl PreparedApi {
             notice_dispatcher: self.state.notice_dispatcher(),
             phone_notices: self.state.phone_notice_lane(),
             stage_entry: Some(self.state.stage_entry_settings()),
+            screening: self.state.screening_settings(),
+            confirmation_mail: self.state.confirmation_mail(),
             webhooks: Some(WebhookWorkerSettings {
                 keys: self.state.secrets.clone(),
                 settings: self.state.webhooks.clone(),
@@ -962,6 +1100,9 @@ impl PreparedApi {
             self.state.stage_entry = Arc::new(OnceCell::new_with(Some(
                 Arc::new(queue.clone()) as Arc<dyn StageEntryDispatch>
             )));
+        }
+        if let Some(jobs) = workers.screening() {
+            self.state.screening_queues = Arc::new(OnceCell::new_with(Some(jobs.queues().clone())));
         }
         let app = self.router();
         if let Ok(addr) = listener.local_addr() {

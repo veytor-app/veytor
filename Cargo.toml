@@ -23,7 +23,7 @@ repository = "https://github.com/veytor-app/veytor"
 # TLS policy: rustls with the operating system's root certificates only. No crate may link
 # OpenSSL or bundle its own root store (`webpki-roots`).
 [workspace.dependencies]
-axum = { version = "0.8", default-features = false, features = ["http1", "json", "matched-path", "query", "tokio", "tracing"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "matched-path", "multipart", "query", "tokio", "tracing"] }
 http-body-util = "0.1"
 proptest = "1"
 # The LLM provider adapters (and later the email sender). rustls with the operating system's

@@ -28,6 +28,7 @@ use crate::auth::AuthContext;
 use crate::auth::portal::PortalSession;
 use crate::auth::scope::BusinessUnitScope;
 use crate::error::{ApiError, ApiJson, FieldError, ProblemDetails};
+use crate::fast_apply_contract::PrivacyRequestCompleteness;
 use crate::request_id::RequestId;
 use crate::routes::auth::trace_id;
 use crate::routes::team::path_id;
@@ -142,6 +143,8 @@ pub struct RequestEntry {
     due_at: String,
     #[schema(format = "date-time")]
     execute_after: Option<String>,
+    /// Set on a completed export. Null otherwise.
+    completeness: Option<PrivacyRequestCompleteness>,
     /// An open or scheduled request whose deadline has passed.
     overdue: bool,
 }
@@ -169,6 +172,7 @@ impl RequestEntry {
             completed_at: request.completed_at.map(|at| at.to_string()),
             due_at: request.due_at.to_string(),
             execute_after: request.execute_after.map(|at| at.to_string()),
+            completeness: request.completeness.map(Into::into),
             overdue,
         }
     }
@@ -497,6 +501,7 @@ pub async fn create_portal_request(
         created_at: now,
         completed_at: None,
         intake: Intake::default(),
+        completeness: None,
     };
     store::insert_keyed(&mut tx, &request, Some(key)).await?;
     request

@@ -251,6 +251,19 @@ pub async fn get_for_update(
 }
 
 /// Stores a new `active` account at revision 1.
+/// Whether an open screening session, in any unit, runs on the account. Under the account's
+/// `FOR UPDATE` lock the answer holds until commit: a start's session insert waits for that lock.
+pub async fn has_open_session(tx: &mut TenantTx, id: ChannelAccountId) -> Result<bool, DbError> {
+    const OPEN: &str = "SELECT EXISTS (SELECT 1 FROM messaging_sessions
+WHERE /*tenant*/organization_id = $1 AND account_id = $2
+    AND status IN ('initiated', 'awaiting_consent', 'in_question_loop'))";
+    Ok(sqlx::query_scalar(&tenant_sql(OPEN))
+        .bind(tx.organization_id().as_uuid())
+        .bind(id.as_uuid())
+        .fetch_one(tx.conn())
+        .await?)
+}
+
 pub async fn insert(
     tx: &mut TenantTx,
     account: &NewStoredAccount,

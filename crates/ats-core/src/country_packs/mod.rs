@@ -39,7 +39,7 @@ pub use messaging::{MessageFiles, MessageKind};
 pub use phone::PhonePlan;
 pub use privacy::{
     Notice, NoticeKind, NoticeLocale, NoticeValues, Notices, PrivacyProfile, Purpose,
-    RetentionRule, RightsDeadlines,
+    RetentionRule, RightsDeadlines, notice_sha256,
 };
 pub use tax_id::{TaxId, TaxIdError, TaxIdKind, TaxIdSubject, normalize_tax_id};
 
@@ -143,6 +143,32 @@ pub struct ContractType {
     pub id: &'static str,
     /// The `en-US` label.
     pub label: &'static str,
+    /// What a public job posting calls it (career site spec §7.7).
+    pub employment_type: EmploymentType,
+}
+
+/// A schema.org `employmentType` of a `JobPosting`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EmploymentType {
+    FullTime,
+    PartTime,
+    Contractor,
+    Temporary,
+    Intern,
+    Other,
+}
+
+impl EmploymentType {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::FullTime => "FULL_TIME",
+            Self::PartTime => "PART_TIME",
+            Self::Contractor => "CONTRACTOR",
+            Self::Temporary => "TEMPORARY",
+            Self::Intern => "INTERN",
+            Self::Other => "OTHER",
+        }
+    }
 }
 
 /// The rules of one region: which countries it covers, their defaults, and their tax IDs.
@@ -168,6 +194,12 @@ pub trait CountryPack: Send + Sync {
     /// The tax ID kinds used in `country`, the organization kind first. Empty for a country
     /// this pack does not cover.
     fn tax_id_kinds(&self, country: CountryCode) -> &'static [TaxIdKind];
+
+    /// The person tax ID that an application form in `country` asks for, where one is customary
+    /// (career-site-and-fast-apply §7.6). It is always optional for the applicant.
+    fn application_tax_id(&self, _country: CountryCode) -> Option<TaxIdKind> {
+        None
+    }
 
     /// Validates and normalizes a tax ID of `kind` in `country`. A kind that `country` does not
     /// use, or a country this pack does not cover, is [`TaxIdError::UnsupportedKind`].

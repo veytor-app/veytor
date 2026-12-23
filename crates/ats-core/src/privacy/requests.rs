@@ -6,6 +6,7 @@ use uuid::Uuid;
 use crate::candidates;
 use crate::country_packs::{CountryCode, RightsDeadlines};
 use crate::db::DbError;
+use crate::fast_apply::ExportCompleteness;
 use crate::ids::{AiAuditEntryId, BusinessUnitId, CandidateId, UserId};
 use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, ReceivedVia, Subject, TraceId};
 use crate::repo;
@@ -120,6 +121,8 @@ pub struct PrivacyRequest {
     pub created_at: Timestamp,
     pub completed_at: Option<Timestamp>,
     pub intake: Intake,
+    /// Set on a completed export: whether it left anything out.
+    pub completeness: Option<ExportCompleteness>,
 }
 
 impl PrivacyRequest {

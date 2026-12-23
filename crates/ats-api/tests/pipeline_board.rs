@@ -958,6 +958,8 @@ fn live_board_write_inventory_tracks_the_openapi_contract() {
             // Writes only the offer: no card shows it, so it sends no board event.
             "createOffer",
             "createPipelineApplication",
+            // Stores a submission only: it reaches a board at its confirmation.
+            "submitApplication",
             "movePipelineApplication",
             "movePipelineApplications",
             "createPipelineStage",
@@ -969,6 +971,8 @@ fn live_board_write_inventory_tracks_the_openapi_contract() {
             "updateCandidate",
             "eraseCandidate",
             "erasePortalCandidate",
+            // A screening session changes nothing a card shows, so it publishes no event.
+            "startScreening",
         ])
     );
 }

@@ -275,7 +275,8 @@
     "settingsAi": "AI provider",
     "settingsSso": "Single sign-on",
     "settingsPrivacy": "Privacy",
-    "settingsLicense": "License"
+    "settingsLicense": "License",
+    "settingsMcp": "MCP and webhooks"
   },
   "shell": {
     "home": "Veytor home",
@@ -1100,6 +1101,7 @@
       "after": "After {{stage}}",
       "automations": "Automations",
       "reloadAutomations": "Load saved automations",
+      "automationCount_zero": "{{count}} automations",
       "automationCount_one": "{{count}} automation",
       "automationCount_other": "{{count}} automations",
       "automationDescription": "Choose what should happen when future applications enter {{stage}}.",
@@ -1449,6 +1451,9 @@
         "scorecards": {
           "read_all": "View all scorecards"
         },
+        "referrals": {
+          "create": "Create referral links"
+        },
         "career_site": {
           "manage": "Manage the career site"
         },
@@ -1456,7 +1461,8 @@
           "manage": "Manage messaging accounts"
         },
         "screening": {
-          "read": "View screening sessions"
+          "read": "View screening sessions",
+          "manage": "Confirm screening recipients"
         },
         "offers": {
           "read": "View offers",
@@ -1869,6 +1875,223 @@
           "advanced_compliance_exports": "Advanced compliance exports"
         }
       }
+    },
+    "mcp": {
+      "description": "Connect AI agents to Veytor with MCP, try each tool here, and send events to your systems with webhooks.",
+      "loading": "Loading…",
+      "retry": "Retry",
+      "cancel": "Cancel",
+      "close": "Close",
+      "done": "Done",
+      "copy": {
+        "copy": "Copy",
+        "copied": "Copied"
+      },
+      "errors": {
+        "failed": "The request failed. Try again.",
+        "rateLimited": "Too many requests. Try again in {{seconds}} seconds."
+      },
+      "keys": {
+        "title": "MCP keys",
+        "description": "A key acts as you, with your permissions, on the MCP endpoint only. It expires within 90 days.",
+        "loadFailed": "The keys could not be loaded.",
+        "neverUsed": "Never",
+        "empty": {
+          "title": "No MCP keys",
+          "description": "Create a key to connect an MCP client."
+        },
+        "columns": {
+          "name": "Name",
+          "user": "User",
+          "created": "Created",
+          "lastUsed": "Last used",
+          "expires": "Expires",
+          "status": "Status",
+          "actions": "Actions"
+        },
+        "status": {
+          "active": "Active",
+          "revoked": "Revoked",
+          "expired": "Expired"
+        },
+        "form": {
+          "title": "Create MCP key",
+          "description": "Name the client that will use this key.",
+          "name": "Name",
+          "expiry": "Expires after",
+          "days": "{{days}} days",
+          "password": "Your password",
+          "passwordHint": "Confirms that it is you.",
+          "create": "Create key",
+          "creating": "Creating…"
+        },
+        "created": {
+          "title": "Copy your key now",
+          "warning": "This is the only time the key is shown. Store it somewhere safe.",
+          "label": "MCP key"
+        },
+        "errors": {
+          "wrongPassword": "The password is wrong.",
+          "passwordRequired": "Your account has no password, so it cannot create MCP keys. Set a password first.",
+          "limit": "You already have 5 live keys. Revoke one first.",
+          "unknownOutcome": "No answer arrived, so the key may exist. Close this window and revoke any key you do not recognize before you try again.",
+          "closedBeforeAnswer": "No answer had arrived when you closed the window, so the key may exist. Revoke any key you do not recognize before you try again."
+        },
+        "revoke": {
+          "label": "Revoke {{name}}",
+          "title": "Revoke {{name}}?",
+          "description": "Clients that use this key stop working at once.",
+          "confirm": "Revoke"
+        }
+      },
+      "allKeys": {
+        "title": "All MCP keys",
+        "empty": "Nobody in the organization has an MCP key."
+      },
+      "connect": {
+        "title": "Connect a client",
+        "description": "Add this server to your MCP client and replace the placeholder with your key.",
+        "url": "Endpoint URL",
+        "snippet": "Client configuration"
+      },
+      "playground": {
+        "title": "Playground",
+        "description": "Calls run with your session and change real data.",
+        "loadFailed": "The tools could not be loaded.",
+        "empty": {
+          "title": "No tools",
+          "description": "The server publishes no tools."
+        },
+        "tools": "Tools",
+        "readOnly": "Read-only",
+        "writes": "Changes data",
+        "required": "(required)",
+        "unset": "Not set",
+        "onePerLine": "One per line.",
+        "rawToggle": "Raw JSON",
+        "rawLabel": "Arguments (JSON)",
+        "gate": "Gate",
+        "invalidJson": "Enter a JSON object.",
+        "run": "Run tool",
+        "running": "Running…",
+        "runFailed": "The call did not complete. A change may still have been made: check before you run it again.",
+        "confirm": {
+          "title": "Run {{tool}}?",
+          "description": "This change is real. It is recorded as {{name}}."
+        },
+        "rpcError": "Protocol error {{code}}.",
+        "result": "Result",
+        "request": "JSON-RPC request",
+        "response": "JSON-RPC response",
+        "goToDecisions": "See the decisions waiting for you",
+        "problems": {
+          "validation-failed": "Some arguments are not valid",
+          "forbidden": "You do not have permission",
+          "not-found": "Not found",
+          "conflict": "Conflicts with the current state",
+          "rate-limited": "Too many requests"
+        }
+      },
+      "decisions": {
+        "title": "Decisions waiting for you",
+        "empty": "No decisions are waiting for your confirmation."
+      }
+    },
+    "webhooks": {
+      "title": "Webhooks",
+      "description": "Veytor sends a signed event to your endpoint when a person must decide. Events carry IDs only.",
+      "loading": "Loading webhooks",
+      "loadFailed": "The endpoints could not be loaded.",
+      "retry": "Try again",
+      "cancel": "Cancel",
+      "close": "Close",
+      "done": "Done",
+      "edit": "Edit",
+      "test": "Send test event",
+      "enabled": "Enabled",
+      "disabled": "Disabled",
+      "enabledLabel": "Deliver events to {{url}}",
+      "empty": {
+        "title": "No webhook endpoints",
+        "description": "Add an endpoint to receive events."
+      },
+      "form": {
+        "createTitle": "Add endpoint",
+        "editTitle": "Edit endpoint",
+        "description": "Disabling an endpoint cancels its pending deliveries.",
+        "url": "Endpoint URL",
+        "note": "Description (optional)",
+        "events": "Events",
+        "create": "Create endpoint",
+        "save": "Save changes"
+      },
+      "urlRules": {
+        "scheme": "Use an https URL.",
+        "userinfo": "Remove the user name and password from the URL.",
+        "length": "Use at most 2,048 characters.",
+        "blocked_address": "This address is not allowed. Private and reserved networks are blocked.",
+        "own_origin": "An endpoint cannot point to Veytor itself.",
+        "unresolvable": "The host name could not be resolved.",
+        "other": "This URL is not allowed."
+      },
+      "secret": {
+        "title": "Signing secret",
+        "warning": "Copy it now. It is not shown again.",
+        "label": "Signing secret value"
+      },
+      "rotate": {
+        "title": "Rotate the signing secret?",
+        "description": "The next delivery is signed with the new secret. Update your receiver.",
+        "confirm": "Rotate secret"
+      },
+      "delete": {
+        "title": "Delete this endpoint?",
+        "description": "Its delivery log is deleted, and pending deliveries are never sent.",
+        "confirm": "Delete"
+      },
+      "deliveries": {
+        "title": "Delivery log",
+        "filter": "Filter by status",
+        "all": "All statuses",
+        "status": {
+          "pending": "Pending",
+          "succeeded": "Succeeded",
+          "failed": "Failed",
+          "cancelled": "Cancelled"
+        },
+        "errors": {
+          "timeout": "Timed out",
+          "connect": "Connection failed",
+          "dns": "Name not resolved",
+          "blocked_address": "Blocked address",
+          "tls": "TLS failed",
+          "redirect": "Redirect refused",
+          "http_status": "Error response"
+        },
+        "refresh": "Refresh",
+        "loadFailed": "The delivery log could not be loaded.",
+        "empty": "No deliveries to show.",
+        "more": "Load more",
+        "redeliver": "Redeliver",
+        "attempts": "Attempts",
+        "responseCode": "Response code",
+        "lastError": "Last error",
+        "created": "Created",
+        "lastAttempt": "Last attempt",
+        "nextAttempt": "Next attempt",
+        "succeeded": "Delivered"
+      },
+      "errors": {
+        "encryption": "Encryption is not configured on this server. Ask your operator to set it up.",
+        "limit": "An organization can have 10 endpoints. Delete one to add another.",
+        "gone": "This item no longer exists. Reload the page.",
+        "stillPending": "This delivery is still pending.",
+        "failed": "The request failed. Check the list before you try again."
+      },
+      "abandoned": {
+        "create": "No answer had arrived when you closed the window, so the endpoint may exist. If it is in the list, rotate its secret to get a new one.",
+        "save": "No answer had arrived when you closed the window, so the change may or may not be saved. Check the list."
+      }
     }
   },
   "auth": {
@@ -2240,6 +2463,7 @@
       "changed": "The phone changed since you opened this page. Check it again.",
       "confirmed": "Phone confirmed.",
       "queued": "Recovery code queued for delivery.",
+      "via": "How did you check their identity?",
       "date": "Date checked",
       "identity": "I checked this person’s identity.",
       "phone": "I also checked that this person holds the phone number on file.",
@@ -2275,6 +2499,7 @@
     },
     "phone": {
       "help": "No code?",
+      "otherHelp": "Other ways to get help",
       "policy": "General response policy for this unit (days) — data access {{exportDays}}, erasure {{erasureDays}}, review or dispute {{reviewDays}}.",
       "answerHelp": "Sign in with an email link to see the deadline for your request and read the answer, or ask the organization.",
       "channel": "Received via",

@@ -618,6 +618,8 @@ async fn application_body(
         automation_runs,
         card: card_body(state, scope, card)?,
         history,
+        intake: crate::routes::staff_intake::application_intake(tx, state, scope, application)
+            .await?,
     })
 }
 
@@ -659,6 +661,7 @@ pub async fn create_pipeline_application(
         candidate: CandidateId::from_uuid(request.candidate_id),
         created_by: created_by(&scope.ctx),
         dispatch: Dispatch::Enqueue,
+        source: "staff",
         trace_id: TraceId::parse(trace_id(&request_id)),
         at: state.clock.now(),
     };

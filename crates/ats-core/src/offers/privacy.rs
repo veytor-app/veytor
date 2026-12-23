@@ -5,7 +5,9 @@ use serde_json::{Map, Value, json};
 use crate::ids::JobOfferId;
 use crate::privacy::ExportAudience;
 use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject};
-use crate::privacy::registry::{CandidateDataProvider, CandidateRef, ExportSection, PrivacyError};
+use crate::privacy::registry::{
+    CandidateDataProvider, CandidateRef, CurrentKeys, ExportSection, PrivacyError,
+};
 use crate::repo;
 use crate::storage::{BoxFuture, ObjectKey};
 use crate::tenancy::TenantTx;
@@ -76,6 +78,7 @@ impl CandidateDataProvider for Offers {
         tx: &'a mut TenantTx,
         candidate: &'a CandidateRef,
         _audience: &'a ExportAudience,
+        _current: &'a CurrentKeys,
     ) -> BoxFuture<'a, Result<ExportSection, PrivacyError>> {
         Box::pin(section(tx, candidate, None))
     }
@@ -85,6 +88,7 @@ impl CandidateDataProvider for Offers {
         tx: &'a mut TenantTx,
         candidate: &'a CandidateRef,
         _audience: &'a ExportAudience,
+        _current: &'a CurrentKeys,
         binding: &'a str,
     ) -> BoxFuture<'a, Result<ExportSection, PrivacyError>> {
         Box::pin(section(tx, candidate, Some(binding)))
@@ -94,6 +98,7 @@ impl CandidateDataProvider for Offers {
         &'a self,
         tx: &'a mut TenantTx,
         candidate: &'a CandidateRef,
+        _current: &'a CurrentKeys,
     ) -> BoxFuture<'a, Result<Vec<ObjectKey>, PrivacyError>> {
         Box::pin(async move {
             let unit = candidate.business_unit_id;

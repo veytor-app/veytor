@@ -26,6 +26,8 @@ use crate::tenancy::TenantTx;
 pub enum CreatedBy {
     User(UserId),
     ApiKey(ApiKeyId),
+    /// A candidate that a confirmation created is created by itself.
+    Candidate(CandidateId),
 }
 
 impl CreatedBy {
@@ -33,8 +35,15 @@ impl CreatedBy {
         match self {
             Self::User(id) => json!({ "kind": "user", "id": id }),
             Self::ApiKey(id) => json!({ "kind": "api_key", "id": id }),
+            Self::Candidate(id) => json!({ "kind": "candidate", "id": id }),
         }
         .to_string()
+    }
+
+    /// [`Self::from_json`] for a record that only staff write, such as a job: the database
+    /// refuses a candidate there.
+    pub(crate) fn staff_from_json(text: &str) -> Option<Self> {
+        Self::from_json(text).filter(|by| !matches!(by, Self::Candidate(_)))
     }
 
     pub(crate) fn from_json(text: &str) -> Option<Self> {
@@ -43,6 +52,7 @@ impl CreatedBy {
         match value.get("kind")?.as_str()? {
             "user" => Some(Self::User(UserId::from_uuid(id))),
             "api_key" => Some(Self::ApiKey(ApiKeyId::from_uuid(id))),
+            "candidate" => Some(Self::Candidate(CandidateId::from_uuid(id))),
             _ => None,
         }
     }
@@ -637,6 +647,17 @@ pub async fn update(
             super::portal::revoke_proof(tx, unit, id, kind).await?;
         }
     }
+    // Screening sessions that ran on the old contact, and the grants they made (screening
+    // spec §6.2). Here, so that no caller can change a contact and miss it.
+    crate::messaging::operations::contact_corrected(
+        tx,
+        unit,
+        id,
+        change,
+        candidate,
+        last_activity_at,
+    )
+    .await?;
     let updated = get(tx, unit, id).await?;
     Ok(updated.map(|candidate| (candidate, change)))
 }
@@ -688,3 +709,15 @@ fn unknown(column: &'static str) -> DbError {
 #[derive(Debug, thiserror::Error)]
 #[error("candidates.{0} holds a value this build does not know")]
 struct UnknownValue(&'static str);
+
+#[cfg(test)]
+mod created_by_tests {
+    use super::*;
+
+    #[test]
+    fn a_candidate_created_by_itself_reads_back_and_is_no_staff_principal() {
+        let by = CreatedBy::Candidate(CandidateId::new());
+        assert_eq!(CreatedBy::from_json(&by.to_json()), Some(by));
+        assert_eq!(CreatedBy::staff_from_json(&by.to_json()), None);
+    }
+}

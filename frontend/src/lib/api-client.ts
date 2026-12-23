@@ -42,7 +42,10 @@ export type FieldError = components["schemas"]["FieldError"];
  * arrived. Recognized, validated candidate and pipeline conflict members are retained.
  */
 export type ProblemDetails = Pick<GeneratedProblemDetails, "type" | "title" | "status"> &
-  Partial<Pick<GeneratedProblemDetails, "detail" | "instance" | "trace_id" | "errors" | "conflicts">>;
+  Partial<Pick<GeneratedProblemDetails, "detail" | "instance" | "trace_id" | "errors" | "conflicts">> & {
+    /** The stable reason inside one problem type, such as `password-required` on a `403 forbidden`. */
+    code?: string;
+  };
 
 type PipelineConflict = Pick<
   components["schemas"]["PipelineMoveConflict"] &
@@ -63,6 +66,7 @@ export class ApiError extends Error implements ProblemDetails {
   /** The invalid fields of a `validation-failed` problem, each with its JSON Pointer and `code`. */
   readonly errors?: FieldError[];
   readonly conflicts?: GeneratedProblemDetails["conflicts"];
+  readonly code?: string;
   /** How long to wait before trying again, from the response's `Retry-After` header. */
   readonly retryAfterSeconds?: number;
 
@@ -91,6 +95,9 @@ export class ApiError extends Error implements ProblemDetails {
     }
     if (problem.conflicts !== undefined) {
       this.conflicts = problem.conflicts;
+    }
+    if (problem.code !== undefined) {
+      this.code = problem.code;
     }
     if (options?.pipelineConflict) this.pipelineConflict = options.pipelineConflict;
     if (options?.retryAfterSeconds !== undefined) {
@@ -288,6 +295,7 @@ async function toApiError(response: Response): Promise<ApiError> {
   const instance = optionalString(problem.instance);
   const traceId = optionalString(problem.trace_id);
   const errors = fieldErrors(problem.errors);
+  const code = optionalString(problem.code);
   const pipelineConflict = readPipelineConflict(response.status, problem);
   const conflicts = candidateConflicts(problem.conflicts);
   return new ApiError(
@@ -301,6 +309,7 @@ async function toApiError(response: Response): Promise<ApiError> {
       ...(traceId === undefined ? {} : { trace_id: traceId }),
       ...(errors === undefined ? {} : { errors }),
       ...(conflicts === undefined ? {} : { conflicts }),
+      ...(code === undefined ? {} : { code }),
     },
     pipelineConflict ? { ...options, pipelineConflict } : options,
   );

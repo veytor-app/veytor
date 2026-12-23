@@ -25,8 +25,8 @@ use super::messaging::{MessageFiles, MessageKind};
 use super::privacy::NoticeLocale;
 use super::privacy::PrivacyProfile;
 use super::{
-    ContractType, CountryCode, CountryPack, PackId, PhonePlan, TaxId, TaxIdError, TaxIdKind,
-    TaxIdSubject,
+    ContractType, CountryCode, CountryPack, EmploymentType, PackId, PhonePlan, TaxId, TaxIdError,
+    TaxIdKind, TaxIdSubject,
 };
 use crate::jobs::JobLanguage;
 use crate::messaging::ChannelKind;
@@ -83,26 +83,32 @@ static CONTRACT_TYPES: [ContractType; 6] = [
     ContractType {
         id: "permanent",
         label: "Permanent contract",
+        employment_type: EmploymentType::FullTime,
     },
     ContractType {
         id: "fixed_term",
         label: "Fixed-term contract",
+        employment_type: EmploymentType::Temporary,
     },
     ContractType {
         id: "part_time",
         label: "Part-time contract",
+        employment_type: EmploymentType::PartTime,
     },
     ContractType {
         id: "temporary_agency",
         label: "Temporary agency work",
+        employment_type: EmploymentType::Temporary,
     },
     ContractType {
         id: "freelance",
         label: "Freelance",
+        employment_type: EmploymentType::Contractor,
     },
     ContractType {
         id: "internship",
         label: "Internship or traineeship",
+        employment_type: EmploymentType::Intern,
     },
 ];
 
@@ -229,6 +235,16 @@ static MESSAGES: MessageFiles = MessageFiles {
             MessageKind::FollowUp,
             NoticeLocale::PtBr,
             include_str!("messaging/follow_up.pt-BR.txt"),
+        ),
+        (
+            MessageKind::OptOutAck,
+            NoticeLocale::EnUs,
+            include_str!("messaging/opt_out_ack.en-US.txt"),
+        ),
+        (
+            MessageKind::OptOutAck,
+            NoticeLocale::PtBr,
+            include_str!("messaging/opt_out_ack.pt-BR.txt"),
         ),
         (
             MessageKind::Closing,

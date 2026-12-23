@@ -267,7 +267,7 @@ proptest! {
                     assert!(matches!(result, Err(ScorecardError::NotFound)));
                     None
                 };
-                let export = provider.export(&mut tx, &world.reference(), &ExportAudience::Staff(reader.clone())).await.unwrap();
+                let export = provider.export(&mut tx, &world.reference(), &ExportAudience::Staff(reader.clone()), &Default::default()).await.unwrap();
                 let section = &export["scorecards"];
                 let exported = section["submissions"].as_array().unwrap();
                 let omitted = section["omitted_stages"].as_array().unwrap();

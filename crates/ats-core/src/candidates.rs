@@ -152,7 +152,7 @@ pub fn is_e164(phone: &str) -> bool {
 }
 
 /// The full name trimmed, if it has 1 to 200 characters and no control character.
-fn valid_full_name(value: &str) -> Result<String, FieldIssue> {
+pub(crate) fn valid_full_name(value: &str) -> Result<String, FieldIssue> {
     let trimmed = value.trim();
     let chars = trimmed.chars().count();
     if !(1..=MAX_FULL_NAME_CHARS).contains(&chars) {

@@ -401,7 +401,7 @@ fn only_credential_checks_expose_staff_or_session_principals() {
                 .collect()
         );
     }
-    for name in ["SignedIn", "Accepted"] {
+    for name in ["SignedIn", "AcceptedInvitation"] {
         for principal in PRINCIPALS {
             assert!(surface.fields[name].contains(principal));
         }
@@ -423,7 +423,7 @@ fn only_credential_checks_expose_staff_or_session_principals() {
         ),
         (
             "auth::invitations::accept",
-            &["Result", "Accepted", "AcceptError"][..],
+            &["Result", "AcceptedInvitation", "AcceptError"][..],
         ),
     ] {
         let (_, _, signature) = surface

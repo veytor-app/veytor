@@ -162,6 +162,7 @@ pub(crate) fn actor(by: CreatedBy) -> Actor {
     match by {
         CreatedBy::User(id) => Actor::User(id),
         CreatedBy::ApiKey(id) => Actor::ApiKey(id),
+        CreatedBy::Candidate(id) => Actor::Candidate(id),
     }
 }
 
@@ -408,7 +409,7 @@ pub async fn submit(
             approval_id: approval.id,
             submitted_by_user_id: match ctx.by {
                 CreatedBy::User(user) => Some(user),
-                CreatedBy::ApiKey(_) => None,
+                CreatedBy::ApiKey(_) | CreatedBy::Candidate(_) => None,
             },
         },
         ctx.now,

@@ -1345,6 +1345,55 @@ pub async fn run(binary: &Binary) -> String {
         )
         .await;
     assert_eq!(application.status, 201, "{}", application.body);
+    // Screening sessions (ATS-008 S1b): neither edition's binary has a channel adapter yet, so
+    // both list the same unavailable channels, refuse the start, and hold no session.
+    let screening_application = format!(
+        "/v1/business-units/{engineering}/applications/{}",
+        id(&application.body["id"])
+    );
+    let saved = run
+        .call(
+            "the owner saves screening questions on the open job",
+            owner,
+            Method::PUT,
+            &format!("{job}/screening-questions"),
+            Request::json(json!({ "questions": [{
+                "text": "Which shifts can you work?",
+                "criteria": [{ "text": "Names at least one shift" }],
+            }] })),
+        )
+        .await;
+    assert_eq!(saved.status, 200, "{}", saved.body);
+    let channels = run
+        .call(
+            "the owner lists the screening channels of the application",
+            owner,
+            Method::GET,
+            &format!("{screening_application}/screening/channels"),
+            Request::default(),
+        )
+        .await;
+    assert_eq!(channels.status, 200, "{}", channels.body);
+    let refused = run
+        .call(
+            "a screening start without an available channel is refused",
+            owner,
+            Method::POST,
+            &format!("{screening_application}/screening-sessions"),
+            Request::json(json!({})),
+        )
+        .await;
+    assert_eq!(refused.status, 409, "{}", refused.body);
+    let sessions = run
+        .call(
+            "the owner lists the application's screening sessions",
+            owner,
+            Method::GET,
+            &format!("{screening_application}/screening-sessions"),
+            Request::default(),
+        )
+        .await;
+    assert_eq!(sessions.status, 200, "{}", sessions.body);
     let moved = run
         .call(
             "the organization-wide key moves the application",

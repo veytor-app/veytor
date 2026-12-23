@@ -327,8 +327,10 @@ proptest! {
         } else {
             ApiKeyGrant::BusinessUnit { business_unit_id: unit, role }
         };
-        prop_assert!(!Permissions::for_api_key(&grant).has_in(unit, UnitPermission::CareerSiteManage));
-        prop_assert!(api_key_grants(Permission::BusinessUnit(UnitPermission::CareerSiteManage)).is_empty());
+        for permission in [UnitPermission::CareerSiteManage, UnitPermission::ReferralsCreate] {
+            prop_assert!(!Permissions::for_api_key(&grant).has_in(unit, permission));
+            prop_assert!(api_key_grants(Permission::BusinessUnit(permission)).is_empty());
+        }
     }
 
     /// For random members with random memberships, every permission in every unit (their own

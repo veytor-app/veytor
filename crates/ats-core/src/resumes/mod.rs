@@ -1,0 +1,160 @@
+//! Resume parse storage types (resume-parsing-matching-and-explainability spec §§5.1, 6.1–6.4).
+//! Types only: extraction, the parse job and the routes that use them belong to their slices.
+//!
+//! The JSON columns reject unknown members, and every optional member has a default, so a row
+//! written before a member existed still reads. Types that hold candidate PII have no `Debug`.
+//! Offsets are UTF-16 code units into the parse's source text.
+
+pub(crate) mod privacy;
+
+use serde::{Deserialize, Serialize};
+
+use crate::fast_apply::stored_names;
+
+stored_names! {
+    /// `resume_parses.status` (§5.1).
+    ParseStatus {
+        Pending = "pending",
+        AwaitingConsent = "awaiting_consent",
+        Succeeded = "succeeded",
+        Failed = "failed",
+    }
+    /// `resume_parses.extractor`, from the document's content kind (§5.1).
+    Extractor { PdfText = "pdf_text", DocxText = "docx_text", VisionOcr = "vision_ocr", }
+    /// `resume_parses.failure_code` (§6.1 step 6).
+    ParseFailureCode {
+        NoTextLayer = "no_text_layer",
+        Unreadable = "unreadable",
+        TooLarge = "too_large",
+        NoText = "no_text",
+        InvalidProfile = "invalid_profile",
+        AiNotConfigured = "ai_not_configured",
+        CapabilityUnsupported = "capability_unsupported",
+        ProviderError = "provider_error",
+    }
+    /// The closed list of authenticity warnings (§6.3).
+    WarningCode {
+        HiddenText = "hidden_text",
+        PromptInjection = "prompt_injection",
+        HiddenTextUnchecked = "hidden_text_unchecked",
+        DelimiterSpoofing = "delimiter_spoofing",
+    }
+    /// The closed list of constructs the hidden text rules do not judge (§6.2). A new one is a
+    /// spec change.
+    HiddenTextLimit {
+        MultiShapeCover = "multi_shape_cover",
+        CompositeClip = "composite_clip",
+        NonUniformBackground = "non_uniform_background",
+        SoftMask = "soft_mask",
+        GroupAlpha = "group_alpha",
+        BlendMode = "blend_mode",
+        AnnotationOverText = "annotation_over_text",
+        EmptyGlyph = "empty_glyph",
+        Type3NoPaint = "type3_no_paint",
+        UnverifiedEncoding = "unverified_encoding",
+        PictureBackground = "picture_background",
+        VmlShape = "vml_shape",
+        EmbeddedFont = "embedded_font",
+        UnplacedLine = "unplaced_line",
+        Photo = "photo",
+    }
+    /// `candidate_documents.channel` (§5.1a).
+    DocumentChannel {
+        StaffUpload = "staff_upload",
+        ApiUpload = "api_upload",
+        FastApply = "fast_apply",
+        InboundEmail = "inbound_email",
+    }
+    /// `candidate_documents.review_status` (§5.1a).
+    ReviewStatus { Accepted = "accepted", PendingReview = "pending_review", }
+}
+
+/// One entry of `resume_parses.page_map`: a page's span in the source text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PageSpan {
+    pub page: u32,
+    pub start: u32,
+    pub end: u32,
+}
+
+/// One entry of `resume_parses.authenticity_warnings` (§6.3). The excerpt is candidate PII.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AuthenticityWarning {
+    pub code: WarningCode,
+    pub page: u32,
+    /// Absent for hidden text, which is not in the source text.
+    #[serde(default)]
+    pub start: Option<u32>,
+    #[serde(default)]
+    pub end: Option<u32>,
+    #[serde(default)]
+    pub excerpt: Option<String>,
+    /// Set for `hidden_text_unchecked` only.
+    #[serde(default)]
+    pub limits: Vec<HiddenTextLimit>,
+}
+
+/// `resume_parses.parsed_profile_json` (§6.4). Candidate PII.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ParsedProfile {
+    pub version: u32,
+    #[serde(default)]
+    pub location: ProfileLocation,
+    #[serde(default)]
+    pub positions: Vec<ProfilePosition>,
+    #[serde(default)]
+    pub skills: Vec<ProfileSkill>,
+    #[serde(default)]
+    pub languages: Vec<ProfileLanguage>,
+}
+
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProfileLocation {
+    #[serde(default)]
+    pub country_code: Option<String>,
+    #[serde(default)]
+    pub postal_code: Option<String>,
+    #[serde(default)]
+    pub city: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProfilePosition {
+    pub title: String,
+    #[serde(default)]
+    pub employer: Option<String>,
+    /// A month, `YYYY-MM`.
+    pub start: String,
+    /// A month, `YYYY-MM`; absent while current.
+    #[serde(default)]
+    pub end: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProfileSkill {
+    pub name: String,
+    #[serde(default)]
+    pub windows: Vec<SkillWindow>,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SkillWindow {
+    pub start: String,
+    #[serde(default)]
+    pub end: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProfileLanguage {
+    pub language: String,
+    #[serde(default)]
+    pub level: Option<String>,
+}

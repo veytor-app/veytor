@@ -43,15 +43,43 @@ pub fn cleared_portal_cookie() -> HeaderValue {
     )
 }
 
+/// The cookie of a Fast Apply confirmation session (ADR 0014 A11).
+const CONFIRMATION_COOKIE: &str = "__Host-talvoro_confirmation";
+
+/// The `Set-Cookie` value that gives the browser a confirmation session.
+pub fn confirmation_cookie(token: &SessionToken) -> HeaderValue {
+    HeaderValue::from_str(&format!(
+        "{CONFIRMATION_COOKIE}={}; HttpOnly; Secure; SameSite=Lax; Path=/",
+        token.cookie_value()
+    ))
+    .expect("a base64url token is a valid header value")
+}
+
+/// The `Set-Cookie` value that clears the confirmation cookie.
+pub fn cleared_confirmation_cookie() -> HeaderValue {
+    HeaderValue::from_static(
+        "__Host-talvoro_confirmation=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0",
+    )
+}
+
+/// The confirmation session token in the request's cookies.
+pub fn confirmation_token(headers: &HeaderMap) -> Option<SessionToken> {
+    session_cookie(headers, CONFIRMATION_COOKIE)
+}
+
 /// The portal token in the request's cookies, if one is present and well-formed.
 pub fn portal_token(headers: &HeaderMap) -> Option<SessionToken> {
+    session_cookie(headers, PORTAL_COOKIE)
+}
+
+fn session_cookie(headers: &HeaderMap, wanted: &str) -> Option<SessionToken> {
     headers
         .get_all(COOKIE)
         .iter()
         .filter_map(|value| value.to_str().ok())
         .flat_map(|value| value.split(';'))
         .filter_map(|pair| pair.trim().split_once('='))
-        .find(|(name, _)| *name == PORTAL_COOKIE)
+        .find(|(name, _)| *name == wanted)
         .and_then(|(_, value)| SessionToken::from_cookie_value(value.trim()))
 }
 
