@@ -220,6 +220,16 @@ pub const SWITCH_STEPS: [(&str, &str); 66] = [
 pub const SWITCH_EXCLUSIONS: &[(&str, &str, &str)] = &[
     (
         "post",
+        "/v1/portal/application-confirmations",
+        "Public, scoped by the link alone: the operations pass covers it, fast_apply_apply its writes.",
+    ),
+    (
+        "post",
+        "/v1/portal/application-submissions/{submission_id}/confirmation",
+        "Scoped by an applicant session alone: the operations pass covers foreign IDs, fast_apply_confirmation its writes.",
+    ),
+    (
+        "post",
         "/v1/compliance-exports",
         "Enterprise only: the Community build refuses before it reads, the Enterprise tests cover its isolation.",
     ),

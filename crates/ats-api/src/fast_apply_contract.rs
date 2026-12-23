@@ -504,48 +504,6 @@ struct CompletenessAddition {
 }
 
 #[utoipa::path(
-    post, path = "/v1/portal/application-confirmations", tag = "fast-apply",
-    operation_id = "redeemApplicationConfirmation",
-    description = "Fast Apply contract preview. Requires Origin.",
-    request_body = ApplicationConfirmationToken,
-    responses(
-        (status = 200, description = "The confirmation session is open. Nothing is confirmed.", headers(("Set-Cookie" = String, description = "The `__Host-` confirmation session cookie."))),
-        (status = 400, description = "Invalid-token.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn redeem_application_confirmation() {}
-
-#[utoipa::path(
-    get, path = "/v1/portal/application-submissions", tag = "fast-apply",
-    operation_id = "listApplicationSubmissions",
-    description = "Fast Apply contract preview. Requires a confirmation session, or a portal session opened by an email link.",
-    responses(
-        (status = 200, description = "Success.", body = UnconfirmedSubmissions),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn list_application_submissions() {}
-
-#[utoipa::path(
-    post, path = "/v1/portal/application-submissions/{submission_id}/confirmation", tag = "fast-apply",
-    operation_id = "confirmApplicationSubmission",
-    description = "Fast Apply contract preview. Requires a confirmation session, or a portal session opened by an email link. Requires Origin.",
-    params(("submission_id" = String, Path, format = "uuid")),
-    responses(
-        (status = 200, description = "Success.", body = ApplicationConfirmation),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "Not found.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "Submission-cap or job-state-conflict.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn confirm_application_submission() {}
-
-#[utoipa::path(
     post, path = "/v1/privacy/application-submission-erasures", tag = "privacy",
     operation_id = "eraseApplicationSubmissions",
     description = "Fast Apply contract preview. Requires a user session with organization-wide privacy.manage.",
@@ -638,9 +596,6 @@ fn download_candidate_document() {}
 #[derive(OpenApi)]
 #[openapi(
     paths(
-        redeem_application_confirmation,
-        list_application_submissions,
-        confirm_application_submission,
         erase_application_submissions,
         get_confirmation_emails,
         update_confirmation_emails,

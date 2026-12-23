@@ -2,6 +2,7 @@
 
 pub mod ai_audit_logs;
 pub mod api_keys;
+pub mod application_submissions;
 pub mod audit_logs;
 pub mod auth;
 pub mod business_units;

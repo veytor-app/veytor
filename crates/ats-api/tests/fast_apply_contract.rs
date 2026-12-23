@@ -21,13 +21,6 @@ fn fast_apply_operations_are_documented_without_being_served() {
     let served = serde_json::to_value(openapi::served_document()).unwrap();
     let unit = "/v1/business-units/{business_unit_id}";
     for (path, method, status) in [
-        ("/v1/portal/application-confirmations".into(), "post", "200"),
-        ("/v1/portal/application-submissions".into(), "get", "200"),
-        (
-            "/v1/portal/application-submissions/{submission_id}/confirmation".into(),
-            "post",
-            "200",
-        ),
         (
             "/v1/privacy/application-submission-erasures".into(),
             "post",

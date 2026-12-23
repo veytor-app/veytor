@@ -85,10 +85,7 @@ impl Fixture {
             .execute(&mut *tx)
             .await
             .unwrap();
-        sqlx::query(sql)
-            .execute(&mut *tx)
-            .await
-            .unwrap();
+        sqlx::query(sql).execute(&mut *tx).await.unwrap();
         tx.commit().await.unwrap();
     }
 
@@ -101,10 +98,7 @@ impl Fixture {
             .execute(&mut *tx)
             .await
             .unwrap();
-        sqlx::query_scalar(sql)
-            .fetch_one(&mut *tx)
-            .await
-            .unwrap()
+        sqlx::query_scalar(sql).fetch_one(&mut *tx).await.unwrap()
     }
 
     async fn count(&self, table: &str) -> i64 {
@@ -166,9 +160,17 @@ impl Fixture {
             pending_consents: Vec::new(),
         };
         let ip = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1));
-        intake::store(&self.pool, &self.keys, self.org, &new, ip, ORIGIN, self.clock_now())
-            .await
-            .unwrap();
+        intake::store(
+            &self.pool,
+            &self.keys,
+            self.org,
+            &new,
+            ip,
+            ORIGIN,
+            self.clock_now(),
+        )
+        .await
+        .unwrap();
         id
     }
 
@@ -182,7 +184,9 @@ impl Fixture {
             "FROM confirmation_email_outbox WHERE application_submission_id = '{}'",
             submission.as_uuid()
         );
-        let link: Uuid = self.scalar(&format!("SELECT portal_link_id {where_}")).await;
+        let link: Uuid = self
+            .scalar(&format!("SELECT portal_link_id {where_}"))
+            .await;
         let nonce: Vec<u8> = self.scalar(&format!("SELECT token_nonce {where_}")).await;
         self.keys.confirmation_token(self.org, link, &nonce)
     }
@@ -324,7 +328,10 @@ async fn the_sixth_submission_of_an_application_is_deleted_and_counted() {
 
     let refused = fixture.confirm(&proof, sixth).await;
 
-    assert!(matches!(refused, Err(ConfirmError::SubmissionCap)), "{refused:?}");
+    assert!(
+        matches!(refused, Err(ConfirmError::SubmissionCap)),
+        "{refused:?}"
+    );
     let cap: i64 = fixture
         .scalar("SELECT dropped_count FROM job_intake_drops WHERE reason = 'cap'")
         .await;
@@ -344,7 +351,10 @@ async fn a_job_that_closed_keeps_nothing_that_was_submitted() {
 
     let refused = fixture.confirm(&proof, submission).await;
 
-    assert!(matches!(refused, Err(ConfirmError::JobState)), "{refused:?}");
+    assert!(
+        matches!(refused, Err(ConfirmError::JobState(_))),
+        "{refused:?}"
+    );
     assert_eq!(fixture.count("candidates").await, candidates);
     for table in [
         "application_submissions",
@@ -376,5 +386,8 @@ async fn an_expired_submission_cannot_be_confirmed() {
 
     let refused = fixture.confirm(&proof, submission).await;
 
-    assert!(matches!(refused, Err(ConfirmError::NotFound)), "{refused:?}");
+    assert!(
+        matches!(refused, Err(ConfirmError::NotFound)),
+        "{refused:?}"
+    );
 }

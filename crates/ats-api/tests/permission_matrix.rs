@@ -571,6 +571,23 @@ fn requirement(
             "/v1/portal/sessions",
             Some(json!({ "token": "unknown" })),
         ),
+        // Fast Apply confirmation (career-site spec §7.6): public, or for an applicant session
+        // only.
+        ("post", "/v1/portal/application-confirmations") => (
+            Nothing,
+            "POST",
+            "/v1/portal/application-confirmations",
+            Some(json!({ "token": "unknown" })),
+        ),
+        ("get", "/v1/portal/application-submissions") => {
+            (Nothing, "GET", "/v1/portal/application-submissions", None)
+        }
+        ("post", "/v1/portal/application-submissions/{submission_id}/confirmation") => (
+            Nothing,
+            "POST",
+            "/v1/portal/application-submissions/00000000-0000-4000-8000-000000000000/confirmation",
+            None,
+        ),
         ("delete", "/v1/portal/sessions/current") => {
             (Nothing, "DELETE", "/v1/portal/sessions/current", None)
         }

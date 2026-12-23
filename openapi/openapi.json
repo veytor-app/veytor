@@ -20460,7 +20460,6 @@
     },
     "/v1/portal/application-confirmations": {
       "post": {
-        "description": "Fast Apply contract preview. Requires Origin.",
         "operationId": "redeemApplicationConfirmation",
         "requestBody": {
           "content": {
@@ -20477,7 +20476,7 @@
             "description": "The confirmation session is open. Nothing is confirmed.",
             "headers": {
               "Set-Cookie": {
-                "description": "The `__Host-` confirmation session cookie.",
+                "description": "The `__Host-talvoro_confirmation` session cookie.",
                 "schema": {
                   "type": "string"
                 }
@@ -20492,7 +20491,17 @@
                 }
               }
             },
-            "description": "Invalid-token."
+            "description": "Invalid Token: the link is unknown, expired, or used."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: the request carries an `Authorization` header."
           },
           "403": {
             "content": {
@@ -20502,7 +20511,17 @@
                 }
               }
             },
-            "description": "Forbidden."
+            "description": "CSRF Rejected: `Origin` is missing or not the public origin. The link still works."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed."
           },
           "500": {
             "content": {
@@ -20513,17 +20532,27 @@
               }
             },
             "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable."
           }
         },
+        "summary": "Open the session of an application's confirmation link. It confirms nothing.",
         "tags": [
           "fast-apply"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/portal/application-submissions": {
       "get": {
-        "description": "Fast Apply contract preview. Requires a confirmation session, or a portal session opened by an email link.",
+        "description": "Requires a confirmation session, or a portal session opened by an email link.",
         "operationId": "listApplicationSubmissions",
         "responses": {
           "200": {
@@ -20534,7 +20563,7 @@
                 }
               }
             },
-            "description": "Success."
+            "description": "The unconfirmed submissions, newest first."
           },
           "401": {
             "content": {
@@ -20544,7 +20573,7 @@
                 }
               }
             },
-            "description": "Unauthenticated."
+            "description": "Unauthenticated: no such session, or it ended, or its candidate no longer holds the proven email."
           },
           "500": {
             "content": {
@@ -20555,17 +20584,27 @@
               }
             },
             "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable."
           }
         },
+        "summary": "List the applications waiting for confirmation under the proven email.",
         "tags": [
           "fast-apply"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/portal/application-submissions/{submission_id}/confirmation": {
       "post": {
-        "description": "Fast Apply contract preview. Requires a confirmation session, or a portal session opened by an email link. Requires Origin.",
+        "description": "Requires a confirmation session, or a portal session opened by an email link. Idempotent.",
         "operationId": "confirmApplicationSubmission",
         "parameters": [
           {
@@ -20587,7 +20626,7 @@
                 }
               }
             },
-            "description": "Success."
+            "description": "Confirmed."
           },
           "401": {
             "content": {
@@ -20607,7 +20646,7 @@
                 }
               }
             },
-            "description": "Forbidden."
+            "description": "CSRF Rejected: `Origin` is missing or not the public origin."
           },
           "404": {
             "content": {
@@ -20617,7 +20656,7 @@
                 }
               }
             },
-            "description": "Not found."
+            "description": "Unknown, older than 48 hours, or made under another email or unit."
           },
           "409": {
             "content": {
@@ -20627,7 +20666,7 @@
                 }
               }
             },
-            "description": "Submission-cap or job-state-conflict."
+            "description": "submission-cap or job-state-conflict. The submission is deleted."
           },
           "500": {
             "content": {
@@ -20638,12 +20677,22 @@
               }
             },
             "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable. Nothing was done; retry."
           }
         },
+        "summary": "Confirm one application with the email it was made under.",
         "tags": [
           "fast-apply"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/portal/capabilities": {
@@ -22046,14 +22095,14 @@
     },
     "/v1/portal/sessions/current": {
       "delete": {
-        "description": "Ends the current portal session and clears the cookie. Without a valid portal session it\nstill returns `204` and clears the cookie; a staff session is never touched. The request must\ncarry `Origin` equal to the public origin.",
+        "description": "Ends every applicant session the request's cookies name, the portal's and the confirmation's,\nand clears both cookies. Without a valid session it still returns `204`; a staff session is\nnever touched. The request must carry `Origin` equal to the public origin.",
         "operationId": "deleteCurrentPortalSession",
         "responses": {
           "204": {
-            "description": "Signed out, or there was no portal session. The cookie is cleared.",
+            "description": "Signed out, or there was no applicant session. Both cookies are cleared.",
             "headers": {
               "Set-Cookie": {
-                "description": "Clears the `__Host-talvoro_portal` cookie.",
+                "description": "Clears the `__Host-talvoro_portal` and `__Host-talvoro_confirmation` cookies.",
                 "schema": {
                   "type": "string"
                 }
@@ -22068,7 +22117,7 @@
                 }
               }
             },
-            "description": "CSRF Rejected: `Origin` is missing or not the public origin. The session is kept."
+            "description": "CSRF Rejected: `Origin` is missing or not the public origin. The sessions are kept."
           },
           "500": {
             "content": {
@@ -22088,10 +22137,10 @@
                 }
               }
             },
-            "description": "Service Unavailable: the session could not be checked in time: the candidate's record stayed locked by another change, or too many portal requests are in progress. The session and the cookie are kept; retry the request."
+            "description": "Service Unavailable: too many portal requests are in progress. The sessions and cookies are kept; retry the request."
           }
         },
-        "summary": "Sign out of the privacy portal.",
+        "summary": "Sign out of the privacy portal and of the application confirmation page.",
         "tags": [
           "portal"
         ]

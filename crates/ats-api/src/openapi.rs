@@ -28,11 +28,11 @@ use utoipa_axum::router::UtoipaMethodRouterExt;
 use crate::error::{PROBLEM_JSON, ProblemDetails};
 use crate::health;
 use crate::routes::{
-    ai_audit_logs, api_keys, audit_logs, auth, business_units, candidate_exports, candidates,
-    code_channel, compliance_exports, countries, erasure, fast_apply, files, invitations,
-    job_workflow, jobs, llm_credentials, organization, password_reset, phone_enrollment, pipeline,
-    portal, portal_codes, privacy_requests, public_jobs, recorded_requests, recovery_code, roles,
-    scorecards, sso, users,
+    ai_audit_logs, api_keys, application_submissions, audit_logs, auth, business_units,
+    candidate_exports, candidates, code_channel, compliance_exports, countries, erasure,
+    fast_apply, files, invitations, job_workflow, jobs, llm_credentials, organization,
+    password_reset, phone_enrollment, pipeline, portal, portal_codes, privacy_requests,
+    public_jobs, recorded_requests, recovery_code, roles, scorecards, sso, users,
 };
 
 /// The fixed parts of the document. The version is the API contract's version, written here by
@@ -186,6 +186,15 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(portal_codes::recover_portal_code))
         .routes(routes!(portal_codes::select_portal_code_unit))
         .routes(routes!(portal::delete_current_portal_session))
+        .routes(routes!(
+            application_submissions::redeem_application_confirmation
+        ))
+        .routes(routes!(
+            application_submissions::list_application_submissions
+        ))
+        .routes(routes!(
+            application_submissions::confirm_application_submission
+        ))
         .routes(routes!(portal::get_portal_me))
         .routes(routes!(portal::put_portal_consent))
         .routes(routes!(portal::get_portal_consent_receipt))

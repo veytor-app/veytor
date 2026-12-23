@@ -41,8 +41,8 @@ use uuid::Uuid;
 use crate::app::AppState;
 use crate::auth::ClientIp;
 use crate::auth::portal::{
-    PortalSession, admit_portal_request, cleared_portal_cookie, optional_portal_session,
-    portal_cookie,
+    PortalSession, admit_portal_request, cleared_confirmation_cookie, cleared_portal_cookie,
+    confirmation_token, portal_cookie, portal_token,
 };
 use crate::error::{ApiError, ApiJson, FieldError, ProblemDetails};
 use crate::request_id::RequestId;
@@ -749,11 +749,11 @@ fn after_link_consumed(err: DbError) -> ApiError {
     }
 }
 
-/// Sign out of the privacy portal.
+/// Sign out of the privacy portal and of the application confirmation page.
 ///
-/// Ends the current portal session and clears the cookie. Without a valid portal session it
-/// still returns `204` and clears the cookie; a staff session is never touched. The request must
-/// carry `Origin` equal to the public origin.
+/// Ends every applicant session the request's cookies name, the portal's and the confirmation's,
+/// and clears both cookies. Without a valid session it still returns `204`; a staff session is
+/// never touched. The request must carry `Origin` equal to the public origin.
 #[utoipa::path(
     delete,
     path = "/v1/portal/sessions/current",
@@ -762,11 +762,11 @@ fn after_link_consumed(err: DbError) -> ApiError {
     responses(
         (
             status = 204,
-            description = "Signed out, or there was no portal session. The cookie is cleared.",
-            headers(("Set-Cookie" = String, description = "Clears the `__Host-talvoro_portal` cookie.")),
+            description = "Signed out, or there was no applicant session. Both cookies are cleared.",
+            headers(("Set-Cookie" = String, description = "Clears the `__Host-talvoro_portal` and `__Host-talvoro_confirmation` cookies.")),
         ),
-        (status = 403, description = "CSRF Rejected: `Origin` is missing or not the public origin. The session is kept.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 503, description = "Service Unavailable: the session could not be checked in time: the candidate's record stayed locked by another change, or too many portal requests are in progress. The session and the cookie are kept; retry the request.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "CSRF Rejected: `Origin` is missing or not the public origin. The sessions are kept.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Service Unavailable: too many portal requests are in progress. The sessions and cookies are kept; retry the request.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn delete_current_portal_session(
@@ -774,24 +774,32 @@ pub async fn delete_current_portal_session(
     request_id: Option<Extension<RequestId>>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    // Not the `PortalContext` extractor: sign-out answers `204` and clears the cookie even
-    // without a valid portal session, where the extractor would answer `401`.
-    if let Some(ctx) = optional_portal_session(&headers, &state).await? {
-        ats_core::portal::sessions::end(&state.pool, &ctx.principal).await?;
+    // A portal request is never authenticated by a key, and a key never signs an applicant out.
+    let keyed = headers.contains_key(AUTHORIZATION);
+    let portal = portal_token(&headers).filter(|_| !keyed);
+    let confirmation = confirmation_token(&headers).filter(|_| !keyed);
+    let _admission = admit_portal_request(&state)?;
+    let ended = ats_core::fast_apply::session::sign_out(
+        &state.pool,
+        portal.as_ref(),
+        confirmation.as_ref(),
+        state.clock.now(),
+    )
+    .await?;
+    if let Some((session_id, candidate_id)) = ended.portal {
         tracing::info!(
             event = "portal.signed_out",
             outcome = "success",
-            organization_id = %ctx.principal.organization_id(),
-            candidate_id = %ctx.principal.candidate_id,
-            portal_session_id = %ctx.principal.session_id,
+            candidate_id = %candidate_id,
+            portal_session_id = %session_id,
             trace_id = trace_id(&request_id),
             "security event"
         );
     }
     let mut response = StatusCode::NO_CONTENT.into_response();
-    response
-        .headers_mut()
-        .insert(SET_COOKIE, cleared_portal_cookie());
+    let response_headers = response.headers_mut();
+    response_headers.append(SET_COOKIE, cleared_portal_cookie());
+    response_headers.append(SET_COOKIE, cleared_confirmation_cookie());
     Ok(response)
 }
 

@@ -179,7 +179,14 @@ async fn a_link_arrives_by_its_message_id_and_opens_one_session_once() {
     )
     .await;
     assert_eq!(out.status, 204, "{}", out.text);
-    assert!(out.set_cookie().contains("Max-Age=0"));
+    let cleared: Vec<&str> = out
+        .headers
+        .get_all("set-cookie")
+        .iter()
+        .map(|value| value.to_str().unwrap())
+        .collect();
+    assert_eq!(cleared.len(), 2, "{cleared:?}");
+    assert!(cleared.iter().all(|value| value.contains("Max-Age=0")));
     let gone = portal_call(&app.router, "GET", "/v1/portal/me", &cookie, None).await;
     common::team::assert_problem(&gone, 401, "unauthenticated");
 }
@@ -1166,7 +1173,15 @@ async fn unknown_and_known_addresses_reach_the_limit_after_the_same_requests() {
 }
 
 /// The operations that need no credential (as in `auth_coverage.rs`).
-const PUBLIC: [(&str, &str); 27] = [
+const PUBLIC: [(&str, &str); 30] = [
+    (
+        "post",
+        "/v1/public/organizations/{organization_slug}/application-codes",
+    ),
+    (
+        "post",
+        "/v1/public/organizations/{organization_slug}/jobs/{job_id}/applications",
+    ),
     ("get", "/healthz"),
     ("get", "/readyz"),
     ("get", "/openapi.json"),
@@ -1185,6 +1200,7 @@ const PUBLIC: [(&str, &str); 27] = [
     ("get", "/v1/countries/{country_code}/job-profile"),
     ("post", "/v1/portal/links"),
     ("post", "/v1/portal/sessions"),
+    ("post", "/v1/portal/application-confirmations"),
     ("get", "/v1/portal/capabilities"),
     ("post", "/v1/portal/codes"),
     ("post", "/v1/portal/codes/verify"),

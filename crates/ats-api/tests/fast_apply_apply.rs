@@ -342,3 +342,96 @@ async fn another_organizations_job_is_not_found_under_this_slug() {
     assert_eq!(f.count("application_submissions").await, 0);
     assert_eq!(f.count("upload_orphans").await, 0);
 }
+
+impl Fixture {
+    /// The link token of the one queued confirmation email.
+    async fn queued_token(&self) -> String {
+        let mut tx = self.app.pool.begin().await.unwrap();
+        sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        let (link, nonce): (uuid::Uuid, Vec<u8>) =
+            sqlx::query_as("SELECT portal_link_id, token_nonce FROM confirmation_email_outbox")
+                .fetch_one(&mut *tx)
+                .await
+                .unwrap();
+        tx.commit().await.unwrap();
+        testing::digest_keys()
+            .confirmation_token(self.organization, link, &nonce)
+            .expose()
+            .to_owned()
+    }
+
+    async fn portal(
+        &self,
+        method: &str,
+        path: &str,
+        cookie: Option<&str>,
+        body: Option<Value>,
+    ) -> TestResponse {
+        let mut request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("origin", ORIGIN);
+        if let Some(cookie) = cookie {
+            request = request.header("cookie", cookie);
+        }
+        let request = match body {
+            Some(body) => request
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string())),
+            None => request.body(Body::empty()),
+        }
+        .unwrap();
+        send(&self.router, from_peer(request, PEER)).await
+    }
+}
+
+#[tokio::test]
+async fn an_email_application_is_confirmed_through_its_link_and_signed_out() {
+    let f = fixture().await;
+    assert_eq!(f.apply(&f.input().await).await.status, 202);
+
+    let opened = f
+        .portal(
+            "POST",
+            "/v1/portal/application-confirmations",
+            None,
+            Some(json!({ "token": f.queued_token().await })),
+        )
+        .await;
+    assert_eq!(opened.status, 200, "{}", opened.text);
+    let set = opened.headers["set-cookie"].to_str().unwrap();
+    assert!(set.starts_with("__Host-talvoro_confirmation="), "{set}");
+    let cookie = set.split(';').next().unwrap().to_owned();
+    assert_eq!(f.count("candidates").await, 0);
+
+    let submissions = "/v1/portal/application-submissions";
+    let listed = f.portal("GET", submissions, Some(&cookie), None).await;
+    assert_eq!(listed.status, 200, "{}", listed.text);
+    let listed = listed.json();
+    let id = listed["items"][0]["id"].as_str().unwrap().to_owned();
+    assert_eq!(listed["linked_submission_id"], json!(id));
+    assert_eq!(listed["items"][0]["document"]["file_name"], "cv.pdf");
+    assert!(!listed.to_string().contains("disqualifying"));
+
+    let confirmation = format!("{submissions}/{id}/confirmation");
+    let confirmed = f.portal("POST", &confirmation, Some(&cookie), None).await;
+    assert_eq!(confirmed.status, 200, "{}", confirmed.text);
+    assert_eq!(confirmed.json()["consent"], "none_ticked");
+    assert_eq!(f.count("candidates").await, 1);
+    assert_eq!(f.count("applications").await, 1);
+    let again = f.portal("POST", &confirmation, Some(&cookie), None).await;
+    assert_eq!(again.json(), confirmed.json());
+
+    let signed_out = f
+        .portal("DELETE", "/v1/portal/sessions/current", Some(&cookie), None)
+        .await;
+    assert_eq!(signed_out.status, 204);
+    assert_eq!(signed_out.headers.get_all("set-cookie").iter().count(), 2);
+    for (method, path) in [("GET", submissions), ("POST", confirmation.as_str())] {
+        let replayed = f.portal(method, path, Some(&cookie), None).await;
+        assert_eq!(replayed.status, 401, "{}", replayed.text);
+    }
+}

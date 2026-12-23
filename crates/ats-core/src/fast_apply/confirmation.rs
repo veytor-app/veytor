@@ -22,14 +22,14 @@ use crate::db::DbError;
 use crate::fast_apply::codes::CONFIRMABLE_FOR;
 use crate::fast_apply::session::EmailProof;
 use crate::fast_apply::{
-    ConfirmedVia, IdentityField, IntakeDropReason, KnockoutAnswer, PendingConsent,
-    SubmissionKind, SubmissionSource, SubmissionUpload, SubmittedContact, dispose,
+    ConfirmedVia, IdentityField, IntakeDropReason, PendingConsent, SubmissionKind,
+    SubmissionSource, SubmissionUpload, SubmittedContact, dispose,
 };
 use crate::ids::{
     ApplicationId, ApplicationSubmissionId, BusinessUnitId, CandidateDocumentId, CandidateId,
     ConsentId, JobId, OrganizationId,
 };
-use crate::jobs::accepts_applications;
+use crate::jobs::{JobStatus, accepts_applications};
 use crate::pipeline::applications::{self, ApplicationError, Dispatch, Intake};
 use crate::pipeline::automations::StageEntryDispatch;
 use crate::pipeline::events::{self, EventKind, NewEvent};
@@ -72,7 +72,7 @@ pub enum ConfirmError {
     SubmissionCap,
     /// The job closed before the proof. This submission is deleted.
     #[error("the job does not accept applications")]
-    JobState,
+    JobState(JobStatus),
     #[error(transparent)]
     Db(#[from] DbError),
 }
@@ -100,9 +100,7 @@ impl From<ApplicationError> for Stop {
     fn from(error: ApplicationError) -> Self {
         Self::Fail(match error {
             ApplicationError::Database(error) => ConfirmError::Db(error),
-            ApplicationError::JobState(_) | ApplicationError::PipelineNotReady => {
-                ConfirmError::JobState
-            }
+            ApplicationError::JobState(status) => ConfirmError::JobState(status),
             other => ConfirmError::Db(DbError::Query(other.to_string().into())),
         })
     }
@@ -328,9 +326,8 @@ pub struct Confirming<'a> {
 }
 
 impl Confirming<'_> {
-    /// Confirms `submission` on the proof of its email. Idempotent. The portal session of an
-    /// [`EmailProof::Portal`] must have been authenticated by the caller, so that its binding to
-    /// the candidate's current email is checked; it is checked again under the candidate lock.
+    /// Confirms `submission` on the proof of its email. Idempotent. A portal session counts only
+    /// while its candidate is the holder of the email it proved, read under the candidate lock.
     pub async fn by_email(
         &self,
         proof: &EmailProof,
@@ -448,8 +445,9 @@ impl Confirming<'_> {
         }
         if !accepts_applications(&job) {
             tx.rollback().await?;
-            self.drop_for_closed_job(&proven, id, submission.job).await?;
-            return Err(ConfirmError::JobState.into());
+            self.drop_for_closed_job(&proven, id, submission.job)
+                .await?;
+            return Err(ConfirmError::JobState(job.status).into());
         }
 
         let (candidate, created) = match holder {
@@ -459,7 +457,11 @@ impl Confirming<'_> {
                     .ok_or(ConfirmError::NotFound)?;
                 (candidate, false)
             }
-            None => (self.create_candidate(&mut tx, unit, &submission, email, now).await?, true),
+            None => (
+                self.create_candidate(&mut tx, unit, &submission, email, now)
+                    .await?,
+                true,
+            ),
         };
 
         let (application, kind) = match &application {
@@ -902,11 +904,3 @@ async fn replay(
         .collect();
     Ok(confirmation(confirmed_at, granted))
 }
-
-/// The knockout answers as the person sees them; the flag is never shown.
-pub fn shown_answers(answers: &[KnockoutAnswer]) -> impl Iterator<Item = (&str, &'static str)> {
-    answers
-        .iter()
-        .map(|answer| (answer.question.as_str(), answer.answer.as_str()))
-}
-

@@ -197,6 +197,9 @@ pub enum ApiError {
     /// is not a draft (job requisitions spec §4). `detail` names the status.
     #[error("job state conflict")]
     JobStateConflict { status: ats_core::jobs::JobStatus },
+    /// A confirmation that would add a sixth submission to an application.
+    #[error("submission cap")]
+    SubmissionCap,
     /// A workflow transition is not allowed in the job's current status, such as approving a job
     /// that is not pending, or the second of two racing approvals (spec §7.4). `detail` names
     /// the status.
@@ -323,6 +326,7 @@ impl ApiError {
             Self::PhoneSharedNumber => &PHONE_SHARED_NUMBER,
             Self::IdentityCheckRequired => &IDENTITY_CHECK_REQUIRED,
             Self::RecentSignInRequired => &RECENT_SIGN_IN_REQUIRED,
+            Self::SubmissionCap => &SUBMISSION_CAP,
             Self::JobStateConflict { .. }
             | Self::JobTransitionConflict { .. }
             | Self::OpeningStateConflict { .. } => &JOB_STATE_CONFLICT,
@@ -586,6 +590,8 @@ kinds! {
         "Erasing your data needs a sign-in from the last 15 minutes. Request a new link and try again.";
     JOB_STATE_CONFLICT: "job-state-conflict", CONFLICT, "Job State Conflict",
         "The operation is not allowed in the job's current status.";
+    SUBMISSION_CAP: "submission-cap", CONFLICT, "Submission Cap",
+        "This application already has the most submissions it can hold. What you sent was deleted.";
     SELF_APPROVAL_NOT_ALLOWED: "self-approval-not-allowed", FORBIDDEN, "Self Approval Not Allowed",
         "You submitted this job, so another user must approve it.";
     JOB_NOT_READY: "job-not-ready", UNPROCESSABLE_ENTITY, "Job Not Ready",

@@ -101,10 +101,7 @@ pub async fn redeem(
         .bind(link.try_get::<String, _>("message_id")?)
         .bind(&session.hash()[..])
         .bind(micros(now))
-        .bind(micros(clock::add(
-            now,
-            SESSION_LIFETIME.unsigned_abs(),
-        )))
+        .bind(micros(clock::add(now, SESSION_LIFETIME.unsigned_abs())))
         .execute(tx.conn())
         .await?;
     tx.commit().await?;
@@ -240,4 +237,55 @@ pub async fn list(
         .map(ApplicationSubmissionId::from_uuid)
         .filter(|linked| items.iter().any(|item| item.id == *linked));
     Ok(Some(Listing { items, linked }))
+}
+
+/// The applicant sessions a sign-out ended.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct SignedOut {
+    /// The ID and candidate of the portal session that ended.
+    pub portal: Option<(Uuid, Uuid)>,
+    pub confirmation: bool,
+}
+
+const END_PORTAL: &str = "DELETE FROM portal_sessions WHERE token_sha256 = $1
+RETURNING id, candidate_id";
+
+const END_CONFIRMATION: &str = "UPDATE application_confirmation_sessions
+SET revoked_at = to_timestamp($2::float8 / 1000000)
+WHERE token_sha256 = $1 AND revoked_at IS NULL";
+
+/// Applicant sign-out (ADR 0014 A11): ends every presented applicant session in one system
+/// transaction, each found by its own token hash, portal first. It takes no submission or
+/// candidate lock and returns no session or tenant data beyond the IDs to log.
+pub async fn sign_out(
+    pool: &PgPool,
+    portal: Option<&SessionToken>,
+    confirmation: Option<&SessionToken>,
+    now: Timestamp,
+) -> Result<SignedOut, DbError> {
+    let mut ended = SignedOut::default();
+    if portal.is_none() && confirmation.is_none() {
+        return Ok(ended);
+    }
+    let mut tx = SystemTx::begin_read_committed(pool).await?;
+    if let Some(token) = portal {
+        let row = sqlx::query(END_PORTAL)
+            .bind(&token.hash()[..])
+            .fetch_optional(tx.conn())
+            .await?;
+        ended.portal = row
+            .map(|row| Ok::<_, sqlx::Error>((row.try_get("id")?, row.try_get("candidate_id")?)))
+            .transpose()?;
+    }
+    if let Some(token) = confirmation {
+        ended.confirmation = sqlx::query(END_CONFIRMATION)
+            .bind(&token.hash()[..])
+            .bind(micros(now))
+            .execute(tx.conn())
+            .await?
+            .rows_affected()
+            > 0;
+    }
+    tx.commit().await?;
+    Ok(ended)
 }
