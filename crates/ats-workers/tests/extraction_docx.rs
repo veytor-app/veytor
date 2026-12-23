@@ -327,7 +327,7 @@ fn symbol_fonts_hide_their_characters() {
     ]))
     .unwrap();
     assert_eq!(extraction.source_text, "Seen");
-    assert_eq!(extraction.hidden_text, "Secret\u{F04A}");
+    assert_eq!(extraction.hidden_text, "Secret \u{F04A}");
     assert_kept(&paragraph(&run(r#"<w:rFonts w:ascii="Arial"/>"#, "Secret")));
 }
 
