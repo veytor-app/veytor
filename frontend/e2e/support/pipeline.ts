@@ -197,7 +197,16 @@ export function pipelineFixture(applicationCount = 1, screeningCount = 0) {
   function cardsIn(stageId: string): Card[] {
     return [...applications.values()]
       .filter((application) => application.stage_id === stageId)
-      .map(({ history: _, automation_runs: _runs, intake: _intake, distance: _distance, masked_fields: _masked, ...card }) => card)
+      .map(
+        ({
+          history: _,
+          automation_runs: _runs,
+          intake: _intake,
+          distance: _distance,
+          masked_fields: _masked,
+          ...card
+        }) => card,
+      )
       .sort((left, right) => comparePositions(position(left), position(right)));
   }
 
@@ -395,7 +404,16 @@ export function pipelineFixture(applicationCount = 1, screeningCount = 0) {
     if (candidateId && method === "GET") {
       const result = [...applications.values()]
         .filter((application) => application.candidate.id === candidateId)
-        .map(({ history: _, automation_runs: _runs, intake: _intake, distance: _distance, masked_fields: _masked, ...card }) => card);
+        .map(
+          ({
+            history: _,
+            automation_runs: _runs,
+            intake: _intake,
+            distance: _distance,
+            masked_fields: _masked,
+            ...card
+          }) => card,
+        );
       return Response.json({ items: result } satisfies Schema["CandidateApplications"]);
     }
 
