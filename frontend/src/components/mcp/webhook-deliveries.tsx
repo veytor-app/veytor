@@ -172,7 +172,7 @@ function DeliveryRow({ endpointId, delivery }: { endpointId: string; delivery: W
 
 function Fact({ label, testId, children }: { label: string; testId: string; children: string | number }) {
   return (
-    <div className="flex gap-1">
+    <div className="flex flex-wrap gap-x-1">
       <dt className="text-muted-foreground">{label}</dt>
       <dd className="font-mono tabular-nums" data-testid={testId} {...USER_CONTENT}>
         {children}
