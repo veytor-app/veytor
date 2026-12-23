@@ -13,6 +13,7 @@ import { Route as AppRouteImport } from './routes/_app'
 import { Route as AuthRouteImport } from './routes/auth'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
 import { Route as AppSplatRouteImport } from './routes/_app/$'
+import { Route as AppAnalyticsRouteImport } from './routes/_app/analytics'
 import { Route as AppDocumentsRouteImport } from './routes/_app/documents'
 import { Route as AppInboxRouteImport } from './routes/_app/inbox'
 import { Route as AppInterviewsRouteImport } from './routes/_app/interviews'
@@ -74,6 +75,11 @@ const AppIndexRoute = AppIndexRouteImport.update({
 const AppSplatRoute = AppSplatRouteImport.update({
   id: '/$',
   path: '/$',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppAnalyticsRoute = AppAnalyticsRouteImport.update({
+  id: '/analytics',
+  path: '/analytics',
   getParentRoute: () => AppRoute,
 } as any)
 const AppDocumentsRoute = AppDocumentsRouteImport.update({
@@ -314,6 +320,7 @@ export interface FileRoutesByFullPath {
   '/auth': typeof AuthRouteWithChildren
   '/settings': typeof AppSettingsRouteRouteWithChildren
   '/$': typeof AppSplatRoute
+  '/analytics': typeof AppAnalyticsRoute
   '/documents': typeof AppDocumentsRoute
   '/inbox': typeof AppInboxRoute
   '/interviews': typeof AppInterviewsRoute
@@ -359,6 +366,7 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/$': typeof AppSplatRoute
+  '/analytics': typeof AppAnalyticsRoute
   '/documents': typeof AppDocumentsRoute
   '/inbox': typeof AppInboxRoute
   '/interviews': typeof AppInterviewsRoute
@@ -407,6 +415,7 @@ export interface FileRoutesById {
   '/auth': typeof AuthRouteWithChildren
   '/_app/settings': typeof AppSettingsRouteRouteWithChildren
   '/_app/$': typeof AppSplatRoute
+  '/_app/analytics': typeof AppAnalyticsRoute
   '/_app/documents': typeof AppDocumentsRoute
   '/_app/inbox': typeof AppInboxRoute
   '/_app/interviews': typeof AppInterviewsRoute
@@ -458,6 +467,7 @@ export interface FileRouteTypes {
     | '/auth'
     | '/settings'
     | '/$'
+    | '/analytics'
     | '/documents'
     | '/inbox'
     | '/interviews'
@@ -503,6 +513,7 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/$'
+    | '/analytics'
     | '/documents'
     | '/inbox'
     | '/interviews'
@@ -550,6 +561,7 @@ export interface FileRouteTypes {
     | '/auth'
     | '/_app/settings'
     | '/_app/$'
+    | '/_app/analytics'
     | '/_app/documents'
     | '/_app/inbox'
     | '/_app/interviews'
@@ -630,6 +642,13 @@ declare module '@tanstack/react-router' {
       path: '/$'
       fullPath: '/$'
       preLoaderRoute: typeof AppSplatRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/analytics': {
+      id: '/_app/analytics'
+      path: '/analytics'
+      fullPath: '/analytics'
+      preLoaderRoute: typeof AppAnalyticsRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/documents': {
@@ -970,6 +989,7 @@ const AppSettingsRouteRouteWithChildren =
 interface AppRouteChildren {
   AppSettingsRouteRoute: typeof AppSettingsRouteRouteWithChildren
   AppSplatRoute: typeof AppSplatRoute
+  AppAnalyticsRoute: typeof AppAnalyticsRoute
   AppDocumentsRoute: typeof AppDocumentsRoute
   AppInboxRoute: typeof AppInboxRoute
   AppInterviewsRoute: typeof AppInterviewsRoute
@@ -988,6 +1008,7 @@ interface AppRouteChildren {
 const AppRouteChildren: AppRouteChildren = {
   AppSettingsRouteRoute: AppSettingsRouteRouteWithChildren,
   AppSplatRoute: AppSplatRoute,
+  AppAnalyticsRoute: AppAnalyticsRoute,
   AppDocumentsRoute: AppDocumentsRoute,
   AppInboxRoute: AppInboxRoute,
   AppInterviewsRoute: AppInterviewsRoute,

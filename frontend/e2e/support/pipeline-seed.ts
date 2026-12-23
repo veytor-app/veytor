@@ -25,6 +25,20 @@ export function seedApplications(organization: string, applications: Application
   pipelineSql(organization, variables, updates.join("\n"));
 }
 
+/** The public intake and the channels set a source; a staff test sets it directly. */
+export function seedSources(organization: string, applications: { id: string; source: string }[]) {
+  const updates = applications.map(
+    (_, index) => `UPDATE applications SET source = :'source${index}' WHERE id = :'id${index}';`,
+  );
+  const variables = applications.flatMap((application, index) => [
+    "-v",
+    `id${index}=${application.id}`,
+    "-v",
+    `source${index}=${application.source}`,
+  ]);
+  pipelineSql(organization, variables, updates.join("\n"));
+}
+
 export function idleExpiry(organization: string, user: string) {
   const expiry = pipelineSql(
     organization,

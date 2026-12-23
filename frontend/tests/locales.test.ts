@@ -31,6 +31,7 @@ const NAMESPACES = [
   "errors",
   "locale",
   "theme",
+  "analytics",
 ];
 
 /** Route shells and their empty-state key prefixes (spec section 4, AC-R1). */
