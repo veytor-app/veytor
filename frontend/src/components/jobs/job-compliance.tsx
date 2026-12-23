@@ -10,6 +10,11 @@ import { normalizeLineEndings, USER_CONTENT } from "./user-content";
 type EditorKey = Extract<ParseKeys, `jobs.editor.${string}`>;
 
 const fields: Record<string, { label: EditorKey; editor: string; detail: string }> = {
+  department: {
+    label: "jobs.editor.fields.department",
+    editor: "field-job-department",
+    detail: "job-details-department",
+  },
   title: { label: "jobs.editor.fields.title", editor: "field-job-title", detail: "job-heading" },
   description: {
     label: "jobs.editor.fields.description",
@@ -84,7 +89,8 @@ export function jobFieldSource(job: Job, pointer: string, editable: boolean) {
   return {
     id: editable ? field.editor : detail,
     label: field.label,
-    savedText: path === "description" ? job.description : undefined,
+    savedText:
+      path === "description" ? job.description : path === "department" ? (job.department ?? undefined) : undefined,
   };
 }
 

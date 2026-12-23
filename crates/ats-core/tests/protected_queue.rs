@@ -1,16 +1,18 @@
 //! Deterministic protected-queue lifecycle fixture with restricted serving and authority
 //! logins in distinct databases. A local approval mirror is only a negative fixture.
 
-use std::str::FromStr;
+use std::{str::FromStr, time::Duration};
 
 use ats_core::{
     db,
+    queue::ProtectedWebhookQueue,
     queue::{
         OrdinaryQueue, PROTECTED_QUEUE_SQL, ProtectedQueueRuntime, ProtectedStageEntryQueue,
         QUEUE_AUTHORITY_SQL, QueueBackend, QueueHandler, RunOutcome, StageEntryInput,
         StageEntryProducer, StageEntryPurpose, StageEntryQueue, StageEntryRecovery, run_one,
     },
     testing::TestDatabase,
+    webhooks::{DispatchInput, WebhookQueue},
 };
 use serde_json::json;
 use sqlx::{Connection, Executor, PgConnection, PgPool, postgres::PgConnectOptions};
@@ -1597,6 +1599,176 @@ async fn stage_entry_enqueue_needs_one_matching_single_use_permit() {
         assert!(
             producer
                 .authorize(&mut tx, forged, StageEntryPurpose::Create)
+                .await
+                .is_err()
+        );
+        tx.rollback().await.unwrap();
+    }
+    serving.close().await.unwrap();
+}
+
+/// A pending delivery of the provisioned organization, on its own endpoint and event.
+async fn insert_delivery(p: &Provisioned) -> Uuid {
+    use ats_core::ids::OrganizationId;
+    use ats_core::{auth::OrgRole, testing};
+    let organization = OrganizationId::from_uuid(p.org);
+    let user = testing::insert_user(
+        &p.owner,
+        organization,
+        "hooks@example.test",
+        OrgRole::Owner,
+        None,
+    )
+    .await;
+    let (endpoint, event, delivery) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    let mut tx = p.owner.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.organization_id', $1::uuid::text, true)")
+        .bind(p.org)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO webhook_endpoints (id, organization_id, url, events, secret_ciphertext,
+            secret_rotated_at, created_by, created_at, updated_by, updated_at)
+         VALUES ($1, talvoro_current_organization(), 'https://hooks.example.com/queue',
+            ARRAY['job.approval_requested'], '\\x00', now(), $2, now(), $2, now())",
+    )
+    .bind(endpoint)
+    .bind(user.as_uuid())
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO webhook_events (id, organization_id, type, data, created_at)
+         VALUES ($1, talvoro_current_organization(), 'webhook.test', '{}', now())",
+    )
+    .bind(event)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO webhook_deliveries (id, organization_id, endpoint_id, event_id, status,
+            next_attempt_at, created_at)
+         VALUES ($1, talvoro_current_organization(), $2, $3, 'pending', now(), now())",
+    )
+    .bind(delivery)
+    .bind(endpoint)
+    .bind(event)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    delivery
+}
+
+#[tokio::test]
+async fn webhook_dispatch_enqueue_needs_one_matching_single_use_permit() {
+    let p = provision().await;
+    let delivery_id = insert_delivery(&p).await;
+    sqlx::query("INSERT INTO underway.task_queue(name) VALUES ('webhooks.dispatch')")
+        .execute(&p.owner)
+        .await
+        .unwrap();
+    sqlx::raw_sql(&format!(
+        "GRANT EXECUTE ON FUNCTION queue_runtime.enqueue_webhook_dispatch(uuid, uuid, interval),
+            queue_runtime.authorize_webhook_dispatch(uuid, uuid, uuid, bytea) TO \"{}\";",
+        p.login.name,
+    ))
+    .execute(&p.owner)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO queue_runtime.binding (login_name, queue_name, operation, scope, organization_id)
+         VALUES ($1::name, 'webhooks.dispatch', 'enqueue', 'organization', $2)",
+    )
+    .bind(&p.login.name)
+    .bind(p.org)
+    .execute(&p.owner)
+    .await
+    .unwrap();
+    // The new grants change the baseline, so it needs the next approval revision.
+    sqlx::query("SELECT queue_runtime.close_admission($1,$2::name)")
+        .bind(p.installation)
+        .bind(&p.login.name)
+        .execute(&p.owner)
+        .await
+        .unwrap();
+    let mut authority = p.authority.connect().await;
+    sqlx::query("SELECT queue_approval.withdraw($1,$2::name)")
+        .bind(p.installation)
+        .bind(&p.login.name)
+        .execute(&mut authority)
+        .await
+        .unwrap();
+    authority.close().await.unwrap();
+    publish_and_reopen(&p, 2).await;
+
+    let queue = ProtectedWebhookQueue::new(p.installation, p.generation, p.key);
+    let input = DispatchInput {
+        organization_id: p.org,
+        delivery_id,
+    };
+    let enqueue = "SELECT queue_runtime.enqueue_webhook_dispatch($1,$2,'0'::interval)";
+    let mut serving = p.login.connect(&p.database).await;
+
+    let mut tx = serving.begin().await.unwrap();
+    let denied = sqlx::query(enqueue)
+        .bind(p.org)
+        .bind(delivery_id)
+        .execute(&mut *tx)
+        .await
+        .unwrap_err();
+    assert_eq!(code(&denied).as_deref(), Some("42501"));
+    tx.rollback().await.unwrap();
+
+    // One permit, one task: a replay in the same transaction is refused.
+    let mut tx = serving.begin().await.unwrap();
+    queue
+        .enqueue(&mut tx, &input, Duration::ZERO)
+        .await
+        .unwrap();
+    let replay = sqlx::query(enqueue)
+        .bind(p.org)
+        .bind(delivery_id)
+        .execute(&mut *tx)
+        .await
+        .unwrap_err();
+    assert_eq!(code(&replay).as_deref(), Some("42501"));
+    tx.rollback().await.unwrap();
+
+    let mut tx = serving.begin().await.unwrap();
+    queue
+        .enqueue(&mut tx, &input, Duration::from_secs(60))
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let (count, delay, max_attempts): (i64, f64, i32) = sqlx::query_as(
+        "SELECT count(*), extract(epoch FROM max(delay))::float8, max((retry_policy).max_attempts)
+         FROM underway.task WHERE task_queue_name = 'webhooks.dispatch'
+         AND canonical_input = jsonb_build_object('organization_id', $1::uuid, 'delivery_id', $2::uuid)",
+    )
+    .bind(p.org)
+    .bind(delivery_id)
+    .fetch_one(&p.owner)
+    .await
+    .unwrap();
+    assert_eq!((count, delay as u64, max_attempts), (1, 60, 6));
+
+    // Another key, another organization, and a delivery that does not exist are refused.
+    for (key, organization_id, delivery_id) in [
+        ([1_u8; 32], p.org, delivery_id),
+        (p.key, Uuid::new_v4(), delivery_id),
+        (p.key, p.org, Uuid::new_v4()),
+    ] {
+        let forged = ProtectedWebhookQueue::new(p.installation, p.generation, key);
+        let input = DispatchInput {
+            organization_id,
+            delivery_id,
+        };
+        let mut tx = serving.begin().await.unwrap();
+        assert!(
+            forged
+                .enqueue(&mut tx, &input, Duration::ZERO)
                 .await
                 .is_err()
         );

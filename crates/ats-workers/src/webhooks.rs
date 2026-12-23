@@ -1,0 +1,164 @@
+//! The webhook jobs: delivery attempts, the recovery of lost ones, and the daily cleanup.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use ats_core::ai::Clock;
+use ats_core::db::DbError;
+use ats_core::secrets::SecretKeys;
+use ats_core::webhooks::dispatch::{self, Dispatcher};
+use ats_core::webhooks::settings::WebhookSettings;
+use ats_core::webhooks::transport::WebhookTransport;
+use ats_core::webhooks::{DISPATCH_QUEUE, DispatchInput, QueueFuture, WebhookQueue};
+use serde::{Deserialize, Serialize};
+use sqlx::{PgConnection, PgPool};
+use underway::job::JobHandle;
+use underway::{Job, To};
+
+use crate::WorkerError;
+
+pub const RECOVERY_JOB: &str = "webhooks.recovery";
+pub const RECOVERY_SCHEDULE: &str = "0 */5 * * * *[UTC]";
+pub const RETENTION_JOB: &str = "webhooks.retention";
+pub const RETENTION_SCHEDULE: &str = "0 30 3 * * *[UTC]";
+
+/// What delivering needs besides the pool.
+#[derive(Clone)]
+pub struct WebhookWorkerSettings {
+    pub keys: Option<Arc<SecretKeys>>,
+    pub settings: Arc<WebhookSettings>,
+    pub lock_timeout: Duration,
+    pub transport: Arc<dyn WebhookTransport>,
+}
+
+/// The producer side of [`DISPATCH_QUEUE`] in the single-role layout.
+#[derive(Clone)]
+pub struct DispatchQueue {
+    job: Job<DispatchInput, ()>,
+}
+
+impl DispatchQueue {
+    /// Registers the queue. The job built here is never started: it only enqueues.
+    pub async fn build(pool: PgPool) -> Result<Self, underway::job::Error> {
+        Ok(Self {
+            job: Job::builder()
+                .step(|_, _: DispatchInput| async move { To::done() })
+                .name(DISPATCH_QUEUE)
+                .pool(pool)
+                .build()
+                .await?,
+        })
+    }
+}
+
+impl WebhookQueue for DispatchQueue {
+    fn enqueue<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        input: &'a DispatchInput,
+        delay: Duration,
+    ) -> QueueFuture<'a> {
+        Box::pin(async move {
+            let delay = i64::try_from(delay.as_millis())
+                .ok()
+                .and_then(|millis| jiff::Span::new().try_milliseconds(millis).ok())
+                .ok_or_else(|| DbError::Query("a webhook retry delay is out of range".into()))?;
+            self.job
+                .enqueue_after_using(connection, input, delay)
+                .await
+                .map_err(|_| DbError::Query("enqueueing a webhook attempt failed".into()))?;
+            Ok(())
+        })
+    }
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+struct Tick {}
+
+/// Builds and starts the three webhook jobs.
+pub(crate) async fn start(
+    pool: PgPool,
+    settings: WebhookWorkerSettings,
+    clock: Arc<dyn Clock>,
+    queue: DispatchQueue,
+) -> Result<[JobHandle; 3], WorkerError> {
+    let dispatcher = Dispatcher {
+        pool: pool.clone(),
+        keys: settings.keys,
+        settings: settings.settings,
+        clock: clock.clone(),
+        transport: settings.transport,
+        queue: Arc::new(queue.clone()),
+        lock_timeout: settings.lock_timeout,
+        monotonic: Arc::new(Instant::now),
+        jitter: Arc::new(Dispatcher::random_jitter),
+    };
+    let attempts = Job::builder()
+        .step(move |_, input: DispatchInput| {
+            let dispatcher = dispatcher.clone();
+            async move {
+                dispatcher.attempt(input).await.map_err(|_| {
+                    underway::task::Error::Retryable("a webhook attempt needs a retry".into())
+                })?;
+                To::done()
+            }
+        })
+        .name(DISPATCH_QUEUE)
+        .pool(pool.clone())
+        .build()
+        .await?;
+
+    let (recovery_pool, recovery_clock) = (pool.clone(), clock.clone());
+    let lock_timeout = settings.lock_timeout;
+    let recovery = Job::builder()
+        .step(move |_, Tick {}| {
+            let (pool, clock, queue) =
+                (recovery_pool.clone(), recovery_clock.clone(), queue.clone());
+            async move {
+                dispatch::recover(&pool, clock.as_ref(), &queue, lock_timeout)
+                    .await
+                    .map_err(|_| {
+                        underway::task::Error::Retryable("webhook recovery needs a retry".into())
+                    })?;
+                To::done()
+            }
+        })
+        .name(RECOVERY_JOB)
+        .pool(pool.clone())
+        .build()
+        .await?;
+    recovery
+        .schedule(
+            &RECOVERY_SCHEDULE
+                .parse()
+                .map_err(|_| WorkerError::Schedule)?,
+            &Tick {},
+        )
+        .await?;
+
+    let retention_pool = pool.clone();
+    let retention = Job::builder()
+        .step(move |_, Tick {}| {
+            let (pool, clock) = (retention_pool.clone(), clock.clone());
+            async move {
+                dispatch::purge(&pool, clock.as_ref()).await.map_err(|_| {
+                    underway::task::Error::Retryable("webhook cleanup needs a retry".into())
+                })?;
+                To::done()
+            }
+        })
+        .name(RETENTION_JOB)
+        .pool(pool)
+        .build()
+        .await?;
+    retention
+        .schedule(
+            &RETENTION_SCHEDULE
+                .parse()
+                .map_err(|_| WorkerError::Schedule)?,
+            &Tick {},
+        )
+        .await?;
+
+    Ok([attempts.start(), recovery.start(), retention.start()])
+}

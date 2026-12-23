@@ -150,7 +150,8 @@ CREATE TABLE queue_runtime.binding (
         'system.noop', 'llm.purge_rate_windows', 'privacy.delete_objects',
         'privacy.sweep_organization', 'privacy.retention_sweep', 'privacy.recover_key_notices',
         'privacy.deliver_notice', 'storage.delete_due_objects', 'storage.enqueue_due_deletions',
-        'pipeline.stage_entry', 'messaging.deliver', 'screening.turn', 'screening.expire_sweep'
+        'pipeline.stage_entry', 'messaging.deliver', 'screening.turn', 'screening.expire_sweep',
+        'webhooks.dispatch', 'webhooks.recovery', 'webhooks.retention'
     )),
     operation text NOT NULL CHECK (operation IN (
         'register', 'enqueue', 'schedule', 'claim', 'reclaim', 'renew',
@@ -213,6 +214,10 @@ LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $$
             WHERE b.login_name = login AND b.queue_name = 'pipeline.stage_entry' AND b.operation = 'enqueue'
         UNION SELECT 'queue_runtime.authorize_stage_entry(uuid, uuid, text, uuid, bytea)' FROM queue_runtime.binding b
             WHERE b.login_name = login AND b.queue_name = 'pipeline.stage_entry' AND b.operation = 'enqueue'
+        UNION SELECT 'queue_runtime.enqueue_webhook_dispatch(uuid, uuid, interval)' FROM queue_runtime.binding b
+            WHERE b.login_name = login AND b.queue_name = 'webhooks.dispatch' AND b.operation = 'enqueue'
+        UNION SELECT 'queue_runtime.authorize_webhook_dispatch(uuid, uuid, uuid, bytea)' FROM queue_runtime.binding b
+            WHERE b.login_name = login AND b.queue_name = 'webhooks.dispatch' AND b.operation = 'enqueue'
     ) SELECT jsonb_agg(signature ORDER BY signature) FROM signatures
 $$;
 
@@ -397,7 +402,7 @@ CREATE FUNCTION queue_runtime.is_tenant_queue(queue_name text) RETURNS boolean
 LANGUAGE sql IMMUTABLE SET search_path = pg_catalog, pg_temp AS $$
     SELECT queue_name IN ('pipeline.stage_entry', 'privacy.delete_objects', 'privacy.deliver_notice',
         'privacy.sweep_organization', 'privacy.recover_key_notices', 'storage.delete_due_objects',
-        'messaging.deliver', 'screening.turn')
+        'messaging.deliver', 'screening.turn', 'webhooks.dispatch')
 $$;
 
 -- Return only after the binding, committed cutover, and current independent approval have
@@ -446,6 +451,10 @@ LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $$
             queue_runtime.is_canonical_uuid(task.canonical_input ->> 'transition_id')
             AND task.canonical_input = jsonb_build_object('organization_id', task.canonical_organization_id,
                 'transition_id', task.canonical_input ->> 'transition_id')
+        WHEN 'webhooks.dispatch' THEN
+            queue_runtime.is_canonical_uuid(task.canonical_input ->> 'delivery_id')
+            AND task.canonical_input = jsonb_build_object('organization_id', task.canonical_organization_id,
+                'delivery_id', task.canonical_input ->> 'delivery_id')
         WHEN 'privacy.delete_objects' THEN
             queue_runtime.is_canonical_uuid(task.canonical_input ->> 'erasure_request_id')
             AND task.canonical_input = jsonb_build_object('organization_id', task.canonical_organization_id,
@@ -766,6 +775,80 @@ BEGIN
 END
 $$;
 
+-- Webhook dispatch (ADR 0020 B3): the typed work identity is the delivery ID, and every
+-- enqueue needs a single-use permit proven in the gate operation's own transaction.
+CREATE TABLE queue_runtime.webhook_permit (
+    login_name name NOT NULL,
+    transaction_id xid8 NOT NULL,
+    organization_id uuid NOT NULL,
+    delivery_id uuid NOT NULL,
+    used boolean NOT NULL DEFAULT false,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (login_name, transaction_id, organization_id, delivery_id)
+);
+
+CREATE FUNCTION queue_runtime.authorize_webhook_dispatch(organization uuid, delivery uuid,
+    generation uuid, proof bytea)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+    installation uuid;
+    key_material bytea;
+    expected bytea;
+    different integer := 0;
+    xid xid8;
+    prior_organization text;
+BEGIN
+    IF organization IS NULL OR delivery IS NULL OR proof IS NULL OR octet_length(proof) <> 32 THEN
+        RAISE EXCEPTION 'invalid webhook authorization' USING ERRCODE = '42501';
+    END IF;
+    PERFORM queue_runtime.assert_binding('webhooks.dispatch', 'enqueue', organization);
+    SELECT i.installation_id INTO STRICT installation FROM queue_runtime.installation i;
+    SELECT k.mac_key INTO STRICT key_material FROM queue_runtime.producer_key k
+        WHERE k.login_name = session_user AND k.generation = authorize_webhook_dispatch.generation;
+    xid := pg_current_xact_id();
+    expected := public.hmac(
+        queue_runtime.mac_field('veytor.queue.webhook-dispatch.v1') || queue_runtime.mac_field(installation::text)
+        || queue_runtime.mac_field(generation::text) || queue_runtime.mac_field(session_user::text)
+        || queue_runtime.mac_field(organization::text) || queue_runtime.mac_field('webhooks.dispatch')
+        || queue_runtime.mac_field(delivery::text) || queue_runtime.mac_field(xid::text),
+        key_material, 'sha256');
+    FOR i IN 0..31 LOOP
+        different := different | (get_byte(expected, i) # get_byte(proof, i));
+    END LOOP;
+    IF different <> 0 THEN RAISE EXCEPTION 'invalid webhook authorization' USING ERRCODE = '42501'; END IF;
+    prior_organization := current_setting('talvoro.organization_id', true);
+    PERFORM set_config('talvoro.organization_id', organization::text, true);
+    IF NOT EXISTS (SELECT 1 FROM public.webhook_deliveries d WHERE d.organization_id = organization AND d.id = delivery) THEN
+        RAISE EXCEPTION 'invalid webhook delivery identity' USING ERRCODE = '42501';
+    END IF;
+    PERFORM set_config('talvoro.organization_id', COALESCE(prior_organization, ''), true);
+    INSERT INTO queue_runtime.webhook_permit (login_name, transaction_id, organization_id, delivery_id)
+        VALUES (session_user, xid, organization, delivery);
+END
+$$;
+
+CREATE FUNCTION queue_runtime.enqueue_webhook_dispatch(organization uuid, delivery uuid, wait interval)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+    task_id uuid;
+    payload jsonb;
+BEGIN
+    IF organization IS NULL OR delivery IS NULL OR wait IS NULL OR wait < interval '0' THEN
+        RAISE EXCEPTION 'invalid webhook delivery identity' USING ERRCODE = '42501';
+    END IF;
+    PERFORM queue_runtime.assert_binding('webhooks.dispatch', 'enqueue', organization);
+    UPDATE queue_runtime.webhook_permit p SET used = true WHERE p.login_name = session_user
+        AND p.transaction_id = pg_current_xact_id() AND p.organization_id = organization
+        AND p.delivery_id = delivery AND NOT p.used;
+    IF NOT FOUND THEN RAISE EXCEPTION 'webhook authorization is required' USING ERRCODE = '42501'; END IF;
+    payload := jsonb_build_object('organization_id', organization, 'delivery_id', delivery);
+    task_id := gen_random_uuid();
+    INSERT INTO underway.task (id, task_queue_name, input, timeout, delay, retry_policy, canonical_organization_id, canonical_input)
+        VALUES (task_id, 'webhooks.dispatch', jsonb_build_object('job_id',task_id,'step_index',0,'step_input',payload),
+            interval '1 minute', wait, ROW(6,30000,900000,2.0)::underway.task_retry_policy, organization, payload);
+END
+$$;
+
 -- Legacy cutover. Only the migration identity (the owner) executes these routines; they are
 -- never granted to a serving login. Serving stays closed until `complete_cutover` commits.
 CREATE TABLE queue_runtime.quarantine (
@@ -780,7 +863,8 @@ CREATE FUNCTION queue_runtime.is_known_queue(queue_name text) RETURNS boolean
 LANGUAGE sql IMMUTABLE SET search_path = pg_catalog, pg_temp AS $$
     SELECT queue_runtime.is_tenant_queue(queue_name) OR queue_name IN ('pipeline.stage_entry',
         'privacy.deliver_notice', 'system.noop', 'llm.purge_rate_windows',
-        'privacy.retention_sweep', 'storage.enqueue_due_deletions', 'screening.expire_sweep')
+        'privacy.retention_sweep', 'storage.enqueue_due_deletions', 'screening.expire_sweep',
+        'webhooks.recovery', 'webhooks.retention')
 $$;
 
 -- Promote each legacy pending task whose envelope proves its identity; quarantine every

@@ -49,6 +49,7 @@ pub mod sessions;
 pub mod sso;
 pub mod stage_automation_runs;
 pub mod users;
+pub mod webhooks;
 
 /// Marks the explicit tenant filter in a query.
 const TENANT_FILTER: &str = "/*tenant*/";

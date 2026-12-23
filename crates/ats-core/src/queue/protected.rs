@@ -29,11 +29,14 @@ pub enum OrdinaryQueue {
     MessageDelivery,
     ScreeningTurn,
     ScreeningExpireSweep,
+    WebhooksDispatch,
+    WebhooksRecovery,
+    WebhooksRetention,
 }
 
 impl OrdinaryQueue {
     /// Every ordinary queue a protected worker registers at startup.
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 16] = [
         Self::Noop,
         Self::PurgeRateWindows,
         Self::DeleteObjects,
@@ -47,6 +50,9 @@ impl OrdinaryQueue {
         Self::MessageDelivery,
         Self::ScreeningTurn,
         Self::ScreeningExpireSweep,
+        Self::WebhooksDispatch,
+        Self::WebhooksRecovery,
+        Self::WebhooksRetention,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -64,6 +70,9 @@ impl OrdinaryQueue {
             Self::ScreeningTurn => "screening.turn",
             Self::ScreeningExpireSweep => "screening.expire_sweep",
             Self::StageEntry => super::STAGE_ENTRY_QUEUE,
+            Self::WebhooksDispatch => crate::webhooks::DISPATCH_QUEUE,
+            Self::WebhooksRecovery => "webhooks.recovery",
+            Self::WebhooksRetention => "webhooks.retention",
         }
     }
 }

@@ -9,6 +9,8 @@
 
 pub mod screening;
 pub mod stage_entry;
+pub mod webhook_transport;
+pub mod webhooks;
 
 use std::sync::Arc;
 
@@ -254,6 +256,7 @@ pub struct WorkerSettings {
     pub stage_entry: Option<stage_entry::StageEntrySettings>,
     /// `None` while screening messaging is not configured.
     pub screening: Option<screening::ScreeningSettings>,
+    pub webhooks: Option<webhooks::WebhookWorkerSettings>,
 }
 
 impl std::fmt::Debug for WorkerSettings {
@@ -279,6 +282,7 @@ impl WorkerSettings {
             phone_notices: None,
             stage_entry: None,
             screening: None,
+            webhooks: None,
             retention_sweep: retention_sweep_schedule(DEFAULT_RETENTION_SWEEP_SCHEDULE)
                 .expect("the default retention sweep schedule parses"),
         }
@@ -286,8 +290,8 @@ impl WorkerSettings {
 }
 
 /// The connections the started jobs hold while idle: two notification listeners per job's
-/// worker (up to 15 jobs), and an advisory lock and a listener per scheduler of a scheduled job (6).
-pub const IDLE_CONNECTIONS: u32 = 2 * 15 + 2 * 6;
+/// worker (up to 18 jobs), and an advisory lock and a listener per scheduler of a scheduled job (8).
+pub const IDLE_CONNECTIONS: u32 = 2 * 18 + 2 * 8;
 
 /// The size of the workers' own pool: the idle connections, and as many again as the API's
 /// default pool for the tasks that run.
@@ -308,6 +312,7 @@ pub struct Workers {
     deliver_notice: Option<privacy_jobs::DeliverNoticeJob>,
     stage_entry: Option<stage_entry::StageEntryJob>,
     screening: Option<screening::ScreeningJobs>,
+    webhook_queue: webhooks::DispatchQueue,
     handles: Vec<JobHandle>,
 }
 
@@ -429,10 +434,10 @@ impl Workers {
         let recover_key_notices =
             privacy_jobs::recover_key_notices_job(pool.clone(), settings.clock.clone()).await?;
         let retention_sweep = privacy_jobs::retention_sweep_job(
-            pool,
+            pool.clone(),
             sweep_organization.clone(),
             recover_key_notices.clone(),
-            settings.clock,
+            settings.clock.clone(),
         )
         .await?;
         retention_sweep
@@ -453,6 +458,13 @@ impl Workers {
         let screening = match settings.screening {
             Some(settings) => {
                 Some(screening::ScreeningJobs::build(workers_pool.clone(), settings).await?)
+            }
+            None => None,
+        };
+        let webhook_queue = webhooks::DispatchQueue::build(pool.clone()).await?;
+        let webhook_handles = match settings.webhooks {
+            Some(webhooks) => {
+                Some(webhooks::start(pool, webhooks, settings.clock, webhook_queue.clone()).await?)
             }
             None => None,
         };
@@ -478,6 +490,7 @@ impl Workers {
         if let Some(jobs) = &screening {
             handles.extend(jobs.start());
         }
+        handles.extend(webhook_handles.into_iter().flatten());
         Ok(Self {
             pool: workers_pool,
             noop,
@@ -491,6 +504,7 @@ impl Workers {
             deliver_notice,
             stage_entry,
             screening,
+            webhook_queue,
             handles,
         })
     }
@@ -546,6 +560,11 @@ impl Workers {
 
     pub fn screening(&self) -> Option<&screening::ScreeningJobs> {
         self.screening.as_ref()
+    }
+
+    /// The producer of delivery attempts.
+    pub fn webhook_queue(&self) -> &webhooks::DispatchQueue {
+        &self.webhook_queue
     }
 
     /// Stops every worker. Each one finishes the tasks it is running (up to the task timeout),

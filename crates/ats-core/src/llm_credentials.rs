@@ -50,6 +50,7 @@ pub fn key_context(organization_id: OrganizationId) -> SecretContext {
         organization_id,
         table: TABLE,
         column: KEY_COLUMN,
+        row_id: None,
     }
 }
 
@@ -463,12 +464,13 @@ pub enum StoredKeyCheckError {
 }
 
 /// The tables that hold ciphertext of `SECRETS_ENCRYPTION_KEYS`, and their columns.
-const SECRET_COLUMNS: [(&str, &str); 5] = [
+const SECRET_COLUMNS: [(&str, &str); 6] = [
     ("llm_credentials", "api_key_ciphertext"),
     ("sso_oidc_configurations", "client_secret_ciphertext"),
     ("messaging_channel_accounts", "access_secret"),
     ("messaging_channel_accounts", "webhook_secret"),
     ("messaging_channel_accounts", "verify_token"),
+    ("webhook_endpoints", "secret_ciphertext"),
 ];
 
 /// System scope (ADR 0003 §1): the key versions every stored secret names, across organizations

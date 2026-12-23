@@ -1542,6 +1542,22 @@ pub async fn run(binary: &Binary) -> String {
         )
         .await;
     assert_eq!(fcra.status, 422, "{}", fcra.body);
+
+    // Signed webhooks (ATS-014 S2). Disabled, so no event is ever sent from a parity run.
+    let endpoint = run
+        .call(
+            "the owner creates a webhook endpoint",
+            owner,
+            Method::POST,
+            "/v1/webhook-endpoints",
+            Request::json(json!({
+                "url": "https://hooks.example.com/veytor",
+                "events": ["job.approval_requested"],
+                "enabled": false,
+            })),
+        )
+        .await;
+    assert_eq!(endpoint.status, 201, "{}", endpoint.body);
     // Stops the server.
     run.server = None;
     run.out

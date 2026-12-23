@@ -1,0 +1,573 @@
+import { useState } from "react";
+
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+
+import { Monitor, Smartphone } from "lucide-react";
+import { useTranslation } from "react-i18next";
+
+import { QueryError, QueryLoading } from "@/components/shell/query-status";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { useMe } from "@/lib/access";
+import { isApiError } from "@/lib/api-client";
+import type { components } from "@/lib/api-types.gen";
+import { businessUnitQueryOptions } from "@/lib/business-units";
+import {
+  type CareerDocument,
+  type CareerLanguage,
+  type CareerRevision,
+  type CareerSettings,
+  careerHistory,
+  careerKey,
+  careerRevision,
+  careerSettings,
+  generateCareer,
+  publishCareer,
+  saveCareer,
+  saveCareerSlug,
+} from "@/lib/career-site";
+import { jobsQueryOptions } from "@/lib/jobs/api";
+import { bindToIdentity, getIdentityEpoch } from "@/lib/session";
+
+import { DocumentEditor } from "./editor";
+import { GenerateError } from "./generate-error";
+import { RolesBoard, SiteRenderer } from "./site-renderer";
+
+type Target = { id: string; expected: string | null };
+type ActionInput =
+  | { kind: "generate"; prompt: string; language: CareerLanguage; parent: string | null }
+  | { kind: "save"; document: CareerDocument; language: CareerLanguage; parent: string }
+  | { kind: "publish"; target: Target; slug?: string };
+
+type Action = ActionInput & { epoch: number };
+
+export function CareerSiteBuilder({ unitId }: { unitId: string }) {
+  const { t } = useTranslation();
+  const me = useMe();
+  const settings = useQuery(careerSettings(unitId));
+  const unit = useQuery(businessUnitQueryOptions(unitId));
+  if (settings.isPending || unit.isPending)
+    return <QueryLoading testId="career-site-loading" label={t("jobs.careerSite.loading")} />;
+  // A failed background refetch keeps the cached data and whatever is being edited. A 403 means the
+  // permission is gone, so it still replaces the builder.
+  const error = settings.error ?? unit.error;
+  if (!settings.data || !unit.data || (isApiError(error) && error.status === 403))
+    return (
+      <QueryError
+        error={error}
+        message={t("jobs.careerSite.failed")}
+        retryLabel={t("jobs.retry")}
+        onRetry={() => {
+          void settings.refetch();
+          void unit.refetch();
+        }}
+        testId="career-site-error"
+      />
+    );
+  return (
+    <Builder
+      unitId={unitId}
+      name={unit.data.branding_config.display_name ?? me?.organization.name ?? unit.data.name}
+      organizationSlug={me?.organization.slug ?? ""}
+      settings={settings.data}
+    />
+  );
+}
+
+function Builder({
+  unitId,
+  name,
+  organizationSlug,
+  settings,
+}: {
+  unitId: string;
+  name: string;
+  organizationSlug: string;
+  settings: CareerSettings;
+}) {
+  const { t, i18n } = useTranslation();
+  const client = useQueryClient();
+  const [prompt, setPrompt] = useState("");
+  const [chosenLanguage, setLanguage] = useState<CareerLanguage>();
+  const [mobile, setMobile] = useState(false);
+  const [target, setTarget] = useState<Target | null>(null);
+  const [slug, setSlug] = useState(settings.career_site_slug ?? "");
+  const [conflict, setConflict] = useState<"published" | "slugFixed" | "needsSlug" | null>(null);
+  const [notice, setNotice] = useState(false);
+  // The revision that unsaved edits started from. It outlives a newer revision made elsewhere.
+  const [editedRevision, setEditedRevision] = useState<CareerRevision | null>(null);
+  const unsaved = editedRevision !== null;
+  const revision = useQuery({
+    ...careerRevision(unitId, settings.latest_revision_id ?? ""),
+    enabled: !!settings.latest_revision_id,
+  });
+  const language = chosenLanguage ?? revision.data?.language ?? (i18n.language === "pt-BR" ? "pt-BR" : "en-US");
+  const history = useQuery(careerHistory(unitId));
+  const mutation = useMutation({
+    mutationFn: async (action: Action) => {
+      if (action.epoch !== getIdentityEpoch()) return;
+      const sameIdentity = bindToIdentity();
+      if (action.kind === "generate")
+        return generateCareer(unitId, {
+          language: action.language,
+          prompt: action.prompt,
+          parent_revision_id: action.parent,
+        });
+      if (action.kind === "save")
+        return saveCareer(unitId, {
+          language: action.language,
+          document: action.document,
+          parent_revision_id: action.parent,
+        });
+      if (action.slug) await saveCareerSlug(unitId, action.slug);
+      return sameIdentity(() => publishCareer(unitId, action.target.id, action.target.expected));
+    },
+    onSuccess: async (_result, action) => {
+      if (action.epoch !== getIdentityEpoch()) return;
+      if (action.kind === "generate") setPrompt("");
+      setTarget(null);
+      setNotice(true);
+      await client.invalidateQueries({ queryKey: careerKey(unitId) });
+      if (action.kind === "save") setEditedRevision(null);
+    },
+    onError: async (error, action) => {
+      if (action.epoch !== getIdentityEpoch()) return;
+      const conflicted = isApiError(error) && error.type.endsWith(":career-site-conflict");
+      if (!conflicted && action.kind !== "publish") return;
+      if (conflicted) setTarget(null);
+      await client.invalidateQueries({ queryKey: careerKey(unitId) });
+      if (!conflicted || action.kind !== "publish") return;
+      // One problem type covers three rules, so the reloaded settings say which one was broken.
+      const current = await client.fetchQuery(careerSettings(unitId));
+      if (action.epoch !== getIdentityEpoch()) return;
+      if (current.published_revision_id !== action.target.expected) setConflict("published");
+      else setConflict(current.career_site_slug ? "slugFixed" : "needsSlug");
+    },
+  });
+  const busy = mutation.isPending;
+  // The slug is saved on its own before the publish, and only that write answers with a plain conflict.
+  const slugTaken =
+    mutation.variables?.kind === "publish" && isApiError(mutation.error) && mutation.error.type.endsWith(":conflict");
+  const writeError = t(slugTaken ? "jobs.careerSite.slugTaken" : "jobs.careerSite.writeFailed");
+  function submit(action: ActionInput) {
+    setConflict(null);
+    setNotice(false);
+    mutation.mutate({ ...action, epoch: getIdentityEpoch() });
+  }
+  function confirm(id: string) {
+    mutation.reset();
+    setTarget({ id, expected: settings.published_revision_id });
+    setSlug(settings.career_site_slug ?? "");
+  }
+  const published = history.data?.find((item) => item.id === settings.published_revision_id);
+  const editing = editedRevision ?? revision.data;
+  const outdated = unsaved && editedRevision.id !== settings.latest_revision_id && !busy;
+  const address = settings.public_url ?? `${window.location.origin}/careers/${organizationSlug}/${slug}`;
+  return (
+    <div className="grid gap-5" data-testid="career-site-builder">
+      <header className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="font-display text-2xl font-semibold">{t("nav.settingsCareerSite")}</h1>
+          <p className="text-muted-foreground text-sm">{t("jobs.careerSite.builderDescription")}</p>
+        </div>
+        <a href="#career-preview" className="text-sm underline underline-offset-4 xl:hidden">
+          {t("jobs.careerSite.preview")}
+        </a>
+        <Button
+          disabled={busy || unsaved || !revision.data || revision.data.id === settings.published_revision_id}
+          onClick={() => revision.data && confirm(revision.data.id)}
+          data-testid="career-publish"
+        >
+          {t("jobs.careerSite.publish")}
+        </Button>
+      </header>
+      {settings.public_url && settings.published_revision_id && (
+        <a
+          className="text-foreground text-sm break-all underline"
+          href={settings.public_url}
+          target="_blank"
+          rel="noreferrer"
+          data-testid="career-public-link"
+        >
+          {settings.public_url}
+        </a>
+      )}
+      {conflict ? (
+        <div role="alert" className="bg-warning-subtle rounded-md border p-3 text-sm" data-testid="career-conflict">
+          {t(`jobs.careerSite.conflicts.${conflict}`)}
+          {conflict === "published" && published?.published_at && (
+            <p className="mt-1 break-words" data-testid="career-conflict-revision">
+              {t("jobs.careerSite.publishedNow", { revision: published.prompt ?? t("jobs.careerSite.manual") })}{" "}
+              <span className="font-mono">{new Date(published.published_at).toLocaleString(i18n.language)}</span>
+            </p>
+          )}
+        </div>
+      ) : (
+        mutation.isError &&
+        (mutation.variables.kind === "generate" ? (
+          <GenerateError error={mutation.error} />
+        ) : (
+          <p role="alert" className="text-destructive rounded-md border p-3 text-sm" data-testid="career-error">
+            {writeError}
+          </p>
+        ))
+      )}
+      {notice && !busy && (
+        <p role="status" className="text-foreground text-sm">
+          {t("jobs.careerSite.saved")}
+        </p>
+      )}
+      <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(260px,1fr)_minmax(0,2fr)]">
+        <div className="bg-card grid content-start gap-4 rounded-md border p-4">
+          <h2 className="font-display text-lg font-semibold">{t("jobs.careerSite.chat")}</h2>
+          <ol className="grid max-h-72 gap-3 overflow-y-auto" data-testid="career-prompt-history">
+            {revision.data?.prompt_history.map((entry, index) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: Immutable history entries have no ID.
+              <li key={`${entry.at}:${index}`} className="rounded-md border p-3 text-sm">
+                <p className="text-muted-foreground font-mono text-xs">
+                  {new Date(entry.at).toLocaleString(i18n.language)}
+                </p>
+                <p className="mt-1 break-words whitespace-pre-wrap">{entry.prompt}</p>
+              </li>
+            ))}
+          </ol>
+          <form
+            className="grid gap-3"
+            onSubmit={(event) => {
+              event.preventDefault();
+              submit({ kind: "generate", prompt: prompt.trim(), language, parent: settings.latest_revision_id });
+            }}
+          >
+            <label className="grid gap-1 text-sm">
+              {t("jobs.careerSite.language")}
+              <select
+                value={language}
+                onChange={(event) => setLanguage(event.target.value === "pt-BR" ? "pt-BR" : "en-US")}
+                className="bg-background rounded-md border p-2"
+                disabled={busy}
+              >
+                <option value="en-US">{t("jobs.careerSite.english")}</option>
+                <option value="pt-BR">{t("jobs.careerSite.portuguese")}</option>
+              </select>
+            </label>
+            <label htmlFor="career-prompt" className="grid gap-1 text-sm">
+              {t("jobs.careerSite.prompt")}
+              <Textarea
+                value={prompt}
+                onChange={(event) => setPrompt(event.target.value)}
+                maxLength={2000}
+                required
+                disabled={busy}
+                data-testid="career-prompt"
+                id="career-prompt"
+              />
+            </label>
+            <Button disabled={busy || unsaved || !prompt.trim()} data-testid="career-generate" type="submit">
+              {busy
+                ? t("jobs.careerSite.working")
+                : t(settings.latest_revision_id ? "jobs.careerSite.refine" : "jobs.careerSite.generate")}
+            </Button>
+          </form>
+          {outdated && (
+            <p role="status" className="bg-warning-subtle rounded-md border p-3 text-sm" data-testid="career-outdated">
+              {t("jobs.careerSite.outdated")}
+            </p>
+          )}
+          {editing && (
+            <ManualEditor
+              key={editing.id}
+              revision={editing}
+              busy={busy}
+              onDirty={(dirty) => setEditedRevision(dirty ? editing : null)}
+              save={(document) => submit({ kind: "save", document, parent: editing.id, language: editing.language })}
+            />
+          )}
+        </div>
+        <div id="career-preview" className="bg-card min-w-0 rounded-md border">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b p-3">
+            <h2 className="font-display font-semibold">{t("jobs.careerSite.preview")}</h2>
+            <div className="flex gap-1">
+              <Button
+                size="sm"
+                variant={mobile ? "outline" : "secondary"}
+                aria-pressed={!mobile}
+                onClick={() => setMobile(false)}
+                data-testid="career-desktop"
+              >
+                <Monitor size={16} strokeWidth={1.75} aria-hidden="true" />
+                {t("jobs.careerSite.desktop")}
+              </Button>
+              <Button
+                size="sm"
+                variant={mobile ? "secondary" : "outline"}
+                aria-pressed={mobile}
+                onClick={() => setMobile(true)}
+                data-testid="career-mobile"
+              >
+                <Smartphone size={16} strokeWidth={1.75} aria-hidden="true" />
+                {t("jobs.careerSite.mobile")}
+              </Button>
+            </div>
+          </div>
+          <div className="overflow-auto p-3" data-testid="career-preview">
+            {revision.data ? (
+              <div
+                className={
+                  mobile
+                    ? "mx-auto w-[390px] overflow-hidden rounded-md border"
+                    : "w-full overflow-hidden rounded-md border"
+                }
+                data-testid="career-preview-frame"
+              >
+                <SiteRenderer
+                  blocks={revision.data.document.blocks}
+                  theme={{
+                    ...revision.data.document.theme,
+                    palette: revision.data.palette,
+                    surfaces: settings.surfaces,
+                  }}
+                  language={revision.data.language}
+                  name={name}
+                  roles={(filters) => (
+                    <PreviewRoles
+                      unitId={unitId}
+                      organizationSlug={organizationSlug}
+                      filters={filters}
+                      language={revision.data.language}
+                    />
+                  )}
+                />
+              </div>
+            ) : settings.latest_revision_id ? (
+              revision.isError ? (
+                <QueryError
+                  error={revision.error}
+                  message={t("jobs.careerSite.failed")}
+                  retryLabel={t("jobs.retry")}
+                  onRetry={() => void revision.refetch()}
+                  testId="career-revision-error"
+                />
+              ) : (
+                <QueryLoading testId="career-revision-loading" label={t("jobs.careerSite.loading")} />
+              )
+            ) : (
+              <p className="text-muted-foreground p-8 text-sm">{t("jobs.careerSite.emptyPreview")}</p>
+            )}
+          </div>
+        </div>
+      </div>
+      <section className="bg-card grid gap-3 rounded-md border p-4" data-testid="career-history">
+        <h2 className="font-display text-lg font-semibold">{t("jobs.careerSite.history")}</h2>
+        {history.isError ? (
+          <QueryError
+            error={history.error}
+            message={t("jobs.careerSite.failed")}
+            retryLabel={t("jobs.retry")}
+            onRetry={() => void history.refetch()}
+            testId="career-history-error"
+          />
+        ) : history.isPending ? (
+          <QueryLoading testId="career-history-loading" label={t("jobs.careerSite.loading")} />
+        ) : (
+          <ul className="divide-y">
+            {history.data.map((item) => (
+              <li
+                key={item.id}
+                className="flex flex-wrap justify-between gap-3 py-3"
+                data-testid={`career-revision-${item.id}`}
+              >
+                <div className="min-w-0 flex-1">
+                  <p className="font-medium break-words">{item.prompt ?? t("jobs.careerSite.manual")}</p>
+                  <p className="text-muted-foreground font-mono text-xs">
+                    {t(`jobs.careerSite.status.${item.status}`)} ·{" "}
+                    {new Date(item.created_at).toLocaleString(i18n.language)}
+                  </p>
+                </div>
+                {item.status !== "published" && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={busy || unsaved}
+                    onClick={() => confirm(item.id)}
+                    data-testid={`career-publish-${item.id}`}
+                  >
+                    {t(item.status === "archived" ? "jobs.careerSite.rollback" : "jobs.careerSite.publishVersion")}
+                  </Button>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+      <Dialog
+        open={!!target}
+        onOpenChange={(open) => {
+          if (!open && !busy) setTarget(null);
+        }}
+      >
+        {target && (
+          <DialogContent className="top-1/2 max-h-[90dvh] -translate-y-1/2 overflow-auto p-5">
+            <DialogTitle>{t("jobs.careerSite.confirmPublish")}</DialogTitle>
+            <DialogDescription>{t("jobs.careerSite.confirmDescription")}</DialogDescription>
+            {mutation.isError && (
+              <p role="alert" className="text-destructive text-sm" data-testid="career-publish-error">
+                {writeError}
+              </p>
+            )}
+            <form
+              className="grid gap-3"
+              onSubmit={(event) => {
+                event.preventDefault();
+                submit({ kind: "publish", target, slug: !settings.career_site_slug ? slug : undefined });
+              }}
+            >
+              {!settings.career_site_slug && (
+                <label htmlFor="career-slug" className="grid gap-1 text-sm">
+                  {t("jobs.careerSite.slug")}
+                  <Input
+                    required
+                    minLength={3}
+                    maxLength={63}
+                    pattern={"[a-z0-9][a-z0-9\\-]{1,61}[a-z0-9]"}
+                    value={slug}
+                    onChange={(event) => setSlug(event.target.value)}
+                    disabled={busy}
+                    data-testid="career-slug"
+                    id="career-slug"
+                  />
+                </label>
+              )}
+              <p className="font-mono text-sm break-all" data-testid="career-publish-address">
+                {address}
+              </p>
+              <div className="flex justify-end gap-2">
+                <Button variant="outline" type="button" disabled={busy} onClick={() => setTarget(null)}>
+                  {t("jobs.careerSite.cancel")}
+                </Button>
+                <Button disabled={busy || slug === "jobs"} type="submit" data-testid="career-confirm-publish">
+                  {t("jobs.careerSite.publish")}
+                </Button>
+              </div>
+            </form>
+          </DialogContent>
+        )}
+      </Dialog>
+    </div>
+  );
+}
+
+function ManualEditor({
+  revision,
+  busy,
+  save,
+  onDirty,
+}: {
+  revision: CareerRevision;
+  busy: boolean;
+  save: (document: CareerDocument) => void;
+  onDirty: (dirty: boolean) => void;
+}) {
+  const { t } = useTranslation();
+  const [document, setDocument] = useState(revision.document);
+  const dirty = JSON.stringify(document) !== JSON.stringify(revision.document);
+  function change(next: CareerDocument) {
+    setDocument(next);
+    onDirty(JSON.stringify(next) !== JSON.stringify(revision.document));
+  }
+  return (
+    <div className="border-t pt-3">
+      <h2 className="font-display font-semibold">{t("jobs.careerSite.manual")}</h2>
+      {revision.palette.adjusted && (
+        <div role="status" className="grid gap-1 rounded-md border p-3 text-sm" data-testid="career-color-adjustment">
+          <p>{t("jobs.careerSite.adjusted")}</p>
+          <p className="font-mono">
+            {t("jobs.careerSite.requested")} {revision.document.theme.brand_primary_color}
+          </p>
+          <p className="font-mono">
+            {t("jobs.careerSite.applied")} {revision.palette.primary}
+          </p>
+        </div>
+      )}
+      <details className="mt-3">
+        <summary className="cursor-pointer text-sm" data-testid="career-edit-document">
+          {t("jobs.careerSite.editDocument")}
+        </summary>
+        <form
+          className="mt-3 grid gap-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            save(document);
+          }}
+        >
+          <DocumentEditor document={document} onChange={change} disabled={busy} />
+          <Button type="submit" disabled={busy || !dirty} data-testid="career-save">
+            {t("jobs.careerSite.saveRevision")}
+          </Button>
+          {dirty && (
+            <Button
+              variant="outline"
+              type="button"
+              disabled={busy}
+              onClick={() => change(revision.document)}
+              data-testid="career-discard"
+            >
+              {t("jobs.careerSite.discard")}
+            </Button>
+          )}
+        </form>
+      </details>
+    </div>
+  );
+}
+
+function PreviewRoles({
+  unitId,
+  organizationSlug,
+  filters,
+  language,
+}: {
+  unitId: string;
+  organizationSlug: string;
+  filters: components["schemas"]["CareerSiteRoleFilters"];
+  language: CareerLanguage;
+}) {
+  const { t } = useTranslation();
+  const query = useQuery(jobsQueryOptions(unitId, "open"));
+  const [country, setCountry] = useState("");
+  const [department, setDepartment] = useState("");
+  const jobs = query.data?.items ?? [];
+  const facets = {
+    countries: [...new Set(jobs.map((job) => job.location.country_code))].sort(),
+    departments: [...new Set(jobs.flatMap((job) => (job.department ? [job.department] : [])))].sort(),
+  };
+  return (
+    <RolesBoard
+      jobs={jobs.filter(
+        (job) => (!country || job.location.country_code === country) && (!department || job.department === department),
+      )}
+      facets={facets}
+      filters={filters}
+      country={country}
+      department={department}
+      onCountry={setCountry}
+      onDepartment={setDepartment}
+      preview
+      language={language}
+      organizationSlug={organizationSlug}
+    >
+      {query.isError ? (
+        <QueryError
+          error={query.error}
+          message={t("jobs.careerSite.failed")}
+          retryLabel={t("jobs.retry")}
+          onRetry={() => void query.refetch()}
+          testId="career-preview-jobs-error"
+        />
+      ) : query.isPending ? (
+        <QueryLoading testId="career-preview-jobs-loading" label={t("jobs.careerSite.loading")} />
+      ) : undefined}
+    </RolesBoard>
+  );
+}

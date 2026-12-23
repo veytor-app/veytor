@@ -87,7 +87,7 @@ export function JobEditor({ businessUnitId, job, unitCurrency, transitioning, wo
 
   const mutation = useMutation({
     mutationFn: (values: JobFormValues) =>
-      saveJob(queryClient, businessUnitId, job.id, updateJobBody(values), openingsBody(values, job)),
+      saveJob(queryClient, businessUnitId, job.id, updateJobBody(values, job), openingsBody(values, job)),
     onSuccess: (saved, values) => {
       // Without a salary the job body states no currency: keep the one the person chose.
       form.reset(jobFormValues(saved, saved.salary ? unitCurrency : values.currency));
@@ -203,6 +203,15 @@ function BasicsSection() {
 
   return (
     <EditorSection testId="job-section-basics" title={t("jobs.editor.sections.basics")}>
+      <FieldShell
+        testId="job-department"
+        label={t("jobs.editor.fields.department")}
+        error={errorText(errors.department?.message)}
+      >
+        {(props) => (
+          <Input {...props} data-testid="field-job-department" autoComplete="off" {...register("department")} />
+        )}
+      </FieldShell>
       <FieldShell testId="job-title" label={t("jobs.editor.fields.title")} error={errorText(errors.title?.message)}>
         {(props) => <Input {...props} data-testid="field-job-title" autoComplete="off" {...register("title")} />}
       </FieldShell>

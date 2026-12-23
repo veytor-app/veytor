@@ -48,6 +48,9 @@ export function JobDetails({ job, openingActions }: { job: Job; openingActions?:
     <div data-testid="job-details" className="flex flex-col gap-6">
       <EditorSection testId="job-details-basics" title={t("jobs.editor.sections.basics")}>
         <dl className="grid gap-4 sm:grid-cols-3">
+          <Detail testId="job-details-department" term={t("jobs.editor.fields.department")}>
+            {job.department ?? <NotSet />}
+          </Detail>
           <Detail testId="job-details-language" term={t("jobs.editor.fields.language")}>
             {labels.language(job.language)}
           </Detail>
