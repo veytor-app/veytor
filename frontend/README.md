@@ -28,7 +28,7 @@ E2E runs every scenario in four projects: `en-US-light`, `en-US-dark`, `pt-BR-li
 
 Copy `.env.example` to `.env.local` to override it. `VITE_API_BASE_URL` is the base URL of the Veytor API, absolute or a path on the app's origin. When it is unset, the API client sends requests to the app's own origin. Vite inlines it at build time.
 
-The app and the API share one origin (ADR 0003 §3): `vite dev` and `vite preview` forward `/v1` and everything under it, `/healthz`, `/readyz`, and `/openapi.json` to the API at `API_BASE_URL`, or at `http://127.0.0.1:$API_PORT` (default port `8080`), with `Origin`, `Cookie`, and `Set-Cookie` unchanged and CORS off (`scripts/api-proxy.ts`). Set the API's `PUBLIC_ORIGIN` to the Vite server's origin, for example `http://localhost:3000`, so its `Origin` check accepts sign-in.
+The app and the API share one origin (ADR 0003 §3): `vite dev` and `vite preview` forward `/v1` and everything under it, `/healthz`, `/readyz`, `/openapi.json`, and `/mcp` to the API at `API_BASE_URL`, or at `http://127.0.0.1:$API_PORT` (default port `8080`), with `Origin`, `Cookie`, and `Set-Cookie` unchanged and CORS off (`scripts/api-proxy.ts`). Set the API's `PUBLIC_ORIGIN` to the Vite server's origin, for example `http://localhost:3000`, so its `Origin` check accepts sign-in.
 
 Sessions (`src/lib/session.ts`): every app-shell route checks `GET /v1/me` before it renders and sends a signed-out visitor to `/auth/sign-in?redirect=<path>`; a `401 unauthenticated` from any API call while signed in does the same, once. There is no sign-up page: accounts come from `ats-api bootstrap` and, later, invitations.
 

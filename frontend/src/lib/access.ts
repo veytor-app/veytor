@@ -24,6 +24,7 @@ export type OrgPermission =
   | "privacy.read"
   | "privacy.manage"
   | "messaging.manage"
+  | "mcp_keys.manage_own"
   | "webhooks.manage";
 
 /** Permissions checked in one business unit (spec §6.2). */
@@ -41,8 +42,11 @@ export type UnitPermission =
   | "interviews.feedback.write"
   | "screening.read";
 
-/** What a page needs: an organization permission, or a permission in the active business unit. */
-export type PageAccess = { org: OrgPermission } | { unit: UnitPermission };
+/**
+ * What a page needs: an organization permission, any one of several, or a permission in the active
+ * business unit.
+ */
+export type PageAccess = { org: OrgPermission } | { anyOrg: readonly OrgPermission[] } | { unit: UnitPermission };
 
 export function hasOrgPermission(me: Session | undefined, permission: OrgPermission): boolean {
   return me?.permissions.organization.includes(permission) ?? false;
@@ -67,6 +71,9 @@ export function canAccess(
 ): boolean {
   if (!access) {
     return me != null;
+  }
+  if ("anyOrg" in access) {
+    return access.anyOrg.some((permission) => hasOrgPermission(me, permission));
   }
   return "org" in access ? hasOrgPermission(me, access.org) : hasUnitPermission(me, activeBusinessUnitId, access.unit);
 }
