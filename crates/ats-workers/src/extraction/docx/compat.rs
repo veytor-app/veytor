@@ -87,13 +87,11 @@ fn branch<'a, 'input>(alternate: Node<'a, 'input>) -> Option<Node<'a, 'input>> {
 /// Whether `mc:Ignorable` on `element` or an ancestor lists `namespace`.
 fn is_ignorable(element: Node<'_, '_>, namespace: &str) -> bool {
     element.ancestors().any(|scope| {
-        scope
-            .attribute((MC, "Ignorable"))
-            .is_some_and(|prefixes| {
-                prefixes
-                    .split_whitespace()
-                    .any(|prefix| scope.lookup_namespace_uri(Some(prefix)) == Some(namespace))
-            })
+        scope.attribute((MC, "Ignorable")).is_some_and(|prefixes| {
+            prefixes
+                .split_whitespace()
+                .any(|prefix| scope.lookup_namespace_uri(Some(prefix)) == Some(namespace))
+        })
     })
 }
 

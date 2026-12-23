@@ -74,6 +74,8 @@ stored_names! {
 pub const MIN_CONTRAST_RATIO: f64 = 1.5;
 pub const MIN_EFFECTIVE_SIZE_PT: f64 = 4.0;
 pub const MIN_HORIZONTAL_SCALE: f64 = 0.20;
+/// Text painted with less than this alpha is hidden (§6.2).
+pub const MIN_OPACITY: f64 = 0.10;
 
 /// One entry of `resume_parses.page_map`: a page's span in the source text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

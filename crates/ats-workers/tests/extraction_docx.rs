@@ -187,8 +187,11 @@ fn alternate_content_is_read_as_word_renders_it() {
         )
     };
     let fallback = |text: &str| format!("<mc:Fallback>{}</mc:Fallback>", run("", text));
-    let alternate =
-        |branches: String| paragraph(&format!("<mc:AlternateContent>{branches}</mc:AlternateContent>"));
+    let alternate = |branches: String| {
+        paragraph(&format!(
+            "<mc:AlternateContent>{branches}</mc:AlternateContent>"
+        ))
+    };
     let body = alternate(choice("x", "Unknown ") + &fallback("Fallback"))
         + &alternate(choice("w14", "First") + &choice("w14", " Second") + &fallback(" Else"))
         // Every namespace a choice requires must be understood.
@@ -201,5 +204,103 @@ fn ignorable_content_is_dropped_unless_its_content_is_processed() {
     let body = paragraph(&(run("", "Seen") + &format!("<x:note>{}</x:note>", run("", " dropped"))))
         + &paragraph(&format!("<x:wrap>{}</x:wrap>", run("", "Processed")));
     let attributes = r#"mc:Ignorable="x" mc:ProcessContent="x:wrap""#;
-    assert_eq!(extract_body(attributes, &body).source_text, "Seen\nProcessed");
+    assert_eq!(
+        extract_body(attributes, &body).source_text,
+        "Seen\nProcessed"
+    );
+}
+
+fn theme() -> String {
+    let color = |name: &str, hex: &str| format!(r#"<a:{name}><a:srgbClr val="{hex}"/></a:{name}>"#);
+    format!(
+        r#"<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:themeElements><a:clrScheme name="t">{}{}{}{}</a:clrScheme></a:themeElements></a:theme>"#,
+        r#"<a:dk1><a:sysClr val="windowText" lastClr="000000"/></a:dk1>"#,
+        r#"<a:lt1><a:sysClr val="window" lastClr="FFFFFF"/></a:lt1>"#,
+        color("dk2", "1F3A5F"),
+        color("accent1", "4472C4"),
+    )
+}
+
+/// The paragraphs of `body` as a package with a theme and, when given, document settings.
+fn extract_themed(background: &str, body: &str, settings: &str) -> docx::Extraction {
+    let document = format!(
+        r#"<w:document xmlns:w="{W}" {NAMESPACES}>{background}<w:body>{}{body}</w:body></w:document>"#,
+        paragraph(&run(r#"<w:color w:val="808080"/>"#, "Seen")),
+    );
+    let settings = format!(r#"<w:settings xmlns:w="{W}">{settings}</w:settings>"#);
+    docx::extract(&package(&[
+        ("word/document.xml", &document),
+        ("word/theme/theme1.xml", &theme()),
+        ("word/settings.xml", &settings),
+    ]))
+    .unwrap()
+}
+
+fn text_fill(color: &str, alpha: u32) -> String {
+    format!(
+        r#"<w14:textFill><w14:solidFill><w14:srgbClr w14:val="{color}"><w14:alpha w14:val="{alpha}"/></w14:srgbClr></w14:solidFill></w14:textFill>"#
+    )
+}
+
+fn assert_seen(properties: &str, shown: bool) {
+    let body = paragraph(&run(properties, "Secret"));
+    let extraction = extract_themed("", &body, "");
+    let expected = if shown { "Seen\nSecret" } else { "Seen" };
+    assert_eq!(extraction.source_text, expected, "{properties}");
+}
+
+#[test]
+fn theme_colours_are_judged_as_resolved() {
+    assert_seen(
+        r#"<w:color w:val="000000" w:themeColor="background1"/>"#,
+        false,
+    );
+    assert_seen(
+        r#"<w:color w:val="000000" w:themeColor="text2" w:themeTint="05"/>"#,
+        false,
+    );
+    assert_seen(r#"<w:color w:val="FFFFFF" w:themeColor="text2"/>"#, true);
+    assert_seen(
+        r#"<w:color w:themeColor="accent1" w:themeShade="BF"/>"#,
+        true,
+    );
+    // A theme fill under the run is the background.
+    assert_seen(
+        r#"<w:color w:val="FFFFFF"/><w:shd w:val="clear" w:fill="FFFFFF" w:themeFill="text2"/>"#,
+        true,
+    );
+}
+
+#[test]
+fn text_effects_replace_the_colour() {
+    let white = r#"<w:color w:val="FFFFFF"/>"#;
+    let outline = |color: &str| {
+        format!(
+            r#"<w14:textOutline w14:w="9525"><w14:solidFill><w14:srgbClr w14:val="{color}"/></w14:solidFill></w14:textOutline>"#
+        )
+    };
+    let no_fill = "<w14:textFill><w14:noFill/></w14:textFill>";
+    assert_seen(&text_fill("000000", 0), false);
+    assert_seen(&text_fill("000000", 12_000), false);
+    assert_seen(&(white.to_owned() + &text_fill("000000", 100_000)), true);
+    assert_seen(no_fill, false);
+    assert_seen(&format!("{no_fill}{}", outline("FEFEFE")), false);
+    assert_seen(&format!("{no_fill}{}", outline("202020")), true);
+    // A gradient is judged by its most legible stop.
+    let gradient = |second: &str| {
+        format!(
+            r#"<w14:textFill><w14:gradFill><w14:gsLst><w14:gs w14:pos="0"><w14:srgbClr w14:val="FFFFFF"/></w14:gs><w14:gs w14:pos="100000"><w14:schemeClr w14:val="{second}"/></w14:gs></w14:gsLst></w14:gradFill></w14:textFill>"#
+        )
+    };
+    assert_seen(&gradient("tx1"), true);
+    assert_seen(&gradient("bg1"), false);
+}
+
+#[test]
+fn the_page_background_counts_only_when_word_displays_it() {
+    let background = r#"<w:background w:color="000000"/>"#;
+    let body = paragraph(&run(r#"<w:color w:val="FFFFFF"/>"#, "Secret"));
+    let shown = extract_themed(background, &body, "<w:displayBackgroundShape/>");
+    assert_eq!(shown.source_text, "Seen\nSecret");
+    assert_eq!(extract_themed(background, &body, "").source_text, "Seen");
 }
