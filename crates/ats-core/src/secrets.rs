@@ -14,6 +14,7 @@ use std::fmt;
 use base64::Engine as _;
 use ring::aead::{AES_256_GCM, Aad, LessSafeKey, NONCE_LEN, Nonce, UnboundKey};
 use ring::rand::{SecureRandom, SystemRandom};
+use uuid::Uuid;
 
 use crate::config::{ConfigError, env_lookup, lookup_var};
 use crate::ids::OrganizationId;
@@ -33,15 +34,22 @@ pub struct SecretContext {
     pub organization_id: OrganizationId,
     pub table: &'static str,
     pub column: &'static str,
+    /// The row, when a ciphertext must not decrypt in another row of the same column. `None`
+    /// for one secret per organization.
+    pub row_id: Option<Uuid>,
 }
 
 impl SecretContext {
     fn associated_data(&self) -> Vec<u8> {
-        format!(
+        let mut data = format!(
             "talvoro-secret:v1:{}:{}:{}",
             self.organization_id, self.table, self.column
-        )
-        .into_bytes()
+        );
+        if let Some(row) = self.row_id {
+            data.push(':');
+            data.push_str(&row.to_string());
+        }
+        data.into_bytes()
     }
 }
 
@@ -236,6 +244,7 @@ mod tests {
             organization_id,
             table: "llm_credentials",
             column: "api_key_ciphertext",
+            row_id: None,
         }
     }
 

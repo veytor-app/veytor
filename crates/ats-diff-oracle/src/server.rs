@@ -49,6 +49,11 @@ impl Binary {
                 "IDENTITY_DIGEST_KEY",
                 "dGFsdm9yby10ZXN0LWlkZW50aXR5LWRpZ2VzdC1rZXk=",
             )
+            // Encrypts the webhook signing secrets.
+            .env(
+                "SECRETS_ENCRYPTION_KEYS",
+                "1:dGFsdm9yby10ZXN0LWlkZW50aXR5LWRpZ2VzdC1rZXk=",
+            )
             .env("RUST_LOG", "info")
             .env("NO_COLOR", "1");
         if let Some(base_url) = email_api {
