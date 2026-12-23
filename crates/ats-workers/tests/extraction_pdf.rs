@@ -502,6 +502,17 @@ fn a_letter_with_a_tiny_outline_is_hidden() {
 
 /// A page with `Seen` and one annotation that shows `Secret` in the box `rect`.
 fn annotated(subtype: &str, flags: i64, rect: [i64; 4]) -> ats_workers::extraction::Extraction {
+    let text = "BT /F1 12 Tf 5 10 Td (Secret) Tj ET";
+    annotated_with(subtype, flags, rect, text)
+}
+
+/// The same, with the appearance `content`.
+fn annotated_with(
+    subtype: &str,
+    flags: i64,
+    rect: [i64; 4],
+    content: &str,
+) -> ats_workers::extraction::Extraction {
     let mut document = Document::load_mem(&self::document(&[SEEN], states)).unwrap();
     let font = document.add_object(dictionary! {
         "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica",
@@ -513,7 +524,7 @@ fn annotated(subtype: &str, flags: i64, rect: [i64; 4]) -> ats_workers::extracti
             "BBox" => vec![0.into(), 0.into(), 100.into(), 30.into()],
             "Resources" => dictionary! { "Font" => dictionary! { "F1" => font } },
         },
-        b"BT /F1 12 Tf 5 10 Td (Secret) Tj ET".to_vec(),
+        content.as_bytes().to_vec(),
     ));
     let annotation = document.add_object(dictionary! {
         "Type" => "Annot", "Subtype" => subtype, "F" => flags,
@@ -549,6 +560,17 @@ fn an_annotation_shown_over_text_is_a_limit() {
     assert_eq!(shown.unchecked, [(1, HiddenTextLimit::AnnotationOverText)]);
     let not_shown = annotated("FreeText", 2, OVER);
     assert!(not_shown.unchecked.is_empty(), "{:?}", not_shown.unchecked);
+    // A box or a line alone covers text as well as words do.
+    for content in ["1 g 0 0 100 30 re f", "1 G 30 w 0 15 m 100 15 l S"] {
+        let shape = annotated_with("Square", 0, OVER, content);
+        assert_eq!(
+            shape.unchecked,
+            [(1, HiddenTextLimit::AnnotationOverText)],
+            "{content}"
+        );
+    }
+    let empty = annotated_with("Link", 0, OVER, "q Q");
+    assert!(empty.unchecked.is_empty(), "{:?}", empty.unchecked);
 }
 
 #[test]

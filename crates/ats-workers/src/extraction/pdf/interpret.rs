@@ -191,6 +191,8 @@ pub(super) struct Reader<'a> {
     page: PageContent,
     order: usize,
     characters: usize,
+    /// The strings, shapes and images drawn, seen or not.
+    drawn: usize,
 }
 
 fn numbers(objects: &[Object]) -> Vec<f64> {
@@ -212,6 +214,7 @@ impl<'a> Reader<'a> {
             page: PageContent::default(),
             order: 0,
             characters: 0,
+            drawn: 0,
         };
         reader.off = reader.groups_off();
         reader
@@ -421,9 +424,10 @@ impl<'a> Reader<'a> {
             inner.ctm = Matrix([sx, 0.0, 0.0, sy, left - x0 * sx, bottom - y0 * sy]);
             let widget = annotation.get(b"Subtype").ok().and_then(name) == Some(b"Widget");
             inner.concealed = !widget || flags & PRINT == 0 || flags & (HIDDEN | NO_VIEW) != 0;
-            let before = (self.page.glyphs.len(), self.page.fills.len());
+            let before = self.drawn;
             self.form(stream, &Dictionary::new(), inner, 1)?;
-            let drawn = before != (self.page.glyphs.len(), self.page.fills.len());
+            // Also what is concealed here: an annotation's text is hidden, not what it covers.
+            let drawn = self.drawn > before;
             let area = Path::of_quad(Matrix::IDENTITY.quad(left, bottom, right, top));
             if drawn
                 && flags & (HIDDEN | NO_VIEW) == 0
@@ -595,6 +599,7 @@ impl<'a> Reader<'a> {
         color: Option<Rgb>,
         soft_mask: bool,
     ) -> Result<(), ExtractError> {
+        self.drawn += 1;
         if state.concealed {
             return Ok(());
         }
@@ -726,6 +731,10 @@ impl<'a> Reader<'a> {
                     painted.0.retain(|subpath| subpath.len() > 2);
                     points = 0;
                     let clip = std::mem::take(&mut clip_next).then(|| painted.clone());
+                    // A stroked line covers no area here, but it is drawn.
+                    if matches!(operator, "S" | "s") {
+                        self.drawn += 1;
+                    }
                     if !matches!(operator, "S" | "s" | "n") && !painted.0.is_empty() {
                         let color = state.fill;
                         self.fill(painted, &state, color, false)?;
@@ -866,6 +875,7 @@ impl<'a> Reader<'a> {
         let Some(font) = state.font.clone() else {
             return Ok(());
         };
+        self.drawn += 1;
         let size = state.font_size;
         let scale = state.horizontal_scale;
         for code in font.codes(bytes) {
