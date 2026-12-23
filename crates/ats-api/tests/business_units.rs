@@ -600,7 +600,7 @@ async fn the_role_matrix_is_published_read_only() {
         ])
     );
     let permissions = roles["permissions"].as_array().unwrap();
-    assert_eq!(permissions.len(), 28);
+    assert_eq!(permissions.len(), 30);
     assert_eq!(
         permissions[0],
         json!({
@@ -659,6 +659,25 @@ async fn the_role_matrix_is_published_read_only() {
         json!(["owner", "admin"])
     );
     assert_eq!(privacy("privacy.manage")["api_key_grants"], json!([]));
+    // Async screening spec §7.1: `messaging.manage` holds provider secrets, so owners and admins
+    // only and never a key; `screening.read` never reaches a client reviewer.
+    assert_eq!(
+        privacy("messaging.manage"),
+        json!({
+            "id": "messaging.manage", "scope": "organization",
+            "organization_roles": ["owner", "admin"], "business_unit_roles": [],
+            "api_key_grants": [],
+        })
+    );
+    assert_eq!(
+        privacy("screening.read"),
+        json!({
+            "id": "screening.read", "scope": "business_unit",
+            "organization_roles": ["owner", "admin"],
+            "business_unit_roles": ["recruiter", "hiring_manager"],
+            "api_key_grants": ["admin", "recruiter", "hiring_manager"],
+        })
+    );
     let sso = permissions
         .iter()
         .find(|p| p["id"] == "sso.manage")

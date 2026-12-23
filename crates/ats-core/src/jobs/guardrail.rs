@@ -114,6 +114,27 @@ impl JobGuardrail {
         )
     }
 
+    /// Checks free texts that are not a job's content, with the phrase rules of the job's
+    /// `language` and `country`: the baseline and the country's pack, as [`Self::check`] runs
+    /// them on a field of the same `kind`. Pay and location rules do not apply. Findings are in
+    /// the order of `fields`, each field's by `start`, then rule ID.
+    ///
+    /// The screening questions use it (async screening spec §7.4): each question, criterion, and
+    /// follow-up is checked as a [`FieldKind::KnockoutQuestion`], so it meets the rules of scope
+    /// `all` and the knockout rules.
+    pub fn check_fields(
+        fields: &[CheckedField<'_>],
+        language: JobLanguage,
+        country: CountryCode,
+    ) -> Vec<Finding> {
+        let pack = CountryPackRegistry::for_country(country);
+        let phrases = phrase_sets(pack);
+        fields
+            .iter()
+            .flat_map(|field| phrase_findings(field, language, &phrases))
+            .collect()
+    }
+
     /// Checks one free text that is not part of a job, such as a search query (talent search
     /// spec C8; assessments spec §5.1.2): the phrase rules of the baseline and of `country`'s
     /// pack whose scope applies to `kind`, in `language`. Never the pay or location rules.

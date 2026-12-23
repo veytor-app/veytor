@@ -59,14 +59,8 @@ async fn board_and_column_queries_use_the_indexes_at_volume() {
     .execute(tx.conn())
     .await.unwrap();
     tx.commit().await.unwrap();
-    sqlx::query("VACUUM (ANALYZE) applications")
-        .execute(&pool)
-        .await
-        .unwrap();
-    sqlx::query("VACUUM (ANALYZE) candidates")
-        .execute(&pool)
-        .await
-        .unwrap();
+    testing::vacuum_all_visible(&pool, "applications").await;
+    testing::vacuum_all_visible(&pool, "candidates").await;
 
     let mut tx = testing::tenant_tx(&pool, org).await;
     sqlx::query("SET LOCAL plan_cache_mode = force_generic_plan")

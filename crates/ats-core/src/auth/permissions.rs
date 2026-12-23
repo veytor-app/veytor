@@ -45,6 +45,9 @@ pub enum OrgPermission {
     PrivacyManage,
     /// Configure an organization's OIDC identity provider (spec §9.2). Owners only.
     SsoManage,
+    /// Messaging channel accounts and their provider secrets (async screening spec §7.1). Users
+    /// only, never an API key, like `llm_credentials.manage`.
+    MessagingManage,
     /// Read the organization's license status (enterprise license spec §7.1).
     LicenseRead,
 }
@@ -70,6 +73,9 @@ pub enum UnitPermission {
     InterviewsFeedbackWrite,
     /// Scorecard content is only available to staff and remains subject to blind review.
     ScorecardsReadAll,
+    /// Reads screening sessions, messages, transcripts, audio, and scores (async screening spec
+    /// §7.1). Never `client_reviewer`: audio and free answers cannot be masked.
+    ScreeningRead,
     /// Reads, generates, edits, and publishes the unit's career site. Users only, never an API
     /// key: generation spends the unit's budget and publishing is a person's decision
     /// (career site spec §7.1).
@@ -77,7 +83,7 @@ pub enum UnitPermission {
 }
 
 impl OrgPermission {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::OrganizationRead,
         Self::OrganizationManage,
         Self::OwnersManage,
@@ -90,6 +96,7 @@ impl OrgPermission {
         Self::PrivacyRead,
         Self::PrivacyManage,
         Self::SsoManage,
+        Self::MessagingManage,
         Self::LicenseRead,
     ];
 
@@ -107,13 +114,15 @@ impl OrgPermission {
             Self::PrivacyRead => "privacy.read",
             Self::PrivacyManage => "privacy.manage",
             Self::SsoManage => "sso.manage",
+            Self::MessagingManage => "messaging.manage",
             Self::LicenseRead => "license.read",
         }
     }
 
     /// Whether an API key can ever hold this permission (spec §6.1): a key is never an owner,
-    /// never manages keys or LLM credentials, and never holds `privacy.manage` (consent and
-    /// privacy spec §7.10: erasure cannot be undone).
+    /// never manages keys, LLM credentials, or messaging accounts (they hold provider secrets),
+    /// and never holds `privacy.manage` (consent and privacy spec §7.10: erasure cannot be
+    /// undone).
     pub fn available_to_api_keys(self) -> bool {
         !matches!(
             self,
@@ -122,12 +131,13 @@ impl OrgPermission {
                 | Self::LlmCredentialsManage
                 | Self::PrivacyManage
                 | Self::SsoManage
+                | Self::MessagingManage
         )
     }
 }
 
 impl UnitPermission {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::BusinessUnitRead,
         Self::JobsRead,
         Self::JobsManage,
@@ -142,6 +152,7 @@ impl UnitPermission {
         Self::CandidatesPiiRead,
         Self::InterviewsFeedbackWrite,
         Self::ScorecardsReadAll,
+        Self::ScreeningRead,
         Self::CareerSiteManage,
     ];
 
@@ -161,6 +172,7 @@ impl UnitPermission {
             Self::CandidatesPiiRead => "candidates.pii.read",
             Self::InterviewsFeedbackWrite => "interviews.feedback.write",
             Self::ScorecardsReadAll => "scorecards.read_all",
+            Self::ScreeningRead => "screening.read",
             Self::CareerSiteManage => "career_site.manage",
         }
     }
@@ -321,7 +333,7 @@ const fn unit(
 }
 
 /// The role matrix of spec §6.2, one row per permission, in the spec's order.
-pub const MATRIX: [MatrixRow; 28] = [
+pub const MATRIX: [MatrixRow; 30] = [
     org(
         OrgPermission::OrganizationRead,
         &[Owner, Admin, Member],
@@ -346,6 +358,7 @@ pub const MATRIX: [MatrixRow; 28] = [
     org(OrgPermission::PrivacyRead, &[Owner, Admin], &[]),
     org(OrgPermission::PrivacyManage, &[Owner, Admin], &[]),
     org(OrgPermission::SsoManage, &[Owner], &[]),
+    org(OrgPermission::MessagingManage, &[Owner, Admin], &[]),
     org(OrgPermission::LicenseRead, &[Owner, Admin], &[]),
     unit(
         UnitPermission::BusinessUnitRead,
@@ -385,6 +398,7 @@ pub const MATRIX: [MatrixRow; 28] = [
         UnitPermission::ScorecardsReadAll,
         &[Recruiter, HiringManager],
     ),
+    unit(UnitPermission::ScreeningRead, &[Recruiter, HiringManager]),
     unit(UnitPermission::CareerSiteManage, &[Recruiter]),
 ];
 
