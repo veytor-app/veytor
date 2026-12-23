@@ -173,6 +173,81 @@ fn readable_unit(own: &Tenant, caller: &User) -> Option<ats_core::ids::BusinessU
 /// A token that names nothing.
 const UNKNOWN_TOKEN: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
+/// The career site operations (career site spec §7): every foreign ID as the unit; under a unit
+/// the caller can read, the other organization's revision; and on the public routes, one
+/// organization's slug with another's site slug.
+fn career_site_plans(
+    method: &str,
+    path: &str,
+    own: &Tenant,
+    caller: &User,
+    target: &Tenant,
+) -> Option<Vec<Plan>> {
+    let site = |organization: &str, site: &str| {
+        format!("/v1/public/organizations/{organization}/career-sites/{site}")
+    };
+    match (method, path) {
+        ("get", "/v1/public/organizations/{organization_slug}/career-sites") => {
+            return Some(vec![Plan::own(
+                "GET",
+                format!("/v1/public/organizations/{}/career-sites", own.slug),
+                None,
+            )]);
+        }
+        ("get", "/v1/public/organizations/{organization_slug}/career-sites/{career_site_slug}") => {
+            return Some(vec![
+                Plan::foreign("GET", site(&own.slug, &target.career_site_slug), None),
+                Plan::foreign("GET", site(&target.slug, &own.career_site_slug), None),
+                Plan::own("GET", site(&own.slug, &own.career_site_slug), None),
+            ]);
+        }
+        _ => {}
+    }
+    let suffix = path.strip_prefix("/v1/business-units/{business_unit_id}/career-site")?;
+    let theirs = target.career_site_revision.to_string();
+    let document = json!({
+        "version": 1,
+        "theme": { "theme_mode": "light", "brand_primary_color": "#1F6FEB",
+            "font_pair": "veytor", "logo_url": null },
+        "blocks": [
+            { "type": "hero", "headline": "Taken over", "subheadline": "", "cta_label": "Roles" },
+            { "type": "open_roles_board", "title": "Roles",
+                "filters": { "country": true, "department": true } },
+        ],
+    });
+    let (verb, body) = match (method, suffix) {
+        ("get", "" | "/revisions" | "/revisions/{revision_id}") => ("GET", None),
+        ("patch", "") => ("PATCH", Some(json!({ "career_site_slug": "taken-over" }))),
+        ("post", "/revisions") => (
+            "POST",
+            Some(json!({ "language": "en-US", "document": document,
+                "parent_revision_id": theirs })),
+        ),
+        ("post", "/revisions/generate") => (
+            "POST",
+            Some(json!({ "language": "en-US", "prompt": "Take over",
+                "parent_revision_id": theirs })),
+        ),
+        ("post", "/revisions/{revision_id}/publish") => (
+            "POST",
+            Some(json!({ "expected_published_revision_id": null })),
+        ),
+        _ => return None,
+    };
+    let suffix = suffix.replace("{revision_id}", &theirs);
+    let under = |unit: &str| format!("/v1/business-units/{unit}/career-site{suffix}");
+    let mut plans: Vec<Plan> = foreign_ids(target)
+        .into_iter()
+        .map(|id| Plan::foreign(verb, under(&id), body.clone()))
+        .collect();
+    // In the caller's own unit the other organization's revision is named in the path or body:
+    // `404` or `403`, and nothing of the other organization changes.
+    if let Some(readable) = readable_unit(own, caller) {
+        plans.push(Plan::own(verb, under(&readable.to_string()), body));
+    }
+    Some(plans)
+}
+
 /// Probe each live pipeline route with foreign units, and scoped foreign jobs, candidates,
 /// stages, and applications when the caller holds the relevant permission in their own unit.
 fn pipeline_plans(
@@ -489,6 +564,9 @@ fn plans(
         return Some(plans);
     }
     if let Some(plans) = erasure_plans(method, path, own, caller, target) {
+        return Some(plans);
+    }
+    if let Some(plans) = career_site_plans(method, path, own, caller, target) {
         return Some(plans);
     }
     let under = |prefix: &str, method: &'static str, suffix: &str, body: Option<Value>| {
@@ -1702,6 +1780,8 @@ fn key_open(method: &str, path: &str) -> bool {
             | ("get", "/v1/countries/{country_code}/privacy-profile")
             | ("get", "/v1/countries/{country_code}/job-profile")
             | ("get", "/v1/public/organizations/{organization_slug}/jobs")
+            | ("get", "/v1/public/organizations/{organization_slug}/career-sites")
+            | ("get", "/v1/public/organizations/{organization_slug}/career-sites/{career_site_slug}")
             | (
                 "get",
                 "/v1/public/organizations/{organization_slug}/jobs/{job_id}"
@@ -2399,6 +2479,7 @@ fn check(seed: u64, cases: u32) {
         "jobs",
         "job_openings",
         "job_approvals",
+        "career_site_revisions",
         "password_reset_tokens",
         "business_unit_memberships",
         "portal_links",
@@ -2476,6 +2557,8 @@ fn every_documented_operation_has_a_request_builder() {
             transition_id: uuid::Uuid::new_v4(),
         },
         api_key: ats_core::ids::ApiKeyId::new(),
+        career_site_slug: format!("site-{slug}"),
+        career_site_revision: ats_core::ids::CareerSiteRevisionId::new(),
     };
     let (own, target) = (tenant("own"), tenant("target"));
     let missing: Vec<_> = documented_operations()

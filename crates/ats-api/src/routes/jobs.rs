@@ -406,6 +406,7 @@ pub struct JobBody {
     /// Plain text: blank lines separate paragraphs, and lines starting with `- ` are list items.
     /// Never HTML.
     pub description: String,
+    pub department: Option<String>,
     pub requirements_json: RequirementsBody,
     pub knockout_questions: Vec<KnockoutQuestionBody>,
     pub scorecard_template: ScorecardTemplateBody,
@@ -572,6 +573,10 @@ pub struct CreateJob {
     /// 1 to 120 characters after trimming.
     #[serde(default)]
     pub location_city: Option<String>,
+    /// 1 to 80 characters after trimming.
+    #[serde(default)]
+    #[schema(min_length = 1, max_length = 80)]
+    pub department: Option<String>,
     /// Minor units of `currency`. Both bounds or neither; `0 ≤ min ≤ max ≤ 100000000000`.
     #[serde(default)]
     pub salary_min_cents: Option<i64>,
@@ -650,6 +655,10 @@ pub struct UpdateJob {
     #[serde(default, deserialize_with = "present")]
     #[schema(value_type = Option<String>)]
     pub location_city: Option<Option<String>>,
+    /// `null` clears the department.
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<String>, min_length = 1, max_length = 80)]
+    pub department: Option<Option<String>>,
     /// `null` on both bounds (and the period) removes the salary.
     #[serde(default, deserialize_with = "present")]
     #[schema(value_type = Option<i64>)]
@@ -865,6 +874,7 @@ pub(crate) fn body(job: Job, openings: &[Opening], pending: Option<&JobApproval>
         currency,
         salary,
         description,
+        department,
         requirements,
         knockout_questions,
         scorecard_template,
@@ -890,6 +900,7 @@ pub(crate) fn body(job: Job, openings: &[Opening], pending: Option<&JobApproval>
             period: salary.period.into(),
         }),
         description,
+        department,
         requirements_json: RequirementsBody {
             criteria: requirements
                 .criteria
@@ -970,7 +981,7 @@ pub(crate) async fn with_openings(
         (status = 401, description = "Unauthenticated: no session or API key, or it expired or ended.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "Forbidden: the caller may not read the unit or lacks `jobs.manage` in it; or CSRF Rejected: `Origin` is missing or not the public origin.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "Not Found: no such unit in the caller's organization, or it is archived and the caller lacks `business_units.manage`.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Validation Failed. Codes: `title.invalid_length`, `title.control_characters`, `location_country_code.unknown`, `location_subdivision_code.unknown`, `location_subdivision_code.not_in_country`, `location_city.invalid_length`, `location_city.control_characters`, `contract_type.not_in_pack`, `currency.unknown`, `salary.incomplete`, `salary.out_of_range`, `salary.min_above_max`, `salary_period.required`, `salary_period.without_salary`, `description.too_long`, `description.control_characters`, `requirements.too_many`, `requirements.weights_sum`, `criterion.duplicate_id`, `criterion.name_invalid_length`, `criterion.name_control_characters`, `criterion.description_too_long`, `criterion.description_control_characters`, `criterion.weight_out_of_range`, `knockout_questions.too_many`, `knockout_question.duplicate_id`, `knockout_question.invalid_length`, `knockout_question.control_characters`, `scorecard.too_many`, `scorecard_attribute.duplicate_id`, `scorecard_attribute.name_invalid_length`, `scorecard_attribute.name_control_characters`, `scorecard_attribute.description_too_long`, `scorecard_attribute.description_control_characters`, `scorecard_attribute.unknown_criterion`, `autopilot_mode.unavailable`, `openings.count`, `opening.target_start_date_invalid`, `opening.unknown_id`; or a field is missing, unknown, or of the wrong type.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Validation Failed. Codes: `title.invalid_length`, `title.control_characters`, `location_country_code.unknown`, `location_subdivision_code.unknown`, `location_subdivision_code.not_in_country`, `location_city.invalid_length`, `location_city.control_characters`, `department.invalid_length`, `department.control_characters`, `contract_type.not_in_pack`, `currency.unknown`, `salary.incomplete`, `salary.out_of_range`, `salary.min_above_max`, `salary_period.required`, `salary_period.without_salary`, `description.too_long`, `description.control_characters`, `requirements.too_many`, `requirements.weights_sum`, `criterion.duplicate_id`, `criterion.name_invalid_length`, `criterion.name_control_characters`, `criterion.description_too_long`, `criterion.description_control_characters`, `criterion.weight_out_of_range`, `knockout_questions.too_many`, `knockout_question.duplicate_id`, `knockout_question.invalid_length`, `knockout_question.control_characters`, `scorecard.too_many`, `scorecard_attribute.duplicate_id`, `scorecard_attribute.name_invalid_length`, `scorecard_attribute.name_control_characters`, `scorecard_attribute.description_too_long`, `scorecard_attribute.description_control_characters`, `scorecard_attribute.unknown_criterion`, `autopilot_mode.unavailable`, `openings.count`, `opening.target_start_date_invalid`, `opening.unknown_id`; or a field is missing, unknown, or of the wrong type.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn create_job(
@@ -998,6 +1009,7 @@ pub async fn create_job(
     }
     input.location_subdivision_code = request.location_subdivision_code;
     input.location_city = request.location_city;
+    input.department = request.department;
     input.salary_min = request.salary_min_cents;
     input.salary_max = request.salary_max_cents;
     if let Some(currency) = request.currency {
@@ -1236,6 +1248,9 @@ pub async fn update_job(
     }
     if let Some(city) = request.location_city {
         input.location_city = city;
+    }
+    if let Some(department) = request.department {
+        input.department = department;
     }
     if let Some(min) = request.salary_min_cents {
         input.salary_min = min;
