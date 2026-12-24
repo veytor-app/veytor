@@ -187,6 +187,7 @@ test("an offer needs the approver's decision on the revision they read", async (
       await expect(approverPage.getByTestId("nav-offers")).toBeVisible();
       await expect(approverPage.getByTestId("offers-view-approvals")).toHaveAttribute("aria-pressed", "true");
       await expect(approverPage.getByTestId("offers-view-all")).toHaveCount(0);
+      await expect(approverPage.getByTestId("offers-page")).toContainText(app.t("offers.page.mineDescription"));
       await expect(approverPage.getByTestId("offers-status-filters")).toHaveCount(0);
       await expect(approverPage.getByTestId("offers-row").filter({ hasText: candidate })).toBeVisible();
       await captureLayouts(approverPage, "my-approvals-other-unit");
@@ -464,6 +465,7 @@ test("staff send, resend and share an approved offer from the drawer", async ({ 
       expect(read.status(), "the shared link reads the offer").toBe(200);
       await page.getByTestId("offer-share-close").click();
       await expect(url).toHaveCount(0);
+      await expect(page.getByTestId("offer-share")).toBeFocused();
       await expect(delivery).toHaveText(app.t("offers.delivery.shared"));
       await animationsFinished(page);
       expect(await findContrastFailures(page, '[data-testid="offer-section"]')).toEqual([]);

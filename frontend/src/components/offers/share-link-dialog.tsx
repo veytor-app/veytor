@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type RefObject, useState } from "react";
 
 import { Check, Copy } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -8,15 +8,31 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { Input } from "@/components/ui/input";
 
 /** The one time a shared offer link is shown: closing the dialog drops it (spec §7.16). */
-export function ShareLinkDialog({ link, close }: { link: string | undefined; close: () => void }) {
+export function ShareLinkDialog({
+  link,
+  close,
+  returnFocus,
+}: {
+  link: string | undefined;
+  close: () => void;
+  returnFocus: RefObject<HTMLButtonElement | null>;
+}) {
   return (
     <Dialog open={link !== undefined} onOpenChange={(open) => (open ? undefined : close())}>
-      {link === undefined ? null : <ShareLink link={link} close={close} />}
+      {link === undefined ? null : <ShareLink link={link} close={close} returnFocus={returnFocus} />}
     </Dialog>
   );
 }
 
-function ShareLink({ link, close }: { link: string; close: () => void }) {
+function ShareLink({
+  link,
+  close,
+  returnFocus,
+}: {
+  link: string;
+  close: () => void;
+  returnFocus: RefObject<HTMLButtonElement | null>;
+}) {
   const { t } = useTranslation();
   const [copy, setCopy] = useState<"idle" | "copied" | "failed">("idle");
   return (
@@ -25,6 +41,11 @@ function ShareLink({ link, close }: { link: string; close: () => void }) {
       data-testid="offer-share-dialog"
       className="gap-3 p-4"
       onInteractOutside={(event) => event.preventDefault()}
+      // The dialog opens from a mutation, not from a trigger, so it has to say where focus goes back.
+      onCloseAutoFocus={(event) => {
+        event.preventDefault();
+        returnFocus.current?.focus();
+      }}
     >
       <DialogTitle>{t("offers.share.title")}</DialogTitle>
       <DialogDescription>{t("offers.share.description")}</DialogDescription>
