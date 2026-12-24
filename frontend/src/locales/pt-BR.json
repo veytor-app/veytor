@@ -484,7 +484,7 @@
           },
           "pregnancy": {
             "exclusion": "Remova a condição sobre gravidez.",
-            "test": "Remova a exigência de teste de gravidez."
+            "test": "Remova a exigência de teste de gravidez, teste de esterilidade ou atestado de esterilização."
           },
           "family": {
             "children": "Remova a condição sobre filhos."

@@ -151,6 +151,10 @@ test("a phone-only candidate can correct a wrong code and choose their unit", as
   await expect(page.getByTestId("portal-phone-overview")).toBeVisible();
   expect(phone.grant_blocked_reason).toBe("shared_number");
   await expect(page.getByTestId("phone-grant-blocked")).toHaveText(app.t("privacy.phone.sharedNumber"));
+  // Signed in: the help offers no sign-in code.
+  await expect(help.getByRole("heading")).toHaveText(app.t("privacy.phone.otherHelp"));
+  await expect(help.getByRole("listitem")).toHaveText([app.t("privacy.phone.requestHelp")]);
+  await help.screenshot({ path: test.info().outputPath("signed-in-help.png"), animations: "disabled" });
   await expect(page.getByTestId("privacy-candidate-phone")).toHaveText(destination);
   await expect(page.getByTestId("privacy-candidate-email")).toHaveCount(0);
   await expect(page.getByTestId(/^consent-grant-/)).toHaveCount(0);
