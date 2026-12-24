@@ -1,0 +1,45 @@
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
+
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { refreshActive } from "./background-reads";
+import { normalizeMatchWeights, previewWeights, rankingKey, rankingQuery } from "./match-ranking";
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe("preview weights", () => {
+  it("brings the three weights to 100 in their order", () => {
+    expect(normalizeMatchWeights({ overall_skill: 40, recent_skill: 60, seniority: 20 })).toEqual({
+      overall_skill: 33,
+      recent_skill: 50,
+      seniority: 17,
+    });
+  });
+
+  it("keeps weights that already total 100", () => {
+    const weights = { overall_skill: 0, recent_skill: 100, seniority: 0 };
+    expect(previewWeights(weights)).toBe(weights);
+  });
+});
+
+describe("rankingQuery", () => {
+  it("sends the preview and the page, and marks only the reads it starts itself", async () => {
+    const requests: Request[] = [];
+    vi.stubGlobal("location", new URL("http://localhost/"));
+    vi.stubGlobal("fetch", async (request: Request) => {
+      requests.push(request);
+      return Response.json({ items: [], not_scored: [], pending_count: 1 });
+    });
+    const client = new QueryClient();
+    const weights = { overall_skill: 20, recent_skill: 70, seniority: 10 };
+    const observer = new QueryObserver(client, rankingQuery("unit", "job", { stage: "s", cursor: "c" }, weights));
+    const unsubscribe = observer.subscribe(() => undefined);
+    await vi.waitFor(() => expect(observer.getCurrentResult().isSuccess).toBe(true));
+    await refreshActive(client, rankingKey("unit", "job"));
+    unsubscribe();
+
+    const url = new URL(requests[0]?.url ?? "");
+    expect(Object.fromEntries(url.searchParams)).toEqual({ weights: "20,70,10", stage_id: "s", cursor: "c" });
+    expect(requests.map((request) => request.headers.get("X-Talvoro-Background"))).toEqual([null, "1"]);
+  });
+});

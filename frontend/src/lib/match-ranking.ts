@@ -1,0 +1,89 @@
+/**
+ * The ranked applications of a job and its match settings (resume parsing and matching spec §7.5,
+ * §7.6). The ranking is AI-derived from candidate data, so it is never fresh: a consent withdrawn
+ * in the portal must show on the next visit.
+ */
+import { queryOptions } from "@tanstack/react-query";
+
+import { apiClient } from "./api-client";
+import type { components } from "./api-types.gen";
+import { backgroundHeaders, liveReads } from "./background-reads";
+import { normalizeWeights, WEIGHT_TOTAL } from "./jobs/weights";
+import { WEIGHT_KEYS } from "./matching-fit";
+import { pipelineKey } from "./pipeline/api";
+
+type Schema = components["schemas"];
+export type JobRanking = Schema["JobRanking"];
+export type JobMatchSettings = Schema["JobMatchSettings"];
+export type MatchSettings = Schema["MatchSettings"];
+export type MatchWeights = MatchSettings["weights"];
+
+export const RECENCY_WINDOW = { min: 12, max: 60 } as const;
+
+export type RankingView = {
+  stage?: string | undefined;
+  cursor?: string | undefined;
+  unscored?: string | undefined;
+};
+
+export const weightsTotal = (weights: MatchWeights) => WEIGHT_KEYS.reduce((sum, key) => sum + weights[key], 0);
+
+/** The API's `normalize_weights` over the three match weights (spec §6.6). */
+export function normalizeMatchWeights(weights: MatchWeights): MatchWeights {
+  const [overall_skill = 0, recent_skill = 0, seniority = 0] = normalizeWeights(WEIGHT_KEYS.map((key) => weights[key]));
+  return { overall_skill, recent_skill, seniority };
+}
+
+/** The ranking previews only weights that total 100, so an unfinished edit is previewed normalized. */
+export const previewWeights = (weights: MatchWeights) =>
+  weightsTotal(weights) === WEIGHT_TOTAL ? weights : normalizeMatchWeights(weights);
+
+const jobPath = (unit: string, job: string) => ({ business_unit_id: unit, job_id: job });
+
+/** Under the pipeline's key, so what changes the board's cards also refreshes these. */
+export const rankingKey = (unit: string, job: string) => [...pipelineKey(unit), "ranking", job] as const;
+export const matchSettingsKey = (unit: string, job: string) => [...pipelineKey(unit), "match-settings", job] as const;
+
+export function rankingQuery(unit: string, job: string, view: RankingView, preview?: MatchWeights) {
+  const weights = preview ? WEIGHT_KEYS.map((key) => preview[key]).join(",") : undefined;
+  return queryOptions({
+    ...liveReads,
+    queryKey: [...rankingKey(unit, job), view, weights ?? null],
+    staleTime: 0,
+    queryFn: (context) =>
+      apiClient.GET("/v1/business-units/{business_unit_id}/jobs/{job_id}/ranking", {
+        params: {
+          path: jobPath(unit, job),
+          query: {
+            ...(weights ? { weights } : {}),
+            ...(view.stage ? { stage_id: view.stage } : {}),
+            ...(view.cursor ? { cursor: view.cursor } : {}),
+            ...(view.unscored ? { not_scored_cursor: view.unscored } : {}),
+          },
+        },
+        signal: context.signal,
+        ...backgroundHeaders(context),
+      }),
+  });
+}
+
+export function matchSettingsQuery(unit: string, job: string) {
+  return queryOptions({
+    ...liveReads,
+    queryKey: matchSettingsKey(unit, job),
+    staleTime: 0,
+    queryFn: (context) =>
+      apiClient.GET("/v1/business-units/{business_unit_id}/jobs/{job_id}/match-settings", {
+        params: { path: jobPath(unit, job) },
+        signal: context.signal,
+        ...backgroundHeaders(context),
+      }),
+  });
+}
+
+export function saveMatchSettings(unit: string, job: string, body: MatchSettings) {
+  return apiClient.PUT("/v1/business-units/{business_unit_id}/jobs/{job_id}/match-settings", {
+    params: { path: jobPath(unit, job) },
+    body,
+  });
+}
