@@ -120,7 +120,9 @@ test("a recruiter uploads resumes, reads them, and sees the authenticity warning
   });
 
   await test.step("hidden white text warns on the card and in the viewer, with the excerpt", async () => {
-    await app.open(`/jobs/${job.id}/pipeline?application=${hidden.application}`);
+    // The drawer covers the language menu, so it is opened from the board.
+    await app.open(`/jobs/${job.id}/pipeline`);
+    await page.getByTestId(`application-open-${hidden.application}`).click();
     await upload(section, "resume.docx", DOCX, docxResume(resumeLines, HIDDEN));
     await expect(status).toHaveAttribute("data-status", "succeeded", PARSE);
     await expect(section.getByTestId("resume-warning")).toBeVisible();
