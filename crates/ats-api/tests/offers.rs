@@ -1543,13 +1543,32 @@ async fn only_a_sent_offer_is_exported_and_erasure_clears_every_offer() {
         for (body, listed, status) in [(change, 0, "partial"), (back, 1, "complete")] {
             let owner = &world.owner.token;
             assert_status(&world.call(owner, "PATCH", &uri, Some(body)).await, 200);
+            // The clock is fixed, so this round's requests are told apart by clearing the others.
+            let requests = format!("FROM privacy_requests WHERE candidate_id = '{candidate}'");
+            testing::system_scalar(
+                &world.app.pool,
+                &format!(
+                    "WITH cleared AS (UPDATE privacy_requests SET completeness = NULL
+                     WHERE candidate_id = '{candidate}' RETURNING 1) SELECT count(*)::text FROM cleared"
+                ),
+            )
+            .await;
             for export in world.exports(&candidate, portal).await {
                 let body = export.json();
                 assert_eq!(body["offers"].as_array().unwrap().len(), listed, "{body}");
                 assert_eq!(body["offers_status"], status);
+                // A withheld offer makes the whole answer partial, without a count of it.
+                assert_eq!(body["status"], status, "{body}");
+                assert_eq!(body["omitted"], json!([]), "{body}");
                 assert_eq!(export.text.contains("canary-sent"), listed == 1);
                 assert_eq!(export.text.contains("13111103"), listed == 1);
             }
+            let recorded = testing::system_scalar(
+                &world.app.pool,
+                &format!("SELECT string_agg(DISTINCT completeness, ',') {requests}"),
+            )
+            .await;
+            assert_eq!(recorded.as_deref(), Some(status));
         }
 
         // Another application's offer waits for the opening the sent offer holds.

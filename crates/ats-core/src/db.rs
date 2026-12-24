@@ -144,6 +144,22 @@ pub async fn latest_applied_version(pool: &PgPool) -> Result<Option<i64>, DbErro
     )
 }
 
+/// The oldest embedded migration that is not successfully applied, or `None` when all are.
+///
+/// The newest applied version alone does not answer this: a migration can be merged with a
+/// version that sorts before ones a database already applied.
+pub async fn first_unapplied_version(pool: &PgPool) -> Result<Option<i64>, DbError> {
+    if latest_applied_version(pool).await?.is_none() {
+        return Ok(embedded_versions().next());
+    }
+    let applied: Vec<i64> =
+        sqlx::query_scalar("SELECT version FROM _sqlx_migrations WHERE success")
+            .fetch_all(pool)
+            .await?;
+    let applied: BTreeSet<i64> = applied.into_iter().collect();
+    Ok(embedded_versions().find(|version| !applied.contains(version)))
+}
+
 /// Applies pending migrations: first `migrations/`, then the Underway job queue's migrations
 /// (schema `underway`).
 ///

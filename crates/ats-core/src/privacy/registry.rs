@@ -306,7 +306,11 @@ async fn complete(
         .or_insert_with(|| json!([]))
         .as_array()
         .is_some_and(|omitted| !omitted.is_empty());
-    let completeness = if omitted {
+    // Withheld offers are not listed in `omitted`, which would disclose how many there are.
+    let withheld = document
+        .get("offers_status")
+        .is_some_and(|status| status == "partial");
+    let completeness = if omitted || withheld {
         ExportCompleteness::Partial
     } else {
         ExportCompleteness::Complete
