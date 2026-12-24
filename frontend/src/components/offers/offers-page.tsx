@@ -38,7 +38,10 @@ export function OffersPage({ search, change }: { search: OffersSearch; change: (
   );
   return (
     <div data-testid="offers-page">
-      <PageHeader title={t("nav.offers")} description={t("offers.page.description")} />
+      <PageHeader
+        title={t("nav.offers")}
+        description={t(approvals ? "offers.page.mineDescription" : "offers.page.description")}
+      />
       <div className="mb-4 flex flex-wrap gap-2 border-b pb-3">
         {readsUnit ? chip(t("offers.page.all"), "offers-view-all", !approvals, {}) : null}
         {chip(t("offers.page.mine"), "offers-view-approvals", approvals, { view: "approvals" })}

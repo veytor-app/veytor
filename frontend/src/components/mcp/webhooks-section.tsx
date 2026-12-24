@@ -152,7 +152,11 @@ function EndpointRow({
           <Switch
             checked={endpoint.enabled}
             disabled={toggle.isPending}
-            onCheckedChange={(enabled) => toggle.mutate(enabled)}
+            onCheckedChange={(enabled) => {
+              // A send still in flight keeps its pending state; only an old error is cleared.
+              if (test.isError) test.reset();
+              toggle.mutate(enabled);
+            }}
             aria-label={t("settings.webhooks.enabledLabel", { url: endpoint.url })}
             data-testid="webhook-enabled"
           />
@@ -164,7 +168,10 @@ function EndpointRow({
           variant="outline"
           size="sm"
           disabled={test.isPending}
-          onClick={() => test.mutate()}
+          onClick={() => {
+            if (toggle.isError) toggle.reset();
+            test.mutate();
+          }}
           data-testid="webhook-test"
         >
           <Send size={16} strokeWidth={1.75} aria-hidden="true" />

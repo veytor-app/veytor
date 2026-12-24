@@ -137,7 +137,12 @@ export function PortalHome({
               />
             ))}
           </PortalSection>
-          <CodeHelp controller={signOut.isPending ? undefined : me.controller} />
+          {/* Already signed in: no code is missing, and there is none to ask for. */}
+          <CodeHelp
+            controller={signOut.isPending ? undefined : me.controller}
+            codeRequested={false}
+            canSendCodes={false}
+          />
         </div>
       )}
     </section>

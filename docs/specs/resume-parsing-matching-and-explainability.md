@@ -116,6 +116,7 @@ One row per parse of one candidate document. A re-parse inserts a new row.
 | `consent_grant_id` | uuid, nullable | The consent grant of the stored profile and OCR text (§4). Set with them, cleared by the purge. |
 | `failure_code` | text, nullable | Set on `failed` (§6.1). |
 | `attempt` | integer | Starts at 0. `parse_resume_job` increments it when it claims the parse, and the purge increments it when it resets the parse (§7.11). The fence of every write a worker makes to the parse (§6.1 step 6). |
+| `provider_claims` | integer | Claims of the parse that may have reached the provider, at most 5. Counted before the call and given back when the call sent nothing; the purge and a grant change reset it. A parse with none left ends `failed` with `provider_error` and sends nothing more. Extraction or storage outages and waiting for consent use none. |
 | `received_on` | date | The day the document was received (its `created_at`, UTC). The reference date of every recency computation. |
 | `created_at`, `completed_at` | timestamptz | |
 
