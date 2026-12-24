@@ -363,6 +363,8 @@ pub async fn select_resume_document(
         return Err(not_eligible());
     }
     staff::select_document(&mut tx, unit, application, body.document_id).await?;
+    // The card's warning may change. The candidate row is held, as the event requires.
+    ats_core::pipeline::events::record_candidates_changed(&mut tx, unit, candidate.id).await?;
     repo::audit_logs::append(
         &mut tx,
         &NewAuditEntry {

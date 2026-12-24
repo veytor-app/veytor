@@ -966,6 +966,8 @@ fn live_board_write_inventory_tracks_the_openapi_contract() {
             "updatePipelineStage",
             "archivePipelineStage",
             "setScorecardPanel",
+            // The card's authenticity warning follows the resume document.
+            "selectResumeDocument",
             "submitScorecard",
             "putScorecardTemplate",
             "updateCandidate",

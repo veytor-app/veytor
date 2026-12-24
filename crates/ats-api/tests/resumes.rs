@@ -399,9 +399,13 @@ async fn only_staff_selection_changes_which_resume_an_application_has() {
     assert!(!f.warned(&a).await);
     assert!(f.warned(&b).await);
 
+    let events = "SELECT count(*)::text FROM pipeline_events WHERE kind = 'candidates_changed'";
+    assert_eq!(f.scalar(events).await, "0");
     let selected = f.select(&a, &second["id"]).await;
     assert_eq!(selected.status, 200, "{}", selected.text);
     assert_eq!(selected.json()["authenticity_warning"], true);
+    // One per job of the candidate, so open boards refetch.
+    assert_eq!(f.scalar(events).await, "2");
     let cards = f.get(&format!("{}/applications", person.base)).await;
     assert!(
         cards["items"]

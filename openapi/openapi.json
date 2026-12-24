@@ -10032,7 +10032,8 @@
           "created_at",
           "scorecards",
           "unconfirmed",
-          "confirmed_after_move"
+          "confirmed_after_move",
+          "authenticity_warning"
         ],
         "type": "object"
       },
