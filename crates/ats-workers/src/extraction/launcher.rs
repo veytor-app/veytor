@@ -30,9 +30,10 @@ pub enum ChildError {
     InputTooLarge,
     #[error("the extraction process passed its time limit")]
     TimedOut,
-    /// It aborted, which is what a failed allocation under the address-space limit does.
-    #[error("the extraction process passed its memory limit")]
-    OutOfMemory,
+    /// It aborted: a failed allocation under the address-space limit and a stack overflow both
+    /// end this way, and the exit status cannot tell them apart.
+    #[error("the extraction process aborted: out of memory or stack overflow")]
+    Aborted,
     #[error("the extraction process answered more than it may")]
     OutputTooLarge,
     /// It ended without success: a crash, or a system call it may not make.
@@ -136,7 +137,7 @@ impl Launcher {
         match status.code() {
             Some(0) => Ok(output),
             Some(EXIT_NOT_ISOLATED) => Err(ChildError::NotIsolated),
-            _ if aborted(status) => Err(ChildError::OutOfMemory),
+            _ if aborted(status) => Err(ChildError::Aborted),
             _ => Err(ChildError::Failed(status)),
         }
     }

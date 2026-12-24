@@ -51,6 +51,64 @@ impl Budget {
     }
 }
 
+thread_local! {
+    /// What the load in progress on this thread has expanded. `lopdf` takes a plain function
+    /// as its filter, so the count cannot travel with it. The load is single threaded.
+    static LOADED: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Past any budget: the load expanded more than the document may.
+const OVER: usize = usize::MAX;
+
+/// Charges the streams `lopdf` expands while it loads (object and cross-reference streams)
+/// before it expands them; `lopdf` bounds each one, not their sum. A stream past what is left
+/// is dropped, so it is not expanded.
+fn charge_loaded(id: ObjectId, object: &mut Object) -> Option<(ObjectId, Object)> {
+    if let Ok(stream) = object.as_stream()
+        && (stream.dict.has_type(b"ObjStm") || stream.dict.has_type(b"XRef"))
+    {
+        let loaded = LOADED.get();
+        let left = MAX_EXPANDED_BYTES.checked_sub(loaded)?;
+        let cost = match stream.get_plain_content_with_limit(left) {
+            Ok(content) => content.len().max(64),
+            Err(lopdf::Error::Decompress(lopdf::DecompressError::MemoryLimitExceeded {
+                ..
+            })) => OVER,
+            // Left to the load, which fails or skips it as it would without a filter.
+            Err(_) => 64,
+        };
+        let total = loaded.saturating_add(cost);
+        if total > MAX_EXPANDED_BYTES {
+            LOADED.set(OVER);
+            return None;
+        }
+        LOADED.set(total);
+    }
+    Some((id, object.clone()))
+}
+
+/// The document and what loading it expanded.
+fn load(bytes: &[u8], force_reconstruct: bool) -> Result<(Document, usize), ExtractError> {
+    LOADED.set(0);
+    let options = LoadOptions {
+        filter: Some(charge_loaded),
+        force_reconstruct,
+        ..LoadOptions::with_max_decompressed_size(MAX_EXPANDED_BYTES)
+    };
+    let document = Document::load_mem_with_options(bytes, options);
+    let loaded = LOADED.get();
+    if loaded > MAX_EXPANDED_BYTES {
+        return Err(ExtractError::TooLarge);
+    }
+    match document {
+        Ok(document) => Ok((document, loaded)),
+        Err(lopdf::Error::Decompress(lopdf::DecompressError::MemoryLimitExceeded { .. })) => {
+            Err(ExtractError::TooLarge)
+        }
+        Err(_) => Err(ExtractError::Unreadable),
+    }
+}
+
 /// `object`, or what it refers to.
 fn resolve<'a>(document: &'a Document, object: &'a Object) -> Option<&'a Object> {
     document.dereference(object).ok().map(|(_, object)| object)
@@ -71,9 +129,13 @@ fn number(object: &Object) -> Option<f64> {
 }
 
 pub fn extract(bytes: &[u8]) -> Result<Extraction, ExtractError> {
-    let options = LoadOptions::with_max_decompressed_size(MAX_EXPANDED_BYTES);
-    let document =
-        Document::load_mem_with_options(bytes, options).map_err(|_| ExtractError::Unreadable)?;
+    let (mut document, mut loaded) = load(bytes, false)?;
+    // `lopdf` rebuilds a damaged cross-reference table by itself only when it has no filter.
+    if document.page_iter().next().is_none()
+        && let Ok(rebuilt) = load(bytes, true)
+    {
+        (document, loaded) = rebuilt;
+    }
     if document.is_encrypted() || document.encryption_state.is_some() {
         return Err(ExtractError::Unreadable);
     }
@@ -85,7 +147,7 @@ pub fn extract(bytes: &[u8]) -> Result<Extraction, ExtractError> {
         return Err(ExtractError::Unreadable);
     }
 
-    let budget = Budget(Cell::new(MAX_EXPANDED_BYTES));
+    let budget = Budget(Cell::new(MAX_EXPANDED_BYTES - loaded));
     let mut reader = interpret::Reader::new(&document, &budget);
     let mut text = Collector::default();
     let mut page_map = Vec::new();

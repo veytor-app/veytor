@@ -15,6 +15,16 @@ fn main() {
     if let Some(format) = format {
         ats_workers::extraction::child_main(move |input| answer(format, input));
     }
+    // As a host with a lower processor limit than the sandbox's own would start it.
+    if std::env::args().nth(1).as_deref() == Some("short-cpu") {
+        let limit = rustix::process::Rlimit {
+            current: Some(1),
+            maximum: Some(1),
+        };
+        if rustix::process::setrlimit(rustix::process::Resource::Cpu, limit).is_err() {
+            std::process::exit(1);
+        }
+    }
     ats_workers::extraction::child_main(|input| {
         let input = String::from_utf8_lossy(input);
         let (command, argument) = input.split_once(' ').unwrap_or((input.as_ref(), ""));
@@ -38,6 +48,14 @@ fn main() {
             "allocate" => {
                 let bytes = vec![1_u8; argument.parse().unwrap_or(0)];
                 std::hint::black_box(bytes).len().to_string()
+            }
+            "announce-and-spin" => {
+                let _ = std::io::stdout()
+                    .write_all(b"ready")
+                    .and_then(|()| std::io::stdout().flush());
+                loop {
+                    std::hint::spin_loop();
+                }
             }
             "spin" => loop {
                 std::hint::spin_loop();

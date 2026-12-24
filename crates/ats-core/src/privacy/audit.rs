@@ -70,6 +70,8 @@ pub enum AuditAction {
     RetentionAnonymized,
     AiSkippedNoConsent,
     AiDiscardedConsentChanged,
+    AiDiscardedSuperseded,
+    AiFailedAfterCall,
     AiAuditChainVerified,
     BusinessUnitRetentionChanged,
     JobCreated,
@@ -167,7 +169,7 @@ pub enum AuditAction {
 }
 
 impl AuditAction {
-    pub const ALL: [Self; 87] = [
+    pub const ALL: [Self; 89] = [
         Self::ScreeningCancelled,
         Self::ScreeningRecipientConfirmed,
         Self::CandidateCreated,
@@ -198,6 +200,8 @@ impl AuditAction {
         Self::RetentionAnonymized,
         Self::AiSkippedNoConsent,
         Self::AiDiscardedConsentChanged,
+        Self::AiDiscardedSuperseded,
+        Self::AiFailedAfterCall,
         Self::AiAuditChainVerified,
         Self::BusinessUnitRetentionChanged,
         Self::JobCreated,
@@ -288,6 +292,8 @@ impl AuditAction {
             Self::RetentionAnonymized => "retention.anonymized",
             Self::AiSkippedNoConsent => "ai.skipped_no_consent",
             Self::AiDiscardedConsentChanged => "ai.discarded_consent_changed",
+            Self::AiDiscardedSuperseded => "ai.discarded_superseded",
+            Self::AiFailedAfterCall => "ai.failed_after_call",
             Self::AiAuditChainVerified => "ai_audit.chain_verified",
             Self::BusinessUnitRetentionChanged => "business_unit.retention_changed",
             Self::JobCreated => "job.created",
@@ -656,6 +662,24 @@ pub enum AutomationEmailOutcome {
     PossiblySentAfterErasure,
 }
 
+/// The identity of one dispatched provider call in a content-free record: IDs only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DispatchedCall {
+    pub parse_id: Uuid,
+    /// The purpose and the claimed attempt (ADR 0016 A3).
+    pub attempt_key: String,
+    /// The committed usage records of the requests sent, in dispatch order.
+    pub usage_record_ids: Vec<Uuid>,
+}
+
+impl DispatchedCall {
+    fn write(&self, details: &mut Value) {
+        details["parse_id"] = json!(self.parse_id);
+        details["call_attempt_key"] = json!(self.attempt_key);
+        details["usage_record_ids"] = json!(self.usage_record_ids);
+    }
+}
+
 /// One action and its details. Every value is an ID or a closed-set value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AuditEvent {
@@ -980,6 +1004,24 @@ pub enum AuditEvent {
         feature: &'static str,
         consent_id: ConsentId,
         latest_consent_id: Option<ConsentId>,
+        /// The dispatched call, for a feature that accounts for each one (ADR 0016 A3).
+        call: Option<DispatchedCall>,
+    },
+    /// A dispatched call's result was discarded because what it was read from no longer holds
+    /// (ADR 0016 A3).
+    AiDiscardedSuperseded {
+        purpose: Purpose,
+        feature: &'static str,
+        call: DispatchedCall,
+    },
+    /// A dispatched call ended with no stored result (resume matching spec §6.1 step 6).
+    AiFailedAfterCall {
+        feature: &'static str,
+        /// A closed code, never a provider's message.
+        failure_code: &'static str,
+        provider: Option<&'static str>,
+        model: Option<String>,
+        call: DispatchedCall,
     },
     /// A run of the organization's AI audit chain verification (spec §7.7) and its outcome.
     AiAuditChainVerified {
@@ -1195,6 +1237,8 @@ impl AuditEvent {
             }
             Self::AiSkippedNoConsent { .. } => AuditAction::AiSkippedNoConsent,
             Self::AiDiscardedConsentChanged { .. } => AuditAction::AiDiscardedConsentChanged,
+            Self::AiDiscardedSuperseded { .. } => AuditAction::AiDiscardedSuperseded,
+            Self::AiFailedAfterCall { .. } => AuditAction::AiFailedAfterCall,
             Self::AiAuditChainVerified { .. } => AuditAction::AiAuditChainVerified,
             Self::ExportGenerated { .. } => AuditAction::ExportGenerated,
             Self::ComplianceExportGenerated { .. } => AuditAction::ComplianceExportGenerated,
@@ -1562,12 +1606,44 @@ impl AuditEvent {
                 feature,
                 consent_id,
                 latest_consent_id,
-            } => json!({
-                "purpose": purpose.as_str(),
-                "feature": feature,
-                "consent_id": consent_id,
-                "latest_consent_id": latest_consent_id,
-            }),
+                call,
+            } => {
+                let mut details = json!({
+                    "purpose": purpose.as_str(),
+                    "feature": feature,
+                    "consent_id": consent_id,
+                    "latest_consent_id": latest_consent_id,
+                });
+                if let Some(call) = call {
+                    call.write(&mut details);
+                }
+                details
+            }
+            Self::AiDiscardedSuperseded {
+                purpose,
+                feature,
+                call,
+            } => {
+                let mut details = json!({ "purpose": purpose.as_str(), "feature": feature });
+                call.write(&mut details);
+                details
+            }
+            Self::AiFailedAfterCall {
+                feature,
+                failure_code,
+                provider,
+                model,
+                call,
+            } => {
+                let mut details = json!({
+                    "feature": feature,
+                    "failure_code": failure_code,
+                    "provider": provider,
+                    "model": model,
+                });
+                call.write(&mut details);
+                details
+            }
             Self::AiAuditChainVerified {
                 verified,
                 entries,
@@ -1927,6 +2003,7 @@ mod tests {
                     feature: "test.score",
                     consent_id: ConsentId::new(),
                     latest_consent_id: latest.then(ConsentId::new),
+                    call: None,
                 },
                 AuditEvent::AiAuditChainVerified {
                     verified,

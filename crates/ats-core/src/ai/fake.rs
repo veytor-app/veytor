@@ -71,6 +71,7 @@ pub struct FakeProvider {
 
 #[derive(Debug, Default)]
 struct State {
+    rules: HashMap<&'static str, fn(&ProviderRequest) -> Value>,
     responses: HashMap<&'static str, Value>,
     marker_responses: Vec<(&'static str, String, Value)>,
     completions: VecDeque<FakeStep>,
@@ -129,6 +130,12 @@ impl FakeProvider {
         self.lock()
             .marker_responses
             .push((purpose, marker.to_owned(), response));
+    }
+
+    /// Answers calls with `purpose` with what `rule` reads from the request (ADR 0016 A9).
+    /// Scripted steps and registered responses keep their precedence.
+    pub fn respond_with(&self, purpose: &'static str, rule: fn(&ProviderRequest) -> Value) {
+        self.lock().rules.insert(purpose, rule);
     }
 
     /// Queues the next completion answer.
@@ -193,6 +200,7 @@ impl FakeProvider {
                             })
                             .map(|(_, _, response)| response.clone())
                     })
+                    .or_else(|| state.rules.get(request.purpose).map(|rule| rule(request)))
                     .unwrap_or_else(|| minimal_instance(&request.schema, &request.schema));
                 Ok((value.to_string(), None))
             }

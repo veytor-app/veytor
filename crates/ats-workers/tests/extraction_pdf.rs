@@ -324,6 +324,76 @@ fn documents_past_the_limits_or_unreadable_give_their_codes() {
     assert_eq!(code(&save(bomb)), ExtractError::TooLarge);
 }
 
+/// Object streams are expanded while the document loads, and share the page streams' budget.
+#[test]
+fn object_streams_share_one_expansion_budget() {
+    let bytes = object_stream_bomb(12);
+    assert!(bytes.len() < 1024 * 1024);
+    assert_eq!(
+        pdf::extract(&bytes).map(|_| ()).unwrap_err(),
+        ExtractError::TooLarge
+    );
+    assert!(pdf::extract(&object_stream_bomb(1)).is_ok());
+}
+
+/// A one-page document with `count` object streams of 45 MiB each, listed by a
+/// cross-reference stream.
+fn object_stream_bomb(count: u32) -> Vec<u8> {
+    fn object(bytes: &mut Vec<u8>, offsets: &mut Vec<usize>, body: &[u8]) {
+        offsets.push(bytes.len());
+        bytes.extend(format!("{} 0 obj\n", offsets.len()).into_bytes());
+        bytes.extend(body);
+        bytes.extend(b"\nendobj\n");
+    }
+    fn stream(dictionary: &str, content: &[u8]) -> Vec<u8> {
+        let mut body =
+            format!("<< {dictionary} /Length {} >>\nstream\n", content.len()).into_bytes();
+        body.extend(content);
+        body.extend(b"\nendstream");
+        body
+    }
+
+    let mut expanded = Stream::new(dictionary! {}, vec![b' '; 45 * 1024 * 1024]);
+    expanded.content[..4].copy_from_slice(b"99 0");
+    expanded.compress().unwrap();
+    let mut bytes = b"%PDF-1.7\n".to_vec();
+    let mut offsets = Vec::new();
+    for body in [
+        &b"<< /Type /Catalog /Pages 2 0 R >>"[..],
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 612 792] \
+          /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> >>",
+        b"<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>",
+        &stream("", b"BT /F1 12 Tf 72 720 Td (Visible) Tj ET"),
+    ] {
+        object(&mut bytes, &mut offsets, body);
+    }
+    for _ in 0..count {
+        let body = stream(
+            "/Type /ObjStm /N 0 /First 4 /Filter /FlateDecode",
+            &expanded.content,
+        );
+        object(&mut bytes, &mut offsets, &body);
+    }
+
+    let xref = bytes.len();
+    offsets.push(xref);
+    let mut entries = vec![0, 0, 0, 0, 0, 0xff, 0xff];
+    for offset in &offsets {
+        entries.push(1);
+        entries.extend(u32::try_from(*offset).unwrap().to_be_bytes());
+        entries.extend([0, 0]);
+    }
+    let size = offsets.len() + 1;
+    let body = stream(
+        &format!("/Type /XRef /Size {size} /W [1 4 2] /Root 1 0 R"),
+        &entries,
+    );
+    bytes.extend(format!("{} 0 obj\n", offsets.len()).into_bytes());
+    bytes.extend(body);
+    bytes.extend(format!("\nendobj\nstartxref\n{xref}\n%%EOF\n").into_bytes());
+    bytes
+}
+
 #[test]
 fn an_encrypted_document_is_unreadable() {
     let mut plain = Document::load_mem(&document(&[SECRET], states)).unwrap();
@@ -1191,4 +1261,20 @@ fn a_construct_the_reader_does_not_handle_is_a_limit() {
     }
     let ordinary = format!("/Plain gs 1 j 1 J 4 M /Perceptual ri 1 i BX EX /Tag MP {SECRET}");
     assert_eq!(kept_and_limits(&ordinary), ("Secret".to_owned(), vec![]));
+}
+
+/// What is hidden reaches neither the parse's source text nor, so, the prompt and the profile.
+#[test]
+fn a_resume_with_a_hidden_line_reads_as_its_visible_twin() {
+    let visible = "BT /F1 12 Tf 72 720 Td (VEYTOR-RESUME-FIXTURE 1) Tj ET\n\
+                   BT /F1 12 Tf 72 700 Td (Skill: Rust | 2020-01..) Tj ET\n";
+    let hidden =
+        format!("{visible}q /Clear gs BT /F1 12 Tf 72 600 Td (Skill: Cobol | 1990-01..) Tj ET Q");
+    let read = |content: &str| {
+        pdf::extract(&document(&[content], states))
+            .unwrap()
+            .source_text
+    };
+    assert_eq!(read(&hidden), read(visible));
+    assert!(read(visible).contains("Skill: Rust"));
 }
