@@ -182,7 +182,7 @@ macro_rules! search_filter_sql {
             "
              AND ",
             $a,
-            ".candidate_id IN (SELECT id FROM hits)"
+            ".candidate_id = ANY (ARRAY(SELECT id FROM hits))"
         )
     };
 }
@@ -196,16 +196,15 @@ macro_rules! application_columns {
     };
 }
 
-/// With a search term the matches are joined to the job's applications once. The matched counts
-/// and the page of every stage are then read from that one set.
+/// With a search term the matches are joined to the job's applications once, as one array
+/// against the unique index on the job and the candidate, which holds every column read here.
+/// The matched counts and the page of every stage come from that one set.
 macro_rules! found_cte {
     () => {
         concat!(
             ",
      found AS MATERIALIZED (
-         SELECT ",
-            application_columns!(),
-            "
+         SELECT ap.id, ap.current_stage_id, ap.stage_entered_at
          FROM applications ap
          WHERE /*tenant*/ap.organization_id = $1 AND ap.business_unit_id = $2 AND ap.job_id = $3
            ",
@@ -331,8 +330,10 @@ const BOARD_SEARCHED: &str = board_filtered_sql!(
     concat!(hits_cte!("$8"), ",\n     "),
     found_cte!(),
     "LEFT JOIN matched ON matched.current_stage_id = s.id",
-    "FROM found ap
-                 WHERE ap.current_stage_id = s.id",
+    "FROM (SELECT id FROM found WHERE current_stage_id = s.id
+                       ORDER BY stage_entered_at, id LIMIT $4) f
+                 JOIN applications ap ON /*tenant*/ap.organization_id = $1
+                      AND ap.business_unit_id = $2 AND ap.job_id = $3 AND ap.id = f.id",
     term_is_usable!("$8")
 );
 /// A board with time bounds or a scorecard status only: the matches are counted per stage.
@@ -347,13 +348,31 @@ const BOARD_FILTERED: &str = board_filtered_sql!(
 pub(super) const BOARD_UNSCORED: &str =
     board_filtered_sql!("", "", matched_unscored!(), page_of_applications!(), "true");
 
-/// A column read. Parameters: the organization, unit, job and stage, the page limit, the cursor
-/// (microseconds and ID, or null), then time bounds and scorecard status, then the term when
-/// there is one.
-macro_rules! column_filtered_sql {
-    ($with:expr, $filter:expr, $usable:expr) => {
+/// The columns of a card that come from `applications`, after the column's filters, its cursor
+/// and its stage, under the alias `ap`.
+macro_rules! column_applications {
+    () => {
         concat!(
-            $with,
+            "SELECT ",
+            application_columns!(),
+            "
+             FROM applications ap
+             WHERE /*tenant*/ap.organization_id = $1 AND ap.business_unit_id = $2 AND ap.job_id = $3
+               AND ap.current_stage_id = $4
+               AND ($6::bigint IS NULL OR (ap.stage_entered_at, ap.id) > (",
+            micros_to_timestamp!("$6"),
+            ", $7::uuid))
+               ",
+            filter_sql!("ap", "$8", "$9", "$10")
+        )
+    };
+}
+
+/// The answer of a column read over the applications of `$from`: a row per card, one row with
+/// no card for an empty page, and no row for a missing or archived stage.
+macro_rules! column_cards {
+    ($from:expr, $usable:expr) => {
+        concat!(
             "SELECT ",
             $usable,
             " AS term_usable,
@@ -363,21 +382,9 @@ macro_rules! column_filtered_sql {
          SELECT ",
             card_columns!(),
             "
-         FROM (
-             SELECT ap.id, ap.organization_id, ap.business_unit_id, ap.job_id, ap.candidate_id,
-                    ap.current_stage_id, ap.automations_held, ap.revision, ap.stage_entered_at, ap.created_at,
-                    ap.scorecards_requested, ap.scorecards_submitted
-             FROM applications ap
-             WHERE /*tenant*/ap.organization_id = $1 AND ap.business_unit_id = $2 AND ap.job_id = $3
-               AND ap.current_stage_id = $4
-               AND ($6::bigint IS NULL OR (ap.stage_entered_at, ap.id) > (",
-            micros_to_timestamp!("$6"),
-            ", $7::uuid))
-               ",
-            $filter,
-            "
-             ORDER BY ap.stage_entered_at, ap.id LIMIT $5
-         ) a
+         FROM ",
+            $from,
+            " a
          JOIN candidates c ON (c.organization_id, c.business_unit_id, c.id) =
                               (a.organization_id, a.business_unit_id, a.candidate_id)
          ORDER BY a.stage_entered_at, a.id
@@ -388,15 +395,77 @@ macro_rules! column_filtered_sql {
     };
 }
 
-/// A column with a search term: the term is `$11`.
-const COLUMN_SEARCHED: &str = column_filtered_sql!(
-    concat!("WITH ", hits_cte!("$11"), "\n     "),
-    search_filter_sql!("ap", "$8", "$9", "$10"),
-    term_is_usable!("$11")
+/// How many cards a searched column page tests, in column order from its cursor, before it takes
+/// the whole match set instead (ADR 0008 §6).
+macro_rules! walk_length {
+    () => {
+        "2000"
+    };
+}
+
+/// A column with a search term: the term is `$11`. `near` walks the next cards of the column and
+/// tests each card's candidate under the policy. When that fills the page, it is the page, and
+/// the search function does not run. Otherwise the page comes from the whole match set. Both
+/// give the same cards in the same order. Parameters: as [`COLUMN_FILTERED`], then the term.
+const COLUMN_SEARCHED: &str = concat!(
+    "WITH near AS MATERIALIZED (
+         SELECT walked.* FROM (
+             ",
+    column_applications!(),
+    "
+               AND ",
+    term_is_usable!("$11"),
+    "
+             ORDER BY ap.stage_entered_at, ap.id LIMIT ",
+    walk_length!(),
+    "
+         ) walked
+         CROSS JOIN LATERAL (
+             SELECT 1 FROM candidates c
+             WHERE /*tenant*/c.organization_id = $1 AND c.business_unit_id = $2
+               AND c.id = walked.candidate_id
+               AND strpos(c.search_key, public.talvoro_search_fold($11::text)) > 0
+             LIMIT 1
+         ) matching
+         ORDER BY walked.stage_entered_at, walked.id LIMIT $5
+     ),
+     full_page AS (
+         SELECT count(*) >= $5 AS filled FROM near
+     ),
+     hits AS MATERIALIZED (
+         SELECT h AS id FROM public.talvoro_search_candidates($1, $2, $11::text) AS h
+         WHERE NOT (SELECT filled FROM full_page)
+     )
+     ",
+    column_cards!(
+        concat!(
+            "(
+             SELECT * FROM near WHERE (SELECT filled FROM full_page)
+             UNION ALL
+             (",
+            column_applications!(),
+            "
+               AND NOT (SELECT filled FROM full_page)
+               AND ap.candidate_id IN (SELECT id FROM hits)
+             ORDER BY ap.stage_entered_at, ap.id LIMIT $5)
+         )"
+        ),
+        term_is_usable!("$11")
+    )
 );
-/// A column with time bounds or a scorecard status only.
-const COLUMN_FILTERED: &str =
-    column_filtered_sql!("", filter_sql!("ap", "$8", "$9", "$10"), "true");
+/// A column with time bounds or a scorecard status only. Parameters: the organization, unit,
+/// job and stage, the page limit, the cursor (microseconds and ID, or null), then time bounds
+/// and scorecard status.
+const COLUMN_FILTERED: &str = column_cards!(
+    concat!(
+        "(",
+        column_applications!(),
+        "
+             ORDER BY ap.stage_entered_at, ap.id LIMIT $5
+         )"
+    ),
+    "true"
+);
 
 /// The statement that answers a board read under `filters`.
 pub(super) fn board_statement(filters: &SearchFilters) -> &'static str {

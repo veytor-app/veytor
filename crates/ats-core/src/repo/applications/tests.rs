@@ -326,20 +326,26 @@ async fn board_and_column_queries_use_the_indexes_at_volume() {
     }
 
     let mut tx = testing::tenant_tx(&pool, org).await;
-    // Verify the expression index in an isolated transaction as its owner. The board and
+    // Verify the index on the stored key in an isolated transaction as its owner. The board and
     // column checks above run with forced RLS. Partial matching through RLS is a search concern.
     sqlx::query("ALTER TABLE candidates NO FORCE ROW LEVEL SECURITY")
         .execute(tx.conn())
         .await
         .unwrap();
-    let plan: Value = sqlx::query_scalar("
+    let plan: Value = sqlx::query_scalar(
+        "
         EXPLAIN (ANALYZE, FORMAT JSON)
         SELECT id FROM candidates
         WHERE organization_id = $1 AND business_unit_id = $2
-          AND public.talvoro_candidate_search_key(full_name, email) LIKE '%' || public.talvoro_search_fold($3) || '%'
-    ")
-    .bind(org.as_uuid()).bind(unit.as_uuid()).bind("needle")
-    .fetch_one(tx.conn()).await.unwrap();
+          AND search_key LIKE '%' || public.talvoro_search_fold($3) || '%'
+    ",
+    )
+    .bind(org.as_uuid())
+    .bind(unit.as_uuid())
+    .bind("needle")
+    .fetch_one(tx.conn())
+    .await
+    .unwrap();
     assert!(
         plan_nodes(&plan[0]["Plan"])
             .iter()
@@ -435,8 +441,7 @@ fn keyset_pages_match_timestamp_and_id_order_with_ties() {
     runtime.block_on(pool.close());
 }
 
-fn search_key_calls_only_in_where(source: &str) -> bool {
-    let key = concat!("talvoro_candidate_", "search_key");
+fn only_in_where(source: &str, key: &str) -> bool {
     let clauses = [
         "WHERE",
         "SELECT",
@@ -471,21 +476,126 @@ fn search_key_calls_only_in_where(source: &str) -> bool {
     true
 }
 
+/// The whole-row expressions of `candidates` in `source`: each would carry the stored key.
+fn whole_rows_of_candidates(source: &str) -> Vec<String> {
+    let text = source
+        .replace("/*tenant*/", "")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let words: Vec<&str> = text
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .filter(|word| !word.is_empty())
+        .collect();
+    let mut aliases = vec!["candidates".to_owned()];
+    for (index, word) in words.iter().enumerate() {
+        if *word == "candidates" {
+            let next = words.get(index + 1).copied().unwrap_or_default();
+            let alias = if next == "AS" {
+                words.get(index + 2).copied().unwrap_or_default()
+            } else {
+                next
+            };
+            if !alias.is_empty() && alias.len() <= 2 {
+                aliases.push(alias.to_owned());
+            }
+        }
+    }
+    let squeezed = text.replace(' ', "").to_lowercase();
+    let mut found: Vec<String> = aliases
+        .iter()
+        .flat_map(|alias| {
+            [
+                format!("to_jsonb({alias})"),
+                format!("to_json({alias})"),
+                format!("row_to_json({alias})"),
+                format!("select{alias}.*"),
+                format!(",{alias}.*"),
+                format!("returning{alias}.*"),
+            ]
+        })
+        .chain([
+            "select*fromcandidates".to_owned(),
+            "select*frompublic.candidates".to_owned(),
+        ])
+        .filter(|expression| squeezed.contains(expression.as_str()))
+        .collect();
+    found.sort();
+    found.dedup();
+    found
+}
+
 #[test]
 fn candidate_search_key_never_appears_in_a_read_projection() {
     use std::fs;
     use std::path::PathBuf;
 
     let key = concat!("talvoro_candidate_", "search_key");
-    assert!(search_key_calls_only_in_where(&format!(
-        "SELECT id FROM candidates WHERE {key}(full_name, email) LIKE $1"
-    )));
-    assert!(!search_key_calls_only_in_where(&format!(
-        "SELECT {key}(full_name, email) FROM candidates WHERE id = $1"
-    )));
-    assert!(!search_key_calls_only_in_where(&format!(
-        "SELECT id FROM candidates WHERE id = $1 ORDER BY {key}(full_name, email)"
-    )));
+    assert!(only_in_where(
+        &format!("SELECT id FROM candidates WHERE {key}(full_name, email) LIKE $1"),
+        key
+    ));
+    assert!(!only_in_where(
+        &format!("SELECT {key}(full_name, email) FROM candidates WHERE id = $1"),
+        key
+    ));
+    assert!(!only_in_where(
+        &format!("SELECT id FROM candidates WHERE id = $1 ORDER BY {key}(full_name, email)"),
+        key
+    ));
+    assert_eq!(
+        whole_rows_of_candidates("SELECT to_jsonb(c) FROM candidates c WHERE id = $1"),
+        ["to_jsonb(c)"]
+    );
+    assert_eq!(
+        whole_rows_of_candidates("SELECT c.* FROM public.candidates AS c"),
+        ["selectc.*"]
+    );
+    assert_eq!(
+        whole_rows_of_candidates("UPDATE candidates SET phone = $1 RETURNING candidates.*"),
+        ["returningcandidates.*"]
+    );
+    assert!(whole_rows_of_candidates("SELECT c.id, count(*) FROM candidates c").is_empty());
+
+    // The stored column (ADR 0008 section 6) is named by production code in search conditions
+    // only; tests read it to prove what it holds.
+    let column = concat!("search_", "key");
+    let crates = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut sources: Vec<PathBuf> = fs::read_dir(&crates)
+        .unwrap()
+        .map(|member| member.unwrap().path().join("src"))
+        .collect();
+    while let Some(path) = sources.pop() {
+        if path.is_dir() {
+            sources.extend(
+                fs::read_dir(path)
+                    .unwrap()
+                    .map(|entry| entry.unwrap().path()),
+            );
+            continue;
+        }
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if !name.ends_with(".rs") || name.ends_with("tests.rs") {
+            continue;
+        }
+        let code: String = fs::read_to_string(&path)
+            .unwrap()
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            only_in_where(&code, column),
+            "{column} appears outside WHERE in {}",
+            path.display()
+        );
+        assert_eq!(
+            whole_rows_of_candidates(&code),
+            Vec::<String>::new(),
+            "{}",
+            path.display()
+        );
+    }
 
     let mut to_visit = vec![PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..")];
     while let Some(directory) = to_visit.pop() {
@@ -504,18 +614,13 @@ fn candidate_search_key_never_appears_in_a_read_projection() {
             ) {
                 continue;
             }
+            // The stored key's own tests write the generation expression (ADR 0008 §6).
+            if path.ends_with("ats-core/tests/search_key.rs") {
+                continue;
+            }
             let source = fs::read_to_string(&path).unwrap();
-            // This schema fixture compares pg_get_indexdef output with the migration's definition.
-            let index_fixture = format!(
-                "USING gin (organization_id, business_unit_id, {key}(full_name, email) gin_trgm_ops)"
-            );
-            let source = if path.ends_with("ats-core/tests/pipeline_schema.rs") {
-                source.replace(&index_fixture, "")
-            } else {
-                source
-            };
             assert!(
-                search_key_calls_only_in_where(&source),
+                only_in_where(&source, key),
                 "{key} appears outside WHERE in {}",
                 path.display()
             );
