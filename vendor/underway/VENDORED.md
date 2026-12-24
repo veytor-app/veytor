@@ -29,13 +29,15 @@ These annotations preserve the existing lifetime inference. The crate is exclude
 
 `src/worker.rs` also holds the heartbeat of `Worker::process_next_task` in a guard that aborts it on drop. Upstream aborts it only on the straight path, so after a database error, a panic in the handler, or a drop of the processing future the heartbeat went on, and the task was not dequeued again while the process lived. `crates/ats-workers/tests/abandoned_tasks.rs` covers it. Keep this change until an upstream release stops the heartbeat on every exit.
 
+`src/worker.rs` also stops retrying at once after an error. Upstream retries the processing loop and both `run_every` listeners without a pause, so an error that comes back immediately spins: on a closed pool, which never yields, it takes the whole thread. Now a closed pool ends the worker (`run_every` lets running tasks finish and returns the error), and any other error pauses one second, doubling to thirty, until a success or a shutdown.
+
 ## Why
 
 `runtime-tokio-rustls` turns on SQLx's `tls-rustls-ring`, which uses the bundled `webpki-roots` certificate store. Cargo features only add up, so our crates cannot turn it off. With both that store and our `tls-rustls-ring-native-roots` on, SQLx trusts the bundled store as well as the operating system's roots. Veytor trusts only the operating system's roots, so TLS must come only from the SQLx features in the root `Cargo.toml`. This change also keeps `webpki-roots` (`CDLA-Permissive-2.0`) out of the dependency tree.
 
 ## Removal
 
-Migrate the privacy workers to an equivalent per-task ID first, and check that the release stops the heartbeat on every exit. Delete this directory and the `[patch.crates-io]` entry when an Underway release lets the caller choose the SQLx TLS backend (for example, by not turning on a TLS feature itself). Check with `cargo tree -i webpki-roots --all-features`, which must find nothing.
+Migrate the privacy workers to an equivalent per-task ID first, and check that the release stops the heartbeat on every exit, pauses after errors, and ends on a closed pool. Delete this directory and the `[patch.crates-io]` entry when an Underway release lets the caller choose the SQLx TLS backend (for example, by not turning on a TLS feature itself). Check with `cargo tree -i webpki-roots --all-features`, which must find nothing.
 
 ## Updating
 
