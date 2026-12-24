@@ -1192,3 +1192,19 @@ fn a_construct_the_reader_does_not_handle_is_a_limit() {
     let ordinary = format!("/Plain gs 1 j 1 J 4 M /Perceptual ri 1 i BX EX /Tag MP {SECRET}");
     assert_eq!(kept_and_limits(&ordinary), ("Secret".to_owned(), vec![]));
 }
+
+/// What is hidden reaches neither the parse's source text nor, so, the prompt and the profile.
+#[test]
+fn a_resume_with_a_hidden_line_reads_as_its_visible_twin() {
+    let visible = "BT /F1 12 Tf 72 720 Td (VEYTOR-RESUME-FIXTURE 1) Tj ET\n\
+                   BT /F1 12 Tf 72 700 Td (Skill: Rust | 2020-01..) Tj ET\n";
+    let hidden =
+        format!("{visible}q /Clear gs BT /F1 12 Tf 72 600 Td (Skill: Cobol | 1990-01..) Tj ET Q");
+    let read = |content: &str| {
+        pdf::extract(&document(&[content], states))
+            .unwrap()
+            .source_text
+    };
+    assert_eq!(read(&hidden), read(visible));
+    assert!(read(visible).contains("Skill: Rust"));
+}
