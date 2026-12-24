@@ -784,6 +784,13 @@ impl ResumeJobs {
             .bind(grant)
             .fetch_all(tx.conn())
             .await?;
+        sqlx::query(&tenant_sql(PURGE_EXPLANATIONS))
+            .bind(organization.as_uuid())
+            .bind(unit.as_uuid())
+            .bind(candidate.as_uuid())
+            .bind(grant)
+            .execute(tx.conn())
+            .await?;
         if grant.is_some() && !reset.is_empty() {
             let eligible = eligible_documents(&mut tx, &self.keys, &holder).await?;
             for row in reset {
@@ -799,6 +806,11 @@ impl ResumeJobs {
         Ok(())
     }
 }
+
+const PURGE_EXPLANATIONS: &str = "\
+DELETE FROM fit_explanations
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
+  AND consent_grant_id IS DISTINCT FROM $4";
 
 /// What the purge does to a parse. The OCR text and its excerpts are AI-derived; text read from a
 /// PDF or DOCX is not.

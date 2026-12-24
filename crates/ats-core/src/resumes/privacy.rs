@@ -1,5 +1,6 @@
 //! The candidate data registry's claim on the parsing and matching tables. Erasure deletes the
-//! parses, embeddings and evaluations; export gives each parse's profile and warnings. The export
+//! parses, embeddings, evaluations and explanations; export gives each parse's profile and
+//! warnings and each explanation. The export
 //! of evaluations and embeddings, and everything about inbound email receipts, come with the slices
 //! that write them. Until then they fail closed: a candidate with such a row gets an error, never
 //! an export or erasure that silently skips it.
@@ -32,10 +33,12 @@ pub(crate) struct ResumeMatching;
 
 /// In order: the applications stop referring to a document, which the providers after this one
 /// delete and no foreign key action releases; then the rows that refer to a parse, then the parses.
-const ERASE: [&str; 4] = [
+const ERASE: [&str; 5] = [
     "UPDATE applications SET resume_document_id = NULL
      WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
        AND resume_document_id IS NOT NULL",
+    "DELETE FROM fit_explanations
+     WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3",
     "DELETE FROM application_fit_evaluations
      WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3",
     "DELETE FROM candidate_skill_embeddings
@@ -62,6 +65,57 @@ LEFT JOIN application_submissions s
   AND s.document_id = d.id
 WHERE /*tenant*/p.organization_id = $1 AND p.business_unit_id = $2 AND p.candidate_id = $3
 ORDER BY p.created_at, p.id";
+
+/// Each succeeded explanation with the address its parse's document came under, and whether it
+/// is of the grant active at `$4`.
+const EXPLANATIONS: &str = "\
+SELECT e.application_id, e.items::text AS items, e.downgraded_count,
+    to_char(e.completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS generated_at,
+    talvoro_consent_active(e.organization_id, e.business_unit_id, e.candidate_id, 'ai_scoring',
+        e.consent_grant_id, to_timestamp($4::float8 / 1000000)) AS consented,
+    d.channel, d.sender_key_digest, s.contact_key_kind, s.contact_key_digest
+FROM fit_explanations e
+JOIN resume_parses p ON p.organization_id = e.organization_id AND p.id = e.resume_parse_id
+JOIN candidate_documents d
+  ON d.organization_id = p.organization_id AND d.business_unit_id = p.business_unit_id
+  AND d.id = p.document_id
+LEFT JOIN application_submissions s
+  ON s.organization_id = d.organization_id AND s.business_unit_id = d.business_unit_id
+  AND s.document_id = d.id
+WHERE /*tenant*/e.organization_id = $1 AND e.business_unit_id = $2 AND e.candidate_id = $3
+  AND e.status = 'succeeded'
+ORDER BY e.created_at, e.id";
+
+/// The explanations of the export, and how many a previous address withholds. One of a grant no
+/// longer active is absent, also before the purge has run.
+async fn export_explanations(
+    tx: &mut TenantTx,
+    candidate: &CandidateRef,
+    current: &CurrentKeys,
+) -> Result<(Vec<Value>, u64), DbError> {
+    let rows = sqlx::query(&tenant_sql(EXPLANATIONS))
+        .bind(tx.organization_id().as_uuid())
+        .bind(candidate.business_unit_id.as_uuid())
+        .bind(candidate.candidate_id.as_uuid())
+        .bind(candidate.at.as_microsecond() as f64)
+        .fetch_all(tx.conn())
+        .await?;
+    let mut explanations = Vec::new();
+    let mut omitted = 0_u64;
+    for row in &rows {
+        if !under_current_key(row, current)? {
+            omitted += 1;
+        } else if row.try_get("consented")? {
+            explanations.push(json!({
+                "application_id": row.try_get::<Uuid, _>("application_id")?,
+                "items": json_column(row, "items")?,
+                "downgraded_count": row.try_get::<i32, _>("downgraded_count")?,
+                "generated_at": row.try_get::<&str, _>("generated_at")?,
+            }));
+        }
+    }
+    Ok((explanations, omitted))
+}
 
 /// The AI audit entries of the candidate's parses, with the address each parse's document came
 /// under.
@@ -196,14 +250,16 @@ async fn export(
             "hidden_text_removed": row.try_get::<i32, _>("hidden_text_removed")?,
         }));
     }
-    let omitted = if omitted == 0 {
-        json!([])
-    } else {
-        json!([omission("resume_parses", omitted)])
-    };
+    let (explanations, withheld) = export_explanations(tx, candidate, current).await?;
+    let omitted: Vec<Value> = [("resume_parses", omitted), ("fit_explanations", withheld)]
+        .into_iter()
+        .filter(|(_, count)| *count > 0)
+        .map(|(section, count)| omission(section, count))
+        .collect();
     Ok(ExportSection::from_iter([
         ("resume_parses".into(), Value::Array(parses)),
-        ("omitted".into(), omitted),
+        ("fit_explanations".into(), Value::Array(explanations)),
+        ("omitted".into(), Value::Array(omitted)),
     ]))
 }
 
@@ -213,6 +269,7 @@ impl CandidateDataProvider for ResumeMatching {
             "resume_parses",
             "candidate_skill_embeddings",
             "application_fit_evaluations",
+            "fit_explanations",
             "inbound_email_receipts",
         ]
     }

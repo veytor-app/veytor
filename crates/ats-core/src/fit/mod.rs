@@ -7,6 +7,24 @@ use uuid::Uuid;
 
 use crate::fast_apply::stored_names;
 
+mod explanation;
+mod input_hash;
+mod store;
+mod verify;
+
+pub use explanation::{
+    Citation, ExplanationDimension, ExplanationEvidence, ExplanationItem, ExplanationPolarity,
+    ExplanationStatus,
+};
+pub use input_hash::{ExplanationInput, explanation_input_hash};
+pub use store::{
+    ExplanationOutcome, NewExplanation, StoredExplanation, current_explanation, store_explanation,
+};
+pub use verify::{
+    Claim, ClaimedPolarity, MIN_QUOTE_CHARS, MISSING_CLAIM_MAX_SIMILARITY, Source,
+    UnverifiedReason, Verification, verify_claim, verify_quote_exists_in_source,
+};
+
 stored_names! {
     /// `application_fit_evaluations.tier` (§6.7).
     FitTier { High = "high", Medium = "medium", Low = "low", }
