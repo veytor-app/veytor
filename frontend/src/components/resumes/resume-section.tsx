@@ -57,7 +57,13 @@ export function ResumeSection({
     mutationFn: (document: string) => parseAgain(unit, candidateId, document),
     onSuccess: refresh,
   });
-  const latest = parses.data?.items.find(({ id }) => id === parses.data.latest_parse_id);
+  // Status, failure, and "Parse again" follow the newest parse (the list is newest first). The
+  // viewer opens it when it read a text, otherwise the latest successful one (`latest_parse_id`).
+  const newest = parses.data?.items[0];
+  const read =
+    newest?.status === "succeeded" || newest?.status === "awaiting_consent"
+      ? newest
+      : (parses.data?.items.find(({ id }) => id === parses.data.latest_parse_id) ?? newest);
 
   return (
     <section aria-labelledby="resume-title" data-testid="resume-section" className="flex flex-col gap-3">
@@ -109,29 +115,29 @@ export function ResumeSection({
           retryLabel={t("candidates.resume.retry")}
           onRetry={() => void parses.refetch()}
         />
-      ) : !latest ? (
+      ) : !newest || !read ? (
         <p className="bg-card text-muted-foreground rounded-md border p-4 text-sm" data-testid="resume-empty">
           {t("candidates.resume.empty")}
         </p>
       ) : (
         <div className="bg-card flex flex-col gap-2 rounded-md border p-4" data-testid="resume-latest">
           <div className="flex flex-wrap items-center gap-2 text-sm">
-            <Badge variant="outline" data-testid="resume-status" data-status={latest.status} role="status">
-              {t(`candidates.resume.status.${latest.status}`)}
+            <Badge variant="outline" data-testid="resume-status" data-status={newest.status} role="status">
+              {t(`candidates.resume.status.${newest.status}`)}
             </Badge>
-            {latest.warning_codes.length > 0 ? (
+            {read.warning_codes.length > 0 ? (
               <span className="text-foreground inline-flex items-center gap-1" data-testid="resume-warning">
                 <TriangleAlert size={16} strokeWidth={1.75} aria-hidden="true" className="text-warning" />
-                {t("candidates.resume.warnings.count", { count: latest.warning_codes.length })}
+                {t("candidates.resume.warnings.count", { count: read.warning_codes.length })}
               </span>
             ) : null}
-            <time dateTime={latest.created_at} className="text-muted-foreground ms-auto font-mono text-xs tabular-nums">
-              {formatDate(latest.created_at)}
+            <time dateTime={newest.created_at} className="text-muted-foreground ms-auto font-mono text-xs tabular-nums">
+              {formatDate(newest.created_at)}
             </time>
           </div>
-          {latest.failure_code ? (
-            <p className="text-sm" data-testid="resume-failure" data-code={latest.failure_code}>
-              {t(`candidates.resume.failures.${latest.failure_code}`)}
+          {newest.failure_code ? (
+            <p className="text-sm" data-testid="resume-failure" data-code={newest.failure_code}>
+              {t(`candidates.resume.failures.${newest.failure_code}`)}
             </p>
           ) : null}
           <div className="flex flex-wrap gap-2">
@@ -143,8 +149,8 @@ export function ResumeSection({
               <Button
                 size="sm"
                 variant="ghost"
-                disabled={reparse.isPending || latest.status === "pending"}
-                onClick={() => reparse.mutate(latest.document_id)}
+                disabled={reparse.isPending || newest.status === "pending"}
+                onClick={() => reparse.mutate(newest.document_id)}
                 data-testid="resume-parse-again"
               >
                 <RotateCw size={16} strokeWidth={1.75} aria-hidden="true" />
@@ -163,11 +169,11 @@ export function ResumeSection({
           ) : null}
         </div>
       )}
-      {latest ? (
+      {read ? (
         <ResumeViewer
           unit={unit}
           candidateId={candidateId}
-          parseId={latest.id}
+          parseId={read.id}
           open={viewing}
           onOpenChange={setViewing}
         />
