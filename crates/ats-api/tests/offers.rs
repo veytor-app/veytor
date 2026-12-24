@@ -2061,6 +2061,21 @@ async fn a_send_emails_a_link_that_only_the_delivery_derives() {
 }
 
 #[tokio::test]
+async fn an_api_key_sends_and_resends_to_the_contact_the_approval_covered() {
+    let world = World::new().await;
+    let key = world.key("integration", world.owner.id).await;
+    let applied = world.apply().await;
+    let approved = world.approved(&applied, 0).await;
+    for operation in ["send", "resend"] {
+        let uri = format!("{}/{operation}", world.offer_uri(&approved));
+        assert_status(
+            &world.call_key(&key, "POST", &uri, Some(json!({}))).await,
+            200,
+        );
+    }
+}
+
+#[tokio::test]
 async fn only_a_user_dispatches_to_a_contact_the_approval_did_not_cover() {
     let world = World::new().await;
     let key = world.key("integration", world.owner.id).await;
@@ -2311,6 +2326,11 @@ async fn a_share_hands_one_user_a_link_that_ends_every_other() {
     );
     let stored = world.dispatch_state().await.join("\n");
     assert!(!stored.contains(&token), "the link is never stored");
+    let queued = world
+        .scalar("SELECT string_agg(input::text, ' ') FROM underway.task")
+        .await
+        .expect("queued jobs");
+    assert!(!queued.contains(&token), "no job input carries the link");
     assert!(!world.get(&approved).await.to_string().contains(&token));
     for export in world.exports(&applied.candidate, false).await {
         assert!(!export.text.contains(&token));
@@ -2653,7 +2673,7 @@ async fn a_share_to_a_contact_of_an_anonymized_candidate_is_gone() {
 /// links are told apart by nothing.
 #[tokio::test]
 async fn every_refused_link_gets_the_same_body() {
-    let world = World::new().await;
+    let mut world = World::new().await;
     let key = OfferLinkKey::new(LINK_KEY);
     let mut refused = vec!["nonsense".to_owned()];
     let unknown = OfferLink {
@@ -2695,6 +2715,18 @@ async fn every_refused_link_gets_the_same_body() {
     )
     .await;
     refused.push(link_of(&corrected, 1).token(&key));
+
+    // The other openings are held by now, so the anonymized candidate applies to a new job.
+    world.job = world.open_job(1).await;
+    let gone = world.apply().await;
+    let anonymized = world.sent(&gone, 0).await;
+    testing::anonymize_candidate(
+        &world.app.pool,
+        ats_core::ids::CandidateId::from_uuid(gone.candidate.parse().unwrap()),
+        common::start_time(),
+    )
+    .await;
+    refused.push(link_of(&anonymized, 1).token(&key));
 
     let mut bodies = Vec::new();
     for token in &refused {
@@ -2761,4 +2793,130 @@ async fn reads_of_one_offer_stop_at_the_hourly_limit() {
     let response = world.read_offer(&token).await;
     assert_status(&response, 429);
     assert!(response.headers.contains_key("retry-after"));
+
+    // The holder of an ended link used up that link's window, not the next one's.
+    let shared = world.share_token(&offer).await;
+    assert_status(&world.read_offer(&shared).await, 200);
+}
+
+#[tokio::test]
+async fn reads_from_one_address_stop_at_the_minute_limit() {
+    let world = World::new().await;
+    let applied = world.apply().await;
+    let offer = world.sent(&applied, 0).await;
+    let token = link_of(&offer, 1).token(&OfferLinkKey::new(LINK_KEY));
+    let ip = common::PEER.parse().unwrap();
+    let now = ats_core::ai::Clock::now(world.app.clock.as_ref());
+    for _ in 1..offers::access::IP_LIMIT {
+        let taken = offers::access::take_ip(&world.app.pool, ip, now).await;
+        assert!(taken.unwrap().is_ok());
+    }
+    assert_status(&world.read_offer(&token).await, 200);
+    let response = world.read_offer(&token).await;
+    assert_status(&response, 429);
+    assert!(response.headers.contains_key("retry-after"));
+}
+
+/// ADR 0015 A3: the MAC is checked before the database is asked anything.
+#[tokio::test]
+async fn a_forged_token_writes_no_counter() {
+    let world = World::new().await;
+    let link = OfferLink {
+        offer_id: JobOfferId::new(),
+        link_version: 1,
+    };
+    let forged = link.token(&OfferLinkKey::new([7; 32]));
+    let before = testing::snapshot(&world.app.pool, "password_reset_windows").await;
+    assert_problem(&world.read_offer(&forged).await, 400, "invalid-token");
+    let after = testing::snapshot(&world.app.pool, "password_reset_windows").await;
+    assert_eq!(after, before);
+}
+
+/// Spec §7.6: for a candidate without an email the link is bound to every other key.
+#[tokio::test]
+async fn any_key_change_ends_the_shared_link_of_a_candidate_without_an_email() {
+    let world = World::new().await;
+    let applied = world
+        .apply_with(json!({
+            "phone": "+15125550100",
+            "linkedin_url": "https://www.linkedin.com/in/binding",
+        }))
+        .await;
+    let offer = world.sent(&applied, 0).await;
+    for change in [
+        json!({ "phone": "+15125550199" }),
+        json!({ "linkedin_url": null }),
+        json!({ "email": "added@example.com" }),
+    ] {
+        let token = world.share_token(&offer).await;
+        assert_status(&world.read_offer(&token).await, 200);
+        let owner = &world.owner.token;
+        world.change_contact(owner, &applied, change.clone()).await;
+        let response = world.read_offer(&token).await;
+        assert_problem(&response, 400, "invalid-token");
+    }
+
+    let other = world.apply().await;
+    let offer = world.sent(&other, 1).await;
+    let token = world.share_token(&offer).await;
+    let phone = json!({ "phone": "+15125550177" });
+    world
+        .change_contact(&world.owner.token, &other, phone)
+        .await;
+    assert_status(&world.read_offer(&token).await, 200);
+}
+
+#[tokio::test]
+async fn a_withdrawn_offer_that_was_sent_stays_in_the_export() {
+    let world = World::new().await;
+    let applied = world.apply().await;
+    let offer = world.sent(&applied, 0).await;
+    let letter = serde_json::to_string(&offer["rendered_letter"]).unwrap();
+    let digest = "SELECT encode(letter_sha256, 'hex') FROM job_offers";
+    let sent_digest = world.scalar(digest).await;
+    assert_status(
+        &world
+            .op(&world.recruiter.token, &offer, "withdraw", None)
+            .await,
+        200,
+    );
+    for export in world.exports(&applied.candidate, true).await {
+        assert_eq!(export.json()["offers"].as_array().unwrap().len(), 1);
+        assert!(export.text.contains(&letter), "{}", export.text);
+        assert!(export.text.contains("12000000"), "{}", export.text);
+    }
+    assert_eq!(world.scalar(digest).await, sent_digest);
+}
+
+/// A resend to a corrected address does not move the offer's provenance to it.
+#[tokio::test]
+async fn an_offer_resent_to_another_address_stays_with_the_first_one() {
+    let world = World::new().await;
+    let applied = world.apply().await;
+    let offer = world.sent(&applied, 0).await;
+    let owner = &world.owner.token;
+    let other = json!({ "email": "b@example.com" });
+    world.change_contact(owner, &applied, other).await;
+    let recruiter = &world.recruiter.token;
+    assert_status(&world.dispatch(recruiter, &offer, "resend").await, 200);
+
+    for (email, listed, status) in [
+        ("b@example.com", 0, "partial"),
+        ("c0@example.com", 1, "complete"),
+    ] {
+        let body = json!({ "email": email });
+        world.change_contact(owner, &applied, body).await;
+        // The clock is fixed, so this round's requests are told apart by clearing the others.
+        world
+            .scalar(
+                "WITH cleared AS (UPDATE privacy_requests SET completeness = NULL RETURNING 1)
+                 SELECT count(*)::text FROM cleared",
+            )
+            .await;
+        for export in world.exports(&applied.candidate, true).await {
+            let body = export.json();
+            assert_eq!(body["offers"].as_array().unwrap().len(), listed, "{body}");
+            assert_eq!(body["offers_status"], status, "{body}");
+        }
+    }
 }

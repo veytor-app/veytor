@@ -34,7 +34,7 @@ use super::{OfferStatus, contact_binding};
 
 /// Reads per client IP per minute.
 pub const IP_LIMIT: i32 = 120;
-/// Reads per offer per hour.
+/// Reads per offer and link version per hour.
 pub const OFFER_LIMIT: i32 = 300;
 
 /// System scope: the organization of one offer, and nothing else about it.
@@ -48,7 +48,8 @@ WHERE /*tenant*/organization_id = $1 AND id = $2";
 const VIEWED: &str = "\
 SELECT EXISTS (SELECT 1 FROM audit_logs
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND action = $3
-  AND details ->> 'offer_id' = $4 AND (details ->> 'link_version')::integer = $5)";
+  AND subject ->> 'kind' = 'candidate' AND subject ->> 'id' = $4
+  AND details ->> 'offer_id' = $5 AND (details ->> 'link_version')::integer = $6)";
 
 /// The keys a link is checked with.
 pub struct Keys<'a> {
@@ -133,13 +134,16 @@ pub async fn take_ip(
     take(pool, key, IP_LIMIT, Duration::from_secs(60), now).await
 }
 
-/// Counts one request for the offer a verified token names.
+/// Counts one request for the offer a verified token names. Each link version has its own
+/// window: an ended link keeps a valid MAC, and its holder must not use up the current link's.
 pub async fn take_offer(
     pool: &PgPool,
     link: OfferLink,
     now: Timestamp,
 ) -> Result<Result<(), Duration>, DbError> {
-    let key = counter_key(b"offer", link.offer_id.as_uuid().as_bytes());
+    let mut value = link.offer_id.as_uuid().as_bytes().to_vec();
+    value.extend_from_slice(&link.link_version.to_be_bytes());
+    let key = counter_key(b"offer", &value);
     take(pool, key, OFFER_LIMIT, Duration::from_secs(3600), now).await
 }
 
@@ -301,6 +305,7 @@ async fn record_view(
         .bind(context.organization.as_uuid())
         .bind(context.unit.as_uuid())
         .bind(AuditAction::OfferViewed.as_str())
+        .bind(context.row.candidate_id.to_string())
         .bind(offer_id.as_uuid().to_string())
         .bind(context.row.link_version)
         .fetch_one(tx.conn())

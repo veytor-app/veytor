@@ -66,11 +66,12 @@ pub async fn get_current_offer(
     ClientIp(ip): ClientIp,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
+    // The MAC first: a forged token costs no query.
+    let link = link(&state, &headers)?;
     let now = state.clock.now();
     access::take_ip(&state.pool, ip, now)
         .await?
         .map_err(|retry_after| ApiError::RateLimited { retry_after })?;
-    let link = link(&state, &headers)?;
     access::take_offer(&state.pool, link, now)
         .await?
         .map_err(|retry_after| ApiError::RateLimited { retry_after })?;
