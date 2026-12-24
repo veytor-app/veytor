@@ -15,15 +15,41 @@ reviewer's acceptance does.
 
 ## 2. Create the relay key
 
-Create an API key with `inbound_email_relay` set to `true` and a grant for one business unit:
+Only a signed-in Owner or Admin can create an API key. No API key can, so sign in first and
+send the session cookie. `ORIGIN` is your `PUBLIC_ORIGIN`, and both requests must carry it in the
+`Origin` header.
 
 ```sh
-curl -X POST "$ORIGIN/v1/api-keys" \
-  -H "Authorization: Bearer $ADMIN_API_KEY" \
+read -r -s -p "Password: " PASSWORD
+curl --fail-with-body -X POST "$ORIGIN/v1/auth/sessions" \
+  -c session.cookies \
+  -H "Origin: $ORIGIN" \
+  -H "Content-Type: application/json" \
+  --data-binary @- <<JSON
+{"organization_slug": "$ORGANIZATION_SLUG", "email": "$ADMIN_EMAIL", "password": "$PASSWORD"}
+JSON
+```
+
+Create an API key with `inbound_email_relay` set to `true` and a grant for one business unit.
+The response shows the key once: store it where your relay reads it.
+
+```sh
+curl --fail-with-body -X POST "$ORIGIN/v1/api-keys" \
+  -b session.cookies \
+  -H "Origin: $ORIGIN" \
   -H "Content-Type: application/json" \
   -d '{"name": "Jobs mail relay", "inbound_email_relay": true,
        "grant": {"role": "recruiter", "business_unit_id": "'"$UNIT_ID"'"}}'
 ```
+
+Then sign out and remove the cookie file:
+
+```sh
+curl -X DELETE "$ORIGIN/v1/auth/sessions/current" -b session.cookies -H "Origin: $ORIGIN"
+rm session.cookies
+```
+
+If your password contains `"` or `\`, escape it as JSON requires.
 
 The relay key can do one thing: post a message to its own unit. Every other operation answers
 `403`, whatever role the grant names.
