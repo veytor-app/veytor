@@ -15,6 +15,20 @@ const scenario = test.extend<AppOptions>({
   appTheme: ["light", { option: true }],
 });
 
+const screening: Schema["PipelineStage"] = {
+  id: ids.stage,
+  job_id: ids.job,
+  name: "Screening",
+  default_key: "screening",
+  category: "active",
+  position: "2",
+  entry_automations: [],
+  has_scorecard_template: false,
+  archived_at: null,
+  created_at: "2026-01-01T09:00:00Z",
+  updated_at: "2026-01-01T09:00:00Z",
+};
+
 const rankingPath = `/jobs/${ids.job}/ranking`;
 
 async function openMatches(page: Page, appLocale: AppLocale, manage = true) {
@@ -45,7 +59,7 @@ async function openMatches(page: Page, appLocale: AppLocale, manage = true) {
   await page.route("**/readyz", (route) => route.fulfill({ json: { status: "ready", checks: [] } }));
   await page.route(
     ({ pathname }) => pathname.endsWith(`/jobs/${ids.job}/stages`),
-    (route) => route.fulfill({ json: { items: [] } }),
+    (route) => route.fulfill({ json: { items: [screening] } }),
   );
   await page.route(
     ({ pathname }) => pathname.endsWith(`/jobs/${ids.job}`) && pathname.startsWith("/v1/"),
@@ -98,6 +112,7 @@ scenario("ranks, lists the not scored apart, and previews new weights", async ({
   for (const width of [1440, 1024, 768, 390]) {
     await page.setViewportSize({ width, height: 900 });
     await expect(page.getByTestId("match-settings")).toBeVisible();
+    await expect(page.getByTestId(`matches-consent-${ids.application}`)).toBeInViewport({ ratio: 1 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     await page.screenshot({
       path: testInfo.outputPath(`matches-${width}.png`),
@@ -105,6 +120,30 @@ scenario("ranks, lists the not scored apart, and previews new weights", async ({
       fullPage: true,
     });
   }
+});
+
+scenario("keeps the stage filter and the page in the URL", async ({ page, appLocale }) => {
+  await openMatches(page, appLocale);
+  const queries: URLSearchParams[] = [];
+  await page.route(
+    ({ pathname }) => pathname.endsWith(rankingPath),
+    (route) => {
+      queries.push(new URL(route.request().url()).searchParams);
+      return route.fulfill({ json: { ...rankingFixture, next_cursor: "next-page" } });
+    },
+  );
+  await page.getByTestId("matches-stage").click();
+  await page.getByTestId(`matches-stage-${ids.stage}`).click();
+  await expect(page).toHaveURL(new RegExp(`stage=${ids.stage}`));
+  await page.getByTestId("matches-next-page").click();
+  await expect(page).toHaveURL(/cursor=next-page/);
+  await expect.poll(() => queries.at(-1)?.get("cursor")).toBe("next-page");
+  expect(queries.at(-1)?.get("stage_id")).toBe(ids.stage);
+
+  // A cursor belongs to one order, so new weights start at the first page.
+  await page.getByTestId("match-weight-recent_skill").fill("70");
+  await expect(page).not.toHaveURL(/cursor=/);
+  await expect(page).toHaveURL(new RegExp(`stage=${ids.stage}`));
 });
 
 scenario("shows the settings read only without jobs.manage", async ({ page, appLocale }) => {

@@ -102,7 +102,7 @@ function UnitMatches({ unit, job, view, changeView }: Props & { unit: string }) 
         title={details.data ? <bdi {...USER_CONTENT}>{details.data.title}</bdi> : t("jobs.matching.title")}
         description={t("jobs.matching.description")}
       />
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+      <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_20rem]">
         <div className="flex min-w-0 flex-col gap-4">
           <div className="flex flex-wrap items-center gap-3">
             <Select
@@ -205,6 +205,12 @@ function CandidateLink({ candidate, job, application }: { candidate: Candidate; 
   );
 }
 
+declare module "@tanstack/react-table" {
+  interface ColumnMeta<TData, TValue> {
+    className?: string;
+  }
+}
+
 const column = createColumnHelper<Ranked>();
 
 function Ranking({
@@ -229,23 +235,29 @@ function Ranking({
       column.accessor("candidate", {
         header: () => t("jobs.matching.columns.candidate"),
         cell: ({ row }) => (
-          <CandidateLink candidate={row.original.candidate} job={job} application={row.original.application_id} />
+          <div className="flex flex-col whitespace-normal">
+            <CandidateLink candidate={row.original.candidate} job={job} application={row.original.application_id} />
+            {/* A phone has no room for the stage column. */}
+            <span className="text-muted-foreground text-xs sm:hidden">{stageOf(row.original.stage_id)}</span>
+          </div>
         ),
       }),
       column.accessor("stage_id", {
         header: () => t("jobs.matching.columns.stage"),
         cell: ({ getValue }) => stageOf(getValue()),
+        meta: { className: "hidden sm:table-cell" },
       }),
       column.accessor("fit", {
         header: () => t("jobs.matching.columns.score"),
-        cell: ({ row }) => <FitBadge fit={row.original.fit} testId={`matches-score-${row.original.application_id}`} />,
-      }),
-      // Only a candidate with an active consent is ever scored (spec §7.6).
-      column.display({
-        id: "consent",
-        header: () => t("jobs.matching.consent"),
+        // The consent stands beside the score: only a candidate with an active consent is scored (spec §7.6).
         cell: ({ row }) => (
-          <ConsentStatusBadge status="active" testId={`matches-consent-${row.original.application_id}`} />
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            <FitBadge fit={row.original.fit} testId={`matches-score-${row.original.application_id}`} />
+            <span className="text-muted-foreground inline-flex items-center gap-1 text-xs">
+              {t("jobs.matching.consentShort")}
+              <ConsentStatusBadge status="active" testId={`matches-consent-${row.original.application_id}`} />
+            </span>
+          </div>
         ),
       }),
     ],
@@ -265,7 +277,7 @@ function Ranking({
               {table.getHeaderGroups().map((group) => (
                 <TableRow key={group.id}>
                   {group.headers.map((header) => (
-                    <TableHead key={header.id} scope="col">
+                    <TableHead key={header.id} scope="col" className={header.column.columnDef.meta?.className}>
                       {flexRender(header.column.columnDef.header, header.getContext())}
                     </TableHead>
                   ))}
@@ -276,7 +288,9 @@ function Ranking({
               {table.getRowModel().rows.map((row) => (
                 <TableRow key={row.id} data-testid="matches-row" data-application-id={row.id}>
                   {row.getVisibleCells().map((cell) => (
-                    <TableCell key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</TableCell>
+                    <TableCell key={cell.id} className={cell.column.columnDef.meta?.className}>
+                      {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                    </TableCell>
                   ))}
                 </TableRow>
               ))}
