@@ -7,6 +7,7 @@ use uuid::Uuid;
 
 use crate::fast_apply::stored_names;
 
+mod current;
 mod explanation;
 mod input_hash;
 pub mod job;
@@ -15,6 +16,7 @@ pub mod score;
 mod store;
 mod verify;
 
+pub use current::{CurrentInput, PROMPT_VERSION, current_explanation_input};
 pub use explanation::{
     Citation, ExplanationDimension, ExplanationEvidence, ExplanationItem, ExplanationPolarity,
     ExplanationStatus,

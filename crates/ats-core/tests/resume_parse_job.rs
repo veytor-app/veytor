@@ -1849,3 +1849,6 @@ async fn a_parse_that_already_failed_is_not_set_to_wait_for_consent() {
     f.jobs.parse(input).await.expect("the job");
     assert_eq!(f.status().await, "failed");
 }
+
+#[path = "resume_parse_job/explanation_input.rs"]
+mod explanation_input;

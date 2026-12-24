@@ -11,8 +11,11 @@
 
 use std::collections::HashSet;
 
+use crate::ids::BusinessUnitId;
+use crate::ids::CandidateId;
 use futures_util::future::BoxFuture;
 use serde::de::DeserializeOwned;
+use jiff::Timestamp;
 use serde_json::{Value, json};
 
 use sqlx::Row;
@@ -121,6 +124,31 @@ async fn export_explanations(
         }
     }
     Ok((explanations, withheld))
+}
+
+/// The applications whose stored explanation cites a document that came under an address the
+/// candidate no longer holds.
+pub(crate) async fn previous_address_explanations(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+    current: &CurrentKeys,
+    now: Timestamp,
+) -> Result<HashSet<Uuid>, DbError> {
+    let rows = sqlx::query(&tenant_sql(EXPLANATIONS))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(candidate.as_uuid())
+        .bind(now.as_microsecond() as f64)
+        .fetch_all(tx.conn())
+        .await?;
+    let mut applications = HashSet::new();
+    for row in &rows {
+        if !under_current_key(row, current)? {
+            applications.insert(row.try_get("application_id")?);
+        }
+    }
+    Ok(applications)
 }
 
 /// The AI audit entries of the candidate's parses, with the address each parse's document came
