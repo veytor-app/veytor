@@ -1,3 +1,8 @@
+-- Must be the first statement. The backfill has to see every move that committed while CREATE
+-- TRIGGER waited for its lock, also where the role or database defaults to REPEATABLE READ,
+-- which would keep the snapshot taken before the wait.
+SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
+
 -- Stored stage counts for the pipeline board (ADR 0008 §6, pipeline-and-scorecards §5.2).
 -- Each change of a count is a row of its own, so no move waits for another; a job of
 -- ats-workers folds the rows of a job into one per stage. The sum of a stage's rows equals the

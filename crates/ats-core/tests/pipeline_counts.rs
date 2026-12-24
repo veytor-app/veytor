@@ -276,6 +276,81 @@ async fn the_migration_backfills_two_organizations_under_forced_row_level_securi
     assert_eq!(number(&pool, folded).await, 4);
 }
 
+/// Where a role or database defaults to REPEATABLE READ, a move that commits while the
+/// migration waits for its lock must still be in the backfill.
+#[tokio::test]
+async fn the_backfill_counts_a_move_committed_while_the_migration_waits() {
+    let database = TestDatabase::create().await;
+    let pool = db::connect(&database.settings()).await.unwrap();
+    let previous = Migrator {
+        migrations: Cow::Owned(
+            MIGRATOR
+                .iter()
+                .filter(|migration| migration.version < COUNTS_MIGRATION)
+                .cloned()
+                .collect(),
+        ),
+        ..Migrator::DEFAULT
+    };
+    previous.run(&pool).await.unwrap();
+    underway::run_migrations(&pool).await.unwrap();
+    let (org, unit) = testing::create_organization(&pool, "isolation").await;
+    let user = UserId::new();
+    let candidate = testing::insert_candidate(
+        &pool,
+        org,
+        unit,
+        user,
+        "Candidate",
+        "one@isolation.example.test",
+        at(),
+    )
+    .await;
+    let fixture =
+        testing::pipeline::insert_application(&pool, org, unit, candidate, user, at()).await;
+
+    let queue = testing::pipeline::stage_entry_queue(&pool).await;
+    let mut moving = testing::tenant_tx(&pool, org).await;
+    applications::move_stage(
+        &mut moving,
+        unit,
+        Move {
+            job: Some(JobId::from_uuid(fixture.job_id)),
+            to_stage: PipelineStageId::from_uuid(fixture.interview_stage_id),
+            items: vec![MoveItem {
+                application: ApplicationId::from_uuid(fixture.application_id),
+                from_stage: PipelineStageId::from_uuid(fixture.applied_stage_id),
+            }],
+            moved_by: CreatedBy::User(user),
+            trace_id: None,
+            at: at(),
+        },
+        &queue,
+    )
+    .await
+    .unwrap();
+    let mut connection = pool.acquire().await.unwrap();
+    sqlx::query("SET default_transaction_isolation TO 'repeatable read'")
+        .execute(&mut *connection)
+        .await
+        .unwrap();
+    let migration = tokio::spawn(async move {
+        MIGRATOR.run_direct(&mut *connection).await.unwrap();
+        // The connection keeps the default it was given, so it does not return to the pool.
+        drop(connection.detach());
+    });
+    let blocked = "SELECT count(*) FROM pg_locks
+                   WHERE NOT granted AND relation = 'applications'::regclass";
+    while number(&pool, blocked).await == 0 {
+        assert!(!migration.is_finished(), "the migration did not wait");
+        tokio::task::yield_now().await;
+    }
+    moving.commit().await.unwrap();
+    migration.await.unwrap();
+
+    assert_exact(&pool).await;
+}
+
 #[tokio::test]
 async fn staff_intake_moves_bulk_moves_and_an_archive_keep_every_count_exact() {
     let world = World::new().await;
