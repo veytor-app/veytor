@@ -832,6 +832,37 @@ async fn exports_withhold_the_score_of_another_grant_and_of_a_previous_address()
     assert!(!export.contains("score_100"), "{export}");
 }
 
+/// §6.7: with stored vectors for 20 criteria and 100 skills, an evaluation (no provider call)
+/// stays under 150 ms at the 95th percentile over 200 evaluations.
+#[tokio::test]
+async fn an_evaluation_of_stored_vectors_meets_the_latency_budget() {
+    let f = fixture().await;
+    let names: Vec<String> = (0..20).map(|n| format!("criterion {n}")).collect();
+    let criteria: Vec<(&str, u8)> = names.iter().map(|name| (name.as_str(), 5)).collect();
+    f.criteria(&criteria).await;
+    let skills: Vec<String> = (0..100).map(|n| format!("skill {n}")).collect();
+    let skills: Vec<&str> = skills.iter().map(String::as_str).collect();
+    f.ready(&skills).await;
+    f.evaluate().await;
+
+    let mut taken = Vec::new();
+    for version in 2..202 {
+        f.run(&format!(
+            "UPDATE jobs SET match_settings_version = {version} WHERE id = '{}'",
+            f.job
+        ))
+        .await;
+        let started = std::time::Instant::now();
+        f.evaluate().await;
+        taken.push(started.elapsed());
+    }
+    assert_eq!(f.fake.embed_requests().len(), 2);
+    assert_eq!(f.count("ai_scoring_audit_logs").await, 201);
+    taken.sort_unstable();
+    let p95 = taken[189];
+    assert!(p95 < Duration::from_millis(150), "p95 {p95:?}");
+}
+
 #[test]
 fn another_organization_reaches_no_score_and_no_application() {
     let runtime = tokio::runtime::Runtime::new().unwrap();

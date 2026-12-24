@@ -7,9 +7,12 @@
 //! and the Enterprise test job also against the Enterprise binary, from the Enterprise package's
 //! tests. This crate names neither package: each test passes its binary's path.
 //!
+//! **Match score** (resume matching spec §6.7): [`fit`] holds the in-memory reference scorer.
+//!
 //! `UPDATE_TRANSCRIPT=1` writes the transcript instead of comparing; it refuses to run under CI
 //! (`CI` set), so CI only ever compares.
 
+pub mod fit;
 pub mod normalize;
 pub mod scenario;
 pub mod server;
