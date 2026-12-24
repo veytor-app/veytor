@@ -332,6 +332,50 @@ async fn a_scheduler_that_could_not_connect_enqueues_again() {
     workers.shutdown().await.expect("shutdown");
 }
 
+/// Enough refusals to move a scheduler that drops one tick for each of them further ahead than
+/// [`WAIT`], even when all the schedulers share them.
+const REFUSALS_DURING_AN_OUTAGE: usize = 2_000;
+
+#[tokio::test]
+async fn a_scheduler_that_ran_through_an_outage_enqueues_again() {
+    let fixture = Fixture::create().await;
+    notify_added_tasks(&fixture.pool).await;
+    let mut added = fixture.listen("test_task_added").await;
+    let mut proxy = Proxy::start(fixture.db.connect_options());
+    let mut settings = WorkerSettings::new(testing::digest_keys());
+    settings.retention_sweep = EVERY_SECOND.parse().expect("schedule");
+    settings.restart.renew = Duration::from_secs(3);
+    let workers = Workers::start_with(proxy.pool(&fixture.db), settings)
+        .await
+        .expect("start workers");
+    // The scheduler is running once it has enqueued.
+    common::done_of(&mut added, RETENTION_SWEEP_JOB).await;
+
+    proxy.cut();
+    proxy
+        .restore_after_refusing(REFUSALS_DURING_AN_OUTAGE)
+        .await;
+
+    let mut added = fixture.listen("test_task_added").await;
+    common::done_of(&mut added, RETENTION_SWEEP_JOB).await;
+    // A scheduler not yet renewed holds its lock on a connection the outage cut, and releasing
+    // it reports that. Only the enqueue is under test here.
+    let _ = workers.shutdown().await;
+}
+
+/// Notifies `test_task_added` for every task enqueued from now on.
+async fn notify_added_tasks(pool: &PgPool) {
+    sqlx::raw_sql(
+        "CREATE FUNCTION public.test_task_added() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN PERFORM pg_notify('test_task_added', NEW.task_queue_name || ':added'); RETURN NEW; END $$;
+         CREATE TRIGGER test_task_added AFTER INSERT ON underway.task
+           FOR EACH ROW EXECUTE FUNCTION public.test_task_added();",
+    )
+    .execute(pool)
+    .await
+    .expect("install the enqueue trigger");
+}
+
 /// Returns once `count` worker and scheduler runs have ended on their own.
 async fn ended_runs(workers: &Workers, count: u64) {
     let mut runs = workers.ended_runs();
@@ -387,15 +431,7 @@ async fn every_started_job_is_supervised_with_its_scheduler() {
 #[tokio::test]
 async fn another_process_schedules_a_job_after_the_lock_holder_stops() {
     let fixture = Fixture::create().await;
-    sqlx::raw_sql(
-        "CREATE FUNCTION public.test_task_added() RETURNS trigger LANGUAGE plpgsql AS $$
-         BEGIN PERFORM pg_notify('test_task_added', NEW.task_queue_name || ':added'); RETURN NEW; END $$;
-         CREATE TRIGGER test_task_added AFTER INSERT ON underway.task
-           FOR EACH ROW EXECUTE FUNCTION public.test_task_added();",
-    )
-    .execute(&fixture.pool)
-    .await
-    .expect("install the enqueue trigger");
+    notify_added_tasks(&fixture.pool).await;
     let settings = || {
         let mut settings = WorkerSettings::new(testing::digest_keys());
         settings.retention_sweep = EVERY_SECOND.parse().expect("schedule");
@@ -418,7 +454,8 @@ async fn another_process_schedules_a_job_after_the_lock_holder_stops() {
         .iter()
         .filter(|(_, scheduled)| *scheduled)
         .count();
-    // Each of its schedulers has found a lock held.
+    // Its schedulers find the locks held. The count is of runs, so one of them may not have
+    // tried yet; that one takes the lock as soon as it is free.
     ended_runs(&second, schedulers as u64).await;
     first.shutdown().await.expect("stop the first workers");
 

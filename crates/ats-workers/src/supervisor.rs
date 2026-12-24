@@ -2,7 +2,8 @@
 //!
 //! Underway ends a worker or a scheduler on one database error, and ends a scheduler without an
 //! error when another process holds the queue's scheduler lock. Both are started again here until
-//! the supervisor is told to stop. The next run of a part starts only after the last one ended,
+//! the supervisor is told to stop. A scheduler that stays up through an outage skips ticks, so
+//! each scheduler run is also replaced after [`RestartPolicy::renew`]. The next run of a part starts only after the last one ended,
 //! so one process never runs two workers of one job. Dropping the [`Supervisor`] stops its jobs.
 
 use std::collections::HashSet;
@@ -30,6 +31,9 @@ pub struct RestartPolicy {
     pub max: Duration,
     /// The delay after a scheduler found its lock held, so it takes over once the holder stops.
     pub standby: Duration,
+    /// How long one scheduler run lasts before it is replaced. Underway drops a tick for every
+    /// database error its listener reports, so a run that outlived an outage can be days behind.
+    pub renew: Duration,
 }
 
 impl Default for RestartPolicy {
@@ -38,6 +42,7 @@ impl Default for RestartPolicy {
             initial: Duration::from_secs(1),
             max: Duration::from_secs(60),
             standby: Duration::from_secs(30),
+            renew: Duration::from_secs(5 * 60),
         }
     }
 }
@@ -212,11 +217,31 @@ where
         let (run, halt) = launch();
         // A task of its own, so that a panic ends the run and not the supervision.
         let mut run = tokio::spawn(run);
+        let lifetime = jittered(shared.policy.renew);
+        let expired = async move {
+            match part {
+                Part::Scheduler => tokio::time::sleep(lifetime).await,
+                Part::Worker => std::future::pending().await,
+            }
+        };
         let ended = tokio::select! {
             ended = &mut run => ended,
             () = stopped(&mut shared.stop) => {
                 halt();
                 return run.await?;
+            }
+            () = expired => {
+                halt();
+                // Releasing the lock needs the database, so a halted run can take a while.
+                let ended = tokio::select! {
+                    ended = &mut run => ended,
+                    () = stopped(&mut shared.stop) => return run.await?,
+                };
+                if matches!(ended, Ok(Ok(()))) {
+                    failures = 0;
+                    continue;
+                }
+                ended
             }
         };
         if started.elapsed() >= shared.policy.max {
@@ -241,7 +266,8 @@ where
         shared.ended.send_modify(|runs| *runs += 1);
         tokio::select! {
             () = tokio::time::sleep(delay) => {}
-            () = stopped(&mut shared.stop) => {}
+            // Also when the supervisor was dropped, which leaves the flag unset.
+            () = stopped(&mut shared.stop) => return Ok(()),
         }
     }
     Ok(())
