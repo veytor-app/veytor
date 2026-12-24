@@ -1578,6 +1578,10 @@ fn plans(
         ("delete", "/v1/portal/sessions/current") => {
             vec![Plan::own("DELETE", "/v1/portal/sessions/current", None)]
         }
+        // A staff session is not a link token: `400`, whatever the offer.
+        ("get", "/v1/offers/current") => {
+            vec![Plan::own("GET", "/v1/offers/current", None)]
+        }
         // A staff session is not a portal session: `401`, whatever the IDs.
         ("get", "/v1/portal/me") => vec![Plan::own("GET", "/v1/portal/me", None)],
         ("put", "/v1/portal/consents/{purpose}") => vec![Plan::own(
