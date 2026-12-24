@@ -54,8 +54,6 @@ pub(super) struct Row {
     pub provenance_email_sha256: Option<String>,
     pub link_version: i32,
     pub link_delivery: Option<String>,
-    pub recipient_email_sha256: Option<String>,
-    pub answered_at: Option<i64>,
     pub created_by: Json<serde_json::Value>,
     pub created_at: i64,
     pub updated_at: i64,
@@ -81,8 +79,7 @@ macro_rules! select {
        submitted_recipient_sha256, approved_recipient_sha256, expires_in_days,
        (extract(epoch FROM sent_at) * 1000000)::bigint AS sent_at,
        (extract(epoch FROM expires_at) * 1000000)::bigint AS expires_at,
-       provenance_email_sha256, link_version, link_delivery, recipient_email_sha256,
-       (extract(epoch FROM answered_at) * 1000000)::bigint AS answered_at, created_by,
+       provenance_email_sha256, link_version, link_delivery, created_by,
        (extract(epoch FROM created_at) * 1000000)::bigint AS created_at,
        (extract(epoch FROM updated_at) * 1000000)::bigint AS updated_at
 FROM job_offers

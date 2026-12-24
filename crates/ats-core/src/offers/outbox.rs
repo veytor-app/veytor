@@ -6,7 +6,7 @@ use uuid::Uuid;
 use crate::db::DbError;
 use crate::ids::{BusinessUnitId, CandidateId, JobOfferId, LinkShareGrantId, UserId};
 use crate::queue::{OfferEmailInput, OfferEmailQueue};
-use crate::repo::{micros, tenant_sql};
+use crate::repo::{micros, record_query, tenant_sql};
 use crate::tenancy::TenantTx;
 
 use super::dispatch::{EmailKind, EmailRecipient, EmailStatus, SkipReason};
@@ -66,7 +66,8 @@ async fn insert(
         Some(_) => EmailStatus::Skipped,
         None => EmailStatus::Pending,
     };
-    sqlx::query(&tenant_sql(INSERT))
+    record_query(INSERT);
+    sqlx::query(INSERT)
         .bind(organization_id.as_uuid())
         .bind(id)
         .bind(ctx.unit.as_uuid())
@@ -181,7 +182,8 @@ pub(super) async fn insert_grant(
 ) -> Result<LinkShareGrantId, DbError> {
     let organization_id = tx.organization_id();
     let id = LinkShareGrantId::new();
-    sqlx::query(&tenant_sql(INSERT_GRANT))
+    record_query(INSERT_GRANT);
+    sqlx::query(INSERT_GRANT)
         .bind(organization_id.as_uuid())
         .bind(id.as_uuid())
         .bind(ctx.unit.as_uuid())

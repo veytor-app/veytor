@@ -3,14 +3,20 @@
 
 mod common;
 
+use std::sync::Arc;
+
 use ats_core::auth::OrgRole;
 use ats_core::auth::permissions::{ApiKeyGrant, BusinessUnitRole};
+use ats_core::email::{EmailError, EmailSender, RecordingEmailSender};
 use ats_core::ids::{
     ApiKeyId, ApplicationId, BusinessUnitId, JobId, JobOfferId, JobOpeningId, OrganizationId,
     PipelineStageId, UserId,
 };
 use ats_core::jobs::workflow;
+use ats_core::offers::delivery::{self, Outcome, Settings};
+use ats_core::offers::links::{OfferLink, OfferLinkKey};
 use ats_core::offers::{self, Context, OfferError};
+use ats_core::queue::OfferEmailInput;
 use ats_core::pipeline::applications::{ApplicationError, Move, MoveItem, move_stage};
 use ats_core::repo::candidates::CreatedBy;
 use ats_core::tenancy::TenantTx;
@@ -1859,4 +1865,380 @@ fn no_interleaving_sends_an_offer_its_approvers_did_not_approve() {
             })
         })
         .unwrap();
+}
+
+// Sending, sharing, and the emails of an offer (spec §7.6, §7.8, §7.16).
+
+/// The key the test router derives its links with.
+const LINK_KEY: [u8; 32] = [0x42; 32];
+
+struct Mail {
+    world: World,
+    sender: Arc<RecordingEmailSender>,
+}
+
+impl Mail {
+    async fn new() -> Self {
+        let sender = Arc::new(RecordingEmailSender::new());
+        // The router keeps no sender, so this one records what the deliveries send and no more.
+        let world = World::new().await;
+        Self { world, sender }
+    }
+
+    async fn deliver(&self, email: &str) -> Outcome {
+        self.world.deliver_with(self.sender.clone(), email).await
+    }
+}
+
+impl World {
+    async fn deliver_with(&self, sender: Arc<dyn EmailSender>, email: &str) -> Outcome {
+        let settings = Settings {
+            sender,
+            public_origin: common::ORIGIN.to_owned(),
+            link_key: OfferLinkKey::new(LINK_KEY),
+            digest_keys: testing::digest_keys(),
+            lock_timeout: std::time::Duration::from_secs(5),
+        };
+        let input = OfferEmailInput {
+            organization_id: self.org.as_uuid(),
+            email_id: email.parse().unwrap(),
+        };
+        delivery::deliver(&self.app.pool, &settings, input)
+            .await
+            .expect("deliver")
+    }
+
+    async fn scalar(&self, sql: &str) -> Option<String> {
+        testing::system_scalar(&self.app.pool, sql).await
+    }
+
+    /// The newest email row of `kind` for the offer.
+    async fn email(&self, offer: &Value, kind: &str) -> String {
+        let id = text(&offer["id"]);
+        self.scalar(&format!(
+            "SELECT id::text FROM offer_emails WHERE offer_id = '{id}' AND kind = '{kind}'
+             ORDER BY link_version DESC NULLS LAST LIMIT 1"
+        ))
+        .await
+        .expect("an email row")
+    }
+
+    async fn email_state(&self, email: &str) -> String {
+        self.scalar(&format!(
+            "SELECT concat_ws(':', status, skip_reason) FROM offer_emails WHERE id = '{email}'"
+        ))
+        .await
+        .expect("an email row")
+    }
+
+    /// Everything a refused dispatch must leave as it was.
+    async fn dispatch_state(&self) -> Vec<String> {
+        let mut rows = Vec::new();
+        for table in ["job_offers", "offer_emails", "link_share_grants", "audit_logs"] {
+            rows.extend(testing::snapshot(&self.app.pool, table).await);
+        }
+        rows
+    }
+
+    async fn approved(&self, applied: &Applied, opening: usize) -> Value {
+        let pending = self.pending(applied, opening, &[self.manager.id]).await;
+        assert_status(&self.approve(&self.manager.token, &pending).await, 200)
+    }
+
+    async fn dispatch(&self, token: &str, offer: &Value, operation: &str) -> TestResponse {
+        self.op(token, offer, operation, Some(json!({}))).await
+    }
+
+    async fn change_contact(&self, token: &str, applied: &Applied, body: Value) {
+        let uri = format!("{}/candidates/{}", self.base(), applied.candidate);
+        assert_status(&self.call(token, "PATCH", &uri, Some(body)).await, 200);
+    }
+
+    async fn audit(&self, action: &str) -> Vec<String> {
+        testing::snapshot(&self.app.pool, "audit_logs")
+            .await
+            .into_iter()
+            .filter(|row| row.contains(&format!("\"{action}\"")))
+            .collect()
+    }
+}
+
+/// The token of the link in an email body or a shared URL.
+fn link_token(text: &str) -> &str {
+    let prefix = format!("{}/offer/open#token=", common::ORIGIN);
+    let rest = text.split_once(&prefix).expect("an offer link").1;
+    rest.split_whitespace().next().expect("a token")
+}
+
+fn link_of(offer: &Value, link_version: i32) -> OfferLink {
+    OfferLink {
+        offer_id: JobOfferId::from_uuid(text(&offer["id"]).parse().unwrap()),
+        link_version,
+    }
+}
+
+#[tokio::test]
+async fn a_send_emails_a_link_that_only_the_delivery_derives() {
+    let Mail { world, sender } = &Mail::new().await;
+    let applied = world.apply().await;
+    let pending = world.pending(&applied, 0, &[world.manager.id]).await;
+
+    let request = world.email(&pending, "approval_request").await;
+    assert_eq!(world.deliver_with(sender.clone(), &request).await, Outcome::Sent);
+    let asked = &sender.sent()[0].email;
+    assert_eq!(asked.to()[0].address(), "manager@example.com");
+    let offer_page = format!("{}/offers?offer={}", common::ORIGIN, text(&pending["id"]));
+    assert!(asked.text_body().contains(&offer_page), "{}", asked.text_body());
+
+    let approved = assert_status(&world.approve(&world.manager.token, &pending).await, 200);
+    let recruiter = &world.recruiter.token;
+    let sent = assert_status(&world.dispatch(recruiter, &approved, "send").await, 200);
+    assert_eq!(sent["status"], "sent_to_candidate");
+    assert_eq!(sent["link_delivery"], "email");
+    assert_eq!(sent["deliveries"][0]["kind"], "offer_sent");
+    assert_eq!(sent["deliveries"][0]["status"], "pending");
+
+    let email = world.email(&sent, "offer_sent").await;
+    assert_eq!(world.deliver_with(sender.clone(), &email).await, Outcome::Sent);
+    // A second run of the same job sends nothing.
+    assert_eq!(world.deliver_with(sender.clone(), &email).await, Outcome::Nothing);
+    assert_eq!(sender.sent().len(), 2);
+    let message = &sender.sent()[1].email;
+    assert_eq!(message.to()[0].address(), "c0@example.com");
+    let token = link_token(message.text_body()).to_owned();
+    let key = OfferLinkKey::new(LINK_KEY);
+    assert_eq!(OfferLink::verify(&key, &token), Some(link_of(&sent, 1)));
+    let rows = world.dispatch_state().await.join("\n");
+    assert!(!rows.contains(&token), "the link is never stored");
+
+    let audit = world.audit("offer.sent").await;
+    assert_eq!(audit.len(), 1);
+    assert!(audit[0].contains(&world.recruiter.id.to_string()), "{audit:?}");
+    assert!(audit[0].contains("\"recipient_changed_since_approval\": false"), "{audit:?}");
+    assert!(!audit[0].contains("example.com"), "{audit:?}");
+    assert_eq!(world.audit("offer.email_sent").await.len(), 2);
+
+    // Only an offer that is approved and unsent can be sent.
+    assert_problem(
+        &world.dispatch(recruiter, &sent, "send").await,
+        409,
+        "offer-state-conflict",
+    );
+}
+
+#[tokio::test]
+async fn only_a_user_dispatches_to_a_contact_the_approval_did_not_cover() {
+    let world = World::new().await;
+    let key = world.key("integration", world.owner.id).await;
+    let applied = world.apply().await;
+    let approved = world.approved(&applied, 0).await;
+    world
+        .change_contact(&world.owner.token, &applied, json!({ "email": "new@example.com" }))
+        .await;
+
+    for (operation, at, action) in [("send", 0, "offer.sent"), ("resend", 1, "offer.resent")] {
+        if operation == "resend" {
+            let other = json!({ "email": "newer@example.com" });
+            world.change_contact(&world.owner.token, &applied, other).await;
+        }
+        let before = world.dispatch_state().await;
+        let uri = format!("{}/{operation}", world.offer_uri(&approved));
+        assert_problem(
+            &world.call_key(&key, "POST", &uri, Some(json!({}))).await,
+            403,
+            "recipient-change-needs-user",
+        );
+        assert_eq!(world.dispatch_state().await, before, "{operation} {at}");
+
+        let recruiter = &world.recruiter.token;
+        assert_status(&world.dispatch(recruiter, &approved, operation).await, 200);
+        let audit = world.audit(action).await;
+        assert!(audit[0].contains("\"recipient_changed_since_approval\": true"), "{audit:?}");
+        assert!(audit[0].contains(&world.recruiter.id.to_string()), "{audit:?}");
+        let authorized = world
+            .scalar(
+                "SELECT (recipient_authorized_by IS NOT NULL
+                   AND recipient_authorized_sha256 = recipient_email_sha256)::text
+                 FROM job_offers",
+            )
+            .await;
+        assert_eq!(authorized.as_deref(), Some("true"), "{operation}");
+    }
+
+    let updated = world.audit("candidate.updated").await;
+    assert!(updated.iter().all(|row| row.contains("\"email_changed\": true")), "{updated:?}");
+}
+
+/// Spec §7.6, **A correction ends every link**: A to B to A.
+#[tokio::test]
+async fn a_correction_ends_the_link_and_the_queued_email_even_when_it_is_undone() {
+    let mail = Mail::new().await;
+    let world = &mail.world;
+    let applied = world.apply().await;
+    let approved = world.approved(&applied, 0).await;
+    let recruiter = &world.recruiter.token;
+    let sent = assert_status(&world.dispatch(recruiter, &approved, "send").await, 200);
+    let queued = world.email(&sent, "offer_sent").await;
+
+    for email in ["b@example.com", "c0@example.com"] {
+        let body = json!({ "email": email });
+        world.change_contact(&world.owner.token, &applied, body).await;
+    }
+
+    assert_eq!(world.email_state(&queued).await, "skipped:recipient_changed");
+    assert_eq!(mail.deliver(&queued).await, Outcome::Nothing);
+    assert!(mail.sender.sent().is_empty());
+    let version = world.scalar("SELECT link_version::text FROM job_offers").await;
+    assert_eq!(version.as_deref(), Some("3"));
+
+    assert_status(&world.dispatch(recruiter, &approved, "resend").await, 200);
+    let again = world.email(&sent, "offer_sent").await;
+    assert_eq!(mail.deliver(&again).await, Outcome::Sent);
+    let message = &mail.sender.sent()[0].email;
+    assert_eq!(message.to()[0].address(), "c0@example.com");
+    let key = OfferLinkKey::new(LINK_KEY);
+    assert_eq!(
+        OfferLink::verify(&key, link_token(message.text_body())),
+        Some(link_of(&sent, 4))
+    );
+}
+
+#[tokio::test]
+async fn a_delivery_skips_what_must_not_go_and_retries_what_could() {
+    let mail = Mail::new().await;
+    let world = &mail.world;
+    let applied = world.apply().await;
+    let approved = world.approved(&applied, 0).await;
+    let recruiter = &world.recruiter.token;
+    let sent = assert_status(&world.dispatch(recruiter, &approved, "send").await, 200);
+    let first = world.email(&sent, "offer_sent").await;
+    assert_status(&world.dispatch(recruiter, &approved, "resend").await, 200);
+    assert_eq!(world.email_state(&first).await, "skipped:link_superseded");
+
+    let second = world.email(&sent, "offer_sent").await;
+    mail.sender.fail_next(EmailError::Unavailable);
+    assert_eq!(mail.deliver(&second).await, Outcome::Retry);
+    assert_eq!(world.email_state(&second).await, "pending");
+    mail.sender.fail_next(EmailError::Rejected { permanent: true });
+    assert_eq!(mail.deliver(&second).await, Outcome::Failed);
+    assert_eq!(world.email_state(&second).await, "failed");
+    assert!(world.audit("offer.email_sent").await.is_empty());
+
+    assert_status(&world.dispatch(recruiter, &approved, "resend").await, 200);
+    let third = world.email(&sent, "offer_sent").await;
+    assert_status(&world.op(recruiter, &approved, "withdraw", None).await, 200);
+    assert_eq!(mail.deliver(&third).await, Outcome::Skipped);
+    assert_eq!(world.email_state(&third).await, "skipped:offer_withdrawn");
+    assert!(mail.sender.sent().is_empty());
+}
+
+/// Spec §7.8: an approver is emailed only while they hold the unit's offer now.
+#[tokio::test]
+async fn an_approval_request_skips_an_approver_who_lost_the_unit() {
+    let mail = Mail::new().await;
+    let world = &mail.world;
+    let applied = world.apply().await;
+    let pending = world.pending(&applied, 0, &[world.manager.id]).await;
+    let request = world.email(&pending, "approval_request").await;
+    testing::system_execute(
+        &world.app.pool,
+        &format!(
+            "DELETE FROM business_unit_memberships WHERE user_id = '{}'",
+            world.manager.id
+        ),
+    )
+    .await;
+
+    assert_eq!(mail.deliver(&request).await, Outcome::Skipped);
+    assert_eq!(world.email_state(&request).await, "skipped:recipient_no_access");
+    assert!(mail.sender.sent().is_empty());
+}
+
+#[tokio::test]
+async fn a_candidate_without_an_email_is_sent_to_and_told_nothing() {
+    let world = World::new().await;
+    for (opening, contact) in [
+        json!({ "phone": "+15125550100" }),
+        json!({ "linkedin_url": "https://www.linkedin.com/in/no-email-send" }),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let applied = world.apply_with(contact).await;
+        let approved = world.approved(&applied, opening).await;
+        let recruiter = &world.recruiter.token;
+        for operation in ["send", "resend"] {
+            let sent = assert_status(&world.dispatch(recruiter, &approved, operation).await, 200);
+            assert_eq!(sent["link_delivery"], "no_email");
+            let deliveries = sent["deliveries"].as_array().unwrap();
+            assert!(
+                deliveries
+                    .iter()
+                    .all(|d| d["status"] == "skipped" && d["skip_reason"] == "no_email"),
+                "{deliveries:?}"
+            );
+        }
+    }
+    let queued = world
+        .scalar(
+            "SELECT count(*)::text FROM underway.task
+             WHERE task_queue_name = 'offers.email' AND input::text LIKE '%' || (
+                 SELECT id::text FROM offer_emails WHERE kind = 'offer_sent' LIMIT 1) || '%'",
+        )
+        .await;
+    assert_eq!(queued.as_deref(), Some("0"));
+}
+
+#[tokio::test]
+async fn a_share_hands_one_user_a_link_that_ends_every_other() {
+    let mail = Mail::new().await;
+    let world = &mail.world;
+    let key = world.key("integration", world.owner.id).await;
+    let applied = world.apply().await;
+    let approved = world.approved(&applied, 0).await;
+    let recruiter = &world.recruiter.token;
+    let unsent = world.dispatch(recruiter, &approved, "share").await;
+    assert_problem(&unsent, 409, "offer-state-conflict");
+    assert_status(&world.dispatch(recruiter, &approved, "send").await, 200);
+    let emailed = world.email(&approved, "offer_sent").await;
+
+    let before = world.dispatch_state().await;
+    let uri = format!("{}/share", world.offer_uri(&approved));
+    assert_status(&world.call_key(&key, "POST", &uri, Some(json!({}))).await, 403);
+    let phone = json!({ "contact": "phone" });
+    assert_problem(
+        &world.op(recruiter, &approved, "share", Some(phone)).await,
+        409,
+        "offer-contact-unavailable",
+    );
+    for days in [0, 31] {
+        let body = json!({ "expires_in_days": days });
+        assert_status(&world.op(recruiter, &approved, "share", Some(body)).await, 422);
+    }
+    assert_eq!(world.dispatch_state().await, before);
+
+    let response = world.dispatch(recruiter, &approved, "share").await;
+    let shared = assert_status(&response, 200);
+    assert_eq!(response.headers["cache-control"], "no-store");
+    assert_eq!(shared["offer"]["link_delivery"], "shared");
+    let token = link_token(shared["url"].as_str().unwrap()).to_owned();
+    let link_key = OfferLinkKey::new(LINK_KEY);
+    assert_eq!(OfferLink::verify(&link_key, &token), Some(link_of(&approved, 2)));
+    assert_eq!(world.email_state(&emailed).await, "skipped:link_superseded");
+    let grant = world
+        .scalar(
+            "SELECT g.shared_by::text FROM link_share_grants g
+             JOIN job_offers o ON o.share_grant_id = g.id
+             WHERE g.link_version = 2 AND g.binding_sha256 IS NOT NULL",
+        )
+        .await;
+    assert_eq!(grant, Some(world.recruiter.id.to_string()));
+    let audit = world.audit("offer.shared").await;
+    assert!(audit[0].contains(&world.recruiter.id.to_string()), "{audit:?}");
+    let stored = world.dispatch_state().await.join("\n");
+    assert!(!stored.contains(&token), "the link is never stored");
+    assert!(!world.get(&approved).await.to_string().contains(&token));
+    for export in world.exports(&applied.candidate, false).await {
+        assert!(!export.text.contains(&token));
+    }
 }
