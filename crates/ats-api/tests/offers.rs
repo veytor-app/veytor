@@ -1015,6 +1015,61 @@ async fn an_approver_loses_a_unit_with_its_membership_or_its_permission() {
     );
 }
 
+/// ADR 0003 §1: a list across units leaves an archived unit out unless the caller manages units.
+#[tokio::test]
+async fn an_archived_units_offers_leave_the_approvals_of_a_member() {
+    let mut world = World::new().await;
+    let first_unit = world.unit;
+    let other_unit = testing::create_business_unit(&world.app.pool, world.org, "Other").await;
+    testing::system_execute(
+        &world.app.pool,
+        &format!("UPDATE business_units SET country_code = 'US' WHERE id = '{other_unit}'"),
+    )
+    .await;
+    for (user, role) in [
+        (world.manager.id, BusinessUnitRole::HiringManager),
+        (world.recruiter.id, BusinessUnitRole::Recruiter),
+    ] {
+        testing::insert_membership(&world.app.pool, world.org, user, other_unit, role).await;
+    }
+    let approvers = [world.manager.id, world.owner.id];
+    let applied = world.apply().await;
+    let first = world.pending(&applied, 0, &approvers).await;
+    world.unit = other_unit;
+    world.job = world.open_job(1).await;
+    let applied = world.apply().await;
+    let second = world.pending(&applied, 0, &approvers).await;
+    world.unit = first_unit;
+
+    let listed = async |token: &str| {
+        let response = world
+            .call(token, "GET", "/v1/me/offer-approvals", None)
+            .await;
+        let mut ids: Vec<String> = assert_status(&response, 200)["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .map(|item| text(&item["id"]))
+            .collect();
+        ids.sort();
+        ids
+    };
+    let mut both = vec![text(&first["id"]), text(&second["id"])];
+    both.sort();
+    let unit = format!("/v1/business-units/{other_unit}");
+    let (member, owner) = (&world.manager.token, &world.owner.token);
+    assert_eq!(listed(member).await, both);
+
+    let archive = format!("{unit}/archive");
+    assert_status(&world.call(owner, "POST", &archive, None).await, 200);
+    assert_eq!(listed(member).await, [text(&first["id"])]);
+    assert_eq!(listed(owner).await, both);
+
+    let unarchive = format!("{unit}/unarchive");
+    assert_status(&world.call(owner, "POST", &unarchive, None).await, 200);
+    assert_eq!(listed(member).await, both);
+}
+
 /// Spec §7.5: the letter names the unit as public job pages do, never by its internal name.
 #[tokio::test]
 async fn the_letter_shows_the_public_name_of_the_unit() {
