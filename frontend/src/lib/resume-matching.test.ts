@@ -3,10 +3,13 @@ import { MutationObserver, onlineManager, QueryClient, QueryObserver } from "@ta
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError, apiClient } from "./api-client";
+import { documentDownloadMutation } from "./fast-apply";
+import { createQueryClient } from "./query-client";
 import {
   parseAgainMutation,
   pollPending,
   RESUME_MAX_BYTES,
+  resumeImageQuery,
   resumeParseQuery,
   resumeParsesQuery,
   uploadErrorKey,
@@ -67,12 +70,45 @@ describe("pollPending", () => {
   });
 });
 
+describe("a photo resume's image", () => {
+  it("is not asked for again when the network comes back", async () => {
+    const post = vi.spyOn(apiClient, "POST").mockResolvedValue({ url: "signed" } as never);
+    const client = createQueryClient();
+    client.mount();
+    const stopReading = new QueryObserver(client, resumeImageQuery("unit", "candidate", "document") as never).subscribe(
+      () => {},
+    );
+    await vi.waitFor(() => expect(client.isFetching()).toBe(0));
+    onlineManager.setOnline(false);
+    onlineManager.setOnline(true);
+    await vi.waitFor(() => expect(client.isFetching()).toBe(0));
+    expect(post).toHaveBeenCalledTimes(1);
+    stopReading();
+    client.unmount();
+    client.clear();
+  });
+
+  it("is not sent again by itself after it failed", async () => {
+    vi.useFakeTimers();
+    const post = vi.spyOn(apiClient, "POST").mockRejectedValue(new TypeError("offline"));
+    const client = createQueryClient();
+    const stopReading = new QueryObserver(client, resumeImageQuery("unit", "candidate", "document") as never).subscribe(
+      () => {},
+    );
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(post).toHaveBeenCalledTimes(1);
+    stopReading();
+    client.clear();
+  });
+});
+
 describe("resume writes made offline", () => {
   const file = new File(["resume"], "resume.pdf");
 
   it.each([
     ["an upload", uploadResumeMutation("unit", "candidate"), file],
     ["Parse again", parseAgainMutation("unit", "candidate"), "document"],
+    ["Download", documentDownloadMutation("unit", "candidate", "document"), undefined],
   ])("fails %s at once instead of sending it on reconnect", async (_name, options, input) => {
     const post = vi.spyOn(apiClient, "POST").mockRejectedValue(new TypeError("offline"));
     const client = new QueryClient();

@@ -66,13 +66,19 @@ export function pollPending(client: QueryClient, queryKey: QueryKey) {
   return () => clearInterval(timer);
 }
 
-/** A signed URL of the stored file, for a photo resume's image. It expires, so it is never cached. */
+/**
+ * A signed URL of the stored file, for a photo resume's image. It expires, so it is never cached.
+ * Asking for it is an audited `POST` that extends the session, so only a person's action sends it:
+ * `always` also turns off the read on reconnect, and a failed request is not sent again by itself.
+ */
 export function resumeImageQuery(unit: string, candidate: string, document: string) {
   return queryOptions({
     queryKey: [...resumeKey(unit, candidate), "image", document],
     staleTime: 0,
     gcTime: 0,
     refetchOnWindowFocus: false,
+    networkMode: "always",
+    retry: false,
     queryFn: ({ signal }) =>
       apiClient.POST(
         "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents/{document_id}/download",

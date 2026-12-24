@@ -7,7 +7,7 @@ import { MONO_CLASSES, USER_CONTENT, useFormatDate } from "@/components/privacy/
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { Button } from "@/components/ui/button";
 import { hasUnitPermission, useMe } from "@/lib/access";
-import { candidateDocumentsQueryOptions, documentDownload } from "@/lib/fast-apply";
+import { candidateDocumentsQueryOptions, documentDownloadMutation } from "@/lib/fast-apply";
 
 export function DocumentDownload({
   unit,
@@ -20,7 +20,7 @@ export function DocumentDownload({
 }) {
   const { t } = useTranslation();
   const download = useMutation({
-    mutationFn: () => documentDownload(unit, candidate, documentId),
+    ...documentDownloadMutation(unit, candidate, documentId),
     onSuccess: ({ url }) => {
       const link = document.createElement("a");
       link.href = url;
