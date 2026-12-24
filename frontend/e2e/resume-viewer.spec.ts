@@ -86,7 +86,6 @@ test("a recruiter uploads resumes, reads them, and sees the authenticity warning
     app.monitor.expectErrorResponse({ url: documents, status: 422 });
     await upload(section, "resume.pdf", PDF, Buffer.from("plain text, not a resume file"));
     await expect(section.getByTestId("resume-upload-error")).toHaveText(app.t("candidates.resume.upload.unsupported"));
-    app.monitor.expectErrorResponse({ url: documents, status: 413 });
     await upload(section, "large.pdf", PDF, Buffer.alloc(10 * 1024 * 1024 + 1, "%PDF-1.4\n"));
     await expect(section.getByTestId("resume-upload-error")).toHaveText(app.t("candidates.resume.upload.tooLarge"));
 

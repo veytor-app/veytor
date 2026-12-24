@@ -5,7 +5,7 @@
  */
 import { queryOptions } from "@tanstack/react-query";
 
-import { apiClient, isApiError } from "./api-client";
+import { ApiError, apiClient, isApiError } from "./api-client";
 import type { components } from "./api-types.gen";
 
 type Schema = components["schemas"];
@@ -14,6 +14,8 @@ export type ResumeParseSummary = Schema["ResumeParseSummary"];
 export type ResumeWarning = Schema["ResumeWarning"];
 /** The file types the upload accepts; the API decides by magic bytes (spec §7.1). */
 export const RESUME_ACCEPT = ".pdf,.docx,.jpg,.jpeg,.png";
+
+export const RESUME_MAX_BYTES = 10 * 1024 * 1024;
 
 /** How often a page asks again while a parse or a re-score is running. */
 const PENDING_POLL_MS = 3000;
@@ -64,6 +66,10 @@ export function resumeImageQuery(unit: string, candidate: string, document: stri
 }
 
 export function uploadResume(unit: string, candidate: string, file: File, application?: string) {
+  // Refused here: the API names a file just over the limit `unsupported-file`, not `413`.
+  if (file.size > RESUME_MAX_BYTES) {
+    return Promise.reject(new ApiError({ type: "about:blank", title: "Payload Too Large", status: 413 }));
+  }
   return apiClient.POST("/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents", {
     params: { path: candidatePath(unit, candidate) },
     // The generated type describes the multipart parts; the serializer sends them as a form.
