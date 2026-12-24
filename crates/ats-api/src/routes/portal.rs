@@ -1015,6 +1015,8 @@ pub async fn put_portal_consent(
     ApiJson(request): ApiJson<ConsentDecision>,
 ) -> Result<Json<ConsentDecisionResult>, ApiError> {
     let ctx = session.admit(&state).await?;
+    // Built on first use from the pool, so before the transaction holds a connection.
+    let resumes = state.resume_queue().await?;
     let mut tx = ctx.tenant_tx(PortalAccess::Write).await?;
     ctx.check_session_reference(request.session_reference.as_deref())?;
     let purpose = purpose(&raw_purpose)?;
@@ -1047,7 +1049,7 @@ pub async fn put_portal_consent(
     if outcome.written && purpose == Purpose::AiScoring {
         let hooks = Hooks {
             keys: &state.digest_keys,
-            queue: state.resume_queue().await?,
+            queue: resumes,
         };
         let unit = ctx.principal.business_unit_id;
         let candidate = ctx.principal.candidate_id;

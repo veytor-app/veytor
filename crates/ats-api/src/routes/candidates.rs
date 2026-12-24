@@ -1313,6 +1313,8 @@ pub async fn update_candidate(
 ) -> Result<Json<CandidateBody>, ApiError> {
     let id = candidate_id(&raw_id)?;
     let unit = scope.business_unit.id;
+    // Built on first use from the pool, so before the transaction holds a connection.
+    let resumes = state.resume_queue().await?;
     let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
     let write_error = |error| database_error(error, state.lock_timeout);
     // The candidate's row is locked first (spec §4, lock order).
@@ -1489,7 +1491,7 @@ pub async fn update_candidate(
     if contact_changed {
         Hooks {
             keys: &state.digest_keys,
-            queue: state.resume_queue().await?,
+            queue: resumes,
         }
         .key_changed(&mut tx, unit, id, now)
         .await

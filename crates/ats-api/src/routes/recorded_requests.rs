@@ -483,6 +483,8 @@ pub async fn record_withdrawal(
     let unit = scope.business_unit.id;
     let candidate_id = CandidateId::from_uuid(path_id(&raw_candidate)?);
     let purpose = Purpose::parse(&raw_purpose).ok_or(ApiError::NotFound)?;
+    // Built on first use from the pool, so before the transaction holds a connection.
+    let resumes = state.resume_queue().await?;
     let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
     let write_error = |error| database_error(error, state.lock_timeout);
     repo::candidates::get(&mut tx, unit, candidate_id)
@@ -524,7 +526,7 @@ pub async fn record_withdrawal(
     if purpose == Purpose::AiScoring {
         Hooks {
             keys: &state.digest_keys,
-            queue: state.resume_queue().await?,
+            queue: resumes,
         }
         .consent_withdrawn(&mut tx, unit, candidate_id)
         .await
