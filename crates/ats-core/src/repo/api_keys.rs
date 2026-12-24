@@ -87,10 +87,10 @@ SELECT EXISTS (
 const INSERT: &str = "\
 INSERT INTO api_keys (
     id, organization_id, key_id, secret_hash, name, grant_role, business_unit_id, created_by,
-    created_at, expires_at
+    created_at, expires_at, inbound_email_relay
 ) VALUES (
     $2, $1, $3, $4, $5, $6, $7, $8, to_timestamp($9::float8 / 1000000),
-    to_timestamp($10::float8 / 1000000)
+    to_timestamp($10::float8 / 1000000), $11
 )";
 
 const REVOKE: &str = "\
@@ -104,10 +104,6 @@ SELECT EXISTS (
     WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND revoked_at IS NULL
       AND inbound_email_relay
 )";
-
-const MARK_RELAY: &str = "\
-UPDATE api_keys SET inbound_email_relay = true
-WHERE /*tenant*/organization_id = $1 AND id = $2 AND kind = 'organization'";
 
 fn read(row: &PgRow) -> Result<ApiKey, DbError> {
     let optional = |column: &str| -> Result<Option<Timestamp>, DbError> {
@@ -205,19 +201,21 @@ pub async fn relay_taken(tx: &mut TenantTx, unit: BusinessUnitId) -> Result<bool
         .await?)
 }
 
-/// Makes a key created in this transaction its unit's inbound relay key.
-pub async fn mark_relay(tx: &mut TenantTx, id: ApiKeyId) -> Result<(), DbError> {
-    let organization_id = tx.organization_id();
-    sqlx::query(&tenant_sql(MARK_RELAY))
-        .bind(organization_id.as_uuid())
-        .bind(id.as_uuid())
-        .execute(tx.conn())
-        .await?;
-    Ok(())
-}
-
 /// Stores a new key: its key ID and the SHA-256 of its secret, never the secret.
 pub async fn create(tx: &mut TenantTx, new: &NewApiKey<'_>) -> Result<ApiKey, DbError> {
+    insert(tx, new, false).await
+}
+
+/// [`create`] for a unit's inbound relay key. Only a creation sets the flag.
+pub async fn create_relay(tx: &mut TenantTx, new: &NewApiKey<'_>) -> Result<ApiKey, DbError> {
+    insert(tx, new, true).await
+}
+
+async fn insert(
+    tx: &mut TenantTx,
+    new: &NewApiKey<'_>,
+    relay: bool,
+) -> Result<ApiKey, DbError> {
     let organization_id = tx.organization_id();
     let grant = StoredGrant::from(new.grant);
     sqlx::query(INSERT)
@@ -231,6 +229,7 @@ pub async fn create(tx: &mut TenantTx, new: &NewApiKey<'_>) -> Result<ApiKey, Db
         .bind(new.created_by.as_uuid())
         .bind(micros(new.now))
         .bind(new.expires_at.map(micros))
+        .bind(relay)
         .execute(tx.conn())
         .await?;
     get(tx, new.id).await?.ok_or_else(|| unknown("id"))

@@ -13,7 +13,7 @@ use crate::ids::{ApplicationId, BusinessUnitId, CandidateId, JobId, JobOfferId, 
 use crate::jobs::{JobStatus, accepts_applications};
 use crate::pipeline::automations::{self, StageEntryDispatch, StageEntryPurpose};
 use crate::pipeline::events::{self, EventKind, NewEvent};
-use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject, TraceId};
+use crate::privacy::audit::{AuditEvent, NewAuditEntry, Subject, TraceId};
 use crate::repo;
 use crate::repo::applications::{NewApplication, NewTransition, Transitions};
 use crate::repo::candidates::{Candidate, CreatedBy};
@@ -384,7 +384,7 @@ pub async fn move_stage(
     let latest = repo::applications::latest_transition_micros(tx, unit, job, &ids).await?;
     let at = move_timestamp(input.at, latest)?;
     let bulk_move = input.job.map(|_| Uuid::new_v4());
-    let actor = audit_actor(input.moved_by);
+    let actor = input.moved_by.actor();
     let principal = actor.to_json();
     let mut moved_stage_ids = vec![input.to_stage.as_uuid()];
     for row in &applications {

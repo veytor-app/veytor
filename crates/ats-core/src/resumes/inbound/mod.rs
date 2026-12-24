@@ -185,7 +185,7 @@ async fn replay(
             return Err(IntakeError::Collision);
         };
         files.swap_remove(found);
-        if digest[..] != sender[..] {
+        if digest[..] != sender.as_bytes()[..] {
             return Err(IntakeError::Collision);
         }
     }
@@ -292,7 +292,7 @@ pub async fn receive(
         ProofKind::Email,
         &delivery.message.email,
     );
-    lock_key(tx, &email_digest).await?;
+    lock_key(tx, &email_digest.to_array()).await?;
     let holder: Option<Uuid> = sqlx::query_scalar(&tenant_sql(HOLDER))
         .bind(organization.as_uuid())
         .bind(unit.as_uuid())
@@ -341,7 +341,7 @@ pub async fn receive(
                 application: None,
                 channel: DocumentChannel::InboundEmail,
                 review_status: ReviewStatus::PendingReview,
-                sender_key_digest: Some(&email_digest),
+                sender_key_digest: Some(&email_digest.to_array()),
                 orphan_id: staged.orphan_id,
                 object_key: &staged.object_key,
                 content_kind,
