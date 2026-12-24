@@ -57,9 +57,17 @@ pub struct TsvPostalGeocoder {
 }
 
 impl TsvPostalGeocoder {
-    /// Reads the file the operator configured.
+    /// Reads the file the operator configured. A file without one usable row is refused: it is
+    /// the wrong file, such as the archive itself, and would leave every distance unknown.
     pub fn load(path: &Path) -> io::Result<Self> {
-        Self::read(BufReader::new(File::open(path)?))
+        let geocoder = Self::read(BufReader::new(File::open(path)?))?;
+        if geocoder.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "no usable postal code row",
+            ));
+        }
+        Ok(geocoder)
     }
 
     /// Reads the rows of `reader`. A row without a known country, a valid postal code, and

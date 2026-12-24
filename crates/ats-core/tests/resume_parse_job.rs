@@ -1781,3 +1781,66 @@ async fn a_transcript_with_a_control_character_ends_in_one_outcome() {
     assert_eq!(f.count("ai.failed_after_call").await, 1);
     assert!(f.failed_details().await.contains("resume.ocr:1"));
 }
+
+#[tokio::test]
+async fn a_missing_stored_file_is_reported_to_the_operator() {
+    let (mut f, _, input) = queued(None).await;
+    let files = tempfile::tempdir().expect("a directory");
+    f.jobs.store = Some(Arc::new(LocalFsObjectStore::new(
+        files.path().to_owned(),
+        Secret::new(vec![7; 32]),
+        1 << 20,
+        f.jobs.clock.clone(),
+    )));
+    let log = CapturedLogs::default();
+    let writer = log.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(move || writer.clone())
+        .with_ansi(false)
+        .finish();
+    let guard = tracing::subscriber::set_default(subscriber);
+    assert!(f.jobs.parse(input).await.is_err());
+    drop(guard);
+    let logged = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+    assert!(logged.contains("ERROR"), "{logged}");
+    assert!(logged.contains("the stored file of a resume is missing"));
+}
+
+/// Ends the parse while its document is being read, as a step that fails it before the consent
+/// check would.
+struct Failing(PgPool);
+
+impl TextExtractor for Failing {
+    fn extract<'a>(
+        &'a self,
+        extractor: Extractor,
+        document: &'a [u8],
+    ) -> BoxFuture<'a, Result<Extracted, ExtractionFailure>> {
+        Box::pin(async move {
+            let mut tx = self.0.begin().await.unwrap();
+            sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+                .execute(&mut *tx)
+                .await
+                .unwrap();
+            sqlx::query(
+                "UPDATE resume_parses SET status = 'failed', failure_code = 'unreadable',
+                     completed_at = now()",
+            )
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            BytesAsText.extract(extractor, document).await
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_parse_that_already_failed_is_not_set_to_wait_for_consent() {
+    let mut f = fixture().await;
+    f.jobs.extractor = Arc::new(Failing(f.pool.clone()));
+    let document = f.document(RESUME, None).await;
+    let input = f.eligible(document).await[0];
+    f.jobs.parse(input).await.expect("the job");
+    assert_eq!(f.status().await, "failed");
+}
