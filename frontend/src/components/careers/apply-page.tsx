@@ -1,4 +1,4 @@
-import { type FormEvent, type ReactNode, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 
 import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -197,6 +197,11 @@ function ApplyFormView({
   const saidInSection =
     (failure?.reload === "form-changed" && changed.questions && form.knockout_questions.length > 0) ||
     (failure?.reload === "notice-changed" && changed.notice);
+  // That section can be screens away from Send, so its message takes the focus, which scrolls to it.
+  const sectionMessage = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (saidInSection) sectionMessage.current?.focus();
+  }, [saidInSection]);
 
   /** The person has chosen again, so what asked them to is gone. */
   function chosenAgain(part: keyof typeof changed) {
@@ -345,7 +350,13 @@ function ApplyFormView({
       {form.knockout_questions.length > 0 ? (
         <Section title={t("jobs.fastApply.questions")}>
           {changed.questions ? (
-            <p role="alert" className="text-destructive text-sm" data-testid="apply-questions-changed">
+            <p
+              ref={failure?.reload === "form-changed" ? sectionMessage : undefined}
+              tabIndex={-1}
+              role="alert"
+              className="text-destructive text-sm"
+              data-testid="apply-questions-changed"
+            >
               {t("jobs.fastApply.errors.formChanged")}
             </p>
           ) : null}
@@ -391,7 +402,13 @@ function ApplyFormView({
 
       <Section title={t("jobs.fastApply.privacy")}>
         {changed.notice ? (
-          <p role="alert" className="text-destructive text-sm" data-testid="apply-notice-changed">
+          <p
+            ref={failure?.reload === "notice-changed" ? sectionMessage : undefined}
+            tabIndex={-1}
+            role="alert"
+            className="text-destructive text-sm"
+            data-testid="apply-notice-changed"
+          >
             {t("jobs.fastApply.errors.noticeChanged")}
           </p>
         ) : null}

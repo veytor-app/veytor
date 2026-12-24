@@ -324,7 +324,8 @@ scenario("ties each error to its control", async ({ page }) => {
 for (const type of ["notice-changed", "form-changed"] as const) {
   scenario(`says ${type} once, until the person chooses again`, async ({ page, appLocale }) => {
     await openForm(page, appLocale, { submitProblem: { status: 409, type } });
-    // The reload after the refusal reads newer texts.
+    // The reload after the refusal reads newer texts, each longer than a phone screen, as real notices are.
+    const long = (text: string) => Array.from({ length: 40 }, () => text).join("\n\n");
     await page.route(
       ({ pathname }) => pathname.endsWith("/application-form"),
       (route) =>
@@ -335,6 +336,10 @@ for (const type of ["notice-changed", "form-changed"] as const) {
             privacy: {
               ...fastApplyForm.privacy,
               privacy_notice: { ...fastApplyForm.privacy.privacy_notice, version: 2 },
+              purposes: fastApplyForm.privacy.purposes.map(({ purpose, notice }) => ({
+                purpose,
+                notice: { ...notice, text: long(notice.text) },
+              })),
             },
           },
         }),
@@ -347,7 +352,8 @@ for (const type of ["notice-changed", "form-changed"] as const) {
         ? (["apply-notice-changed", "noticeChanged"] as const)
         : (["apply-questions-changed", "formChanged"] as const);
     const message = page.getByText(translate(appLocale, `jobs.fastApply.errors.${key}`));
-    await expect(page.getByTestId(section)).toBeVisible();
+    await expect(page.getByTestId(section)).toBeInViewport();
+    await expect(page.getByTestId(section)).toBeFocused();
     await expect(message).toHaveCount(1);
     if (type === "notice-changed") await page.getByTestId("apply-consent-ai_scoring").check();
     else await page.getByTestId(`apply-question-${ids.question}-no`).check();
