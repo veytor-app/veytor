@@ -14,7 +14,7 @@ use sqlx::PgPool;
 use subtle::ConstantTimeEq as _;
 use uuid::Uuid;
 
-use crate::ai::clock;
+use crate::ai::{Clock, clock};
 use crate::auth::password_reset::take_window;
 use crate::auth::throttle::ip_key;
 use crate::candidates::identity::DigestKeys;
@@ -207,13 +207,14 @@ async fn verify(
     }))
 }
 
-/// What the holder of `link` reads now.
+/// What the holder of `link` reads now. The clock is read once, under the locks: a request that
+/// waited past the expiry discloses no content.
 pub async fn current(
     pool: &PgPool,
     keys: &Keys<'_>,
     link: OfferLink,
     lock_timeout: Duration,
-    now: Timestamp,
+    clock: &dyn Clock,
 ) -> Result<Option<Current>, DbError> {
     let Some(organization) = organization_of(pool, link.offer_id).await? else {
         return Ok(None);
@@ -223,7 +224,7 @@ pub async fn current(
     let Some(context) = verify(&mut tx, keys, link).await? else {
         return Ok(None);
     };
-    let read = read(&mut tx, &context, now).await?;
+    let read = read(&mut tx, &context, clock.now()).await?;
     tx.commit().await?;
     Ok(Some(read))
 }

@@ -79,10 +79,16 @@ pub async fn get_current_offer(
         link: &state.offer_link_key,
         digests: &state.digest_keys,
     };
-    let current = access::current(&state.pool, &keys, link, state.lock_timeout, now)
-        .await
-        .map_err(|error| crate::routes::team::database_error(error, state.lock_timeout))?
-        .ok_or(ApiError::InvalidToken)?;
+    let current = access::current(
+        &state.pool,
+        &keys,
+        link,
+        state.lock_timeout,
+        state.clock.as_ref(),
+    )
+    .await
+    .map_err(|error| crate::routes::team::database_error(error, state.lock_timeout))?
+    .ok_or(ApiError::InvalidToken)?;
     let body = match current {
         Current::Expired(offer) => CurrentOffer::Expired(ExpiredOfferState {
             notice: notice(&state, &offer.organization_slug),

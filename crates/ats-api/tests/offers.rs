@@ -2778,6 +2778,56 @@ async fn a_link_reads_only_its_own_organization() {
     }
 }
 
+/// Spec §7.6: the expiry is checked under the locks, not when the request arrived.
+#[tokio::test]
+async fn a_read_that_waits_past_the_expiry_shows_no_content() {
+    let world = World::new().await;
+    let applied = world.apply().await;
+    let offer = world.sent(&applied, 0).await;
+    let link = link_of(&offer, 1);
+    let token = link.token(&OfferLinkKey::new(LINK_KEY));
+    let mut blocker = world.app.pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+        .bind(world.org.as_uuid().to_string())
+        .execute(&mut *blocker)
+        .await
+        .unwrap();
+    let locked = sqlx::query("SELECT 1 FROM job_offers WHERE id = $1 FOR UPDATE")
+        .bind(link.offer_id.as_uuid())
+        .execute(&mut *blocker)
+        .await
+        .unwrap();
+    assert_eq!(locked.rows_affected(), 1);
+    let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *blocker)
+        .await
+        .unwrap();
+
+    let release = async {
+        let waiting = "SELECT EXISTS (SELECT 1 FROM pg_stat_activity \
+                       WHERE $1 = ANY(pg_blocking_pids(pid)))";
+        while !sqlx::query_scalar::<_, bool>(waiting)
+            .bind(pid)
+            .fetch_one(&world.app.pool)
+            .await
+            .unwrap()
+        {
+            tokio::task::yield_now().await;
+        }
+        world
+            .app
+            .clock
+            .advance(std::time::Duration::from_secs(31 * 24 * 3600));
+        blocker.commit().await.unwrap();
+    };
+    let (response, ()) = tokio::join!(world.read_offer(&token), release);
+
+    let state = assert_status(&response, 200);
+    assert_eq!(state["expired"], true, "{state}");
+    assert_eq!(state["letter"], Value::Null, "{state}");
+    assert!(world.audit("offer.viewed").await.is_empty());
+}
+
 #[tokio::test]
 async fn reads_of_one_offer_stop_at_the_hourly_limit() {
     let world = World::new().await;
