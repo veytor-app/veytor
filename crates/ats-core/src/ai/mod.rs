@@ -38,7 +38,7 @@ pub use credentials::{
     StaticCredentialResolver,
 };
 pub use error::LlmError;
-pub use fake::{FakeProvider, FakeStep};
+pub use fake::{EmbedStep, FakeProvider, FakeStep};
 pub use gateway::{GatewaySettings, LlmGateway, TrackedCall};
 pub use pg_usage::PgUsageStore;
 pub use provider::{LlmProvider, ProviderError, ProviderKind};
