@@ -186,6 +186,7 @@ test("an offer needs the approver's decision on the revision they read", async (
       await openDrawer();
       await page.getByTestId("offer-edit").click();
       await expect(page.getByTestId("offer-approver-ineligible")).toBeVisible();
+      await page.getByTestId("offer-approver-ineligible").scrollIntoViewIfNeeded();
       await captureLayouts(page, "ineligible-approver");
       await page.getByTestId(`offer-approver-${manager.id}`).click();
       await page.getByTestId("offer-editor-save").click();
