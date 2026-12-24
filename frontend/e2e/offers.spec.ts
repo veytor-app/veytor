@@ -790,7 +790,7 @@ test("from the approval gate to the signed copy, with and without an emailed rec
       await expectClean(candidate);
       await openDrawer(others.path, made.application);
       await expect(page.getByTestId("offer-term-decline-reason")).toContainText(app.t("offerPage.reasons.start_date"));
-      await expect(page.getByTestId("offer-decline-note")).toHaveText("The start date is too early.");
+      await expect(page.getByTestId("offer-answer-note")).toHaveText("The start date is too early.");
       await expect(page.getByTestId("offer-term-signed-by")).toHaveCount(0);
     });
 

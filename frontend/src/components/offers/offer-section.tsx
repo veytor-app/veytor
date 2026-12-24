@@ -268,7 +268,7 @@ function AnswerRecord({ answer }: { answer: NonNullable<Offer["answer"]> }) {
       {answer.decline_note ? (
         <div className="p-3 text-sm">
           <dt className="text-muted-foreground">{t("offers.answer.note")}</dt>
-          <dd {...USER_CONTENT} className="break-words whitespace-pre-line" data-testid="offer-decline-note">
+          <dd {...USER_CONTENT} className="break-words whitespace-pre-line" data-testid="offer-answer-note">
             {answer.decline_note}
           </dd>
         </div>
