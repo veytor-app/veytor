@@ -162,11 +162,19 @@ pub async fn enroll_candidate_phone(
         .ok_or(ApiError::NotFound)?;
     let summaries =
         consent_summaries(&mut tx, &scope, std::slice::from_ref(&candidate), now).await?;
+    let resumes = crate::routes::resumes::candidate_summaries(
+        &mut tx,
+        &state,
+        unit,
+        std::slice::from_ref(&candidate),
+    )
+    .await?;
     tx.commit().await.map_err(ApiError::commit_failed)?;
     Ok(Json(crate::routes::candidates::body(
         &scope,
         &state,
         candidate,
         summary_of(&summaries, id),
+        &resumes,
     )))
 }

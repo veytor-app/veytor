@@ -50,6 +50,8 @@ struct Request {
     shown_body: Option<Value>,
     without_origin: bool,
     portal_session_reference: Option<String>,
+    /// The token of an offer link, never shown.
+    offer_token: Option<String>,
 }
 
 impl Request {
@@ -120,6 +122,9 @@ impl Run {
             }
             As::Anonymous => {}
         }
+        if request.offer_token.is_some() {
+            let _ = writeln!(self.out, "> authorization: Offer <offer-token>");
+        }
         if request.without_origin {
             let _ = writeln!(self.out, "> (no Origin)");
         }
@@ -149,6 +154,9 @@ impl Run {
                 builder = builder.header(AUTHORIZATION, format!("Bearer {key}"));
             }
             As::Anonymous => {}
+        }
+        if let Some(token) = &request.offer_token {
+            builder = builder.header(AUTHORIZATION, format!("Offer {token}"));
         }
         if let Some(reference) = &request.portal_session_reference {
             builder = builder.header("talvoro-portal-session-reference", reference);
@@ -308,6 +316,26 @@ fn link_token(message: &Value) -> String {
         .next()
         .unwrap_or_default()
         .to_owned()
+}
+
+/// Waits for the offer email to `to` and returns the token of its link.
+async fn offer_link_token(email: &EmailApi, to: &str) -> String {
+    let recipient = json!([to]);
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Some(message) = email.sent().iter().find(|message| {
+                message["to"] == recipient
+                    && message["text"]
+                        .as_str()
+                        .is_some_and(|text| text.contains("/offer/open#token="))
+            }) {
+                return link_token(message);
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the offer email")
 }
 
 /// Waits for the recipient and message kind, even if another candidate's email was sent after it.
@@ -1646,6 +1674,32 @@ pub async fn run(binary: &Binary, editions: Editions) -> String {
         .await;
     assert_eq!(approved_offer.status, 200, "{}", approved_offer.body);
     assert_eq!(approved_offer.body["status"], "approved");
+
+    // Offer dispatch (ATS-015 S2): sent by email, then read with the link, in both editions.
+    let sent_offer = run
+        .call(
+            "the owner sends the offer",
+            owner,
+            Method::POST,
+            &format!("{offer}/send"),
+            Request::json(json!({})),
+        )
+        .await;
+    assert_eq!(sent_offer.status, 200, "{}", sent_offer.body);
+    let offer_token = offer_link_token(&email, "carla@candidates.example").await;
+    let read_offer = run
+        .call(
+            "the candidate reads the offer with the link",
+            As::Anonymous,
+            Method::GET,
+            "/v1/offers/current",
+            Request {
+                offer_token: Some(offer_token),
+                ..Request::default()
+            },
+        )
+        .await;
+    assert_eq!(read_offer.status, 200, "{}", read_offer.body);
 
     // Blind scorecards (ATS-004 S3): the same lock and instant unlock hold in both editions.
     let membership = run

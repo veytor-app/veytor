@@ -14,7 +14,9 @@ use crate::ids::{
 use crate::repo::{from_micros, micros, tenant_sql};
 use crate::tenancy::TenantTx;
 
+use super::dispatch::{EmailKind, EmailStatus, SkipReason};
 use super::letter::Terms;
+use super::view::Delivery;
 use super::{OfferStatus, Submitter};
 
 /// One row of `job_offers`, as far as this slice reads it. Times are Unix microseconds.
@@ -50,6 +52,9 @@ pub(super) struct Row {
     pub sent_at: Option<i64>,
     pub expires_at: Option<i64>,
     pub provenance_email_sha256: Option<String>,
+    pub link_version: i32,
+    pub link_delivery: Option<String>,
+    pub recipient_email_sha256: Option<String>,
     pub created_by: Json<serde_json::Value>,
     pub created_at: i64,
     pub updated_at: i64,
@@ -75,7 +80,7 @@ macro_rules! select {
        submitted_recipient_sha256, approved_recipient_sha256, expires_in_days,
        (extract(epoch FROM sent_at) * 1000000)::bigint AS sent_at,
        (extract(epoch FROM expires_at) * 1000000)::bigint AS expires_at,
-       provenance_email_sha256, created_by,
+       provenance_email_sha256, link_version, link_delivery, recipient_email_sha256, created_by,
        (extract(epoch FROM created_at) * 1000000)::bigint AS created_at,
        (extract(epoch FROM updated_at) * 1000000)::bigint AS updated_at
 FROM job_offers
@@ -504,29 +509,6 @@ SET status = 'withdrawn', withdrawn_reason = $5,
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3 AND revision = $4
   AND status IN ('draft', 'pending_approver', 'approved', 'sent_to_candidate')";
 
-/// The dispatch lock (spec §7.3): one statement, so no approval can be missing from what is sent.
-const SEND: &str = "\
-UPDATE job_offers
-SET status = 'sent_to_candidate', link_version = 1, link_delivery = $5,
-    recipient_email_sha256 = $6, provenance_email_sha256 = $6,
-    recipient_authorized_by = $7, recipient_authorized_sha256 = $8,
-    sent_at = timestamptz 'epoch' + $9 * interval '1 microsecond',
-    expires_at = timestamptz 'epoch' + $9 * interval '1 microsecond'
-                 + expires_in_days * interval '24 hours',
-    updated_at = timestamptz 'epoch' + $9 * interval '1 microsecond'
-WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3 AND revision = $4
-  AND status = 'approved'
-  AND cardinality(approver_user_ids) > 0
-  AND cardinality(approver_user_ids) =
-      (SELECT count(*) FROM offer_approvals a
-       WHERE a.organization_id = job_offers.organization_id AND a.offer_id = job_offers.id
-         AND a.revision = job_offers.revision AND a.decision = 'approved'
-         AND a.approver_user_id = ANY(job_offers.approver_user_ids)
-         AND a.letter_sha256 = job_offers.letter_sha256)
-  AND NOT EXISTS (SELECT 1 FROM offer_approvals a
-       WHERE a.organization_id = job_offers.organization_id AND a.offer_id = job_offers.id
-         AND a.revision = job_offers.revision AND a.decision IS DISTINCT FROM 'approved')";
-
 pub(super) async fn to_draft(
     tx: &mut TenantTx,
     row: &Row,
@@ -573,34 +555,6 @@ pub(super) async fn withdraw(
         .bind(row.id)
         .bind(row.revision)
         .bind(reason)
-        .bind(micros(at))
-        .execute(tx.conn())
-        .await?;
-    Ok(done.rows_affected() == 1)
-}
-
-pub(super) struct Dispatched<'a> {
-    pub delivery: &'static str,
-    pub recipient: &'a str,
-    pub authorized_by: Option<UserId>,
-}
-
-pub(super) async fn send(
-    tx: &mut TenantTx,
-    row: &Row,
-    dispatched: Dispatched<'_>,
-    at: Timestamp,
-) -> Result<bool, DbError> {
-    let organization_id = tx.organization_id();
-    let done = sqlx::query(&tenant_sql(SEND))
-        .bind(organization_id.as_uuid())
-        .bind(row.business_unit_id)
-        .bind(row.id)
-        .bind(row.revision)
-        .bind(dispatched.delivery)
-        .bind(dispatched.recipient)
-        .bind(dispatched.authorized_by.map(UserId::as_uuid))
-        .bind(dispatched.authorized_by.map(|_| dispatched.recipient))
         .bind(micros(at))
         .execute(tx.conn())
         .await?;
@@ -800,4 +754,50 @@ pub(super) async fn erase(
 
 pub(super) fn timestamp(micros: Option<i64>) -> Option<Timestamp> {
     micros.map(from_micros)
+}
+
+/// The emails of offers that go to the candidate.
+const DELIVERIES: &str = "\
+SELECT offer_id, kind, status, skip_reason,
+       (extract(epoch FROM COALESCE(completed_at, created_at)) * 1000000)::bigint AS at
+FROM offer_emails
+WHERE /*tenant*/organization_id = $1 AND offer_id = ANY($2)
+  AND kind NOT IN ('approval_request', 'offer_answered')
+ORDER BY created_at, id";
+
+#[derive(sqlx::FromRow)]
+pub(super) struct DeliveryRow {
+    pub offer_id: Uuid,
+    kind: String,
+    status: String,
+    skip_reason: Option<String>,
+    at: i64,
+}
+
+impl DeliveryRow {
+    pub fn delivery(&self) -> Result<Delivery, DbError> {
+        let unknown = || DbError::Query("offer_emails holds an unknown value".into());
+        Ok(Delivery {
+            kind: EmailKind::parse(&self.kind).ok_or_else(unknown)?,
+            status: EmailStatus::parse(&self.status).ok_or_else(unknown)?,
+            skip_reason: self
+                .skip_reason
+                .as_deref()
+                .map(|reason| SkipReason::parse(reason).ok_or_else(unknown))
+                .transpose()?,
+            at: Timestamp::from_microsecond(self.at).map_err(|_| unknown())?,
+        })
+    }
+}
+
+pub(super) async fn deliveries(
+    tx: &mut TenantTx,
+    offers: &[Uuid],
+) -> Result<Vec<DeliveryRow>, DbError> {
+    let organization_id = tx.organization_id();
+    Ok(sqlx::query_as(&tenant_sql(DELIVERIES))
+        .bind(organization_id.as_uuid())
+        .bind(offers)
+        .fetch_all(tx.conn())
+        .await?)
 }

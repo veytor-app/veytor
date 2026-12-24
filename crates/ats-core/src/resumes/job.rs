@@ -31,7 +31,8 @@ use super::{AuthenticityWarning, Extractor, PURPOSE_EXTRACT, PageSpan, ParseFail
 
 /// The AI audit feature of a stored profile.
 const FEATURE: &str = "resume.parse";
-/// The claims a parse gets before a refusal that keeps coming back is its final failure.
+/// The claims a parse gets before a refusal that keeps coming back is its final failure, and the
+/// claims of it that may reach the provider.
 const MAX_CLAIMS: i32 = 5;
 /// The tries of the transaction that ends a dispatched call.
 const FINALIZE_TRIES: u32 = 5;
@@ -335,6 +336,14 @@ impl ResumeJobs {
             .gateway
             .complete_for_candidate::<ParsedProfile>(&ctx, &ticket, request, &check)
             .await;
+        let unsent = match &result {
+            Err(CandidateCallError::Llm(_) | CandidateCallError::TicketMismatch) => true,
+            Err(CandidateCallError::AttemptRefused { sent, .. }) => sent.is_empty(),
+            _ => false,
+        };
+        if unsent {
+            self.give_back_provider_claim(&claim).await?;
+        }
         let end = match result {
             Ok(completion) => End::Answer(Box::new(completion)),
             Err(CandidateCallError::AttemptRefused { reason, sent }) => match reason {
@@ -455,6 +464,24 @@ impl ResumeJobs {
         Ok(())
     }
 
+    /// Uncounts a claim that sent the provider nothing.
+    async fn give_back_provider_claim(&self, claim: &Claim) -> Result<(), Retry> {
+        let mut tx = self.begin(claim.organization).await?;
+        sqlx::query(&tenant_sql(
+            "UPDATE resume_parses SET provider_claims = provider_claims - 1
+             WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+               AND attempt = $4 AND provider_claims > 0",
+        ))
+        .bind(claim.organization.as_uuid())
+        .bind(claim.unit.as_uuid())
+        .bind(claim.parse)
+        .bind(claim.attempt)
+        .execute(tx.conn())
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
     /// Step 2, which needs no consent. `false` when the parse ended here.
     async fn extract(&self, claimed: &Claimed) -> Result<bool, Retry> {
         let claim = claimed.claim;
@@ -497,12 +524,15 @@ impl ResumeJobs {
         .bind(i32::try_from(extracted.hidden_text_removed).unwrap_or(i32::MAX))
         .execute(tx.conn())
         .await?;
+        // The card's warning may change. The candidate row is held, as the event requires.
+        crate::pipeline::events::record_candidates_changed(&mut tx, claim.unit, claim.candidate)
+            .await?;
         tx.commit().await?;
         Ok(true)
     }
 
     /// Step 3 and the read of the input, under one guard. `None` when the parse now waits for a
-    /// consent, or is no longer this attempt's.
+    /// consent, is no longer this attempt's, or has no provider claim left.
     async fn authorize(
         &self,
         claim: &Claim,
@@ -529,6 +559,30 @@ impl ResumeJobs {
             tx.commit().await?;
             return Ok(None);
         };
+        // Counted before anything is sent, so that a crash or a result that cannot be stored
+        // still counts. A parse with no claim left sends nothing more.
+        let counted = sqlx::query(&tenant_sql(
+            "UPDATE resume_parses SET provider_claims = provider_claims + 1
+             WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+               AND provider_claims < $4",
+        ))
+        .bind(claim.organization.as_uuid())
+        .bind(claim.unit.as_uuid())
+        .bind(claim.parse)
+        .bind(MAX_CLAIMS)
+        .execute(tx.conn())
+        .await?;
+        if counted.rows_affected() == 0 {
+            fail(
+                &mut tx,
+                claim,
+                ParseFailureCode::ProviderError,
+                now.as_microsecond(),
+            )
+            .await?;
+            tx.commit().await?;
+            return Ok(None);
+        }
         let input = ai_inputs::resume_text(&mut tx, &proof, claim.parse)
             .await
             .map_err(|_| Retry)?;
@@ -755,7 +809,7 @@ macro_rules! reset_sql {
     ($filter:literal) => {
         concat!(
             "UPDATE resume_parses SET status = 'awaiting_consent', failure_code = NULL, completed_at = NULL, attempt = attempt + 1,
-             parsed_profile_json = NULL, consent_grant_id = NULL,
+             provider_claims = 0, parsed_profile_json = NULL, consent_grant_id = NULL,
              source_text = CASE WHEN extractor = 'vision_ocr' THEN NULL ELSE source_text END,
              source_text_sha256 = CASE WHEN extractor = 'vision_ocr' THEN NULL ELSE source_text_sha256 END,
              authenticity_warnings = CASE WHEN extractor = 'vision_ocr' THEN
