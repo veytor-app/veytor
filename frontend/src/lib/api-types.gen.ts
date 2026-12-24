@@ -469,7 +469,10 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** @description Resume matching contract preview. User session only. Requires applications.manage. */
+        /**
+         * Choose the resume document of an application.
+         * @description Requires `applications.manage` and a signed-in user: an API key gets `403`.
+         */
         put: operations["selectResumeDocument"];
         post?: never;
         delete?: never;
@@ -701,7 +704,11 @@ export interface paths {
          */
         get: operations["listCandidateDocuments"];
         put?: never;
-        /** @description Resume matching contract preview. Requires candidates.manage. A user session upload is accepted; an API key upload waits for a review. */
+        /**
+         * Upload a resume of a candidate.
+         * @description Requires `candidates.manage`. A signed-in user's upload is accepted and parsed. An API key's
+         *     upload waits for a person to review it, and is not parsed.
+         */
         post: operations["uploadCandidateDocument"];
         delete?: never;
         options?: never;
@@ -885,10 +892,16 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Resume matching contract preview. Requires candidates.read. */
+        /**
+         * A candidate's resume parses, newest first.
+         * @description Requires `candidates.read`.
+         */
         get: operations["listResumeParses"];
         put?: never;
-        /** @description Resume matching contract preview. Requires candidates.manage. */
+        /**
+         * Parse a resume document again.
+         * @description Requires `candidates.manage`.
+         */
         post: operations["createResumeParse"];
         delete?: never;
         options?: never;
@@ -903,7 +916,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Resume matching contract preview. Requires candidates.read. */
+        /**
+         * One resume parse, with the text read from the document and the profile.
+         * @description Requires `candidates.read`. The profile, and a photo's text and warnings, are null without
+         *     the AI consent they were made under.
+         */
         get: operations["getResumeParse"];
         put?: never;
         post?: never;
@@ -4135,6 +4152,7 @@ export interface components {
              */
             postal_code?: string | null;
             privacy_notice?: null | components["schemas"]["PrivacyNoticeBody"];
+            resume: null | components["schemas"]["CandidateResumeSummary"];
             /**
              * Format: date-time
              * @description When the candidate's data is due for anonymization: the effective privacy profile's
@@ -4164,18 +4182,30 @@ export interface components {
         CandidateDocumentItem: {
             /** Format: uuid */
             application_id: string | null;
+            /** @description False exactly when the download route answers `403` to this viewer for masking. */
+            can_download: boolean;
+            channel: components["schemas"]["ResumeDocumentChannel"];
             content_kind: components["schemas"]["ApplicationFileType"];
             /** Format: date-time */
             created_at: string;
-            /** @description Masked for a viewer who does not see candidate PII. */
+            /**
+             * @description Null for a viewer who does not see candidate PII, and for an uploaded name that is empty
+             *     without its control and format characters.
+             */
             file_name: string | null;
             /** Format: uuid */
             id: string;
             kind: components["schemas"]["CandidateDocumentKind"];
+            posted_by: null | components["schemas"]["PostingPrincipal"];
+            review_status: components["schemas"]["ResumeDocumentReviewStatus"];
+            sender_authentication: null | components["schemas"]["SenderAuthentication"];
             /** Format: int64 */
             size_bytes: number;
-            /** Format: uuid */
-            submission_id: string;
+            /**
+             * Format: uuid
+             * @description Null unless Fast Apply sent the document.
+             */
+            submission_id: string | null;
         };
         /** @enum {string} */
         CandidateDocumentKind: "resume";
@@ -5262,8 +5292,11 @@ export interface components {
             kind: string;
             /** Format: int64 */
             size_bytes: number;
-            /** Format: date-time */
-            submission_confirmed_at: string;
+            /**
+             * Format: date-time
+             * @description Null for a file no application submission sent.
+             */
+            submission_confirmed_at: string | null;
             /** @description Signed URL valid for one hour. */
             url: string;
         };
@@ -6595,6 +6628,8 @@ export interface components {
             masked_fields: string[];
         };
         PipelineApplicationCard: {
+            /** @description The resume document of the application has an authenticity warning. */
+            authenticity_warning?: boolean;
             candidate: components["schemas"]["PipelineCandidate"];
             confirmed_after_move: boolean;
             /** Format: date-time */
@@ -7485,11 +7520,7 @@ export interface components {
             warnings: components["schemas"]["ResumeWarning"][];
         };
         /** @enum {string} */
-        ResumeContentKind: "pdf" | "docx" | "jpeg" | "png";
-        /** @enum {string} */
         ResumeDocumentChannel: "staff_upload" | "api_upload" | "fast_apply" | "inbound_email";
-        /** @enum {string} */
-        ResumeDocumentKind: "resume";
         /** @enum {string} */
         ResumeDocumentReviewStatus: "accepted" | "pending_review";
         /** @enum {string} */
@@ -8032,29 +8063,6 @@ export interface components {
             updated_at: string;
             /** Format: uuid */
             updated_by: string;
-        };
-        StaffCandidateDocument: {
-            /** Format: uuid */
-            application_id: string | null;
-            channel: components["schemas"]["ResumeDocumentChannel"];
-            content_kind: components["schemas"]["ResumeContentKind"];
-            /** Format: date-time */
-            created_at: string;
-            /** @description Masked for a viewer who does not see candidate PII. */
-            file_name: string | null;
-            /** Format: uuid */
-            id: string;
-            kind: components["schemas"]["ResumeDocumentKind"];
-            posted_by: null | components["schemas"]["PostingPrincipal"];
-            review_status: components["schemas"]["ResumeDocumentReviewStatus"];
-            sender_authentication: null | components["schemas"]["SenderAuthentication"];
-            /** Format: int64 */
-            size_bytes: number;
-            /**
-             * Format: uuid
-             * @description Null unless Fast Apply sent the document.
-             */
-            submission_id: string | null;
         };
         /** @description Names the open export request this export completes. */
         StaffExportRequest: {
@@ -10399,6 +10407,15 @@ export interface operations {
                     "application/json": components["schemas"]["PipelineApplication"];
                 };
             };
+            /** @description Malformed request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
             /** @description Unauthenticated. */
             401: {
                 headers: {
@@ -11580,7 +11597,16 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["StaffCandidateDocument"];
+                    "application/json": components["schemas"]["CandidateDocumentItem"];
+                };
+            };
+            /** @description Malformed request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
             /** @description Unauthenticated. */
@@ -11621,6 +11647,15 @@ export interface operations {
             };
             /** @description Payload too large. */
             413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unsupported media type. */
+            415: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -11758,7 +11793,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["StaffCandidateDocument"];
+                    "application/json": components["schemas"]["CandidateDocumentItem"];
                 };
             };
             /** @description Rejected. */
@@ -12513,6 +12548,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ResumeParseSummary"];
+                };
+            };
+            /** @description Malformed request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
             /** @description Unauthenticated. */

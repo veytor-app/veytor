@@ -174,6 +174,7 @@ describe("candidate writes", () => {
     created_at: "2026-01-01T00:00:00Z",
     last_activity_at: "2026-01-01T00:00:00Z",
     retention_until: "2027-01-01T00:00:00Z",
+    resume: null,
     consents: {
       ai_scoring: { status: "none" },
       interview_recording: { status: "none" },

@@ -522,10 +522,10 @@ S1 adds `career_site.manage`; S3 adds `referrals.create`. Each slice updates the
 
 | Operation | Permission | Success | Errors |
 | :--- | :--- | :--- | :--- |
-| `GET …/candidates/{candidate_id}/documents` | `candidates.read` | `200 { items: [ { id, kind, content_kind, size_bytes, file_name, application_id, submission_id, created_at } ] }`, newest first; every document comes from a confirmed submission (§5.5) | `404` |
+| `GET …/candidates/{candidate_id}/documents` | `candidates.read` | `200 { items: [ { id, kind, content_kind, size_bytes, file_name, can_download, application_id, submission_id, channel, review_status, sender_authentication, posted_by, created_at } ] }`, newest first; `submission_id` is null unless Fast Apply sent the document, which it did only through a confirmed submission (§5.5); staff and API key uploads and inbound email follow the resume matching spec §7.1 | `404` |
 | `POST …/candidates/{candidate_id}/documents/{document_id}/download` | `candidates.read` | `200 { url, expires_at }`: a signed URL valid for 5 minutes | `404`, `410 candidate-anonymized` |
 
-`file_name` passes through `PiiMasker`; for a masked viewer (`client_reviewer`, EE) the download answers `403 forbidden`. Each download writes `candidate_document.downloaded` to `audit_logs`.
+`file_name` passes through `PiiMasker`; for a masked viewer (`client_reviewer`, EE) the download answers `403 forbidden`. `can_download` is false exactly when the download would answer `403` to this viewer for masking; it says nothing about whether a name exists, and `file_name` is also null for a name that is empty after cleaning (§5.5). Each download writes `candidate_document.downloaded` to `audit_logs`.
 
 ### 7.10 Referral links (CE, S3)
 
