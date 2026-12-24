@@ -3038,7 +3038,7 @@
       "pending": "Sem decisão"
     },
     "fields": {
-      "job_opening_id": "Vaga aberta",
+      "job_opening_id": "Posição",
       "contract_type": "Tipo de contrato",
       "start_date": "Data de início",
       "currency": "Moeda",
@@ -3104,6 +3104,8 @@
         "format": "Informe um valor sem separador de milhar.",
         "too_many_decimals": "Esta moeda não permite tantas casas decimais."
       },
+      "approversLoading": "Carregando quem pode aprovar",
+      "approversError": "Não foi possível carregar a lista de aprovadores.",
       "ineligible": "Não pode mais aprovar. Desmarque para remover."
     },
     "page": {
@@ -3130,6 +3132,7 @@
       "jobState": "A vaga ou a posição não está mais aberta.",
       "anonymized": "Os dados desta pessoa candidata foram apagados.",
       "validation": "Corrija os campos indicados.",
+      "termMissing": "A carta não mostra este item: {{term}}. Adicione {{placeholder}} à carta.",
       "applicationRejected": "A candidatura está em uma etapa de reprovação. Mova-a para outra etapa antes."
     }
   }

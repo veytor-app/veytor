@@ -23,6 +23,32 @@ export function previewLetter(body: string, values: Partial<Record<Placeholder, 
   });
 }
 
+const TERMS = ["base_salary", "start_date", "sign_on_bonus", "variable_pay_target", "additional_terms"] as const;
+export type Term = (typeof TERMS)[number];
+
+/**
+ * The terms a submit finds missing from the letter: the server answers one problem for each and
+ * does not say which. It always asks for the base salary and start date, and for each other term set.
+ */
+export function missingTerms(offer: {
+  letter_body: string | null;
+  sign_on_bonus_cents: number | null;
+  variable_pay_target_cents: number | null;
+  additional_terms: string | null;
+}): Term[] {
+  const shown = new Set(
+    Array.from((offer.letter_body ?? "").matchAll(/\{\{|\}\}|\{([a-z_]+)\}/g), (match) => match[1]),
+  );
+  const set: Record<Term, boolean> = {
+    base_salary: true,
+    start_date: true,
+    sign_on_bonus: offer.sign_on_bonus_cents !== null,
+    variable_pay_target: offer.variable_pay_target_cents !== null,
+    additional_terms: Boolean(offer.additional_terms),
+  };
+  return TERMS.filter((term) => set[term] && !shown.has(term));
+}
+
 export type LetterBlock = { kind: "paragraph"; text: string } | { kind: "list"; items: string[] };
 
 /** Blank lines separate paragraphs; lines that start with `- ` are list items. Never HTML. */
