@@ -209,6 +209,12 @@ pub trait CountryPack: Send + Sync {
         None
     }
 
+    /// The one form of an E.164 mobile number of the pack's countries, for a number that
+    /// providers also write another way (ADR 0018 A6). `None` for every other number.
+    fn canonical_mobile(&self, _e164: &str) -> Option<String> {
+        None
+    }
+
     /// The tax ID kinds used in `country`, the organization kind first. Empty for a country
     /// this pack does not cover.
     fn tax_id_kinds(&self, country: CountryCode) -> &'static [TaxIdKind];

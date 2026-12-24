@@ -334,6 +334,21 @@ async fn delivered(listener: &mut PgListener, mut count: usize) {
     }
 }
 
+/// Sends every message that waits.
+async fn drain(world: &World) {
+    let pending = "SELECT count(*) FROM messaging_messages WHERE delivery_status = 'pending'";
+    while world.fixture.count(pending).await > 0 {
+        let message = world
+            .fixture
+            .uuid(
+                "SELECT id FROM messaging_messages WHERE delivery_status = 'pending'
+                 ORDER BY created_at LIMIT 1",
+            )
+            .await;
+        assert_eq!(world.deliver(message, &Instant::now).await, Outcome::Sent);
+    }
+}
+
 /// Criterion 6: a whole text session, read back from the inspector.
 #[tokio::test]
 async fn a_text_screening_runs_through_the_inspector() {
@@ -480,28 +495,33 @@ async fn an_unbound_one_is_ignored() {
         Outcome::Sent
     );
     let foreign_opening = world.last_sent();
+    // The other candidate chooses, and is asked its first question.
+    let choice = Inbound {
+        from: "+15557770000".to_owned(),
+        ..taps("2", foreign_opening.clone())
+    };
+    world.accept(&world.message(choice).await).await;
+    drain(&world).await;
+    let foreign_question = world.last_sent();
     world.opened().await;
 
-    for context in [None, Some(foreign_opening)] {
+    for context in [None, Some(foreign_opening), Some(foreign_question)] {
         let reply = Inbound {
             context,
             ..says("1")
         };
         world.accept(&world.message(reply).await).await;
         // The opening is asked again; send it, so the next reply is judged on arrival.
-        let again: Uuid = world
-            .fixture
-            .uuid("SELECT id FROM messaging_messages WHERE delivery_status = 'pending'")
-            .await;
-        assert_eq!(world.deliver(again, &Instant::now).await, Outcome::Sent);
+        drain(&world).await;
     }
     assert_eq!(
         world
             .text(
-                "SELECT string_agg(role, ',') FROM messaging_messages WHERE direction = 'inbound'"
+                "SELECT string_agg(role, ',') FROM messaging_messages WHERE direction = 'inbound'
+                 AND candidate_id = (SELECT id FROM candidates WHERE phone = '+15551230000')"
             )
             .await,
-        "ignored,ignored"
+        "ignored,ignored,ignored"
     );
     assert_eq!(
         world
@@ -789,7 +809,7 @@ async fn deliveries(world: &World, kinds: &[u8]) -> Vec<Webhook> {
     let account = world.account_id().await;
     let mut webhooks = Vec::new();
     for kind in kinds {
-        let receipt = |status: &str| {
+        let receipt = |status: &str, error_code: Option<i64>| {
             world
                 .inspector
                 .receipt_webhook(&Receipt {
@@ -797,6 +817,7 @@ async fn deliveries(world: &World, kinds: &[u8]) -> Vec<Webhook> {
                     phone_number_id: None,
                     message_id: opening.clone(),
                     status: status.to_owned(),
+                    error_code,
                 })
                 .unwrap()
         };
@@ -811,8 +832,10 @@ async fn deliveries(world: &World, kinds: &[u8]) -> Vec<Webhook> {
                 };
                 world.message(image).await
             }
-            4 => receipt("delivered"),
-            _ => receipt("read"),
+            4 => receipt("delivered", None),
+            5 => receipt("read", None),
+            6 => receipt("failed", None),
+            _ => receipt("failed", Some(131_050)),
         });
     }
     webhooks
@@ -839,7 +862,7 @@ proptest! {
     /// once, in the order of its first arrival, leaves; an altered byte writes nothing.
     #[test]
     fn replayed_webhooks_change_nothing(
-        kinds in proptest::collection::vec(0_u8..6, 1..7),
+        kinds in proptest::collection::vec(0_u8..8, 1..7),
         order in proptest::collection::vec((any::<prop::sample::Index>(), 1_usize..4), 1..20),
         groups in proptest::collection::vec(1_usize..4, 1..10),
         altered in any::<prop::sample::Index>(),
@@ -1002,6 +1025,7 @@ async fn a_failed_receipt_of_the_current_prompt_ends_the_session() {
             phone_number_id: None,
             message_id: world.last_sent(),
             status: "failed".to_owned(),
+            error_code: None,
         })
         .unwrap();
     world.accept(&receipt).await;
@@ -1010,5 +1034,123 @@ async fn a_failed_receipt_of_the_current_prompt_ends_the_session() {
             .text("SELECT status || ':' || end_reason FROM messaging_sessions")
             .await,
         "expired:delivery_failed"
+    );
+}
+
+/// The reply of a Brazilian mobile arrives without its ninth digit, stop keywords included; a
+/// landline is read as written.
+#[tokio::test]
+async fn a_brazilian_mobile_is_matched_without_its_ninth_digit() {
+    let world = World::screening().await;
+    let application = world.application("a@example.test").await;
+    world
+        .fixture
+        .run("UPDATE candidates SET phone = '+5534991234567'")
+        .await;
+    let queue = RecordingQueue::default();
+    let started = world
+        .fixture
+        .start(&queue, application, ChannelKind::Whatsapp, true)
+        .await
+        .unwrap();
+    assert_eq!(
+        world.deliver(started.opening, &Instant::now).await,
+        Outcome::Sent
+    );
+    let from = |number: &str, inbound: Inbound| Inbound {
+        from: number.to_owned(),
+        ..inbound
+    };
+    let answer = from("+553491234567", taps("2", world.last_sent()));
+    world.accept(&world.message(answer).await).await;
+    assert_eq!(
+        world
+            .fixture
+            .count("SELECT count(*) FROM messaging_messages WHERE direction = 'inbound'")
+            .await,
+        1
+    );
+    let stop = from("+553491234567", says("PARAR"));
+    world.accept(&world.message(stop).await).await;
+    assert_eq!(
+        world.text("SELECT status FROM messaging_sessions").await,
+        "opted_out"
+    );
+    let digest = |number: &str| {
+        hex::encode(world.fixture.hash_key.address_digest(
+            world.fixture.org,
+            ChannelKind::Whatsapp,
+            number,
+        ))
+    };
+    assert_eq!(
+        world
+            .text("SELECT encode(address_hash, 'hex') FROM messaging_suppressions")
+            .await,
+        digest("+5534991234567")
+    );
+    assert_ne!(digest("+553432123456"), digest("+5534932123456"));
+}
+
+/// An opt-out the provider reports by receipt, about the current prompt or an older message.
+#[tokio::test]
+async fn an_opt_out_reported_by_receipt_suppresses_and_ends_the_session() {
+    for older in [false, true] {
+        let world = World::screening().await;
+        world.opened().await;
+        let opening = world.last_sent();
+        if older {
+            world
+                .accept(&world.message(taps("2", opening.clone())).await)
+                .await;
+            let question = world
+                .fixture
+                .uuid("SELECT id FROM messaging_messages WHERE delivery_status = 'pending'")
+                .await;
+            assert_eq!(world.deliver(question, &Instant::now).await, Outcome::Sent);
+        }
+        let receipt = world
+            .inspector
+            .receipt_webhook(&Receipt {
+                account_id: world.account_id().await,
+                phone_number_id: None,
+                message_id: opening,
+                status: "failed".to_owned(),
+                error_code: Some(131_050),
+            })
+            .unwrap();
+        world.accept(&receipt).await;
+        let outcome = "SELECT concat_ws(':', s.status, m.delivery_status, m.outcome_code,
+                (SELECT string_agg(source, ',') FROM messaging_suppressions))
+            FROM messaging_sessions s
+            JOIN messaging_messages m ON m.session_id = s.id AND m.role = 'opening'";
+        assert_eq!(
+            world.text(outcome).await,
+            "opted_out:failed:suppressed:provider"
+        );
+        let before = state_of(&world).await;
+        world.accept(&receipt).await;
+        assert_eq!(state_of(&world).await, before, "older: {older}");
+    }
+}
+
+/// A NUL character, which `PostgreSQL` refuses, does not hold up the webhook it came in.
+#[tokio::test]
+async fn a_message_with_a_nul_character_is_stored_without_it() {
+    let world = World::screening().await;
+    world.opened().await;
+    let first = world.message(says("first\0 answer")).await;
+    let second = world.message(says("second answer")).await;
+    let (body, signature) = batch(&[&first, &second]);
+    let (status, text) = world
+        .post(&world.account_id().await, &body, Some(&signature))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    assert_eq!(
+        world
+            .fixture
+            .count("SELECT count(*) FROM messaging_messages WHERE direction = 'inbound'")
+            .await,
+        2
     );
 }

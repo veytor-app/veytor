@@ -261,6 +261,17 @@ impl CountryPack for BrPack {
             .then(|| format!("{}-{}", &digits[..5], &digits[5..]))
     }
 
+    /// Inserts the ninth digit into a `+55` mobile written without it, as `WhatsApp` can
+    /// report one: an area code, then 8 digits that start with 6 to 9.
+    fn canonical_mobile(&self, e164: &str) -> Option<String> {
+        let national = e164.strip_prefix("+55")?;
+        if national.len() != 10 || !national.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        let (area, subscriber) = national.split_at(2);
+        matches!(subscriber.as_bytes()[0], b'6'..=b'9').then(|| format!("+55{area}9{subscriber}"))
+    }
+
     fn job_rule_files(&self) -> &'static JobRuleFiles {
         &JOB_RULE_FILES
     }

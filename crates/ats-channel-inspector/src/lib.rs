@@ -104,6 +104,9 @@ pub struct Receipt {
     /// The provider ID of a sent message.
     pub message_id: String,
     pub status: String,
+    /// The provider's error code of a `failed` status.
+    #[serde(default)]
+    pub error_code: Option<i64>,
 }
 
 /// A signed webhook request.
@@ -388,11 +391,14 @@ fn button_payload(sent: &Value, digit: usize) -> Option<Value> {
 fn receipt_webhook(shared: &Shared, receipt: &Receipt) -> Option<Webhook> {
     let store = shared.store();
     let account = store.account(receipt.phone_number_id.as_deref())?;
-    let status = json!({
+    let mut status = json!({
         "id": receipt.message_id,
         "status": receipt.status,
         "timestamp": jiff::Timestamp::now().as_second().to_string(),
     });
+    if let Some(code) = receipt.error_code {
+        status["errors"] = json!([{ "code": code }]);
+    }
     Some(webhook(account, &receipt.account_id, ("statuses", status)))
 }
 

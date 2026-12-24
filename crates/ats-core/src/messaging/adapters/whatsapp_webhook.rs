@@ -7,6 +7,7 @@ use std::time::Duration;
 use jiff::Timestamp;
 use serde_json::Value;
 
+use super::whatsapp_cloud::OPTED_OUT_CODE;
 use crate::messaging::inbound::{Content, InboundEvent};
 use crate::secret::Secret;
 
@@ -37,6 +38,8 @@ pub enum Event {
     Receipt {
         provider_message_id: Secret<String>,
         status: ReceiptStatus,
+        /// The provider reports that the person opted out of the business's messages.
+        opted_out: bool,
     },
 }
 
@@ -69,10 +72,20 @@ pub fn parse(body: &[u8], provider_account_id: &str, sender_id: &str) -> Vec<Eve
             Some(Event::Receipt {
                 provider_message_id: secret(&status["id"])?,
                 status: ReceiptStatus::parse(status["status"].as_str()?)?,
+                opted_out: status["status"].as_str() == Some("failed")
+                    && items(status, "errors")
+                        .any(|error| error["code"].as_i64() == Some(OPTED_OUT_CODE)),
             })
         }));
     }
     events
+}
+
+/// Text the candidate wrote, without the NUL characters that `PostgreSQL` refuses. IDs are
+/// kept byte for byte.
+fn written(value: &Value) -> Option<Secret<String>> {
+    let text = value.as_str()?.replace('\0', "");
+    (!text.is_empty()).then(|| Secret::new(text))
 }
 
 fn message(message: &Value) -> Option<Event> {
@@ -80,10 +93,10 @@ fn message(message: &Value) -> Option<Event> {
     let seconds = message["timestamp"].as_str()?.parse().ok()?;
     let mut button_payload = None;
     let content = match message["type"].as_str()? {
-        "text" => Content::Text(secret(&message["text"]["body"])?),
+        "text" => Content::Text(written(&message["text"]["body"])?),
         "button" => {
             button_payload = secret(&message["button"]["payload"]);
-            Content::Text(secret(&message["button"]["text"])?)
+            Content::Text(written(&message["button"]["text"])?)
         }
         "audio" => Content::Audio,
         _ => Content::Other,

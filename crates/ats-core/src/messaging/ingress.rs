@@ -9,6 +9,7 @@ use sqlx::PgPool;
 use super::accounts::{self, SecretError, decrypt_secret};
 use super::adapters::whatsapp_webhook::{Event, ReceiptStatus};
 use super::inbound::{self, Account, Received, Services};
+use super::session::SessionStatus;
 use super::{ChannelKind, delivery};
 use crate::db::DbError;
 use crate::ids::{ChannelAccountId, OrganizationId};
@@ -17,6 +18,7 @@ use crate::repo::messaging_sessions as sessions;
 use crate::secret::Secret;
 use crate::secrets::SecretKeys;
 use crate::tenancy::{TenantScope, TenantTx};
+use uuid::Uuid;
 
 /// An `active` WhatsApp account as its webhook route needs it.
 pub struct WebhookAccount {
@@ -107,7 +109,11 @@ pub async fn ingest(
             Event::Receipt {
                 provider_message_id,
                 status,
-            } => !receipt(&mut tx, services, from, &provider_message_id, status).await?,
+                opted_out,
+            } => {
+                let id = &provider_message_id;
+                !receipt(&mut tx, services, from, id, status, opted_out).await?
+            }
         };
         if fenced {
             return Ok(Ingest::Fenced);
@@ -125,6 +131,7 @@ async fn receipt(
     account: Account,
     provider_message_id: &Secret<String>,
     status: ReceiptStatus,
+    opted_out: bool,
 ) -> Result<bool, DbError> {
     let hash = services.hash_key.message_id_digest(
         tx.organization_id(),
@@ -143,6 +150,10 @@ async fn receipt(
     let (Some(target), Some(held)) = (target, held) else {
         return Ok(true);
     };
+    if opted_out {
+        opt_out(tx, &held, target.message).await?;
+        return Ok(true);
+    }
     let (status, from): (_, &[&str]) = match status {
         ReceiptStatus::Sent => return Ok(true),
         ReceiptStatus::Delivered => ("delivered", &["sent"]),
@@ -161,4 +172,26 @@ async fn receipt(
         delivery::fail(tx, &held, target.message, &target.role, now).await?;
     }
     Ok(true)
+}
+
+/// The provider's opt-out suppresses the address and ends the session, whichever message the
+/// receipt is about (spec §6.1, ADR 0018 A4). An erased session has no address left to suppress.
+async fn opt_out(tx: &mut TenantTx, held: &inbound::Held, message: Uuid) -> Result<(), DbError> {
+    let now = sessions::database_now(tx).await?;
+    let hash = sessions::send_facts(tx, held.unit, held.id)
+        .await?
+        .and_then(|facts| facts.address_hash)
+        .and_then(|hash| <[u8; 32]>::try_from(hash).ok());
+    if let Some(hash) = hash {
+        sessions::lock_address(tx, &hash).await?;
+        sessions::suppress(tx, held.channel, &hash, Some(held.unit), "provider", now).await?;
+    }
+    let from = ["sent", "delivered", "read", "failed"];
+    if sessions::advance_delivery(tx, held.unit, message, "failed", &from).await? {
+        sessions::set_delivery(tx, held.unit, message, "failed", Some("suppressed"), None).await?;
+    }
+    if held.status.is_open() {
+        delivery::end(tx, held, SessionStatus::OptedOut, None, now).await?;
+    }
+    Ok(())
 }

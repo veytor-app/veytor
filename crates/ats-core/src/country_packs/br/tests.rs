@@ -420,3 +420,20 @@ fn a_cnpj_is_shown_in_its_national_form() {
     assert_eq!(cnpj.to_string(), "12.ABC.345/01DE-35");
     assert_eq!(cnpj.kind().subject(), TaxIdSubject::Organization);
 }
+
+#[test]
+fn only_a_mobile_without_its_ninth_digit_gets_it() {
+    let canonical = |number| super::BrPack.canonical_mobile(number);
+    assert_eq!(
+        canonical("+553491234567").as_deref(),
+        Some("+5534991234567")
+    );
+    for unchanged in [
+        "+5534991234567",
+        "+553432123456",
+        "+553451234567",
+        "+15553491234",
+    ] {
+        assert_eq!(canonical(unchanged), None, "{unchanged}");
+    }
+}

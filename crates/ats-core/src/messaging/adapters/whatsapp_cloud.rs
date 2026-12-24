@@ -125,7 +125,7 @@ enum Failure {
 /// The Graph API codes that say "later": throttles and temporary faults.
 const TRANSIENT_CODES: [i64; 9] = [1, 2, 4, 80007, 130_429, 131_016, 131_048, 131_056, 133_016];
 /// The recipient stopped messages from this business.
-const OPTED_OUT_CODE: i64 = 131_050;
+pub(super) const OPTED_OUT_CODE: i64 = 131_050;
 
 /// What an error answer of the Graph API means.
 fn failure(status: StatusCode, body: &Value) -> Failure {
