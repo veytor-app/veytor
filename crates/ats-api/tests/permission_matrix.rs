@@ -1338,6 +1338,101 @@ fn every_documented_operation_has_a_requirement() {
     );
 }
 
+/// The inbound relay key reaches one operation (resume matching spec §7.4; ADR 0016 A7). Every
+/// other one refuses it, or ignores it as it ignores a request with no credential, and nothing
+/// changes.
+#[tokio::test]
+async fn the_relay_key_reaches_one_operation() {
+    let app = common::AuthApp::new().await;
+    let org = common::team::org(&app, "acme").await;
+    let unit = org.unit.to_string();
+    let key = common::call(
+        &app.router,
+        "POST",
+        "/v1/api-keys",
+        &org.owner_token,
+        Some(json!({
+            "name": "relay",
+            "grant": { "role": "recruiter", "business_unit_id": unit },
+            "inbound_email_relay": true,
+        })),
+    )
+    .await;
+    assert_eq!(key.status, 201, "{}", key.text);
+    let key = key.json()["key"].as_str().unwrap().to_owned();
+    let before = stored(&app.pool).await;
+    let nil = uuid::Uuid::nil().to_string();
+
+    for (method, path) in documented_operations() {
+        if path.ends_with("/inbound-email") {
+            continue;
+        }
+        let (_, method, uri, body) = requirement(method, &path).expect("a requirement");
+        let uri = ["{c}", "{rev}", "{target}", "{inv}", "{revoked}", "{key}"]
+            .iter()
+            .fold(uri.replace("{u}", &unit).replace("{k}", "1"), |uri, id| {
+                uri.replace(id, &nil)
+            });
+        let send = |bearer: Option<&str>| {
+            let mut request = axum::http::Request::builder().method(method).uri(&uri);
+            if let Some(key) = bearer {
+                request = request.header("authorization", format!("Bearer {key}"));
+            }
+            let body = body.as_ref().map_or_else(axum::body::Body::empty, |body| {
+                request.headers_mut().unwrap().insert(
+                    "content-type",
+                    axum::http::HeaderValue::from_static("application/json"),
+                );
+                axum::body::Body::from(body.to_string())
+            });
+            let request = common::from_peer(request.body(body).unwrap(), common::PEER);
+            common::send(&app.router, request)
+        };
+        let anonymous = send(None).await;
+        let relayed = send(Some(&key)).await;
+        assert!(
+            relayed.status == 403
+                || relayed.status == anonymous.status
+                // The portal refuses any request that carries an `Authorization` header.
+                || (path.starts_with("/v1/portal/") && relayed.status == 401),
+            "{method} {path}: {} without a credential, {} with the relay key: {}",
+            anonymous.status,
+            relayed.status,
+            relayed.text
+        );
+    }
+    assert_eq!(stored(&app.pool).await, before);
+}
+
+/// A digest of the rows a request could have changed.
+async fn stored(pool: &sqlx::PgPool) -> Vec<String> {
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let mut digests = Vec::new();
+    for table in [
+        "organizations",
+        "business_units",
+        "users",
+        "candidates",
+        "jobs",
+        "applications",
+        "candidate_documents",
+        "inbound_email_receipts",
+    ] {
+        let sql = format!(
+            "SELECT COALESCE(md5(string_agg(t::text, ',' ORDER BY t::text)), '') FROM {table} t"
+        );
+        digests.push(sqlx::query_scalar(&sql).fetch_one(&mut *tx).await.unwrap());
+    }
+    let keys = "SELECT md5(string_agg(concat_ws(',', id, name, revoked_at, inbound_email_relay), ';' ORDER BY id)) FROM api_keys";
+    digests.push(sqlx::query_scalar(keys).fetch_one(&mut *tx).await.unwrap());
+    tx.commit().await.unwrap();
+    digests
+}
+
 #[derive(Debug, Clone)]
 struct Case {
     tenant: TenantSpec,
