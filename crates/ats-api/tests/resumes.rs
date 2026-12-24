@@ -6,6 +6,7 @@ mod common;
 mod support;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use ats_core::auth::api_keys::ApiKeyToken;
 use ats_core::country_packs::Purpose;
@@ -479,6 +480,8 @@ async fn a_reparse_waits_for_the_pending_one() {
     let grant = f.grant(&person).await;
     f.succeed(&document["id"], "pdf_text", grant).await;
     let first = f.get(&format!("{}/resume-parses", person.base)).await;
+    // Parses of one instant order by id, which is random.
+    f.app.clock.advance(Duration::from_secs(1));
 
     let again = f.reparse(&person, &document["id"]).await;
 
