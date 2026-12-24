@@ -1,4 +1,4 @@
-//! The queues of the resume jobs (resume matching spec §§6.1, 7.11). Every input holds IDs only.
+//! The queues of the resume and scoring jobs (resume matching spec §§6.1, 7.6, 7.11). Every input holds IDs only.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -31,6 +31,27 @@ pub struct PurgeAiDerivedInput {
     pub candidate_id: Uuid,
 }
 
+/// Underway queue that scores one application.
+pub const EVALUATE_FIT_QUEUE: &str = "fit.evaluate_application";
+/// Underway queue that finds the applications of a job to score again.
+pub const REEVALUATE_FIT_QUEUE: &str = "fit.reevaluate_job";
+
+/// The application to score.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EvaluateFitInput {
+    pub organization_id: Uuid,
+    pub business_unit_id: Uuid,
+    pub application_id: Uuid,
+}
+
+/// The job that opened or whose criteria changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReevaluateFitInput {
+    pub organization_id: Uuid,
+    pub business_unit_id: Uuid,
+    pub job_id: Uuid,
+}
+
 /// The result of an enqueue.
 pub type Enqueued<'a> = Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>>;
 
@@ -46,5 +67,17 @@ pub trait ResumeQueue: Send + Sync {
         &'a self,
         connection: &'a mut PgConnection,
         input: &'a PurgeAiDerivedInput,
+    ) -> Enqueued<'a>;
+
+    fn evaluate_fit<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        input: &'a EvaluateFitInput,
+    ) -> Enqueued<'a>;
+
+    fn reevaluate_fit<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        input: &'a ReevaluateFitInput,
     ) -> Enqueued<'a>;
 }

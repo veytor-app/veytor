@@ -32,6 +32,8 @@ pub mod chain;
 use std::time::Duration;
 
 use jiff::Timestamp;
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
@@ -49,7 +51,6 @@ use crate::ids::{AiAuditEntryId, BusinessUnitId, CandidateId, ConsentId, Organiz
 use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject, TraceId};
 use crate::privacy::guard::{ConsentError, ConsentProof, require_active_consent};
 use crate::repo;
-use crate::repo::ai_audit::ListedRow;
 use crate::tenancy::TenantTx;
 
 /// The criteria and weights an evaluation used. They describe the job, not the person. Stored as
@@ -730,6 +731,19 @@ impl AiAuditCursor {
     }
 }
 
+/// A row that records its criteria by ID shows each name while the erasable payload holds it,
+/// and the ID after erasure (ADR 0016 A6). The stored bytes do not change.
+fn name_criteria(weights: &mut Weights, names: Option<&str>) {
+    let names: BTreeMap<uuid::Uuid, String> = names
+        .and_then(|names| serde_json::from_str(names).ok())
+        .unwrap_or_default();
+    for criterion in &mut weights.criteria {
+        if let Some(id) = criterion.criterion_id.filter(|_| criterion.name.is_empty()) {
+            criterion.name = names.get(&id).cloned().unwrap_or_else(|| id.to_string());
+        }
+    }
+}
+
 /// Up to `limit` entries of the transaction's organization that match `filter`, newest first,
 /// before `after`.
 pub async fn list(
@@ -748,7 +762,11 @@ pub async fn list(
     .await?;
     Ok(rows
         .into_iter()
-        .map(|ListedRow { row, has_payload }| AiAuditEntry::from_row(row, has_payload))
+        .map(|listed| {
+            let mut entry = AiAuditEntry::from_row(listed.row, listed.has_payload);
+            name_criteria(&mut entry.weights, listed.criterion_names.as_deref());
+            entry
+        })
         .collect())
 }
 

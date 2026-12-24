@@ -357,7 +357,7 @@ pub struct JobMatchSettings {
     pub candidate_explanation_visible: bool,
 }
 
-#[derive(Clone, Deserialize, Serialize, ToSchema)]
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
 pub struct FitSummary {
     pub status: FitStatus,
     /// A decimal from 0.0 to 5.0, for example `3.5`.

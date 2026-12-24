@@ -54,6 +54,23 @@ pub(super) fn under_current_key(
     candidate: &Candidate,
     row: &PgRow,
 ) -> Result<bool, sqlx::Error> {
+    under_keys(
+        keys,
+        organization,
+        candidate.email.as_deref(),
+        candidate.phone.as_deref(),
+        row,
+    )
+}
+
+/// [`under_current_key`] with the candidate's keys as they are stored.
+pub(crate) fn under_keys(
+    keys: &DigestKeys,
+    organization: OrganizationId,
+    email: Option<&str>,
+    phone: Option<&str>,
+    row: &PgRow,
+) -> Result<bool, sqlx::Error> {
     let (kind, stored): (ProofKind, Vec<u8>) = match row.try_get::<&str, _>("channel")? {
         "fast_apply" => {
             let kind = match row.try_get::<&str, _>("contact_key_kind")? {
@@ -66,8 +83,8 @@ pub(super) fn under_current_key(
         _ => return Ok(true),
     };
     let key = match kind {
-        ProofKind::Phone => candidate.phone.as_deref(),
-        ProofKind::Email => candidate.email.as_deref(),
+        ProofKind::Phone => phone,
+        ProofKind::Email => email,
     };
     Ok(keys.proves_current_key(organization, kind, key, &stored))
 }

@@ -16,6 +16,7 @@ pub(crate) mod distance;
 pub mod erasure;
 pub mod fast_apply;
 pub mod files;
+mod fit;
 pub mod invitations;
 pub mod job_workflow;
 pub mod jobs;

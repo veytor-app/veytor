@@ -335,8 +335,8 @@ impl WorkerSettings {
 }
 
 /// The connections the started jobs hold while idle: two notification listeners per job's
-/// worker (up to 23 jobs), and an advisory lock and a listener per scheduler of a scheduled job (11).
-pub const IDLE_CONNECTIONS: u32 = 2 * 23 + 2 * 11;
+/// worker (up to 25 jobs), and an advisory lock and a listener per scheduler of a scheduled job (11).
+pub const IDLE_CONNECTIONS: u32 = 2 * 25 + 2 * 11;
 
 /// The size of the workers' own pool: the idle connections, and as many again as the API's
 /// default pool for the tasks that run.
@@ -541,7 +541,15 @@ impl Workers {
                 let jobs_pool = workers_pool.clone();
                 Some(
                     resume_jobs::ResumeWorkers::build(workers_pool.clone(), move |queue| {
-                        ats_core::resumes::job::ResumeJobs {
+                        let fit = ats_core::fit::job::FitJobs {
+                            pool: jobs_pool.clone(),
+                            keys: keys.clone(),
+                            gateway: resumes.gateway.clone(),
+                            queue: queue.clone(),
+                            clock: clock.clone(),
+                            lock_timeout: resumes.lock_timeout,
+                        };
+                        let jobs = ats_core::resumes::job::ResumeJobs {
                             pool: jobs_pool,
                             keys,
                             gateway: resumes.gateway,
@@ -550,7 +558,8 @@ impl Workers {
                             queue,
                             clock,
                             lock_timeout: resumes.lock_timeout,
-                        }
+                        };
+                        (jobs, fit)
                     })
                     .await?,
                 )

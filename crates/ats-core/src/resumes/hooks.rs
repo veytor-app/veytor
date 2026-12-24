@@ -9,7 +9,7 @@ use uuid::Uuid;
 use crate::candidates::identity::DigestKeys;
 use crate::db::DbError;
 use crate::ids::{BusinessUnitId, CandidateId};
-use crate::queue::{ParseResumeInput, PurgeAiDerivedInput, ResumeQueue};
+use crate::queue::{EvaluateFitInput, ParseResumeInput, PurgeAiDerivedInput, ResumeQueue};
 use crate::repo;
 use crate::repo::candidates::Candidate;
 use crate::repo::tenant_sql;
@@ -58,6 +58,16 @@ const PARSES: &str = "\
 SELECT id, document_id, status FROM resume_parses
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
 ORDER BY created_at, id";
+
+/// The candidate's applications to an open job.
+const OPEN_APPLICATIONS: &str = "\
+SELECT a.id FROM applications a
+JOIN jobs j
+  ON j.organization_id = a.organization_id AND j.business_unit_id = a.business_unit_id
+  AND j.id = a.job_id
+WHERE /*tenant*/a.organization_id = $1 AND a.business_unit_id = $2 AND a.candidate_id = $3
+  AND j.status = 'open'
+ORDER BY a.id";
 
 /// A document an AI call may read now.
 pub(crate) struct EligibleDocument {
@@ -143,7 +153,8 @@ impl Hooks<'_> {
         };
         let parses = parses(tx, unit, candidate).await?;
         if parses.iter().any(|parse| parse.document == document) {
-            return Ok(());
+            // Already read: an application that just got this document is scored from it.
+            return self.evaluate_applications(tx, unit, candidate).await;
         }
         let eligible = eligible_documents(tx, self.keys, &row).await?;
         match eligible.iter().find(|found| found.id == document) {
@@ -187,6 +198,7 @@ impl Hooks<'_> {
                 self.enqueue(tx, unit, candidate, parse).await?;
             }
         }
+        self.evaluate_applications(tx, unit, candidate).await?;
         self.consent_withdrawn(tx, unit, candidate).await
     }
 
@@ -208,6 +220,7 @@ impl Hooks<'_> {
                 self.enqueue(tx, unit, candidate, parse.id).await?;
             }
         }
+        self.evaluate_applications(tx, unit, candidate).await?;
         self.consent_withdrawn(tx, unit, candidate).await
     }
 
@@ -224,6 +237,32 @@ impl Hooks<'_> {
             candidate_id: candidate.as_uuid(),
         };
         self.queue.purge(tx.conn(), &input).await
+    }
+
+    /// Enqueues the evaluation of every application of the candidate whose job is open (§7.6).
+    /// The job itself ends at once for a score that is current.
+    pub async fn evaluate_applications(
+        &self,
+        tx: &mut TenantTx,
+        unit: BusinessUnitId,
+        candidate: CandidateId,
+    ) -> Result<(), DbError> {
+        let organization = tx.organization_id().as_uuid();
+        let applications: Vec<Uuid> = sqlx::query_scalar(&tenant_sql(OPEN_APPLICATIONS))
+            .bind(organization)
+            .bind(unit.as_uuid())
+            .bind(candidate.as_uuid())
+            .fetch_all(tx.conn())
+            .await?;
+        for application_id in applications {
+            let input = EvaluateFitInput {
+                organization_id: organization,
+                business_unit_id: unit.as_uuid(),
+                application_id,
+            };
+            self.queue.evaluate_fit(tx.conn(), &input).await?;
+        }
+        Ok(())
     }
 
     pub(crate) async fn enqueue(

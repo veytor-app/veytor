@@ -34,7 +34,7 @@ pub use candidate::{
 };
 pub use clock::{Clock, ManualClock, SystemClock};
 pub use credentials::{
-    CredentialResolver, EndpointSource, EnvCredentialResolver, ProviderConfig,
+    CredentialResolver, EmbeddingSupport, EndpointSource, EnvCredentialResolver, ProviderConfig,
     StaticCredentialResolver,
 };
 pub use error::LlmError;

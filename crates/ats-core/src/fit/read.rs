@@ -1,0 +1,476 @@
+//! What an application is scored from now, and what every read says about its score (resume
+//! matching spec §§5.1, 7.6). A stored evaluation is current only when it describes these inputs;
+//! any other one is reported `pending`, and nothing of it is shown.
+//!
+//! Every function takes a page of applications and reads it in a fixed number of queries.
+
+use std::collections::{HashMap, HashSet};
+
+use jiff::Timestamp;
+use sha2::{Digest, Sha256};
+use sqlx::Row;
+use uuid::Uuid;
+
+use super::score::criteria_digest;
+use super::{FitTier, MatchSettings};
+use crate::ai::EmbeddingSupport;
+use crate::candidates::identity::DigestKeys;
+use crate::db::DbError;
+use crate::ids::BusinessUnitId;
+use crate::jobs::{Criterion, Requirements};
+use crate::repo::tenant_sql;
+use crate::resumes::location::under_keys;
+use crate::tenancy::TenantTx;
+
+/// Each application with the accepted resume documents it can use, the selected one first, then
+/// the newest. A Fast Apply document counts once its submission is confirmed.
+const APPLICATIONS: &str = "\
+SELECT a.id AS application_id, a.candidate_id, a.job_id, c.email, c.phone,
+  c.anonymized_at IS NOT NULL AS anonymized, d.id AS document_id, d.channel,
+  d.sender_key_digest, s.contact_key_kind, s.contact_key_digest
+FROM applications a
+JOIN candidates c
+  ON c.organization_id = a.organization_id AND c.business_unit_id = a.business_unit_id
+  AND c.id = a.candidate_id
+LEFT JOIN (candidate_documents d
+  LEFT JOIN application_submissions s
+    ON s.organization_id = d.organization_id AND s.business_unit_id = d.business_unit_id
+    AND s.document_id = d.id)
+  ON d.organization_id = a.organization_id AND d.business_unit_id = a.business_unit_id
+  AND d.candidate_id = a.candidate_id
+  AND (d.application_id = a.id OR d.id = a.resume_document_id)
+  AND d.kind = 'resume' AND d.review_status = 'accepted'
+  AND (d.channel <> 'fast_apply' OR s.confirmed_at IS NOT NULL)
+WHERE /*tenant*/a.organization_id = $1 AND a.business_unit_id = $2 AND a.id = ANY($3)
+ORDER BY a.id, (d.id = a.resume_document_id) IS TRUE DESC, d.created_at DESC, d.id DESC";
+
+/// Per document, its latest `succeeded` parse (the scoring parse), else its latest one.
+const PARSES: &str = "\
+SELECT DISTINCT ON (document_id) document_id, id, status, consent_grant_id
+FROM resume_parses
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND document_id = ANY($3)
+ORDER BY document_id, (status = 'succeeded') DESC, created_at DESC, id DESC";
+
+/// The active `ai_scoring` grant of each candidate that has one.
+const GRANTS: &str = "\
+SELECT candidate_id, id FROM privacy_consents g
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = ANY($3)
+  AND purpose = 'ai_scoring' AND action = 'granted'
+  AND talvoro_consent_active(organization_id, business_unit_id, candidate_id, purpose, id,
+        to_timestamp($4::float8 / 1000000))";
+
+const JOBS: &str = "\
+SELECT id, status, requirements_json::text AS requirements,
+  match_settings::text AS match_settings, match_settings_version
+FROM jobs
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = ANY($3)";
+
+/// Each stored evaluation, with the dimensions of the vectors of its configuration.
+const EVALUATIONS: &str = "\
+SELECT e.application_id, e.resume_parse_id, e.settings_version, e.criteria_digest,
+  e.consent_grant_id, e.config_digest, e.score_halves, e.tier, e.revision,
+  (SELECT v.dimensions FROM job_criterion_embeddings v
+   WHERE v.organization_id = e.organization_id AND v.business_unit_id = e.business_unit_id
+     AND v.job_id = e.job_id AND v.config_digest = e.config_digest
+   LIMIT 1) AS dimensions
+FROM application_fit_evaluations e
+WHERE /*tenant*/e.organization_id = $1 AND e.business_unit_id = $2 AND e.application_id = ANY($3)";
+
+/// The evaluations whose candidate call ended with no result, by the inputs it had.
+const FAILURES: &str = "\
+SELECT details ->> 'application_id' AS application_id, details ->> 'inputs' AS inputs
+FROM audit_logs
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2
+  AND subject ->> 'kind' = 'candidate' AND subject ->> 'id' = ANY($3::uuid[]::text[])
+  AND action = 'ai.failed_after_call' AND details ->> 'application_id' = ANY($4::uuid[]::text[])";
+
+/// The resume an application is scored from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Resume {
+    /// No eligible resume document.
+    None,
+    /// A document with no parse that ended yet.
+    Pending,
+    Failed,
+    /// The scoring parse.
+    Parsed {
+        parse: Uuid,
+        document: Uuid,
+        grant: Option<Uuid>,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct Subject {
+    pub application: Uuid,
+    pub candidate: Uuid,
+    pub job: Uuid,
+    /// The candidate's active `ai_scoring` grant.
+    pub grant: Option<Uuid>,
+    pub resume: Resume,
+}
+
+impl Subject {
+    /// The scoring parse when it was stored under the active grant (shared scoring eligibility).
+    pub(crate) fn eligible(&self) -> Option<(Uuid, Uuid)> {
+        let grant = self.grant?;
+        match self.resume {
+            Resume::Parsed {
+                parse,
+                grant: stored,
+                ..
+            } if stored == Some(grant) => Some((parse, grant)),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct JobFacts {
+    pub open: bool,
+    pub criteria: Vec<Criterion>,
+    pub criteria_digest: [u8; 32],
+    pub settings: MatchSettings,
+    pub settings_version: i32,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct Evaluation {
+    pub resume_parse_id: Uuid,
+    pub settings_version: i32,
+    pub criteria_digest: Vec<u8>,
+    pub consent_grant_id: Uuid,
+    pub config_digest: String,
+    pub score_halves: u8,
+    pub tier: FitTier,
+    pub revision: i64,
+    pub dimensions: Option<usize>,
+}
+
+impl Evaluation {
+    /// The one rule for a current evaluation (§7.6, ADR 0016 A4).
+    pub(crate) fn is_current(
+        &self,
+        subject: &Subject,
+        job: &JobFacts,
+        support: &EmbeddingSupport,
+    ) -> bool {
+        let EmbeddingSupport::Configured(configuration) = support else {
+            return false;
+        };
+        subject.eligible() == Some((self.resume_parse_id, self.consent_grant_id))
+            && self.settings_version == job.settings_version
+            && self.criteria_digest == job.criteria_digest
+            && self
+                .dimensions
+                .is_some_and(|dimensions| configuration.digest(dimensions) == self.config_digest)
+    }
+}
+
+/// The inputs of one evaluation call as a digest of IDs and versions.
+pub(crate) fn inputs_digest(
+    parse: Uuid,
+    grant: Uuid,
+    job: &JobFacts,
+    support: &EmbeddingSupport,
+) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(b"talvoro.fit-inputs.v1\0");
+    hasher.update(parse.as_bytes());
+    hasher.update(grant.as_bytes());
+    hasher.update(job.settings_version.to_be_bytes());
+    hasher.update(job.criteria_digest);
+    if let EmbeddingSupport::Configured(configuration) = support {
+        hasher.update(configuration.digest(0).as_bytes());
+    }
+    hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// The subjects of `applications` in the unit. An application of an anonymized candidate, or of
+/// no application of the unit, is left out.
+pub(crate) async fn subjects(
+    tx: &mut TenantTx,
+    keys: &DigestKeys,
+    unit: BusinessUnitId,
+    applications: &[Uuid],
+    now: Timestamp,
+) -> Result<Vec<Subject>, DbError> {
+    let organization = tx.organization_id();
+    let rows = sqlx::query(&tenant_sql(APPLICATIONS))
+        .bind(organization.as_uuid())
+        .bind(unit.as_uuid())
+        .bind(applications)
+        .fetch_all(tx.conn())
+        .await?;
+    let mut found: Vec<Subject> = Vec::new();
+    let mut documents: HashMap<Uuid, Uuid> = HashMap::new();
+    for row in &rows {
+        if row.try_get::<bool, _>("anonymized")? {
+            continue;
+        }
+        let application: Uuid = row.try_get("application_id")?;
+        if found
+            .last()
+            .is_none_or(|last| last.application != application)
+        {
+            found.push(Subject {
+                application,
+                candidate: row.try_get("candidate_id")?,
+                job: row.try_get("job_id")?,
+                grant: None,
+                resume: Resume::None,
+            });
+        }
+        let Some(document) = row.try_get::<Option<Uuid>, _>("document_id")? else {
+            continue;
+        };
+        let email: Option<String> = row.try_get("email")?;
+        let phone: Option<String> = row.try_get("phone")?;
+        if !documents.contains_key(&application)
+            && under_keys(keys, organization, email.as_deref(), phone.as_deref(), row)?
+        {
+            documents.insert(application, document);
+        }
+    }
+
+    let chosen: Vec<Uuid> = documents.values().copied().collect();
+    let mut parses: HashMap<Uuid, Resume> = HashMap::new();
+    for row in sqlx::query(&tenant_sql(PARSES))
+        .bind(organization.as_uuid())
+        .bind(unit.as_uuid())
+        .bind(&chosen)
+        .fetch_all(tx.conn())
+        .await?
+    {
+        let document: Uuid = row.try_get("document_id")?;
+        let resume = match row.try_get::<&str, _>("status")? {
+            "succeeded" => Resume::Parsed {
+                parse: row.try_get("id")?,
+                document,
+                grant: row.try_get("consent_grant_id")?,
+            },
+            "failed" => Resume::Failed,
+            _ => Resume::Pending,
+        };
+        parses.insert(document, resume);
+    }
+
+    let candidates: Vec<Uuid> = found.iter().map(|subject| subject.candidate).collect();
+    let mut grants: HashMap<Uuid, Uuid> = HashMap::new();
+    for row in sqlx::query(&tenant_sql(GRANTS))
+        .bind(organization.as_uuid())
+        .bind(unit.as_uuid())
+        .bind(&candidates)
+        .bind(now.as_microsecond() as f64)
+        .fetch_all(tx.conn())
+        .await?
+    {
+        grants.insert(row.try_get("candidate_id")?, row.try_get("id")?);
+    }
+    for subject in &mut found {
+        subject.grant = grants.get(&subject.candidate).copied();
+        if let Some(document) = documents.get(&subject.application) {
+            // A document without a parse row waits for one.
+            subject.resume = parses.get(document).copied().unwrap_or(Resume::Pending);
+        }
+    }
+    Ok(found)
+}
+
+pub(crate) async fn jobs(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    ids: &[Uuid],
+) -> Result<HashMap<Uuid, JobFacts>, DbError> {
+    let rows = sqlx::query(&tenant_sql(JOBS))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(ids)
+        .fetch_all(tx.conn())
+        .await?;
+    let invalid = |_| DbError::Query("a stored job column does not parse".into());
+    rows.iter()
+        .map(|row| {
+            let requirements: Requirements =
+                serde_json::from_str(row.try_get("requirements")?).map_err(invalid)?;
+            Ok((
+                row.try_get("id")?,
+                JobFacts {
+                    open: row.try_get::<&str, _>("status")? == "open",
+                    criteria_digest: criteria_digest(&requirements.criteria),
+                    criteria: requirements.criteria,
+                    settings: serde_json::from_str(row.try_get("match_settings")?)
+                        .map_err(invalid)?,
+                    settings_version: row.try_get("match_settings_version")?,
+                },
+            ))
+        })
+        .collect()
+}
+
+pub(crate) async fn evaluations(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    applications: &[Uuid],
+) -> Result<HashMap<Uuid, Evaluation>, DbError> {
+    let rows = sqlx::query(&tenant_sql(EVALUATIONS))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(applications)
+        .fetch_all(tx.conn())
+        .await?;
+    rows.iter()
+        .map(|row| {
+            let tier = FitTier::parse(row.try_get("tier")?)
+                .ok_or_else(|| DbError::Query("a stored tier is not known".into()))?;
+            Ok((
+                row.try_get("application_id")?,
+                Evaluation {
+                    resume_parse_id: row.try_get("resume_parse_id")?,
+                    settings_version: row.try_get("settings_version")?,
+                    criteria_digest: row.try_get("criteria_digest")?,
+                    consent_grant_id: row.try_get("consent_grant_id")?,
+                    config_digest: row.try_get("config_digest")?,
+                    score_halves: u8::try_from(row.try_get::<i32, _>("score_halves")?)
+                        .unwrap_or_default(),
+                    tier,
+                    revision: row.try_get("revision")?,
+                    dimensions: row
+                        .try_get::<Option<i32>, _>("dimensions")?
+                        .and_then(|dimensions| usize::try_from(dimensions).ok()),
+                },
+            ))
+        })
+        .collect()
+}
+
+/// Why an application has no score to show (§7.6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reason {
+    NoConsent,
+    NoResume,
+    ParsePending,
+    ParseFailed,
+    NoCriteria,
+    Stale,
+    AiNotConfigured,
+    CapabilityUnsupported,
+    EvaluationFailed,
+}
+
+/// What a read says about an application's score.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Standing {
+    Scored { score_halves: u8, tier: FitTier },
+    Pending(Reason),
+    NotScored(Reason),
+}
+
+fn standing(
+    subject: &Subject,
+    job: &JobFacts,
+    evaluation: Option<&Evaluation>,
+    support: &EmbeddingSupport,
+    failed: &HashSet<(Uuid, String)>,
+) -> Standing {
+    if let Some(evaluation) = evaluation.filter(|e| e.is_current(subject, job, support)) {
+        return Standing::Scored {
+            score_halves: evaluation.score_halves,
+            tier: evaluation.tier,
+        };
+    }
+    let Some(grant) = subject.grant else {
+        return Standing::NotScored(Reason::NoConsent);
+    };
+    let parse = match subject.resume {
+        Resume::None => return Standing::NotScored(Reason::NoResume),
+        Resume::Failed => return Standing::NotScored(Reason::ParseFailed),
+        Resume::Pending => None,
+        Resume::Parsed { .. } => subject.eligible().map(|(parse, _)| parse),
+    };
+    if job.criteria.is_empty() {
+        return Standing::NotScored(Reason::NoCriteria);
+    }
+    let Some(parse) = parse else {
+        return Standing::Pending(if evaluation.is_some() {
+            Reason::Stale
+        } else {
+            Reason::ParsePending
+        });
+    };
+    match support {
+        EmbeddingSupport::NotConfigured => Standing::NotScored(Reason::AiNotConfigured),
+        EmbeddingSupport::Unsupported => Standing::NotScored(Reason::CapabilityUnsupported),
+        EmbeddingSupport::Configured(_) => {
+            let inputs = inputs_digest(parse, grant, job, support);
+            if failed.contains(&(subject.application, inputs)) {
+                Standing::NotScored(Reason::EvaluationFailed)
+            } else {
+                Standing::Pending(Reason::Stale)
+            }
+        }
+    }
+}
+
+/// The standing of each of `applications`, for the reads of a board page or of one application.
+/// An application of an anonymized candidate has no entry.
+pub async fn standings(
+    tx: &mut TenantTx,
+    keys: &DigestKeys,
+    support: &EmbeddingSupport,
+    unit: BusinessUnitId,
+    applications: &[Uuid],
+    now: Timestamp,
+) -> Result<HashMap<Uuid, Standing>, DbError> {
+    if applications.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let subjects = subjects(tx, keys, unit, applications, now).await?;
+    let job_ids: Vec<Uuid> = subjects.iter().map(|subject| subject.job).collect();
+    let jobs = jobs(tx, unit, &job_ids).await?;
+    let evaluations = evaluations(tx, unit, applications).await?;
+    // Only an application that could be shown as failed costs the audit trail's read.
+    let unscored: Vec<&Subject> = subjects
+        .iter()
+        .filter(|subject| {
+            subject.eligible().is_some()
+                && !evaluations.get(&subject.application).is_some_and(|e| {
+                    jobs.get(&subject.job)
+                        .is_some_and(|job| e.is_current(subject, job, support))
+                })
+        })
+        .collect();
+    let mut failed = HashSet::new();
+    if !unscored.is_empty() {
+        let candidates: Vec<Uuid> = unscored.iter().map(|subject| subject.candidate).collect();
+        let ids: Vec<Uuid> = unscored.iter().map(|subject| subject.application).collect();
+        for row in sqlx::query(&tenant_sql(FAILURES))
+            .bind(tx.organization_id().as_uuid())
+            .bind(unit.as_uuid())
+            .bind(&candidates)
+            .bind(&ids)
+            .fetch_all(tx.conn())
+            .await?
+        {
+            let application: String = row.try_get("application_id")?;
+            if let Ok(application) = application.parse() {
+                failed.insert((application, row.try_get("inputs")?));
+            }
+        }
+    }
+    Ok(subjects
+        .iter()
+        .filter_map(|subject| {
+            let job = jobs.get(&subject.job)?;
+            let evaluation = evaluations.get(&subject.application);
+            Some((
+                subject.application,
+                standing(subject, job, evaluation, support, &failed),
+            ))
+        })
+        .collect())
+}

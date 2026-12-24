@@ -36,6 +36,12 @@ impl Month {
         }
         Self::new(year.parse().ok()?, month.parse().ok()?)
     }
+
+    /// The whole months from `earlier` to this month; 0 when `earlier` is not earlier.
+    #[must_use]
+    pub fn months_since(self, earlier: Self) -> u32 {
+        self.0.saturating_sub(earlier.0)
+    }
 }
 
 impl fmt::Display for Month {
