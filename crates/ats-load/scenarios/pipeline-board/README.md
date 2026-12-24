@@ -50,9 +50,18 @@ stage; moves go between the four active stages (the hired and rejected stages ar
 | `single_move` | 75 ms |
 | `bulk_move` | 500 ms |
 
-The count of the board must also stay an index-only scan with Heap Fetches within 5% of the rows
-counted. The check reads the plan of the board's count (`EXPLAIN (ANALYZE)`, no parallel workers) once,
-after the load. It does not vacuum first: what autovacuum has not yet cleaned counts.
+## Counts
+
+The board reads each stage's `application_count` from the stored changes (ADR 0008 §6). After the
+load, the run compares the stored count of every job and stage with a full recount of
+`applications` and fails on any difference.
+
+The matched count of a filtered board is still counted at read time, and must stay an index-only scan
+with Heap Fetches within 5% of the rows counted, for time bounds alone (bounds that include every
+application of the large job, `applications_board_idx`) and for `scorecards=pending`
+(`applications_board_requested_idx`). The check reads the plan of the production filtered board of the
+large job (`EXPLAIN (ANALYZE)`, no parallel workers) once per case, after the load. It does not vacuum
+first: what autovacuum has not yet cleaned counts.
 
 ## What is measured
 

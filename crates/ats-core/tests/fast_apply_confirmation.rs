@@ -380,6 +380,11 @@ async fn a_confirmation_creates_a_candidate_holding_only_the_proven_email() {
         .await;
     assert_eq!(created, 1);
     assert_eq!(fixture.count("applications").await, applications + 1);
+    // The public application is counted on the board (ADR 0008 §6).
+    let differences: i64 = fixture
+        .scalar(ats_core::pipeline::counts::RECOUNT_DIFFERENCES)
+        .await;
+    assert_eq!(differences, 0);
     assert_eq!(fixture.count("candidate_documents").await, 1);
     let source: String = fixture
         .scalar("SELECT source FROM applications WHERE source <> 'staff'")
