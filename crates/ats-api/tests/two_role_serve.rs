@@ -12,7 +12,10 @@ use ats_api::app::{ApiConfig, PreparedApi};
 use ats_core::auth::bootstrap::{BootstrapInput, bootstrap};
 use ats_core::auth::password::Argon2Passwords;
 use ats_core::privacy::jobs as privacy;
-use ats_core::queue::{MessageDeliveryInput, ScreeningTurnInput, StageEntryInput};
+use ats_core::queue::{
+    MessageDeliveryInput, PARSE_RESUME_QUEUE, PURGE_AI_DERIVED_QUEUE, ParseResumeInput,
+    PurgeAiDerivedInput, ScreeningTurnInput, StageEntryInput,
+};
 use ats_core::secret::Secret;
 use ats_core::testing::{self, TestDatabase};
 use ats_core::webhooks::DispatchInput;
@@ -34,8 +37,8 @@ const QUEUE_PRIVILEGES: [(&str, &[&str]); 5] = [
 ];
 
 /// One input of every queue, by queue name. The test configures every optional job and fails
-/// unless `serve` registers exactly these queues, so a new queue states here what its tasks hold. The literals name every field, so a new field does not
-/// compile until it is listed.
+/// unless `serve` registers exactly these queues, so a new queue states here what its tasks hold.
+/// The literals name every field, so a new field does not compile until it is listed.
 fn queue_inputs() -> BTreeMap<&'static str, Value> {
     let id = Uuid::new_v4();
     let org = Uuid::new_v4();
@@ -70,6 +73,23 @@ fn queue_inputs() -> BTreeMap<&'static str, Value> {
                 session_id: id,
                 turn: 1,
                 trigger_message_id: id,
+            })),
+        ),
+        (
+            PARSE_RESUME_QUEUE,
+            value(serde_json::to_value(ParseResumeInput {
+                organization_id: org,
+                business_unit_id: id,
+                candidate_id: id,
+                parse_id: id,
+            })),
+        ),
+        (
+            PURGE_AI_DERIVED_QUEUE,
+            value(serde_json::to_value(PurgeAiDerivedInput {
+                organization_id: org,
+                business_unit_id: id,
+                candidate_id: id,
             })),
         ),
         (
@@ -198,7 +218,8 @@ async fn serve_runs_the_job_workers_with_the_documented_two_role_grants() {
     .await
     .expect("bootstrap");
 
-    // Email, storage and screening configured, so that `serve` registers every optional queue.
+    // Email, storage, screening and an AI provider configured, so that `serve` registers every
+    // optional queue and starts its workers. Nothing here calls the provider.
     let storage_root = tempfile::tempdir().expect("storage directory");
     let screening_key = base64::engine::general_purpose::STANDARD.encode([7u8; 32]);
     let mut config = ApiConfig::from_lookup(|name| match name {
@@ -214,6 +235,8 @@ async fn serve_runs_the_job_workers_with_the_documented_two_role_grants() {
         "STORAGE_LOCAL_ROOT" => Some(storage_root.path().display().to_string()),
         "STORAGE_SIGNING_KEY" => Some("test-signing-key-0123456789abcdef".to_owned()),
         "SCREENING_PAGE_TOKEN_KEY" | "SCREENING_HASH_KEY" => Some(screening_key.clone()),
+        "LLM_PROVIDER" => Some("ollama".to_owned()),
+        "LLM_MODEL" => Some("test-model".to_owned()),
         _ => None,
     })
     .expect("config");
@@ -240,7 +263,11 @@ async fn serve_runs_the_job_workers_with_the_documented_two_role_grants() {
     noop.enqueue(&ats_workers::Noop {}).await.expect("enqueue");
     tokio::select! {
         ended = &mut server => panic!("serve ended: {ended:?}"),
-        () = wait_until_the_noop_succeeded(&owner_pool) => {}
+        () = async {
+            wait_until_a_task_succeeded(&owner_pool, ats_workers::NOOP_JOB).await;
+            // The purge that the email change queued.
+            wait_until_a_task_succeeded(&owner_pool, PURGE_AI_DERIVED_QUEUE).await;
+        } => {}
     }
     stop.send(()).expect("the server is running");
     server.await.expect("join").expect("serve");
@@ -300,11 +327,14 @@ async fn change_email_with_a_resume(
         .execute(&mut *tx)
         .await
         .unwrap();
+    // Held for review, so no parse reads it: the file does not exist. The email change still
+    // queues the purge.
     sqlx::query(
         "INSERT INTO candidate_documents (id, organization_id, business_unit_id, candidate_id,
-             kind, object_key, content_kind, size_bytes, sha256, created_at, channel)
+             kind, object_key, content_kind, size_bytes, sha256, created_at, channel,
+             review_status)
          VALUES (gen_random_uuid(), $1, $2, $3::uuid, 'resume', 'key/resume', 'pdf', 10,
-             repeat('a', 64), now(), 'staff_upload')",
+             repeat('a', 64), now(), 'api_upload', 'pending_review')",
     )
     .bind(created.organization_id.as_uuid())
     .bind(created.business_unit_id.as_uuid())
@@ -331,7 +361,7 @@ async fn change_email_with_a_resume(
     assert_eq!(changed.status, 200, "{}", changed.text);
 }
 
-async fn wait_until_the_noop_succeeded(owner_pool: &PgPool) {
+async fn wait_until_a_task_succeeded(owner_pool: &PgPool, queue: &str) {
     tokio::time::timeout(Duration::from_secs(30), async {
         let mut poll = tokio::time::interval(Duration::from_millis(25));
         poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -341,7 +371,7 @@ async fn wait_until_the_noop_succeeded(owner_pool: &PgPool) {
                 "SELECT EXISTS (SELECT 1 FROM underway.task
                                 WHERE task_queue_name = $1 AND state = 'succeeded')",
             )
-            .bind(ats_workers::NOOP_JOB)
+            .bind(queue)
             .fetch_one(owner_pool)
             .await
             .expect("read the task");
@@ -351,7 +381,7 @@ async fn wait_until_the_noop_succeeded(owner_pool: &PgPool) {
         }
     })
     .await
-    .expect("the served workers ran the queued job");
+    .unwrap_or_else(|_| panic!("the served workers ran the job of {queue}"));
 }
 
 /// The API role uses the queue schema and holds exactly [`QUEUE_PRIVILEGES`] on its tables.
