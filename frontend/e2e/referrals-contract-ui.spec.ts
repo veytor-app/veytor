@@ -4,6 +4,7 @@ import type { components } from "../src/lib/api-types.gen";
 import type { AppOptions } from "./support/app-test";
 import { expectLocalizedStrings, PageMonitor } from "./support/audits";
 import { careerSiteFixture, careerSiteFixtureIds, useCareerSiteFixture } from "./support/career-site";
+import { chooseLocale } from "./support/locale";
 import { translate } from "./support/locale-bundles";
 import { referralFixtureIds as ids, type ReferralFixtureOptions, useReferralFixture } from "./support/referrals";
 
@@ -16,8 +17,7 @@ const scenario = test.extend<AppOptions>({
 
 async function switchLocale(page: Page, locale: AppOptions["appLocale"]) {
   if (locale === "en-US") return;
-  await page.getByTestId("locale-switcher").click();
-  await page.getByTestId(`locale-option-${locale}`).click();
+  await chooseLocale(page, locale);
   await expect(page.locator("html")).toHaveAttribute("lang", locale);
 }
 

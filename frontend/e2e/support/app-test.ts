@@ -2,6 +2,7 @@ import { test as base, expect, type Page } from "@playwright/test";
 
 import { accountFor, type E2eAccount } from "./accounts";
 import { animationsFinished, expectLocalizedStrings, findContrastFailures, PageMonitor } from "./audits";
+import { chooseLocale } from "./locale";
 import { type AppLocale, translate } from "./locale-bundles";
 import { phoneDirectory, phoneEdition } from "./phone-launch";
 import { signInThroughApi } from "./session";
@@ -128,9 +129,7 @@ export class AppDriver {
 
   async switchLocale(locale: AppLocale): Promise<void> {
     const menu = this.page.getByTestId("locale-menu");
-    await this.page.getByTestId("locale-switcher").click();
-    await expect(menu).toBeVisible();
-    await this.page.getByTestId(`locale-option-${locale}`).click();
+    await chooseLocale(this.page, locale);
     await expect(this.page.locator("html")).toHaveAttribute("lang", locale);
     await expect(menu).toBeHidden();
   }

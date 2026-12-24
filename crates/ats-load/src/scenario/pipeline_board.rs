@@ -7,8 +7,11 @@ use std::collections::{BTreeMap, HashSet};
 use std::time::Duration;
 
 use ats_core::auth::api_keys::ApiKeyToken;
+use ats_core::pipeline::counts;
+use ats_core::repo::applications::BOARD_FILTERED_SQL;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use serde_json::Value;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -165,7 +168,13 @@ pub async fn seed(connection: &mut PgConnection) -> Result<(), String> {
         .execute(&mut *connection)
         .await
         .map_err(|error| format!("the seed failed: {}", describe(error)))?;
-    for table in ["applications", "candidates", "pipeline_stages", "jobs"] {
+    for table in [
+        "applications",
+        "candidates",
+        "pipeline_stages",
+        "pipeline_stage_count_entries",
+        "jobs",
+    ] {
         sqlx::raw_sql(&format!("VACUUM (ANALYZE) {table}"))
             .execute(&mut *connection)
             .await
@@ -606,68 +615,97 @@ pub async fn counter_mismatches(connection: &mut PgConnection) -> Result<i64, St
     .map_err(describe)
 }
 
-/// The count of the board, run as `EXPLAIN (ANALYZE)` after the load: its Heap Fetches against the
-/// rows it counted.
+/// Why the run fails when the stored count of any job and stage differs from a full recount of
+/// `applications` (ADR 0008 §6); `None` when every count is exact.
+pub async fn stored_count_failure(connection: &mut PgConnection) -> Result<Option<String>, String> {
+    system_access(connection).await?;
+    let differences: i64 = sqlx::query_scalar(counts::RECOUNT_DIFFERENCES)
+        .fetch_one(&mut *connection)
+        .await
+        .map_err(describe)?;
+    Ok((differences != 0).then(|| {
+        format!("{differences} job stages have a stored count that differs from a recount")
+    }))
+}
+
+/// The time bounds of the first check, in microseconds: 1970 to 2100 includes every application.
+const EVERY_TIME: (i64, i64) = (0, 4_102_444_800_000_000);
+
+/// The counts of the board that still read an index: the matched count of the large job for time
+/// bounds alone and for `scorecards=pending`. Each is the production filtered board, run as
+/// `EXPLAIN (ANALYZE)` after the load: its Heap Fetches against the rows it counted.
 pub async fn heap_fetches(
     connection: &mut PgConnection,
     dataset: &Dataset,
     budgets: &Budgets,
-) -> Result<HeapFetches, String> {
+) -> Result<Vec<HeapFetches>, String> {
     system_access(connection).await?;
     sqlx::query("SET max_parallel_workers_per_gather = 0")
         .execute(&mut *connection)
         .await
         .map_err(describe)?;
-    // The count of `repo::applications::BOARD`, for the large job.
-    let sql = format!(
-        "EXPLAIN (ANALYZE, FORMAT TEXT)
-         SELECT current_stage_id, count(*) AS application_count FROM (
-             SELECT current_stage_id FROM applications
-             WHERE organization_id = '{}' AND business_unit_id = '{}' AND job_id = '{}'
-             ORDER BY current_stage_id, stage_entered_at, id
-         ) job_range GROUP BY current_stage_id",
-        dataset.organization, dataset.unit, dataset.large.id
-    );
-    let plan: Vec<String> = sqlx::query_scalar(&sql)
-        .fetch_all(&mut *connection)
-        .await
-        .map_err(describe)?;
-    let (rows_counted, heap_fetches) = parse_heap_fetches(&plan)?;
+    let sql = format!("EXPLAIN (ANALYZE, FORMAT JSON) {BOARD_FILTERED_SQL}");
     let limit = u64::from(budgets.max_heap_fetch_percent);
-    Ok(HeapFetches {
-        rows_counted,
-        heap_fetches,
-        limit_percent: budgets.max_heap_fetch_percent,
-        within_limit: heap_fetches * 100 <= rows_counted * limit,
-    })
+    let mut checks = Vec::new();
+    for (count, index, bounds, scorecards) in [
+        (
+            "time bounds",
+            "applications_board_idx",
+            Some(EVERY_TIME),
+            None,
+        ),
+        (
+            "scorecards=pending",
+            "applications_board_requested_idx",
+            None,
+            Some("pending"),
+        ),
+    ] {
+        let plan: Value = sqlx::query_scalar(&sql)
+            .persistent(false)
+            .bind(dataset.organization)
+            .bind(dataset.unit)
+            .bind(dataset.large.id)
+            .bind(i64::from(PAGE_LIMIT))
+            .bind(bounds.map(|(after, _)| after))
+            .bind(bounds.map(|(_, before)| before))
+            .bind(scorecards)
+            .fetch_one(&mut *connection)
+            .await
+            .map_err(describe)?;
+        let (rows_counted, heap_fetches) = parse_heap_fetches(&plan, index)?;
+        checks.push(HeapFetches {
+            count,
+            rows_counted,
+            heap_fetches,
+            limit_percent: budgets.max_heap_fetch_percent,
+            within_limit: heap_fetches * 100 <= rows_counted * limit,
+        });
+    }
+    Ok(checks)
 }
 
-/// The rows an `Index Only Scan` of `applications_board_idx` returned, and its `Heap Fetches`, from
-/// the lines of a text plan. A plan with another scan is an error: the count must be index-only.
-pub fn parse_heap_fetches(plan: &[String]) -> Result<(u64, u64), String> {
-    let position = plan
-        .iter()
-        .position(|line| {
-            line.contains("Index Only Scan") && line.contains("applications_board_idx")
-        })
-        .ok_or("the count of the board is not an index-only scan of applications_board_idx")?;
-    let actual = plan[position]
-        .split("(actual")
-        .nth(1)
-        .ok_or("the plan has no actual rows")?;
-    let number = |text: &str, key: &str| -> Option<u64> {
-        text.split_whitespace()
-            .find_map(|token| token.strip_prefix(key))
-            .and_then(|value| value.trim_end_matches(')').parse().ok())
+/// The rows an `Index Only Scan` of `index` returned over all its loops, and its `Heap Fetches`,
+/// from a JSON plan. A plan without that scan is an error: the count must be index-only.
+pub fn parse_heap_fetches(plan: &Value, index: &str) -> Result<(u64, u64), String> {
+    fn find<'a>(node: &'a Value, index: &str) -> Option<&'a Value> {
+        if node["Node Type"] == "Index Only Scan" && node["Index Name"] == index {
+            return Some(node);
+        }
+        node["Plans"]
+            .as_array()?
+            .iter()
+            .find_map(|child| find(child, index))
+    }
+    let scan = find(&plan[0]["Plan"], index)
+        .ok_or_else(|| format!("the count of the board is not an index-only scan of {index}"))?;
+    let number = |key: &str| {
+        scan[key]
+            .as_f64()
+            .ok_or_else(|| format!("the plan has no {key}"))
     };
-    let rows = number(actual, "rows=").ok_or("the plan has no rows")?;
-    let loops = number(actual, "loops=").ok_or("the plan has no loops")?;
-    let fetches = plan[position + 1..]
-        .iter()
-        .find_map(|line| line.trim().strip_prefix("Heap Fetches:"))
-        .and_then(|value| value.trim().parse().ok())
-        .ok_or("the plan has no Heap Fetches")?;
-    Ok((rows * loops, fetches))
+    let rows = number("Actual Rows")? * number("Actual Loops")?;
+    Ok((rows as u64, number("Heap Fetches")? as u64))
 }
 
 /// Which operations a draw sequence produced, for tests.
@@ -788,22 +826,23 @@ mod tests {
 
     #[test]
     fn the_count_is_read_from_an_index_only_scan_plan() {
-        let plan: Vec<String> = [
-            "HashAggregate  (cost=1.00..2.00 rows=6 width=24) (actual time=100.0..100.1 rows=6 loops=1)",
-            "  ->  Index Only Scan using applications_board_idx on applications  (cost=0.42..4000.00 rows=120000 width=32) (actual time=0.03..60.00 rows=120000 loops=1)",
-            "        Index Cond: ((organization_id = 'x'::uuid) AND (job_id = 'y'::uuid))",
-            "        Heap Fetches: 1234",
-            "Planning Time: 0.1 ms",
-        ]
-        .iter()
-        .map(|line| (*line).to_owned())
-        .collect();
-        assert_eq!(parse_heap_fetches(&plan), Ok((120_000, 1_234)));
-    }
-
-    #[test]
-    fn a_plan_without_the_index_only_scan_is_refused() {
-        let plan = vec!["Seq Scan on applications  (actual time=1..2 rows=3 loops=1)".to_owned()];
-        assert!(parse_heap_fetches(&plan).is_err());
+        let plan = serde_json::json!([{ "Plan": {
+            "Node Type": "Nested Loop",
+            "Plans": [{
+                "Node Type": "Aggregate",
+                "Plans": [{
+                    "Node Type": "Index Only Scan",
+                    "Index Name": "applications_board_idx",
+                    "Actual Rows": 20000,
+                    "Actual Loops": 6,
+                    "Heap Fetches": 1234,
+                }],
+            }],
+        }}]);
+        assert_eq!(
+            parse_heap_fetches(&plan, "applications_board_idx"),
+            Ok((120_000, 1_234))
+        );
+        assert!(parse_heap_fetches(&plan, "applications_board_requested_idx").is_err());
     }
 }

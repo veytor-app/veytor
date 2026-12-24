@@ -4032,6 +4032,17 @@
             "description": "Trimmed and compared case-insensitively.",
             "type": "string"
           },
+          "locale": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/NoticeLocaleName",
+                "description": "The language of the invitation email: the one of the interface that sends the request.\nDefault `en-US`."
+              }
+            ]
+          },
           "memberships": {
             "description": "For `member` invitations: the business unit roles the person gets. Default none.",
             "items": {
@@ -9473,6 +9484,17 @@
             "description": "Compared case-insensitively after trimming.",
             "type": "string"
           },
+          "locale": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/NoticeLocaleName",
+                "description": "The language of the email: the one of the interface that sends the request. Default\n`en-US`."
+              }
+            ]
+          },
           "organization_slug": {
             "description": "The organization's slug, as the user types it.",
             "type": "string"
@@ -12202,6 +12224,24 @@
               "$ref": "#/components/schemas/CriterionRequest"
             },
             "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "ResendInvitation": {
+        "additionalProperties": false,
+        "description": "How to resend an invitation. The whole body is optional.",
+        "properties": {
+          "locale": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/NoticeLocaleName",
+                "description": "The language of the invitation email: the one of the interface that sends the request.\nDefault `en-US`, whatever the language of the earlier emails."
+              }
+            ]
           }
         },
         "type": "object"
@@ -30086,6 +30126,22 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ResendInvitation"
+                  }
+                ]
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -30136,6 +30192,16 @@
               }
             },
             "description": "Conflict: an overlapping request for the same invitation committed first, or a revocation committed during the send. Nothing changed."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed: the body has an unknown field, or `locale` is not `en-US` or `pt-BR`."
           },
           "500": {
             "content": {
@@ -35886,6 +35952,174 @@
         "summary": "Send a test event.",
         "tags": [
           "webhooks"
+        ]
+      }
+    },
+    "/v1/webhooks/messaging/whatsapp_cloud/{account_id}": {
+      "get": {
+        "operationId": "verifyWhatsappWebhook",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "hub.mode",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "hub.verify_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "hub.challenge",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The challenge."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "`webhook-signature-invalid`: the token is wrong, or the account is unknown or disabled."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable."
+          }
+        },
+        "summary": "Answer Meta's subscription handshake.",
+        "tags": [
+          "screening"
+        ]
+      },
+      "post": {
+        "operationId": "receiveWhatsappWebhook",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`sha256=` and the HMAC-SHA256 of the raw body under the app secret.",
+            "in": "header",
+            "name": "X-Hub-Signature-256",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Accepted."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "`webhook-signature-invalid`: the signature is missing or wrong, or the account is unknown or disabled."
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Payload Too Large."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable. Deliver again later."
+          }
+        },
+        "summary": "Receive WhatsApp messages and delivery receipts.",
+        "tags": [
+          "screening"
         ]
       }
     }

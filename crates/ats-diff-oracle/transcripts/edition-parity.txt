@@ -5141,3 +5141,543 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "updated_at": "<timestamp>",
 <   "url": "https://hooks.example.com/veytor"
 < }
+
+## 118. create a job draft in Brazil
+
+> POST /v1/business-units/<id-9>/jobs
+> cookie: session
+> {
+>   "contract_type": "clt",
+>   "description": "Answer customers.",
+>   "location_country_code": "BR",
+>   "location_subdivision_code": "BR-SP",
+>   "requirements_json": {
+>     "criteria": [
+>       {
+>         "description": "Native.",
+>         "must_have": true,
+>         "name": "Portuguese",
+>         "weight": 100
+>       }
+>     ]
+>   },
+>   "title": "Support Analyst"
+> }
+< 201 application/json
+< {
+<   "autopilot_mode": "off",
+<   "business_unit_id": "<id-9>",
+<   "closed_at": null,
+<   "compliance": {
+<     "blocking": false,
+<     "findings": [
+<       {
+<         "category": "pay",
+<         "code": "compliance.br.pay.range_recommended",
+<         "legal_reference": "Lei 14.611/2023, art. 5",
+<         "pointer": "/salary_min_cents",
+<         "rule_id": "br.pay.range_recommended",
+<         "severity": "warn"
+<       }
+<     ],
+<     "rules_version": "jr1-6194d6a8f3f5bc5c"
+<   },
+<   "contract_type": "clt",
+<   "created_at": "<timestamp>",
+<   "created_by": {
+<     "id": "<id-7>",
+<     "kind": "user"
+<   },
+<   "department": null,
+<   "description": "Answer customers.",
+<   "filled_at": null,
+<   "headcount": {
+<     "cancelled": 0,
+<     "filled": 0,
+<     "open": 1,
+<     "total": 1
+<   },
+<   "id": "<id-86>",
+<   "knockout_questions": [],
+<   "language": "en-US",
+<   "location": {
+<     "city": null,
+<     "country_code": "BR",
+<     "postal_code": null,
+<     "subdivision_code": "BR-SP"
+<   },
+<   "opened_at": null,
+<   "openings": [
+<     {
+<       "cancelled_at": null,
+<       "filled_at": null,
+<       "id": "<id-87>",
+<       "status": "open",
+<       "target_start_date": null
+<     }
+<   ],
+<   "pending_approval": null,
+<   "requirements_json": {
+<     "criteria": [
+<       {
+<         "description": "Native.",
+<         "id": "<id-88>",
+<         "must_have": true,
+<         "name": "Portuguese",
+<         "weight": 100
+<       }
+<     ]
+<   },
+<   "salary": null,
+<   "scorecard_template": {
+<     "attributes": []
+<   },
+<   "status": "draft",
+<   "title": "Support Analyst",
+<   "updated_at": "<timestamp>",
+<   "workplace_type": "onsite"
+< }
+
+## 119. submit the Brazilian job for approval
+
+> POST /v1/business-units/<id-9>/jobs/<id-86>/submit
+> cookie: session
+< 200 application/json
+< {
+<   "autopilot_mode": "off",
+<   "business_unit_id": "<id-9>",
+<   "closed_at": null,
+<   "compliance": {
+<     "blocking": false,
+<     "findings": [
+<       {
+<         "category": "pay",
+<         "code": "compliance.br.pay.range_recommended",
+<         "legal_reference": "Lei 14.611/2023, art. 5",
+<         "pointer": "/salary_min_cents",
+<         "rule_id": "br.pay.range_recommended",
+<         "severity": "warn"
+<       }
+<     ],
+<     "rules_version": "jr1-6194d6a8f3f5bc5c"
+<   },
+<   "contract_type": "clt",
+<   "created_at": "<timestamp>",
+<   "created_by": {
+<     "id": "<id-7>",
+<     "kind": "user"
+<   },
+<   "department": null,
+<   "description": "Answer customers.",
+<   "filled_at": null,
+<   "headcount": {
+<     "cancelled": 0,
+<     "filled": 0,
+<     "open": 1,
+<     "total": 1
+<   },
+<   "id": "<id-86>",
+<   "knockout_questions": [],
+<   "language": "en-US",
+<   "location": {
+<     "city": null,
+<     "country_code": "BR",
+<     "postal_code": null,
+<     "subdivision_code": "BR-SP"
+<   },
+<   "opened_at": null,
+<   "openings": [
+<     {
+<       "cancelled_at": null,
+<       "filled_at": null,
+<       "id": "<id-87>",
+<       "status": "open",
+<       "target_start_date": null
+<     }
+<   ],
+<   "pending_approval": {
+<     "id": "<id-89>",
+<     "submitted_at": "<timestamp>",
+<     "submitted_by": {
+<       "id": "<id-7>",
+<       "kind": "user"
+<     }
+<   },
+<   "requirements_json": {
+<     "criteria": [
+<       {
+<         "description": "Native.",
+<         "id": "<id-88>",
+<         "must_have": true,
+<         "name": "Portuguese",
+<         "weight": 100
+<       }
+<     ]
+<   },
+<   "salary": null,
+<   "scorecard_template": {
+<     "attributes": []
+<   },
+<   "status": "pending_approval",
+<   "title": "Support Analyst",
+<   "updated_at": "<timestamp>",
+<   "workplace_type": "onsite"
+< }
+
+## 120. the owner approves the Brazilian job
+
+> POST /v1/business-units/<id-9>/jobs/<id-86>/approve
+> cookie: session
+> {
+>   "approval_id": "<id-89>"
+> }
+< 200 application/json
+< {
+<   "autopilot_mode": "off",
+<   "business_unit_id": "<id-9>",
+<   "closed_at": null,
+<   "compliance": {
+<     "blocking": false,
+<     "findings": [
+<       {
+<         "category": "pay",
+<         "code": "compliance.br.pay.range_recommended",
+<         "legal_reference": "Lei 14.611/2023, art. 5",
+<         "pointer": "/salary_min_cents",
+<         "rule_id": "br.pay.range_recommended",
+<         "severity": "warn"
+<       }
+<     ],
+<     "rules_version": "jr1-6194d6a8f3f5bc5c"
+<   },
+<   "contract_type": "clt",
+<   "created_at": "<timestamp>",
+<   "created_by": {
+<     "id": "<id-7>",
+<     "kind": "user"
+<   },
+<   "department": null,
+<   "description": "Answer customers.",
+<   "filled_at": null,
+<   "headcount": {
+<     "cancelled": 0,
+<     "filled": 0,
+<     "open": 1,
+<     "total": 1
+<   },
+<   "id": "<id-86>",
+<   "knockout_questions": [],
+<   "language": "en-US",
+<   "location": {
+<     "city": null,
+<     "country_code": "BR",
+<     "postal_code": null,
+<     "subdivision_code": "BR-SP"
+<   },
+<   "opened_at": "<timestamp>",
+<   "openings": [
+<     {
+<       "cancelled_at": null,
+<       "filled_at": null,
+<       "id": "<id-87>",
+<       "status": "open",
+<       "target_start_date": null
+<     }
+<   ],
+<   "pending_approval": null,
+<   "requirements_json": {
+<     "criteria": [
+<       {
+<         "description": "Native.",
+<         "id": "<id-88>",
+<         "must_have": true,
+<         "name": "Portuguese",
+<         "weight": 100
+<       }
+<     ]
+<   },
+<   "salary": null,
+<   "scorecard_template": {
+<     "attributes": []
+<   },
+<   "status": "open",
+<   "title": "Support Analyst",
+<   "updated_at": "<timestamp>",
+<   "workplace_type": "onsite"
+< }
+
+## 121. the owner saves screening questions on the Brazilian job
+
+> PUT /v1/business-units/<id-9>/jobs/<id-86>/screening-questions
+> cookie: session
+> {
+>   "questions": [
+>     {
+>       "criteria": [
+>         {
+>           "text": "Names at least one shift"
+>         }
+>       ],
+>       "text": "Which shifts can you work?"
+>     }
+>   ]
+> }
+< 200 application/json
+< {
+<   "compliance": {
+<     "blocking": false,
+<     "findings": [],
+<     "rules_version": "jr1-6194d6a8f3f5bc5c"
+<   },
+<   "created_at": "<timestamp>",
+<   "id": "<id-90>",
+<   "job_id": "<id-86>",
+<   "questions": [
+<     {
+<       "criteria": [
+<         {
+<           "id": "<id-91>",
+<           "text": "Names at least one shift"
+<         }
+<       ],
+<       "follow_up": null,
+<       "id": "<id-92>",
+<       "text": "Which shifts can you work?"
+<     }
+<   ],
+<   "updated_at": "<timestamp>"
+< }
+
+## 122. the owner adds the WhatsApp account
+
+> POST /v1/messaging/accounts
+> cookie: session
+> {
+>   "access_secret": "parity-access-token",
+>   "display_name": "Recruiting",
+>   "kind": "whatsapp",
+>   "provider_account_id": "200",
+>   "sender_id": "100",
+>   "templates": {
+>     "opening": {
+>       "languages": {
+>         "en-US": "en_US",
+>         "pt-BR": "pt_BR"
+>       },
+>       "name": "screening_opening"
+>     },
+>     "resume": {
+>       "languages": {
+>         "en-US": "en_US",
+>         "pt-BR": "pt_BR"
+>       },
+>       "name": "screening_resume"
+>     }
+>   },
+>   "webhook_secret": "parity-app-secret"
+> }
+< 201 application/json
+< {
+<   "adapter": "whatsapp_cloud",
+<   "created_at": "<timestamp>",
+<   "display_name": "Recruiting",
+<   "has_access_secret": true,
+<   "has_webhook_secret": true,
+<   "id": "<id-93>",
+<   "kind": "whatsapp",
+<   "provider_account_id": "200",
+<   "sender_id": "100",
+<   "status": "active",
+<   "templates": {
+<     "opening": {
+<       "languages": {
+<         "en-US": "en_US",
+<         "pt-BR": "pt_BR"
+<       },
+<       "name": "screening_opening"
+<     },
+<     "resume": {
+<       "languages": {
+<         "en-US": "en_US",
+<         "pt-BR": "pt_BR"
+<       },
+<       "name": "screening_resume"
+<     }
+<   },
+<   "updated_at": "<timestamp>",
+<   "verify_token": "<verify-token>",
+<   "webhook_url": "https://ats.veytor.test/v1/webhooks/messaging/whatsapp_cloud/<id-93>"
+< }
+
+## 123. the owner creates a candidate with a Brazilian phone
+
+> POST /v1/business-units/<id-9>/candidates
+> cookie: session
+> {
+>   "full_name": "Bruna Screening",
+>   "locale": "pt-BR",
+>   "phone": "+5511987650000"
+> }
+< 201 application/json
+< {
+<   "anonymized_at": null,
+<   "business_unit_id": "<id-9>",
+<   "consents": {
+<     "ai_scoring": {
+<       "expires_at": null,
+<       "since": null,
+<       "status": "none"
+<     },
+<     "interview_recording": {
+<       "expires_at": null,
+<       "since": null,
+<       "status": "none"
+<     },
+<     "talent_pool": {
+<       "expires_at": null,
+<       "since": null,
+<       "status": "none"
+<     }
+<   },
+<   "country_code": null,
+<   "created_at": "<timestamp>",
+<   "email": null,
+<   "full_name": "Bruna Screening",
+<   "id": "<id-94>",
+<   "last_activity_at": "<timestamp>",
+<   "linkedin_url": null,
+<   "locale": "pt-BR",
+<   "masked_fields": [],
+<   "phone": "+5511987650000",
+<   "phone_enrolled_at": null,
+<   "phone_revision": 0,
+<   "postal_code": null,
+<   "privacy_notice": {
+<     "at": null,
+<     "due_at": "<timestamp>",
+<     "outcome": "channel_unavailable",
+<     "overdue": false,
+<     "status": "undelivered"
+<   },
+<   "retention_until": "<timestamp>",
+<   "tax_id": null
+< }
+
+## 124. the owner adds the candidate to the Brazilian job
+
+> POST /v1/business-units/<id-9>/jobs/<id-86>/applications
+> cookie: session
+> {
+>   "candidate_id": "<id-94>"
+> }
+< 201 application/json
+< {
+<   "automation_runs": [],
+<   "candidate": {
+<     "anonymized": false,
+<     "email": null,
+<     "full_name": "Bruna Screening",
+<     "id": "<id-94>"
+<   },
+<   "confirmed_after_move": false,
+<   "created_at": "<timestamp>",
+<   "distance": null,
+<   "history": [
+<     {
+<       "bulk_move_id": null,
+<       "from_stage_id": null,
+<       "id": "<id-95>",
+<       "moved_at": "<timestamp>",
+<       "moved_by": {
+<         "id": "<id-7>",
+<         "kind": "user"
+<       },
+<       "to_stage_id": "<id-96>"
+<     }
+<   ],
+<   "id": "<id-97>",
+<   "intake": null,
+<   "job_id": "<id-86>",
+<   "masked_fields": [],
+<   "revision": 0,
+<   "scorecards": {
+<     "requested": 0,
+<     "submitted": 0
+<   },
+<   "stage_entered_at": "<timestamp>",
+<   "stage_id": "<id-96>",
+<   "unconfirmed": false
+< }
+
+## 125. the owner starts a screening on WhatsApp
+
+> POST /v1/business-units/<id-9>/applications/<id-97>/screening-sessions
+> cookie: session
+> {
+>   "contact_attestation": true
+> }
+< 201 application/json
+< {
+<   "ai_review": "pending",
+<   "ai_review_refusal": null,
+<   "application_id": "<id-97>",
+<   "candidate_id": "<id-94>",
+<   "channel": "whatsapp",
+<   "end_reason": null,
+<   "ended_at": null,
+<   "id": "<id-98>",
+<   "locale": "pt-BR",
+<   "overall_score": null,
+<   "overall_score_sender_unverified": false,
+<   "questions": [
+<     {
+<       "criteria": [
+<         {
+<           "id": "<id-91>",
+<           "text": "Names at least one shift"
+<         }
+<       ],
+<       "follow_up": null,
+<       "id": "<id-92>",
+<       "score": null,
+<       "text": "Which shifts can you work?"
+<     }
+<   ],
+<   "recipient_confirmed": null,
+<   "recipient_unverified": false,
+<   "started_at": "<timestamp>",
+<   "started_by": {
+<     "id": "<id-7>",
+<     "kind": "user"
+<   },
+<   "status": "initiated",
+<   "timeline": [
+<     {
+<       "at": "<timestamp>",
+<       "audio": null,
+<       "body": null,
+<       "content_kind": "template",
+<       "delivery_status": "pending",
+<       "direction": "outbound",
+<       "id": "<id-99>",
+<       "outcome_code": null,
+<       "question_id": null,
+<       "role": "opening",
+<       "sender_unverified": false,
+<       "template": {
+<         "language": "pt_BR",
+<         "name": "screening_opening",
+<         "parameters": [
+<           "Acme Engineering",
+<           "1",
+<           "Support Analyst",
+<           "{link}",
+<           "Acme Engineering"
+<         ]
+<       },
+<       "transcript": null,
+<       "transcript_status": null,
+<       "turn": 1
+<     }
+<   ]
+< }

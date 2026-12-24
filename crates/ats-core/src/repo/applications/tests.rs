@@ -59,6 +59,7 @@ async fn board_and_column_queries_use_the_indexes_at_volume() {
     .execute(tx.conn())
     .await.unwrap();
     tx.commit().await.unwrap();
+    crate::pipeline::counts::fold(&pool).await.unwrap();
     testing::vacuum_all_visible(&pool, "applications").await;
     testing::vacuum_all_visible(&pool, "candidates").await;
 
@@ -124,10 +125,20 @@ async fn board_and_column_queries_use_the_indexes_at_volume() {
         .fetch_one(tx.conn())
         .await
         .unwrap();
+    // The counts come from one stored row per stage; no node reads more applications than the
+    // cards of a page, so none counts them.
+    let nodes = plan_nodes(&plan[0]["Plan"]);
+    let counted: Vec<_> = nodes
+        .iter()
+        .filter(|node| node["Relation Name"] == "pipeline_stage_count_entries")
+        .collect();
+    assert_eq!(counted.len(), 1, "{plan}");
+    assert!(counted[0]["Actual Rows"].as_f64().unwrap() <= 1.0, "{plan}");
     assert!(
-        plan_nodes(&plan[0]["Plan"]).iter().any(|node| {
-            node["Node Type"] == "Index Only Scan" && node["Index Name"] == "applications_board_idx"
-        }),
+        nodes
+            .iter()
+            .filter(|node| node["Relation Name"] == "applications")
+            .all(|node| node["Actual Rows"].as_f64().unwrap() <= 8.0),
         "{plan}"
     );
 
@@ -273,6 +284,7 @@ async fn board_and_column_queries_use_the_indexes_at_volume() {
                 ("audit_logs".into(), 1, 0),
                 ("candidates".into(), 0, 1),
                 ("pipeline_events".into(), 1, 0),
+                ("pipeline_stage_count_entries".into(), 2, 0),
                 ("stage_transitions".into(), 1, 0),
                 ("task".into(), 1, 0),
             ]

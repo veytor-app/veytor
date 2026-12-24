@@ -942,6 +942,17 @@ fn plans(
     };
     let plans = match (method, path) {
         ("get", "/healthz") => vec![Plan::own("GET", "/healthz", None)],
+        // A session is not a webhook credential: `401`, also for the other organization's
+        // account, and nothing is written.
+        ("get" | "post", "/v1/webhooks/messaging/whatsapp_cloud/{account_id}") => {
+            let uri = format!("/v1/webhooks/messaging/whatsapp_cloud/{}", target.account);
+            let (method, body) = if method == "get" {
+                ("GET", None)
+            } else {
+                ("POST", Some(json!({ "entry": [] })))
+            };
+            vec![Plan::own(method, uri, body)]
+        }
         ("get", "/readyz") => vec![Plan::own("GET", "/readyz", None)],
         ("get", "/openapi.json") => vec![Plan::own("GET", "/openapi.json", None)],
         ("get", "/v1/countries") => vec![Plan::own("GET", "/v1/countries", None)],
@@ -2380,6 +2391,7 @@ fn key_open(method: &str, path: &str) -> bool {
             | ("get", "/v1/files/{token}")
             | ("get", "/v1/countries")
             | ("get", "/v1/edition")
+            | ("get" | "post", "/v1/webhooks/messaging/whatsapp_cloud/{account_id}")
             // MCP keys are managed by signed-in users only, and `/mcp` takes an MCP key or
             // a session, never an organization key.
             | ("get" | "post", "/v1/me/mcp-keys")

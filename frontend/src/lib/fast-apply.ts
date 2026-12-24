@@ -4,7 +4,15 @@
  */
 import { queryOptions } from "@tanstack/react-query";
 
-import { type ApiClient, type ApiError, apiClient, createApiClient, isApiError } from "./api-client";
+import {
+  type ApiClient,
+  type ApiError,
+  apiClient,
+  createApiClient,
+  INVALID_RESPONSE_TYPE,
+  isApiError,
+  NETWORK_ERROR_TYPE,
+} from "./api-client";
 import type { components } from "./api-types.gen";
 import { backgroundHeaders, liveReads } from "./background-reads";
 import { pipelineKey } from "./pipeline/api";
@@ -150,6 +158,7 @@ export type ApplyErrorKey =
   | "rateLimited"
   | "closed"
   | "csrf"
+  | "unknownOutcome"
   | "unavailable";
 
 /** One message per field. Knockout questions use their own ID. */
@@ -281,6 +290,9 @@ const FIELD_ERRORS: Record<string, ApplyErrorKey> = {
 export function submitFailure(error: unknown): SubmitFailure {
   const failure = (message: ApplyErrorKey, extra?: Partial<SubmitFailure>) => ({ message, fields: {}, ...extra });
   if (!isApiError(error)) return failure("unavailable");
+  // No answer from the API: the application may have been stored.
+  const unanswered = error.type === NETWORK_ERROR_TYPE || error.type === INVALID_RESPONSE_TYPE;
+  if (unanswered || error.status === 502 || error.status === 504) return failure("unknownOutcome");
   const type = error.type.replace(PROBLEM, "");
   if (type === "form-changed") return failure("formChanged", { reload: "form-changed" });
   if (type === "notice-changed") return failure("noticeChanged", { reload: "notice-changed" });

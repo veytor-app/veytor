@@ -2,6 +2,7 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 
 import type { components } from "../src/lib/api-types.gen";
 import type { AppOptions } from "./support/app-test";
+import { chooseLocale } from "./support/locale";
 import { translate } from "./support/locale-bundles";
 import { pipelineFixtureIds as ids, installPipelineFixture, pipelineFixture } from "./support/pipeline";
 
@@ -69,8 +70,7 @@ scenario(
   async ({ page, appLocale }, testInfo) => {
     await openFixture(page, pipelineFixture(2));
     if (appLocale !== "en-US") {
-      await page.getByTestId("locale-switcher").click();
-      await page.getByTestId(`locale-option-${appLocale}`).click();
+      await chooseLocale(page, appLocale);
       await expect(page.locator("html")).toHaveAttribute("lang", appLocale);
     }
     const screening = page.getByTestId(`pipeline-column-${ids.screening}`);
@@ -378,8 +378,7 @@ scenario(
       return fetch(request);
     });
     if (appLocale !== "en-US") {
-      await page.getByTestId("locale-switcher").click();
-      await page.getByTestId(`locale-option-${appLocale}`).click();
+      await chooseLocale(page, appLocale);
       await expect(page.locator("html")).toHaveAttribute("lang", appLocale);
       // Start the keyboard journey with the saved locale and no dropdown focus restoration pending.
       await page.reload();

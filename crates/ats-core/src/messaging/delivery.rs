@@ -400,7 +400,7 @@ async fn resume(
 
 /// Ends the message `failed`; a prompt takes its session with it (spec §7.8). A reminder the
 /// candidate has answered meanwhile is no longer the session's prompt.
-async fn fail(
+pub(super) async fn fail(
     tx: &mut TenantTx,
     held: &Held,
     message: Uuid,

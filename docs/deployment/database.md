@@ -2240,6 +2240,43 @@ migrates, backups, monitoring), plus the connections the server reserves for sup
 default pool, deployed one at a time, need 3 × 81 = 243 connections, plus the other clients,
 plus 3. That is more than PostgreSQL's usual `max_connections` of 100.
 
+## Stored stage counts of the pipeline board
+
+The board reads the number of applications of each stage from
+`pipeline_stage_count_entries`, not from `applications`. Triggers on `applications` write each
+change in the transaction that makes it, and a job of the workers folds a job's rows into one per
+stage every minute. While the workers are stopped the counts stay exact and only the board gets
+slower.
+
+A **data-only restore** that runs with triggers enabled counts every application twice: the
+restored rows of the table, and the rows the triggers write while `applications` is loaded. Run
+the rebuild below after such a restore, and whenever a stored count differs from a recount. A
+full restore of schema and data needs nothing, because it creates the triggers after the data.
+
+### Rebuild the counts
+
+Run this as the role that owns the tables, or as the API role. It blocks writes to
+`applications` and folds until it commits; reads go on. It is one transaction, and it may be run
+again.
+
+<!-- rebuild-stage-counts -->
+
+```sql
+BEGIN ISOLATION LEVEL READ COMMITTED;
+SELECT set_config('talvoro.system_access', 'on', true);
+-- Writers of applications first, the order in which they lock the two tables. The second lock
+-- keeps a running fold from adding a row that the delete below would not see.
+LOCK TABLE applications IN SHARE ROW EXCLUSIVE MODE;
+LOCK TABLE pipeline_stage_count_entries IN SHARE ROW EXCLUSIVE MODE;
+DELETE FROM pipeline_stage_count_entries;
+INSERT INTO pipeline_stage_count_entries
+    (organization_id, business_unit_id, job_id, stage_id, delta, folded)
+SELECT organization_id, business_unit_id, job_id, current_stage_id, count(*), true
+FROM applications
+GROUP BY organization_id, business_unit_id, job_id, current_stage_id;
+COMMIT;
+```
+
 ## Checking an install
 
 Connected as the API role, this query must return no rows:

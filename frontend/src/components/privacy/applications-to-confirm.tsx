@@ -8,6 +8,7 @@ import { ConfirmationOutcome, confirmationFailure } from "@/components/careers/c
 import { USER_CONTENT } from "@/components/jobs/user-content";
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { Button } from "@/components/ui/button";
+import { isApiError } from "@/lib/api-client";
 import {
   type ApplicationConfirmation,
   confirmSubmission,
@@ -21,7 +22,7 @@ import { PortalRow } from "./portal-section";
 
 type Result = { id: string; jobTitle: string } & (
   | { confirmation: ApplicationConfirmation }
-  | { failure: "jobClosed" | "cap" }
+  | { failure: "jobClosed" | "cap" | "gone" }
 );
 
 /**
@@ -61,7 +62,9 @@ export function ApplicationsToConfirm({
     );
   }
 
-  const { items, linked_submission_id: linked } = list.data;
+  const { linked_submission_id: linked } = list.data;
+  // The list still holds a settled entry until its reload returns.
+  const items = list.data.items.filter((item) => !results.some((result) => result.id === item.id));
   if (items.length === 0 && results.length === 0) return whenEmpty ?? null;
   // The spec's order: the linked one first, the others as the API sends them.
   const ordered = [...items].sort((a, b) => Number(b.id === linked) - Number(a.id === linked));
@@ -129,9 +132,11 @@ function Submission({
     mutationFn: () => confirmSubmission(id),
     onSuccess: (confirmation) => onSettled({ id, jobTitle: job.title, confirmation }),
     onError: (error) => {
-      const failure = confirmationFailure(error);
+      // A 404: the submission waited more than 48 hours and is gone.
+      const failure = isApiError(error) && error.status === 404 ? "gone" : confirmationFailure(error);
       // A closed job deleted the submission; a full application never takes it.
-      onSettled(failure === "jobClosed" || failure === "cap" ? { id, jobTitle: job.title, failure } : undefined);
+      const final = failure === "jobClosed" || failure === "cap" || failure === "gone";
+      onSettled(final ? { id, jobTitle: job.title, failure } : undefined);
     },
   });
 

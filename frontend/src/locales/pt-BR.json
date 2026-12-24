@@ -856,7 +856,8 @@
         "rateLimited": "Muitas candidaturas desta conexão. Tente mais tarde.",
         "closed": "Esta vaga não aceita mais candidaturas.",
         "csrf": "A página não conseguiu enviar a candidatura. Recarregue e tente de novo.",
-        "unavailable": "Sua candidatura não foi enviada. Tente novamente em alguns minutos."
+        "unavailable": "Sua candidatura não foi enviada. Tente novamente em alguns minutos.",
+        "unknownOutcome": "Não sabemos se sua candidatura foi enviada. Verifique se a mensagem de confirmação chegou antes de enviar novamente."
       },
       "receipt": {
         "emailTitle": "Verifique seu e-mail",
@@ -876,7 +877,8 @@
           "rateLimited": "Muitas tentativas. Tente mais tarde.",
           "unavailable": "Não deu certo. Tente novamente em alguns minutos.",
           "jobClosed": "Esta vaga foi encerrada antes da sua confirmação. Sua candidatura não foi enviada, e o que você enviou para ela foi excluído.",
-          "cap": "Esta candidatura já atingiu o máximo de envios, então este não foi adicionado."
+          "cap": "Esta candidatura já atingiu o máximo de envios, então este não foi adicionado.",
+          "gone": "Esta candidatura não pode mais ser confirmada. Uma candidatura aguarda a confirmação por 48 horas. Candidate-se novamente se ainda quiser a vaga."
         }
       },
       "outcome": {
@@ -977,7 +979,8 @@
         "ceiling": "Limite diário (100 a 100.000)",
         "save": "Salvar limite",
         "saveFailed": "Não foi possível salvar o limite."
-      }
+      },
+      "languageFailed": "Não foi possível carregar o formulário neste idioma. O que você preencheu foi mantido."
     }
   },
   "candidates": {

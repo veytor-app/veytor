@@ -1,4 +1,4 @@
-import { type FormEvent, type ReactNode, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 
 import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -15,6 +15,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { isApiError } from "@/lib/api-client";
+import type { Attribution } from "@/lib/attribution";
 import {
   type ApplicationForm,
   type ApplicationReceipt,
@@ -35,8 +36,6 @@ import { portalCodes } from "@/lib/portal-code";
 
 import { ApplyReceipt } from "./apply-receipt";
 
-export type Attribution = { ref?: string; utm_source?: string };
-
 export function ApplyPage({
   organizationSlug,
   jobId,
@@ -54,25 +53,43 @@ export function ApplyPage({
     placeholderData: keepPreviousData,
   });
   const [receipt, setReceipt] = useState<ApplicationReceipt | null>(null);
+  // The last form that loaded stays on screen, with what was typed into it, when another
+  // language's form fails to load.
+  const [loaded, setLoaded] = useState<{ form: ApplicationForm; locale: FormLocale } | null>(null);
+  const fresh = form.isPlaceholderData ? undefined : form.data;
+  if (fresh && (loaded?.form !== fresh || loaded.locale !== locale)) setLoaded({ form: fresh, locale });
+  const shownForm = fresh ? { form: fresh, locale } : loaded;
 
   if (receipt) {
     return (
       <ApplyReceipt
         organizationSlug={organizationSlug}
-        organizationName={form.data?.privacy.controller.display_name ?? ""}
+        organizationName={shownForm?.form.privacy.controller.display_name ?? ""}
         receipt={receipt}
       />
     );
   }
-  if (form.data) {
+  if (shownForm) {
     return (
       <ApplyFormView
         organizationSlug={organizationSlug}
         jobId={jobId}
         attribution={attribution}
         locale={locale}
-        form={form.data}
-        stale={form.isPlaceholderData}
+        textLocale={shownForm.locale}
+        form={shownForm.form}
+        stale={!fresh}
+        loadError={
+          form.isError && !fresh ? (
+            <QueryError
+              error={form.error}
+              testId="apply-language-error"
+              message={t("jobs.fastApply.languageFailed")}
+              retryLabel={t("jobs.retry")}
+              onRetry={() => void form.refetch()}
+            />
+          ) : null
+        }
         reload={async () => (await form.refetch()).data}
         onSent={setReceipt}
       />
@@ -103,8 +120,10 @@ function ApplyFormView({
   jobId,
   attribution,
   locale,
+  textLocale,
   form,
   stale,
+  loadError,
   reload,
   onSent,
 }: {
@@ -112,8 +131,11 @@ function ApplyFormView({
   jobId: string;
   attribution: Attribution;
   locale: FormLocale;
+  /** The language of the texts in `form`, which lags `locale` while `stale`. */
+  textLocale: FormLocale;
   form: ApplicationForm;
   stale: boolean;
+  loadError: ReactNode;
   reload: () => Promise<ApplicationForm | undefined>;
   onSent: (receipt: ApplicationReceipt) => void;
 }) {
@@ -171,6 +193,22 @@ function ApplyFormView({
   });
   const failure = send.isError ? submitFailure(send.error) : null;
 
+  // After a 409 the section that has to be chosen again says why, so the form says it once.
+  const saidInSection =
+    (failure?.reload === "form-changed" && changed.questions && form.knockout_questions.length > 0) ||
+    (failure?.reload === "notice-changed" && changed.notice);
+  // That section can be screens away from Send, so its message takes the focus, which scrolls to it.
+  const sectionMessage = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (saidInSection) sectionMessage.current?.focus();
+  }, [saidInSection]);
+
+  /** The person has chosen again, so what asked them to is gone. */
+  function chosenAgain(part: keyof typeof changed) {
+    setChanged((value) => ({ ...value, [part]: false }));
+    if (failure?.reload === (part === "notice" ? "notice-changed" : "form-changed")) send.reset();
+  }
+
   function set<Key extends keyof ApplyFields>(key: Key, value: ApplyFields[Key]) {
     setFields((current) => ({ ...current, [key]: value }));
     const name = ERROR_NAMES[key];
@@ -187,6 +225,7 @@ function ApplyFormView({
     if (send.isPending || stale) return;
     const found = validateApplication({ ...fields, usePhone }, resume, form);
     setErrors(found);
+    setChanged({ notice: false, questions: false });
     send.reset();
     if (Object.keys(found).length === 0 && resume) {
       send.mutate(resume);
@@ -221,6 +260,8 @@ function ApplyFormView({
           </span>
         </h1>
       </header>
+
+      {loadError}
 
       <div className="grid gap-4">
         <TextField
@@ -293,7 +334,7 @@ function ApplyFormView({
             type="file"
             accept=".pdf,.docx,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
             aria-invalid={errors.resume ? true : undefined}
-            aria-describedby="apply-resume-hint"
+            aria-describedby={errors.resume ? "apply-resume-hint apply-error-resume" : "apply-resume-hint"}
             onChange={(event) => {
               setResume(event.currentTarget.files?.[0] ?? null);
               clearError("resume");
@@ -309,12 +350,23 @@ function ApplyFormView({
       {form.knockout_questions.length > 0 ? (
         <Section title={t("jobs.fastApply.questions")}>
           {changed.questions ? (
-            <p role="alert" className="text-destructive text-sm" data-testid="apply-questions-changed">
+            <p
+              ref={failure?.reload === "form-changed" ? sectionMessage : undefined}
+              tabIndex={-1}
+              role="alert"
+              className="text-destructive text-sm"
+              data-testid="apply-questions-changed"
+            >
               {t("jobs.fastApply.errors.formChanged")}
             </p>
           ) : null}
           {form.knockout_questions.map((question) => (
-            <fieldset key={question.id} className="grid gap-2" data-testid={`apply-question-${question.id}`}>
+            <fieldset
+              key={question.id}
+              className="grid gap-2"
+              aria-describedby={errors[question.id] ? `apply-error-${question.id}` : undefined}
+              data-testid={`apply-question-${question.id}`}
+            >
               <legend className="mb-2 text-sm break-words" lang={form.job.language} {...USER_CONTENT}>
                 {question.question}
               </legend>
@@ -332,8 +384,10 @@ function ApplyFormView({
                       data-testid={`apply-question-${question.id}-${answer}`}
                       checked={fields.answers[question.id] === answer}
                       onChange={() => {
-                        set("answers", { ...fields.answers, [question.id]: answer });
+                        const answers = { ...fields.answers, [question.id]: answer };
+                        set("answers", answers);
                         clearError(question.id);
+                        if (form.knockout_questions.every(({ id }) => answers[id])) chosenAgain("questions");
                       }}
                     />
                     {t(`jobs.fastApply.answers.${answer}`)}
@@ -348,7 +402,13 @@ function ApplyFormView({
 
       <Section title={t("jobs.fastApply.privacy")}>
         {changed.notice ? (
-          <p role="alert" className="text-destructive text-sm" data-testid="apply-notice-changed">
+          <p
+            ref={failure?.reload === "notice-changed" ? sectionMessage : undefined}
+            tabIndex={-1}
+            role="alert"
+            className="text-destructive text-sm"
+            data-testid="apply-notice-changed"
+          >
             {t("jobs.fastApply.errors.noticeChanged")}
           </p>
         ) : null}
@@ -359,7 +419,7 @@ function ApplyFormView({
           <NoticeText
             className="mt-2"
             text={notice.text}
-            lang={locale}
+            lang={textLocale}
             testId="apply-privacy-notice-text"
             label={t("jobs.fastApply.privacy")}
           />
@@ -380,14 +440,15 @@ function ApplyFormView({
                 data-testid={`apply-consent-${purpose}`}
                 className="mt-0.5"
                 checked={fields.consents.includes(purpose)}
-                onCheckedChange={(checked) =>
+                onCheckedChange={(checked) => {
                   set(
                     "consents",
                     checked === true
                       ? [...fields.consents, purpose]
                       : fields.consents.filter((value) => value !== purpose),
-                  )
-                }
+                  );
+                  chosenAgain("notice");
+                }}
               />
               <Label htmlFor={`apply-consent-${purpose}`} className="leading-snug">
                 {t(`jobs.fastApply.purposes.${purpose}`)}
@@ -396,7 +457,7 @@ function ApplyFormView({
             <NoticeText
               className="border-0 bg-transparent p-0 pl-6"
               text={purposeNotice.text}
-              lang={locale}
+              lang={textLocale}
               testId={`apply-consent-${purpose}-notice`}
               label={t(`jobs.fastApply.purposes.${purpose}`)}
               headingOffset={3}
@@ -418,7 +479,7 @@ function ApplyFormView({
       </div>
 
       <div className="grid gap-3">
-        {failure ? (
+        {saidInSection ? null : failure ? (
           <p role="alert" className="text-destructive text-sm" data-testid="apply-error">
             {t(`jobs.fastApply.errors.${failure.message}`)}
           </p>

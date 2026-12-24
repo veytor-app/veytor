@@ -33,8 +33,8 @@ use crate::routes::{
     erasure, fast_apply, files, invitations, job_workflow, jobs, license, llm_credentials,
     mcp_keys, messaging_accounts, offers, organization, password_reset, phone_enrollment, pipeline,
     portal, portal_codes, privacy_requests, public_jobs, recorded_requests, recovery_code,
-    referral_links, roles, scorecards, screening_questions, screening_sessions, sso, staff_intake,
-    submission_erasure, users, webhooks,
+    referral_links, roles, scorecards, screening_questions, screening_sessions, screening_webhooks,
+    sso, staff_intake, submission_erasure, users, webhooks,
 };
 
 /// The fixed parts of the document. The version is the API contract's version, written here by
@@ -296,6 +296,12 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         ))
         .routes(routes!(messaging_accounts::update_messaging_account))
         .routes(routes!(messaging_accounts::disable_messaging_account))
+        .routes(routes!(screening_webhooks::verify_whatsapp_webhook))
+        .routes(
+            routes!(screening_webhooks::receive_whatsapp_webhook).layer(DefaultBodyLimit::max(
+                screening_webhooks::MAX_WHATSAPP_BODY_BYTES,
+            )),
+        )
         .routes(routes!(
             screening_questions::get_screening_questions,
             screening_questions::put_screening_questions

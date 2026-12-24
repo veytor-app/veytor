@@ -179,6 +179,7 @@ test.describe("Team page", () => {
         email,
         org_role: "member",
         memberships: [{ business_unit_id: unitA, role: "recruiter" }],
+        locale: app.locale,
       });
       await expect(dialog).toBeHidden();
       await expect(page.getByTestId("team-notice")).toHaveText(app.t("settings.team.notices.invited", { email }));
@@ -194,9 +195,11 @@ test.describe("Team page", () => {
       const firstLink = await emailedLink(email, "accept-invitation", 1);
       const invitationId = await rowId(invitation, "invitation-row-");
       const resendUrl = apiUrl(app, `v1/invitations/${invitationId}/resend`);
+      const resent = page.waitForRequest((request) => request.url() === resendUrl && request.method() === "POST");
       expect(await answerTo(page, "POST", resendUrl, () => invitation.getByTestId("invitation-resend").click())).toBe(
         200,
       );
+      expect(body(await resent)).toEqual({ locale: app.locale });
       await expect(page.getByTestId("team-notice")).toHaveText(app.t("settings.team.notices.resent", { email }));
       const link = await emailedLink(email, "accept-invitation", 2);
       expect(linkToken(link)).not.toBe(linkToken(firstLink));
@@ -457,7 +460,11 @@ test.describe("Password reset", () => {
     const sentBefore = await messageCount(user.email);
     const request = page.waitForRequest((candidate) => candidate.url() === resetUrl);
     expect(await answerTo(page, "POST", resetUrl, () => page.getByTestId("auth-submit").click())).toBe(202);
-    expect(body(await request)).toEqual({ organization_slug: account.organizationSlug, email: user.email });
+    expect(body(await request)).toEqual({
+      organization_slug: account.organizationSlug,
+      email: user.email,
+      locale: app.locale,
+    });
     const confirmation = page.getByTestId("forgot-password-confirmation");
     await expect(confirmation).toContainText(app.t("auth.forgotPassword.sentTitle"));
     await expect(confirmation).toContainText(app.t("auth.forgotPassword.sentDescription"));
