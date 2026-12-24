@@ -773,6 +773,7 @@ fn use_store(f: &mut Fixture, usage: &Arc<HookedUsage>) {
         model: "fake".to_owned(),
         api_key: Secret::default(),
         embedding_model: None,
+        account_generation: None,
     };
     f.jobs.gateway = LlmGateway::new(
         settings,

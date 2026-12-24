@@ -58,6 +58,8 @@ use tokio::sync::Notify;
 /// A bound on waits for work that normally finishes in milliseconds; never a delay.
 const BOUND: Duration = Duration::from_secs(60);
 
+const PARSE_ID: uuid::Uuid = uuid::Uuid::from_u128(0x0189_0000_0000_7000_8000_0000_0000_0001);
+
 fn start() -> Timestamp {
     "2026-12-07T09:00:00Z".parse().unwrap()
 }
@@ -1060,6 +1062,7 @@ async fn append_stored_score(w: &World) -> AiAuditEntryId {
             },
             prompt_version: "1",
             weights: &weights,
+            resume_parse_id: PARSE_ID,
             outcome: &outcome,
         },
         w.clock.now(),
@@ -1068,6 +1071,88 @@ async fn append_stored_score(w: &World) -> AiAuditEntryId {
     .unwrap();
     tx.commit().await.unwrap();
     id
+}
+
+#[tokio::test]
+async fn a_stored_score_keeps_its_resume_parse_in_a_payload_the_chain_covers() {
+    let w = world().await;
+    w.consent(w.candidate, ConsentAction::Granted).await;
+    let id = append_stored_score(&w).await;
+
+    let mut tx = scoped(&w.pool, w.org).await;
+    let parse: Option<String> = sqlx::query_scalar(
+        "SELECT outcome::jsonb ->> 'resume_parse_id' FROM ai_audit_payloads WHERE entry_id = $1",
+    )
+    .bind(id.as_uuid())
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    drop(tx);
+    assert_eq!(parse, Some(PARSE_ID.to_string()));
+    assert!(w.verify(w.org).await.verified);
+
+    ai_feature::tamper_with_ai_audit_log(
+        &w.pool,
+        &format!(
+            "UPDATE ai_audit_payloads SET outcome = replace(outcome, '{PARSE_ID}', \
+             '{}') WHERE entry_id = '{}'",
+            uuid::Uuid::nil(),
+            id.as_uuid()
+        ),
+    )
+    .await;
+    let report = w.verify(w.org).await;
+    assert_eq!(
+        report.broken_reason,
+        Some(ai_audit::BrokenReason::PayloadMismatch),
+        "{report:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_score_outcome_that_cannot_hold_the_resume_parse_is_refused() {
+    let w = world().await;
+    w.consent(w.candidate, ConsentAction::Granted).await;
+    for outcome in [
+        json!([80]),
+        json!("80"),
+        json!(null),
+        json!({ "resume_parse_id": PARSE_ID }),
+    ] {
+        let mut tx = testing::tenant_tx(&w.pool, w.org).await;
+        let proof = require_active_consent(
+            &mut tx,
+            w.unit,
+            w.candidate,
+            Purpose::AiScoring,
+            w.clock.now(),
+        )
+        .await
+        .unwrap();
+        let result = ai_audit::append_score(
+            &mut tx,
+            &proof,
+            NewScoreEntry {
+                embeddings: ScoreEmbeddings::Stored {
+                    provider: ProviderKind::Fake,
+                    model: "fake-embed",
+                    inputs: &[("criteria", "digests")],
+                    request_id: "",
+                },
+                prompt_version: "1",
+                weights: &Weights::default(),
+                resume_parse_id: PARSE_ID,
+                outcome: &outcome,
+            },
+            w.clock.now(),
+        )
+        .await;
+        assert!(
+            matches!(result, Err(ai_audit::AppendError::UnusableScoreOutcome)),
+            "{outcome}: {result:?}"
+        );
+    }
+    assert!(w.entries().await.is_empty());
 }
 
 #[tokio::test]

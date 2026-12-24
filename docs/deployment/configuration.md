@@ -105,6 +105,9 @@ test provider and is not for production.
 
 `LLM_BASE_URL` optionally replaces the provider's endpoint with another `http` or `https` URL.
 
+With these variables, a change of provider account behind the same provider, endpoint, and model
+label is not detected. An organization that needs it detected stores its own configuration.
+
 ### Stored secrets
 
 `SECRETS_ENCRYPTION_KEYS` encrypts the third-party secrets that organizations store, such as model
