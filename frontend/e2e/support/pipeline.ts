@@ -49,6 +49,9 @@ function id(number: number): string {
   return `10000000-0000-4000-8000-${String(number).padStart(12, "0")}`;
 }
 
+/** The height of a board card row, which the virtualized journeys count with. */
+export const CARD_HEIGHT = 112;
+
 export const pipelineFixtureIds = {
   businessUnit: id(1),
   job: id(2),
