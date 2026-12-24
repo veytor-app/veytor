@@ -244,6 +244,17 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
 FOR UPDATE"
 );
 
+/// [`GET_FOR_UPDATE`] for several candidates, locked in ascending ID order (ADR 0008 §3).
+const GET_MANY_FOR_UPDATE: &str = concat!(
+    "SELECT ",
+    columns!(),
+    "
+FROM candidates
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = ANY($3)
+ORDER BY id
+FOR UPDATE"
+);
+
 const GET_FOR_SHARE: &str = concat!(
     "SELECT ",
     columns!(),
@@ -324,9 +335,10 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2
 
 /// The queries of this module. The REL-01 test runs each of them through this module's
 /// functions and proves they filter on both the organization and the unit.
-pub const UNIT_QUERIES: [&str; 8] = [
+pub const UNIT_QUERIES: [&str; 9] = [
     GET,
     GET_FOR_UPDATE,
+    GET_MANY_FOR_UPDATE,
     LIST,
     INSERT,
     UPDATE,
@@ -422,6 +434,22 @@ pub async fn get_for_update(
     id: CandidateId,
 ) -> Result<Option<Candidate>, DbError> {
     fetch_one(tx, GET_FOR_UPDATE, unit, id).await
+}
+
+/// Locks and reads the rows, in ascending ID order, in one statement. A missing ID has no row.
+pub async fn get_many_for_update(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    ids: &[Uuid],
+) -> Result<Vec<Candidate>, DbError> {
+    let organization_id = tx.organization_id();
+    let rows = sqlx::query(&tenant_sql(GET_MANY_FOR_UPDATE))
+        .bind(organization_id.as_uuid())
+        .bind(unit.as_uuid())
+        .bind(ids)
+        .fetch_all(tx.conn())
+        .await?;
+    rows.into_iter().map(read).collect()
 }
 
 /// Reads the row under a shared lock until the transaction ends.

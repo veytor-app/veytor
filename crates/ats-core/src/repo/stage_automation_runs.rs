@@ -13,11 +13,12 @@ use crate::ids::{BusinessUnitId, CandidateId, JobId, StageAutomationRunId, Stage
 use crate::repo::{micros, tenant_sql};
 use crate::tenancy::{SystemTx, TenantTx};
 
-/// Snapshot each automation while the stage is locked. Each recipient gets its own run.
+/// Snapshot each automation of each transition while the stage is locked. Each recipient gets its
+/// own run.
 pub(crate) async fn insert(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
-    transition: StageTransitionId,
+    transitions: &[StageTransitionId],
     at: Timestamp,
 ) -> Result<(), DbError> {
     const INSERT: &str = "
@@ -34,11 +35,16 @@ CROSS JOIN LATERAL jsonb_array_elements_text(
     CASE WHEN automation ->> 'type' = 'notify_users' THEN automation -> 'user_ids'
          ELSE '[null]'::jsonb END
 ) AS recipient
-WHERE /*tenant*/t.organization_id = $1 AND t.business_unit_id = $2 AND t.id = $3";
+WHERE /*tenant*/t.organization_id = $1 AND t.business_unit_id = $2 AND t.id = ANY($3)";
     sqlx::query(&tenant_sql(INSERT))
         .bind(tx.organization_id().as_uuid())
         .bind(unit.as_uuid())
-        .bind(transition.as_uuid())
+        .bind(
+            transitions
+                .iter()
+                .map(|id| id.as_uuid())
+                .collect::<Vec<_>>(),
+        )
         .bind(micros(at))
         .execute(tx.conn())
         .await?;

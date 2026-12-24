@@ -38,30 +38,32 @@ impl StageEntryQueue for StageEntryJob {
         connection: &'a mut PgConnection,
         input: &'a StageEntryInput,
     ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>> {
+        self.enqueue_all(connection, std::slice::from_ref(input))
+    }
+
+    fn enqueue_all<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        inputs: &'a [StageEntryInput],
+    ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>> {
         Box::pin(async move {
-            self.job
-                .enqueue_using(&mut *connection, input)
-                .await
-                .map_err(automations::queue_error)?;
+            let jobs = automations::enqueue_job(&mut *connection, &self.job, inputs).await?;
             // Underway 0.2's Job builder has no task timeout option. In the legacy
-            // layout, set the timeout on the exact row just inserted by this transaction.
-            // Its default priority and its `created_at`, the start of this transaction, keep
-            // the read of the queue's index to the rows this transaction inserted.
+            // layout, set the timeout on the exact rows just inserted by this transaction.
+            // Their default priority and their `created_at`, the start of this transaction,
+            // keep the read of the queue's index to the rows this transaction inserted.
             let updated = sqlx::query(
-                "UPDATE underway.task SET timeout = $3::float8 * interval '1 second'
-                 WHERE task_queue_name = $4 AND state = 'pending'
+                "UPDATE underway.task SET timeout = $2::float8 * interval '1 second'
+                 WHERE task_queue_name = $3 AND state = 'pending'
                    AND priority = 0 AND created_at = now()
-                   AND input -> 'step_input' ->> 'organization_id' = $1::uuid::text
-                   AND input -> 'step_input' ->> 'transition_id' = $2::uuid::text
-                   AND xmin = pg_current_xact_id()::xid",
+                   AND input ->> 'job_id' = ANY($1::uuid[]::text[])",
             )
-            .bind(input.organization_id)
-            .bind(input.transition_id)
+            .bind(jobs)
             .bind(self.execution_budget.as_secs_f64())
             .bind(STAGE_ENTRY_JOB)
             .execute(connection)
             .await?;
-            if updated.rows_affected() != 1 {
+            if updated.rows_affected() != inputs.len() as u64 {
                 return Err(DbError::Query(
                     "stage entry queue task missing or duplicated".into(),
                 ));
@@ -196,6 +198,14 @@ impl StageEntryQueue for ProtectedStageEntryDispatch {
     ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>> {
         ProtectedStageEntryQueue.enqueue(connection, input)
     }
+
+    fn enqueue_all<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        inputs: &'a [StageEntryInput],
+    ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>> {
+        ProtectedStageEntryQueue.enqueue_all(connection, inputs)
+    }
 }
 
 impl StageEntryRecovery for ProtectedStageEntryDispatch {
@@ -216,6 +226,19 @@ impl StageEntryDispatch for ProtectedStageEntryDispatch {
         purpose: StageEntryPurpose,
     ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>> {
         Box::pin(async move { self.producer.authorize(connection, *input, purpose).await })
+    }
+
+    fn authorize_all<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        inputs: &'a [StageEntryInput],
+        purpose: StageEntryPurpose,
+    ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>> {
+        Box::pin(async move {
+            self.producer
+                .authorize_all(connection, inputs, purpose)
+                .await
+        })
     }
 }
 

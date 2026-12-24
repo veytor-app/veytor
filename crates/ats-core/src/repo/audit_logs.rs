@@ -18,6 +18,15 @@ INSERT INTO audit_logs (
     id, organization_id, business_unit_id, actor, action, subject, details, trace_id, occurred_at
 ) VALUES ($2, $1, $3, $4::jsonb, $5, $6::jsonb, $7::jsonb, $8, to_timestamp($9::float8 / 1000000))";
 
+const INSERT_MANY: &str = "\
+INSERT INTO audit_logs (
+    id, organization_id, business_unit_id, actor, action, subject, details, trace_id, occurred_at
+) SELECT e.id, $1, e.unit, e.actor::jsonb, e.action, e.subject::jsonb, e.details::jsonb, e.trace_id,
+         to_timestamp(e.occurred_at::float8 / 1000000)
+FROM unnest($2::uuid[], $3::uuid[], $4::text[], $5::text[], $6::text[], $7::text[], $8::text[],
+            $9::bigint[])
+     AS e(id, unit, actor, action, subject, details, trace_id, occurred_at)";
+
 const LIST: &str = "\
 SELECT id, business_unit_id, actor::text AS actor, action, subject::text AS subject,
        details::text AS details, trace_id,
@@ -33,12 +42,70 @@ ORDER BY occurred_at DESC, id DESC
 LIMIT $7";
 
 /// The queries of this module, for the REL-01 test.
-pub const QUERIES: [&str; 2] = [INSERT, LIST];
+pub const QUERIES: [&str; 3] = [INSERT, INSERT_MANY, LIST];
 
 /// Appends one row to the trail of the transaction's organization. Returns its ID.
 pub async fn append(tx: &mut TenantTx, entry: &NewAuditEntry) -> Result<AuditLogId, DbError> {
     let organization_id = tx.organization_id();
     insert(tx.conn(), organization_id, entry).await
+}
+
+/// [`append`] for several rows, in one statement.
+pub async fn append_all(tx: &mut TenantTx, entries: &[NewAuditEntry]) -> Result<(), DbError> {
+    record_query(INSERT_MANY);
+    sqlx::query(INSERT_MANY)
+        .bind(tx.organization_id().as_uuid())
+        .bind(
+            entries
+                .iter()
+                .map(|_| AuditLogId::new().as_uuid())
+                .collect::<Vec<_>>(),
+        )
+        .bind(
+            entries
+                .iter()
+                .map(|e| e.business_unit_id.map(BusinessUnitId::as_uuid))
+                .collect::<Vec<_>>(),
+        )
+        .bind(
+            entries
+                .iter()
+                .map(|e| e.actor.to_json().to_string())
+                .collect::<Vec<_>>(),
+        )
+        .bind(
+            entries
+                .iter()
+                .map(|e| e.event.action().as_str())
+                .collect::<Vec<_>>(),
+        )
+        .bind(
+            entries
+                .iter()
+                .map(|e| e.subject.to_json().to_string())
+                .collect::<Vec<_>>(),
+        )
+        .bind(
+            entries
+                .iter()
+                .map(|e| e.event.details().to_string())
+                .collect::<Vec<_>>(),
+        )
+        .bind(
+            entries
+                .iter()
+                .map(|e| e.trace_id.as_ref().map(|id| id.as_str().to_owned()))
+                .collect::<Vec<_>>(),
+        )
+        .bind(
+            entries
+                .iter()
+                .map(|e| micros(e.occurred_at))
+                .collect::<Vec<_>>(),
+        )
+        .execute(tx.conn())
+        .await?;
+    Ok(())
 }
 
 /// [`append`] for a named system-scope function that already knows the organization.

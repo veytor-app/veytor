@@ -6,6 +6,7 @@ import {
   CalendarClock,
   ChartColumn,
   Cpu,
+  FileSignature,
   FileText,
   Inbox,
   KanbanSquare,
@@ -24,6 +25,7 @@ import {
 
 import type { PageAccess } from "@/lib/access";
 import type { EnterpriseModule } from "@/lib/license";
+import { OFFERS_PAGE_ACCESS } from "@/lib/offers/api";
 
 type NavLabelKey = `nav.${
   | "overview"
@@ -32,6 +34,7 @@ type NavLabelKey = `nav.${
   | "pipeline"
   | "interviews"
   | "analytics"
+  | "offers"
   | "inbox"
   | "documents"
   | "referrals"
@@ -92,6 +95,7 @@ export const WORKSPACE_NAV: readonly NavItem[] = [
     access: { unit: "interviews.feedback.write" },
   },
   { labelKey: "nav.analytics", to: "/analytics", testId: "nav-analytics", icon: ChartColumn, access: ANALYTICS_ACCESS },
+  { labelKey: "nav.offers", to: "/offers", testId: "nav-offers", icon: FileSignature, access: OFFERS_PAGE_ACCESS },
   { labelKey: "nav.inbox", to: "/inbox", testId: "nav-inbox", icon: Inbox },
   { labelKey: "nav.documents", to: "/documents", testId: "nav-documents", icon: FileText },
   {

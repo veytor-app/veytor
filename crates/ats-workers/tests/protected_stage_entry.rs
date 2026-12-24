@@ -533,6 +533,65 @@ async fn a_restricted_serving_login_enqueues_delivers_and_recovers_stage_entry_w
         .unwrap();
     assert!(runs.iter().all(|run| run.status == "sent") && runs.len() == 1);
     tx.commit().await.unwrap();
+    // A bulk move records its permits and enqueues its tasks in set-based statements.
+    ats_core::jobs::testing::set_job_status(&owner, job, ats_core::jobs::JobStatus::Open, now)
+        .await;
+    let mut items = Vec::new();
+    for email in ["second@example.test", "third@example.test"] {
+        let candidate = testing::insert_candidate(
+            &owner,
+            organization,
+            unit,
+            user,
+            "Another Candidate",
+            email,
+            now,
+        )
+        .await;
+        let mut tx = testing::tenant_tx(&serving, organization).await;
+        let application = applications::create(
+            &mut tx,
+            unit,
+            applications::Intake {
+                job,
+                candidate,
+                created_by: CreatedBy::User(user),
+                dispatch: applications::Dispatch::Enqueue,
+                source: "staff",
+                referral_link: None,
+                trace_id: None,
+                at: now,
+            },
+            &dispatch,
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        items.push(applications::MoveItem {
+            application,
+            from_stage: PipelineStageId::from_uuid(fixture.applied_stage_id),
+            expected_revision: 0,
+        });
+    }
+    let mut tx = testing::tenant_tx(&serving, organization).await;
+    applications::move_stage(
+        &mut tx,
+        unit,
+        applications::Move {
+            job: Some(job),
+            to_stage: target,
+            items,
+            moved_by: CreatedBy::User(user),
+            trace_id: None,
+            at: now,
+        },
+        &dispatch,
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    // One task of the first move, one of each intake, and one of each moved application.
+    assert_eq!(tasks(owner.clone()).await, 5);
     serving.close().await;
     owner.close().await;
 }

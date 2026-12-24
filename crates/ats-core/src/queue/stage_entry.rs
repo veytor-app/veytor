@@ -70,19 +70,37 @@ impl StageEntryProducer {
         input: StageEntryInput,
         purpose: StageEntryPurpose,
     ) -> Result<(), DbError> {
+        self.authorize_all(connection, &[input], purpose).await
+    }
+
+    /// [`Self::authorize`] for several transitions: two statements for any number.
+    pub async fn authorize_all(
+        &self,
+        connection: &mut PgConnection,
+        inputs: &[StageEntryInput],
+        purpose: StageEntryPurpose,
+    ) -> Result<(), DbError> {
         let (transaction, login): (String, String) =
             sqlx::query_as("SELECT pg_current_xact_id()::text, session_user::text")
                 .fetch_one(&mut *connection)
                 .await?;
-        let proof = self.proof(&login, input, purpose, &transaction);
-        sqlx::query("SELECT queue_runtime.authorize_stage_entry($1,$2,$3,$4,$5)")
-            .bind(input.organization_id)
-            .bind(input.transition_id)
-            .bind(purpose.as_str())
-            .bind(self.generation)
-            .bind(proof.as_slice())
-            .execute(connection)
-            .await?;
+        let organizations: Vec<_> = inputs.iter().map(|i| i.organization_id).collect();
+        let transitions: Vec<_> = inputs.iter().map(|i| i.transition_id).collect();
+        let proofs: Vec<_> = inputs
+            .iter()
+            .map(|input| self.proof(&login, *input, purpose, &transaction).to_vec())
+            .collect();
+        sqlx::query(
+            "SELECT queue_runtime.authorize_stage_entry(i.organization, i.transition, $3, $4, i.proof)
+             FROM unnest($1::uuid[], $2::uuid[], $5::bytea[]) AS i(organization, transition, proof)",
+        )
+        .bind(organizations)
+        .bind(transitions)
+        .bind(purpose.as_str())
+        .bind(self.generation)
+        .bind(proofs)
+        .execute(connection)
+        .await?;
         Ok(())
     }
 
@@ -148,6 +166,26 @@ mod tests {
 pub struct ProtectedStageEntryQueue;
 
 impl StageEntryQueue for ProtectedStageEntryQueue {
+    fn enqueue_all<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        inputs: &'a [StageEntryInput],
+    ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>> {
+        Box::pin(async move {
+            let organizations: Vec<_> = inputs.iter().map(|i| i.organization_id).collect();
+            let transitions: Vec<_> = inputs.iter().map(|i| i.transition_id).collect();
+            sqlx::query(
+                "SELECT queue_runtime.enqueue_stage_entry(i.organization, i.transition)
+                 FROM unnest($1::uuid[], $2::uuid[]) AS i(organization, transition)",
+            )
+            .bind(organizations)
+            .bind(transitions)
+            .execute(connection)
+            .await?;
+            Ok(())
+        })
+    }
+
     fn enqueue<'a>(
         &'a self,
         connection: &'a mut PgConnection,

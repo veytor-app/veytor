@@ -32,6 +32,10 @@ env:
   S3_REGION: us-east-1
   AWS_ACCESS_KEY_ID: veytor-ci
   AWS_SECRET_ACCESS_KEY: veytor-ci-throwaway
+  # The test S3 server and PostgreSQL share the runner's disk with the build, and every
+  # integration test file is its own statically linked binary. Line tables keep file and line in
+  # panics and backtraces at a fraction of the size of full debug info.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
 jobs:
   # Classifies the change. `code` is `false` only for a PR whose every changed path is under docs/
@@ -142,6 +146,10 @@ jobs:
         image: axllent/mailpit@sha256:23a2ef85bc50853ab3093645d1d64679afd8887e89da5e48a88940c172591a4e # v1.34.0
         ports: ["1025:1025", "8025:8025"]
     steps:
+      # The free disk space at the start, before the build and after the tests: the test S3
+      # server and PostgreSQL share the runner's disk with the build.
+      - name: Disk space at the start of the job
+        run: df -h
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Records which commit and tree this job tested. On a pull request the checkout is GitHub's
       # test merge of the head with `main`, so the tree equals the head's own tree only while the
@@ -224,6 +232,8 @@ jobs:
       - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-nextest@0.9.152
+      - name: Disk space before the build
+        run: df -h
       - if: matrix.part == 1
         run: cargo fmt --all -- --check
       - if: matrix.part == 1
@@ -231,6 +241,15 @@ jobs:
       - run: cargo nextest run --workspace --exclude ats-ee --no-default-features --partition slice:${{ matrix.part }}/${{ strategy.job-total }}
       - if: matrix.part == 1
         run: cargo test --doc --workspace --exclude ats-ee --no-default-features
+      - name: Disk space after the tests
+        if: always()
+        run: df -h
+      # Only adds output: what the test S3 server logged and how full the disk is.
+      - name: Test S3 log and disk space on failure
+        if: failure()
+        run: &s3-failure-output |
+          docker logs --tail 200 s3 2>&1 || echo "no log: the test S3 container is not there"
+          df -h
 
   rust-ee-check:
     name: Rust Enterprise Edition (--all-features)
@@ -259,6 +278,8 @@ jobs:
       S3_BUCKET: veytor-test-ci-ee
     services: *test-services
     steps:
+      - name: Disk space at the start of the job
+        run: df -h
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Record the tested commit and tree
         env: *tested-tree-env
@@ -287,11 +308,19 @@ jobs:
       - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-nextest@0.9.152
+      - name: Disk space before the build
+        run: df -h
       - if: matrix.part == 1
         run: cargo clippy --workspace --all-features --all-targets -- -D warnings
       - run: cargo nextest run --workspace --all-features --partition slice:${{ matrix.part }}/${{ strategy.job-total }}
       - if: matrix.part == 1
         run: cargo test --doc --workspace --all-features
+      - name: Disk space after the tests
+        if: always()
+        run: df -h
+      - name: Test S3 log and disk space on failure
+        if: failure()
+        run: *s3-failure-output
 
   license-audit:
     name: License & Dependency Audit (cargo-deny)
@@ -494,3 +523,6 @@ jobs:
             frontend/playwright-report/
           retention-days: 7
           if-no-files-found: ignore
+      - name: Test S3 log and disk space on failure
+        if: failure()
+        run: *s3-failure-output

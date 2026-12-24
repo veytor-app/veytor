@@ -29,6 +29,7 @@ const NAMESPACES = [
   "auth",
   "privacy",
   "errors",
+  "offers",
   "locale",
   "theme",
   "analytics",

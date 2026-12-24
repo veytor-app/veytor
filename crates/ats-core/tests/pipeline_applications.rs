@@ -2144,3 +2144,126 @@ async fn live_poll_never_passes_an_uncommitted_writer_and_replay_keeps_the_front
     assert!(empty.events.is_empty());
     assert_eq!(empty.frontier, poll.horizon);
 }
+
+thread_local! {
+    /// The statements SQLx ran on this thread; a `tokio::test` runs on one thread.
+    static STATEMENTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+struct CountStatements;
+
+/// The catalog reads SQLx runs when a connection first meets a database type. Which pooled
+/// connection a move gets decides whether they run, so they are not statements of the move.
+const TYPE_LOOKUPS: [&str; 3] = [
+    "SELECT $1::regtype::oid",
+    "SELECT oid::regtype::text, typtype",
+    "SELECT attname, atttypid FROM",
+];
+
+#[derive(Default)]
+struct TypeLookup(bool);
+
+impl tracing::field::Visit for TypeLookup {
+    fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+        self.0 |= field.name() == "summary"
+            && TYPE_LOOKUPS.iter().any(|lookup| value.starts_with(lookup));
+    }
+
+    fn record_debug(&mut self, _: &tracing::field::Field, _: &dyn std::fmt::Debug) {}
+}
+
+impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for CountStatements {
+    fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
+        if event.metadata().target() == "sqlx::query" {
+            let mut lookup = TypeLookup::default();
+            event.record(&mut lookup);
+            if !lookup.0 {
+                STATEMENTS.set(STATEMENTS.get() + 1);
+            }
+        }
+    }
+}
+
+/// Creates `count` released applications in the first stage, bulk moves them to a stage with
+/// automations, and returns the number of statements the move ran.
+async fn statements_of_a_bulk_move(count: usize) -> usize {
+    use tracing_subscriber::layer::SubscriberExt as _;
+
+    // Global, because a scoped subscriber races the tests that run beside this one for the
+    // cached interest of SQLx's event.
+    static SUBSCRIBE: std::sync::Once = std::sync::Once::new();
+    SUBSCRIBE.call_once(|| {
+        tracing::subscriber::set_global_default(
+            tracing_subscriber::registry().with(CountStatements),
+        )
+        .expect("no other test in this binary sets the global subscriber");
+    });
+
+    let world = World::new().await;
+    jobs::testing::set_job_status(&world.pool, world.job(), JobStatus::Open, before()).await;
+    world
+        .configure(
+            world.fixture.interview_stage_id,
+            vec![candidate_email(), notification(vec![world.user])],
+        )
+        .await;
+    let mut items = Vec::new();
+    for index in 0..count {
+        let candidate = testing::insert_candidate(
+            &world.pool,
+            world.org,
+            world.unit,
+            world.user,
+            "Moved",
+            &format!("moved-{index}@example.test"),
+            before(),
+        )
+        .await;
+        let mut tx = testing::tenant_tx(&world.pool, world.org).await;
+        let application = applications::create(
+            &mut tx,
+            world.unit,
+            Intake {
+                job: world.job(),
+                candidate,
+                created_by: CreatedBy::User(world.user),
+                dispatch: Dispatch::Enqueue,
+                source: "staff",
+                referral_link: None,
+                trace_id: None,
+                at: before(),
+            },
+            &world.queue,
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        items.push(MoveItem {
+            application,
+            from_stage: PipelineStageId::from_uuid(world.fixture.applied_stage_id),
+            expected_revision: 0,
+        });
+    }
+    let mut batch = world.movement(world.fixture.application_id);
+    batch.job = Some(world.job());
+    batch.items = items;
+    let queued = world.queue_count().await;
+
+    let mut tx = testing::tenant_tx(&world.pool, world.org).await;
+    let ran_before = STATEMENTS.get();
+    applications::move_stage(&mut tx, world.unit, batch, &world.queue)
+        .await
+        .unwrap();
+    let statements = STATEMENTS.get() - ran_before;
+    tx.commit().await.unwrap();
+    assert_eq!(world.queue_count().await - queued, count);
+    statements
+}
+
+#[tokio::test]
+async fn a_bulk_move_runs_the_same_number_of_statements_for_any_number_of_applications() {
+    let few = statements_of_a_bulk_move(2).await;
+    let many = statements_of_a_bulk_move(12).await;
+    assert!(few > 0, "no statement was observed");
+    assert_eq!(many, few);
+}

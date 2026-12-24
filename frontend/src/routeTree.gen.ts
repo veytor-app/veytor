@@ -17,6 +17,7 @@ import { Route as AppAnalyticsRouteImport } from './routes/_app/analytics'
 import { Route as AppDocumentsRouteImport } from './routes/_app/documents'
 import { Route as AppInboxRouteImport } from './routes/_app/inbox'
 import { Route as AppInterviewsRouteImport } from './routes/_app/interviews'
+import { Route as AppOffersRouteImport } from './routes/_app/offers'
 import { Route as AppPipelineRouteImport } from './routes/_app/pipeline'
 import { Route as AppReferralsRouteImport } from './routes/_app/referrals'
 import { Route as AppSettingsRouteRouteImport } from './routes/_app/settings/route'
@@ -95,6 +96,11 @@ const AppInboxRoute = AppInboxRouteImport.update({
 const AppInterviewsRoute = AppInterviewsRouteImport.update({
   id: '/interviews',
   path: '/interviews',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppOffersRoute = AppOffersRouteImport.update({
+  id: '/offers',
+  path: '/offers',
   getParentRoute: () => AppRoute,
 } as any)
 const AppPipelineRoute = AppPipelineRouteImport.update({
@@ -324,6 +330,7 @@ export interface FileRoutesByFullPath {
   '/documents': typeof AppDocumentsRoute
   '/inbox': typeof AppInboxRoute
   '/interviews': typeof AppInterviewsRoute
+  '/offers': typeof AppOffersRoute
   '/pipeline': typeof AppPipelineRoute
   '/referrals': typeof AppReferralsRoute
   '/auth/accept-invitation': typeof AuthAcceptInvitationRoute
@@ -370,6 +377,7 @@ export interface FileRoutesByTo {
   '/documents': typeof AppDocumentsRoute
   '/inbox': typeof AppInboxRoute
   '/interviews': typeof AppInterviewsRoute
+  '/offers': typeof AppOffersRoute
   '/pipeline': typeof AppPipelineRoute
   '/referrals': typeof AppReferralsRoute
   '/auth/accept-invitation': typeof AuthAcceptInvitationRoute
@@ -419,6 +427,7 @@ export interface FileRoutesById {
   '/_app/documents': typeof AppDocumentsRoute
   '/_app/inbox': typeof AppInboxRoute
   '/_app/interviews': typeof AppInterviewsRoute
+  '/_app/offers': typeof AppOffersRoute
   '/_app/pipeline': typeof AppPipelineRoute
   '/_app/referrals': typeof AppReferralsRoute
   '/auth/accept-invitation': typeof AuthAcceptInvitationRoute
@@ -471,6 +480,7 @@ export interface FileRouteTypes {
     | '/documents'
     | '/inbox'
     | '/interviews'
+    | '/offers'
     | '/pipeline'
     | '/referrals'
     | '/auth/accept-invitation'
@@ -517,6 +527,7 @@ export interface FileRouteTypes {
     | '/documents'
     | '/inbox'
     | '/interviews'
+    | '/offers'
     | '/pipeline'
     | '/referrals'
     | '/auth/accept-invitation'
@@ -565,6 +576,7 @@ export interface FileRouteTypes {
     | '/_app/documents'
     | '/_app/inbox'
     | '/_app/interviews'
+    | '/_app/offers'
     | '/_app/pipeline'
     | '/_app/referrals'
     | '/auth/accept-invitation'
@@ -670,6 +682,13 @@ declare module '@tanstack/react-router' {
       path: '/interviews'
       fullPath: '/interviews'
       preLoaderRoute: typeof AppInterviewsRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/offers': {
+      id: '/_app/offers'
+      path: '/offers'
+      fullPath: '/offers'
+      preLoaderRoute: typeof AppOffersRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/pipeline': {
@@ -993,6 +1012,7 @@ interface AppRouteChildren {
   AppDocumentsRoute: typeof AppDocumentsRoute
   AppInboxRoute: typeof AppInboxRoute
   AppInterviewsRoute: typeof AppInterviewsRoute
+  AppOffersRoute: typeof AppOffersRoute
   AppPipelineRoute: typeof AppPipelineRoute
   AppReferralsRoute: typeof AppReferralsRoute
   AppIndexRoute: typeof AppIndexRoute
@@ -1012,6 +1032,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppDocumentsRoute: AppDocumentsRoute,
   AppInboxRoute: AppInboxRoute,
   AppInterviewsRoute: AppInterviewsRoute,
+  AppOffersRoute: AppOffersRoute,
   AppPipelineRoute: AppPipelineRoute,
   AppReferralsRoute: AppReferralsRoute,
   AppIndexRoute: AppIndexRoute,

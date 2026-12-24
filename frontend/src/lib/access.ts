@@ -42,17 +42,20 @@ export type UnitPermission =
   | "candidates.pii.read"
   | "interviews.feedback.write"
   | "screening.read"
+  | "offers.read"
+  | "offers.manage"
+  | "offers.approve"
   | "analytics.read";
 
 /**
- * What a page needs: an organization permission, any one of several, a permission in the active
- * business unit, or, for a page that covers several units, a permission in any of them or an
- * organization permission.
+ * What a page needs: an organization permission, any one of several, or a permission in the active
+ * business unit. `orAnyUnit` also opens a page that spans units to a holder of that permission in
+ * any unit. `anyUnit` with `orOrg` is a page that never follows the active unit.
  */
 export type PageAccess =
   | { org: OrgPermission }
   | { anyOrg: readonly OrgPermission[] }
-  | { unit: UnitPermission }
+  | { unit: UnitPermission; orAnyUnit?: UnitPermission }
   | { anyUnit: UnitPermission; orOrg: OrgPermission };
 
 export function hasOrgPermission(me: Session | undefined, permission: OrgPermission): boolean {
@@ -82,11 +85,16 @@ export function canAccess(
   if ("anyOrg" in access) {
     return access.anyOrg.some((permission) => hasOrgPermission(me, permission));
   }
-  if ("anyUnit" in access) {
-    const units = Object.keys(me?.permissions.business_units ?? {});
-    return hasOrgPermission(me, access.orOrg) || units.some((unit) => hasUnitPermission(me, unit, access.anyUnit));
+  if ("org" in access) {
+    return hasOrgPermission(me, access.org);
   }
-  return "org" in access ? hasOrgPermission(me, access.org) : hasUnitPermission(me, activeBusinessUnitId, access.unit);
+  const inAnyUnit = (permission: UnitPermission) =>
+    Object.keys(me?.permissions.business_units ?? {}).some((id) => hasUnitPermission(me, id, permission));
+  if ("anyUnit" in access) {
+    return hasOrgPermission(me, access.orOrg) || inAnyUnit(access.anyUnit);
+  }
+  const { unit, orAnyUnit } = access;
+  return hasUnitPermission(me, activeBusinessUnitId, unit) || (orAnyUnit !== undefined && inAnyUnit(orAnyUnit));
 }
 
 /**

@@ -69,11 +69,18 @@ const INSERT_TRANSITION: &str = "
 INSERT INTO stage_transitions (id, organization_id, business_unit_id, job_id, application_id,
     from_stage_id, to_stage_id, moved_by, moved_at, bulk_move_id)
 VALUES ($4, $1, $2, $3, $5, $6, $7, $8, (to_timestamp($9::bigint / 1000000) + ($9 % 1000000) * interval '1 microsecond'), $10)";
+const INSERT_TRANSITIONS: &str = "
+INSERT INTO stage_transitions (id, organization_id, business_unit_id, job_id, application_id,
+    from_stage_id, to_stage_id, moved_by, moved_at, bulk_move_id)
+SELECT moved.id, $1, $2, $3, moved.application_id, moved.from_stage_id, $7, $8,
+       (to_timestamp($9::bigint / 1000000) + ($9 % 1000000) * interval '1 microsecond'), $10
+FROM unnest($4::uuid[], $5::uuid[], $6::uuid[]) AS moved(id, application_id, from_stage_id)";
 const SET_ACTIVITY: &str = "
 UPDATE candidates
-SET last_activity_at = to_timestamp($4::float8 / 1000000),
-    retention_until = to_timestamp($5::float8 / 1000000)
-WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3";
+SET last_activity_at = to_timestamp(activity.at::float8 / 1000000),
+    retention_until = to_timestamp(activity.retention_until::float8 / 1000000)
+FROM unnest($3::uuid[], $4::bigint[], $5::bigint[]) AS activity(candidate_id, at, retention_until)
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = activity.candidate_id";
 const RELEASE: &str = "
 UPDATE applications SET automations_held = false, updated_at = to_timestamp($4::float8 / 1000000)
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3 AND automations_held";
@@ -198,19 +205,30 @@ pub(crate) async fn append_transition(
     Ok(id)
 }
 
+pub(crate) struct Activity {
+    pub candidate: CandidateId,
+    pub at: Timestamp,
+    pub retention_until: Timestamp,
+}
+
+/// One statement for any number of candidates. The caller holds their locks.
 pub(crate) async fn set_activity(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
-    candidate: CandidateId,
-    at: Timestamp,
-    retention_until: Timestamp,
+    activities: &[Activity],
 ) -> Result<(), DbError> {
+    let candidates: Vec<_> = activities.iter().map(|a| a.candidate.as_uuid()).collect();
+    let at: Vec<_> = activities.iter().map(|a| micros(a.at)).collect();
+    let until: Vec<_> = activities
+        .iter()
+        .map(|a| micros(a.retention_until))
+        .collect();
     sqlx::query(&tenant_sql(SET_ACTIVITY))
         .bind(tx.organization_id().as_uuid())
         .bind(unit.as_uuid())
-        .bind(candidate.as_uuid())
-        .bind(micros(at))
-        .bind(micros(retention_until))
+        .bind(candidates)
+        .bind(at)
+        .bind(until)
         .execute(tx.conn())
         .await?;
     Ok(())
@@ -291,10 +309,11 @@ pub struct BoardColumn {
 }
 
 /// The exact count of each stage of the job: the sum of its stored changes (ADR 0008 §6), never
-/// an aggregate over `applications`.
+/// an aggregate over `applications`. Materialized: row-level security makes the planner expect
+/// one stage, so it would otherwise run the sum again for each stage.
 macro_rules! stage_counts_cte {
     () => {
-        "counts AS (
+        "counts AS MATERIALIZED (
          SELECT stage_id, sum(delta)::bigint AS application_count
          FROM pipeline_stage_count_entries
          WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND job_id = $3
@@ -590,6 +609,7 @@ pub(crate) async fn lock_target(
 
 /// Moves every application of `applications` in one statement, so the stored stage counts gain
 /// one row per stage, not one per application (ADR 0008 §6).
+/// The caller holds the application locks.
 pub(crate) async fn move_to(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
@@ -608,6 +628,46 @@ pub(crate) async fn move_to(
         .execute(tx.conn())
         .await?;
     Ok(())
+}
+
+pub(crate) struct Transitions<'a> {
+    pub job: JobId,
+    /// Each application and the stage it leaves.
+    pub applications: &'a [(Uuid, Uuid)],
+    pub to: Uuid,
+    pub actor: &'a Value,
+    pub at: Timestamp,
+    pub bulk_move: Option<Uuid>,
+}
+
+/// Appends one transition per application, in one statement. The returned IDs are in the order
+/// of the applications.
+pub(crate) async fn append_transitions(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    new: Transitions<'_>,
+) -> Result<Vec<StageTransitionId>, DbError> {
+    let ids: Vec<_> = new
+        .applications
+        .iter()
+        .map(|_| StageTransitionId::new())
+        .collect();
+    let (applications, from): (Vec<_>, Vec<_>) = new.applications.iter().copied().unzip();
+    record_query(INSERT_TRANSITIONS);
+    sqlx::query(INSERT_TRANSITIONS)
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(new.job.as_uuid())
+        .bind(ids.iter().map(|id| id.as_uuid()).collect::<Vec<_>>())
+        .bind(applications)
+        .bind(from)
+        .bind(new.to)
+        .bind(new.actor)
+        .bind(micros(new.at))
+        .bind(new.bulk_move)
+        .execute(tx.conn())
+        .await?;
+    Ok(ids)
 }
 
 mod search;

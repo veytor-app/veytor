@@ -138,6 +138,9 @@ pub async fn receive_whatsapp_webhook(
         })?;
     match applied {
         Ingest::Accepted => Ok(StatusCode::OK),
+        Ingest::ResultPending => Err(ApiError::service_unavailable(
+            "a receipt arrived before the result of its send",
+        )),
         Ingest::Fenced => Err(ApiError::WebhookSignatureInvalid),
     }
 }
