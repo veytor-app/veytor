@@ -335,13 +335,19 @@ impl WorkerSettings {
 }
 
 /// The connections the started jobs hold while idle: two notification listeners per job's
-/// worker (up to 21 jobs), and an advisory lock and a listener per scheduler of a scheduled job (11).
-pub const IDLE_CONNECTIONS: u32 = 2 * 21 + 2 * 11;
+/// worker (up to 23 jobs), and an advisory lock and a listener per scheduler of a scheduled job (11).
+pub const IDLE_CONNECTIONS: u32 = 2 * 23 + 2 * 11;
 
 /// The size of the workers' own pool: the idle connections, and as many again as the API's
 /// default pool for the tasks that run.
 pub const POOL_CONNECTIONS: u32 =
     IDLE_CONNECTIONS + ats_core::config::DatabaseSettings::DEFAULT_MAX_CONNECTIONS;
+
+// A running resume task holds two connections of the workers' pool. Some stay for the other jobs.
+const _: () = assert!(
+    2 * (resume_jobs::PARSE_CONCURRENCY + resume_jobs::PURGE_CONCURRENCY)
+        < ats_core::config::DatabaseSettings::DEFAULT_MAX_CONNECTIONS as usize
+);
 
 /// The running workers, one per job.
 pub struct Workers {
@@ -361,6 +367,7 @@ pub struct Workers {
     webhook_queue: webhooks::DispatchQueue,
     resumes: Option<resume_jobs::ResumeWorkers>,
     handles: Vec<JobHandle>,
+    capped: Vec<resume_jobs::CappedWorker>,
 }
 
 impl std::fmt::Debug for Workers {
@@ -381,9 +388,11 @@ impl std::fmt::Debug for Workers {
                     PIPELINE_COUNTS_FOLD_JOB,
                     fast_apply_jobs::UPLOAD_SWEEP_JOB,
                     fast_apply_jobs::CONFIRMATION_EMAIL_JOB,
+                    ats_core::queue::PARSE_RESUME_QUEUE,
+                    ats_core::queue::PURGE_AI_DERIVED_QUEUE,
                 ],
             )
-            .field("running", &self.handles.len())
+            .field("running", &(self.handles.len() + self.capped.len()))
             .finish()
     }
 }
@@ -593,9 +602,10 @@ impl Workers {
             handles.extend(jobs.start());
         }
         handles.extend(webhook_handles.into_iter().flatten());
-        if let Some(jobs) = &resumes {
-            handles.extend(jobs.start());
-        }
+        let capped = resumes
+            .iter()
+            .flat_map(resume_jobs::ResumeWorkers::start)
+            .collect();
         Ok(Self {
             pool: workers_pool,
             noop,
@@ -613,6 +623,7 @@ impl Workers {
             webhook_queue,
             resumes,
             handles,
+            capped,
         })
     }
 
@@ -689,6 +700,11 @@ impl Workers {
         let mut first_error = None;
         for handle in self.handles {
             if let Err(err) = handle.shutdown().await {
+                first_error.get_or_insert(err);
+            }
+        }
+        for worker in self.capped {
+            if let Err(err) = worker.shutdown().await {
                 first_error.get_or_insert(err);
             }
         }

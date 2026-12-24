@@ -1322,6 +1322,7 @@ async fn a_send_recorded_while_its_receipt_is_read_still_opts_out() {
             delivery: &queue,
             turns: &turns,
             page_key: &world.fixture.page_key,
+            resumes: ats_core::testing::resumes::unread_hooks(),
         };
         let delivery = tokio::sync::Mutex::new(Some(delivery));
         let record = || -> BoxFuture<'_, ()> {

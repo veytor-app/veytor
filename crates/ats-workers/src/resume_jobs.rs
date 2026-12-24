@@ -15,14 +15,23 @@ use ats_core::queue::{
 use ats_core::resumes::job::{Extracted, ExtractionFailure, ResumeJobs, TextExtractor};
 use ats_core::resumes::{Extractor, ParseFailureCode};
 use sqlx::{PgConnection, PgPool};
-use underway::job::JobHandle;
 use underway::task::RetryPolicy;
-use underway::{Job, To};
+use underway::task::Task;
+use underway::{Job, To, Worker};
 
 use crate::extraction::{ChildError, ExtractError, Launcher};
 
 /// The argument that makes the server binary an extraction child, followed by the format.
 pub const EXTRACT_COMMAND: &str = "extract";
+
+/// The parses one server runs at a time. Underway holds a connection of the workers' pool for
+/// the whole task, the provider call included, and the job needs a second one to claim,
+/// authorize, and finalize. So this stays well below the connections the pool has to spare,
+/// whatever the number of CPUs.
+pub const PARSE_CONCURRENCY: usize = 3;
+
+/// The purges one server runs at a time, for the same reason.
+pub const PURGE_CONCURRENCY: usize = 1;
 
 /// What the resume jobs need besides what every worker has.
 #[derive(Clone)]
@@ -191,6 +200,33 @@ fn retry(error: ats_core::resumes::job::Retry) -> underway::task::Error {
     underway::task::Error::Retryable(error.to_string())
 }
 
+/// A job's worker with a concurrency limit, which [`Job::start`] cannot set: its own limit is
+/// the number of CPUs. The resume jobs have no schedule, so they need no scheduler.
+pub(crate) struct CappedWorker {
+    stop: Box<dyn FnOnce() + Send + Sync>,
+    run: tokio::task::JoinHandle<Result<(), underway::job::Error>>,
+}
+
+impl CappedWorker {
+    fn start<T>(mut worker: Worker<T>, limit: usize) -> Self
+    where
+        T: Task + Sync + 'static,
+    {
+        worker.set_concurrency_limit(limit);
+        let stopping = worker.clone();
+        Self {
+            stop: Box::new(move || stopping.shutdown()),
+            run: tokio::spawn(async move { worker.run().await.map_err(Into::into) }),
+        }
+    }
+
+    /// Finishes the running tasks, then returns.
+    pub(crate) async fn shutdown(self) -> Result<(), underway::job::Error> {
+        (self.stop)();
+        self.run.await?
+    }
+}
+
 /// The running resume jobs.
 pub struct ResumeWorkers {
     queues: ResumeQueues,
@@ -239,8 +275,11 @@ impl ResumeWorkers {
         })
     }
 
-    pub(crate) fn start(&self) -> [JobHandle; 2] {
-        [self.parse.start(), self.purge.start()]
+    pub(crate) fn start(&self) -> [CappedWorker; 2] {
+        [
+            CappedWorker::start(self.parse.worker(), PARSE_CONCURRENCY),
+            CappedWorker::start(self.purge.worker(), PURGE_CONCURRENCY),
+        ]
     }
 
     /// The producers, for the request handlers.

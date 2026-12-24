@@ -357,6 +357,27 @@ async fn an_answer_no_profile_fits_fails_the_parse_with_one_record() {
     assert!(!details.contains("CANARY"));
 }
 
+/// PostgreSQL refuses a NUL in `jsonb`: the answer must be refused, not stored and lost.
+#[tokio::test]
+async fn an_answer_with_a_control_character_ends_in_one_recorded_outcome() {
+    let f = fixture().await;
+    let document = f.document(RESUME, None).await;
+    f.consent(ConsentAction::Granted).await;
+    let queued = f.eligible(document).await;
+    let answer = r#"{"version":1,"positions":[],"skills":[{"name":"Ru\u0000st"}],"languages":[]}"#;
+    // The first answer and the repair attempt.
+    f.fake.script(FakeStep::Respond(answer.to_owned()));
+    f.fake.script(FakeStep::Respond(answer.to_owned()));
+
+    f.jobs.parse(queued[0]).await.expect("the job");
+
+    assert_eq!(f.status().await, "failed");
+    let code: String = f.sql("SELECT failure_code FROM resume_parses").await;
+    assert_eq!(code, "invalid_profile");
+    assert_eq!(f.count("ai.failed_after_call").await, 1);
+    assert_eq!(f.fake.requests().len(), 2);
+}
+
 #[tokio::test]
 async fn a_withdrawal_during_the_call_discards_the_profile() {
     let f = fixture().await;
