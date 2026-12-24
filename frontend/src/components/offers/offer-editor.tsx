@@ -77,6 +77,7 @@ export function OfferEditor({
   const members = useQuery(membersQuery(unit));
   const save = useMutation({
     mutationFn: (body: Parameters<typeof updateOffer>[2]) => updateOffer(unit, offer.id, body),
+    networkMode: "always",
     onSuccess: async () => {
       await refreshOffers(client);
       close();

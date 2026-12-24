@@ -23,6 +23,7 @@ use crate::repo;
 use crate::repo::llm_credentials::{KeyChange, NewLlmCredentials, StoredLlmCredentials};
 use crate::secret::Secret;
 use crate::secrets::{self, EncryptError, SecretContext, SecretKeys};
+use crate::talent::EmbeddingConfiguration;
 use crate::tenancy::{SystemTx, TenantScope, TenantTx};
 
 /// The table and column the key is stored in: part of its associated data.
@@ -405,7 +406,49 @@ impl DbCredentialResolver {
             model: stored.model,
             api_key,
             embedding_model: stored.embedding_model,
+            account_generation: Some(stored.account_generation),
         }))
+    }
+
+    /// The embedding configuration the organization of `tx` uses now, for a read that compares
+    /// stored vectors with it. `None` when it has none.
+    pub async fn embedding_configuration(
+        &self,
+        tx: &mut TenantTx,
+    ) -> Result<Option<EmbeddingConfiguration>, LlmError> {
+        let stored = repo::llm_credentials::get(tx).await?;
+        self.effective_embedding(tx.organization_id(), stored).await
+    }
+
+    /// The configuration fence (ADR 0012 section 1): [`Self::embedding_configuration`], and no
+    /// change of it commits before `tx` ends. A transaction that stores vectors, or a result
+    /// computed from them, takes it and discards what another configuration produced.
+    pub async fn lock_embedding_configuration(
+        &self,
+        tx: &mut TenantTx,
+    ) -> Result<Option<EmbeddingConfiguration>, LlmError> {
+        let stored = repo::llm_credentials::get_for_share(tx).await?;
+        self.effective_embedding(tx.organization_id(), stored).await
+    }
+
+    async fn effective_embedding(
+        &self,
+        organization_id: OrganizationId,
+        stored: Option<StoredLlmCredentials>,
+    ) -> Result<Option<EmbeddingConfiguration>, LlmError> {
+        if let Some(stored) = stored {
+            return Ok(stored.embedding_model.map(|model| EmbeddingConfiguration {
+                provider: stored.provider,
+                model,
+                endpoint: stored.base_url,
+                account_generation: Some(stored.account_generation),
+            }));
+        }
+        let Some(env) = &self.fallback else {
+            return Ok(None);
+        };
+        let config = env.resolve(organization_id.as_uuid()).await?;
+        Ok(config.as_ref().and_then(EmbeddingConfiguration::of))
     }
 
     fn decrypt(
@@ -600,6 +643,7 @@ mod tests {
 
     fn stored(provider: ProviderKind, base_url: Option<&str>, key: bool) -> StoredLlmCredentials {
         StoredLlmCredentials {
+            account_generation: uuid::Uuid::nil(),
             provider,
             base_url: base_url.map(str::to_owned),
             model: "m".to_owned(),

@@ -144,7 +144,7 @@
             "type": "integer"
           },
           "chain_version": {
-            "description": "The canonical encoding version (`1` = `talvoro.ai-audit.v1`).",
+            "description": "The canonical encoding version (`1` = `talvoro.ai-audit.v1`, `2` = `talvoro.ai-audit.v2`).",
             "format": "int32",
             "type": "integer"
           },
@@ -211,9 +211,12 @@
             "type": "string"
           },
           "usage_record_id": {
-            "description": "The LLM gateway usage record of the call.",
+            "description": "The LLM gateway usage record of the call. Null on a score computed from stored embeddings.",
             "format": "uuid",
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "weights": {
             "$ref": "#/components/schemas/WeightsBody"
@@ -3268,8 +3271,12 @@
             "type": "string"
           },
           "usage_record_id": {
+            "description": "Null on a score computed from stored embeddings.",
             "format": "uuid",
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "weights": {
             "items": {

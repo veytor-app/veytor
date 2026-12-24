@@ -3157,7 +3157,10 @@
       "reject": "Rejeitar",
       "recall": "Recolher",
       "reopen": "Reabrir",
-      "withdraw": "Retirar oferta"
+      "withdraw": "Retirar oferta",
+      "send": "Enviar à pessoa candidata",
+      "resend": "Reenviar",
+      "share": "Compartilhar link"
     },
     "confirm": {
       "recall": {
@@ -3176,6 +3179,20 @@
         "title": "Rejeitar esta oferta?",
         "description": "A oferta volta para rascunho. Diga o que precisa mudar.",
         "comment": "Comentário (obrigatório)"
+      },
+      "send": {
+        "title": "Enviar esta oferta?",
+        "description": "A pessoa candidata recebe a oferta. Depois disso, não é possível reabri-la.",
+        "descriptionNoEmail": "Esta pessoa candidata não tem e-mail, então nada é enviado. Compartilhe o link em seguida. Depois disso, não é possível reabrir a oferta."
+      },
+      "resend": {
+        "title": "Reenviar esta oferta?",
+        "description": "Um novo link é enviado por e-mail à pessoa candidata. Todos os links anteriores param de funcionar.",
+        "descriptionNoEmail": "Esta pessoa candidata não tem e-mail, então nada é enviado por e-mail. Todos os links anteriores param de funcionar, inclusive um que você tenha compartilhado."
+      },
+      "share": {
+        "title": "Criar um link para compartilhar?",
+        "description": "Todos os links anteriores param de funcionar. Quem tiver o novo link pode assinar a oferta."
       }
     },
     "recipient": {
@@ -3200,6 +3217,7 @@
     },
     "page": {
       "description": "Ofertas da unidade ativa e as que aguardam sua decisão.",
+      "mineDescription": "Ofertas que aguardam sua decisão.",
       "all": "Todas as ofertas",
       "mine": "Minhas aprovações",
       "anyStatus": "Qualquer status",
@@ -3223,7 +3241,36 @@
       "anonymized": "Os dados desta pessoa candidata foram apagados.",
       "validation": "Corrija os campos indicados.",
       "termMissing": "A carta não mostra este item: {{term}}. Adicione {{placeholder}} à carta.",
-      "applicationRejected": "A candidatura está em uma etapa de reprovação. Mova-a para outra etapa antes."
+      "applicationRejected": "A candidatura está em uma etapa de reprovação. Mova-a para outra etapa antes.",
+      "recipientChangeNeedsUser": "O contato da pessoa candidata mudou depois da aprovação. Uma pessoa usuária conectada precisa enviar esta oferta."
+    },
+    "share": {
+      "title": "Link da oferta",
+      "description": "Este link aparece uma única vez. Quem o tiver pode assinar a oferta, então entregue-o somente à pessoa candidata.",
+      "link": "Link da oferta",
+      "copy": "Copiar link",
+      "copied": "Link copiado.",
+      "failed": "Não foi possível copiar o link. Selecione-o e copie.",
+      "close": "Fechar"
+    },
+    "delivery": {
+      "noEmail": "Não enviada: a pessoa candidata não tem e-mail. Compartilhe o link.",
+      "shared": "Compartilhada por link. Quem o tiver pode assinar.",
+      "email": {
+        "queued": "O e-mail da oferta está na fila.",
+        "sent": "A oferta foi enviada por e-mail à pessoa candidata.",
+        "failed": "Não foi possível enviar o e-mail da oferta.",
+        "recipientChanged": "Não enviada: o contato da pessoa candidata mudou. Reenvie a oferta.",
+        "skipped": "O e-mail da oferta não foi enviado."
+      },
+      "receipt": {
+        "queued": "O e-mail do recibo está na fila.",
+        "sent": "O recibo foi enviado por e-mail à pessoa candidata.",
+        "failed": "Não foi possível enviar o recibo.",
+        "noEmail": "Recibo não enviado: sem e-mail",
+        "sharedRecord": "Recibo não enviado: assinada por um link compartilhado",
+        "skipped": "O recibo não foi enviado."
+      }
     }
   },
   "offerPage": {

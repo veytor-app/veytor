@@ -352,6 +352,7 @@ impl Harness {
             // Only providers with embeddings get an embedding model, as in production: the
             // gateway must answer Anthropic's `Unsupported` before it looks for one.
             embedding_model: case.embeddings_path.map(|_| EMBEDDING_MODEL.to_owned()),
+            account_generation: None,
         };
         let http = ProviderHttp::direct(clock.clone()).expect("http client");
         let settings = GatewaySettings {
