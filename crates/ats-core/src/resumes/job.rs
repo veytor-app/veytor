@@ -810,7 +810,7 @@ impl ResumeJobs {
 const PURGE_EXPLANATIONS: &str = "\
 DELETE FROM fit_explanations
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
-  AND consent_grant_id IS DISTINCT FROM $4";
+  AND consent_grant_id IS NOT NULL AND consent_grant_id IS DISTINCT FROM $4";
 
 /// What the purge does to a parse. The OCR text and its excerpts are AI-derived; text read from a
 /// PDF or DOCX is not.

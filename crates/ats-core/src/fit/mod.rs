@@ -18,7 +18,8 @@ pub use explanation::{
 };
 pub use input_hash::{ExplanationInput, explanation_input_hash};
 pub use store::{
-    ExplanationOutcome, NewExplanation, StoredExplanation, current_explanation, store_explanation,
+    ExplanationOutcome, NewExplanation, StoreResult, StoredExplanation, current_explanation,
+    store_explanation,
 };
 pub use verify::{
     Claim, ClaimedPolarity, MIN_QUOTE_CHARS, MISSING_CLAIM_MAX_SIMILARITY, Source,

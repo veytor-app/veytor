@@ -3,7 +3,8 @@
 
 use ats_core::fit::{
     ExplanationDimension, ExplanationEvidence, ExplanationItem, ExplanationOutcome,
-    ExplanationPolarity, ExplanationStatus, NewExplanation, current_explanation, store_explanation,
+    ExplanationPolarity, ExplanationStatus, NewExplanation, StoreResult, current_explanation,
+    store_explanation,
 };
 
 use super::*;
@@ -73,8 +74,32 @@ impl Fixture {
             },
         };
         let mut tx = testing::tenant_tx(&self.pool, self.org).await;
-        assert!(store_explanation(&mut tx, &new, self.now).await.unwrap());
+        let stored = store_explanation(&mut tx, self.unit, &new, self.now)
+            .await
+            .unwrap();
+        assert_eq!(stored, StoreResult::Stored);
         tx.commit().await.unwrap();
+    }
+
+    async fn store(
+        &self,
+        application: Uuid,
+        parse: Uuid,
+        hash: [u8; 32],
+        outcome: ExplanationOutcome<'_>,
+    ) -> StoreResult {
+        let new = NewExplanation {
+            application_id: application,
+            input_hash: hash,
+            resume_parse_id: parse,
+            outcome,
+        };
+        let mut tx = testing::tenant_tx(&self.pool, self.org).await;
+        let stored = store_explanation(&mut tx, self.unit, &new, self.now)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        stored
     }
 
     async fn explanation(
@@ -83,7 +108,7 @@ impl Fixture {
         hash: [u8; 32],
     ) -> Option<ats_core::fit::StoredExplanation> {
         let mut tx = testing::tenant_tx(&self.pool, self.org).await;
-        current_explanation(&mut tx, application, &hash, self.now)
+        current_explanation(&mut tx, self.unit, application, &hash, self.now)
             .await
             .unwrap()
     }
@@ -98,15 +123,10 @@ impl Fixture {
 async fn an_explanation_is_read_by_its_hash_under_the_active_grant_only() {
     let (f, parse) = parsed(None).await;
     let application = f.application().await;
-    let pending = NewExplanation {
-        application_id: application,
-        input_hash: [1; 32],
-        resume_parse_id: parse,
-        outcome: ExplanationOutcome::Pending,
-    };
-    let mut tx = testing::tenant_tx(&f.pool, f.org).await;
-    assert!(store_explanation(&mut tx, &pending, f.now).await.unwrap());
-    tx.commit().await.unwrap();
+    let stored = f
+        .store(application, parse, [1; 32], ExplanationOutcome::Pending)
+        .await;
+    assert_eq!(stored, StoreResult::Stored);
     let stored = f.explanation(application, [1; 32]).await.expect("pending");
     assert_eq!(stored.status, ExplanationStatus::Pending);
     assert_eq!(stored.completed_at, None);
@@ -137,13 +157,19 @@ async fn the_purge_keeps_the_explanations_of_the_active_grant_only() {
     f.consent(ConsentAction::Withdrawn).await;
     f.consent(ConsentAction::Granted).await;
     f.store_succeeded(new, parse, [1; 32]).await;
+    // The row of a running job holds no content and no grant.
+    let running = f.application().await;
+    f.store(running, parse, [1; 32], ExplanationOutcome::Pending)
+        .await;
 
     f.jobs.purge(f.purge_input()).await.expect("the purge");
-    assert_eq!(f.explained().await, vec![new]);
+    let kept = f.explained().await;
+    assert_eq!(kept.len(), 2, "{kept:?}");
+    assert!(kept.contains(&new) && kept.contains(&running), "{kept:?}");
 
     f.consent(ConsentAction::Withdrawn).await;
     f.jobs.purge(f.purge_input()).await.expect("the purge");
-    assert!(f.explained().await.is_empty());
+    assert_eq!(f.explained().await, vec![running]);
 }
 
 #[tokio::test]
@@ -192,7 +218,7 @@ async fn the_export_holds_an_explanation_only_under_its_grant_and_address() {
     let corrected = export().await;
     assert!(!corrected.to_string().contains(MARKER), "{corrected}");
     let withheld = serde_json::json!({
-        "section": "fit_explanations",
+        "section": "application_fit_evaluations",
         "count": 1,
         "reason": "confirmed_under_previous_address",
     });
@@ -258,7 +284,7 @@ fn another_organization_reads_and_writes_no_explanation() {
         .run(&hashes, |hash| {
             runtime.block_on(async {
                 let mut tx = testing::tenant_tx(&f.pool, other).await;
-                let read = current_explanation(&mut tx, application, &hash, f.now)
+                let read = current_explanation(&mut tx, f.unit, application, &hash, f.now)
                     .await
                     .unwrap();
                 assert!(read.is_none());
@@ -268,11 +294,80 @@ fn another_organization_reads_and_writes_no_explanation() {
                     resume_parse_id: parse,
                     outcome: ExplanationOutcome::Pending,
                 };
-                assert!(!store_explanation(&mut tx, &new, f.now).await.unwrap());
+                let stored = store_explanation(&mut tx, f.unit, &new, f.now)
+                    .await
+                    .unwrap();
+                assert_eq!(stored, StoreResult::NoSuchApplication);
                 tx.commit().await.unwrap();
             });
             Ok(())
         })
         .unwrap();
     assert_eq!(runtime.block_on(f.sql::<String>(snapshot)), before);
+}
+
+#[tokio::test]
+async fn a_pending_or_failed_run_keeps_the_explanation_of_an_active_grant() {
+    let (f, parse) = parsed(None).await;
+    let application = f.application().await;
+    let failed = || ExplanationOutcome::Failed {
+        failure_code: "provider_failed",
+    };
+    f.store_succeeded(application, parse, [1; 32]).await;
+    let succeeded = f.explanation(application, [1; 32]).await;
+
+    for outcome in [ExplanationOutcome::Pending, failed()] {
+        let stored = f.store(application, parse, [1; 32], outcome).await;
+        assert_eq!(stored, StoreResult::Kept);
+        assert_eq!(f.explanation(application, [1; 32]).await, succeeded);
+    }
+
+    // The explanation of a grant no longer active is replaced.
+    f.consent(ConsentAction::Withdrawn).await;
+    f.consent(ConsentAction::Granted).await;
+    for (outcome, status) in [
+        (ExplanationOutcome::Pending, ExplanationStatus::Pending),
+        (failed(), ExplanationStatus::Failed),
+    ] {
+        let stored = f.store(application, parse, [1; 32], outcome).await;
+        assert_eq!(stored, StoreResult::Stored);
+        let current = f.explanation(application, [1; 32]).await.expect("stored");
+        assert_eq!(current.status, status);
+        assert!(current.items.is_empty());
+    }
+
+    // A success replaces a failure.
+    f.store_succeeded(application, parse, [1; 32]).await;
+    let current = f.explanation(application, [1; 32]).await.expect("stored");
+    assert_eq!(current.status, ExplanationStatus::Succeeded);
+}
+
+#[tokio::test]
+async fn another_business_unit_reads_and_writes_no_explanation() {
+    let (f, parse) = parsed(None).await;
+    let application = f.application().await;
+    f.store_succeeded(application, parse, [7; 32]).await;
+    let other = testing::create_business_unit(&f.pool, f.org, "Other unit").await;
+    let snapshot = "SELECT jsonb_agg(to_jsonb(e))::text FROM fit_explanations e";
+    let before: String = f.sql(snapshot).await;
+
+    let mut tx = testing::tenant_tx(&f.pool, f.org).await;
+    let read = current_explanation(&mut tx, other, application, &[7; 32], f.now)
+        .await
+        .unwrap();
+    assert!(read.is_none());
+    // Another hash would delete the application's explanation in its own unit.
+    let new = NewExplanation {
+        application_id: application,
+        input_hash: [8; 32],
+        resume_parse_id: parse,
+        outcome: ExplanationOutcome::Pending,
+    };
+    let stored = store_explanation(&mut tx, other, &new, f.now)
+        .await
+        .unwrap();
+    assert_eq!(stored, StoreResult::NoSuchApplication);
+    tx.commit().await.unwrap();
+
+    assert_eq!(f.sql::<String>(snapshot).await, before);
 }

@@ -86,7 +86,8 @@ WHERE /*tenant*/e.organization_id = $1 AND e.business_unit_id = $2 AND e.candida
   AND e.status = 'succeeded'
 ORDER BY e.created_at, e.id";
 
-/// The explanations of the export, and how many a previous address withholds. One of a grant no
+/// The explanations of the export, and how many applications have one that a previous address
+/// withholds: an evaluation and its explanation count once, in the evaluations' section. One of a grant no
 /// longer active is absent, also before the purge has run.
 async fn export_explanations(
     tx: &mut TenantTx,
@@ -101,10 +102,10 @@ async fn export_explanations(
         .fetch_all(tx.conn())
         .await?;
     let mut explanations = Vec::new();
-    let mut omitted = 0_u64;
+    let mut withheld = HashSet::new();
     for row in &rows {
         if !under_current_key(row, current)? {
-            omitted += 1;
+            withheld.insert(row.try_get::<Uuid, _>("application_id")?);
         } else if row.try_get("consented")? {
             explanations.push(json!({
                 "application_id": row.try_get::<Uuid, _>("application_id")?,
@@ -114,7 +115,7 @@ async fn export_explanations(
             }));
         }
     }
-    Ok((explanations, omitted))
+    Ok((explanations, withheld.len() as u64))
 }
 
 /// The AI audit entries of the candidate's parses, with the address each parse's document came
@@ -251,11 +252,14 @@ async fn export(
         }));
     }
     let (explanations, withheld) = export_explanations(tx, candidate, current).await?;
-    let omitted: Vec<Value> = [("resume_parses", omitted), ("fit_explanations", withheld)]
-        .into_iter()
-        .filter(|(_, count)| *count > 0)
-        .map(|(section, count)| omission(section, count))
-        .collect();
+    let omitted: Vec<Value> = [
+        ("resume_parses", omitted),
+        ("application_fit_evaluations", withheld),
+    ]
+    .into_iter()
+    .filter(|(_, count)| *count > 0)
+    .map(|(section, count)| omission(section, count))
+    .collect();
     Ok(ExportSection::from_iter([
         ("resume_parses".into(), Value::Array(parses)),
         ("fit_explanations".into(), Value::Array(explanations)),
