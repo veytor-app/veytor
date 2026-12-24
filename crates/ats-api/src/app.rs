@@ -1237,6 +1237,7 @@ async fn served_fake_discards_prompts_and_embeddings() {
         model: config.model.clone(),
         instructions: "fixture".into(),
         content: "brief-canary".into(),
+        image: None,
         schema: serde_json::json!({"type":"object"}),
         max_output_tokens: 500,
     };

@@ -12,6 +12,7 @@ use crate::ai::BoxFuture;
 use crate::ai::LlmError;
 use crate::ai::adapters::openai::reported_model;
 use crate::ai::adapters::{
+    refuse_image, 
     ErrorHint, ProviderHttp, Reply, base_url, key_header, status_error, usage_at,
 };
 use crate::ai::credentials::ProviderConfig;
@@ -106,6 +107,7 @@ impl LlmProvider for AnthropicProvider {
         request: &'a ProviderRequest,
     ) -> BoxFuture<'a, Result<ProviderResponse, ProviderError>> {
         Box::pin(async move {
+            refuse_image(request)?;
             let url = format!("{}/messages", base_url(config, DEFAULT_BASE_URL));
             let mut headers = key_header(
                 HeaderName::from_static("x-api-key"),

@@ -417,6 +417,7 @@ async fn an_unreachable_provider_is_unavailable() {
         model: MODEL.into(),
         instructions: INSTRUCTIONS.into(),
         content: RESUME.into(),
+        image: None,
         schema: skills_schema().value().clone(),
         max_output_tokens: MAX_OUTPUT_TOKENS,
     };

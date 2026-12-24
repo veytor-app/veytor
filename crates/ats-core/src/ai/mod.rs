@@ -15,6 +15,7 @@ pub mod credentials;
 pub mod error;
 pub mod fake;
 pub mod gateway;
+pub mod image;
 pub mod pg_usage;
 pub mod provider;
 pub mod sanitize;
@@ -29,7 +30,8 @@ use uuid::Uuid;
 
 pub use adapters::{HttpClientError, ProviderHttp, adapter_for};
 pub use candidate::{
-    AttemptCheck, AttemptRefusal, CandidateCallError, CandidateCompletion, CandidateRequest,
+    AttemptCheck, AttemptRefusal, CandidateCallError, CandidateCompletion, CandidateImage,
+    CandidateRequest,
     NoFurtherCheck, RefusalReason,
 };
 pub use clock::{Clock, ManualClock, SystemClock};
@@ -40,6 +42,10 @@ pub use credentials::{
 pub use error::LlmError;
 pub use fake::{FakeProvider, FakeStep};
 pub use gateway::{GatewaySettings, LlmGateway, TrackedCall};
+pub use image::{
+    IMAGE_TOKEN_ESTIMATE, ImageFailure, ImageFormat, ImagePayload, ImageSanitizer, MAX_IMAGE_BYTES,
+    ProvenImage, UntrustedImage,
+};
 pub use pg_usage::PgUsageStore;
 pub use provider::{LlmProvider, ProviderError, ProviderKind};
 pub use schema::JsonSchema;

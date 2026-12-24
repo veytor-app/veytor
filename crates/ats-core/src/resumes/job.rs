@@ -324,6 +324,7 @@ impl ResumeJobs {
         let request = CandidateRequest {
             instructions: INSTRUCTIONS.to_owned(),
             inputs: vec![input],
+            image: None,
             schema: JsonSchema::new(profile::schema()).map_err(|_| Retry)?,
             max_output_tokens: MAX_OUTPUT_TOKENS,
         };

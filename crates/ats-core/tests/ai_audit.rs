@@ -371,6 +371,7 @@ async fn a_proof_is_refused_in_another_transaction() {
             CandidateRequest {
                 instructions: "Score.".to_owned(),
                 inputs: vec![input],
+                image: None,
                 schema: ai_feature::schema(),
                 max_output_tokens: 100,
             },
@@ -430,6 +431,7 @@ async fn a_ticket_of_another_organization_or_candidate_is_refused_before_any_cal
     let request = |inputs| CandidateRequest {
         instructions: "Score.".to_owned(),
         inputs,
+        image: None,
         schema: ai_feature::schema(),
         max_output_tokens: 100,
     };
@@ -751,6 +753,7 @@ async fn append_in_flight(w: &World, candidate: CandidateId) -> TenantTx {
             CandidateRequest {
                 instructions: "Score.".to_owned(),
                 inputs: vec![input],
+                image: None,
                 schema: ai_feature::schema(),
                 max_output_tokens: 100,
             },

@@ -44,6 +44,7 @@ sqlx = { workspace = true }
 thiserror = { workspace = true }
 underway = { workspace = true }
 uuid = { workspace = true }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 
 # The extraction child's isolation (ADR 0016 A1): Landlock (MIT OR Apache-2.0), seccomp
 # (Apache-2.0 OR BSD-3-Clause), and the resource limits and descriptor calls.
