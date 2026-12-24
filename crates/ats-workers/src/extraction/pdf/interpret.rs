@@ -455,7 +455,14 @@ impl<'a> Reader<'a> {
             let subtype = self.get(annotation, b"Subtype").and_then(name);
             let Some(stream) = normal else {
                 // A viewer may draw it itself, over what the page holds.
-                let quiet = matches!(subtype, Some(b"Link" | b"Popup" | b"Text" | b"Widget"));
+                // A form field is drawn only when it has a background to paint.
+                let quiet = match subtype {
+                    Some(b"Link" | b"Popup" | b"Text") => true,
+                    Some(b"Widget") => self
+                        .dictionary(annotation, b"MK")
+                        .is_none_or(|looks| !looks.has(b"BG")),
+                    _ => false,
+                };
                 let area = Path::of_quad(Matrix::IDENTITY.quad(left, bottom, right, top));
                 if !quiet
                     && flags & (HIDDEN | NO_VIEW) == 0
@@ -492,6 +499,13 @@ impl<'a> Reader<'a> {
             }
         }
         Ok(())
+    }
+
+    /// Whether an image is a stencil mask, whose unpainted samples show what is under it.
+    fn is_stencil(&self, image: &'a Dictionary) -> bool {
+        [b"ImageMask".as_slice(), b"IM"]
+            .into_iter()
+            .any(|key| matches!(self.get(image, key), Some(Object::Boolean(true))))
     }
 
     /// Draws a form `XObject`: its matrix, its box as a clipping path, its own resources.
@@ -926,7 +940,11 @@ impl<'a> Reader<'a> {
                 // An inline image.
                 "BI" => {
                     let area = Path::of_quad(state.ctm.quad(0.0, 0.0, 1.0, 1.0));
-                    self.fill(area, &state, (None, state.fill_alpha), false, false)?;
+                    let stencil = operands
+                        .first()
+                        .and_then(|image| image.as_stream().ok())
+                        .is_some_and(|image| self.is_stencil(&image.dict));
+                    self.fill(area, &state, (None, state.fill_alpha), stencil, false)?;
                 }
                 "Do" => {
                     let object = operands
@@ -948,7 +966,9 @@ impl<'a> Reader<'a> {
                             let off = stream.dict.get(b"OC").is_ok_and(|oc| self.is_off(oc));
                             if !off {
                                 let area = Path::of_quad(state.ctm.quad(0.0, 0.0, 1.0, 1.0));
-                                let masked = stream.dict.has(b"SMask") || stream.dict.has(b"Mask");
+                                let masked = stream.dict.has(b"SMask")
+                                    || stream.dict.has(b"Mask")
+                                    || self.is_stencil(&stream.dict);
                                 self.fill(area, &state, (None, state.fill_alpha), masked, false)?;
                             }
                         }

@@ -530,6 +530,10 @@ const EFFECT_PROPERTIES: &[&str] = &[
     "cntxtAlts",
 ];
 
+/// The unhandled run properties that leave the colour of the glyphs and what is under them as
+/// they are, so that contrast is still judged.
+const UNPAINTING: &[&str] = &["position", "bdr", "effect"];
+
 /// Whether a properties element holds something that can change how text is seen and is not
 /// handled.
 fn is_unhandled(property: Node<'_, '_>) -> bool {
@@ -565,6 +569,8 @@ struct RunProperties {
     text_outline: Option<Paint>,
     /// Whether some level paints in a way that is not read.
     unread: bool,
+    /// Whether some level holds a property that is not handled and decides no paint.
+    unhandled: bool,
     /// The fonts of Latin and of other text: `w:ascii` and `w:hAnsi`.
     fonts: [Option<String>; 2],
     /// `w:spacing`, in twips.
@@ -584,7 +590,14 @@ impl RunProperties {
         let number = |name| of(name).and_then(|v| v.trim_end_matches('%').parse::<f64>().ok());
         let text_fill = text_effect(properties, "textFill", theme);
         let text_outline = text_effect(properties, "textOutline", theme);
-        let unread = elements(properties).into_iter().any(is_unhandled)
+        let (unpainting, painting): (Vec<_>, Vec<_>) = elements(properties)
+            .into_iter()
+            .filter(|property| is_unhandled(*property))
+            .partition(|property| {
+                property.tag_name().namespace() == Some(W)
+                    && UNPAINTING.contains(&property.tag_name().name())
+            });
+        let unread = !painting.is_empty()
             || ["sz", "szCs", "w", "spacing"]
                 .into_iter()
                 .any(|name| of(name).is_some() && number(name).is_none())
@@ -599,6 +612,7 @@ impl RunProperties {
                 .any(|effect| effect.unread);
         Self {
             unread,
+            unhandled: !unpainting.is_empty(),
             vanish: toggle("vanish"),
             spec_vanish: toggle("specVanish"),
             color: child(properties, "color").map(|color| {
@@ -619,10 +633,13 @@ impl RunProperties {
             shade: shading(Some(properties), theme),
             text_fill: text_fill.and_then(|effect| effect.paint),
             text_outline: text_outline.and_then(|effect| effect.paint),
-            fonts: ["ascii", "hAnsi"].map(|slot| {
-                child(properties, "rFonts")
-                    .and_then(|fonts| value(fonts, slot))
-                    .map(str::to_owned)
+            // A theme font wins over the named one; no theme font is taken for a symbol font.
+            fonts: [("ascii", "asciiTheme"), ("hAnsi", "hAnsiTheme")].map(|(slot, theme_slot)| {
+                let fonts = child(properties, "rFonts")?;
+                if value(fonts, theme_slot).is_some() {
+                    return Some(String::new());
+                }
+                value(fonts, slot).map(str::to_owned)
             }),
             spacing: number("spacing"),
         }
@@ -632,6 +649,7 @@ impl RunProperties {
     fn then(self, over: &Self) -> Self {
         Self {
             unread: self.unread || over.unread,
+            unhandled: self.unhandled || over.unhandled,
             vanish: over.vanish.or(self.vanish),
             spec_vanish: over.spec_vanish.or(self.spec_vanish),
             color: over.color.or(self.color),
@@ -1380,13 +1398,16 @@ impl Reader<'_> {
                 let id = value(fit, "id").unwrap_or_default();
                 self.squeezed.iter().any(|region| region == id)
             });
-        let hidden = squeezed
-            || effective.illegible()
-            || effective
-                .fonts
-                .iter()
-                .flatten()
-                .any(|font| self.is_symbol_font(font));
+        let hidden = squeezed || effective.illegible();
+        // A character is drawn in the font of its slot: ASCII, or the rest.
+        let [ascii_symbol, other_symbol] = [0, 1].map(|slot: usize| {
+            effective.fonts[slot]
+                .as_deref()
+                .is_some_and(|font| self.is_symbol_font(font))
+        });
+        if effective.unhandled {
+            self.unread();
+        }
         let shade = effective
             .highlight
             .flatten()
@@ -1494,14 +1515,27 @@ impl Reader<'_> {
             if self.characters > MAX_CHARACTERS {
                 return Err(ExtractError::TooLarge);
             }
-            open.lines.add(
-                flow,
-                &mut self.items,
-                &mut open.line,
-                text,
-                effective.extent(),
-                &piece(hidden || symbol),
-            );
+            // Split only where the two slots are judged differently.
+            let slot = |c: char| ascii_symbol != other_symbol && c.is_ascii();
+            let mut rest = text;
+            while let Some(first) = rest.chars().next() {
+                let end = rest.find(|c| slot(c) != slot(first)).unwrap_or(rest.len());
+                let (part, after) = rest.split_at(end);
+                let in_symbol_font = if first.is_ascii() {
+                    ascii_symbol
+                } else {
+                    other_symbol
+                };
+                open.lines.add(
+                    flow,
+                    &mut self.items,
+                    &mut open.line,
+                    part,
+                    effective.extent(),
+                    &piece(hidden || symbol || in_symbol_font),
+                );
+                rest = after;
+            }
         }
         Ok(())
     }

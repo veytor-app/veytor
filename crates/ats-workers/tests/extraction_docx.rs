@@ -1222,7 +1222,6 @@ fn a_construct_the_reader_does_not_handle_keeps_its_text_with_a_limit() {
     let white = r#"<w:color w:val="FFFFFF"/>"#;
     for properties in [
         format!("{white}<w:outline/>"),
-        format!(r#"{white}<w:position w:val="24"/>"#),
         r#"<w:color w:val="red"/>"#.to_owned(),
         r#"<w:sz w:val="large"/>"#.to_owned(),
         format!(r#"{white}<w:highlight w:val="plaid"/>"#),
@@ -1344,4 +1343,46 @@ fn an_entry_is_named_by_the_central_directory_alone() {
     let [_, central] = headers_naming(&bytes, "word/document.xml");
     rename(&mut bytes, central, "word/documenY.xml");
     assert_eq!(docx::extract(&bytes).err(), Some(ExtractError::Unreadable));
+}
+
+/// Position, border and animation decide no paint, so the colour is still judged.
+#[test]
+fn an_unhandled_property_that_paints_nothing_leaves_contrast_judged() {
+    let white = r#"<w:color w:val="FFFFFF"/>"#;
+    for property in [
+        r#"<w:position w:val="24"/>"#,
+        r#"<w:bdr w:val="single"/>"#,
+        r#"<w:effect w:val="shimmer"/>"#,
+    ] {
+        assert_hidden(&paragraph(&run(&format!("{white}{property}"), "Secret")));
+        let extraction = read_with_scheme(None, "", &paragraph(&run(property, "Secret")));
+        assert_unread(&extraction, property);
+    }
+}
+
+#[test]
+fn a_font_slot_hides_only_its_own_characters() {
+    let read = |fonts: &str, text: &str| {
+        let body = paragraph(&run(&format!("<w:rFonts {fonts}/>"), text));
+        let extraction =
+            docx::extract(&package(&[("word/document.xml", &document(&body))])).unwrap();
+        (extraction.source_text, extraction.hidden_text)
+    };
+    let kept = (String::from("Secret"), String::new());
+    // A theme font wins over the named one.
+    assert_eq!(
+        read(
+            r#"w:ascii="Wingdings" w:asciiTheme="minorHAnsi" w:hAnsi="Wingdings" w:hAnsiTheme="minorHAnsi""#,
+            "Secret"
+        ),
+        kept
+    );
+    assert_eq!(
+        read(r#"w:ascii="Arial" w:hAnsi="Wingdings""#, "Secret"),
+        kept
+    );
+    assert_eq!(
+        read(r#"w:ascii="Wingdings" w:hAnsi="Arial""#, "abc\u{e9}\u{e8}"),
+        (String::from("\u{e9}\u{e8}"), String::from("abc"))
+    );
 }

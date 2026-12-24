@@ -1178,6 +1178,84 @@ fn a_drawn_annotation_without_an_appearance_is_a_limit_over_text() {
     }
 }
 
+/// A form field with a background and no appearance may be drawn over the text by a viewer.
+#[test]
+fn a_form_field_with_a_background_and_no_appearance_is_a_limit_over_text() {
+    let mut document = Document::load_mem(&self::document(&[SEEN], states)).unwrap();
+    let field = document.add_object(dictionary! {
+        "Type" => "Annot", "Subtype" => "Widget", "F" => 0,
+        "Rect" => [72, 710, 172, 740].map(Object::from).to_vec(),
+        "MK" => dictionary! { "BG" => vec![1.into(), 1.into(), 1.into()] },
+    });
+    let page = document.get_pages()[&1];
+    document
+        .get_dictionary_mut(page)
+        .unwrap()
+        .set("Annots", vec![field.into()]);
+    let extraction = pdf::extract(&save(document)).unwrap();
+    assert_eq!(extraction.source_text, "Seen");
+    assert_eq!(
+        extraction.unchecked,
+        [(1, HiddenTextLimit::UnreadConstruct)]
+    );
+}
+
+/// The unpainted samples of a stencil show the text under it.
+#[test]
+fn a_stencil_over_text_is_a_soft_mask_and_no_cover() {
+    for stencil in [
+        "q 100 0 0 30 60 590 cm /Stencil Do Q",
+        "q 100 0 0 30 60 590 cm BI /W 1 /H 1 /IM true ID \0 EI Q",
+    ] {
+        let resources = |document: &mut Document| {
+            let image = document.add_object(Stream::new(
+                dictionary! {
+                    "Type" => "XObject", "Subtype" => "Image", "Width" => 1, "Height" => 1,
+                    "ImageMask" => true,
+                },
+                vec![0],
+            ));
+            let mut resources = constructs(document);
+            resources.set("XObject", dictionary! { "Stencil" => image });
+            resources
+        };
+        let content = format!("{SECRET} {stencil}");
+        let extraction = pdf::extract(&document(&[&content], resources)).unwrap();
+        assert_eq!(extraction.source_text, "Secret", "{stencil}");
+        assert_eq!(
+            extraction.unchecked,
+            [(1, HiddenTextLimit::SoftMask)],
+            "{stencil}"
+        );
+    }
+}
+
+/// Under a map other than the identity a code is not a CID, so no glyph is judged by it.
+#[test]
+fn a_code_of_another_map_is_not_read_as_a_glyph() {
+    let resources = |document: &mut Document| {
+        let described = descriptor(document, 65);
+        let map = to_unicode(document, "<0001> <005A>");
+        let descendant = document.add_object(dictionary! {
+            "Type" => "Font", "Subtype" => "CIDFontType2", "BaseFont" => "Test",
+            "FontDescriptor" => described,
+        });
+        let font = document.add_object(dictionary! {
+            "Type" => "Font", "Subtype" => "Type0", "BaseFont" => "Test",
+            "Encoding" => "UniJIS-UCS2-H", "DescendantFonts" => vec![descendant.into()],
+            "ToUnicode" => map,
+        });
+        dictionary! { "Font" => dictionary! { "Coded" => font } }
+    };
+    let content = "BT /Coded 12 Tf 72 600 Td <0001> Tj ET";
+    let extraction = pdf::extract(&document(&[content], resources)).unwrap();
+    assert_eq!(extraction.source_text, "Z");
+    assert_eq!(
+        extraction.unchecked,
+        [(1, HiddenTextLimit::UnverifiedEncoding)]
+    );
+}
+
 #[test]
 fn a_construct_the_reader_does_not_handle_is_a_limit() {
     let unread = ("Secret".to_owned(), vec![HiddenTextLimit::UnreadConstruct]);
