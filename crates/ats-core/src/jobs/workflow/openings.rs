@@ -101,6 +101,9 @@ async fn change(
 ) -> Result<Transition, WorkflowError> {
     let job = lock_job(tx, ctx.unit, id).await?;
     let mut openings = repository::lock_openings(tx, ctx.unit, id).await?;
+    // A live offer holds its opening until it is withdrawn or declined (offers spec §7.14).
+    let held = matches!(operation, Operation::Fill | Operation::Cancel)
+        && crate::offers::holds_opening(tx, ctx.unit, id, Some(opening_id)).await?;
     let opening = openings
         .iter_mut()
         .find(|o| o.id == opening_id)
@@ -110,6 +113,9 @@ async fn change(
     }
     if opening.status != operation.from() {
         return Err(WorkflowError::OpeningState(opening.status));
+    }
+    if held {
+        return Err(WorkflowError::OfferHoldsOpening);
     }
     changed(
         repository::set_opening_status(

@@ -7,6 +7,7 @@
 //! queue once a minute in case it missed a notification, and a scheduler loop per queue enqueues
 //! cron-scheduled tasks; Veytor adds no polling loop of its own.
 
+pub mod extraction;
 pub mod fast_apply_jobs;
 pub mod screening;
 pub mod stage_entry;

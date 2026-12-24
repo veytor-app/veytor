@@ -271,7 +271,7 @@ scenario("keeps affected cards and counts together when an unrelated column refr
         const peerMove = await fetch(
           new Request(url.href.replace(ids.application, peerApplication), {
             method: "POST",
-            body: JSON.stringify({ from_stage_id: ids.applied, to_stage_id: ids.screening }),
+            body: JSON.stringify({ from_stage_id: ids.applied, to_stage_id: ids.screening, expected_revision: 0 }),
           }),
         );
         expect(peerMove.status).toBe(200);

@@ -213,6 +213,47 @@ impl DigestKeys {
         ))
     }
 
+    /// The contact binding of a candidate without an email (offers spec §7.16): a keyed digest of
+    /// the other contact keys, each empty when unset. A plain hash of a phone number would be a
+    /// lookup table.
+    pub fn contact_binding(
+        &self,
+        organization: OrganizationId,
+        phone: Option<&str>,
+        tax_id: Option<(&str, &[u8])>,
+        linkedin_url: Option<&str>,
+    ) -> Digest {
+        let mut message = Vec::new();
+        field(&mut message, phone.unwrap_or_default().as_bytes());
+        field(&mut message, tax_id.map_or("", |(kind, _)| kind).as_bytes());
+        field(&mut message, tax_id.map_or(&[][..], |(_, digest)| digest));
+        field(&mut message, linkedin_url.unwrap_or_default().as_bytes());
+        Digest(hmac(
+            &self.organization_key("contact-binding", organization),
+            &message,
+        ))
+    }
+
+    /// The `recipient.tag` of an offer response (offers spec §7.2): it names the recipient frozen
+    /// at a submission without carrying a digest of the address.
+    pub fn offer_recipient_tag(
+        &self,
+        organization: OrganizationId,
+        offer: uuid::Uuid,
+        revision: i32,
+        binding: &str,
+    ) -> [u8; 16] {
+        let mut message = Vec::new();
+        field(&mut message, offer.as_bytes());
+        field(&mut message, &revision.to_be_bytes());
+        field(&mut message, binding.as_bytes());
+        let mac = hmac(
+            &self.organization_key("offer-recipient", organization),
+            &message,
+        );
+        std::array::from_fn(|index| mac[index])
+    }
+
     /// Whether `stored` is the digest of the key `current` that the candidate holds now: the
     /// check of a portal link or session against the key it proved. A candidate that holds no key
     /// of that kind (`None`) matches nothing.
@@ -310,5 +351,61 @@ impl DigestKeys {
     pub fn parse_for_tests(encoded: &str) -> Result<Self, ConfigError> {
         let encoded = encoded.to_owned();
         Self::parse(&move |name| (name == KEY_VARIABLE).then(|| encoded.clone()))
+    }
+}
+
+#[cfg(test)]
+mod contact_binding_tests {
+    use super::*;
+
+    /// 32 bytes of `0x07`, base64.
+    const KEY: &str = "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=";
+
+    /// The committed vector of the offers spec §7.16, computed outside this code.
+    #[test]
+    fn the_contact_binding_matches_its_vector_and_changes_with_each_key() {
+        let keys = DigestKeys::parse_for_tests(KEY).unwrap();
+        let organization = OrganizationId::from_uuid(uuid::Uuid::from_u128(
+            0x0000_0000_0000_4000_8000_0000_0000_0001,
+        ));
+        let binding =
+            |phone, tax_id, linkedin| keys.contact_binding(organization, phone, tax_id, linkedin);
+        let phone = Some("+15125550100");
+        let base = binding(phone, None, None);
+        assert_eq!(
+            hex::encode(base.as_bytes()),
+            "b3b3eb676be41916549907d2bb5e26cb19c7b9bce2383da5316158aee06113b6"
+        );
+        for other in [
+            binding(Some("+15125550101"), None, None),
+            binding(phone, Some(("cpf", &[1_u8; 32][..])), None),
+            binding(phone, None, Some("https://www.linkedin.com/in/ana")),
+        ] {
+            assert_ne!(other, base);
+        }
+        assert_ne!(
+            binding(phone, Some(("cpf", &[1_u8; 32][..])), None),
+            binding(phone, Some(("cpf", &[2_u8; 32][..])), None),
+        );
+    }
+
+    /// The committed vector of ADR 0015 A3, computed outside this code.
+    #[test]
+    fn the_offer_recipient_tag_matches_its_vector_and_changes_with_each_input() {
+        let keys = DigestKeys::parse_for_tests(KEY).unwrap();
+        let organization = OrganizationId::from_uuid(uuid::Uuid::from_u128(
+            0x0000_0000_0000_4000_8000_0000_0000_0001,
+        ));
+        let offer = uuid::Uuid::from_u128(0x0000_0000_0000_4000_8000_0000_0000_0002);
+        let binding = "b3b3eb676be41916549907d2bb5e26cb19c7b9bce2383da5316158aee06113b6";
+        let tag = keys.offer_recipient_tag(organization, offer, 1, binding);
+        assert_eq!(hex::encode(tag), "fd6179f027e4714126a65ca9d41e8ba5");
+        for other in [
+            keys.offer_recipient_tag(organization, uuid::Uuid::from_u128(3), 1, binding),
+            keys.offer_recipient_tag(organization, offer, 2, binding),
+            keys.offer_recipient_tag(organization, offer, 1, "other"),
+        ] {
+            assert_ne!(other, tag);
+        }
     }
 }

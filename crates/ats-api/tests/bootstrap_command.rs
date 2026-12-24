@@ -280,6 +280,27 @@ async fn an_unmigrated_database_is_refused() {
 }
 
 #[tokio::test]
+async fn a_database_with_a_gap_below_its_newest_migration_is_refused() {
+    let test_db = TestDatabase::create().await;
+    let pool = migrated(&test_db).await;
+    let gap = 20261229000300_i64;
+    assert!(gap < db::latest_embedded_version());
+    sqlx::query("DELETE FROM _sqlx_migrations WHERE version = $1")
+        .bind(gap)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let output = run(&test_db, &args("acme", "BR", "ana@example.com"), PASSWORD);
+
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let (_, stderr) = text(&output);
+    assert!(stderr.contains("not migrated"), "{stderr}");
+    assert_eq!(row_counts(&pool).await, [0, 0, 0]);
+    pool.close().await;
+}
+
+#[tokio::test]
 async fn a_child_that_exits_before_reading_stdin_is_judged_by_its_exit_code() {
     let test_db = TestDatabase::create().await;
     let mut arguments = args("acme", "BR", "ana@example.com");
