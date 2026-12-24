@@ -24,8 +24,9 @@ import { missingTerms, type Term } from "@/lib/offers/letter";
 import { fieldErrorKey } from "@/lib/server-errors";
 
 import { OfferEditor } from "./offer-editor";
+import { ShareLinkDialog } from "./share-link-dialog";
 
-type Confirm = "recall" | "reopen" | "withdraw" | "reject";
+type Confirm = "recall" | "reopen" | "withdraw" | "reject" | "send" | "resend" | "share";
 
 const TERM_LABELS = {
   base_salary: "offers.fields.base_salary_cents",
@@ -43,11 +44,17 @@ export function OfferActions({ unit, job, offer }: { unit: string; job: string; 
   const [confirm, setConfirm] = useState<Confirm>();
   const [comment, setComment] = useState("");
   const [editing, setEditing] = useState(false);
+  const [link, setLink] = useState<string>();
   const action = useMutation({
     mutationFn: (request: OfferAction) => runOfferAction(unit, offer, request),
     // A refusal means this page may be stale, so both outcomes read the offer again.
     onSettled: () => refreshOffers(client),
-    onSuccess: () => setConfirm(undefined),
+    onSuccess: (result) => {
+      setConfirm(undefined);
+      if ("url" in result) setLink(result.url);
+    },
+    // A share answers with a link that signs the offer: keep it no longer than the dialog.
+    gcTime: 0,
     onError: (error) => {
       if (problemName(error) !== "validation-failed") setConfirm(undefined);
     },
@@ -81,7 +88,7 @@ export function OfferActions({ unit, job, offer }: { unit: string; job: string; 
   const button = (name: Confirm, visible: boolean) =>
     visible ? (
       <Button
-        variant="outline"
+        variant={name === "send" ? "default" : "outline"}
         disabled={action.isPending}
         data-testid={`offer-${name}`}
         onClick={() => {
@@ -118,7 +125,9 @@ export function OfferActions({ unit, job, offer }: { unit: string; job: string; 
           <p>
             {t(
               offerErrorKey(action.error, {
-                rejectedStage: action.variables?.action === "submit" && offer.status === "draft",
+                rejectedStage:
+                  (action.variables?.action === "submit" && offer.status === "draft") ||
+                  (action.variables?.action === "send" && offer.status === "approved"),
               }),
               { status: t(`offers.statuses.${offer.status}`) },
             )}
@@ -163,6 +172,9 @@ export function OfferActions({ unit, job, offer }: { unit: string; job: string; 
             {t("offers.actions.approve")}
           </Button>
         ) : null}
+        {button("send", canManage && offer.status === "approved")}
+        {button("resend", canManage && offer.status === "sent_to_candidate")}
+        {button("share", canManage && offer.status === "sent_to_candidate")}
         {button("reject", deciding)}
         {button("recall", canManage && offer.status === "pending_approver")}
         {button("reopen", canManage && offer.status === "approved")}
@@ -223,6 +235,13 @@ export function OfferActions({ unit, job, offer }: { unit: string; job: string; 
           </AlertDialogContent>
         ) : null}
       </AlertDialog>
+      <ShareLinkDialog
+        link={link}
+        close={() => {
+          action.reset();
+          setLink(undefined);
+        }}
+      />
     </div>
   );
 }
