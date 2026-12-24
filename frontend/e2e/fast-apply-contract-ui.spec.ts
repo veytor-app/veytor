@@ -145,6 +145,16 @@ scenario("shows the new consent state in the portal after a confirmation", async
   // Redeeming the link opens the fixture's session, which the portal home then reads.
   await page.goto(`/privacy/${ids.organizationSlug}/confirm#token=fixture-link`);
   await expect(page.getByTestId(`submission-${ids.submission}`)).toBeVisible();
+  // A portal sign-in also records which organization it opened, and the portal home requires it.
+  const record = {
+    organizationSlug: ids.organizationSlug,
+    organizationName: "Northstar",
+    businessUnitName: "Engineering",
+  };
+  await page.evaluate((value) => {
+    // biome-ignore lint/suspicious/noDocumentCookie: the app reads this same first-party cookie.
+    document.cookie = `talvoro_portal_org=${value}; Path=/privacy; SameSite=Strict`;
+  }, encodeURIComponent(JSON.stringify(record)));
   await page.goto(`/privacy/${ids.organizationSlug}`);
   const card = page.getByTestId("consent-card-ai_scoring");
   await expect(card).toHaveAttribute("data-status", "none");
