@@ -10,6 +10,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { WEIGHT_TOTAL } from "@/lib/jobs/weights";
 import {
+  hasActiveComponent,
   type JobMatchSettings,
   type MatchSettings,
   type MatchWeights,
@@ -49,6 +50,9 @@ export function MatchSettingsPanel({
   const window = Number(recency ?? stored.recency_window_months);
   const windowValid = Number.isInteger(window) && window >= RECENCY_WINDOW.min && window <= RECENCY_WINDOW.max;
   const seniority = level === undefined ? stored.seniority_level : level;
+  const active = hasActiveComponent(weights, seniority);
+  // The preview reads the saved level, so a level chosen here shows in the order only once saved.
+  const previewBlocked = active && draft !== null && !hasActiveComponent(weights, stored.seniority_level);
   const changed = draft !== null || recency !== null || level !== undefined;
   const save = useMutation({
     // Offline, a save fails and says so, instead of waiting and being sent later.
@@ -129,6 +133,16 @@ export function MatchSettingsPanel({
           })}
         </p>
       ) : null}
+      {active ? null : (
+        <p role="alert" className="text-destructive text-xs" data-testid="match-no-active-component">
+          {t("jobs.matching.settings.noActiveComponent")}
+        </p>
+      )}
+      {previewBlocked ? (
+        <p role="status" className="text-muted-foreground text-xs" data-testid="match-preview-needs-level">
+          {t("jobs.matching.settings.previewNeedsSavedLevel")}
+        </p>
+      ) : null}
       <div className="flex flex-col gap-1">
         <Label htmlFor="match-recency">{t("jobs.matching.settings.recency")}</Label>
         <Input
@@ -187,7 +201,7 @@ export function MatchSettingsPanel({
         <div className="flex gap-2">
           <Button
             size="sm"
-            disabled={!changed || total !== WEIGHT_TOTAL || !windowValid || save.isPending}
+            disabled={!changed || !active || total !== WEIGHT_TOTAL || !windowValid || save.isPending}
             onClick={() => save.mutate({ weights, recency_window_months: window, seniority_level: seniority })}
             data-testid="match-settings-save"
           >
