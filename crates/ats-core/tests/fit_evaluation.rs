@@ -1536,4 +1536,128 @@ mod ranking {
         let reasons: Vec<_> = ranked.not_scored.iter().map(|row| row.reason).collect();
         assert_eq!(reasons, [UnscoredReason::NoActiveComponent; 3]);
     }
+
+    /// Another candidate's application to the job, `seconds` after the first one.
+    async fn applicant(f: &Fixture, seconds: usize, stage: Uuid) -> (CandidateId, Uuid) {
+        let email = format!("w{seconds}@acme.test");
+        let candidate =
+            testing::insert_candidate(&f.pool, f.org, f.unit, f.owner, "Bia", &email, f.now).await;
+        let application = Uuid::new_v4();
+        f.run(&format!(
+            "INSERT INTO applications
+             SELECT (jsonb_populate_record(a, jsonb_build_object('id', '{application}',
+                 'candidate_id', '{}', 'current_stage_id', '{stage}',
+                 'created_at', a.created_at + interval '{seconds} second'))).*
+             FROM applications a WHERE a.id = '{}'",
+            candidate.as_uuid(),
+            f.application
+        ))
+        .await;
+        (candidate, application)
+    }
+
+    /// Every page of both lists, followed by its cursor.
+    async fn walk(f: &Fixture, stage: Option<Uuid>) -> (Vec<Uuid>, Vec<Uuid>, u64) {
+        let (mut items, mut not_scored) = (Vec::new(), Vec::new());
+        let mut query = RankingQuery { stage, ..FIRST };
+        let pending = loop {
+            let ranked = page(f, query).await.unwrap();
+            items.extend(ranked.items.iter().map(|row| row.application));
+            query.cursor = ranked.next_cursor;
+            if query.cursor.is_none() {
+                break ranked.pending_count;
+            }
+        };
+        query = RankingQuery { stage, ..FIRST };
+        loop {
+            let ranked = page(f, query).await.unwrap();
+            not_scored.extend(ranked.not_scored.iter().map(|row| row.application));
+            query.not_scored_cursor = ranked.not_scored_next_cursor;
+            if query.not_scored_cursor.is_none() {
+                break;
+            }
+        }
+        (items, not_scored, pending)
+    }
+
+    #[tokio::test]
+    async fn both_lists_are_walked_whole_and_a_stage_narrows_them() {
+        let mut f = fixture().await;
+        f.ready(&["Rust"]).await;
+        f.evaluate().await;
+        let applied: Uuid = f
+            .sql(&format!(
+                "SELECT current_stage_id FROM applications WHERE id = '{}'",
+                f.application
+            ))
+            .await;
+        let interview: Uuid = f
+            .sql(&format!(
+                "SELECT id FROM pipeline_stages WHERE job_id = '{}' AND default_key = 'interview'",
+                f.job
+            ))
+            .await;
+        let stage_of = |n: usize| if n % 4 == 0 { interview } else { applied };
+        let first = f.candidate;
+        let mut scored = vec![(f.application, applied)];
+        let mut unscored = Vec::new();
+        let mut waiting = Vec::new();
+        // 180 are scored and then 60 of the best withdraw, so a page reads past rows of the index
+        // that are not current. With 60 that never granted, 120 are not scored.
+        let mut withdrawn = Vec::new();
+        for n in 1..=179 {
+            let (candidate, application) = applicant(&f, n, stage_of(n)).await;
+            f.candidate = candidate;
+            let grant = f.grant(ConsentAction::Granted).await;
+            let document = f.document(application, None).await;
+            f.parse(document, grant, &["Rust"]).await;
+            f.jobs
+                .evaluate(f.input(application))
+                .await
+                .expect("the job");
+            if n <= 60 {
+                withdrawn.push(candidate);
+                unscored.push((application, stage_of(n)));
+            } else {
+                scored.push((application, stage_of(n)));
+            }
+        }
+        for n in 180..240 {
+            unscored.push((applicant(&f, n, stage_of(n)).await.1, stage_of(n)));
+        }
+        for candidate in withdrawn {
+            f.candidate = candidate;
+            f.grant(ConsentAction::Withdrawn).await;
+        }
+        for n in 240..243 {
+            let (candidate, application) = applicant(&f, n, stage_of(n)).await;
+            f.candidate = candidate;
+            f.grant(ConsentAction::Granted).await;
+            f.document(application, None).await;
+            waiting.push(stage_of(n));
+        }
+        f.candidate = first;
+
+        for stage in [None, Some(interview)] {
+            let within = |rows: &[(Uuid, Uuid)]| -> Vec<Uuid> {
+                rows.iter()
+                    .filter(|row| stage.is_none_or(|stage| row.1 == stage))
+                    .map(|row| row.0)
+                    .collect()
+            };
+            let (items, mut not_scored, pending) = walk(&f, stage).await;
+            // All tie on the score, so age decides.
+            assert_eq!(items, within(&scored));
+            let mut expected = within(&unscored);
+            expected.sort_unstable();
+            not_scored.sort_unstable();
+            assert_eq!(not_scored, expected);
+            let waits = waiting
+                .iter()
+                .filter(|of| stage.is_none_or(|stage| **of == stage))
+                .count();
+            assert_eq!(pending, waits as u64);
+        }
+        assert_eq!((scored.len(), unscored.len()), (120, 120));
+    }
 }

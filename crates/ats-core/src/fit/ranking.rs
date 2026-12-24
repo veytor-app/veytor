@@ -56,16 +56,7 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND job_id = $3";
 macro_rules! ranked {
     () => {
         "\
-WITH failed AS (
-  SELECT DISTINCT l.details ->> 'application_id' AS application_id,
-    l.details ->> 'inputs' AS inputs
-  FROM audit_logs l
-  JOIN applications a
-    ON a.organization_id = l.organization_id AND a.business_unit_id = l.business_unit_id
-    AND a.id::text = l.details ->> 'application_id'
-  WHERE l.organization_id = $1 AND l.business_unit_id = $2 AND a.job_id = $3
-    AND l.action = 'ai.failed_after_call'
-), standing AS (
+WITH standing AS (
   SELECT a.id AS application_id, a.candidate_id, a.current_stage_id AS stage_id, a.created_at,
     e.overall_skill_sim, e.recent_skill_sim, e.seniority_fit, e.fit_raw, e.score_halves,
     CASE
@@ -81,7 +72,15 @@ WITH failed AS (
         THEN CASE WHEN e.id IS NULL THEN 'parse_pending' ELSE 'stale' END
       WHEN $9 = 'not_configured' THEN 'ai_not_configured'
       WHEN $9 = 'unsupported' THEN 'capability_unsupported'
-      WHEN failed.application_id IS NOT NULL THEN 'evaluation_failed'
+      WHEN EXISTS (
+        SELECT 1 FROM audit_logs l
+        WHERE l.organization_id = a.organization_id AND l.business_unit_id = a.business_unit_id
+          AND l.subject ->> 'kind' = 'candidate' AND l.subject ->> 'id' = a.candidate_id::text
+          AND l.action = 'ai.failed_after_call' AND l.details ->> 'application_id' = a.id::text
+          AND l.details ->> 'inputs' = encode(sha256(
+                convert_to('talvoro.fit-inputs.v1', 'UTF8') || '\\x00'::bytea || uuid_send(p.id)
+                || uuid_send(g.id) || int4send($6) || $7 || convert_to($11, 'UTF8')), 'hex'))
+        THEN 'evaluation_failed'
       ELSE 'stale'
     END AS unscored
   FROM applications a
@@ -118,12 +117,17 @@ WITH failed AS (
   LEFT JOIN application_fit_evaluations e
     ON e.organization_id = a.organization_id AND e.business_unit_id = a.business_unit_id
     AND e.application_id = a.id
-  LEFT JOIN failed
-    ON failed.application_id = a.id::text
-    AND failed.inputs = encode(sha256(
-          convert_to('talvoro.fit-inputs.v1', 'UTF8') || '\\x00'::bytea || uuid_send(p.id)
-          || uuid_send(g.id) || int4send($6) || $7 || convert_to($11, 'UTF8')), 'hex')
-  WHERE /*tenant*/a.organization_id = $1 AND a.business_unit_id = $2 AND a.job_id = $3
+  WHERE /*tenant*/a.organization_id = $1 AND a.business_unit_id = $2 AND a.job_id = $3"
+    };
+}
+
+/// `ranked!()` over the whole job, or, with a filter, over one batch of its applications.
+macro_rules! ranked_over {
+    ($filter:literal) => {
+        concat!(
+            ranked!(),
+            $filter,
+            "
 ), weighted AS (
   SELECT s.*,
     CASE WHEN s.unscored IS NULL AND $12::int[] IS NOT NULL THEN
@@ -144,14 +148,16 @@ WITH failed AS (
   FROM weighted
 )
 "
+        )
     };
 }
 
-const ITEMS: &str = concat!(
-    ranked!(),
+/// A preview's page: every current score is weighed again before the page is cut.
+const PREVIEW: &str = concat!(
+    ranked_over!(""),
     "SELECT application_id, candidate_id, stage_id,
   (extract(epoch FROM created_at) * 1000000)::bigint AS created_at, fit,
-  CASE WHEN $12::int[] IS NULL THEN score_halves ELSE (fit * 20 + 1000) / 2000 END AS halves
+  (fit * 20 + 1000) / 2000 AS halves
 FROM ranked
 WHERE reason IS NULL AND ($13::uuid IS NULL OR stage_id = $13)
   AND ($14::int IS NULL OR fit < $14
@@ -161,21 +167,58 @@ ORDER BY fit DESC, created_at, application_id
 LIMIT $17"
 );
 
+/// The next evaluations in the stored order that may be current, read from the ranking index.
+const STORED_KEYS: &str = "\
+SELECT e.application_id, e.fit_raw,
+  (extract(epoch FROM e.application_created_at) * 1000000)::bigint AS created_at
+FROM application_fit_evaluations e
+WHERE /*tenant*/e.organization_id = $1 AND e.business_unit_id = $2 AND e.job_id = $3
+  AND e.settings_version = $4 AND e.criteria_digest = $5 AND e.config_digest = ANY($6)
+  AND ($7::uuid IS NULL OR EXISTS (
+    SELECT 1 FROM applications a
+    WHERE a.organization_id = e.organization_id AND a.business_unit_id = e.business_unit_id
+      AND a.id = e.application_id AND a.current_stage_id = $7))
+  AND e.fit_raw <= coalesce($8::int, 2147483647)
+  AND ($8::int IS NULL OR e.fit_raw < $8
+       OR (e.application_created_at, e.application_id) >
+          (to_timestamp(0) + $9::bigint * interval '1 microsecond', $10::uuid))
+ORDER BY e.fit_raw DESC, e.application_created_at, e.application_id
+LIMIT $11";
+
+/// Of one batch of [`STORED_KEYS`], the rows whose score is current.
+const STORED: &str = concat!(
+    ranked_over!(" AND a.id = ANY($14)"),
+    "SELECT application_id, candidate_id, stage_id,
+  (extract(epoch FROM created_at) * 1000000)::bigint AS created_at, fit, score_halves AS halves
+FROM ranked
+WHERE reason IS NULL AND ($13::uuid IS NULL OR stage_id = $13)
+ORDER BY fit DESC, created_at, application_id"
+);
+
+/// The job's next applications by identifier.
+const APPLICATION_KEYS: &str = "\
+SELECT id FROM applications
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND job_id = $3
+  AND ($4::uuid IS NULL OR current_stage_id = $4) AND ($5::uuid IS NULL OR id > $5)
+ORDER BY id LIMIT $6";
+
+/// Of one batch of [`APPLICATION_KEYS`], the rows listed as not scored.
 const UNSCORED: &str = concat!(
-    ranked!(),
+    ranked_over!(" AND a.id = ANY($14)"),
     "SELECT application_id, candidate_id, stage_id, reason
 FROM ranked
 WHERE reason NOT IN ('parse_pending', 'stale') AND ($13::uuid IS NULL OR stage_id = $13)
-  AND ($14::uuid IS NULL OR application_id > $14)
-ORDER BY application_id
-LIMIT $15"
+ORDER BY application_id"
 );
 
 const PENDING: &str = concat!(
-    ranked!(),
+    ranked_over!(""),
     "SELECT count(*) FROM ranked
 WHERE reason IN ('parse_pending', 'stale') AND ($13::uuid IS NULL OR stage_id = $13)"
 );
+
+/// The most applications one batch of a page reads.
+const BATCH_MAX: i64 = 5_000;
 
 const CANDIDATES: &str = "\
 SELECT id, full_name, email, anonymized_at IS NOT NULL AS anonymized FROM candidates
@@ -334,15 +377,10 @@ pub async fn ranking(
     let inputs = inputs(tx, keys, support, unit, job, &facts, query, now).await?;
     let limit = usize::from(query.limit);
 
-    let cursor = query.cursor;
-    let mut rows = inputs
-        .bind(&tenant_sql(ITEMS))
-        .bind(cursor.map(|c| c.fit))
-        .bind(cursor.map(|c| c.created))
-        .bind(cursor.map(|c| c.application))
-        .bind(i64::from(query.limit) + 1)
-        .fetch_all(tx.conn())
-        .await?;
+    let mut rows = match query.weights {
+        Some(_) => preview_page(tx, &inputs, query).await?,
+        None => stored_page(tx, &inputs, query).await?,
+    };
     let more = rows.len() > limit;
     rows.truncate(limit);
     let next_cursor = match rows.last().filter(|_| more) {
@@ -354,12 +392,7 @@ pub async fn ranking(
         None => None,
     };
 
-    let mut unscored = inputs
-        .bind(&tenant_sql(UNSCORED))
-        .bind(query.not_scored_cursor)
-        .bind(i64::from(query.limit) + 1)
-        .fetch_all(tx.conn())
-        .await?;
+    let mut unscored = unscored_page(tx, &inputs, query).await?;
     let more = unscored.len() > limit;
     unscored.truncate(limit);
     let not_scored_next_cursor = match unscored.last().filter(|_| more) {
@@ -431,6 +464,119 @@ pub async fn ranking(
         next_cursor,
         not_scored_next_cursor,
     })))
+}
+
+/// One row more than the page of a preview, so the caller sees whether another follows.
+async fn preview_page(
+    tx: &mut TenantTx,
+    inputs: &Inputs,
+    query: &RankingQuery,
+) -> Result<Vec<PgRow>, DbError> {
+    let cursor = query.cursor;
+    Ok(inputs
+        .bind(&tenant_sql(PREVIEW))
+        .bind(cursor.map(|c| c.fit))
+        .bind(cursor.map(|c| c.created))
+        .bind(cursor.map(|c| c.application))
+        .bind(i64::from(query.limit) + 1)
+        .fetch_all(tx.conn())
+        .await?)
+}
+
+/// As [`preview_page`], in the stored order: the ranking index is read in batches until the page
+/// is full, so that the cost follows the page and not the job.
+async fn stored_page(
+    tx: &mut TenantTx,
+    inputs: &Inputs,
+    query: &RankingQuery,
+) -> Result<Vec<PgRow>, DbError> {
+    let wanted = usize::from(query.limit) + 1;
+    let mut after = query.cursor.map(|c| (c.fit, c.created, c.application));
+    let mut batch = i64::from(query.limit) + 1;
+    let mut found = Vec::new();
+    loop {
+        let keys = sqlx::query(&tenant_sql(STORED_KEYS))
+            .bind(inputs.organization)
+            .bind(inputs.unit)
+            .bind(inputs.job)
+            .bind(inputs.settings_version)
+            .bind(&inputs.criteria_digest)
+            .bind(&inputs.spaces)
+            .bind(inputs.stage)
+            .bind(after.map(|a| a.0))
+            .bind(after.map(|a| a.1))
+            .bind(after.map(|a| a.2))
+            .bind(batch)
+            .fetch_all(tx.conn())
+            .await?;
+        let Some(last) = keys.last() else {
+            return Ok(found);
+        };
+        after = Some((
+            last.try_get("fit_raw")?,
+            last.try_get("created_at")?,
+            last.try_get("application_id")?,
+        ));
+        let ids = keys
+            .iter()
+            .map(|row| row.try_get("application_id"))
+            .collect::<Result<Vec<Uuid>, _>>()?;
+        found.extend(
+            inputs
+                .bind(&tenant_sql(STORED))
+                .bind(&ids)
+                .fetch_all(tx.conn())
+                .await?,
+        );
+        if found.len() >= wanted || i64::try_from(keys.len()).unwrap_or(batch) < batch {
+            found.truncate(wanted);
+            return Ok(found);
+        }
+        batch = (batch * 4).min(BATCH_MAX);
+    }
+}
+
+/// One row more than the page of applications that are not scored, in batches like
+/// [`stored_page`].
+async fn unscored_page(
+    tx: &mut TenantTx,
+    inputs: &Inputs,
+    query: &RankingQuery,
+) -> Result<Vec<PgRow>, DbError> {
+    let wanted = usize::from(query.limit) + 1;
+    let mut after = query.not_scored_cursor;
+    let mut batch = i64::from(query.limit) + 1;
+    let mut found = Vec::new();
+    loop {
+        let ids: Vec<Uuid> = sqlx::query(&tenant_sql(APPLICATION_KEYS))
+            .bind(inputs.organization)
+            .bind(inputs.unit)
+            .bind(inputs.job)
+            .bind(inputs.stage)
+            .bind(after)
+            .bind(batch)
+            .fetch_all(tx.conn())
+            .await?
+            .iter()
+            .map(|row| row.try_get("id"))
+            .collect::<Result<_, _>>()?;
+        let Some(last) = ids.last().copied() else {
+            return Ok(found);
+        };
+        after = Some(last);
+        found.extend(
+            inputs
+                .bind(&tenant_sql(UNSCORED))
+                .bind(&ids)
+                .fetch_all(tx.conn())
+                .await?,
+        );
+        if found.len() >= wanted || i64::try_from(ids.len()).unwrap_or(batch) < batch {
+            found.truncate(wanted);
+            return Ok(found);
+        }
+        batch = (batch * 4).min(BATCH_MAX);
+    }
 }
 
 fn reason(stored: &str) -> Result<UnscoredReason, DbError> {
@@ -547,7 +693,14 @@ mod tests {
 
     #[test]
     fn no_ranking_statement_skips_rows_by_count() {
-        for statement in [ITEMS, UNSCORED, PENDING] {
+        for statement in [
+            PREVIEW,
+            STORED_KEYS,
+            STORED,
+            APPLICATION_KEYS,
+            UNSCORED,
+            PENDING,
+        ] {
             assert!(!statement.to_uppercase().contains("OFFSET"));
         }
     }
