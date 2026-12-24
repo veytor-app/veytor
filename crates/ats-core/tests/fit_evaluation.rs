@@ -1026,3 +1026,313 @@ fn another_organization_reaches_no_score_and_no_application() {
         })
         .unwrap();
 }
+
+impl Fixture {
+    /// Runs `run` while another transaction holds the row `lock` selects, and releases it once a
+    /// waiter has timed out on it. The lock is taken once `ready` ends, and `release` then lets a
+    /// held request answer.
+    async fn against_a_lock(
+        &self,
+        lock: &str,
+        ready: impl Future<Output = ()>,
+        release: Option<Arc<Notify>>,
+        run: impl Future<Output = ()>,
+    ) {
+        let waiting = async || -> i64 {
+            self.sql(
+                "SELECT count(*) FROM pg_stat_activity
+                 WHERE datname = current_database() AND wait_event_type = 'Lock'",
+            )
+            .await
+        };
+        tokio::join!(run, async {
+            ready.await;
+            let mut holder = self.pool.begin().await.unwrap();
+            sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+                .execute(&mut *holder)
+                .await
+                .unwrap();
+            sqlx::query(lock).execute(&mut *holder).await.unwrap();
+            if let Some(release) = release {
+                release.notify_one();
+            }
+            // Readiness is what the database reports, never a wait for a time.
+            while waiting().await == 0 {
+                tokio::task::yield_now().await;
+            }
+            while waiting().await != 0 {
+                tokio::task::yield_now().await;
+            }
+            holder.rollback().await.unwrap();
+        });
+    }
+
+    /// Holds the `nth` candidate request: the next embedding requests are the criterion one and
+    /// then the candidate ones.
+    fn hold_skill_request(&self, nth: usize) -> (Arc<Notify>, Arc<Notify>) {
+        let (started, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+        for _ in 0..nth {
+            self.fake.script_embed(EmbedStep::Answer);
+        }
+        self.fake.script_embed(EmbedStep::Gated {
+            started: started.clone(),
+            release: release.clone(),
+        });
+        (started, release)
+    }
+
+    /// The content-free records of candidate calls, and the scores' audit rows.
+    async fn outcomes(&self) -> (i64, i64, i64) {
+        (
+            self.count("ai_scoring_audit_logs").await,
+            self.events("ai.failed_after_call").await,
+            self.events("ai.discarded_superseded").await,
+        )
+    }
+
+    /// Turns `document` into a Fast Apply one, whose submission is not confirmed.
+    async fn by_fast_apply(&self, document: Uuid) {
+        self.run(&format!(
+            "UPDATE candidate_documents SET channel = 'fast_apply' WHERE id = '{document}'"
+        ))
+        .await;
+    }
+
+    /// Confirms the submission of `document` under the candidate's address.
+    async fn confirm(&self, document: Uuid) {
+        let digest = testing::digest_keys()
+            .proof_key_digest(self.org, ProofKind::Email, "ana@acme.test")
+            .to_array();
+        self.run(&format!(
+            "INSERT INTO application_submissions (id, organization_id, business_unit_id, job_id,
+                 reference, contact_key_kind, contact_key_digest, submitted_contact, upload,
+                 knockout_answers, knockout_flagged, privacy_notice, form_revision, source,
+                 pending_consents, created_at, confirmed_at, confirmed_via, kind, candidate_id,
+                 application_id, document_id)
+             VALUES (gen_random_uuid(), '{}', '{}', '{}', '0123ABCD', 'email',
+                 decode('{}', 'hex'), '{{}}', '{{}}', '[]', false, '{{}}', 'r1', 'career_site',
+                 '[]', now(), now(), 'email_link', 'initial', '{}', '{}', '{document}')",
+            self.org.as_uuid(),
+            self.unit.as_uuid(),
+            self.job,
+            hex::encode(digest),
+            self.candidate.as_uuid(),
+            self.application,
+        ))
+        .await;
+    }
+
+    async fn evaluation_row(&self) -> String {
+        self.sql("SELECT row_to_json(e)::text FROM application_fit_evaluations e")
+            .await
+    }
+}
+
+fn many_skills() -> Vec<String> {
+    (0..100).map(|n| format!("skill {n}")).collect()
+}
+
+#[tokio::test]
+async fn a_lock_timeout_after_a_split_batch_dispatches_nothing_again() {
+    let names = many_skills();
+    let skills: Vec<&str> = names.iter().map(String::as_str).collect();
+    let mut f = fixture_with(FakeProvider::new().with_embed_batch_limit(40)).await;
+    f.jobs.lock_timeout = Duration::from_millis(500);
+    f.ready(&skills).await;
+    let (started, release) = f.hold_skill_request(3);
+
+    let lock = format!(
+        "SELECT 1 FROM candidates WHERE id = '{}' FOR UPDATE",
+        f.candidate.as_uuid()
+    );
+    f.against_a_lock(
+        &lock,
+        started.notified(),
+        Some(release.clone()),
+        f.evaluate(),
+    )
+    .await;
+
+    assert_eq!(f.skill_requests(), 3);
+    assert_eq!(f.scores().await, 1);
+    assert_eq!(f.outcomes().await, (1, 0, 0));
+    let outcome: String = f.sql("SELECT outcome FROM ai_audit_payloads").await;
+    let outcome: Value = serde_json::from_str(&outcome).unwrap();
+    assert_eq!(outcome["usage_record_ids"].as_array().unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn a_retried_finalization_leaves_one_record() {
+    for branch in ["stored", "failed", "superseded"] {
+        let mut f = fixture().await;
+        f.jobs.lock_timeout = Duration::from_millis(500);
+        f.ready(&["Rust"]).await;
+        f.fake.script_embed(EmbedStep::Answer);
+        match branch {
+            "failed" => {
+                for _ in 0..3 {
+                    f.fake.script_embed_failure(LlmError::ProviderUnavailable);
+                }
+            }
+            "superseded" => {
+                let (started, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+                f.fake.script_embed(EmbedStep::Gated {
+                    started: started.clone(),
+                    release: release.clone(),
+                });
+                let changed = async {
+                    started.notified().await;
+                    f.run(&format!(
+                        "UPDATE jobs SET match_settings_version = 2 WHERE id = '{}'",
+                        f.job
+                    ))
+                    .await;
+                };
+                let held = release.clone();
+                f.against_a_lock(&locked_application(&f), changed, Some(held), f.evaluate())
+                    .await;
+                assert_eq!(f.outcomes().await, (0, 0, 1), "{branch}");
+                continue;
+            }
+            _ => {}
+        }
+        f.against_a_lock(&locked_application(&f), async {}, None, f.evaluate())
+            .await;
+        let expected = if branch == "stored" {
+            (1, 0, 0)
+        } else {
+            (0, 1, 0)
+        };
+        assert_eq!(f.outcomes().await, expected, "{branch}");
+        assert_eq!(f.skill_requests(), if branch == "stored" { 1 } else { 3 });
+    }
+}
+
+fn locked_application(f: &Fixture) -> String {
+    format!(
+        "SELECT 1 FROM applications WHERE id = '{}' FOR UPDATE",
+        f.application
+    )
+}
+
+#[tokio::test]
+async fn a_key_correction_stops_a_split_batch_after_the_request_underway() {
+    let names = many_skills();
+    let skills: Vec<&str> = names.iter().map(String::as_str).collect();
+    for channel in ["inbound_email", "fast_apply"] {
+        let f = fixture_with(FakeProvider::new().with_embed_batch_limit(40)).await;
+        let grant = f.grant(ConsentAction::Granted).await;
+        let sender = (channel == "inbound_email").then_some("ana@acme.test");
+        let document = f.document(f.application, sender).await;
+        if channel == "fast_apply" {
+            f.by_fast_apply(document).await;
+            f.confirm(document).await;
+        }
+        f.parse(document, grant, &skills).await;
+        let (started, release) = f.hold_skill_request(1);
+        tokio::join!(f.evaluate(), async {
+            started.notified().await;
+            f.run(&format!(
+                "UPDATE candidates SET email = 'new@acme.test' WHERE id = '{}'",
+                f.candidate.as_uuid()
+            ))
+            .await;
+            release.notify_one();
+        });
+
+        assert_eq!(f.skill_requests(), 1, "{channel}");
+        assert_eq!(f.scores().await, 0, "{channel}");
+        assert_eq!(f.outcomes().await, (0, 0, 1), "{channel}");
+        let listed: i32 = f
+            .sql(
+                "SELECT jsonb_array_length(details -> 'usage_record_ids') FROM audit_logs
+                 WHERE action = 'ai.discarded_superseded'",
+            )
+            .await;
+        assert_eq!(listed, 1, "{channel}");
+        f.drain().await;
+        assert_eq!(f.skill_requests(), 1, "{channel}");
+        assert_eq!(f.standing().await, Standing::NotScored(Reason::NoResume));
+    }
+}
+
+#[tokio::test]
+async fn a_new_grant_during_the_criterion_call_sends_nothing_of_the_old_one() {
+    let f = fixture().await;
+    f.ready(&["Rust"]).await;
+    let (started, release) = f.hold_skill_request(0);
+    tokio::join!(f.evaluate(), async {
+        started.notified().await;
+        f.grant(ConsentAction::Withdrawn).await;
+        f.grant(ConsentAction::Granted).await;
+        release.notify_one();
+    });
+    assert_eq!(f.fake.embed_requests().len(), 1);
+    assert_eq!(f.skill_requests(), 0);
+    assert_eq!(f.scores().await, 0);
+    assert_eq!(f.count("candidate_skill_embeddings").await, 0);
+}
+
+#[tokio::test]
+async fn an_unconfirmed_fast_apply_document_counts_only_once_confirmed() {
+    let f = fixture().await;
+    let (grant, _, first) = f.ready(&["Rust"]).await;
+    f.evaluate().await;
+    let stored = f.evaluation_row().await;
+    let requests = f.fake.embed_requests().len();
+
+    let newer = f.document(f.application, None).await;
+    f.by_fast_apply(newer).await;
+    let second = f.parse(newer, grant, &["Cobol"]).await;
+    f.evaluate().await;
+    assert_eq!(f.fake.embed_requests().len(), requests);
+    assert_eq!(f.evaluation_row().await, stored);
+
+    f.confirm(newer).await;
+    f.evaluate().await;
+    let row: Value = serde_json::from_str(&f.evaluation_row().await).unwrap();
+    assert_eq!(row["resume_parse_id"], json!(second));
+    assert_ne!(row["resume_parse_id"], json!(first));
+    assert_eq!(row["revision"], json!(2));
+}
+
+#[tokio::test]
+async fn changed_criteria_and_a_parse_in_draft_are_scored_after_the_approval() {
+    let f = fixture().await;
+    let (grant, document, _) = f.ready(&["Rust"]).await;
+    f.evaluate().await;
+    let before: Vec<u8> = f
+        .sql("SELECT criteria_digest FROM application_fit_evaluations")
+        .await;
+    let requests = f.fake.embed_requests().len();
+
+    f.run(&format!(
+        "UPDATE jobs SET status = 'draft' WHERE id = '{}'",
+        f.job
+    ))
+    .await;
+    f.criteria(&[("Go", 100)]).await;
+    let parsed = f.parse(document, grant, &["Go"]).await;
+    let input = ReevaluateFitInput {
+        organization_id: f.org.as_uuid(),
+        business_unit_id: f.unit.as_uuid(),
+        job_id: f.job,
+    };
+    f.jobs.reevaluate(input).await.expect("the job");
+    f.drain().await;
+    assert_eq!(f.fake.embed_requests().len(), requests);
+    assert_eq!(f.standing().await, Standing::Pending(Reason::Stale));
+
+    f.open_job().await;
+    f.jobs.reevaluate(input).await.expect("the job");
+    f.drain().await;
+    assert_eq!(scored(f.standing().await), 10);
+    let after: Vec<u8> = f
+        .sql("SELECT criteria_digest FROM application_fit_evaluations")
+        .await;
+    assert_ne!(before, after);
+    let of: Uuid = f
+        .sql("SELECT resume_parse_id FROM application_fit_evaluations")
+        .await;
+    assert_eq!(of, parsed);
+}
