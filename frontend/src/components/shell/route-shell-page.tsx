@@ -29,6 +29,15 @@ export function shellPage(slug: ShellPageSlug): ShellPage {
   return { slug, item, meta: { titleKey: item.labelKey, groupKey: "nav.groups.workspace" } };
 }
 
+/** A workspace page with feature logic: its nav item and breadcrumb, looked up by the item's test ID. */
+export function workspacePage(testId: string): { item: NavItem; meta: PageMeta } {
+  const item = WORKSPACE_NAV.find((navItem) => navItem.testId === testId);
+  if (!item) {
+    throw new Error(`No workspace nav item ${testId}`);
+  }
+  return { item, meta: { titleKey: item.labelKey, groupKey: "nav.groups.workspace" } };
+}
+
 /** A settings page with feature logic: its nav item and breadcrumb, looked up by the item's test ID. */
 export function settingsPage(testId: string): { item: NavItem; meta: PageMeta } {
   const item = SETTINGS_SUB_NAV.find((navItem) => navItem.testId === testId);

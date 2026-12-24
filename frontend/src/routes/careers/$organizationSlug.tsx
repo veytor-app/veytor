@@ -1,7 +1,8 @@
+import { Fragment } from "react";
+
 import { createFileRoute, Outlet, useMatch } from "@tanstack/react-router";
 
-import { LocaleSwitcher } from "@/components/shell/locale-switcher";
-import { ThemeToggle } from "@/components/theme/theme-toggle";
+import { CareersChrome } from "@/components/jobs/careers-pages";
 
 export const Route = createFileRoute("/careers/$organizationSlug")({
   component: CareersLayout,
@@ -9,23 +10,14 @@ export const Route = createFileRoute("/careers/$organizationSlug")({
 
 function CareersLayout() {
   const site = useMatch({ from: "/careers/$organizationSlug/$careerSiteSlug", shouldThrow: false });
-  if (site)
-    return (
-      <main data-testid="careers-layout">
-        <Outlet />
-      </main>
-    );
+  const job = useMatch({ from: "/careers/$organizationSlug/jobs/$jobId", shouldThrow: false });
+  // A site page and a job page draw their own frame: a published site themes all of it.
+  const Frame = site || job ? Fragment : CareersChrome;
   return (
-    <div className="bg-background text-foreground min-h-dvh" data-testid="careers-layout">
-      <header className="bg-card border-b">
-        <div className="mx-auto flex max-w-4xl items-center justify-end gap-2 px-4 py-2 sm:px-6">
-          <LocaleSwitcher />
-          <ThemeToggle />
-        </div>
-      </header>
-      <main className="mx-auto max-w-4xl px-4 py-8 sm:px-6 sm:py-12">
+    <main data-testid="careers-layout">
+      <Frame>
         <Outlet />
-      </main>
-    </div>
+      </Frame>
+    </main>
   );
 }

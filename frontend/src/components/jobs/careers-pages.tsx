@@ -1,19 +1,26 @@
+import type { ReactNode } from "react";
+
 import { type UseQueryResult, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 
 import { ArrowLeft } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import { SiteShell } from "@/components/career-site/site-shell";
+import { LocaleSwitcher } from "@/components/shell/locale-switcher";
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
+import { ThemeToggle } from "@/components/theme/theme-toggle";
 import { Button } from "@/components/ui/button";
 import { isApiError } from "@/lib/api-client";
 import {
   careersCountriesQueryOptions,
   careersQueryOptions,
   type PublicJobSummary,
+  publicCareerSite,
   publicCareerSites,
   publicJobQueryOptions,
 } from "@/lib/jobs/careers";
+import { jsonLd } from "@/lib/json-ld";
 
 import { useJobLabels } from "./job-labels";
 import { JobLocation } from "./job-location";
@@ -88,27 +95,76 @@ export function CareersList({ organizationSlug }: { organizationSlug: string }) 
   );
 }
 
-export function CareersJob({ organizationSlug, jobId }: { organizationSlug: string; jobId: string }) {
+export function CareersJob({
+  organizationSlug,
+  jobId,
+  attribution,
+}: {
+  organizationSlug: string;
+  jobId: string;
+  attribution: { ref?: string; utm_source?: string };
+}) {
   const { t } = useTranslation();
   const query = useQuery(publicJobQueryOptions(organizationSlug, jobId));
-  if (!query.isSuccess || query.isFetching) {
-    return <CareersStatus query={query} />;
+  const careerSiteSlug = query.data?.career_site_slug ?? null;
+  const site = useQuery({
+    ...publicCareerSite(organizationSlug, careerSiteSlug ?? ""),
+    enabled: careerSiteSlug !== null,
+  });
+  if (!query.isSuccess || query.isFetching || (careerSiteSlug !== null && site.isPending)) {
+    return (
+      <CareersChrome>
+        <CareersStatus query={query.isSuccess && !query.isFetching ? site : query} />
+      </CareersChrome>
+    );
   }
   const job = query.data;
+  // The theme is decoration: when the site cannot be read, the job stays readable in the app's own look.
+  const published = careerSiteSlug === null ? undefined : site.data;
+  const back = (
+    <>
+      <ArrowLeft aria-hidden="true" size={16} strokeWidth={1.75} />
+      {t("jobs.careers.back")}
+    </>
+  );
 
-  return (
+  const page = (
     <div className="grid gap-6" data-testid="careers-job">
+      {job.posting_json_ld ? (
+        <script type="application/ld+json" data-testid="careers-json-ld">
+          {jsonLd(job.posting_json_ld)}
+        </script>
+      ) : null}
       <Button asChild size="sm" variant="ghost" className="-ms-2 w-fit">
-        <Link to="/careers/$organizationSlug" params={{ organizationSlug }} data-testid="careers-back">
-          <ArrowLeft aria-hidden="true" size={16} strokeWidth={1.75} />
-          {t("jobs.careers.back")}
-        </Link>
+        {published ? (
+          <Link
+            to="/careers/$organizationSlug/$careerSiteSlug"
+            params={{ organizationSlug, careerSiteSlug: published.career_site_slug }}
+            data-testid="careers-back"
+          >
+            {back}
+          </Link>
+        ) : (
+          <Link to="/careers/$organizationSlug" params={{ organizationSlug }} data-testid="careers-back">
+            {back}
+          </Link>
+        )}
       </Button>
       <div className="grid gap-3 border-b pb-6">
         <h1 lang={job.language} className="text-3xl font-semibold break-words sm:text-4xl" {...USER_CONTENT}>
           {job.title}
         </h1>
         <JobMetadata job={job} />
+        <Button asChild size="lg" className="mt-1 w-full sm:w-fit">
+          <Link
+            to="/careers/$organizationSlug/jobs/$jobId/apply"
+            params={{ organizationSlug, jobId }}
+            search={attribution}
+            data-testid="careers-apply"
+          >
+            {t("jobs.fastApply.apply")}
+          </Link>
+        </Button>
       </div>
       <section aria-labelledby="careers-description-title" className="grid max-w-prose gap-3">
         <h2 id="careers-description-title" className="text-xl font-semibold">
@@ -155,6 +211,35 @@ export function CareersJob({ organizationSlug, jobId }: { organizationSlug: stri
           </ul>
         </section>
       ) : null}
+    </div>
+  );
+  if (!published) return <CareersChrome>{page}</CareersChrome>;
+  return (
+    <SiteShell
+      standalone
+      theme={published.theme}
+      language={published.language}
+      name={<span {...USER_CONTENT}>{published.display_name}</span>}
+      headerEnd={<LocaleSwitcher />}
+    >
+      <div className="px-5 py-8 @lg:px-10 [&_h1]:font-[family-name:var(--career-heading)] [&_h2]:font-[family-name:var(--career-heading)]">
+        {page}
+      </div>
+    </SiteShell>
+  );
+}
+
+/** The app's own look for the public pages that no published site themes. */
+export function CareersChrome({ children }: { children: ReactNode }) {
+  return (
+    <div className="bg-background text-foreground min-h-dvh">
+      <header className="bg-card border-b">
+        <div className="mx-auto flex max-w-4xl items-center justify-end gap-2 px-4 py-2 sm:px-6">
+          <LocaleSwitcher />
+          <ThemeToggle />
+        </div>
+      </header>
+      <div className="mx-auto max-w-4xl px-4 py-8 sm:px-6 sm:py-12">{children}</div>
     </div>
   );
 }

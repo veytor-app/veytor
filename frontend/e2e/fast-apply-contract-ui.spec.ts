@@ -1,0 +1,403 @@
+import { expect, type Page, test } from "@playwright/test";
+
+import type { components } from "../src/lib/api-types.gen";
+import type { AppOptions } from "./support/app-test";
+import { expectLocalizedStrings, PageMonitor } from "./support/audits";
+import {
+  type FastApplyFixtureOptions,
+  fastApplyFixture,
+  fastApplyFixtureCode,
+  fastApplyForm,
+  fastApplyIntake,
+  fastApplyStaffPaths,
+  fastApplyFixtureIds as ids,
+  installFastApplyFixture,
+} from "./support/fast-apply";
+import { translate } from "./support/locale-bundles";
+import { installPipelineFixture, pipelineFixtureIds as pipeline, pipelineFixture } from "./support/pipeline";
+
+const scenario = test.extend<AppOptions>({
+  appLocale: ["en-US", { option: true }],
+  appTheme: ["light", { option: true }],
+});
+scenario.use({ viewport: { width: 390, height: 844 } });
+
+const applyPath = `/careers/${ids.organizationSlug}/jobs/${ids.job}/apply`;
+
+async function openForm(page: Page, locale: AppOptions["appLocale"], options?: FastApplyFixtureOptions) {
+  await installFastApplyFixture(page, options);
+  await page.goto(applyPath);
+  await expect(page.getByTestId("apply-form")).toBeVisible();
+  if (locale !== "en-US") {
+    await page.getByTestId("locale-switcher").click();
+    await page.getByTestId(`locale-option-${locale}`).click();
+    await expect(page.locator("html")).toHaveAttribute("lang", locale);
+  }
+}
+
+async function fill(page: Page) {
+  await page.getByTestId("apply-full_name").fill("Example Candidate");
+  await page.getByTestId("apply-resume").setInputFiles({
+    name: "resume.jpg",
+    mimeType: "image/jpeg",
+    buffer: Buffer.from([0xff, 0xd8, 0xff, 0xe0]),
+  });
+  await page.getByTestId(`apply-question-${ids.question}-yes`).check();
+}
+
+scenario("applies by email, with no consent ticked", async ({ page, appLocale }, testInfo) => {
+  await openForm(page, appLocale);
+  await expect(page.getByTestId("apply-contact-toggle")).toHaveCount(0);
+  await expect(page.getByTestId("apply-consent-ai_scoring")).not.toBeChecked();
+  await expect(page.getByTestId("apply-consent-talent_pool")).not.toBeChecked();
+  await page.getByTestId("apply-submit").click();
+  await expect(page.getByTestId("apply-error-email")).toHaveText(
+    translate(appLocale, "jobs.fastApply.errors.emailRequired"),
+  );
+  await fill(page);
+  await page.getByTestId("apply-email").fill("candidate@example.test");
+  await expect(page.getByTestId(/^apply-error-/)).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath("apply-form.png"), fullPage: true });
+  await page.getByTestId("apply-submit").click();
+  await expect(page.getByTestId("apply-reference")).toHaveText("0123-ABCD");
+  await expect(page.getByTestId("apply-receipt-text")).toHaveText(translate(appLocale, "jobs.fastApply.receipt.email"));
+  await expect(page.getByTestId("apply-code")).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath("apply-receipt.png"), fullPage: true });
+});
+
+scenario("applies by phone and confirms with the code", async ({ page, appLocale, baseURL }) => {
+  const monitor = new PageMonitor(page, new URL(baseURL ?? "").origin);
+  await openForm(page, appLocale, { contact: "phone" });
+  await page.getByTestId("apply-contact-toggle").click();
+  await expect(page.getByTestId("apply-email")).toHaveCount(0);
+  await fill(page);
+  await page.getByTestId("apply-phone").fill("+1 202 555 0100");
+  await page.getByTestId("apply-submit").click();
+  await expect(page.getByTestId("apply-receipt-text")).toHaveText(translate(appLocale, "jobs.fastApply.receipt.phone"));
+  expect(monitor.consoleErrors).toEqual([]);
+  await page.getByTestId("apply-code").fill("000000");
+  await page.getByTestId("apply-code-confirm").click();
+  await expect(page.getByTestId("apply-code-error")).toHaveText(
+    translate(appLocale, "jobs.fastApply.code.errors.code"),
+  );
+  await page.getByTestId("apply-code-resend").click();
+  await expect(page.getByTestId("apply-code-status")).toHaveText(translate(appLocale, "jobs.fastApply.code.resent"));
+  await page.getByTestId("apply-code").fill(fastApplyFixtureCode);
+  await page.getByTestId("apply-code-confirm").click();
+  await expect(page.getByTestId("confirmation-consent-none_ticked")).toBeVisible();
+  await expectLocalizedStrings(page, appLocale);
+});
+
+scenario("keeps the referral and the job board on the way back to the job", async ({ page }) => {
+  await installFastApplyFixture(page);
+  await page.goto(`${applyPath}?ref=fixture-ref&utm_source=fixture-board`);
+  const back = page.getByTestId("apply-back");
+  await expect(back).toHaveAttribute("href", /[?&]ref=fixture-ref(&|$)/);
+  await expect(back).toHaveAttribute("href", /[?&]utm_source=fixture-board(&|$)/);
+});
+
+for (const codeConsent of ["not_recorded", "portal_only"] as const) {
+  scenario(`says what happened to the consent: ${codeConsent}`, async ({ page, appLocale }) => {
+    await openForm(page, appLocale, { contact: "phone", codeConsent });
+    await page.getByTestId("apply-contact-toggle").click();
+    await fill(page);
+    await page.getByTestId("apply-phone").fill("+1 202 555 0100");
+    await page.getByTestId("apply-submit").click();
+    await page.getByTestId("apply-code").fill(fastApplyFixtureCode);
+    await page.getByTestId("apply-code-confirm").click();
+    await expect(page.getByTestId(`confirmation-consent-${codeConsent}`)).toHaveText(
+      translate(appLocale, `jobs.fastApply.outcome.${codeConsent}`).replace("{{organization}}", "Northstar"),
+    );
+  });
+}
+
+scenario("shows the new consent state in the portal after a confirmation", async ({ page, appLocale }) => {
+  let confirmed = false;
+  const notice = { version: 1, sha256: "a".repeat(64), text: "Fixture notice." };
+  const none = { status: "none" } as const;
+  const overview = (): components["schemas"]["PortalMe"] => ({
+    session_reference: "fixture-session",
+    signed_in_with: "email_link",
+    can_grant_consent: true,
+    candidate: { full_name: "Example Candidate", email: "candidate@example.test", locale: "en-US" },
+    consents: {
+      ai_scoring: confirmed ? { status: "active", since: "2026-01-01T09:00:00Z" } : none,
+      interview_recording: none,
+      talent_pool: none,
+    },
+    controller: { organization_name: "Northstar", business_unit_name: "Engineering", country_code: "US" },
+    notices: { privacy: notice, ai_scoring: notice, interview_recording: notice, talent_pool: notice },
+    profile: { response_days: { export: 15, erasure: 15, review: 15 }, retention_until: "2028-01-01T09:00:00Z" },
+    requests: [],
+    ai_evaluations: [],
+  });
+  await openForm(page, appLocale);
+  await page.route(
+    ({ pathname }) => pathname === "/v1/portal/me",
+    (route) => route.fulfill({ json: overview() }),
+  );
+  await page.route(
+    ({ pathname }) => pathname.endsWith(`/application-submissions/${ids.submission}/confirmation`),
+    async (route) => {
+      confirmed = true;
+      await route.fallback();
+    },
+  );
+  // Redeeming the link opens the fixture's session, which the portal home then reads.
+  await page.goto(`/privacy/${ids.organizationSlug}/confirm#token=fixture-link`);
+  await expect(page.getByTestId(`submission-${ids.submission}`)).toBeVisible();
+  // A portal sign-in also records which organization it opened, and the portal home requires it.
+  const record = {
+    organizationSlug: ids.organizationSlug,
+    organizationName: "Northstar",
+    businessUnitName: "Engineering",
+  };
+  await page.evaluate(
+    (value) => {
+      // biome-ignore lint/suspicious/noDocumentCookie: the app reads this same first-party cookie.
+      document.cookie = `talvoro_portal_org=${value}; Path=/privacy; SameSite=Strict`;
+    },
+    encodeURIComponent(JSON.stringify(record)),
+  );
+  await page.goto(`/privacy/${ids.organizationSlug}`);
+  const card = page.getByTestId("consent-card-ai_scoring");
+  await expect(card).toHaveAttribute("data-status", "none");
+  await page.getByTestId(`submission-confirm-${ids.submission}`).click();
+  await expect(page.getByTestId("confirmation-consent-granted")).toBeVisible();
+  await expect(card).toHaveAttribute("data-status", "active");
+});
+
+for (const noticeVersion of [1, 2]) {
+  const outcome =
+    noticeVersion === 1 ? "keeps the tick when the notice did not change" : "clears the tick when the notice changed";
+  scenario(`${outcome} across a language switch`, async ({ page, appLocale }) => {
+    const other = appLocale === "en-US" ? "pt-BR" : "en-US";
+    await openForm(page, appLocale);
+    await fill(page);
+    await page.getByTestId("apply-consent-ai_scoring").check();
+    // The other language's form is read after the choice, so it can carry a newer notice.
+    await page.route(
+      (url) => url.pathname.endsWith("/application-form") && url.searchParams.get("locale") === other,
+      (route) => {
+        const purposes = fastApplyForm.privacy.purposes.map(({ purpose, notice }) => ({
+          purpose,
+          notice: { ...notice, version: purpose === "ai_scoring" ? noticeVersion : notice.version },
+        }));
+        return route.fulfill({ json: { ...fastApplyForm, privacy: { ...fastApplyForm.privacy, purposes } } });
+      },
+    );
+    await page.getByTestId("locale-switcher").click();
+    await page.getByTestId(`locale-option-${other}`).click();
+    await expect(page.locator("html")).toHaveAttribute("lang", other);
+    await expect(page.getByTestId("apply-submit")).toBeEnabled();
+    const tick = page.getByTestId("apply-consent-ai_scoring");
+    if (noticeVersion === 1) {
+      await expect(tick).toBeChecked();
+      await expect(page.getByTestId("apply-notice-changed")).toHaveCount(0);
+    } else {
+      await expect(tick).not.toBeChecked();
+      await expect(page.getByTestId("apply-notice-changed")).toHaveText(
+        translate(other, "jobs.fastApply.errors.noticeChanged"),
+      );
+    }
+    await expect(page.getByTestId(`apply-question-${ids.question}-yes`)).toBeChecked();
+  });
+}
+
+scenario("keeps the fields and the file when the questions changed", async ({ page, appLocale }) => {
+  await openForm(page, appLocale, { submitProblem: { status: 409, type: "form-changed" } });
+  await fill(page);
+  await page.getByTestId("apply-email").fill("candidate@example.test");
+  await page.getByTestId("apply-submit").click();
+  await expect(page.getByTestId("apply-error")).toHaveText(translate(appLocale, "jobs.fastApply.errors.formChanged"));
+  await expect(page.getByTestId(`apply-question-${ids.question}-yes`)).not.toBeChecked();
+  await expect(page.getByTestId("apply-email")).toHaveValue("candidate@example.test");
+  await page.getByTestId(`apply-question-${ids.question}-no`).check();
+  // The file is still chosen, so answering again is all it takes.
+  await page.getByTestId("apply-submit").click();
+  await expect(page.getByTestId("apply-reference")).toBeVisible();
+});
+
+scenario("lists from the emailed link and confirms only on request", async ({ page, appLocale, baseURL }, testInfo) => {
+  const monitor = new PageMonitor(page, new URL(baseURL ?? "").origin);
+  await openForm(page, appLocale);
+  await page.goto(`/privacy/${ids.organizationSlug}/confirm#token=fixture-link`);
+  await expect(page.getByTestId(`submission-${ids.submission}`)).toBeVisible();
+  await expect(page).not.toHaveURL(/token/);
+  await expect(page.getByTestId("submission-linked")).toBeVisible();
+  await expect(page.getByTestId("submission-reference")).toHaveText("0123-ABCD");
+  await expect(page.getByTestId("to-confirm-result")).toHaveCount(0);
+  await expectLocalizedStrings(page, appLocale);
+  await page.screenshot({ path: testInfo.outputPath("to-confirm.png"), fullPage: true });
+  await page.getByTestId(`submission-confirm-${ids.submission}`).click();
+  await expect(page.getByTestId("confirmation-consent-granted")).toBeVisible();
+  await expect(page.getByTestId("to-confirm-done")).toBeVisible();
+  expect(monitor.consoleErrors).toEqual([]);
+  await page.getByTestId("to-confirm-sign-out").click();
+  await expect(page).toHaveURL(new RegExp(`/privacy/${ids.organizationSlug}(\\?|$)`));
+});
+
+scenario("says that a closed job deleted the submission", async ({ page, appLocale }) => {
+  await openForm(page, appLocale, { jobClosed: true });
+  await page.goto(`/privacy/${ids.organizationSlug}/confirm#token=fixture-link`);
+  await page.getByTestId(`submission-confirm-${ids.submission}`).click();
+  await expect(page.getByTestId("to-confirm-jobClosed")).toHaveText(
+    translate(appLocale, "jobs.fastApply.code.errors.jobClosed"),
+  );
+  await expect(page.getByTestId(`submission-${ids.submission}`)).toHaveCount(0);
+});
+
+scenario.describe("for staff", () => {
+  scenario.use({ viewport: { width: 1440, height: 900 } });
+
+  scenario("shows the intake drops, the intake details, and the resume", async ({ page, appLocale }, testInfo) => {
+    const fetchPipeline = pipelineFixture(1);
+    const fetchFastApply = fastApplyFixture();
+    const staff = async (path: string) => {
+      const response = await fetchFastApply(new Request(new URL(path, "http://fixture.test")));
+      return response.json();
+    };
+    const me: components["schemas"]["Me"] = {
+      business_units: [
+        {
+          id: pipeline.businessUnit,
+          name: "Engineering",
+          archived: false,
+          country_code: "US",
+          currency_code: "USD",
+          distance_unit: "mi",
+          is_external_client: false,
+        },
+      ],
+      organization: { id: pipeline.businessUnit, name: "Example", slug: "example" },
+      edition: "community",
+      enterprise_modules: [],
+      permissions: {
+        organization: ["organization.read"],
+        business_units: { [pipeline.businessUnit]: ["applications.read", "candidates.read", "jobs.read"] },
+      },
+      user: { id: pipeline.candidate, org_role: "owner", display_name: "Example Recruiter", email: "r@example.test" },
+    };
+    await page.route("**/v1/me", (route) => route.fulfill({ json: me }));
+    await page.route("**/readyz", (route) => route.fulfill({ json: { status: "ready", checks: [] } }));
+    await installPipelineFixture(page, async (request) => {
+      const { pathname } = new URL(request.url);
+      if (pathname.endsWith("/intake-drops")) {
+        const drops: components["schemas"]["JobIntakeDrops"] = await staff(fastApplyStaffPaths.drops);
+        return Response.json({ ...drops, confirmation_email_ceiling_reached_at: "2026-01-01T09:00:00Z" });
+      }
+      const response = await fetchPipeline(request);
+      if (!pathname.endsWith(`/applications/${pipeline.application}`)) return response;
+      const intake: components["schemas"]["ApplicationIntake"] = {
+        ...fastApplyIntake,
+        knockout_flagged: true,
+        submissions: fastApplyIntake.submissions.map((submission) => ({
+          ...submission,
+          // A masked contact field arrives as null.
+          submitted_contact: { ...submission.submitted_contact, email: null, phone: "+12025550100" },
+          identity_mismatch: ["full_name"],
+          duplicate_hints: [{ candidate_id: ids.candidate, keys: ["phone"] }],
+        })),
+      };
+      return Response.json({ ...(await response.json()), intake });
+    });
+    await page.route("**/candidates/*/documents", async (route) =>
+      route.fulfill({ json: await staff(fastApplyStaffPaths.documents) }),
+    );
+    await page.goto(`/jobs/${pipeline.job}/pipeline`);
+    await expect(page.getByTestId("pipeline-board")).toBeVisible();
+    if (appLocale !== "en-US") {
+      await page.getByTestId("locale-switcher").click();
+      await page.getByTestId(`locale-option-${appLocale}`).click();
+      await expect(page.locator("html")).toHaveAttribute("lang", appLocale);
+    }
+    await expect(page.getByTestId("intake-drop-expired")).toHaveText(
+      translate(appLocale, "jobs.fastApply.drops.reasons.expired_other").replace("{{count}}", "2"),
+    );
+    await expect(page.getByTestId("intake-ceiling")).toContainText(
+      translate(appLocale, "jobs.fastApply.drops.ceiling"),
+    );
+    await page.goto(`/jobs/${pipeline.job}/pipeline?application=${pipeline.application}`);
+    await expect(page.getByTestId("application-intake")).toBeVisible();
+    await expect(page.getByTestId("intake-knockout-flag")).toBeVisible();
+    await expect(page.getByTestId("intake-source")).toContainText(
+      translate(appLocale, "jobs.fastApply.intake.sources.career_site"),
+    );
+    await expect(page.getByTestId("intake-mismatch")).toContainText(
+      translate(appLocale, "jobs.fastApply.intake.fields.full_name"),
+    );
+    await expect(page.getByTestId(`intake-duplicate-${ids.candidate}`)).toHaveAttribute(
+      "href",
+      `/candidates/${ids.candidate}`,
+    );
+    await expect(page.getByTestId("intake-contact-phone")).toBeVisible();
+    await expect(page.getByTestId("intake-contact-email")).toHaveCount(0);
+    await expect(page.getByTestId(`document-download-${ids.document}`)).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath("intake-drawer.png") });
+  });
+
+  scenario("lists the resume on the candidate page", async ({ page, appLocale }, testInfo) => {
+    const me: components["schemas"]["Me"] = {
+      business_units: [
+        {
+          id: ids.businessUnit,
+          name: "Engineering",
+          archived: false,
+          country_code: "US",
+          currency_code: "USD",
+          distance_unit: "mi",
+          is_external_client: false,
+        },
+      ],
+      organization: { id: ids.businessUnit, name: "Example", slug: "example" },
+      edition: "community",
+      enterprise_modules: [],
+      permissions: {
+        organization: ["organization.read"],
+        business_units: { [ids.businessUnit]: ["candidates.read"] },
+      },
+      user: { id: ids.candidate, org_role: "member", display_name: "Example Recruiter", email: "r@example.test" },
+    };
+    const none: components["schemas"]["ConsentStateBody"] = { status: "none" };
+    const candidate: components["schemas"]["CandidateBody"] = {
+      id: ids.candidate,
+      business_unit_id: ids.businessUnit,
+      full_name: "Example Candidate",
+      email: "candidate@example.test",
+      locale: "en-US",
+      consents: { ai_scoring: none, interview_recording: none, talent_pool: none },
+      masked_fields: [],
+      phone_revision: 0,
+      created_at: "2026-01-01T09:00:00Z",
+      last_activity_at: "2026-01-01T09:00:00Z",
+      retention_until: "2028-01-01T09:00:00Z",
+    };
+    await page.route("**/v1/me", (route) => route.fulfill({ json: me }));
+    await page.route("**/readyz", (route) => route.fulfill({ json: { status: "ready", checks: [] } }));
+    await installFastApplyFixture(page);
+    await page.route(
+      ({ pathname }) => pathname === `/v1/business-units/${ids.businessUnit}/candidates/${ids.candidate}`,
+      (route) => route.fulfill({ json: candidate }),
+    );
+    await page.goto(`/candidates/${ids.candidate}`);
+    await expect(page.getByTestId("candidate-documents")).toBeVisible();
+    if (appLocale !== "en-US") {
+      await page.getByTestId("locale-switcher").click();
+      await page.getByTestId(`locale-option-${appLocale}`).click();
+      await expect(page.locator("html")).toHaveAttribute("lang", appLocale);
+    }
+    await expect(page.getByTestId("candidate-documents")).toContainText(
+      translate(appLocale, "jobs.fastApply.documents.title"),
+    );
+    await expect(page.getByTestId(`candidate-document-${ids.document}`)).toContainText("resume.pdf");
+    for (const width of [1440, 1024, 768, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.getByTestId("candidate-documents").scrollIntoViewIfNeeded();
+      await expect(page.getByTestId(`document-download-${ids.document}`)).toBeInViewport();
+      await page.screenshot({ path: testInfo.outputPath(`candidate-documents-${width}.png`) });
+    }
+    const download = page.waitForRequest((request) => request.url().endsWith(`/documents/${ids.document}/download`));
+    await page.getByTestId(`document-download-${ids.document}`).click();
+    expect((await download).method()).toBe("POST");
+  });
+});

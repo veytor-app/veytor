@@ -49,6 +49,7 @@ import { ApplicationSheet } from "./application-sheet";
 import { BoardColumn, type CardPlacement, type ColumnSnapshot } from "./board-column";
 import { BoardFilters as FilterBar } from "./board-filters";
 import { AddCandidateDialog } from "./intake";
+import { IntakeDrops } from "./intake-drops";
 import { PipelineKeyboardSensor } from "./keyboard-sensor";
 import { cardName, pipelineError, searchProblem, stageName } from "./labels";
 
@@ -404,6 +405,7 @@ function UnitBoard({
           </Button>
         )}
       </div>
+      <IntakeDrops unit={unit} job={job} />
       <FilterBar view={effectiveView} stages={stages} canSearch={!searchBlocked} change={(next) => changeView(next)} />
       {selected.size > 0 && canMove && (
         <div className="bg-card mb-3 flex flex-wrap items-center gap-2 rounded-md border p-2">
