@@ -484,7 +484,7 @@
           },
           "pregnancy": {
             "exclusion": "Remove the condition about pregnancy.",
-            "test": "Remove the pregnancy test requirement."
+            "test": "Remove the requirement for a pregnancy test, a sterility test or a sterilization certificate."
           },
           "family": {
             "children": "Remove the condition about children."

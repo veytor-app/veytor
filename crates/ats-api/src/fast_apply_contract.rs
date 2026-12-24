@@ -5,6 +5,10 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::resume_matching_contract::{
+    PostingPrincipal, ResumeDocumentChannel, ResumeDocumentReviewStatus, SenderAuthentication,
+};
+
 use crate::routes::jobs::JobLanguageName;
 
 /// Offered only where the job's Country Pack marks it customary at application.
@@ -472,13 +476,25 @@ pub struct CandidateDocumentItem {
     pub kind: CandidateDocumentKind,
     pub content_kind: ApplicationFileType,
     pub size_bytes: u64,
-    /// Masked for a viewer who does not see candidate PII.
+    /// Null for a viewer who does not see candidate PII, and for an uploaded name that is empty
+    /// without its control and format characters.
     #[schema(required = true)]
     pub file_name: Option<String>,
+    /// False exactly when the download route answers `403` to this viewer for masking.
+    pub can_download: bool,
     #[schema(required = true, value_type = Option<String>, format = "uuid")]
     pub application_id: Option<Uuid>,
-    #[schema(value_type = String, format = "uuid")]
-    pub submission_id: Uuid,
+    /// Null unless Fast Apply sent the document.
+    #[schema(required = true, value_type = Option<String>, format = "uuid")]
+    pub submission_id: Option<Uuid>,
+    pub channel: ResumeDocumentChannel,
+    pub review_status: ResumeDocumentReviewStatus,
+    /// Set only for an email the relay key posted.
+    #[schema(required = true)]
+    pub sender_authentication: Option<SenderAuthentication>,
+    /// Set for an inbound email document only.
+    #[schema(required = true)]
+    pub posted_by: Option<PostingPrincipal>,
     #[schema(format = DateTime)]
     pub created_at: String,
 }

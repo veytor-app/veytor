@@ -89,6 +89,7 @@ fn application_history_and_masked_candidate_round_trip_in_both_editions() {
         "scorecards": {"requested": 1, "submitted": 0},
         "unconfirmed": false,
         "confirmed_after_move": false,
+        "authenticity_warning": true,
         "intake": null,
         "distance": null,
         "masked_fields": [],

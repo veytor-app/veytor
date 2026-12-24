@@ -114,6 +114,7 @@ function card(applicationId: string, candidateId: string, stageId: string, enter
     scorecards: { requested: 0, submitted: 0 },
     unconfirmed: false,
     confirmed_after_move: false,
+    authenticity_warning: false,
   };
 }
 

@@ -315,8 +315,9 @@ pub struct ExportFile {
     pub url: String,
     #[schema(format = "date-time")]
     pub expires_at: String,
-    #[schema(format = "date-time")]
-    pub submission_confirmed_at: String,
+    /// Null for a file no application submission sent.
+    #[schema(required = true, format = "date-time")]
+    pub submission_confirmed_at: Option<String>,
 }
 
 pub(crate) fn attachment(document: Value) -> impl IntoResponse {

@@ -444,6 +444,21 @@ pub const SWITCH_EXCLUSIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "post",
+        "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents",
+        "Takes a multipart file and object storage: the operations pass covers foreign IDs, resumes its write and another organization.",
+    ),
+    (
+        "put",
+        "/v1/business-units/{business_unit_id}/applications/{application_id}/resume-document",
+        "Needs a stored, eligible document: the operations pass covers foreign IDs, resumes its write and another organization.",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/resume-parses",
+        "Needs a stored, eligible document: the operations pass covers foreign IDs, resumes its write and another organization.",
+    ),
+    (
+        "post",
         "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents/{document_id}/download",
         "Writes one audit row for a document only a confirmation creates: fast_apply_apply covers it, the isolation pass its foreign IDs.",
     ),

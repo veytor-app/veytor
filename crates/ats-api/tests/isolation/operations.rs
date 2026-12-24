@@ -502,6 +502,48 @@ fn pipeline_plans(
             None,
             UnitPermission::ApplicationsRead,
         ),
+        ("post", "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents") => (
+            "POST",
+            format!("/candidates/{candidate}/documents"),
+            None,
+            UnitPermission::CandidatesManage,
+        ),
+        (
+            "put",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/resume-document",
+        ) => (
+            "PUT",
+            format!("/applications/{application}/resume-document"),
+            Some(json!({"document_id": "00000000-0000-0000-0000-000000000000"})),
+            UnitPermission::ApplicationsManage,
+        ),
+        (
+            "get",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/resume-parses",
+        ) => (
+            "GET",
+            format!("/candidates/{candidate}/resume-parses"),
+            None,
+            UnitPermission::CandidatesRead,
+        ),
+        (
+            "get",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/resume-parses/{parse_id}",
+        ) => (
+            "GET",
+            format!("/candidates/{candidate}/resume-parses/00000000-0000-0000-0000-000000000000"),
+            None,
+            UnitPermission::CandidatesRead,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/resume-parses",
+        ) => (
+            "POST",
+            format!("/candidates/{candidate}/resume-parses"),
+            Some(json!({"document_id": "00000000-0000-0000-0000-000000000000"})),
+            UnitPermission::CandidatesManage,
+        ),
         ("get", "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents") => (
             "GET",
             format!("/candidates/{candidate}/documents"),
