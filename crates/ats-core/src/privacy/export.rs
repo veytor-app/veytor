@@ -12,6 +12,7 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
+use jiff::Timestamp;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
@@ -260,7 +261,8 @@ pub async fn begin(
         }
     };
 
-    // Assembled after the request exists, so `requests` lists it.
+    // Assembled after the request exists, so `requests` lists it, unless it is the candidate's
+    // own unfinished download.
     let mut head = registry::assemble(tx, reference, audience, &current, &binding).await?;
     sign_files(&mut head, context).await?;
     let omitted = match head.remove("omitted") {
@@ -282,6 +284,7 @@ pub async fn begin(
             request_id,
             session_id: session_of(audience),
         },
+        reference.at,
     )
     .await?;
     Ok((
@@ -373,7 +376,7 @@ async fn own_request(
         {
             return Ok((id, false));
         }
-        let since = now.checked_sub(REDELIVERY).unwrap_or(jiff::Timestamp::MIN);
+        let since = now.checked_sub(REDELIVERY).unwrap_or(Timestamp::MIN);
         if let Some(id) =
             repo::export_requests::completed_for_session(tx, unit, candidate, session, since)
                 .await?
@@ -411,6 +414,7 @@ async fn audit(
     reference: &CandidateRef,
     caller: &Caller<'_>,
     event: AuditEvent,
+    occurred_at: Timestamp,
 ) -> Result<(), DbError> {
     repo::audit_logs::append(
         tx,
@@ -420,7 +424,7 @@ async fn audit(
             subject: crate::privacy::audit::Subject::Candidate(reference.candidate_id),
             event,
             trace_id: caller.trace_id.clone(),
-            occurred_at: reference.at,
+            occurred_at,
         },
     )
     .await?;
@@ -499,6 +503,8 @@ pub async fn finish(
     let unit = reference.business_unit_id;
     let id = export.request_id;
     hold_authority(tx, reference, caller.audience, context).await?;
+    // The client sets the pace of the stream, so the export began arbitrarily long ago.
+    let now = context.clock.now();
     let mut omitted = export.omitted.clone();
     if ai_omitted > 0 {
         omitted.push(crate::resumes::privacy::omission(
@@ -512,7 +518,7 @@ pub async fn finish(
         ExportCompleteness::Partial
     };
     let completed = !export.redelivery
-        && repo::privacy_requests::complete_export(tx, unit, id, reference.at)
+        && repo::privacy_requests::complete_export(tx, unit, id, now)
             .await?
             .is_some();
     if completed {
@@ -522,6 +528,7 @@ pub async fn finish(
             reference,
             caller,
             AuditEvent::ExportGenerated { request_id: id },
+            now,
         )
         .await?;
     } else {
@@ -531,6 +538,7 @@ pub async fn finish(
             reference,
             caller,
             AuditEvent::ExportRedelivered { request_id: id },
+            now,
         )
         .await?;
     }
