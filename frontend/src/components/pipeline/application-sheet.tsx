@@ -188,6 +188,7 @@ function ApplicationDetails({ unit, job, id }: { unit: string; job: string; id: 
           <FitBreakdown
             key={id}
             unit={unit}
+            candidateId={kept}
             applicationId={id}
             canManage={hasUnitPermission(me, unit, "applications.manage")}
           />
