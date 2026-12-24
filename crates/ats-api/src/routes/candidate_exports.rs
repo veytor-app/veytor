@@ -23,6 +23,7 @@ use crate::auth::portal::PortalSession;
 use crate::auth::scope::BusinessUnitScope;
 use crate::error::{ApiError, ProblemDetails};
 use crate::request_id::RequestId;
+use crate::resume_matching_contract::SenderAuthentication;
 use crate::resume_matching_contract::{ParsedProfile, ResumeWarning};
 use crate::routes::ai_audit_logs::WeightsBody;
 use crate::routes::auth::trace_id;
@@ -54,6 +55,7 @@ pub struct CandidateExport {
     pub offers_note: Option<String>,
     pub screenings: Vec<ExportScreening>,
     pub resume_parses: Vec<ExportResumeParse>,
+    pub inbound_email_receipts: Vec<ExportInboundEmail>,
     pub application_submissions: Vec<ExportSubmission>,
     /// `complete`, or `partial` when `omitted` or `offers_status` says that something was left out.
     pub status: String,
@@ -91,6 +93,25 @@ pub struct ExportResumeParse {
     pub profile: Option<ParsedProfile>,
     pub warnings: Vec<ResumeWarning>,
     pub hidden_text_removed: u32,
+}
+
+/// One mailed-in message stored for the candidate.
+#[derive(ToSchema)]
+pub struct ExportInboundEmail {
+    #[schema(format = "uuid")]
+    pub id: String,
+    /// The job the message's address was for.
+    #[schema(required = true, format = "uuid")]
+    pub job_id: Option<String>,
+    /// Whether this message created the candidate.
+    pub candidate_created: bool,
+    #[schema(format = "date-time")]
+    pub created_at: String,
+    /// What the mail relay reported; null when a person or another key posted the message.
+    #[schema(required = true)]
+    pub sender_authentication: Option<SenderAuthentication>,
+    #[schema(value_type = Vec<String>)]
+    pub document_ids: Vec<uuid::Uuid>,
 }
 
 /// One screening session. An unverified recipient's entry has no `ai_review`, `questions`, or
@@ -166,7 +187,7 @@ pub struct ExportAnswer {
 
 #[derive(ToSchema)]
 pub struct ExportOmission {
-    /// `application_submissions`, `resume_parses` or `ai_audit_entries`.
+    /// `application_submissions`, `candidate_documents`, `resume_parses` or `ai_audit_entries`.
     pub section: String,
     pub count: u64,
     /// `confirmed_under_previous_address`.

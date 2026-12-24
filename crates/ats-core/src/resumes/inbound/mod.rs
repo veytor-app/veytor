@@ -362,7 +362,7 @@ pub async fn receive(
         .map(serde_json::to_value)
         .transpose()
         .map_err(|_| DbError::Query("a sender does not serialize".into()))?;
-    sqlx::query(&tenant_sql(INSERT_RECEIPT))
+    sqlx::query(INSERT_RECEIPT)
         .bind(organization.as_uuid())
         .bind(unit.as_uuid())
         .bind(receipt.as_uuid())
