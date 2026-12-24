@@ -7,6 +7,7 @@ use jiff::Timestamp;
 use serde_json::Value;
 use uuid::Uuid;
 
+use super::search::board_statement;
 use super::*;
 use crate::db;
 use crate::pipeline::stages;
@@ -296,11 +297,7 @@ async fn explain_board(
 ) -> Value {
     let sql = format!(
         "EXPLAIN (ANALYZE, FORMAT JSON) {}",
-        if filters.q.is_some() {
-            BOARD_SEARCHED_SQL
-        } else {
-            BOARD_FILTERED_SQL
-        }
+        board_statement(filters)
     );
     let query = sqlx::query_scalar(&sql)
         .persistent(false)
@@ -316,6 +313,79 @@ async fn explain_board(
         None => query,
     };
     query.fetch_one(tx.conn()).await.unwrap()
+}
+
+/// Every node of the plan that reads the `applications` table itself (an index or heap scan).
+fn application_scans<'a>(nodes: &[&'a Value]) -> Vec<&'a Value> {
+    nodes
+        .iter()
+        .copied()
+        .filter(|node| node["Relation Name"] == "applications")
+        .collect()
+}
+
+#[tokio::test]
+async fn the_unscored_board_counts_by_subtraction_from_the_partial_indexes() {
+    let database = TestDatabase::create().await;
+    let pool = db::connect(&database.settings()).await.unwrap();
+    db::migrate(&pool).await.unwrap();
+    let (org, unit) = testing::create_organization(&pool, "pipeline-search-unscored").await;
+    let (job, _) = seed_volume(&pool, org, unit).await;
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    let filters = SearchFilters {
+        scorecards: Some(ScorecardStatus::None),
+        ..SearchFilters::default()
+    };
+
+    let plan = explain_board(&mut tx, unit, job, &filters).await;
+    let nodes = plan_nodes(&plan[0]["Plan"]);
+    for index in [
+        "applications_board_requested_idx",
+        "applications_board_submitted_idx",
+    ] {
+        assert!(index_node(&nodes, index).is_some(), "{index}: {plan}");
+    }
+    // The totals are stored counts and the matched count subtracts: nothing reads the column.
+    let whole_column = application_scans(&nodes)
+        .into_iter()
+        .filter(|node| node["Actual Rows"].as_f64().unwrap() > (VOLUME / 2) as f64)
+        .count();
+    assert_eq!(whole_column, 0, "{plan}");
+
+    let Searched::Found(columns) = board_filtered(&mut tx, unit, job, 8, &filters)
+        .await
+        .unwrap()
+    else {
+        panic!("no term");
+    };
+    let matched: i64 = columns.iter().filter_map(|c| c.matched_count).sum();
+    assert_eq!(matched, VOLUME - VOLUME / 100 * 2);
+}
+
+#[tokio::test]
+async fn a_searched_board_joins_the_matches_to_the_applications_once() {
+    let database = TestDatabase::create().await;
+    let pool = db::connect(&database.settings()).await.unwrap();
+    db::migrate(&pool).await.unwrap();
+    let (org, unit) = testing::create_organization(&pool, "pipeline-search-once").await;
+    let (job, _) = seed_volume(&pool, org, unit).await;
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    // Two stages more: the number of reads of the table must not grow with the stages.
+    for name in ["Interview", "Offer"] {
+        stages::create(&mut tx, unit, job, name, None, AT.parse().unwrap())
+            .await
+            .unwrap();
+    }
+    let filters = SearchFilters {
+        q: Some("candidate".into()),
+        ..SearchFilters::default()
+    };
+
+    let plan = explain_board(&mut tx, unit, job, &filters).await;
+    let nodes = plan_nodes(&plan[0]["Plan"]);
+    // One read for the matches; the stage totals are stored counts.
+    let scans = application_scans(&nodes);
+    assert_eq!(scans.len(), 1, "{plan}");
 }
 
 #[tokio::test]
