@@ -1,7 +1,8 @@
 //! The candidate data registry's claim on the parsing and matching tables. Erasure deletes the
 //! parses, embeddings and evaluations; export gives each parse's profile and warnings and each
 //! score. Embeddings are not exported: they are numbers derived from the skills the profile
-//! already lists. Everything about inbound email receipts comes with the slice that writes them.
+//! already lists. The stored ranking state is not exported: it holds copies of exported data
+//! only. Everything about inbound email receipts comes with the slice that writes them.
 //! Until then it fails closed: a candidate with such a row gets an error, never an export or
 //! erasure that silently skips it.
 //!
@@ -38,7 +39,7 @@ pub(crate) struct ResumeMatching;
 
 /// In order: the applications stop referring to a document, which the providers after this one
 /// delete and no foreign key action releases; then the rows that refer to a parse, then the parses.
-const ERASE: [&str; 4] = [
+const ERASE: [&str; 5] = [
     "UPDATE applications SET resume_document_id = NULL
      WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
        AND resume_document_id IS NOT NULL",
@@ -47,6 +48,9 @@ const ERASE: [&str; 4] = [
     "DELETE FROM candidate_skill_embeddings
      WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3",
     "DELETE FROM resume_parses
+     WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3",
+    // Last: the deletes above write blank rows, and so does the anonymization that follows.
+    "DELETE FROM application_ranking_states
      WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3",
 ];
 
@@ -318,6 +322,7 @@ impl CandidateDataProvider for ResumeMatching {
             "resume_parses",
             "candidate_skill_embeddings",
             "application_fit_evaluations",
+            "application_ranking_states",
             "inbound_email_receipts",
         ]
     }

@@ -75,7 +75,7 @@ INSERT INTO job_rescore_recovery_attempts (organization_id, business_unit_id, jo
 SELECT org, unit, job, 0, 2, application, sha256('evidence'), 1 FROM p";
 
 /// In an order that satisfies the foreign keys.
-const ROWS: [(&str, &str); 9] = [
+const ROWS: [(&str, &str); 10] = [
     ("candidate_documents", DOCUMENT),
     ("resume_parses", PARSE),
     ("candidate_skill_embeddings", SKILL_EMBEDDING),
@@ -87,6 +87,15 @@ const ROWS: [(&str, &str); 9] = [
     (
         "applications",
         "UPDATE applications SET resume_document_id = p.document FROM p WHERE id = p.application",
+    ),
+    // A trigger wrote the row of the tenant's application; an erasure deletes it. Last, so the
+    // policy loops below leave it to the tenancy and ranking state tests.
+    (
+        "application_ranking_states",
+        "INSERT INTO application_ranking_states (organization_id, business_unit_id, job_id,
+             application_id, candidate_id, application_created_at)
+         SELECT org, unit, job, application, candidate, now() FROM p
+         ON CONFLICT (organization_id, application_id) DO UPDATE SET fit_raw = 1",
     ),
 ];
 
