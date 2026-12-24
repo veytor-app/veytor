@@ -21,7 +21,7 @@ import { jobProfileQueryOptions, jobQueryOptions } from "@/lib/jobs/api";
 import { CURRENCY_CODES } from "@/lib/jobs/reference-data";
 import { mayApproveOffers, membersQuery, type Offer, refreshOffers, updateOffer } from "@/lib/offers/api";
 import { offerErrorKey } from "@/lib/offers/errors";
-import { FORM_FIELDS, type OfferField, type OfferForm, offerBody, offerForm } from "@/lib/offers/form";
+import { FORM_FIELDS, type OfferField, type OfferForm, offerBody, offerForm, offerPatch } from "@/lib/offers/form";
 import { PLACEHOLDERS, previewLetter } from "@/lib/offers/letter";
 import { fieldErrorKey } from "@/lib/server-errors";
 
@@ -63,7 +63,8 @@ export function OfferEditor({
   const labels = useJobLabels();
   const errorText = useErrorText();
   const serverErrors = useServerErrors();
-  const [form, setForm] = useState<OfferForm>(() => offerForm(offer));
+  const [initial] = useState<OfferForm>(() => offerForm(offer));
+  const [form, setForm] = useState<OfferForm>(initial);
   const [errors, setErrors] = useState<Errors>(() => serverErrors(initialErrors));
   const detail = useQuery(jobQueryOptions(unit, job));
   const country = detail.data?.location.country_code;
@@ -79,7 +80,9 @@ export function OfferEditor({
       await refreshOffers(client);
       close();
     },
-    onError: (error) => {
+    // The message names the offer's current status, so the offer is read again first.
+    onError: async (error) => {
+      await refreshOffers(client);
       if (isApiError(error)) setErrors(serverErrors(error.errors ?? []));
     },
   });
@@ -89,7 +92,7 @@ export function OfferEditor({
     setErrors(({ [field as OfferField]: _cleared, ...rest }) => rest as Errors);
   };
   const submit = () => {
-    const result = offerBody(form);
+    const result = offerPatch(initial, form);
     if (result.ok) save.mutate(result.body);
     else setErrors(result.errors);
   };
@@ -172,6 +175,12 @@ export function OfferEditor({
     .map(({ opening, label }) => ({ value: opening.id, label }));
   const eligible = (members.data?.members ?? []).filter(mayApproveOffers);
   const chosen = form.approver_user_ids;
+  // Someone already named who may no longer approve keeps a checkbox, so they can be removed.
+  const ineligible = members.isSuccess
+    ? offer.approvers.filter(
+        ({ user_id }) => chosen.includes(user_id) && !eligible.some((member) => member.user_id === user_id),
+      )
+    : [];
 
   return (
     <Dialog open onOpenChange={(open) => (open ? undefined : close())}>
@@ -272,6 +281,24 @@ export function OfferEditor({
                     }
                   />
                   <bdi {...USER_CONTENT}>{member.display_name ?? member.email ?? member.user_id}</bdi>
+                </Label>
+              ))}
+              {ineligible.map((approver) => (
+                <Label key={approver.user_id} className="flex flex-wrap items-center gap-2 font-normal">
+                  <Checkbox
+                    data-testid={`offer-approver-${approver.user_id}`}
+                    checked
+                    onCheckedChange={() =>
+                      set(
+                        "approver_user_ids",
+                        chosen.filter((id) => id !== approver.user_id),
+                      )
+                    }
+                  />
+                  <bdi {...USER_CONTENT}>{approver.display_name}</bdi>
+                  <span className="text-destructive text-xs" data-testid="offer-approver-ineligible">
+                    {t("offers.editor.ineligible")}
+                  </span>
                 </Label>
               ))}
               {errors.approver_user_ids ? (

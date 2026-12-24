@@ -122,7 +122,7 @@ function CreateOffer({ unit, job, applicationId }: { unit: string; job: string; 
       </div>
       {create.isError ? (
         <p role="alert" data-testid="offer-create-error" className="text-destructive text-sm font-medium">
-          {t(offerErrorKey(create.error))}
+          {t(offerErrorKey(create.error, { rejectedStage: true }))}
         </p>
       ) : null}
     </div>

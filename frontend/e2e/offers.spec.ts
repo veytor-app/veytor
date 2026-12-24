@@ -103,6 +103,12 @@ test("an offer needs the approver's decision on the revision they read", async (
       await expect(page.getByTestId("offer-editor")).toHaveCount(0);
       const salary = new Intl.NumberFormat(app.locale, { style: "currency", currency: "BRL" }).format(12000.5);
       await expect(page.getByTestId("offer-term-base-salary")).toContainText(salary);
+
+      // A term added to an untouched default letter reaches the letter, so the offer can be submitted.
+      await page.getByTestId("offer-edit").click();
+      await page.getByTestId("field-offer-sign_on_bonus_cents").fill("500");
+      await page.getByTestId("offer-editor-save").click();
+      await expect(page.getByTestId("offer-editor")).toHaveCount(0);
       await page.getByTestId("offer-submit").click();
       await expect(status(page)).toHaveAttribute("data-status", "pending_approver");
       await expect(page.getByTestId("offer-approve")).toHaveCount(0);
@@ -128,10 +134,76 @@ test("an offer needs the approver's decision on the revision they read", async (
       await page.getByTestId("offer-submit").click();
       await expect(status(page)).toHaveAttribute("data-status", "pending_approver");
       await openFromMyApprovals();
+
+      // The contact changes after the approver loaded the page.
+      await owner.changeCandidateEmail(unit, candidateId, `offer-${randomUUID()}@example.com`);
+      const offer = await approverPage.getByTestId("offer-summary").getAttribute("data-offer");
+      approver.monitor.expectErrorResponse({
+        url: new URL(`v1/business-units/${unit}/offers/${offer}/approve`, app.monitor.apiBase).toString(),
+        status: 409,
+      });
+      await approverPage.getByTestId("offer-approve").click();
+      await expect(approverPage.getByTestId("offer-action-error")).toContainText(
+        app.t("offers.errors.recipientChanged"),
+      );
+      await expect(approverPage.getByTestId("offer-recipient-changed")).toHaveText(app.t("offers.recipient.changed"));
+      await expect(approverPage.getByTestId("offer-approve")).toHaveCount(0);
+
+      await openDrawer();
+      await page.getByTestId("offer-recall").click();
+      await page.getByTestId("offer-confirm-submit").click();
+      await expect(status(page)).toHaveAttribute("data-status", "draft");
+      await page.getByTestId("offer-submit").click();
+      await expect(status(page)).toHaveAttribute("data-status", "pending_approver");
+      await openFromMyApprovals();
       await approverPage.getByTestId("offer-approve").click();
       await expect(status(approverPage)).toHaveAttribute("data-status", "approved");
       await animationsFinished(approverPage);
       expect(await findContrastFailures(approverPage, '[data-testid="offer-section"]')).toEqual([]);
+    });
+
+    await test.step("a stale editor names the current status, and an ineligible approver can be removed", async () => {
+      await openDrawer();
+      await page.getByTestId("offer-reopen").click();
+      await page.getByTestId("offer-confirm-submit").click();
+      await expect(status(page)).toHaveAttribute("data-status", "draft");
+      const offer = await page.getByTestId("offer-summary").getAttribute("data-offer");
+      const url = (path: string) =>
+        new URL(`v1/business-units/${unit}/offers/${offer}${path}`, app.monitor.apiBase).toString();
+
+      await page.getByTestId("offer-edit").click();
+      await page.getByTestId("field-offer-additional_terms").fill("Laptop provided.");
+      const submitted = await page.request.post(url("/submit"), { headers: { Origin: origin } });
+      expect(submitted.status()).toBe(200);
+      app.monitor.expectErrorResponse({ url: url(""), status: 409 });
+      await page.getByTestId("offer-editor-save").click();
+      await expect(page.getByTestId("offer-editor-error")).toContainText(app.t("offers.statuses.pending_approver"));
+      await page.getByTestId("offer-editor-cancel").click();
+
+      const recalled = await page.request.post(url("/recall"), { headers: { Origin: origin } });
+      expect(recalled.status()).toBe(200);
+      await owner.deactivateUser(manager.id);
+      await openDrawer();
+      await page.getByTestId("offer-edit").click();
+      await expect(page.getByTestId("offer-approver-ineligible")).toBeVisible();
+      await captureLayouts(page, "ineligible-approver");
+      await page.getByTestId(`offer-approver-${manager.id}`).click();
+      await page.getByTestId("offer-editor-save").click();
+      await expect(page.getByTestId("offer-editor")).toHaveCount(0);
+      await expect(page.getByTestId("offer-approvers")).toHaveCount(0);
+
+      // Leave an approved offer for the list below, decided by the owner.
+      const ownerId = (await (await page.request.get(new URL("v1/me", app.monitor.apiBase).toString())).json()).user.id;
+      const patched = await page.request.patch(url(""), {
+        headers: { Origin: origin },
+        data: { approver_user_ids: [ownerId] },
+      });
+      expect(patched.status()).toBe(200);
+      await openDrawer();
+      await page.getByTestId("offer-submit").click();
+      await expect(status(page)).toHaveAttribute("data-status", "pending_approver");
+      await page.getByTestId("offer-approve").click();
+      await expect(status(page)).toHaveAttribute("data-status", "approved");
     });
 
     await test.step("the offers list filters by status and a stale page shows the current one", async () => {

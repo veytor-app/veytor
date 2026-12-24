@@ -54,7 +54,7 @@ export function offerForm(offer: Offer): OfferForm {
 
 export type FormResult = { ok: true; body: OfferFields } | { ok: false; errors: Partial<Record<OfferField, string>> };
 
-/** The `PATCH` body; an empty date or amount clears it. Amounts never pass through floating point. */
+/** Every editable value as the API takes it; an empty date or amount clears it. Amounts never pass through floating point. */
 export function offerBody(form: OfferForm): FormResult {
   const errors: Partial<Record<OfferField, string>> = {};
   const exponent = currencyExponent(form.currency) ?? 2;
@@ -83,8 +83,26 @@ export function offerBody(form: OfferForm): FormResult {
       ...(form.salary_period ? { salary_period: form.salary_period } : {}),
       additional_terms: form.additional_terms,
       letter_body: form.letter_body,
-      ...(form.approver_user_ids.length > 0 ? { approver_user_ids: form.approver_user_ids } : {}),
+      approver_user_ids: form.approver_user_ids,
       expires_in_days: Number(days),
     },
   };
+}
+
+/**
+ * The `PATCH` body: only what the user changed since the editor opened. The server rebuilds an
+ * untouched default letter from the terms only when `letter_body` is absent, and an unchanged field
+ * must not overwrite another user's edit.
+ */
+export function offerPatch(initial: OfferForm, form: OfferForm): FormResult {
+  const result = offerBody(form);
+  if (!result.ok) return result;
+  const changed = (field: OfferField) => {
+    if (field === "approver_user_ids") return [...form[field]].sort().join() !== [...initial[field]].sort().join();
+    // The same amount means other minor units in another currency.
+    const amount = (AMOUNT_FIELDS as readonly string[]).includes(field);
+    return form[field] !== initial[field] || (amount && form.currency !== initial.currency);
+  };
+  const body = Object.fromEntries(Object.entries(result.body).filter(([field]) => changed(field as OfferField)));
+  return { ok: true, body };
 }

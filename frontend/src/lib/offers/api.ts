@@ -20,7 +20,7 @@ export const OFFER_STATUSES = [
 
 /** An offer that still holds its opening; an application has at most one. */
 export function isLive(status: OfferStatus): boolean {
-  return status !== "accepted" && status !== "declined" && status !== "withdrawn";
+  return status !== "declined" && status !== "withdrawn";
 }
 
 export const OFFERS_QUERY_KEY = ["offers"] as const;

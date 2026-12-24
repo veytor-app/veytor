@@ -94,7 +94,14 @@ export function OfferActions({ unit, job, offer }: { unit: string; job: string; 
       ) : null}
       {action.isError && confirm === undefined ? (
         <div role="alert" data-testid="offer-action-error" className="text-destructive space-y-1 text-sm font-medium">
-          <p>{t(offerErrorKey(action.error), { status: t(`offers.statuses.${offer.status}`) })}</p>
+          <p>
+            {t(
+              offerErrorKey(action.error, {
+                rejectedStage: action.variables?.action === "submit" && offer.status === "draft",
+              }),
+              { status: t(`offers.statuses.${offer.status}`) },
+            )}
+          </p>
           {notReady?.errors ? (
             <ul className="list-disc pl-5">
               {notReady.errors.map((item) => (
@@ -169,7 +176,7 @@ export function OfferActions({ unit, job, offer }: { unit: string; job: string; 
                   id="offer-reject-comment"
                   data-testid="offer-reject-comment"
                   value={comment}
-                  maxLength={2000}
+                  maxLength={1000}
                   onChange={(event) => setComment(event.target.value)}
                 />
                 {action.isError ? (

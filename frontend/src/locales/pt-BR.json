@@ -3100,7 +3100,8 @@
       "amount": {
         "format": "Informe um valor sem separador de milhar.",
         "too_many_decimals": "Esta moeda não permite tantas casas decimais."
-      }
+      },
+      "ineligible": "Não pode mais aprovar. Desmarque para remover."
     },
     "page": {
       "description": "Ofertas da unidade ativa e as que aguardam sua decisão.",
@@ -3125,7 +3126,8 @@
       "selfApproval": "Você não pode aprovar uma oferta que você enviou.",
       "jobState": "A vaga ou a posição não está mais aberta.",
       "anonymized": "Os dados desta pessoa candidata foram apagados.",
-      "validation": "Corrija os campos indicados."
+      "validation": "Corrija os campos indicados.",
+      "applicationRejected": "A candidatura está em uma etapa de reprovação. Mova-a para outra etapa antes."
     }
   }
 }

@@ -20,6 +20,11 @@ export function problemName(error: unknown): string | undefined {
   return isApiError(error) && error.type.startsWith(PREFIX) ? error.type.slice(PREFIX.length) : undefined;
 }
 
-export function offerErrorKey(error: unknown): ParseKeys {
+/**
+ * `rejectedStage` is for a call that a state conflict can only refuse because the application sits
+ * in a rejected stage: a create, and a submit of an offer that is still a draft.
+ */
+export function offerErrorKey(error: unknown, { rejectedStage = false } = {}): ParseKeys {
+  if (rejectedStage && problemName(error) === "offer-state-conflict") return "offers.errors.applicationRejected";
   return PROBLEMS[problemName(error) ?? ""] ?? "offers.errors.generic";
 }

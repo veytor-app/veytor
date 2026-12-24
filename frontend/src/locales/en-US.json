@@ -3100,7 +3100,8 @@
       "amount": {
         "format": "Enter an amount without thousands separators.",
         "too_many_decimals": "This currency does not allow that many decimals."
-      }
+      },
+      "ineligible": "No longer allowed to approve. Uncheck to remove."
     },
     "page": {
       "description": "Offers of the active unit, and the ones that wait for your decision.",
@@ -3125,7 +3126,8 @@
       "selfApproval": "You cannot approve an offer that you submitted.",
       "jobState": "The job or the opening is no longer open.",
       "anonymized": "This candidate's data was erased.",
-      "validation": "Correct the marked fields."
+      "validation": "Correct the marked fields.",
+      "applicationRejected": "The application is in a rejected stage. Move it to another stage first."
     }
   }
 }
