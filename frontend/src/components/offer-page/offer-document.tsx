@@ -9,7 +9,7 @@ import { minorToDecimal } from "@/lib/jobs/money";
 import { currencyExponent } from "@/lib/jobs/reference-data";
 import type { OfferPageApi, OfferPageView, OfferState } from "@/lib/offer-page";
 
-import { AnswerForm } from "./answer-form";
+import { AnswerForm, type AnswerProblem } from "./answer-form";
 import { Disclosure, PrivacyLink } from "./parts";
 
 /** The offer as the candidate reads it: organization and job, terms, letter, then the answer. */
@@ -21,11 +21,13 @@ export function OfferDocument({
 }: {
   offer: OfferState;
   api: OfferPageApi;
-  reload: () => Promise<void>;
+  reload: () => Promise<OfferPageView | null>;
   show: (view: OfferPageView) => void;
 }) {
   const { t, i18n } = useTranslation();
   const [changed, setChanged] = useState(false);
+  // Held here because a changed offer starts the form anew, and the message must stay.
+  const [problem, setProblem] = useState<AnswerProblem | null>(null);
   const { terms, answer } = offer;
   // An answer that arrives while the page is open takes the focus, which also scrolls to it: the
   // form is at the bottom, the confirmation at the top. An offer opened already answered does not.
@@ -36,7 +38,15 @@ export function OfferDocument({
     if (answeredHere) confirmation.current?.focus();
   }, [answeredHere]);
   const moment = (value: string) =>
-    new Intl.DateTimeFormat(i18n.language, { dateStyle: "long", timeStyle: "short" }).format(new Date(value));
+    // `dateStyle` cannot be combined with `timeZoneName`, so each field is named.
+    new Intl.DateTimeFormat(i18n.language, {
+      year: "numeric",
+      month: "long",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+      timeZoneName: "short",
+    }).format(new Date(value));
   const day = new Intl.DateTimeFormat(i18n.language, { dateStyle: "long", timeZone: "UTC" }).format(
     new Date(`${terms.start_date}T00:00:00Z`),
   );
@@ -171,6 +181,8 @@ export function OfferDocument({
           reload={reload}
           show={show}
           onChanged={() => setChanged(true)}
+          problem={problem}
+          onProblem={setProblem}
         />
       )}
       <PrivacyLink href={offer.notice.privacy_portal_url} />
