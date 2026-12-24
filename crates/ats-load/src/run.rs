@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 use crate::api::{ApiProcess, ApiSettings};
 use crate::budgets::Budgets;
+use crate::cpu::Snapshot;
 use crate::report::{Report, Runner, Tally, evaluate};
 use crate::scenario::pipeline_board;
 
@@ -149,6 +150,7 @@ async fn measure(
     let mut mixed = ApiProcess::start(settings, Duration::from_secs(300))?;
     // Reload positions after the live writer's committed moves.
     let dataset = pipeline_board::Dataset::load(&mut connection).await?;
+    let cpu_before = Snapshot::take(mixed.pid());
     let started = Instant::now();
     let mut tally: Tally = pipeline_board::drive(
         &dataset,
@@ -160,9 +162,13 @@ async fn measure(
     )
     .await?;
     let elapsed = started.elapsed();
+    let cpu_after = Snapshot::take(mixed.pid());
+    let runner = Runner::detect();
+    let cpu = cpu_after.since(&cpu_before, elapsed.as_secs_f64(), runner.cpus);
 
     let heap = pipeline_board::heap_fetches(&mut connection, &dataset, budgets).await?;
     let mismatches = pipeline_board::counter_mismatches(&mut connection).await?;
+    let stored_counts = pipeline_board::stored_count_failure(&mut connection).await?;
     let mut requests = mixed.stop();
     crate::scenario::live::record(
         &samples,
@@ -171,12 +177,13 @@ async fn measure(
         &mut tally,
     )?;
     let (results, mut failures) = evaluate(&pipeline_board::OPERATIONS, budgets, &requests, &tally);
-    if !heap.within_limit {
+    for count in heap.iter().filter(|count| !count.within_limit) {
         failures.push(format!(
-            "the count of the board needed {} heap fetches for {} rows counted, over {}%",
-            heap.heap_fetches, heap.rows_counted, heap.limit_percent
+            "the matched count of the board, {}, needed {} heap fetches for {} rows counted, over {}%",
+            count.count, count.heap_fetches, count.rows_counted, count.limit_percent
         ));
     }
+    failures.extend(stored_counts);
     if mismatches != 0 {
         failures.push(format!(
             "{mismatches} applications have a scorecard counter that differs from a recount of their rows"
@@ -187,13 +194,14 @@ async fn measure(
     }
     Ok(Report {
         scenario: options.scenario.clone(),
-        runner: Runner::detect(),
+        runner,
         seed: options.seed,
         sessions: options.sessions,
         operations: options.operations,
         elapsed_secs: elapsed.as_secs_f64(),
         results,
-        heap_fetches: Some(heap),
+        heap_fetches: heap,
+        cpu,
         passed: failures.is_empty(),
         failures,
     })

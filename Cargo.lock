@@ -139,18 +139,21 @@ checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
 name = "ats-api"
 version = "0.1.0"
 dependencies = [
+ "ats-channel-inspector",
  "ats-core",
  "ats-diff-oracle",
  "ats-workers",
  "axum",
  "base64 0.22.1",
  "futures-util",
+ "hex",
  "http-body",
  "http-body-util",
  "ipnet",
  "jiff 0.1.29",
  "jsonschema",
  "proptest",
+ "reqwest",
  "serde",
  "serde_json",
  "serde_path_to_error",
@@ -166,6 +169,23 @@ dependencies = [
  "utoipa",
  "utoipa-axum",
  "uuid",
+]
+
+[[package]]
+name = "ats-channel-inspector"
+version = "0.1.0"
+dependencies = [
+ "ats-core",
+ "axum",
+ "base64 0.22.1",
+ "hex",
+ "jiff 0.1.29",
+ "reqwest",
+ "ring",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-rustls",
 ]
 
 [[package]]
@@ -210,6 +230,7 @@ dependencies = [
 name = "ats-diff-oracle"
 version = "0.1.0"
 dependencies = [
+ "ats-channel-inspector",
  "axum",
  "jiff 0.1.29",
  "proptest",

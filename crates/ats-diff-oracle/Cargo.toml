@@ -9,6 +9,8 @@ publish = false
 
 # Every dependency is already in the tree.
 [dependencies]
+# The loopback stand-in for the WhatsApp provider.
+ats-channel-inspector = { path = "../ats-channel-inspector", version = "0.1.0" }
 # The loopback stand-in for the email provider.
 axum = { workspace = true }
 # Recognizes RFC 3339 timestamps in responses.

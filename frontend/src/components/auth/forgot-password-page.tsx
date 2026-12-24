@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
 import { requestPasswordReset } from "@/lib/account-links";
-import { readPreference, STORAGE_KEYS } from "@/lib/preferences";
+import { readPreference, resolveLocale, STORAGE_KEYS } from "@/lib/preferences";
 
 import { AuthCard, AuthNotice } from "./auth-card";
 import { AuthLink } from "./auth-link";
@@ -20,7 +20,7 @@ import { FormField } from "./form-field";
  * this device, as on sign-in.
  */
 export function ForgotPasswordPage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const form = useForm<ForgotPasswordValues>({
     resolver: zodResolver(forgotPasswordSchema),
     defaultValues: { organization: readPreference(STORAGE_KEYS.organization) ?? "", email: "" },
@@ -28,7 +28,11 @@ export function ForgotPasswordPage() {
   const { errors } = form.formState;
   const mutation = useMutation({
     mutationFn: (values: ForgotPasswordValues) =>
-      requestPasswordReset({ organization_slug: values.organization, email: values.email }),
+      requestPasswordReset({
+        organization_slug: values.organization,
+        email: values.email,
+        locale: resolveLocale(i18n.resolvedLanguage ?? null),
+      }),
   });
   const onSubmit = form.handleSubmit((values) => mutation.mutate(values));
   const sent = mutation.isSuccess;

@@ -368,6 +368,16 @@ pub const SWITCH_EXCLUSIONS: &[(&str, &str, &str)] = &[
         "Public: the fast_apply_apply and identity_delivery tests cover its tenant rows.",
     ),
     (
+        "get",
+        "/v1/webhooks/messaging/whatsapp_cloud/{account_id}",
+        "Public: the screening_whatsapp tests cover its handshake.",
+    ),
+    (
+        "post",
+        "/v1/webhooks/messaging/whatsapp_cloud/{account_id}",
+        "Public and signed: the screening_whatsapp tests cover its tenant rows.",
+    ),
+    (
         "post",
         "/v1/portal/codes",
         "Public and needs a code channel: the portal_codes and identity_issue tests cover its tenant rows.",

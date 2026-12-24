@@ -236,6 +236,40 @@ pub async fn sweep_pipeline_events_job(
         .await?)
 }
 
+/// Queue name of the job that folds the board's stored stage counts (ADR 0008 §6).
+pub const PIPELINE_COUNTS_FOLD_JOB: &str = "pipeline.counts_fold";
+
+/// When [`PIPELINE_COUNTS_FOLD_JOB`] runs: every minute, in UTC.
+pub const PIPELINE_COUNTS_FOLD_SCHEDULE: &str = "0 * * * * *[UTC]";
+
+/// Input of [`PIPELINE_COUNTS_FOLD_JOB`]. It carries no data.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FoldPipelineCounts {}
+
+/// The [`PIPELINE_COUNTS_FOLD_JOB`] job: runs [`ats_core::pipeline::counts::fold`].
+pub type FoldPipelineCountsJob = Job<FoldPipelineCounts, ()>;
+
+/// Builds [`PIPELINE_COUNTS_FOLD_JOB`] on `pool`.
+pub async fn fold_pipeline_counts_job(pool: PgPool) -> Result<FoldPipelineCountsJob, WorkerError> {
+    let fold_pool = pool.clone();
+    Ok(Job::builder()
+        .step(move |_cx, FoldPipelineCounts {}| {
+            let pool = fold_pool.clone();
+            async move {
+                ats_core::pipeline::counts::fold(&pool).await.map_err(|_| {
+                    underway::task::Error::Retryable(
+                        "folding pipeline stage counts failed".to_owned(),
+                    )
+                })?;
+                To::done()
+            }
+        })
+        .name(PIPELINE_COUNTS_FOLD_JOB)
+        .pool(pool)
+        .build()
+        .await?)
+}
+
 /// What the workers need besides the pool.
 pub struct WorkerSettings {
     /// The identity digest keys, loaded and checked against the database by
@@ -301,8 +335,8 @@ impl WorkerSettings {
 }
 
 /// The connections the started jobs hold while idle: two notification listeners per job's
-/// worker (up to 20 jobs), and an advisory lock and a listener per scheduler of a scheduled job (10).
-pub const IDLE_CONNECTIONS: u32 = 2 * 20 + 2 * 10;
+/// worker (up to 21 jobs), and an advisory lock and a listener per scheduler of a scheduled job (11).
+pub const IDLE_CONNECTIONS: u32 = 2 * 21 + 2 * 11;
 
 /// The size of the workers' own pool: the idle connections, and as many again as the API's
 /// default pool for the tasks that run.
@@ -320,6 +354,7 @@ pub struct Workers {
     delete_due_objects: DeleteDueObjectsJob,
     enqueue_due_deletions: EnqueueDueDeletionsJob,
     pipeline_events_sweep: SweepPipelineEventsJob,
+    pipeline_counts_fold: FoldPipelineCountsJob,
     deliver_notice: Option<privacy_jobs::DeliverNoticeJob>,
     stage_entry: Option<stage_entry::StageEntryJob>,
     screening: Option<screening::ScreeningJobs>,
@@ -343,6 +378,7 @@ impl std::fmt::Debug for Workers {
                     DELETE_DUE_OBJECTS_JOB,
                     ENQUEUE_DUE_DELETIONS_JOB,
                     PIPELINE_EVENTS_SWEEP_JOB,
+                    PIPELINE_COUNTS_FOLD_JOB,
                     fast_apply_jobs::UPLOAD_SWEEP_JOB,
                     fast_apply_jobs::CONFIRMATION_EMAIL_JOB,
                 ],
@@ -409,6 +445,13 @@ impl Workers {
             .map_err(|_| WorkerError::Schedule)?;
         pipeline_events_sweep
             .schedule(&every_minute, &SweepPipelineEvents {})
+            .await?;
+        let pipeline_counts_fold = fold_pipeline_counts_job(pool.clone()).await?;
+        let fold_schedule: ZonedSchedule = PIPELINE_COUNTS_FOLD_SCHEDULE
+            .parse()
+            .map_err(|_| WorkerError::Schedule)?;
+        pipeline_counts_fold
+            .schedule(&fold_schedule, &FoldPipelineCounts {})
             .await?;
         let delete_objects =
             privacy_jobs::delete_objects_job(pool.clone(), settings.storage.clone()).await?;
@@ -532,6 +575,7 @@ impl Workers {
             delete_due_objects.start(),
             enqueue_due_deletions.start(),
             pipeline_events_sweep.start(),
+            pipeline_counts_fold.start(),
         ];
         if let Some(job) = &deliver_notice {
             handles.push(job.start());
@@ -560,6 +604,7 @@ impl Workers {
             delete_due_objects,
             enqueue_due_deletions,
             pipeline_events_sweep,
+            pipeline_counts_fold,
             deliver_notice,
             stage_entry,
             screening,
@@ -597,6 +642,11 @@ impl Workers {
     /// The [`PIPELINE_EVENTS_SWEEP_JOB`] job, for enqueueing a run outside its schedule.
     pub fn pipeline_events_sweep(&self) -> &SweepPipelineEventsJob {
         &self.pipeline_events_sweep
+    }
+
+    /// The [`PIPELINE_COUNTS_FOLD_JOB`] job, for enqueueing a run outside its schedule.
+    pub fn pipeline_counts_fold(&self) -> &FoldPipelineCountsJob {
+        &self.pipeline_counts_fold
     }
 
     /// The [`DELETE_DUE_OBJECTS_JOB`] job.
