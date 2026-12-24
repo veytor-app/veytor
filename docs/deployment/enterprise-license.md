@@ -66,6 +66,4 @@ call, sends no telemetry and needs no activation server.
 | A server clock set back | Not stopped. Offline verification has no trusted time. |
 | A rebuilt server that trusts another signing key | Not stopped. The license of the Enterprise source forbids it. |
 
-A license key is sensitive configuration: it works on any install that has an
-organization with the same ID. Keep it out of version control, tickets and logs.
-The server never logs it and no API response contains it.
+A license key is not a secret, but logs and API responses never contain it.
