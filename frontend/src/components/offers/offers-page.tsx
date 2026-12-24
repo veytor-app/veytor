@@ -20,7 +20,10 @@ export type OffersSearch = { view?: "approvals" | undefined; status?: OfferStatu
 export function OffersPage({ search, change }: { search: OffersSearch; change: (next: OffersSearch) => void }) {
   const { t } = useTranslation();
   const { unit } = useActiveBusinessUnit();
-  const approvals = search.view === "approvals";
+  const me = useMe();
+  // An approver from another unit reaches this page without reading the active unit's offers.
+  const readsUnit = hasUnitPermission(me, unit?.id, "offers.read");
+  const approvals = !readsUnit || search.view === "approvals";
   const chip = (label: string, testId: string, active: boolean, next: OffersSearch) => (
     <Button
       key={testId}
@@ -37,7 +40,7 @@ export function OffersPage({ search, change }: { search: OffersSearch; change: (
     <div data-testid="offers-page">
       <PageHeader title={t("nav.offers")} description={t("offers.page.description")} />
       <div className="mb-4 flex flex-wrap gap-2 border-b pb-3">
-        {chip(t("offers.page.all"), "offers-view-all", !approvals, {})}
+        {readsUnit ? chip(t("offers.page.all"), "offers-view-all", !approvals, {}) : null}
         {chip(t("offers.page.mine"), "offers-view-approvals", approvals, { view: "approvals" })}
       </div>
       {approvals ? (

@@ -3104,6 +3104,8 @@
         "format": "Enter an amount without thousands separators.",
         "too_many_decimals": "This currency does not allow that many decimals."
       },
+      "approversLoading": "Loading the people who can approve",
+      "approversError": "The list of approvers could not be loaded.",
       "ineligible": "No longer allowed to approve. Uncheck to remove."
     },
     "page": {
@@ -3130,6 +3132,7 @@
       "jobState": "The job or the opening is no longer open.",
       "anonymized": "This candidate's data was erased.",
       "validation": "Correct the marked fields.",
+      "termMissing": "The letter does not show this term: {{term}}. Add {{placeholder}} to the letter.",
       "applicationRejected": "The application is in a rejected stage. Move it to another stage first."
     }
   }
