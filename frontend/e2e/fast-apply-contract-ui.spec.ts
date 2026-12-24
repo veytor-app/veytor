@@ -24,8 +24,14 @@ scenario.use({ viewport: { width: 390, height: 844 } });
 
 const applyPath = `/careers/${ids.organizationSlug}/jobs/${ids.job}/apply`;
 
-async function openForm(page: Page, locale: AppOptions["appLocale"], options?: FastApplyFixtureOptions) {
+async function openForm(
+  page: Page,
+  locale: AppOptions["appLocale"],
+  options?: FastApplyFixtureOptions,
+  beforeLoad?: () => Promise<unknown>,
+) {
   await installFastApplyFixture(page, options);
+  await beforeLoad?.();
   await page.goto(applyPath);
   await expect(page.getByTestId("apply-form")).toBeVisible();
   if (locale !== "en-US") {
@@ -323,29 +329,33 @@ scenario("ties each error to its control", async ({ page }) => {
 
 for (const type of ["notice-changed", "form-changed"] as const) {
   scenario(`says ${type} once, until the person chooses again`, async ({ page, appLocale }) => {
-    await openForm(page, appLocale, { submitProblem: { status: 409, type } });
-    // The reload after the refusal reads newer texts, each longer than a phone screen, as real notices are.
+    // Every notice is longer than a phone screen, as real ones are.
     const long = (text: string) => Array.from({ length: 40 }, () => text).join("\n\n");
-    await page.route(
-      ({ pathname }) => pathname.endsWith("/application-form"),
-      (route) =>
-        route.fulfill({
-          json: {
-            ...fastApplyForm,
-            form_revision: "newer-revision",
-            privacy: {
-              ...fastApplyForm.privacy,
-              privacy_notice: { ...fastApplyForm.privacy.privacy_notice, version: 2 },
-              purposes: fastApplyForm.privacy.purposes.map(({ purpose, notice }) => ({
-                purpose,
-                notice: { ...notice, text: long(notice.text) },
-              })),
+    let refused = false;
+    await openForm(page, appLocale, { submitProblem: { status: 409, type } }, () =>
+      page.route(
+        ({ pathname }) => pathname.endsWith("/application-form"),
+        (route) =>
+          route.fulfill({
+            json: {
+              ...fastApplyForm,
+              // The reload after the refusal reads newer texts.
+              form_revision: refused ? "newer-revision" : fastApplyForm.form_revision,
+              privacy: {
+                ...fastApplyForm.privacy,
+                privacy_notice: { ...fastApplyForm.privacy.privacy_notice, version: refused ? 2 : 1 },
+                purposes: fastApplyForm.privacy.purposes.map(({ purpose, notice }) => ({
+                  purpose,
+                  notice: { ...notice, text: long(notice.text) },
+                })),
+              },
             },
-          },
-        }),
+          }),
+      ),
     );
     await fill(page);
     await page.getByTestId("apply-email").fill("candidate@example.test");
+    refused = true;
     await page.getByTestId("apply-submit").click();
     const [section, key] =
       type === "notice-changed"
