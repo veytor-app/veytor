@@ -237,6 +237,87 @@ async fn accept_creates_the_application_and_reject_creates_nothing() {
 }
 
 #[tokio::test]
+async fn an_application_from_email_stays_readable_after_a_confirmed_resubmission() {
+    let f = fixture().await;
+    let relay = f.key("relay", true).await;
+    let mailed = ok(&f
+        .deliver(&relay, Some(&f.job), verified("ana@example.com", "1@x"))
+        .await);
+    let accepted = ok(&f.review(&mailed, "accept").await);
+    let application = accepted["application_id"].as_str().unwrap().to_owned();
+
+    let mut input = f.input().await;
+    input["email"] = json!("ana@example.com");
+    input["full_name"] = json!("Ana Souza");
+    assert_eq!(f.apply(&input).await.status, 202);
+    confirm_application(&f).await;
+    assert_eq!(f.count("applications").await, 1);
+
+    let uri = format!("{}/applications/{application}", f.unit_path());
+    let read = ok(&call(&f.router, "GET", &uri, &f.owner, None).await);
+    assert_eq!(read["intake"]["source"], "email", "{read}");
+}
+
+/// Opens the queued confirmation link and confirms its submission, as the applicant does.
+async fn confirm_application(f: &Fixture) {
+    let mut tx = f.app.pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let (link, nonce): (uuid::Uuid, Vec<u8>) =
+        sqlx::query_as("SELECT portal_link_id, token_nonce FROM confirmation_email_outbox")
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+    tx.commit().await.unwrap();
+    let keys = testing::digest_keys();
+    let token = keys.confirmation_token(f.organization, link, &nonce);
+
+    let opened = portal(
+        f,
+        "/v1/portal/application-confirmations",
+        None,
+        Some(json!({ "token": token.expose() })),
+    )
+    .await;
+    let set = opened.headers["set-cookie"].to_str().unwrap();
+    let cookie = set.split(';').next().unwrap().to_owned();
+    let listed = Request::builder()
+        .uri("/v1/portal/application-submissions")
+        .header("cookie", &cookie)
+        .header("origin", common::ORIGIN)
+        .body(Body::empty())
+        .unwrap();
+    let listed = ok(&send(&f.router, from_peer(listed, PEER)).await);
+    let submission = listed["linked_submission_id"].as_str().unwrap().to_owned();
+    let uri = format!("/v1/portal/application-submissions/{submission}/confirmation");
+    ok(&portal(f, &uri, Some(&cookie), None).await);
+}
+
+async fn portal(
+    f: &Fixture,
+    uri: &str,
+    cookie: Option<&str>,
+    body: Option<Value>,
+) -> common::TestResponse {
+    let mut request = Request::builder()
+        .method("POST")
+        .uri(uri)
+        .header("origin", common::ORIGIN);
+    if let Some(cookie) = cookie {
+        request = request.header("cookie", cookie);
+    }
+    let request = match body {
+        Some(body) => request
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string())),
+        None => request.body(Body::empty()),
+    };
+    send(&f.router, from_peer(request.unwrap(), PEER)).await
+}
+
+#[tokio::test]
 async fn a_closed_job_keeps_the_document_waiting_until_it_is_rejected() {
     let f = fixture().await;
     let relay = f.key("relay", true).await;

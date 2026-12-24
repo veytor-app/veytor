@@ -4037,7 +4037,7 @@ export interface components {
             stages: components["schemas"]["StageScorecards"][];
         };
         /** @enum {string} */
-        ApplicationSource: "staff" | "talent_rediscovery" | "career_site" | "job_board" | "referral";
+        ApplicationSource: "staff" | "talent_rediscovery" | "career_site" | "job_board" | "referral" | "email";
         /** @enum {string} */
         ApplicationSubmissionKind: "initial" | "resubmission";
         ApplicationTaxIdField: {

@@ -73,6 +73,7 @@ pub enum ApplicationSource {
     CareerSite,
     JobBoard,
     Referral,
+    Email,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
