@@ -143,6 +143,7 @@ async fn me_describes_the_owner_and_requires_a_session() {
                     unit.clone(): [
                         "business_unit.read", "jobs.read", "jobs.manage", "jobs.approve",
                         "applications.read", "applications.manage",
+                        "offers.read", "offers.manage", "offers.approve",
                         "candidates.read", "candidates.manage", "candidates.pii.read", "interviews.feedback.write",
                         "scorecards.read_all",
                         "screening.read",

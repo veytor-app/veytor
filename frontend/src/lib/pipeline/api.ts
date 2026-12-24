@@ -106,7 +106,14 @@ export async function moveApplications(unit: string, job: string, { cards, targe
   if (bulk) {
     const result = await apiClient.POST("/v1/business-units/{business_unit_id}/jobs/{job_id}/applications/move-stage", {
       params: { path: jobPath(unit, job) },
-      body: { ...body, items: cards.map((card) => ({ application_id: card.id, from_stage_id: card.stage_id })) },
+      body: {
+        ...body,
+        items: cards.map((card) => ({
+          application_id: card.id,
+          from_stage_id: card.stage_id,
+          expected_revision: card.revision,
+        })),
+      },
     });
     return result.items;
   }
@@ -115,7 +122,7 @@ export async function moveApplications(unit: string, job: string, { cards, targe
   return [
     await apiClient.POST("/v1/business-units/{business_unit_id}/applications/{application_id}/move-stage", {
       params: { path: appPath(unit, card.id) },
-      body: { ...body, from_stage_id: card.stage_id },
+      body: { ...body, from_stage_id: card.stage_id, expected_revision: card.revision },
     }),
   ];
 }

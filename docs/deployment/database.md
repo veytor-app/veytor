@@ -166,6 +166,21 @@ index is valid before starting the migration. Run `REINDEX INDEX candidates_sear
 updates to `unaccent.rules`, PostgreSQL major upgrades, operating system locale or C library
 updates, and any change to the database's `LC_CTYPE`.
 
+The first migration run of a version that adds the job queue index
+`underway.veytor_task_live_idx` builds it, which blocks writes to `underway.task`, and so the
+queuing and processing of jobs, until the build ends. On a large existing installation, create it
+before the upgrade, as the owner of the queue tables:
+
+```sql
+CREATE INDEX CONCURRENTLY IF NOT EXISTS veytor_task_live_idx
+  ON underway.task (task_queue_name, priority DESC, created_at, id)
+  WHERE state IN ('pending', 'in_progress');
+```
+
+Check that the index is valid before you upgrade. The migration skips an index of this name even if
+it is invalid, so drop an invalid one with `DROP INDEX CONCURRENTLY underway.veytor_task_live_idx`
+and create it again.
+
 The migration login owns the Underway schema, tables, migration ledger, and
 queue routines. In the protected layout, the installer provisions fixed queue
 operations for registration, enqueue, scheduling, claim, lease renewal,
@@ -2191,20 +2206,25 @@ short transactions, never while the lock is held (ADR 0007). Three rules follow 
 
 ## Connections
 
-One API process opens two connection pools with the same `DATABASE_URL`: the API's own, of
-`VEYTOR_DB_MAX_CONNECTIONS` (default 10), and the job workers', of 30. The workers hold 20 of
-theirs while idle (two notification listeners for each of the 7 jobs, and an advisory lock and a
-listener for each of the 3 scheduled jobs' schedulers), and use the other 10 for the jobs that
-run, so they have their own pool and never take a connection the API's requests need. The
-workers' pool does not follow `VEYTOR_DB_MAX_CONNECTIONS`.
+One API process opens three connection pools with the same `DATABASE_URL`:
 
-One API process therefore opens up to `VEYTOR_DB_MAX_CONNECTIONS` + 30 connections: 40 with the
+- the API's own, of `VEYTOR_DB_MAX_CONNECTIONS` (default 10);
+- the job workers', of 70;
+- one connection that polls for the live pipeline boards.
+
+The workers' pool keeps up to 60 connections while idle: two notification listeners for each job
+worker (up to 20 workers), and an advisory lock and a listener for each scheduler of a scheduled
+job (up to 10 schedulers). The other 10 serve the jobs that run. The workers have their
+own pool, so they never take a connection that the API's requests need, and its size does not
+follow `VEYTOR_DB_MAX_CONNECTIONS`.
+
+One API process therefore opens up to `VEYTOR_DB_MAX_CONNECTIONS` + 71 connections: 81 with the
 default. Size the server's `max_connections` for that per API process, counting the old and the
 new processes together during a rolling deploy, plus your other clients (the owner role that
 migrates, backups, monitoring), plus the connections the server reserves for superusers
 (`superuser_reserved_connections`, 3 by default). For example, two API processes with the
-default pool, deployed one at a time, need 3 × 40 = 120 connections, plus the other clients,
-plus 3.
+default pool, deployed one at a time, need 3 × 81 = 243 connections, plus the other clients,
+plus 3. That is more than PostgreSQL's usual `max_connections` of 100.
 
 ## Checking an install
 

@@ -1,0 +1,19 @@
+Olá, {candidate_name}.
+
+{organization_name} tem a satisfação de oferecer a você a posição de {job_title} em {business_unit_name}.
+
+- Tipo de contrato: {contract_type}
+- Local de trabalho: {work_location}
+- Data de início: {start_date}
+- Remuneração base: {base_salary}
+[sign_on_bonus]- Bônus de contratação: {sign_on_bonus}
+[variable_pay_target]- Remuneração variável anual alvo: {variable_pay_target}
+
+[additional_terms]Condições adicionais:
+
+[additional_terms]{additional_terms}
+
+O contrato de trabalho por escrito estabelece as demais condições exigidas pela lei do país de trabalho.
+
+Atenciosamente,
+{organization_name}

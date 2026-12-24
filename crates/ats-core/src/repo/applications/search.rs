@@ -274,7 +274,7 @@ macro_rules! board_filtered_sql {
             "
              FROM (
                  SELECT ap.id, ap.organization_id, ap.business_unit_id, ap.job_id, ap.candidate_id,
-                        ap.current_stage_id, ap.automations_held, ap.stage_entered_at, ap.created_at,
+                        ap.current_stage_id, ap.automations_held, ap.revision, ap.stage_entered_at, ap.created_at,
                         ap.scorecards_requested, ap.scorecards_submitted
                  FROM applications ap
                  WHERE /*tenant*/ap.organization_id = $1 AND ap.business_unit_id = $2 AND ap.job_id = $3
@@ -329,7 +329,7 @@ macro_rules! column_filtered_sql {
             "
          FROM (
              SELECT ap.id, ap.organization_id, ap.business_unit_id, ap.job_id, ap.candidate_id,
-                    ap.current_stage_id, ap.automations_held, ap.stage_entered_at, ap.created_at,
+                    ap.current_stage_id, ap.automations_held, ap.revision, ap.stage_entered_at, ap.created_at,
                     ap.scorecards_requested, ap.scorecards_submitted
              FROM applications ap
              WHERE /*tenant*/ap.organization_id = $1 AND ap.business_unit_id = $2 AND ap.job_id = $3

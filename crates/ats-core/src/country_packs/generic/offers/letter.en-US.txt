@@ -1,0 +1,19 @@
+Dear {candidate_name},
+
+{organization_name} is pleased to offer you the position of {job_title} at {business_unit_name}.
+
+- Contract type: {contract_type}
+- Work location: {work_location}
+- Start date: {start_date}
+- Base pay: {base_salary}
+[sign_on_bonus]- Sign-on bonus: {sign_on_bonus}
+[variable_pay_target]- Annual variable pay target: {variable_pay_target}
+
+[additional_terms]Additional terms:
+
+[additional_terms]{additional_terms}
+
+This offer is subject to the employment laws that apply where you will work.
+
+Sincerely,
+{organization_name}

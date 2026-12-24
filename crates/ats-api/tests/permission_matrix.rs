@@ -48,6 +48,9 @@ enum Requirement {
     /// caller who holds it gets depends on the job's state (`200`, `409`, or `422`), which the
     /// workflow tests cover. Each request gets a fresh draft job.
     UnitTransition(UnitPermission),
+    /// Approving or rejecting an offer: `403 not-an-approver` exactly when the matrix denies
+    /// `offers.approve` (offers spec §7.3).
+    OfferDecision,
     /// A permission in the unit of the path on an operation that depends on a screening session
     /// (async screening spec §7.5): `403` exactly when the matrix denies it. The outcomes of a
     /// caller who holds it are the session tests'.
@@ -273,6 +276,73 @@ fn requirement(
             "/v1/business-units/{u}/jobs/{j}/architect",
             Some(json!({ "brief": "Draft this role {k}" })),
         ),
+        ("get", "/v1/business-units/{business_unit_id}/applications/{application_id}/offers") => (
+            Unit(UnitPermission::OffersRead),
+            "GET",
+            "/v1/business-units/{u}/applications/{pa}/offers",
+            None,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/applications/{application_id}/offers") => (
+            UnitTransition(UnitPermission::OffersManage),
+            "POST",
+            "/v1/business-units/{u}/applications/{pa}/offers",
+            Some(json!({ "job_opening_id": "00000000-0000-4000-8000-000000000000" })),
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/offers") => (
+            Unit(UnitPermission::OffersRead),
+            "GET",
+            "/v1/business-units/{u}/offers",
+            None,
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/offers/{offer_id}") => (
+            UnitTransition(UnitPermission::OffersRead),
+            "GET",
+            "/v1/business-units/{u}/offers/00000000-0000-4000-8000-000000000000",
+            None,
+        ),
+        ("patch", "/v1/business-units/{business_unit_id}/offers/{offer_id}") => (
+            UnitTransition(UnitPermission::OffersManage),
+            "PATCH",
+            "/v1/business-units/{u}/offers/00000000-0000-4000-8000-000000000000",
+            Some(json!({})),
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/offers/{offer_id}/submit") => (
+            UnitTransition(UnitPermission::OffersManage),
+            "POST",
+            "/v1/business-units/{u}/offers/00000000-0000-4000-8000-000000000000/submit",
+            None,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/offers/{offer_id}/recall") => (
+            UnitTransition(UnitPermission::OffersManage),
+            "POST",
+            "/v1/business-units/{u}/offers/00000000-0000-4000-8000-000000000000/recall",
+            None,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/offers/{offer_id}/reopen") => (
+            UnitTransition(UnitPermission::OffersManage),
+            "POST",
+            "/v1/business-units/{u}/offers/00000000-0000-4000-8000-000000000000/reopen",
+            None,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/offers/{offer_id}/withdraw") => (
+            UnitTransition(UnitPermission::OffersManage),
+            "POST",
+            "/v1/business-units/{u}/offers/00000000-0000-4000-8000-000000000000/withdraw",
+            None,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/offers/{offer_id}/approve") => (
+            OfferDecision,
+            "POST",
+            "/v1/business-units/{u}/offers/00000000-0000-4000-8000-000000000000/approve",
+            Some(json!({ "revision": 1, "recipient_tag": "none" })),
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/offers/{offer_id}/reject") => (
+            OfferDecision,
+            "POST",
+            "/v1/business-units/{u}/offers/00000000-0000-4000-8000-000000000000/reject",
+            Some(json!({ "revision": 1, "comment": "Not now." })),
+        ),
+        ("get", "/v1/me/offer-approvals") => (Nothing, "GET", "/v1/me/offer-approvals", None),
         // Career site spec §7.3 to §7.5: users with `career_site.manage` only.
         ("get", "/v1/business-units/{business_unit_id}/career-site") => (
             Unit(UnitPermission::CareerSiteManage),
@@ -531,7 +601,7 @@ fn requirement(
             UnitTransition(UnitPermission::ApplicationsManage),
             "POST",
             "/v1/business-units/{u}/applications/{pa}/move-stage",
-            Some(json!({"from_stage_id":"{ps}","to_stage_id":"{pt}"})),
+            Some(json!({"from_stage_id":"{ps}","to_stage_id":"{pt}","expected_revision":0})),
         ),
         ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications/move-stage") => {
             (
@@ -539,7 +609,7 @@ fn requirement(
                 "POST",
                 "/v1/business-units/{u}/jobs/{pj}/applications/move-stage",
                 Some(
-                    json!({"to_stage_id":"{pt}","items":[{"application_id":"{pa}","from_stage_id":"{ps}"}]}),
+                    json!({"to_stage_id":"{pt}","items":[{"application_id":"{pa}","from_stage_id":"{ps}","expected_revision":0}]}),
                 ),
             )
         }
@@ -1638,6 +1708,18 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                     assert_eq!(response.status == 403, !allowed, "{what}");
                 }
             }
+            Requirement::OfferDecision => {
+                if archived && !holds(OrgPermission::BusinessUnitsManage) {
+                    assert_eq!(response.status, 404, "{what}");
+                } else {
+                    let allowed = spec_matrix::user_holds_in(
+                        user.role,
+                        membership,
+                        UnitPermission::OffersApprove,
+                    );
+                    assert_eq!(response.status == 403, !allowed, "{what}");
+                }
+            }
             Requirement::ScorecardRead => {
                 let expected = if archived && !holds(OrgPermission::BusinessUnitsManage) {
                     404
@@ -1710,6 +1792,16 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                 response.json()["type"],
                 match needs {
                     Requirement::EnterpriseFeature => "urn:talvoro:problem:enterprise-feature",
+                    // A caller who cannot read the unit is refused by the unit scope itself.
+                    Requirement::OfferDecision
+                        if spec_matrix::user_holds_in(
+                            user.role,
+                            membership,
+                            UnitPermission::BusinessUnitRead,
+                        ) =>
+                    {
+                        "urn:talvoro:problem:not-an-approver"
+                    }
                     _ => "urn:talvoro:problem:forbidden",
                 },
                 "{what}"

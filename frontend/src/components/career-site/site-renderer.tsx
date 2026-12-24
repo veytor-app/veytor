@@ -1,4 +1,4 @@
-import type { CSSProperties, ReactNode } from "react";
+import type { ReactNode } from "react";
 import { useId } from "react";
 
 import { Link } from "@tanstack/react-router";
@@ -31,6 +31,7 @@ import {
 import { useTranslation } from "react-i18next";
 
 import { useCountryName } from "@/components/business-units/use-country-name";
+import { SITE_HEADING, SiteShell } from "@/components/career-site/site-shell";
 import { useJobLabels } from "@/components/jobs/job-labels";
 import { JobLocation } from "@/components/jobs/job-location";
 import type { components } from "@/lib/api-types.gen";
@@ -186,159 +187,122 @@ export function SiteRenderer({
   roles: (filters: RoleFilters) => ReactNode;
   standalone?: boolean;
 }) {
-  const { t } = useTranslation(undefined, { lng: language });
   const rolesId = useId();
-  const surface = theme.surfaces[theme.theme_mode];
-  const style = {
-    "--career-surface": surface.surface,
-    "--career-ink": surface.body_text,
-    "--career-primary": theme.palette.primary,
-    "--career-control-border": "color-mix(in srgb, var(--career-ink) 55%, var(--career-surface))",
-    "--career-on-primary": theme.palette.on_primary,
-    colorScheme: theme.theme_mode,
-    fontFamily: theme.font_pair === "veytor" ? "var(--font-sans)" : "system-ui, sans-serif",
-    "--career-heading":
-      theme.font_pair === "system_serif"
-        ? "Georgia, serif"
-        : theme.font_pair === "system_sans"
-          ? "system-ui, sans-serif"
-          : "var(--font-display)",
-  } as CSSProperties;
-  const heading = "font-[family-name:var(--career-heading)] font-semibold tracking-tight";
   const cta =
     "inline-flex w-fit rounded-md bg-[var(--career-primary)] px-4 py-2 font-medium text-[var(--career-on-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--career-primary)]";
   return (
-    <article
-      lang={language}
-      style={style}
-      className="bg-[var(--career-surface)] break-words text-[var(--career-ink)] [--border:color-mix(in_srgb,var(--career-ink)_25%,var(--career-surface))] [--muted-foreground:var(--career-ink)] [--background:var(--career-surface)] [--foreground:var(--career-ink)] [--card:var(--career-surface)] [--card-foreground:var(--career-ink)] [--secondary:var(--career-surface)] [--secondary-foreground:var(--career-ink)] [--input:var(--career-control-border)] [--ring:var(--career-primary)] [&_h3]:font-[family-name:var(--career-heading)]"
-      data-testid="career-site-renderer"
-    >
-      <div className={standalone ? "@container mx-auto min-h-dvh max-w-4xl" : "@container"}>
-        <header className="flex items-center gap-3 border-b px-5 py-4 @lg:px-10">
-          {theme.logo_url && standalone && (
-            <img
-              src={theme.logo_url}
-              alt=""
-              referrerPolicy="no-referrer"
-              className="max-h-10 max-w-32 object-contain"
-            />
-          )}
-          <span className={`${heading} text-lg`}>{name}</span>
-          {theme.logo_url && !standalone && <span className="text-xs">{t("jobs.careerSite.logoPublicOnly")}</span>}
-        </header>
-        {blocks.map((block) => (
-          <section
-            key={block.id ?? block.type}
-            data-testid={`career-block-${block.type}`}
-            id={block.type === "open_roles_board" ? rolesId : undefined}
-            className="grid gap-5 border-b px-5 py-8 @lg:px-10 @lg:py-12"
-          >
-            {(() => {
-              switch (block.type) {
-                case "hero":
-                  return (
-                    <div className="grid gap-4">
-                      <h1 className={`${heading} text-3xl @lg:text-5xl`}>{block.headline}</h1>
-                      <p className="max-w-prose text-lg">{block.subheadline}</p>
-                      <a href={`#${rolesId}`} className={cta}>
-                        {block.cta_label}
-                      </a>
+    <SiteShell theme={theme} name={name} language={language} lang={language} standalone={standalone}>
+      {blocks.map((block) => (
+        <section
+          key={block.id ?? block.type}
+          data-testid={`career-block-${block.type}`}
+          id={block.type === "open_roles_board" ? rolesId : undefined}
+          className="grid gap-5 border-b px-5 py-8 @lg:px-10 @lg:py-12"
+        >
+          {(() => {
+            switch (block.type) {
+              case "hero":
+                return (
+                  <div className="grid gap-4">
+                    <h1 className={`${SITE_HEADING} text-3xl @lg:text-5xl`}>{block.headline}</h1>
+                    <p className="max-w-prose text-lg">{block.subheadline}</p>
+                    <a href={`#${rolesId}`} className={cta}>
+                      {block.cta_label}
+                    </a>
+                  </div>
+                );
+              case "stats_strip":
+                return (
+                  <ul className="grid grid-cols-2 gap-4 @lg:grid-cols-4">
+                    {block.items.map((item, index) => (
+                      // biome-ignore lint/suspicious/noArrayIndexKey: Immutable ordered block items have no IDs.
+                      <li key={`${index}:${item.label}`} className="grid gap-1">
+                        <strong className="font-mono text-2xl">{item.value}</strong>
+                        <span>{item.label}</span>
+                      </li>
+                    ))}
+                  </ul>
+                );
+              case "culture_values":
+              case "benefits_grid":
+                return (
+                  <>
+                    <h2 className={`${SITE_HEADING} text-2xl`}>{block.title}</h2>
+                    <ul className="grid gap-3 @lg:grid-cols-2">
+                      {block.items.map((item, index) => {
+                        const Icon = careerIcons[item.icon];
+                        return (
+                          // biome-ignore lint/suspicious/noArrayIndexKey: Immutable ordered block items have no IDs.
+                          <li key={`${index}:${item.title}`} className="grid gap-2 rounded-md border p-4">
+                            <Icon
+                              size={18}
+                              strokeWidth={1.75}
+                              aria-hidden="true"
+                              className="text-[var(--career-primary)]"
+                            />
+                            <h3 className="font-semibold">{item.title}</h3>
+                            <p>{item.description}</p>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </>
+                );
+              case "team_testimonials":
+                return (
+                  <>
+                    <h2 className={`${SITE_HEADING} text-2xl`}>{block.title}</h2>
+                    <div className="grid gap-4 @lg:grid-cols-2">
+                      {block.items.map((item, index) => (
+                        <figure
+                          // biome-ignore lint/suspicious/noArrayIndexKey: Immutable ordered block items have no IDs.
+                          key={`${index}:${item.author_name}`}
+                          className="border-s-2 border-[var(--career-primary)] ps-4"
+                        >
+                          <blockquote className="text-lg whitespace-pre-line">{item.quote}</blockquote>
+                          <figcaption className="mt-3 text-sm">
+                            {[item.author_name, item.author_role].filter(Boolean).join(" · ")}
+                          </figcaption>
+                        </figure>
+                      ))}
                     </div>
-                  );
-                case "stats_strip":
-                  return (
-                    <ul className="grid grid-cols-2 gap-4 @lg:grid-cols-4">
+                  </>
+                );
+              case "faq_accordion":
+                return (
+                  <>
+                    <h2 className={`${SITE_HEADING} text-2xl`}>{block.title}</h2>
+                    <div className="divide-y border-y">
                       {block.items.map((item, index) => (
                         // biome-ignore lint/suspicious/noArrayIndexKey: Immutable ordered block items have no IDs.
-                        <li key={`${index}:${item.label}`} className="grid gap-1">
-                          <strong className="font-mono text-2xl">{item.value}</strong>
-                          <span>{item.label}</span>
-                        </li>
+                        <details key={`${index}:${item.question}`} className="py-3">
+                          <summary className="cursor-pointer font-medium">{item.question}</summary>
+                          <p className="mt-2 whitespace-pre-line">{item.answer}</p>
+                        </details>
                       ))}
-                    </ul>
-                  );
-                case "culture_values":
-                case "benefits_grid":
-                  return (
-                    <>
-                      <h2 className={`${heading} text-2xl`}>{block.title}</h2>
-                      <ul className="grid gap-3 @lg:grid-cols-2">
-                        {block.items.map((item, index) => {
-                          const Icon = careerIcons[item.icon];
-                          return (
-                            // biome-ignore lint/suspicious/noArrayIndexKey: Immutable ordered block items have no IDs.
-                            <li key={`${index}:${item.title}`} className="grid gap-2 rounded-md border p-4">
-                              <Icon
-                                size={18}
-                                strokeWidth={1.75}
-                                aria-hidden="true"
-                                className="text-[var(--career-primary)]"
-                              />
-                              <h3 className="font-semibold">{item.title}</h3>
-                              <p>{item.description}</p>
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    </>
-                  );
-                case "team_testimonials":
-                  return (
-                    <>
-                      <h2 className={`${heading} text-2xl`}>{block.title}</h2>
-                      <div className="grid gap-4 @lg:grid-cols-2">
-                        {block.items.map((item, index) => (
-                          <figure
-                            // biome-ignore lint/suspicious/noArrayIndexKey: Immutable ordered block items have no IDs.
-                            key={`${index}:${item.author_name}`}
-                            className="border-s-2 border-[var(--career-primary)] ps-4"
-                          >
-                            <blockquote className="text-lg whitespace-pre-line">{item.quote}</blockquote>
-                            <figcaption className="mt-3 text-sm">
-                              {[item.author_name, item.author_role].filter(Boolean).join(" · ")}
-                            </figcaption>
-                          </figure>
-                        ))}
-                      </div>
-                    </>
-                  );
-                case "faq_accordion":
-                  return (
-                    <>
-                      <h2 className={`${heading} text-2xl`}>{block.title}</h2>
-                      <div className="divide-y border-y">
-                        {block.items.map((item, index) => (
-                          // biome-ignore lint/suspicious/noArrayIndexKey: Immutable ordered block items have no IDs.
-                          <details key={`${index}:${item.question}`} className="py-3">
-                            <summary className="cursor-pointer font-medium">{item.question}</summary>
-                            <p className="mt-2 whitespace-pre-line">{item.answer}</p>
-                          </details>
-                        ))}
-                      </div>
-                    </>
-                  );
-                case "cta_banner":
-                  return (
-                    <>
-                      <h2 className={`${heading} text-2xl`}>{block.headline}</h2>
-                      <a className={cta} href={`#${rolesId}`}>
-                        {block.button_label}
-                      </a>
-                    </>
-                  );
-                case "open_roles_board":
-                  return (
-                    <>
-                      <h2 className={`${heading} text-2xl`}>{block.title}</h2>
-                      {roles(block.filters)}
-                    </>
-                  );
-              }
-            })()}
-          </section>
-        ))}
-      </div>
-    </article>
+                    </div>
+                  </>
+                );
+              case "cta_banner":
+                return (
+                  <>
+                    <h2 className={`${SITE_HEADING} text-2xl`}>{block.headline}</h2>
+                    <a className={cta} href={`#${rolesId}`}>
+                      {block.button_label}
+                    </a>
+                  </>
+                );
+              case "open_roles_board":
+                return (
+                  <>
+                    <h2 className={`${SITE_HEADING} text-2xl`}>{block.title}</h2>
+                    {roles(block.filters)}
+                  </>
+                );
+            }
+          })()}
+        </section>
+      ))}
+    </SiteShell>
   );
 }

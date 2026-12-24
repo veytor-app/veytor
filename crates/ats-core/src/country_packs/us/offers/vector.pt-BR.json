@@ -1,0 +1,10 @@
+{
+  "country": "US",
+  "city": "Austin",
+  "subdivision": "US-TX",
+  "workplace": "hybrid",
+  "currency": "USD",
+  "contract_type": "full_time",
+  "canonical": "{\"letter\":\"Olá, Ada Example.\\n\\nExample Group tem a satisfação de oferecer a você a posição de Backend Engineer em Example Unit.\\n\\n- Tipo de vínculo: Funcionário em tempo integral\\n- Local de trabalho: Austin, US-TX, US (Híbrido)\\n- Data de início: 5 de janeiro de 2027\\n- Remuneração base: USD 120.000,00 por ano\\n- Bônus de contratação: USD 5.000,00\\n\\nCondições adicionais:\\n\\nEquity: \\\"100\\\" units.\\nBadge {A}.\\n\\nSalvo acordo escrito assinado pelas duas partes em contrário, o vínculo pode ser encerrado por qualquer das partes a qualquer momento (at will).\\n\\nAtenciosamente,\\nExample Group\\n\",\"terms\":{\"additional_terms\":\"Equity: \\\"100\\\" units.\\nBadge {A}.\",\"base_salary_cents\":12000000,\"contract_type\":\"full_time\",\"contract_type_label\":\"Funcionário em tempo integral\",\"currency\":\"USD\",\"salary_period\":\"year\",\"sign_on_bonus_cents\":500000,\"start_date\":\"2027-01-05\",\"variable_pay_target_cents\":null},\"v\":1}",
+  "sha256": "c3dc141e0d82d79bb2dc5a0e10885c14056cd71c7614a40109418177442c4311"
+}

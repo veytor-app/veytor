@@ -1,0 +1,110 @@
+import { useMutation, useQuery } from "@tanstack/react-query";
+
+import { Download } from "lucide-react";
+import { useTranslation } from "react-i18next";
+
+import { MONO_CLASSES, USER_CONTENT, useFormatDate } from "@/components/privacy/portal-format";
+import { QueryError, QueryLoading } from "@/components/shell/query-status";
+import { Button } from "@/components/ui/button";
+import { hasUnitPermission, useMe } from "@/lib/access";
+import { candidateDocumentsQueryOptions, documentDownload } from "@/lib/fast-apply";
+
+export function DocumentDownload({
+  unit,
+  candidate,
+  document: documentId,
+}: {
+  unit: string;
+  candidate: string;
+  document: string;
+}) {
+  const { t } = useTranslation();
+  const download = useMutation({
+    mutationFn: () => documentDownload(unit, candidate, documentId),
+    onSuccess: ({ url }) => {
+      const link = document.createElement("a");
+      link.href = url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.click();
+    },
+  });
+  return (
+    <span className="inline-flex flex-wrap items-center gap-2">
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        disabled={download.isPending}
+        onClick={() => download.mutate()}
+        data-testid={`document-download-${documentId}`}
+      >
+        <Download size={16} strokeWidth={1.75} aria-hidden="true" />
+        {t("jobs.fastApply.documents.download")}
+      </Button>
+      {download.isError && (
+        <span role="alert" className="text-destructive text-sm" data-testid={`document-error-${documentId}`}>
+          {t("jobs.fastApply.documents.downloadFailed")}
+        </span>
+      )}
+    </span>
+  );
+}
+
+export function CandidateDocumentsSection({ unit, candidate }: { unit: string; candidate: string }) {
+  const me = useMe();
+  if (!hasUnitPermission(me, unit, "candidates.read")) return null;
+  return <CandidateDocuments unit={unit} candidate={candidate} />;
+}
+
+function CandidateDocuments({ unit, candidate }: { unit: string; candidate: string }) {
+  const { t } = useTranslation();
+  const format = useFormatDate();
+  const documents = useQuery(candidateDocumentsQueryOptions(unit, candidate));
+  return (
+    <section className="bg-card grid gap-3 rounded-md border p-4" data-testid="candidate-documents">
+      <h2 className="font-display text-base font-semibold">{t("jobs.fastApply.documents.title")}</h2>
+      {documents.isPending && (
+        <QueryLoading testId="candidate-documents-loading" label={t("jobs.fastApply.documents.loading")} />
+      )}
+      {documents.isError && (
+        <QueryError
+          error={documents.error}
+          testId="candidate-documents-error"
+          message={t("jobs.fastApply.documents.loadFailed")}
+          retryLabel={t("candidates.retry")}
+          onRetry={() => void documents.refetch()}
+        />
+      )}
+      {documents.data &&
+        (documents.data.items.length === 0 ? (
+          <p className="text-muted-foreground text-sm">{t("jobs.fastApply.documents.empty")}</p>
+        ) : (
+          <ul className="divide-y border-t">
+            {documents.data.items.map((item) => (
+              <li
+                key={item.id}
+                className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm"
+                data-testid={`candidate-document-${item.id}`}
+              >
+                <span className="grid min-w-0 gap-0.5">
+                  <span className="font-medium break-all">
+                    {item.file_name === null ? (
+                      t("jobs.fastApply.documents.resume")
+                    ) : (
+                      <bdi {...USER_CONTENT}>{item.file_name}</bdi>
+                    )}
+                  </span>
+                  <time className={`text-muted-foreground ${MONO_CLASSES}`} dateTime={item.created_at}>
+                    {format(item.created_at)}
+                  </time>
+                </span>
+                {/* A masked file name means a viewer the API refuses the download to. */}
+                {item.file_name !== null && <DocumentDownload unit={unit} candidate={candidate} document={item.id} />}
+              </li>
+            ))}
+          </ul>
+        ))}
+    </section>
+  );
+}

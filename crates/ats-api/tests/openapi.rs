@@ -115,6 +115,10 @@ fn every_operation_lists_its_error_responses_with_the_problem_details_schema() {
                     assert_eq!(schema, "#/components/schemas/BulkPipelineMoveConflict");
                     &doc["components"]["schemas"]["BulkPipelineMoveConflict"]["allOf"][0]["$ref"]
                 }
+                (Some("createOffer"), "409") => {
+                    assert_eq!(schema, "#/components/schemas/OfferProblem");
+                    &doc["components"]["schemas"]["OfferProblem"]["allOf"][0]["$ref"]
+                }
                 _ => schema,
             };
             assert_eq!(

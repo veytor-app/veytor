@@ -14,6 +14,7 @@ import {
   LogIn,
   PanelsTopLeft,
   Settings,
+  Share2,
   ShieldCheck,
   Users,
   UsersRound,
@@ -31,6 +32,7 @@ type NavLabelKey = `nav.${
   | "interviews"
   | "inbox"
   | "documents"
+  | "referrals"
   | "settings"
   | "settingsTeam"
   | "settingsBusinessUnits"
@@ -86,6 +88,13 @@ export const WORKSPACE_NAV: readonly NavItem[] = [
   },
   { labelKey: "nav.inbox", to: "/inbox", testId: "nav-inbox", icon: Inbox },
   { labelKey: "nav.documents", to: "/documents", testId: "nav-documents", icon: FileText },
+  {
+    labelKey: "nav.referrals",
+    to: "/referrals",
+    testId: "nav-referrals",
+    icon: Share2,
+    access: { unit: "referrals.create" },
+  },
 ];
 
 /**

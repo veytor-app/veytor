@@ -20,6 +20,8 @@ pub struct Card {
     pub stage_entered_at: i64,
     pub created_at: i64,
     pub automations_held: bool,
+    #[serde(default)]
+    pub revision: i64,
     pub scorecards_requested: i16,
     pub scorecards_submitted: i16,
     pub full_name: Option<String>,
@@ -81,7 +83,7 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3";
 
 macro_rules! card_columns {
     () => {
-        "a.id, a.job_id, a.candidate_id, a.current_stage_id, a.automations_held,
+        "a.id, a.job_id, a.candidate_id, a.current_stage_id, a.automations_held, a.revision,
          (extract(epoch FROM a.stage_entered_at) * 1000000)::bigint AS stage_entered_at,
          (extract(epoch FROM a.created_at) * 1000000)::bigint AS created_at,
          a.scorecards_requested, a.scorecards_submitted, c.full_name, c.email,
@@ -320,7 +322,7 @@ const BOARD: &str = concat!(
              SELECT ", card_columns!(), "
              FROM (
                  SELECT id, organization_id, business_unit_id, job_id, candidate_id, current_stage_id,
-                        automations_held, stage_entered_at, created_at, scorecards_requested, scorecards_submitted
+                        automations_held, revision, stage_entered_at, created_at, scorecards_requested, scorecards_submitted
                  FROM applications
                  WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND job_id = $3
                    AND current_stage_id = s.id
@@ -360,7 +362,7 @@ macro_rules! column_sql {
          SELECT ", card_columns!(), "
          FROM (
              SELECT id, organization_id, business_unit_id, job_id, candidate_id, current_stage_id,
-                    automations_held, stage_entered_at, created_at, scorecards_requested, scorecards_submitted
+                    automations_held, revision, stage_entered_at, created_at, scorecards_requested, scorecards_submitted
              FROM applications
              WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND job_id = $3
                AND current_stage_id = $4
@@ -479,15 +481,16 @@ pub(crate) struct MoveRow {
     pub candidate_id: Uuid,
     pub current_stage_id: Uuid,
     pub automations_held: bool,
+    pub revision: i64,
 }
 
 const LOCATE_APPLICATIONS: &str = "
-SELECT id, job_id, candidate_id, current_stage_id, automations_held
+SELECT id, job_id, candidate_id, current_stage_id, automations_held, revision
 FROM applications
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = ANY($3)
 ORDER BY id";
 const LOCK_APPLICATIONS: &str = "
-SELECT id, job_id, candidate_id, current_stage_id, automations_held
+SELECT id, job_id, candidate_id, current_stage_id, automations_held, revision
 FROM applications
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = ANY($3)
 ORDER BY id FOR UPDATE";
@@ -496,7 +499,7 @@ SELECT job_id, archived_at IS NOT NULL FROM pipeline_stages
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
 FOR SHARE";
 const MOVE_APPLICATION: &str = "
-UPDATE applications SET current_stage_id = $5,
+UPDATE applications SET current_stage_id = $5, revision = revision + 1,
     stage_entered_at = to_timestamp($6::bigint / 1000000) + ($6 % 1000000) * interval '1 microsecond',
     updated_at = to_timestamp($6::bigint / 1000000) + ($6 % 1000000) * interval '1 microsecond'
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND job_id = $3 AND id = $4";
@@ -541,6 +544,25 @@ CROSS JOIN LATERAL (
         .bind(unit.as_uuid())
         .bind(job.as_uuid())
         .bind(applications)
+        .fetch_one(tx.conn())
+        .await?)
+}
+
+const STAGE_IS_REJECTED: &str = "
+SELECT EXISTS (SELECT 1 FROM pipeline_stages
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+  AND category = 'rejected')";
+
+/// A stage's category never changes, so this read takes no lock.
+pub(crate) async fn is_rejected_stage(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    stage: Uuid,
+) -> Result<bool, DbError> {
+    Ok(sqlx::query_scalar(&tenant_sql(STAGE_IS_REJECTED))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(stage)
         .fetch_one(tx.conn())
         .await?)
 }

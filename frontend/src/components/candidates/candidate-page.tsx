@@ -29,6 +29,7 @@ import {
   unitPrivacyRequestsQueryOptions,
 } from "@/lib/candidates";
 
+import { CandidateDocumentsSection } from "./candidate-documents";
 import { useRequestLabels } from "./candidate-labels";
 import { CandidateContact, CandidateName, visibleCandidateKey } from "./candidate-name";
 import { CandidateNotice } from "./candidate-notice";
@@ -153,6 +154,7 @@ function UnitCandidatePage({ unit, candidateId }: { unit: MeBusinessUnit; candid
           </Card>
         </div>
         <CandidateApplicationsSection unit={unit.id} candidate={candidate.data} />
+        <CandidateDocumentsSection unit={unit.id} candidate={candidate.data.id} />
         <PrivacyRequestsSection unit={unit} candidate={candidate.data} />
         <AiEvaluationsSection unit={unit} candidate={candidate.data} />
       </div>
