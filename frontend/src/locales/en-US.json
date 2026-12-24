@@ -1278,7 +1278,8 @@
         "failed": "The resume could not be uploaded.",
         "unsupported": "Upload a PDF, DOCX, JPEG, or PNG file.",
         "tooLarge": "The file is larger than 10 MB.",
-        "anonymized": "This candidate was anonymized, so no file can be added."
+        "anonymized": "This candidate was anonymized, so no file can be added.",
+        "unknownOutcome": "We do not know whether the resume was uploaded. Check the resume here before you upload it again."
       },
       "status": {
         "pending": "Parsing",

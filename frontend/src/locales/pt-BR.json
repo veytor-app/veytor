@@ -1278,7 +1278,8 @@
         "failed": "Não foi possível enviar o currículo.",
         "unsupported": "Envie um arquivo PDF, DOCX, JPEG ou PNG.",
         "tooLarge": "O arquivo é maior que 10 MB.",
-        "anonymized": "Este candidato foi anonimizado, então nenhum arquivo pode ser adicionado."
+        "anonymized": "Este candidato foi anonimizado, então nenhum arquivo pode ser adicionado.",
+        "unknownOutcome": "Não sabemos se o currículo foi enviado. Confira o currículo aqui antes de enviá-lo novamente."
       },
       "status": {
         "pending": "Em análise",

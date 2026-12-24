@@ -10,12 +10,14 @@ import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { isApiError } from "@/lib/api-client";
+import { isCandidateWriteOutcomeUnknown } from "@/lib/candidates";
 import { candidateDocumentsQueryOptions } from "@/lib/fast-apply";
 import { pipelineKey } from "@/lib/pipeline/api";
 import {
   parseAgainMutation,
   pollPending,
   RESUME_ACCEPT,
+  rereadResume,
   resumeKey,
   resumeParsesQuery,
   uploadErrorKey,
@@ -33,11 +35,14 @@ export function ResumeSection({
   candidateId,
   applicationId,
   canManage,
+  reloading = false,
 }: {
   unit: string;
   candidateId: string;
   applicationId?: string | undefined;
   canManage: boolean;
+  /** The record around the section is being loaded again; the resume is read again with it. */
+  reloading?: boolean;
 }) {
   const { t } = useTranslation();
   const formatDate = useFormatDateTime();
@@ -50,6 +55,15 @@ export function ResumeSection({
   useEffect(() => {
     if (pending) return pollPending(client, resumeParsesQuery(unit, candidateId).queryKey);
   }, [client, unit, candidateId, pending]);
+  const reloaded = useRef(false);
+  useEffect(() => {
+    if (reloading) reloaded.current = true;
+    else if (reloaded.current) {
+      reloaded.current = false;
+      // A failed read shows in the section itself.
+      void rereadResume(client, unit, candidateId).catch(() => undefined);
+    }
+  }, [client, unit, candidateId, reloading]);
   // The pipeline key covers the board's warning icon and the candidate's document list.
   const refresh = () =>
     Promise.all([
@@ -59,6 +73,7 @@ export function ResumeSection({
   const upload = useMutation({
     ...uploadResumeMutation(unit, candidateId, applicationId),
     onSuccess: refresh,
+    onError: (error) => (isCandidateWriteOutcomeUnknown(error) ? refresh() : undefined),
   });
   const reparse = useMutation({
     ...parseAgainMutation(unit, candidateId),

@@ -33,6 +33,12 @@ describe("uploadErrorKey", () => {
   });
 });
 
+it("does not call an upload with no usable answer a failure", () => {
+  for (const error of [failure(0, "urn:talvoro:problem:network"), failure(502), failure(504)]) {
+    expect(uploadErrorKey(error)).toBe("candidates.resume.upload.unknownOutcome");
+  }
+});
+
 describe("uploadResume", () => {
   it("refuses a file over the size limit before it is sent", async () => {
     const file = new File([new Uint8Array(RESUME_MAX_BYTES + 1)], "resume.pdf");
