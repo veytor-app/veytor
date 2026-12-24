@@ -2,4 +2,5 @@
 //! under `scenarios/`, and its own budgets file.
 
 pub mod live;
+pub mod match_ranking;
 pub mod pipeline_board;

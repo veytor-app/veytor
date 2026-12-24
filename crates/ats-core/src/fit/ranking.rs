@@ -1,6 +1,7 @@
 //! The ranked list of a job and its live preview (resume matching spec §§6.8, 7.6). It stores
-//! nothing. One statement decides what each application of the job stands at, by the rule of
-//! [`super::read`], so that a page and the pending count cost a fixed number of queries.
+//! nothing. One common table expression decides what an application of the job stands at, by the
+//! rule of [`super::read`]. A page reads it in batches, so its cost follows the page; the pending
+//! count and a preview read it over the whole job.
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -375,6 +376,10 @@ pub async fn ranking(
         }
     }
     let inputs = inputs(tx, keys, support, unit, job, &facts, query, now).await?;
+    // Compiling these statements costs seconds on a large job and repays none of it.
+    sqlx::query("SET LOCAL jit = off")
+        .execute(tx.conn())
+        .await?;
     let limit = usize::from(query.limit);
 
     let mut rows = match query.weights {
