@@ -8448,6 +8448,13 @@
               "null"
             ]
           },
+          "deliveries": {
+            "description": "The candidate's emails about the offer.",
+            "items": {
+              "$ref": "#/components/schemas/OfferDelivery"
+            },
+            "type": "array"
+          },
           "expires_at": {
             "format": "date-time",
             "type": [
@@ -8481,6 +8488,17 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "link_delivery": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/OfferLinkDelivery",
+                "description": "How the current link version reached the candidate."
+              }
             ]
           },
           "pay_findings": {
@@ -8590,6 +8608,8 @@
           "expires_in_days",
           "sent_at",
           "expires_at",
+          "link_delivery",
+          "deliveries",
           "answer",
           "created_by",
           "created_at",
@@ -27408,7 +27428,7 @@
     },
     "/v1/business-units/{business_unit_id}/offers/{offer_id}/resend": {
       "post": {
-        "description": "Offer sending contract preview. Requires offers.manage.",
+        "description": "Issue a new link and email it; every older link stops. Requires offers.manage.",
         "operationId": "resendOffer",
         "parameters": [
           {
@@ -27449,7 +27469,17 @@
                 }
               }
             },
-            "description": "Success. Every older link has stopped."
+            "description": "The offer, in sent_to_candidate."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed request."
           },
           "401": {
             "content": {
@@ -27479,7 +27509,7 @@
                 }
               }
             },
-            "description": "Not found."
+            "description": "Outside the caller's scope."
           },
           "409": {
             "content": {
@@ -27489,7 +27519,7 @@
                 }
               }
             },
-            "description": "Offer-state-conflict."
+            "description": "offer-state-conflict or job-state-conflict."
           },
           "410": {
             "content": {
@@ -27509,7 +27539,7 @@
                 }
               }
             },
-            "description": "Validation failed."
+            "description": "Invalid fields."
           },
           "500": {
             "content": {
@@ -27529,18 +27559,17 @@
                 }
               }
             },
-            "description": "Retryable: service unavailable."
+            "description": "Retryable lock timeout."
           }
         },
         "tags": [
           "offers"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/offers/{offer_id}/send": {
       "post": {
-        "description": "Offer sending contract preview. Requires offers.manage.",
+        "description": "Send an approved offer to the candidate. Requires offers.manage.",
         "operationId": "sendOffer",
         "parameters": [
           {
@@ -27583,6 +27612,16 @@
             },
             "description": "The offer, in sent_to_candidate."
           },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed request."
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -27611,7 +27650,7 @@
                 }
               }
             },
-            "description": "Not found."
+            "description": "Outside the caller's scope."
           },
           "409": {
             "content": {
@@ -27621,7 +27660,7 @@
                 }
               }
             },
-            "description": "Offer-state-conflict or job-state-conflict."
+            "description": "offer-state-conflict or job-state-conflict."
           },
           "410": {
             "content": {
@@ -27641,7 +27680,7 @@
                 }
               }
             },
-            "description": "Validation failed."
+            "description": "Invalid fields."
           },
           "500": {
             "content": {
@@ -27661,18 +27700,17 @@
                 }
               }
             },
-            "description": "Retryable: service unavailable."
+            "description": "Retryable lock timeout."
           }
         },
         "tags": [
           "offers"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/offers/{offer_id}/share": {
       "post": {
-        "description": "Offer sending contract preview. Requires offers.manage and a signed-in user: an API key is refused.",
+        "description": "Get a link to hand to the candidate; every older link stops. Requires offers.manage and a signed-in user: an API key is refused.",
         "operationId": "shareOffer",
         "parameters": [
           {
@@ -27723,6 +27761,16 @@
               }
             }
           },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed request."
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -27751,7 +27799,7 @@
                 }
               }
             },
-            "description": "Not found."
+            "description": "Outside the caller's scope."
           },
           "409": {
             "content": {
@@ -27761,7 +27809,7 @@
                 }
               }
             },
-            "description": "Offer-state-conflict or offer-contact-unavailable."
+            "description": "offer-state-conflict or offer-contact-unavailable."
           },
           "410": {
             "content": {
@@ -27781,7 +27829,7 @@
                 }
               }
             },
-            "description": "Validation failed."
+            "description": "Invalid fields."
           },
           "500": {
             "content": {
@@ -27801,13 +27849,12 @@
                 }
               }
             },
-            "description": "Retryable: service unavailable."
+            "description": "Retryable lock timeout."
           }
         },
         "tags": [
           "offers"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/offers/{offer_id}/submit": {
@@ -31561,7 +31608,7 @@
     },
     "/v1/offers/current": {
       "get": {
-        "description": "Candidate offer page contract preview. Public, with the link's token. A phone-bound offer also needs the proof grant.",
+        "description": "The offer of the link's token. Public. A phone-bound offer also needs the proof grant.",
         "operationId": "getCurrentOffer",
         "parameters": [
           {
@@ -31595,7 +31642,15 @@
                 }
               }
             },
-            "description": "The offer, or its expired state."
+            "description": "The offer, or its expired state.",
+            "headers": {
+              "Cache-Control": {
+                "description": "no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "400": {
             "content": {
@@ -31646,10 +31701,12 @@
             "description": "Retryable: service unavailable."
           }
         },
+        "security": [
+          {}
+        ],
         "tags": [
           "offers"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/offers/current/accept": {
