@@ -47,6 +47,7 @@ export function resumeParseQuery(unit: string, candidate: string, parse: string)
         params: { path: { ...candidatePath(unit, candidate), parse_id: parse } },
         signal,
       }),
+    refetchInterval: ({ state }) => (state.data?.status === "pending" ? PENDING_POLL_MS : false),
   });
 }
 
