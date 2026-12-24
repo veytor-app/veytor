@@ -59,15 +59,18 @@ test("dashboards show the exact numbers of a known history, list the application
       { key: "flor", job: second, source: "career_site", moves: [] },
     ] as const;
     const ids: Record<string, string> = {};
-    const move = async (job: typeof first, id: string, from: string, to: string) => {
+    const revisions: Record<string, number> = {};
+    const move = async (job: typeof first, id: string, from: string, to: string, revision: number) => {
       const moved = await page.request.post(`${unitUrl}/applications/${id}/move-stage`, {
         headers,
         data: {
           from_stage_id: job.stage(from as Schema["PipelineStageDefaultKey"]),
           to_stage_id: job.stage(to as Schema["PipelineStageDefaultKey"]),
-        },
+          expected_revision: revision,
+        } satisfies Schema["MovePipelineApplication"],
       });
       expect(moved.status(), `move to ${to}`).toBe(200);
+      return ((await moved.json()) as Schema["PipelineApplication"]).revision;
     };
     for (const person of history) {
       const candidate = await owner.createCandidate(unit, {
@@ -80,13 +83,14 @@ test("dashboards show the exact numbers of a known history, list the application
         data: { candidate_id: candidate },
       });
       expect(added.status(), `add ${person.key}`).toBe(201);
-      const { id }: Schema["PipelineApplication"] = await added.json();
+      let { id, revision }: Schema["PipelineApplication"] = await added.json();
       ids[person.key] = id;
       let from = "applied";
       for (const to of person.moves) {
-        await move(person.job, id, from, to);
+        revision = await move(person.job, id, from, to, revision);
         from = to;
       }
+      revisions[person.key] = revision;
     }
     seedSources(
       await owner.organizationId(),
@@ -145,7 +149,7 @@ test("dashboards show the exact numbers of a known history, list the application
     await page.getByTestId("analytics-view-funnel").click();
 
     // A new move appears without a reload, at the next 60-second refresh.
-    await move(second, ids.flor ?? "", "applied", "interview");
+    await move(second, ids.flor ?? "", "applied", "interview", revisions.flor ?? 0);
     await page.clock.runFor(61_000);
     await expect(page.getByTestId("analytics-reached-interview")).toHaveText("4");
 
