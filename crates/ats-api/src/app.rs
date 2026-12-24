@@ -655,6 +655,7 @@ impl AppState {
             link_key: self.offer_link_key.clone(),
             digest_keys: self.digest_keys.clone(),
             lock_timeout: self.lock_timeout,
+            monotonic: Arc::new(std::time::Instant::now),
         })
     }
 
