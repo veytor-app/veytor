@@ -6,7 +6,7 @@ mod common;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ats_core::ai::ManualClock;
 use ats_core::auth::OrgRole;
@@ -1941,12 +1941,22 @@ impl Mail {
 
 impl World {
     async fn deliver_with(&self, sender: Arc<dyn EmailSender>, email: &str) -> Outcome {
+        self.deliver_on(sender, email, Arc::new(Instant::now)).await
+    }
+
+    async fn deliver_on(
+        &self,
+        sender: Arc<dyn EmailSender>,
+        email: &str,
+        monotonic: Arc<dyn Fn() -> Instant + Send + Sync>,
+    ) -> Outcome {
         let settings = Settings {
             sender,
             public_origin: common::ORIGIN.to_owned(),
             link_key: OfferLinkKey::new(LINK_KEY),
             digest_keys: testing::digest_keys(),
             lock_timeout: std::time::Duration::from_secs(5),
+            monotonic,
         };
         let input = OfferEmailInput {
             organization_id: self.org.as_uuid(),
@@ -2270,6 +2280,90 @@ async fn an_approval_request_skips_an_approver_who_lost_the_unit() {
     assert!(mail.sender.sent().is_empty());
 }
 
+/// The rows of the offer's approval requests, oldest first.
+async fn approval_requests(world: &World, offer: &Value) -> Vec<String> {
+    let id = text(&offer["id"]);
+    world
+        .scalar(&format!(
+            "SELECT string_agg(id::text, ',' ORDER BY created_at) FROM offer_emails
+             WHERE offer_id = '{id}' AND kind = 'approval_request'"
+        ))
+        .await
+        .expect("an approval request")
+        .split(',')
+        .map(str::to_owned)
+        .collect()
+}
+
+#[tokio::test]
+async fn an_approval_request_of_a_decided_or_recalled_offer_is_not_sent() {
+    let mail = Mail::new().await;
+    let world = &mail.world;
+    let applied = world.apply().await;
+
+    let decided = world.pending(&applied, 0, &[world.manager.id]).await;
+    let request = approval_requests(world, &decided).await.remove(0);
+    assert_status(&world.approve(&world.manager.token, &decided).await, 200);
+    assert_eq!(mail.deliver(&request).await, Outcome::Skipped);
+    assert_eq!(
+        world.email_state(&request).await,
+        "skipped:recipient_no_access"
+    );
+
+    let other = world.apply().await;
+    let recalled = world.pending(&other, 1, &[world.manager.id]).await;
+    let request = approval_requests(world, &recalled).await.remove(0);
+    let recruiter = &world.recruiter.token;
+    assert_status(&world.op(recruiter, &recalled, "recall", None).await, 200);
+    assert_eq!(mail.deliver(&request).await, Outcome::Skipped);
+    assert!(mail.sender.sent().is_empty());
+}
+
+#[tokio::test]
+async fn a_resubmitted_offer_asks_its_approver_once() {
+    let mail = Mail::new().await;
+    let world = &mail.world;
+    let applied = world.apply().await;
+    let pending = world.pending(&applied, 0, &[world.manager.id]).await;
+    let recruiter = &world.recruiter.token;
+    let recalled = assert_status(&world.op(recruiter, &pending, "recall", None).await, 200);
+    world.app.clock.advance(Duration::from_secs(1));
+    let resubmitted = world.submit(&recalled).await;
+
+    let requests = approval_requests(world, &resubmitted).await;
+    let [stale, current] = requests.as_slice() else {
+        panic!("{requests:?}");
+    };
+    assert_eq!(mail.deliver(stale).await, Outcome::Skipped);
+    assert_eq!(mail.deliver(current).await, Outcome::Sent);
+    assert_eq!(mail.sender.sent().len(), 1);
+}
+
+#[tokio::test]
+async fn a_delivery_that_outran_its_claim_sends_nothing() {
+    let mail = Mail::new().await;
+    let world = &mail.world;
+    let email = world.sent_email(0).await;
+    // The claim lasts 45 seconds and a send may take 15: 31 seconds after the claim is too late.
+    let start = Instant::now();
+    let reads = std::sync::atomic::AtomicU64::new(0);
+    let late = Arc::new(move || {
+        let read = reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        start + Duration::from_secs(31 * read.min(1))
+    });
+
+    let outcome = world.deliver_on(mail.sender.clone(), &email, late).await;
+
+    assert_eq!(outcome, Outcome::Retry);
+    assert!(mail.sender.sent().is_empty());
+    assert_eq!(world.email_state(&email).await, "sending");
+
+    world.leave_sending(&email, 1, "-1 second").await;
+    assert_eq!(mail.deliver(&email).await, Outcome::Sent);
+    assert_eq!(mail.sender.sent().len(), 1);
+    assert_eq!(world.email_state(&email).await, "sent");
+}
+
 #[tokio::test]
 async fn a_candidate_without_an_email_is_sent_to_and_told_nothing() {
     let world = World::new().await;
@@ -2485,7 +2579,14 @@ async fn both_kinds_of_offer_email_arrive_in_mailpit() {
     let smtp = Arc::new(SmtpSender::new(&mailpit.smtp_settings(), from).unwrap());
     let world = World::new().await;
     let applied = world.apply().await;
-    let approved = world.approved(&applied, 0).await;
+    let pending = world.pending(&applied, 0, &[world.manager.id]).await;
+    // An approval request is sent only while the offer waits for that decision.
+    let request = world.email(&pending, "approval_request").await;
+    assert_eq!(
+        world.deliver_with(smtp.clone(), &request).await,
+        Outcome::Sent
+    );
+    let approved = assert_status(&world.approve(&world.manager.token, &pending).await, 200);
     let recruiter = &world.recruiter.token;
     let sent = assert_status(&world.dispatch(recruiter, &approved, "send").await, 200);
 
@@ -2503,10 +2604,12 @@ async fn both_kinds_of_offer_email_arrive_in_mailpit() {
         ("offer_answered", ""),
     ] {
         let email = world.email(&sent, kind).await;
-        assert_eq!(
-            world.deliver_with(smtp.clone(), &email).await,
-            Outcome::Sent
-        );
+        if kind != "approval_request" {
+            assert_eq!(
+                world.deliver_with(smtp.clone(), &email).await,
+                Outcome::Sent
+            );
+        }
         let message_id = world
             .scalar(&format!(
                 "SELECT message_id FROM offer_emails WHERE id = '{email}'"
