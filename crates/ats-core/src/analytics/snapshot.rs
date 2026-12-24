@@ -1,6 +1,6 @@
 //! The one way to read analytics (ADR 0021 A1): a read-only transaction with one snapshot.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
 use sqlx::PgPool;
@@ -22,6 +22,26 @@ pub struct AnalyticsSnapshot {
     as_of: Timestamp,
     statements: u32,
     widget: &'static str,
+    running: Option<StatementTimer>,
+}
+
+/// Times one statement: from its start until the next one, the end of the snapshot, or the drop
+/// of a snapshot whose statement failed. Logged at `debug`, for the volume run.
+#[derive(Debug)]
+struct StatementTimer {
+    widget: &'static str,
+    started: Instant,
+}
+
+impl Drop for StatementTimer {
+    fn drop(&mut self) {
+        tracing::debug!(
+            target: "analytics_statement",
+            widget = self.widget,
+            elapsed_us = u64::try_from(self.started.elapsed().as_micros()).unwrap_or(u64::MAX),
+            "ran"
+        );
+    }
 }
 
 impl AnalyticsSnapshot {
@@ -45,6 +65,7 @@ impl AnalyticsSnapshot {
             as_of,
             statements: 0,
             widget: "",
+            running: None,
         })
     }
 
@@ -95,11 +116,16 @@ impl AnalyticsSnapshot {
     pub(super) fn statement(&mut self, widget: &'static str) -> &mut PgConnection {
         self.widget = widget;
         self.statements += 1;
+        self.running = Some(StatementTimer {
+            widget,
+            started: Instant::now(),
+        });
         self.tx.conn()
     }
 
     /// Ends the transaction.
-    pub async fn finish(self) -> Result<(), DbError> {
+    pub async fn finish(mut self) -> Result<(), DbError> {
+        self.running = None;
         self.tx.commit().await
     }
 

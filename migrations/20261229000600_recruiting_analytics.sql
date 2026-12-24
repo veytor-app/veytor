@@ -17,12 +17,6 @@ CREATE INDEX IF NOT EXISTS stage_transitions_analytics_idx
     ON stage_transitions (organization_id, business_unit_id, to_stage_id, moved_at)
     INCLUDE (application_id, from_stage_id);
 
--- The tenant policies call these two functions, and a function is parallel unsafe unless it says
--- otherwise, so no statement on a tenant table could use parallel workers. Both only read a
--- transaction-local setting, which PostgreSQL copies to its workers. The consent counts of
--- Talent Pool & Privacy Health need the workers to meet their budget (spec §10).
-ALTER FUNCTION public.talvoro_current_organization() PARALLEL SAFE;
-ALTER FUNCTION public.talvoro_system_access() PARALLEL SAFE;
 
 -- The set-based form of `talvoro_consent_active` (ADR 0012 section 5), for statements that count
 -- or list a whole organization: every (unit, candidate, purpose) whose latest ledger row
@@ -39,9 +33,6 @@ CREATE FUNCTION public.veytor_active_consents(p_org uuid, p_units uuid[], p_at t
     FROM public.privacy_consents g
     JOIN public.business_units u
       ON u.organization_id = p_org AND u.id = g.business_unit_id
-    JOIN public.candidates k
-      ON k.organization_id = p_org AND k.business_unit_id = g.business_unit_id
-     AND k.id = g.candidate_id AND k.anonymized_at IS NULL
     LEFT JOIN public.consent_notice_minimums m
       ON m.country_code = u.country_code AND m.purpose = g.purpose
     WHERE g.organization_id = p_org
@@ -56,11 +47,15 @@ CREATE FUNCTION public.veytor_active_consents(p_org uuid, p_units uuid[], p_at t
             AND n.candidate_id = g.candidate_id
             AND n.purpose = g.purpose
             AND n.occurred_at > g.occurred_at)
-      AND NOT EXISTS (
-          SELECT 1 FROM public.privacy_requests r
+      -- Hashed sets rather than joins: row-level security hides the row count from the planner,
+      -- which then looks up each grant. A grant's candidate exists (foreign key), so "not
+      -- anonymized" is "not among the anonymized".
+      AND (g.business_unit_id, g.candidate_id) NOT IN (
+          SELECT k.business_unit_id, k.id FROM public.candidates k
+          WHERE k.organization_id = p_org AND k.anonymized_at IS NOT NULL)
+      AND (g.business_unit_id, g.candidate_id) NOT IN (
+          SELECT r.business_unit_id, r.candidate_id FROM public.privacy_requests r
           WHERE r.organization_id = p_org
-            AND r.business_unit_id = g.business_unit_id
-            AND r.candidate_id = g.candidate_id
             AND r.kind = 'erasure'
             AND r.status = 'scheduled')
 $$;

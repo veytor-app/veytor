@@ -31,12 +31,11 @@ macro_rules! stages {
     };
 }
 
-/// The cohort: the applications created in the period, each with its creation time, first hire
-/// time, furthest active position, and furthest default stage key as a rank (`applied` 1 to
-/// `offer` 4, `hired` 5). Opens a `WITH` list and ends with the `progress` entry.
+/// The `stages` and `moves` entries of a `WITH` list: every transition into a stage of the units
+/// from the period start to `as_of`. Ends after the `moves` entry.
 ///
 /// Transitions are read from the units' stages, one index range per stage.
-macro_rules! cohort {
+macro_rules! moves {
     () => {
         concat!(
             crate::analytics::sql::stages!(),
@@ -51,7 +50,22 @@ macro_rules! cohort {
           AND moved_at <= $5::text::timestamptz
         OFFSET 0
     ) t
-), progress AS MATERIALIZED (
+)"
+        )
+    };
+}
+
+/// The cohort: the applications created in the period, each with its creation time, first hire
+/// time, furthest active position, and furthest default stage key as a rank (`applied` 1 to
+/// `offer` 4, `hired` 5). Opens a `WITH` list and ends with the `progress` entry.
+///
+/// A statement that reads fewer of these values writes its own `progress` over `moves!`, with the
+/// same `HAVING`: at volume, the unused aggregates cost more than the scan.
+macro_rules! cohort {
+    () => {
+        concat!(
+            crate::analytics::sql::moves!(),
+            r", progress AS MATERIALIZED (
     SELECT application_id, business_unit_id, job_id,
            min(moved_at) FILTER (WHERE from_stage_id IS NULL) AS created_at,
            min(moved_at) FILTER (WHERE category = 'hired') AS hired_at,
@@ -124,4 +138,4 @@ macro_rules! duration_in_days {
     };
 }
 
-pub(super) use {cohort, duration_in_days, fills, hires, stages};
+pub(super) use {cohort, duration_in_days, fills, hires, moves, stages};

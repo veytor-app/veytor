@@ -97,8 +97,27 @@ pub struct Report {
     pub elapsed_secs: f64,
     pub results: Vec<OperationResult>,
     pub heap_fetches: Option<HeapFetches>,
+    pub slowest_statement: Option<SlowestStatement>,
     pub failures: Vec<String>,
     pub passed: bool,
+}
+
+/// The slowest analytics statement of the run under load, and the timeout it ran under. It is
+/// reported, not judged: the margin between the two is the reader's to weigh.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SlowestStatement {
+    pub widget: String,
+    pub ms: f64,
+    pub limit_ms: f64,
+}
+
+fn slowest_line(slowest: Option<&SlowestStatement>) -> String {
+    slowest.map_or_else(String::new, |slowest| {
+        format!(
+            "\nSlowest analytics statement under load: {:.3} ms (`{}`), statement timeout {:.3} ms.\n",
+            slowest.ms, slowest.widget, slowest.limit_ms
+        )
+    })
 }
 
 /// Compares the server's log with the budgets. A budget with no operation, an operation with no
@@ -223,6 +242,7 @@ impl Report {
                 cell(result.budget_p95_us)
             );
         }
+        out.push_str(&slowest_line(self.slowest_statement.as_ref()));
         if let Some(heap) = &self.heap_fetches {
             let _ = writeln!(
                 out,
@@ -350,5 +370,19 @@ mod tests {
             failures,
             ["the budgets file names ghost, which the scenario does not run"]
         );
+    }
+
+    #[test]
+    fn the_slowest_statement_is_printed_next_to_its_limit() {
+        assert_eq!(
+            slowest_line(Some(&SlowestStatement {
+                widget: "sources".to_owned(),
+                ms: 3870.5,
+                limit_ms: 5000.0,
+            })),
+            "\nSlowest analytics statement under load: 3870.500 ms (`sources`), \
+             statement timeout 5000.000 ms.\n"
+        );
+        assert_eq!(slowest_line(None), "");
     }
 }

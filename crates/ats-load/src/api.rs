@@ -44,11 +44,36 @@ pub fn parse_request_line(line: &str) -> Option<RequestLine> {
     })
 }
 
-/// Reads the API's log to its end: a request line into `requests`, every other line into `log`.
+/// One analytics statement the API ran, as the API timed it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StatementTime {
+    pub widget: String,
+    pub elapsed_us: u64,
+}
+
+/// Parses an `analytics_statement` debug line: `... analytics_statement: ran widget="sources"
+/// elapsed_us=4100000`. `None` for any other line.
+fn parse_statement_line(line: &str) -> Option<StatementTime> {
+    let (_, fields) = line.split_once(" analytics_statement: ")?;
+    let field = |name: &str| {
+        fields
+            .split_whitespace()
+            .find_map(|token| token.strip_prefix(name)?.strip_prefix('='))
+            .map(|value| value.trim_matches('"'))
+    };
+    Some(StatementTime {
+        widget: field("widget")?.to_owned(),
+        elapsed_us: field("elapsed_us")?.parse().ok()?,
+    })
+}
+
+/// Reads the API's log to its end: a request line into `requests`, the slowest statement line into
+/// `slowest`, every other line into `log`.
 fn drain(
     source: impl BufRead,
     requests: &Mutex<Vec<RequestLine>>,
     commits: &Mutex<Vec<u64>>,
+    slowest: &Mutex<Option<StatementTime>>,
     serving: &Sender<()>,
     mut log: Option<impl Write>,
 ) {
@@ -62,6 +87,16 @@ fn drain(
         }
         if let Some(request) = parse_request_line(&line) {
             requests.lock().expect("the log sink").push(request);
+            continue;
+        }
+        if let Some(statement) = parse_statement_line(&line) {
+            let mut slowest = slowest.lock().expect("the slowest statement");
+            if slowest
+                .as_ref()
+                .is_none_or(|seen| seen.elapsed_us < statement.elapsed_us)
+            {
+                *slowest = Some(statement);
+            }
             continue;
         }
         if line.contains("serving") {
@@ -89,6 +124,7 @@ fn drain(
 pub struct ApiProcess {
     child: Child,
     pub commits: Arc<Mutex<Vec<u64>>>,
+    pub slowest_statement: Arc<Mutex<Option<StatementTime>>>,
     requests: Arc<Mutex<Vec<RequestLine>>>,
     reader: Option<JoinHandle<()>>,
 }
@@ -127,7 +163,10 @@ impl ApiProcess {
                 settings.db_connections.to_string(),
             )
             .env("IDENTITY_DIGEST_KEY", settings.identity_digest_key)
-            .env("RUST_LOG", "info,pipeline_commit=debug")
+            .env(
+                "RUST_LOG",
+                "info,pipeline_commit=debug,analytics_statement=debug",
+            )
             .env(
                 "PIPELINE_CURSOR_KEY",
                 ats_core::auth::sessions::SessionToken::generate().cookie_value(),
@@ -144,12 +183,16 @@ impl ApiProcess {
         let sink = Arc::clone(&requests);
         let commits = Arc::new(Mutex::new(Vec::new()));
         let timestamps = Arc::clone(&commits);
+        let slowest_statement = Arc::new(Mutex::new(None));
+        let slowest = Arc::clone(&slowest_statement);
         let reader = std::thread::spawn(move || {
-            drain(BufReader::new(stderr), &sink, &timestamps, &serving_tx, log);
+            let source = BufReader::new(stderr);
+            drain(source, &sink, &timestamps, &slowest, &serving_tx, log);
         });
         let mut api = Self {
             child,
             commits,
+            slowest_statement,
             requests,
             reader: Some(reader),
         };
@@ -219,6 +262,7 @@ WARN ats_api::analytics: the statement timed out\n";
             output.as_bytes(),
             &requests,
             &Mutex::new(Vec::new()),
+            &Mutex::new(None),
             &serving,
             Some(&mut log),
         );
@@ -228,6 +272,32 @@ WARN ats_api::analytics: the statement timed out\n";
         );
         assert_eq!(requests.lock().unwrap().len(), 1);
         assert!(served.try_recv().is_ok());
+    }
+
+    #[test]
+    fn the_slowest_statement_is_kept_and_no_statement_line_fills_the_log() {
+        let output = "DEBUG analytics_statement: ran widget=\"sources\" elapsed_us=4100000\n\
+DEBUG analytics_statement: ran widget=\"funnel\" elapsed_us=900\n";
+        let requests = Mutex::new(Vec::new());
+        let slowest = Mutex::new(None);
+        let (serving, _served) = mpsc::channel();
+        let mut log = Vec::new();
+        drain(
+            output.as_bytes(),
+            &requests,
+            &Mutex::new(Vec::new()),
+            &slowest,
+            &serving,
+            Some(&mut log),
+        );
+        assert_eq!(
+            slowest.into_inner().unwrap(),
+            Some(StatementTime {
+                widget: "sources".to_owned(),
+                elapsed_us: 4_100_000,
+            })
+        );
+        assert!(log.is_empty());
     }
 
     #[test]

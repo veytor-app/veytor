@@ -9,7 +9,7 @@ use sqlx::{Postgres, Row};
 use uuid::Uuid;
 
 use super::period::midnight;
-use super::sql::{cohort, duration_in_days, fills, hires};
+use super::sql::{cohort, duration_in_days, fills, hires, moves};
 use super::{
     AnalyticsError, AnalyticsSnapshot, BreakdownRow, Decimal2, FunnelBar, MeasureUnit, MetricValue,
     Period, SeriesPoint, Widget,
@@ -182,8 +182,14 @@ async fn duration(
 /// The organization funnel over the cohort: one row for the whole cohort, whose week is `NULL`,
 /// and one for every ISO week that has an application.
 pub(super) const COHORT: &str = concat!(
-    cohort!(),
-    r"
+    moves!(),
+    r", progress AS (
+    SELECT application_id, min(moved_at) FILTER (WHERE from_stage_id IS NULL) AS created_at,
+           max(rank) AS rank
+    FROM moves
+    GROUP BY application_id
+    HAVING min(moved_at) FILTER (WHERE from_stage_id IS NULL) < $4::text::timestamptz
+)
 SELECT week, r1, r2, r3, r4, r5,
        veytor_round2(r2 * 100, r1) AS p1, veytor_round2(r3 * 100, r2) AS p2,
        veytor_round2(r4 * 100, r3) AS p3, veytor_round2(r5 * 100, r4) AS p4, received
@@ -497,16 +503,24 @@ async fn jobs_funnel(
     ])
 }
 
+/// The cohort by source. A hired stage ranks 5 and no other stage does, so rank 5 is a hire.
 pub(super) const SOURCES: &str = concat!(
-    cohort!(),
-    r#"
-SELECT a.source, count(*), count(*) FILTER (WHERE p.rank >= 3), count(p.hired_at),
-       veytor_round2(count(p.hired_at) * 100, count(*)),
-       veytor_round2(count(p.hired_at) * 100, sum(count(p.hired_at)) OVER ())
+    moves!(),
+    r#", progress AS (
+    SELECT application_id, business_unit_id, job_id, max(rank) AS rank
+    FROM moves
+    GROUP BY application_id, business_unit_id, job_id
+    HAVING min(moved_at) FILTER (WHERE from_stage_id IS NULL) < $4::text::timestamptz
+)
+SELECT a.source COLLATE "C", count(*), count(*) FILTER (WHERE p.rank >= 3),
+       count(*) FILTER (WHERE p.rank = 5),
+       veytor_round2(count(*) FILTER (WHERE p.rank = 5) * 100, count(*)),
+       veytor_round2(count(*) FILTER (WHERE p.rank = 5) * 100,
+                     sum(count(*) FILTER (WHERE p.rank = 5)) OVER ())
 FROM progress p
 JOIN applications a ON a.organization_id = $1 AND a.business_unit_id = p.business_unit_id
     AND a.job_id = p.job_id AND a.id = p.application_id
-GROUP BY a.source
+GROUP BY a.source COLLATE "C"
 ORDER BY a.source COLLATE "C""#
 );
 

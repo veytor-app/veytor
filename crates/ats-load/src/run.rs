@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use ats_core::auth::api_keys::ApiKeyToken;
+use ats_core::config::DatabaseSettings;
 use base64::Engine as _;
 use sqlx::postgres::PgConnectOptions;
 use sqlx::{Connection, PgConnection};
@@ -14,7 +15,7 @@ use uuid::Uuid;
 
 use crate::api::{ApiProcess, ApiSettings};
 use crate::budgets::Budgets;
-use crate::report::{Report, Runner, Tally, evaluate};
+use crate::report::{Report, Runner, SlowestStatement, Tally, evaluate};
 use crate::scenario::{analytics, pipeline_board};
 
 /// The command line of a run.
@@ -214,6 +215,7 @@ async fn measure(
         elapsed_secs: elapsed.as_secs_f64(),
         results,
         heap_fetches: Some(heap),
+        slowest_statement: None,
         passed: failures.is_empty(),
         failures,
     })
@@ -282,6 +284,17 @@ async fn measure_analytics(
     let board = board?;
     let (board_results, board_failures) =
         evaluate(&board_operations, &board_budgets, &mixed.stop(), &board);
+    let limit = DatabaseSettings::DEFAULT_ANALYTICS_STATEMENT_TIMEOUT;
+    let slowest_statement = mixed
+        .slowest_statement
+        .lock()
+        .expect("the slowest statement")
+        .take()
+        .map(|statement| SlowestStatement {
+            widget: statement.widget,
+            ms: Duration::from_micros(statement.elapsed_us).as_secs_f64() * 1000.0,
+            limit_ms: limit.as_secs_f64() * 1000.0,
+        });
     results.extend(board_results);
     failures.extend(board_failures);
     for sample in tally.samples.iter().chain(&board.samples) {
@@ -296,6 +309,7 @@ async fn measure_analytics(
         elapsed_secs: started.elapsed().as_secs_f64(),
         results,
         heap_fetches: None,
+        slowest_statement,
         passed: failures.is_empty(),
         failures,
     })
