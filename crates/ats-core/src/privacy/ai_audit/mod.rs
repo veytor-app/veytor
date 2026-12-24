@@ -270,6 +270,9 @@ pub async fn append_score(
 
 /// The feature of a talent pool embedding's row.
 pub const TALENT_PROFILE_FEATURE: &str = "talent.profile";
+/// An embedding has no prompt; the row names the version of the talent pool feature (ADR 0012
+/// section 6).
+const TALENT_PROMPT_VERSION: &str = "talent-v1";
 
 /// [`append`] for a talent pool embedding (talent pool search spec §6.1 step 2): the row holds no
 /// weight, and its payload names the embedded text by digest only.
@@ -296,7 +299,7 @@ pub async fn append_profile_embedding(
         llm_purpose: sent.llm_purpose,
         provider: sent.embeddings.provider,
         model: &sent.embeddings.model,
-        prompt_version: "",
+        prompt_version: TALENT_PROMPT_VERSION,
         weights: &Weights::default(),
         inputs: &sent.inputs.0,
         usage_record_id: Some(sent.usage_record_id),
