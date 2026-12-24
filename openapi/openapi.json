@@ -111,7 +111,7 @@
             "type": "integer"
           },
           "chain_version": {
-            "description": "The canonical encoding version (`1` = `talvoro.ai-audit.v1`).",
+            "description": "The canonical encoding version (`1` = `talvoro.ai-audit.v1`, `2` = `talvoro.ai-audit.v2`).",
             "format": "int32",
             "type": "integer"
           },

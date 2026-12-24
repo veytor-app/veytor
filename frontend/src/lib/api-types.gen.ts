@@ -3573,7 +3573,7 @@ export interface components {
             chain_seq: number;
             /**
              * Format: int32
-             * @description The canonical encoding version (`1` = `talvoro.ai-audit.v1`).
+             * @description The canonical encoding version (`1` = `talvoro.ai-audit.v1`, `2` = `talvoro.ai-audit.v2`).
              */
             chain_version: number;
             /**
