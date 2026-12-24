@@ -185,66 +185,88 @@ fn is_placed(position: Node<'_, '_>) -> bool {
 }
 
 fn picture(node: Node<'_, '_>) -> Fill {
-    let alpha = node
-        .descendants()
-        .find(|node| node.tag_name().name() == "alphaModFix")
-        .and_then(|node| node.attribute("amt"))
-        .and_then(|v| v.parse::<f64>().ok())
-        .map_or(1.0, |v| v / 100_000.0);
-    Fill { color: None, alpha }
+    Fill {
+        color: None,
+        alpha: lowest_alpha(node),
+    }
+}
+
+/// The lowest `a:alpha` or `a:alphaModFix` inside `node`, else opaque.
+fn lowest_alpha(node: Node<'_, '_>) -> f64 {
+    node.descendants()
+        .filter_map(|node| match node.tag_name().name() {
+            "alpha" => node.attribute("val"),
+            "alphaModFix" => node.attribute("amt"),
+            _ => None,
+        })
+        .filter_map(|v| v.parse::<f64>().ok())
+        .map(|v| (v / 100_000.0).clamp(0.0, 1.0))
+        .fold(1.0, f64::min)
 }
 
 /// The fill of the shape properties, else of the shape style.
 fn shape_fill(shape: Node<'_, '_>, theme: &Theme) -> Option<Fill> {
-    let opaque = Fill {
+    // A fill whose colour is not read still fills.
+    let unread = |fill| Fill {
         color: None,
-        alpha: 1.0,
+        alpha: lowest_alpha(fill),
     };
     for fill in named(shape, "spPr").into_iter().flat_map(elements) {
         match fill.tag_name().name() {
             "noFill" => return None,
-            "solidFill" => return Some(color(fill, theme).unwrap_or(opaque)),
-            "gradFill" | "blipFill" | "pattFill" => return Some(opaque),
+            "solidFill" => return Some(color(fill, theme).unwrap_or_else(|| unread(fill))),
+            "gradFill" | "blipFill" | "pattFill" => return Some(unread(fill)),
             _ => {}
         }
     }
     let reference = named(named(shape, "style")?, "fillRef")?;
-    // A referenced fill whose colour is not read still fills.
-    (reference.attribute("idx") != Some("0")).then(|| color(reference, theme).unwrap_or(opaque))
+    (reference.attribute("idx") != Some("0"))
+        .then(|| color(reference, theme).unwrap_or_else(|| unread(reference)))
 }
 
-/// The `DrawingML` colour inside `holder`, with its modifiers.
+/// The `DrawingML` colour inside `holder`, with its modifiers. A colour that is not known, or
+/// has a modifier that is not handled, is `None` and keeps the alpha that was read.
 fn color(holder: Node<'_, '_>, theme: &Theme) -> Option<Fill> {
     let node = elements(holder).into_iter().next()?;
     let mut color = match node.tag_name().name() {
-        "srgbClr" => Rgb::parse(node.attribute("val")?)?,
-        "sysClr" => paint::system(node.attribute("val"), node.attribute("lastClr"))?,
-        "schemeClr" => theme.color(node.attribute("val")?)?,
-        "prstClr" => match node.attribute("val")? {
-            "white" => paint::WHITE,
-            "black" => paint::BLACK,
-            _ => return None,
+        "srgbClr" => node.attribute("val").and_then(Rgb::parse),
+        "sysClr" => paint::system(node.attribute("val"), node.attribute("lastClr")),
+        "schemeClr" => node.attribute("val").and_then(|name| theme.color(name)),
+        "prstClr" => match node.attribute("val") {
+            Some("white") => Some(paint::WHITE),
+            Some("black") => Some(paint::BLACK),
+            _ => None,
         },
-        _ => return None,
+        _ => None,
     };
-    let mut alpha = 1.0;
+    let mut alpha = 1.0_f64;
     for modifier in elements(node) {
+        let name = modifier.tag_name().name();
         let Some(amount) = modifier
             .attribute("val")
             .and_then(|v| v.parse::<f64>().ok())
             .map(|v| v / 100_000.0)
         else {
+            color = None;
             continue;
         };
-        match modifier.tag_name().name() {
+        match name {
             "alpha" => alpha = amount.clamp(0.0, 1.0),
-            name => color = color.modified(name, amount),
+            "tint" | "shade" | "lumMod" | "lumOff" => {
+                color = color.map(|color| color.modified(name, amount));
+            }
+            _ => {
+                color = None;
+                // These two still say how see-through the colour is.
+                match name {
+                    "alphaMod" => alpha = (alpha * amount).clamp(0.0, 1.0),
+                    "alphaOff" => alpha = (alpha + amount).clamp(0.0, 1.0),
+                    _ => {}
+                }
+            }
         }
     }
-    Some(Fill {
-        color: Some(color),
-        alpha,
-    })
+    Some(Fill { color, alpha })
 }
 
 fn text_box<'a, 'input>(shape: Node<'a, 'input>, area: Rect) -> Option<TextBox<'a, 'input>> {

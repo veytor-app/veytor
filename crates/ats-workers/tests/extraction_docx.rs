@@ -467,6 +467,61 @@ fn a_shape_behind_the_text_is_its_background() {
     assert_eq!(source_text(&text("111111")), "Seen");
 }
 
+/// A fill whose colour is not read keeps its alpha, and a see-through one deletes nothing.
+#[test]
+fn a_see_through_shape_of_an_unread_colour_keeps_the_text_under_it() {
+    let below = paragraph(&run("", "First")) + &paragraph(&run("", "Second"));
+    let over_first = |fill: &str| {
+        let shape = format!("<wps:wsp><wps:spPr>{fill}</wps:spPr><wps:bodyPr/></wps:wsp>");
+        below.clone() + &paragraph(&band(0, 260, &shape))
+    };
+    let red = |modifiers: &str| {
+        format!(r#"<a:solidFill><a:prstClr val="red">{modifiers}</a:prstClr></a:solidFill>"#)
+    };
+    let faint = r#"<a:alpha val="20000"/>"#;
+    for fill in [
+        red(faint),
+        red(r#"<a:alphaMod val="20000"/>"#),
+        format!(
+            r#"<a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="FFFFFF">{faint}</a:srgbClr></a:gs></a:gsLst></a:gradFill>"#
+        ),
+        format!(
+            r#"<a:pattFill><a:fgClr><a:srgbClr val="FFFFFF">{faint}</a:srgbClr></a:fgClr></a:pattFill>"#
+        ),
+        r#"<a:blipFill><a:blip><a:alphaModFix amt="20000"/></a:blip></a:blipFill>"#.to_owned(),
+    ] {
+        assert_eq!(source_text(&over_first(&fill)), "First\nSecond", "{fill}");
+        assert_eq!(
+            limits(&[], &over_first(&fill)),
+            [HiddenTextLimit::PictureBackground],
+            "{fill}"
+        );
+    }
+    assert_eq!(source_text(&over_first(&red(""))), "Second");
+}
+
+/// A colour with a modifier that is not handled is not judged against.
+#[test]
+fn a_shape_colour_with_an_unhandled_modifier_is_not_read() {
+    for modifier in [
+        "<a:inv/>",
+        r#"<a:satMod val="5000"/>"#,
+        r#"<a:lumMod val="x"/>"#,
+    ] {
+        let shape = format!(
+            r#"<wps:wsp><wps:spPr><a:solidFill><a:srgbClr val="000000">{modifier}</a:srgbClr></a:solidFill></wps:spPr><wps:bodyPr/></wps:wsp>"#
+        );
+        let body =
+            paragraph(&(run(r#"<w:color w:val="FFFFFF"/>"#, "Secret") + &band(1, 260, &shape)));
+        assert_eq!(source_text(&body), "Secret", "{modifier}");
+        assert_eq!(
+            limits(&[], &body),
+            [HiddenTextLimit::PictureBackground],
+            "{modifier}"
+        );
+    }
+}
+
 #[test]
 fn lines_past_an_exact_height_are_clipped() {
     let row = |rule: &str, height: u32| {

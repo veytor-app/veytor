@@ -405,7 +405,11 @@ impl Font {
             // A height over an em no file declares says nothing of a sign that is not judged.
             let unmeasured =
                 self.scaled_by_tallest && text.chars().any(|c| !has_x_height(c) && !is_flat(c));
-            if unread || unmeasured {
+            // A procedure that was not measured is reported below as having no paint.
+            let reported = !blank
+                && procedure
+                    .is_some_and(|procedure| matches!(procedure.painted, Painted::Unchecked));
+            if (unread && !reported) || unmeasured {
                 limits.push(HiddenTextLimit::UnreadConstruct);
             }
             match procedure.map_or(Painted::Nothing, |procedure| procedure.painted) {
@@ -625,8 +629,8 @@ fn painted(content: &Content, font: Matrix, image: &dyn Fn(&[u8]) -> Option<bool
 }
 
 /// Whether a procedure decides how it is painted: it has no `d1`, which would give it the
-/// page's colour, and sets a colour, a graphics state or a clip, or paints an image in the
-/// image's own colours.
+/// page's colour, and sets a colour, a graphics state or a clip, or paints a shading, a form
+/// or an image in its own colours.
 fn own_paint(content: &Content, image: &dyn Fn(&[u8]) -> Option<bool>) -> bool {
     let operations = &content.operations;
     !operations
@@ -636,12 +640,12 @@ fn own_paint(content: &Content, image: &dyn Fn(&[u8]) -> Option<bool>) -> bool {
             .iter()
             .any(|operation| match operation.operator.as_str() {
                 "g" | "G" | "rg" | "RG" | "k" | "K" | "cs" | "CS" | "sc" | "SC" | "scn" | "SCN"
-                | "gs" | "W" | "W*" => true,
+                | "gs" | "sh" | "W" | "W*" => true,
                 "Do" => operation
                     .operands
                     .first()
                     .and_then(|selected| selected.as_name().ok())
-                    .is_some_and(|selected| image(selected) == Some(false)),
+                    .is_some_and(|selected| image(selected) != Some(true)),
                 "BI" => !operation.operands.iter().any(|operand| {
                     operand.as_stream().is_ok_and(|stream| {
                         [b"IM".as_slice(), b"ImageMask"]

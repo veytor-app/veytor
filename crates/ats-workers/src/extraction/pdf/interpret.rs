@@ -655,7 +655,7 @@ impl<'a> Reader<'a> {
                 // These change nothing a reader sees of text on a screen.
                 b"Type" | b"LC" | b"LJ" | b"ML" | b"RI" | b"OP" | b"op" | b"OPM" | b"BG"
                 | b"BG2" | b"UCR" | b"UCR2" | b"FL" | b"SM" | b"SA" | b"AIS" | b"TK" | b"HT"
-                | b"UseBlackPtComp" => false,
+                | b"UseBlackPtComp" | b"AAPL:AA" => false,
                 _ => true,
             };
         }

@@ -1062,7 +1062,8 @@ fn coloured_type3(document: &mut Document) -> lopdf::Dictionary {
     dictionary! {
         "Font" => named,
         "ExtGState" => dictionary! {
-            "Plain" => dictionary! { "Type" => "ExtGState", "OP" => false, "TR2" => "Default" },
+            "Plain" => dictionary! { "Type" => "ExtGState", "OP" => false, "TR2" => "Default",
+                "AAPL:AA" => true },
             "Curve" => dictionary! { "TR" => dictionary! { "FunctionType" => 2 } },
             "Worded" => dictionary! { "ca" => "half" },
         },
@@ -1092,6 +1093,42 @@ fn a_type3_glyph_that_sets_its_own_paint_is_kept_with_a_limit() {
     assert_eq!(kept_and_limits(&on_black), ("Seen\na".to_owned(), unread));
     let stencil = format!("{SEEN}BT /Stencil 12 Tf 72 600 Td (a) Tj ET");
     assert_eq!(kept_and_limits(&stencil), ("Seen\na".to_owned(), vec![]));
+}
+
+/// A form or a shading paints in colours of its own, which the page's colour says nothing of.
+#[test]
+fn a_type3_glyph_painted_by_a_form_or_a_shading_is_kept() {
+    for procedure in ["500 0 d0 /Shape Do", "500 0 d0 /Shade sh"] {
+        let extraction = pdf::extract(&document(
+            &["1 g BT /Own 12 Tf 72 600 Td (a) Tj ET"],
+            |document| {
+                let form = document.add_object(Stream::new(
+                    dictionary! { "Type" => "XObject", "Subtype" => "Form",
+                    "BBox" => vec![0.into(), 0.into(), 500.into(), 700.into()] },
+                    b"0 g 0 0 500 700 re f".to_vec(),
+                ));
+                let glyph =
+                    document.add_object(Stream::new(dictionary! {}, procedure.as_bytes().to_vec()));
+                let font = document.add_object(dictionary! {
+                    "Type" => "Font", "Subtype" => "Type3",
+                    "FontMatrix" => vec![Object::Real(0.001), 0.into(), 0.into(),
+                        Object::Real(0.001), 0.into(), 0.into()],
+                    "Encoding" => dictionary! {
+                        "Differences" => vec![97.into(), Object::Name("a".into())] },
+                    "CharProcs" => dictionary! { "a" => glyph },
+                    "Resources" => dictionary! { "XObject" => dictionary! { "Shape" => form } },
+                });
+                dictionary! { "Font" => dictionary! { "Own" => font } }
+            },
+        ))
+        .unwrap();
+        assert_eq!(extraction.source_text, "a", "{procedure}");
+        assert_eq!(
+            extraction.unchecked,
+            [(1, HiddenTextLimit::Type3NoPaint)],
+            "{procedure}"
+        );
+    }
 }
 
 #[test]
