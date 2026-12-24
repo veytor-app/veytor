@@ -1577,6 +1577,8 @@ async fn the_history_names_who_submitted_and_who_decided() {
         org.call_key(&key, "POST", &withdraw, None).await.status,
         200
     );
+    // Submissions of one instant order by ID, which is random.
+    org.app.clock.advance(std::time::Duration::from_secs(1));
     assert_eq!(org.op(&recruiter, &job, "submit", None).await.status, 200);
 
     execute(
