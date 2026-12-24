@@ -1090,6 +1090,19 @@ async fn ai_audit_queries_filter_on_the_organization_the_unit_and_the_candidate(
             .len(),
         1
     );
+    // A later page, after a key.
+    assert!(
+        repo::ai_audit::for_candidate(
+            &mut tx,
+            globex_unit,
+            globex_candidate,
+            Some((0, uuid::Uuid::nil())),
+            100
+        )
+        .await
+        .unwrap()
+        .is_empty()
+    );
     assert!(
         repo::ai_audit::digest_and_salt(&mut tx, foreign)
             .await

@@ -142,7 +142,7 @@ async fn panelist_cannot_read_peer_content_until_own_final_submission() {
         &registry::ExportContext {
             keys: &ats_core::testing::digest_keys(),
             store: None,
-            clock: &ats_core::ai::SystemClock,
+            clock: &ManualClock::new(at),
             white_label_rpo: false,
         },
     )
@@ -269,7 +269,7 @@ async fn panelist_cannot_read_peer_content_until_own_final_submission() {
         &registry::ExportContext {
             keys: &ats_core::testing::digest_keys(),
             store: None,
-            clock: &ats_core::ai::SystemClock,
+            clock: &ManualClock::new(at),
             white_label_rpo: false,
         },
     )

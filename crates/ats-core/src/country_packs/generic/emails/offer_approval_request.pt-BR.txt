@@ -1,0 +1,5 @@
+Uma proposta aguarda sua aprovação
+---
+A proposta para {candidate_name}, vaga {job_title}, revisão {revision}, aguarda sua aprovação:
+
+{link}

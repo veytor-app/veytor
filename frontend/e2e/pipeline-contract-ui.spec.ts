@@ -133,6 +133,8 @@ scenario(
     const renamed = page.getByTestId(/^pipeline-stage-[0-9a-f-]+$/).filter({ hasText: "Technical exercise" });
     await expect(renamed).toBeVisible();
     await renamed.getByTestId(/^pipeline-stage-automation-/).click();
+    // A dialog that animates its size on a viewport change leaves a scroll made meanwhile short of Save.
+    await expect(page.getByTestId("pipeline-automation-dialog")).toHaveCSS("transition-property", "none");
     await page.getByTestId("pipeline-automation-add").click();
     await page.getByTestId("pipeline-automation-subject-0").fill("Update for {{candidate_name}}");
     await page.getByTestId("pipeline-automation-body-0").fill("Thank you for applying to {{job_title}}.");
