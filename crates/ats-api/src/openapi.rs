@@ -31,10 +31,10 @@ use crate::routes::{
     ai_audit_logs, api_keys, application_submissions, audit_logs, auth, business_units,
     candidate_exports, candidates, career_site, code_channel, compliance_exports, countries,
     erasure, fast_apply, files, invitations, job_workflow, jobs, license, llm_credentials,
-    mcp_keys, messaging_accounts, offers, organization, password_reset, phone_enrollment, pipeline,
-    portal, portal_codes, privacy_requests, public_jobs, recorded_requests, recovery_code,
-    referral_links, roles, scorecards, screening_questions, screening_sessions, screening_webhooks,
-    sso, staff_intake, submission_erasure, users, webhooks,
+    mcp_keys, messaging_accounts, offer_page, offers, organization, password_reset,
+    phone_enrollment, pipeline, portal, portal_codes, privacy_requests, public_jobs,
+    recorded_requests, recovery_code, referral_links, roles, scorecards, screening_questions,
+    screening_sessions, screening_webhooks, sso, staff_intake, submission_erasure, users, webhooks,
 };
 
 /// The fixed parts of the document. The version is the API contract's version, written here by
@@ -179,6 +179,7 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(offers::send_offer))
         .routes(routes!(offers::resend_offer))
         .routes(routes!(offers::share_offer))
+        .routes(routes!(offer_page::get_current_offer))
         .routes(routes!(offers::list_my_offer_approvals))
         .routes(routes!(public_jobs::get_job_feed))
         .routes(routes!(referral_links::create_referral_link))

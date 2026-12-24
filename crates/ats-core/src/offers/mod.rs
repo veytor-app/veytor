@@ -4,6 +4,7 @@
 //! offer, job, opening, writes with the status it expects in its `WHERE` clause, and records
 //! `audit_logs`. The caller owns the guarded transaction and commits.
 
+pub mod access;
 pub mod delivery;
 pub mod dispatch;
 pub mod letter;

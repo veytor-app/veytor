@@ -154,6 +154,8 @@ pub enum AuditAction {
     OfferShared,
     /// `offer.email_sent` (offers spec §7.8): IDs and the kind.
     OfferEmailSent,
+    /// `offer.viewed` (offers spec §7.6): the candidate's first read of a link version.
+    OfferViewed,
     /// The first confirmation email of a day refused at the organization's ceiling
     /// (career-site spec §7.6).
     ConfirmationEmailCeilingReached,
@@ -176,7 +178,7 @@ pub enum AuditAction {
 }
 
 impl AuditAction {
-    pub const ALL: [Self; 91] = [
+    pub const ALL: [Self; 92] = [
         Self::ScreeningCancelled,
         Self::ScreeningRecipientConfirmed,
         Self::CandidateCreated,
@@ -257,6 +259,7 @@ impl AuditAction {
         Self::OfferResent,
         Self::OfferShared,
         Self::OfferEmailSent,
+        Self::OfferViewed,
         Self::ConfirmationEmailCeilingReached,
         Self::ConfirmationEmailCeilingChanged,
         Self::CandidateDocumentDownloaded,
@@ -353,6 +356,7 @@ impl AuditAction {
             Self::OfferResent => "offer.resent",
             Self::OfferShared => "offer.shared",
             Self::OfferEmailSent => "offer.email_sent",
+            Self::OfferViewed => "offer.viewed",
             Self::ConfirmationEmailCeilingReached => "confirmation_email.ceiling_reached",
             Self::ConfirmationEmailCeilingChanged => "confirmation_email.ceiling_changed",
             Self::CandidateDocumentDownloaded => "candidate_document.downloaded",
@@ -920,6 +924,10 @@ pub enum AuditEvent {
         email_id: OfferEmailId,
         kind: &'static str,
     },
+    OfferViewed {
+        offer_id: JobOfferId,
+        link_version: i32,
+    },
     /// The names of the fields that changed, never their values.
     CandidateUpdated {
         fields: Vec<CandidateField>,
@@ -1207,6 +1215,7 @@ impl AuditEvent {
             Self::OfferResent { .. } => AuditAction::OfferResent,
             Self::OfferShared { .. } => AuditAction::OfferShared,
             Self::OfferEmailSent { .. } => AuditAction::OfferEmailSent,
+            Self::OfferViewed { .. } => AuditAction::OfferViewed,
             Self::CandidateUpdated { .. } => AuditAction::CandidateUpdated,
             Self::CandidateContactKeyChanged { .. } => AuditAction::CandidateContactKeyChanged,
             Self::PrivacyNoticeSent { .. } => AuditAction::PrivacyNoticeSent,
@@ -1560,6 +1569,10 @@ impl AuditEvent {
                 email_id,
                 kind,
             } => json!({ "offer_id": offer_id, "email_id": email_id, "kind": kind }),
+            Self::OfferViewed {
+                offer_id,
+                link_version,
+            } => json!({ "offer_id": offer_id, "link_version": link_version }),
             Self::CandidateUpdated { fields } => {
                 let mut detail =
                     json!({ "fields": fields.iter().map(|f| f.as_str()).collect::<Vec<_>>() });

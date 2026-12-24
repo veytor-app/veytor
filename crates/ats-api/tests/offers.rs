@@ -2452,3 +2452,241 @@ async fn both_kinds_of_offer_email_arrive_in_mailpit() {
         assert!(!message.text.contains("12,000,000") && !message.text.contains("120,000"));
     }
 }
+
+// The candidate offer page (spec §7.6).
+
+impl World {
+    async fn read_offer(&self, token: &str) -> TestResponse {
+        let mut request = common::session_request("GET", "/v1/offers/current", None, None);
+        request.headers_mut().insert(
+            "authorization",
+            axum::http::HeaderValue::from_str(&format!("Offer {token}")).unwrap(),
+        );
+        common::send(&self.app.router, request).await
+    }
+
+    /// Shares a sent offer and returns the token of the new link.
+    async fn share_token(&self, offer: &Value) -> String {
+        let response = self.dispatch(&self.recruiter.token, offer, "share").await;
+        let shared = assert_status(&response, 200);
+        link_token(shared["url"].as_str().unwrap()).to_owned()
+    }
+
+    async fn sent(&self, applied: &Applied, opening: usize) -> Value {
+        let approved = self.approved(applied, opening).await;
+        let recruiter = &self.recruiter.token;
+        assert_status(&self.dispatch(recruiter, &approved, "send").await, 200)
+    }
+}
+
+#[tokio::test]
+async fn the_link_reads_the_frozen_offer_and_the_disclosure_and_records_one_view() {
+    let world = World::new().await;
+    let applied = world.apply().await;
+    let offer = world.sent(&applied, 0).await;
+    let token = link_of(&offer, 1).token(&OfferLinkKey::new(LINK_KEY));
+
+    let response = world.read_offer(&token).await;
+    let state = assert_status(&response, 200);
+    assert_eq!(response.headers["cache-control"], "no-store");
+    assert_eq!(state["status"], "sent_to_candidate");
+    assert_eq!(state["job_title"], "Backend Engineer");
+    assert_eq!(state["terms"]["base_salary_cents"], 12_000_000);
+    assert_eq!(state["letter"]["text"], offer["rendered_letter"]);
+    assert_eq!(state["letter"]["sha256"], offer["letter_sha256"]);
+    assert_eq!(state["answer"], Value::Null);
+    assert_eq!(state["notified_by_email"], true);
+    assert_eq!(
+        state["notice"]["privacy_portal_url"],
+        format!("{}/privacy/offers", common::ORIGIN)
+    );
+    let text = ats_core::country_packs::current_disclosure(
+        ats_core::country_packs::CountryPackRegistry::for_country(
+            ats_core::country_packs::CountryCode::parse("US").unwrap(),
+        )
+        .id(),
+        ats_core::country_packs::NoticeLocale::EnUs,
+    )
+    .unwrap();
+    assert_eq!(state["disclosure"]["text"], text.text);
+    assert_eq!(state["disclosure"]["sha256"], text.sha256_hex());
+    assert!(!response.text.contains(&world.manager.id.to_string()));
+    assert_status(&world.read_offer(&token).await, 200);
+    assert_eq!(world.audit("offer.viewed").await.len(), 1);
+
+    let shared = world.share_token(&offer).await;
+    let state = assert_status(&world.read_offer(&shared).await, 200);
+    assert_eq!(state["notified_by_email"], false);
+    assert_eq!(world.audit("offer.viewed").await.len(), 2);
+}
+
+/// Spec §9 S2: each pack in both locales of the candidate, and `generic` for a country without
+/// a pack of its own.
+#[tokio::test]
+async fn the_disclosure_is_of_the_job_s_country_in_the_candidate_s_locale() {
+    use ats_core::country_packs::{CountryPackRegistry, NoticeLocale, current_disclosure};
+    let world = World::new().await;
+    let applied = world.apply().await;
+    let offer = world.sent(&applied, 0).await;
+    let token = link_of(&offer, 1).token(&OfferLinkKey::new(LINK_KEY));
+    for country in ["US", "DE", "BR", "JP"] {
+        for locale in NoticeLocale::ALL {
+            testing::system_execute(
+                &world.app.pool,
+                &format!("UPDATE jobs SET location_country_code = '{country}', location_subdivision_code = NULL"),
+            )
+            .await;
+            testing::system_execute(
+                &world.app.pool,
+                &format!("UPDATE candidates SET locale = '{}'", locale.as_str()),
+            )
+            .await;
+            let pack = CountryPackRegistry::for_country(
+                ats_core::country_packs::CountryCode::parse(country).unwrap(),
+            )
+            .id();
+            let expected = current_disclosure(pack, locale).unwrap();
+            let state = assert_status(&world.read_offer(&token).await, 200);
+            assert_eq!(state["disclosure"]["text"], expected.text, "{country}");
+            assert_eq!(state["disclosure"]["locale"], locale.as_str());
+            assert_eq!(state["disclosure"]["version"], expected.version);
+        }
+    }
+}
+
+/// Spec §7.6, **Expiry ends every public operation of the link**. No worker runs here.
+#[tokio::test]
+async fn an_expired_offer_shows_no_content_until_it_is_dispatched_again() {
+    let world = World::new().await;
+    let applied = world.apply().await;
+    let offer = world.sent(&applied, 0).await;
+    let token = link_of(&offer, 1).token(&OfferLinkKey::new(LINK_KEY));
+    world
+        .app
+        .clock
+        .advance(std::time::Duration::from_secs(31 * 24 * 3600));
+
+    let response = world.read_offer(&token).await;
+    let state = assert_status(&response, 200);
+    let mut members: Vec<&String> = state.as_object().unwrap().keys().collect();
+    members.sort();
+    assert_eq!(
+        members,
+        [
+            "expired",
+            "expires_at",
+            "language",
+            "notice",
+            "organization_name"
+        ]
+    );
+    for canary in ["Backend Engineer", "12000000", "120,000", "sha256"] {
+        assert!(
+            !response.text.contains(canary),
+            "{canary}: {}",
+            response.text
+        );
+    }
+    assert!(world.audit("offer.viewed").await.is_empty());
+
+    // The year's sessions have expired: the core resends, as the route would.
+    for share in [false, true] {
+        let keys = testing::digest_keys();
+        let mut tx = testing::tenant_tx(&world.app.pool, world.org).await;
+        let mut ctx = world.context(&keys, CreatedBy::User(world.recruiter.id));
+        ctx.now = ats_core::ai::Clock::now(world.app.clock.as_ref());
+        let id = link_of(&offer, 1).offer_id;
+        let version = if share {
+            offers::share(&mut tx, &ctx, id, world.recruiter.id, None)
+                .await
+                .expect("share")
+                .link_version
+        } else {
+            offers::resend(&mut tx, &ctx, id, None, &emails(&world.app.pool).await)
+                .await
+                .expect("resend");
+            2
+        };
+        tx.commit().await.unwrap();
+        let revived = link_of(&offer, version).token(&OfferLinkKey::new(LINK_KEY));
+        let state = assert_status(&world.read_offer(&revived).await, 200);
+        assert_eq!(state["expired"], false, "{state}");
+    }
+}
+
+/// Spec §9 S2, criterion 2: unknown, tampered, older, withdrawn, corrected, and anonymized
+/// links are told apart by nothing.
+#[tokio::test]
+async fn every_refused_link_gets_the_same_body() {
+    let world = World::new().await;
+    let key = OfferLinkKey::new(LINK_KEY);
+    let mut refused = vec!["nonsense".to_owned()];
+    let unknown = OfferLink {
+        offer_id: JobOfferId::new(),
+        link_version: 1,
+    };
+    refused.push(unknown.token(&key));
+
+    let applied = world.apply().await;
+    let offer = world.sent(&applied, 0).await;
+    let token = link_of(&offer, 1).token(&key);
+    let mut tampered = token.clone().into_bytes();
+    tampered[30] = if tampered[30] == b'A' { b'B' } else { b'A' };
+    refused.push(String::from_utf8(tampered).unwrap());
+    refused.push(link_of(&offer, 1).token(&OfferLinkKey::new([7; 32])));
+    // Older than the current version.
+    world.share_token(&offer).await;
+    refused.push(token);
+
+    let other = world.apply().await;
+    let withdrawn = world.sent(&other, 1).await;
+    assert_status(
+        &world
+            .op(&world.recruiter.token, &withdrawn, "withdraw", None)
+            .await,
+        200,
+    );
+    refused.push(link_of(&withdrawn, 1).token(&key));
+
+    let third = world.apply().await;
+    let corrected = world.sent(&third, 2).await;
+    // The digest guards alone, without the version the correction raises.
+    testing::system_execute(
+        &world.app.pool,
+        &format!(
+            "UPDATE candidates SET email = 'moved@example.com' WHERE id = '{}'",
+            third.candidate
+        ),
+    )
+    .await;
+    refused.push(link_of(&corrected, 1).token(&key));
+
+    let mut bodies = Vec::new();
+    for token in &refused {
+        let response = world.read_offer(token).await;
+        let mut body = assert_problem(&response, 400, "invalid-token");
+        body.as_object_mut().unwrap().remove("trace_id");
+        bodies.push(body);
+    }
+    assert!(
+        bodies.windows(2).all(|pair| pair[0] == pair[1]),
+        "{bodies:?}"
+    );
+}
+
+#[tokio::test]
+async fn reads_of_one_offer_stop_at_the_hourly_limit() {
+    let world = World::new().await;
+    let applied = world.apply().await;
+    let offer = world.sent(&applied, 0).await;
+    let token = link_of(&offer, 1).token(&OfferLinkKey::new(LINK_KEY));
+    let link = link_of(&offer, 1);
+    let now = ats_core::ai::Clock::now(world.app.clock.as_ref());
+    for _ in 0..offers::access::OFFER_LIMIT {
+        let taken = offers::access::take_offer(&world.app.pool, link, now).await;
+        assert!(taken.unwrap().is_ok());
+    }
+    let response = world.read_offer(&token).await;
+    assert_status(&response, 429);
+    assert!(response.headers.contains_key("retry-after"));
+}

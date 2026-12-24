@@ -501,6 +501,7 @@ pub async fn create(
         provenance_email_sha256: None,
         link_version: 0,
         link_delivery: None,
+        recipient_email_sha256: None,
         created_by: Json(
             serde_json::from_str(&ctx.actor.to_json())
                 .map_err(|_| crate::db::DbError::Query("invalid principal".into()))?,

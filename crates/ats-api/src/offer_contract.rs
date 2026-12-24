@@ -237,20 +237,6 @@ pub struct OfferProofGrant {
 }
 
 #[utoipa::path(
-    get, path = "/v1/offers/current", tag = "offers", operation_id = "getCurrentOffer",
-    description = "Candidate offer page contract preview. Public, with the link's token. A phone-bound offer also needs the proof grant.",
-    params(("Authorization" = String, Header, description = "`Offer <token>`, from the link."), ("Offer-Proof" = Option<String>, Header, description = "The proof grant of a phone-bound offer.")),
-    responses(
-        (status = 200, description = "The offer, or its expired state.", body = CurrentOffer),
-        (status = 400, description = "Invalid-token: one body for every refusal.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 429, description = "Rate limited.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = String, description = "When the client may retry."))),
-        (status = 503, description = "Retryable: service unavailable.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn get_current_offer() {}
-
-#[utoipa::path(
     post, path = "/v1/offers/current/accept", tag = "offers", operation_id = "acceptCurrentOffer",
     description = "Candidate offer page contract preview. Public, with the link's token. Requires Origin. An identical retry of an accepted offer answers 200.",
     params(("Authorization" = String, Header, description = "`Offer <token>`, from the link."), ("Offer-Proof" = Option<String>, Header, description = "The proof grant of a phone-bound offer.")),
@@ -336,7 +322,6 @@ fn verify_offer_proof() {}
 #[derive(OpenApi)]
 #[openapi(
     paths(
-        get_current_offer,
         accept_current_offer,
         decline_current_offer,
         get_offer_proof_prompt,
