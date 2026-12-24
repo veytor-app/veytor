@@ -5016,6 +5016,13 @@ export interface components {
             weight: number;
         };
         CriterionWeight: {
+            /**
+             * Format: uuid
+             * @description The criterion's ID on an entry that records it by ID; null on one that recorded only a
+             *     name.
+             */
+            criterion_id?: string | null;
+            /** @description The job's name for the criterion. The ID once the evaluation was erased. */
             name: string;
             /** Format: int32 */
             weight: number;
@@ -8654,6 +8661,13 @@ export interface components {
         };
         /** @description One criterion of an evaluation and its relative weight. */
         WeightedCriterionBody: {
+            /**
+             * Format: uuid
+             * @description The criterion's ID on an entry that records it by ID; null on one that recorded only a
+             *     name.
+             */
+            criterion_id?: string | null;
+            /** @description The job's name for the criterion. The ID once the evaluation was erased. */
             name: string;
             /** Format: int32 */
             weight: number;

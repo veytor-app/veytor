@@ -158,13 +158,13 @@ One row per AI operation on a candidate's data, written in the same transaction 
 | `llm_purpose` | text | The gateway purpose of the call (shared core §5.6). |
 | `provider`, `model` | text | As reported by the gateway. |
 | `prompt_version` | text | Version of the trusted instructions. |
-| `weights` | text | The criteria and weights the evaluation used (they describe the job, not the person), stored as the exact JSON bytes that were hashed, not as `jsonb`. Parsed into a typed value with `#[serde(default)]` (REL-02). |
+| `weights` | text | The criteria and weights the evaluation used (they describe the job, not the person), stored as the exact JSON bytes that were hashed, not as `jsonb`. `fit.score` and `fit.explain` record each criterion by ID, without its name, and the numeric match settings; the names are in the erasable payload (ADR 0016 A6). Parsed into a typed value with `#[serde(default)]` (REL-02). |
 | `input_digest` | bytea (32) | `HMAC-SHA-256(salt, canonical inputs)`, under the payload's salt. Not verifiable: see below. |
 | `payload_digest` | bytea (32) | `HMAC-SHA-256(salt, outcome bytes)`. |
-| `usage_record_id` | uuid | The gateway usage record of the call. |
+| `usage_record_id` | uuid, nullable | The gateway usage record of the call. Null only in a version 2 `fit.score` row whose score came from stored embeddings, with no provider call for the candidate. |
 | `request_id` | text | The trace ID. |
 | `occurred_at` | timestamptz | |
-| `chain_version` | integer | The canonical encoding version (`1` = `talvoro.ai-audit.v1`). |
+| `chain_version` | integer | The canonical encoding version: `1` = `talvoro.ai-audit.v1`, `2` = `talvoro.ai-audit.v2` (ADR 0016 A6), which marks whether a usage record is present. New rows of every feature use 2. Version 1 rows are never rewritten, and one chain can hold both. |
 | `chain_seq` | bigint | `UNIQUE (organization_id, chain_seq)`; one more than the previous row of the organization. |
 | `prev_hash`, `row_hash` | bytea (32) | `row_hash = SHA-256(prev_hash ‖ encoding(row))` over every other column in the versioned binary encoding of ADR 0004 §4. |
 

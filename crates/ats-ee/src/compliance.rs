@@ -422,6 +422,7 @@ fn audit_entry(entry: AiAuditEntry) -> ComplianceAiAuditEntry {
             .criteria
             .into_iter()
             .map(|criterion| CriterionWeight {
+                criterion_id: criterion.criterion_id,
                 name: criterion.name,
                 weight: criterion.weight,
             })

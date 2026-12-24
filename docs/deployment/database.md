@@ -2263,6 +2263,15 @@ GROUP BY organization_id, business_unit_id, job_id, current_stage_id;
 COMMIT;
 ```
 
+## AI audit log: encoding version 2
+
+From this release, new rows of the AI audit log use encoding version 2. Existing rows stay as they
+are. An instance of an earlier release cannot read version 2 and reports such a row as
+`row_hash_mismatch`, although nothing was changed. On a row with no usage record, its reads,
+verification, and export fail instead. Stop every old instance before you start the new release,
+and run `POST /v1/ai-audit-logs/verify` or a compliance export only after all instances are
+upgraded.
+
 ## Checking an install
 
 Connected as the API role, this query must return no rows:
