@@ -33,7 +33,6 @@ fn matching_operations_are_documented_without_being_served() {
         (format!("{job}/ranking"), "get", "200"),
         (format!("{application}/fit"), "get", "200"),
         (format!("{application}/fit/evaluate"), "post", "202"),
-        ("/v1/portal/applications".to_owned(), "get", "200"),
     ] {
         let operation = &doc["paths"][&path][method];
         assert!(

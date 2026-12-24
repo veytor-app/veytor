@@ -2787,7 +2787,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Resume matching contract preview. The signed-in candidate's applications. A phone session never gets an evaluation, and an unenrolled one gets no application. */
+        /**
+         * The signed-in candidate's applications, newest first.
+         * @description A phone session never gets an evaluation, and an unenrolled one gets no application. An
+         *     evaluation is the explanation of the fit in plain language, without a score or a rank.
+         */
         get: operations["listPortalApplications"];
         put?: never;
         post?: never;
@@ -21339,7 +21343,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Success. */
+            /** @description The candidate's applications. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -21359,6 +21363,15 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable: the candidate's record stayed locked by another change, or too many portal requests are in progress. Nothing was done; retry the request. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

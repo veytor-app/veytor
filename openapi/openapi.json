@@ -32872,7 +32872,7 @@
     },
     "/v1/portal/applications": {
       "get": {
-        "description": "Resume matching contract preview. The signed-in candidate's applications. A phone session never gets an evaluation, and an unenrolled one gets no application.",
+        "description": "A phone session never gets an evaluation, and an unenrolled one gets no application. An\nevaluation is the explanation of the fit in plain language, without a score or a rank.",
         "operationId": "listPortalApplications",
         "responses": {
           "200": {
@@ -32883,7 +32883,7 @@
                 }
               }
             },
-            "description": "Success."
+            "description": "The candidate's applications."
           },
           "401": {
             "content": {
@@ -32904,12 +32904,22 @@
               }
             },
             "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable: the candidate's record stayed locked by another change, or too many portal requests are in progress. Nothing was done; retry the request."
           }
         },
+        "summary": "The signed-in candidate's applications, newest first.",
         "tags": [
           "portal"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/portal/capabilities": {
