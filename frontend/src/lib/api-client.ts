@@ -212,7 +212,8 @@ export function parseRetryAfter(value: string | null, now: number = Date.now()):
 
 /**
  * The well-formed items of a Problem Details `errors` array: a string `pointer` and `message`, and
- * a string `code` when there is one. Anything else in an item is dropped.
+ * a string `code` when there is one. The members that locate a refused part of a text (`start`,
+ * `end`, `rule_id`, `key_kind`) are kept when well-formed. Anything else in an item is dropped.
  */
 function fieldErrors(value: unknown): FieldError[] | undefined {
   if (!Array.isArray(value)) {
@@ -222,12 +223,29 @@ function fieldErrors(value: unknown): FieldError[] | undefined {
     if (!item || typeof item !== "object") {
       return [];
     }
-    const { pointer, message, code } = item as Record<string, unknown>;
+    const { pointer, message, code, start, end, rule_id, key_kind } = item as Record<string, unknown>;
     if (typeof pointer !== "string" || typeof message !== "string") {
       return [];
     }
-    return [typeof code === "string" ? { pointer, message, code } : { pointer, message }];
+    return [
+      {
+        pointer,
+        message,
+        ...(typeof code === "string" ? { code } : {}),
+        ...(isOffset(start) && isOffset(end) && start <= end ? { start, end } : {}),
+        ...(typeof rule_id === "string" ? { rule_id } : {}),
+        ...(isKeyKind(key_kind) ? { key_kind } : {}),
+      },
+    ];
   });
+}
+
+function isOffset(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function isKeyKind(value: unknown): value is NonNullable<FieldError["key_kind"]> {
+  return value === "email" || value === "phone" || value === "tax_id" || value === "linkedin_url";
 }
 
 function conflictId(value: unknown): string | undefined {

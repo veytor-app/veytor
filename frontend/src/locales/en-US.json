@@ -262,6 +262,7 @@
     "overview": "Overview",
     "jobs": "Jobs",
     "candidates": "Candidates",
+    "talentPool": "Talent pool",
     "pipeline": "Pipeline",
     "interviews": "Interviews",
     "inbox": "Inbox",
@@ -441,6 +442,10 @@
           "pay": {
             "range_recommended": "Consider including a salary range."
           }
+        },
+        "talent_search": {
+          "experience_cap": "An upper limit on experience can work as an age filter.",
+          "country_without_place": "A country with no place can filter by nationality."
         }
       },
       "title": "Publication workflow",
@@ -2771,6 +2776,129 @@
         "description": "Remove your personal data from this organization. We explain what is removed and what is kept, and ask you to confirm, before anything happens.",
         "action": "Review erasure"
       }
+    }
+  },
+  "talentPool": {
+    "description": "Describe who you are looking for. Only candidates who agreed to the talent pool and to AI scoring appear.",
+    "searchLink": "Search the talent pool",
+    "queryLabel": "Who are you looking for?",
+    "queryPlaceholder": "Senior Rust engineers within 30 miles of Austin",
+    "submit": "Search",
+    "translating": "Reading your search…",
+    "searching": "Searching…",
+    "start": {
+      "title": "Search your talent pool",
+      "description": "Write what you need in plain words. You can remove any filter the search reads from it."
+    },
+    "readAs": "Your search was read as",
+    "semanticLabel": "Matched by meaning",
+    "update": "Update",
+    "clear": "Clear",
+    "removeChip": "Remove filter: {{name}}",
+    "findingSource": "(from “{{source}}”)",
+    "unparsed": "Not used as a filter:",
+    "notes": {
+      "contract_type_unknown": "A contract type was not recognized and was left out.",
+      "currency_unknown": "A currency was not recognized, so pay was left out.",
+      "postal_code_invalid": "A postal code was not valid, so it was left out.",
+      "radius_without_postal_code": "A distance needs a postal code, so it was left out.",
+      "radius_clamped": "The distance was changed to fit between 1 and 500.",
+      "experience_range_invalid": "The years of experience did not make a range and were left out.",
+      "number_reference_unknown": "A number could not be read and was left out."
+    },
+    "chips": {
+      "experienceRange": "{{min}} to {{max}} years",
+      "experienceMin_one": "At least {{count}} year",
+      "experienceMin_other": "At least {{count}} years",
+      "experienceMax_one": "Up to {{count}} year",
+      "experienceMax_other": "Up to {{count}} years",
+      "within": "Within {{radius}} {{unit}} of {{place}}",
+      "payUpTo": "Pay up to {{pay}}"
+    },
+    "columns": {
+      "rank": "Rank",
+      "candidate": "Candidate",
+      "position": "Latest position",
+      "experience": "Experience",
+      "distance": "Distance",
+      "skills": "Matched skills"
+    },
+    "present": "Present",
+    "years_one": "{{count}} year",
+    "years_other": "{{count}} years",
+    "noEmail": "No email",
+    "total_one": "{{count}} candidate",
+    "total_other": "{{count}} candidates",
+    "first": "First page",
+    "previous": "Previous",
+    "next": "Next",
+    "semanticUnavailable": "Semantic search is unavailable. These results match words and filters only.",
+    "empty": {
+      "title": "No candidates match",
+      "description": "Remove a filter or describe the role in other words."
+    },
+    "why": {
+      "action": "Why",
+      "semantic": "Meaning",
+      "semanticValue": "rank {{rank}}, similarity {{similarity}}/1000",
+      "text": "Words",
+      "rankValue": "rank {{rank}}",
+      "notRanked": "not ranked",
+      "pay": "Pay preference",
+      "contractType": "Contract preference",
+      "preference": {
+        "match": "matches",
+        "not_stated": "not stated"
+      }
+    },
+    "ranking": {
+      "title": "How search ranks",
+      "branches": "Candidates are ranked twice: by meaning and by matching words. Each ranking keeps the best {{depth}}.",
+      "formula": "score = sum of 1 / ({{k}} + rank)",
+      "order": "Reciprocal Rank Fusion adds the two, so a candidate high in both comes first. At most {{max}} results are shown. Filters only narrow who is ranked."
+    },
+    "lookup": {
+      "action": "Look up contact",
+      "pending": "Looking up…",
+      "empty": "No candidate in the talent pool holds this key",
+      "foundBy": {
+        "email": "Found by email",
+        "phone": "Found by phone",
+        "tax_id": "Found by tax ID",
+        "linkedin_url": "Found by LinkedIn profile"
+      }
+    },
+    "problems": {
+      "holdsKey": "The search holds contact details, so it did not run. Remove them, or look them up.",
+      "blocked": "This search did not run because it filters on a protected characteristic.",
+      "blockedRule": "Remove the marked words and search again.",
+      "postalCodeUnknown": "This postal code is not known.",
+      "translationInvalid": "The search could not be read. Write it in other words.",
+      "emptyQuery": "Describe who you are looking for.",
+      "rateLimited": "Too many searches. Try again in a moment.",
+      "rateLimitedAfter": "Too many searches. Try again in {{seconds}} s.",
+      "forbidden": "Your role does not allow this search.",
+      "failed": "The search could not be completed. Try again."
+    },
+    "membership": {
+      "title": "Talent pool",
+      "in": "In the talent pool",
+      "out": "Not in the talent pool",
+      "checking": "Checking the resume…",
+      "unknown": "The resume could not be checked.",
+      "noConsent": "Missing consent: {{purpose}}",
+      "noResume": "No parsed resume"
+    },
+    "preferences": {
+      "title": "Job preferences",
+      "pay": "Minimum desired pay",
+      "currency": "Currency",
+      "period": "Per",
+      "contractTypes": "Preferred contract types",
+      "save": "Save preferences",
+      "saved": "Preferences saved.",
+      "invalid": "Enter a valid amount and currency code.",
+      "failed": "The preferences could not be saved."
     }
   }
 }

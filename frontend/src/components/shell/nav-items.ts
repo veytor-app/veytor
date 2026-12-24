@@ -13,6 +13,7 @@ import {
   LockKeyhole,
   LogIn,
   PanelsTopLeft,
+  ScanSearch,
   Settings,
   ShieldCheck,
   Users,
@@ -27,6 +28,7 @@ type NavLabelKey = `nav.${
   | "overview"
   | "jobs"
   | "candidates"
+  | "talentPool"
   | "pipeline"
   | "interviews"
   | "inbox"
@@ -69,6 +71,13 @@ export const WORKSPACE_NAV: readonly NavItem[] = [
     testId: "nav-candidates",
     icon: Users,
     access: { unit: "candidates.read" },
+  },
+  {
+    labelKey: "nav.talentPool",
+    to: "/talent-pool",
+    testId: "nav-talent-pool",
+    icon: ScanSearch,
+    access: { unit: "candidates.pii.read" },
   },
   {
     labelKey: "nav.pipeline",

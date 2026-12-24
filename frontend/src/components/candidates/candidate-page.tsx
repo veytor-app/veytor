@@ -40,6 +40,7 @@ import { RequestIdentity } from "./request-identity";
 import { ReviewResolutionDialog } from "./review-resolution-dialog";
 import { StaffPhone } from "./staff-phone";
 import { StaffRecord } from "./staff-record";
+import { TalentPoolSection } from "./talent-pool-section";
 
 /**
  * `/candidates/{candidate_id}` (spec §9 S9 AC 1): a candidate of the active business unit, with
@@ -152,6 +153,9 @@ function UnitCandidatePage({ unit, candidateId }: { unit: MeBusinessUnit; candid
             ) : null}
           </Card>
         </div>
+        {live && unmasked && hasUnitPermission(me, unit.id, "candidates.pii.read") ? (
+          <TalentPoolSection unit={unit} candidate={candidate.data} />
+        ) : null}
         <CandidateApplicationsSection unit={unit.id} candidate={candidate.data} />
         <PrivacyRequestsSection unit={unit} candidate={candidate.data} />
         <AiEvaluationsSection unit={unit} candidate={candidate.data} />

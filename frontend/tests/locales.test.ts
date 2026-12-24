@@ -21,6 +21,7 @@ const NAMESPACES = [
   "errors",
   "locale",
   "theme",
+  "talentPool",
 ];
 
 /** Route shells and their empty-state key prefixes (spec section 4, AC-R1). */

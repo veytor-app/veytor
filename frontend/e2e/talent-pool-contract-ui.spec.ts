@@ -1,0 +1,239 @@
+// The talent pool search page against the committed contract fixtures, for what no live API can
+// force. `talent-pool-search.spec.ts` proves the journey against the real handlers.
+import { expect, type Page, type Request, test } from "@playwright/test";
+
+import type { components } from "../src/lib/api-types.gen";
+import type { AppOptions } from "./support/app-test";
+import { translate } from "./support/locale-bundles";
+import {
+  talentPoolFixtureIds as ids,
+  talentKeyInQueryFixture,
+  talentSearchFixture,
+  useTalentPoolFixture,
+} from "./support/talent-pool";
+
+const scenario = test.extend<AppOptions>({
+  appLocale: ["en-US", { option: true }],
+  appTheme: ["light", { option: true }],
+});
+
+type Me = components["schemas"]["Me"];
+
+const me: Me = {
+  business_units: [
+    {
+      id: ids.businessUnit,
+      name: "Engineering",
+      archived: false,
+      country_code: "US",
+      currency_code: "USD",
+      distance_unit: "mi",
+      is_external_client: false,
+    },
+  ],
+  organization: { id: ids.businessUnit, name: "Example", slug: "example" },
+  edition: "community",
+  enterprise_modules: [],
+  permissions: {
+    organization: ["organization.read"],
+    business_units: { [ids.businessUnit]: ["candidates.read", "candidates.pii.read", "candidates.manage"] },
+  },
+  user: { id: ids.candidate, org_role: "member", display_name: "Example Recruiter", email: "r@example.test" },
+};
+
+async function open(page: Page, appLocale: string, path = "/talent-pool") {
+  await page.route("**/v1/me", (route) => route.fulfill({ json: me }));
+  await page.route("**/readyz", (route) => route.fulfill({ json: { status: "ready", checks: [] } }));
+  await page.route("**/v1/countries/US/job-profile", (route) =>
+    route.fulfill({
+      json: {
+        pack: "us",
+        rules_version: "1",
+        languages: ["en-US"],
+        pay_transparency: {},
+        contract_types: [{ id: "full_time", label: "Full time" }],
+      },
+    }),
+  );
+  // biome-ignore lint/correctness/useHookAtTopLevel: This is a Playwright HTTP fixture, not a React hook.
+  await useTalentPoolFixture(page);
+  await page.goto(path);
+  if (appLocale !== "en-US") {
+    await page.getByTestId("locale-switcher").click();
+    await page.getByTestId(`locale-option-${appLocale}`).click();
+    await expect(page.locator("html")).toHaveAttribute("lang", appLocale);
+  }
+}
+
+function record(page: Page) {
+  const requests: Request[] = [];
+  page.on("request", (request) => requests.push(request));
+  return requests;
+}
+
+const posts = (requests: Request[], suffix: string) =>
+  requests.filter((request) => request.method() === "POST" && request.url().endsWith(`/talent-pool/${suffix}`));
+
+const fragment = (page: Page) => decodeURIComponent(new URL(page.url()).hash);
+
+async function search(page: Page, query: string) {
+  await page.getByTestId("talent-query").fill(query);
+  await page.getByTestId("talent-query").press("Enter");
+}
+
+scenario("reads a search as chips, edits them, and reloads without a translation", async ({ page, appLocale }) => {
+  const requests = record(page);
+  await open(page, appLocale);
+  await search(page, "senior payments engineers");
+
+  await expect(page.getByTestId("talent-chip-skill-0")).toContainText("Rust");
+  await expect(page.getByTestId("talent-chip-location")).toContainText("78701");
+  await expect(page.getByTestId("talent-chip-compensation")).toBeVisible();
+  await expect(page.getByTestId("talent-unparsed")).toContainText("who like mentoring");
+  await expect(page.getByTestId("talent-chip-location")).toContainText(
+    translate(appLocale, "jobs.workflow.rules.talent_search.country_without_place"),
+  );
+  await expect(page.getByTestId(`talent-row-${ids.candidate}`)).toContainText("+15125550100");
+  expect(fragment(page)).toContain("payments experience");
+  expect(new URL(page.url()).search).toBe("");
+
+  await page.getByTestId("talent-why-1").click();
+  await expect(page.getByTestId("talent-why-content")).toContainText("812/1000");
+  await page.keyboard.press("Escape");
+
+  await page.getByTestId("talent-chip-location-remove").click();
+  await expect(page.getByTestId("talent-chip-location")).toHaveCount(0);
+  await expect.poll(() => fragment(page)).not.toContain("78701");
+  expect(posts(requests, "natural-search")).toHaveLength(1);
+
+  const reloaded = record(page);
+  await page.reload();
+  await expect(page.getByTestId("talent-chip-skill-0")).toContainText("Rust");
+  await expect(page.getByTestId("talent-results")).toBeVisible();
+  expect(posts(reloaded, "search")).toHaveLength(1);
+  expect(posts(reloaded, "natural-search")).toHaveLength(0);
+
+  for (const request of [...requests, ...reloaded]) {
+    const url = decodeURIComponent(request.url());
+    for (const value of ["payments", "Rust", "78701"]) {
+      expect(url).not.toContain(value);
+    }
+  }
+});
+
+scenario("marks a contact key, and looks keys up without touching the URL", async ({ page, appLocale }) => {
+  const requests = record(page);
+  await open(page, appLocale);
+  await page.route("**/talent-pool/natural-search", (route) =>
+    route.fulfill({
+      status: 422,
+      contentType: "application/problem+json",
+      json: {
+        ...talentKeyInQueryFixture,
+        errors: [{ ...talentKeyInQueryFixture.errors?.[0], pointer: "/query", start: 5, end: 20 }],
+      },
+    }),
+  );
+  await search(page, "call 512 555 0100 x now");
+  await expect(page.getByTestId("talent-run-0").locator("mark")).toHaveText("512 555 0100 x ");
+  await page.getByTestId("talent-run-0-lookup").click();
+  await expect(page.getByTestId("talent-lookup-run-0")).toContainText(
+    translate(appLocale, "talentPool.lookup.foundBy.phone"),
+  );
+
+  // A short national phone is accepted by a search, so the lookup is offered without a refusal.
+  await page.getByTestId("talent-query").fill("555 0100");
+  await page.getByTestId("talent-lookup").click();
+  await expect(page.getByTestId("talent-lookup-query").getByTestId("talent-match-link")).toBeVisible();
+  expect(posts(requests, "lookup").at(-1)?.postDataJSON()).toEqual({ key: "555 0100" });
+  expect(new URL(page.url()).hash).toBe("");
+});
+
+scenario("says when a candidate has no contact key and when meaning was not searched", async ({ page, appLocale }) => {
+  await open(page, appLocale);
+  const [first] = talentSearchFixture.items;
+  await page.route("**/talent-pool/natural-search", (route) =>
+    route.fulfill({
+      json: {
+        interpretation: { semantic_text: "rust", filter: {}, unparsed: [], notes: [] },
+        result: {
+          ...talentSearchFixture,
+          semantic: "unavailable",
+          items: [{ ...first, candidate: { ...first?.candidate, phone: null } }],
+          total: 1,
+        },
+      },
+    }),
+  );
+  await search(page, "rust");
+  await expect(page.getByTestId("talent-candidate-contact")).toHaveText(translate(appLocale, "talentPool.noEmail"));
+  await expect(page.getByTestId("talent-semantic-unavailable")).toBeVisible();
+});
+
+scenario("keeps a shared link's text out of the sign-in URL", async ({ page }) => {
+  await page.route("**/v1/me", (route) =>
+    route.fulfill({
+      status: 401,
+      contentType: "application/problem+json",
+      json: { type: "urn:talvoro:problem:unauthorized", title: "unauthorized", status: 401 },
+    }),
+  );
+  await page.goto(`/talent-pool#s=${encodeURIComponent('{"semanticText":"payments","filter":{}}')}`);
+  await expect(page).toHaveURL(/\/auth\/sign-in/);
+  expect(page.url()).not.toContain("payments");
+});
+
+const consent = (status: "active" | "none") => ({ status, since: null, expires_at: null });
+
+scenario("shows why a candidate is not in the pool and saves job preferences", async ({ page, appLocale }) => {
+  const candidate = {
+    id: ids.candidate,
+    business_unit_id: ids.businessUnit,
+    full_name: "Example Candidate",
+    email: "candidate@example.test",
+    phone: null,
+    linkedin_url: null,
+    tax_id: null,
+    country_code: "US",
+    postal_code: null,
+    locale: "en-US",
+    masked_fields: [],
+    consents: { talent_pool: consent("none"), ai_scoring: consent("active"), interview_recording: consent("none") },
+    created_at: "2026-01-01T09:00:00Z",
+    last_activity_at: "2026-01-01T09:00:00Z",
+    retention_until: "2028-01-01T09:00:00Z",
+    anonymized_at: null,
+    privacy_notice: null,
+    job_preferences: { desired_pay: { min_cents: 16000000, currency: "USD", period: "year" }, contract_types: [] },
+  };
+  const path = `**/v1/business-units/${ids.businessUnit}`;
+  await page.route(`${path}/candidates/${ids.candidate}`, (route) =>
+    route.fulfill({
+      json: route.request().method() === "PATCH" ? { ...candidate, ...route.request().postDataJSON() } : candidate,
+    }),
+  );
+  await page.route(`${path}/candidates/${ids.candidate}/resume-parses`, (route) =>
+    route.fulfill({ json: { items: [], latest_parse_id: null } }),
+  );
+  await page.route(`${path}/privacy-requests`, (route) => route.fulfill({ json: { items: [] } }));
+  await open(page, appLocale, `/candidates/${ids.candidate}`);
+
+  await expect(page.getByTestId("candidate-talent-pool-status")).toHaveAttribute("data-status", "out");
+  await expect(page.getByTestId("candidate-talent-pool-reason-talent_pool")).toBeVisible();
+  await expect(page.getByTestId("candidate-talent-pool-reason-resume")).toBeVisible();
+  await expect(page.getByTestId("job-preferences-pay")).toHaveValue("160000");
+
+  await page.getByTestId("job-preferences-pay").fill("170000");
+  await page.getByTestId("job-preferences-contract-full_time").click();
+  const saved = page.waitForRequest((request) => request.method() === "PATCH");
+  await page.getByTestId("job-preferences-save").click();
+  expect((await saved).postDataJSON()).toEqual({
+    job_preferences: {
+      desired_pay: { min_cents: 17000000, currency: "USD", period: "year" },
+      contract_types: ["full_time"],
+    },
+  });
+  await expect(page.getByTestId("job-preferences-status")).toHaveText(
+    translate(appLocale, "talentPool.preferences.saved"),
+  );
+});

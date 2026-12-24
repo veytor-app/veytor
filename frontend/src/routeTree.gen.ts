@@ -18,6 +18,7 @@ import { Route as AppInboxRouteImport } from './routes/_app/inbox'
 import { Route as AppInterviewsRouteImport } from './routes/_app/interviews'
 import { Route as AppPipelineRouteImport } from './routes/_app/pipeline'
 import { Route as AppSettingsRouteRouteImport } from './routes/_app/settings/route'
+import { Route as AppTalentPoolRouteImport } from './routes/_app/talent-pool'
 import { Route as AuthIndexRouteImport } from './routes/auth/index'
 import { Route as AuthAcceptInvitationRouteImport } from './routes/auth/accept-invitation'
 import { Route as AuthForgotPasswordRouteImport } from './routes/auth/forgot-password'
@@ -96,6 +97,11 @@ const AppPipelineRoute = AppPipelineRouteImport.update({
 const AppSettingsRouteRoute = AppSettingsRouteRouteImport.update({
   id: '/settings',
   path: '/settings',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppTalentPoolRoute = AppTalentPoolRouteImport.update({
+  id: '/talent-pool',
+  path: '/talent-pool',
   getParentRoute: () => AppRoute,
 } as any)
 const AuthIndexRoute = AuthIndexRouteImport.update({
@@ -298,6 +304,7 @@ export interface FileRoutesByFullPath {
   '/inbox': typeof AppInboxRoute
   '/interviews': typeof AppInterviewsRoute
   '/pipeline': typeof AppPipelineRoute
+  '/talent-pool': typeof AppTalentPoolRoute
   '/auth/accept-invitation': typeof AuthAcceptInvitationRoute
   '/auth/forgot-password': typeof AuthForgotPasswordRoute
   '/auth/reset-password': typeof AuthResetPasswordRoute
@@ -340,6 +347,7 @@ export interface FileRoutesByTo {
   '/inbox': typeof AppInboxRoute
   '/interviews': typeof AppInterviewsRoute
   '/pipeline': typeof AppPipelineRoute
+  '/talent-pool': typeof AppTalentPoolRoute
   '/auth/accept-invitation': typeof AuthAcceptInvitationRoute
   '/auth/forgot-password': typeof AuthForgotPasswordRoute
   '/auth/reset-password': typeof AuthResetPasswordRoute
@@ -385,6 +393,7 @@ export interface FileRoutesById {
   '/_app/inbox': typeof AppInboxRoute
   '/_app/interviews': typeof AppInterviewsRoute
   '/_app/pipeline': typeof AppPipelineRoute
+  '/_app/talent-pool': typeof AppTalentPoolRoute
   '/auth/accept-invitation': typeof AuthAcceptInvitationRoute
   '/auth/forgot-password': typeof AuthForgotPasswordRoute
   '/auth/reset-password': typeof AuthResetPasswordRoute
@@ -433,6 +442,7 @@ export interface FileRouteTypes {
     | '/inbox'
     | '/interviews'
     | '/pipeline'
+    | '/talent-pool'
     | '/auth/accept-invitation'
     | '/auth/forgot-password'
     | '/auth/reset-password'
@@ -475,6 +485,7 @@ export interface FileRouteTypes {
     | '/inbox'
     | '/interviews'
     | '/pipeline'
+    | '/talent-pool'
     | '/auth/accept-invitation'
     | '/auth/forgot-password'
     | '/auth/reset-password'
@@ -519,6 +530,7 @@ export interface FileRouteTypes {
     | '/_app/inbox'
     | '/_app/interviews'
     | '/_app/pipeline'
+    | '/_app/talent-pool'
     | '/auth/accept-invitation'
     | '/auth/forgot-password'
     | '/auth/reset-password'
@@ -627,6 +639,13 @@ declare module '@tanstack/react-router' {
       path: '/settings'
       fullPath: '/settings'
       preLoaderRoute: typeof AppSettingsRouteRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/talent-pool': {
+      id: '/_app/talent-pool'
+      path: '/talent-pool'
+      fullPath: '/talent-pool'
+      preLoaderRoute: typeof AppTalentPoolRouteImport
       parentRoute: typeof AppRoute
     }
     '/auth/': {
@@ -915,6 +934,7 @@ interface AppRouteChildren {
   AppInboxRoute: typeof AppInboxRoute
   AppInterviewsRoute: typeof AppInterviewsRoute
   AppPipelineRoute: typeof AppPipelineRoute
+  AppTalentPoolRoute: typeof AppTalentPoolRoute
   AppIndexRoute: typeof AppIndexRoute
   AppBusinessUnitsBusinessUnitIdRoute: typeof AppBusinessUnitsBusinessUnitIdRoute
   AppCandidatesCandidateIdRoute: typeof AppCandidatesCandidateIdRoute
@@ -932,6 +952,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppInboxRoute: AppInboxRoute,
   AppInterviewsRoute: AppInterviewsRoute,
   AppPipelineRoute: AppPipelineRoute,
+  AppTalentPoolRoute: AppTalentPoolRoute,
   AppIndexRoute: AppIndexRoute,
   AppBusinessUnitsBusinessUnitIdRoute: AppBusinessUnitsBusinessUnitIdRoute,
   AppCandidatesCandidateIdRoute: AppCandidatesCandidateIdRoute,

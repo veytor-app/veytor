@@ -262,6 +262,7 @@
     "overview": "Visão geral",
     "jobs": "Vagas",
     "candidates": "Candidatos",
+    "talentPool": "Banco de talentos",
     "pipeline": "Funil",
     "interviews": "Entrevistas",
     "inbox": "Caixa de entrada",
@@ -441,6 +442,10 @@
           "pay": {
             "range_recommended": "Considere incluir uma faixa salarial."
           }
+        },
+        "talent_search": {
+          "experience_cap": "Um limite máximo de experiência pode funcionar como filtro de idade.",
+          "country_without_place": "Um país sem localidade pode filtrar por nacionalidade."
         }
       },
       "title": "Fluxo de publicação",
@@ -2771,6 +2776,129 @@
         "description": "Remova os seus dados pessoais desta organização. Explicamos o que é removido e o que é mantido, e pedimos a sua confirmação, antes de qualquer ação.",
         "action": "Ver a exclusão"
       }
+    }
+  },
+  "talentPool": {
+    "description": "Descreva quem você procura. Só aparecem candidatos que aceitaram o banco de talentos e a avaliação por IA.",
+    "searchLink": "Buscar no banco de talentos",
+    "queryLabel": "Quem você procura?",
+    "queryPlaceholder": "Engenheiros Rust seniores a até 30 km de Campinas",
+    "submit": "Buscar",
+    "translating": "Lendo sua busca…",
+    "searching": "Buscando…",
+    "start": {
+      "title": "Busque no seu banco de talentos",
+      "description": "Escreva o que precisa em linguagem comum. Você pode remover qualquer filtro que a busca extrair."
+    },
+    "readAs": "Sua busca foi entendida como",
+    "semanticLabel": "Comparado pelo sentido",
+    "update": "Atualizar",
+    "clear": "Limpar",
+    "removeChip": "Remover filtro: {{name}}",
+    "findingSource": "(de “{{source}}”)",
+    "unparsed": "Não usado como filtro:",
+    "notes": {
+      "contract_type_unknown": "Um tipo de contrato não foi reconhecido e ficou de fora.",
+      "currency_unknown": "Uma moeda não foi reconhecida, então o salário ficou de fora.",
+      "postal_code_invalid": "Um CEP era inválido e ficou de fora.",
+      "radius_without_postal_code": "A distância precisa de um CEP, então ficou de fora.",
+      "radius_clamped": "A distância foi ajustada para ficar entre 1 e 500.",
+      "experience_range_invalid": "Os anos de experiência não formavam um intervalo e ficaram de fora.",
+      "number_reference_unknown": "Um número não pôde ser lido e ficou de fora."
+    },
+    "chips": {
+      "experienceRange": "De {{min}} a {{max}} anos",
+      "experienceMin_one": "Pelo menos {{count}} ano",
+      "experienceMin_other": "Pelo menos {{count}} anos",
+      "experienceMax_one": "Até {{count}} ano",
+      "experienceMax_other": "Até {{count}} anos",
+      "within": "A até {{radius}} {{unit}} de {{place}}",
+      "payUpTo": "Salário até {{pay}}"
+    },
+    "columns": {
+      "rank": "Posição",
+      "candidate": "Candidato",
+      "position": "Último cargo",
+      "experience": "Experiência",
+      "distance": "Distância",
+      "skills": "Competências encontradas"
+    },
+    "present": "Atual",
+    "years_one": "{{count}} ano",
+    "years_other": "{{count}} anos",
+    "noEmail": "Sem e-mail",
+    "total_one": "{{count}} candidato",
+    "total_other": "{{count}} candidatos",
+    "first": "Primeira página",
+    "previous": "Anterior",
+    "next": "Próxima",
+    "semanticUnavailable": "A busca semântica está indisponível. Estes resultados consideram apenas palavras e filtros.",
+    "empty": {
+      "title": "Nenhum candidato encontrado",
+      "description": "Remova um filtro ou descreva a vaga com outras palavras."
+    },
+    "why": {
+      "action": "Por quê",
+      "semantic": "Sentido",
+      "semanticValue": "posição {{rank}}, similaridade {{similarity}}/1000",
+      "text": "Palavras",
+      "rankValue": "posição {{rank}}",
+      "notRanked": "sem posição",
+      "pay": "Preferência salarial",
+      "contractType": "Preferência de contrato",
+      "preference": {
+        "match": "compatível",
+        "not_stated": "não informada"
+      }
+    },
+    "ranking": {
+      "title": "Como a busca classifica",
+      "branches": "Os candidatos são classificados duas vezes: pelo sentido e pelas palavras. Cada classificação mantém os {{depth}} melhores.",
+      "formula": "pontuação = soma de 1 / ({{k}} + posição)",
+      "order": "A Reciprocal Rank Fusion soma as duas, então quem está bem nas duas vem primeiro. No máximo {{max}} resultados são mostrados. Os filtros apenas restringem quem é classificado."
+    },
+    "lookup": {
+      "action": "Localizar contato",
+      "pending": "Localizando…",
+      "empty": "Nenhum candidato no banco de talentos tem esta chave",
+      "foundBy": {
+        "email": "Encontrado pelo e-mail",
+        "phone": "Encontrado pelo telefone",
+        "tax_id": "Encontrado pelo documento fiscal",
+        "linkedin_url": "Encontrado pelo perfil do LinkedIn"
+      }
+    },
+    "problems": {
+      "holdsKey": "A busca contém dados de contato, por isso não foi executada. Remova-os ou localize-os.",
+      "blocked": "Esta busca não foi executada porque filtra por uma característica protegida.",
+      "blockedRule": "Remova as palavras marcadas e busque novamente.",
+      "postalCodeUnknown": "Este CEP não é conhecido.",
+      "translationInvalid": "Não foi possível ler a busca. Escreva com outras palavras.",
+      "emptyQuery": "Descreva quem você procura.",
+      "rateLimited": "Muitas buscas. Tente novamente em instantes.",
+      "rateLimitedAfter": "Muitas buscas. Tente novamente em {{seconds}} s.",
+      "forbidden": "Seu perfil não permite esta busca.",
+      "failed": "Não foi possível concluir a busca. Tente novamente."
+    },
+    "membership": {
+      "title": "Banco de talentos",
+      "in": "No banco de talentos",
+      "out": "Fora do banco de talentos",
+      "checking": "Verificando o currículo…",
+      "unknown": "Não foi possível verificar o currículo.",
+      "noConsent": "Consentimento ausente: {{purpose}}",
+      "noResume": "Nenhum currículo processado"
+    },
+    "preferences": {
+      "title": "Preferências de trabalho",
+      "pay": "Pretensão salarial mínima",
+      "currency": "Moeda",
+      "period": "Por",
+      "contractTypes": "Tipos de contrato preferidos",
+      "save": "Salvar preferências",
+      "saved": "Preferências salvas.",
+      "invalid": "Informe um valor e um código de moeda válidos.",
+      "failed": "Não foi possível salvar as preferências."
     }
   }
 }

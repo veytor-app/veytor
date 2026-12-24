@@ -38,12 +38,21 @@ export function CandidatesPage() {
         title={t("nav.candidates")}
         description={t("candidates.description")}
         actions={
-          canManage ? (
-            <Button size="sm" onClick={() => setCreating(true)} data-testid="candidate-create">
-              <Plus size={16} strokeWidth={1.75} aria-hidden="true" />
-              {t("candidates.addCandidate")}
-            </Button>
-          ) : null
+          <>
+            {hasUnitPermission(me, unit?.id, "candidates.pii.read") ? (
+              <Button size="sm" variant="outline" asChild>
+                <Link to="/talent-pool" data-testid="candidates-talent-pool-link">
+                  {t("talentPool.searchLink")}
+                </Link>
+              </Button>
+            ) : null}
+            {canManage ? (
+              <Button size="sm" onClick={() => setCreating(true)} data-testid="candidate-create">
+                <Plus size={16} strokeWidth={1.75} aria-hidden="true" />
+                {t("candidates.addCandidate")}
+              </Button>
+            ) : null}
+          </>
         }
       />
       {/* One list per unit: switching units never shows the previous unit's candidates. */}
