@@ -109,54 +109,6 @@ REVOKE UPDATE, DELETE, TRUNCATE ON privacy_consents, audit_logs, ai_scoring_audi
 GRANT SELECT, INSERT ON privacy_consents, audit_logs, ai_scoring_audit_logs, stage_transitions TO talvoro_api;
 ```
 
-## The talent index role
-
-Talent pool search builds dedicated vector indexes on `talent_profile_embeddings`, and PostgreSQL
-lets only a table's owner create or drop its indexes (ADR 0012 section 2). A separate login role,
-`talvoro_index`, owns that one table. Its credential belongs to the index executor alone; the API
-and the workers never hold it. A single-role install (development, CI) does not create it.
-
-An owner can also change its table's row-level security, policies, grants, and triggers, so an event
-trigger takes that back from this role. The trigger is what confines the role: create both in one
-step, or neither. **On a host that does not allow event triggers, do not create `talvoro_index` at
-all**: every search then uses the exact form, which is correct and slower.
-
-Before the first `ats-api migrate` that includes the talent pool, run as a superuser, connected to
-the `veytor` database:
-
-```sql
-CREATE ROLE talvoro_index LOGIN PASSWORD 'change-me-as-well' NOSUPERUSER NOBYPASSRLS;
-GRANT talvoro_index TO talvoro_owner;
-CREATE FUNCTION talvoro_index_guard() RETURNS event_trigger
-    LANGUAGE plpgsql
-    AS $$
-BEGIN
-    IF session_user = 'talvoro_index' AND tg_tag NOT IN ('CREATE INDEX', 'DROP INDEX') THEN
-        RAISE EXCEPTION 'talvoro_index may only create and drop indexes' USING ERRCODE = '42501';
-    END IF;
-END
-$$;
-CREATE EVENT TRIGGER talvoro_index_guard ON ddl_command_start
-    EXECUTE FUNCTION talvoro_index_guard();
-```
-
-The migration then hands the table over and revokes `TRUNCATE` from its new owner. **A role created
-after that migration ran** takes nothing over by itself. Create it as above, then run these once, as
-`talvoro_owner`, connected to the `veytor` database:
-
-<!-- talent-index-adoption -->
-
-```sql
-GRANT CREATE ON SCHEMA public TO talvoro_index;
-GRANT SELECT, UPDATE, DELETE ON talent_hnsw_indexes TO talvoro_index;
-ALTER TABLE talent_profile_embeddings OWNER TO talvoro_index;
-REVOKE TRUNCATE ON talent_profile_embeddings FROM talvoro_index;
-```
-
-Even with the event trigger, the role can read, change, and delete the embeddings of every
-organization by setting `talvoro.system_access`, and it can read, update, and delete every
-organization's rows of `talent_hnsw_indexes` the same way. It has no privilege on any other table.
-
 The pipeline migration backfills default stages while the application fleet is stopped.
 It also builds `candidates_search_idx` within its transaction, which blocks writes to
 `candidates` for the duration of the build. For a large installation, prepare the extensions
@@ -2127,6 +2079,68 @@ entry points paused. Apply the separate protected deletion privilege matrix
 above in the same startup and deployment validation. To enable the runner on
 a single-role installation, first configure
 separate runtime, registry owner, and maintenance roles.
+
+## The talent index role
+
+Talent pool search builds dedicated vector indexes on `talent_profile_embeddings`, and PostgreSQL
+lets only a table's owner create or drop its indexes (ADR 0012 section 2). A separate login role,
+`talvoro_index`, owns that one table. Its credential belongs to the index executor alone; the API
+and the workers never hold it. A single-role install (development, CI) does not create it.
+
+An owner can also change its table's row-level security, policies, grants, and triggers, so an event
+trigger takes that back from this role. The trigger is what confines the role: create both in one
+step, or neither. **On a host that does not allow event triggers, do not create `talvoro_index` at
+all**: every search then uses the exact form, which is correct and slower.
+
+The talent pool needs pgvector 0.8.0 or later, and its migration refuses an older one. After you
+install a newer pgvector package, the database keeps the old version of the extension until a
+superuser runs this in it:
+
+```sql
+ALTER EXTENSION vector UPDATE;
+```
+
+Before the first `ats-api migrate` that includes the talent pool, run as a superuser, connected to
+the `veytor` database:
+
+```sql
+CREATE ROLE talvoro_index LOGIN PASSWORD 'change-me-as-well' NOSUPERUSER NOBYPASSRLS;
+GRANT talvoro_index TO talvoro_owner;
+CREATE FUNCTION talvoro_index_guard() RETURNS event_trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF session_user = 'talvoro_index' AND tg_tag NOT IN ('CREATE INDEX', 'DROP INDEX') THEN
+        RAISE EXCEPTION 'talvoro_index may only create and drop indexes' USING ERRCODE = '42501';
+    END IF;
+END
+$$;
+CREATE EVENT TRIGGER talvoro_index_guard ON ddl_command_start
+    EXECUTE FUNCTION talvoro_index_guard();
+```
+
+Roles belong to the whole PostgreSQL cluster, but event triggers belong to one database. Once
+`talvoro_index` exists, migrating a second database in the same cluster gives the role that
+database's embeddings table too. Before you migrate it, create the function and the event trigger
+there as well (the role and its grant already exist). Without them, nothing confines the role in
+that database.
+
+The migration then hands the table over and revokes `TRUNCATE` from its new owner. **A role created
+after that migration ran** takes nothing over by itself. Create it as above, then run these once, as
+`talvoro_owner`, connected to the `veytor` database:
+
+<!-- talent-index-adoption -->
+
+```sql
+GRANT CREATE ON SCHEMA public TO talvoro_index;
+GRANT SELECT, UPDATE, DELETE ON talent_hnsw_indexes TO talvoro_index;
+ALTER TABLE talent_profile_embeddings OWNER TO talvoro_index;
+REVOKE TRUNCATE ON talent_profile_embeddings FROM talvoro_index;
+```
+
+Even with the event trigger, the role can read, change, and delete the embeddings of every
+organization by setting `talvoro.system_access`, and it can read, update, and delete every
+organization's rows of `talent_hnsw_indexes` the same way. It has no privilege on any other table.
 
 ## Portal credential migration cutover
 
