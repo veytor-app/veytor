@@ -418,14 +418,19 @@ async fn executive(
 }
 
 pub(super) const JOBS: &str = concat!(
-    cohort!(),
-    ", ",
+    moves!(),
+    r", progress AS (
+    SELECT application_id, job_id, max(rank) AS rank
+    FROM moves
+    GROUP BY application_id, job_id
+    HAVING min(moved_at) FILTER (WHERE from_stage_id IS NULL) < $4::text::timestamptz
+), ",
     fills!(),
     r#", fill_times AS (
     SELECT job_id, array_agg(seconds ORDER BY seconds) AS sorted, count(*) AS n
     FROM fills GROUP BY job_id
 ), counted AS (
-    SELECT job_id, count(*) AS applications, count(hired_at) AS hires,
+    SELECT job_id, count(*) AS applications, count(*) FILTER (WHERE rank = 5) AS hires,
            count(*) FILTER (WHERE rank >= 3) AS interview
     FROM progress GROUP BY job_id
 ), openings AS (
