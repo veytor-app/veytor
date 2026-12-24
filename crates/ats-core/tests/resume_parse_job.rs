@@ -22,8 +22,10 @@ use ats_core::privacy::consents::ConsentAction;
 use ats_core::privacy::erasure::{Erasure, Requester};
 use ats_core::privacy::registry::{self, CandidateRef};
 use ats_core::privacy::requests::RequestedBy;
-use ats_core::privacy::{ExportAudience, audit::Actor};
-use ats_core::queue::{ParseResumeInput, PurgeAiDerivedInput, RecoverResumesInput};
+use ats_core::privacy::{ExportAudience, audit::Actor, sweep};
+use ats_core::queue::{
+    PURGE_AI_DERIVED_QUEUE, ParseResumeInput, PurgeAiDerivedInput, RecoverResumesInput,
+};
 use ats_core::resumes::hooks::{Hooks, digest_known};
 use ats_core::resumes::job::{Extracted, ExtractionFailure, ResumeJobs, TextExtractor};
 use ats_core::resumes::{Extractor, PageSpan, fixtures};
@@ -422,6 +424,50 @@ async fn a_late_purge_resets_only_the_profile_of_an_old_grant() {
     f.jobs.purge(f.purge_input()).await.expect("the purge");
     assert_eq!(f.status().await, "awaiting_consent");
     assert!(f.queue.take_parses().is_empty());
+}
+
+/// Resume matching spec §7.11 and S1 criterion 8: the purge that the sweep queues for an
+/// expired grant deletes the profile.
+#[tokio::test]
+async fn an_expired_grant_ends_with_the_profile_deleted() {
+    let f = fixture().await;
+    let document = f.document(RESUME, None).await;
+    let day = Duration::from_secs(24 * 60 * 60);
+    append_consent(
+        &f.pool,
+        f.org,
+        f.unit,
+        f.candidate,
+        Purpose::AiScoring,
+        ConsentAction::Granted,
+        1,
+        Some(f.now + day * 30),
+        f.now,
+    )
+    .await;
+    let queued = f.eligible(document).await;
+    f.jobs.parse(queued[0]).await.expect("the job");
+    assert_eq!(f.status().await, "succeeded");
+
+    let erasure = Erasure::new(f.pool.clone(), testing::digest_keys());
+    sweep::sweep_organization(&erasure, f.org, f.now + day * 31)
+        .await
+        .expect("the sweep");
+    let input: serde_json::Value = sqlx::query_scalar(
+        "SELECT input -> 'step_input' FROM underway.task WHERE task_queue_name = $1",
+    )
+    .bind(PURGE_AI_DERIVED_QUEUE)
+    .fetch_one(&f.pool)
+    .await
+    .expect("one queued purge");
+    let input: PurgeAiDerivedInput = serde_json::from_value(input).expect("a purge input");
+
+    f.jobs.purge(input).await.expect("the purge");
+    let kept: i64 = f
+        .sql("SELECT count(*) FROM resume_parses WHERE parsed_profile_json IS NOT NULL")
+        .await;
+    assert_eq!(kept, 0);
+    assert_eq!(f.status().await, "awaiting_consent");
 }
 
 #[tokio::test]

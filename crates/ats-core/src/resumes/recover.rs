@@ -21,19 +21,24 @@ const CANDIDATES: &str = "\
 SELECT c.id, c.business_unit_id FROM candidates c
 WHERE /*tenant*/c.organization_id = $1 AND ($2::uuid IS NULL OR c.id > $2)
   AND (EXISTS (SELECT 1 FROM resume_parses p
-               WHERE p.organization_id = c.organization_id AND p.candidate_id = c.id
+               WHERE p.organization_id = c.organization_id
+                 AND p.business_unit_id = c.business_unit_id AND p.candidate_id = c.id
                  AND p.consent_grant_id IS NOT NULL)
     OR EXISTS (SELECT 1 FROM candidate_skill_embeddings s
-               WHERE s.organization_id = c.organization_id AND s.candidate_id = c.id
+               WHERE s.organization_id = c.organization_id AND s.business_unit_id = c.business_unit_id
+                 AND s.candidate_id = c.id
                  AND s.consent_grant_id IS NOT NULL)
     OR EXISTS (SELECT 1 FROM application_fit_evaluations e
-               WHERE e.organization_id = c.organization_id AND e.candidate_id = c.id)
+               WHERE e.organization_id = c.organization_id AND e.business_unit_id = c.business_unit_id
+                 AND e.candidate_id = c.id)
     OR EXISTS (SELECT 1 FROM candidate_documents d
-               WHERE d.organization_id = c.organization_id AND d.candidate_id = c.id
+               WHERE d.organization_id = c.organization_id AND d.business_unit_id = c.business_unit_id
+                 AND d.candidate_id = c.id
                  AND d.kind = 'resume' AND d.review_status = 'accepted'
                  AND d.content_kind IN ('pdf', 'docx')
                  AND NOT EXISTS (SELECT 1 FROM resume_parses p
                                  WHERE p.organization_id = d.organization_id
+                                   AND p.business_unit_id = d.business_unit_id
                                    AND p.document_id = d.id)))
 ORDER BY c.id
 LIMIT $3";
