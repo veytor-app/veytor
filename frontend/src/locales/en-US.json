@@ -3068,7 +3068,10 @@
       "reject": "Reject",
       "recall": "Recall",
       "reopen": "Reopen",
-      "withdraw": "Withdraw offer"
+      "withdraw": "Withdraw offer",
+      "send": "Send to candidate",
+      "resend": "Resend",
+      "share": "Share link"
     },
     "confirm": {
       "recall": {
@@ -3087,6 +3090,18 @@
         "title": "Reject this offer?",
         "description": "The offer returns to draft. Say what must change.",
         "comment": "Comment (required)"
+      },
+      "send": {
+        "title": "Send this offer?",
+        "description": "The candidate gets the offer. You cannot reopen it after this."
+      },
+      "resend": {
+        "title": "Resend this offer?",
+        "description": "A new link is emailed to the candidate. Every older link stops working."
+      },
+      "share": {
+        "title": "Create a link to share?",
+        "description": "Every older link stops working. Anyone holding the new link can sign the offer."
       }
     },
     "recipient": {
@@ -3134,7 +3149,36 @@
       "anonymized": "This candidate's data was erased.",
       "validation": "Correct the marked fields.",
       "termMissing": "The letter does not show this term: {{term}}. Add {{placeholder}} to the letter.",
-      "applicationRejected": "The application is in a rejected stage. Move it to another stage first."
+      "applicationRejected": "The application is in a rejected stage. Move it to another stage first.",
+      "recipientChangeNeedsUser": "The candidate's contact changed after the approval. A signed-in user must send this offer."
+    },
+    "share": {
+      "title": "Offer link",
+      "description": "This link is shown only once. Anyone holding it can sign the offer, so give it only to the candidate.",
+      "link": "Offer link",
+      "copy": "Copy link",
+      "copied": "Link copied.",
+      "failed": "The link could not be copied. Select it and copy it.",
+      "close": "Close"
+    },
+    "delivery": {
+      "noEmail": "Not sent: this candidate has no email. Share the link.",
+      "shared": "Shared by link. Anyone holding it can sign.",
+      "email": {
+        "queued": "The offer email is queued.",
+        "sent": "The offer was emailed to the candidate.",
+        "failed": "The offer email could not be sent.",
+        "recipientChanged": "Not sent: the candidate's contact changed. Resend the offer.",
+        "skipped": "The offer email was not sent."
+      },
+      "receipt": {
+        "queued": "The receipt email is queued.",
+        "sent": "The receipt was emailed to the candidate.",
+        "failed": "The receipt could not be sent.",
+        "noEmail": "Receipt not sent: no email",
+        "sharedRecord": "Receipt not sent: signed through a shared link",
+        "skipped": "The receipt was not sent."
+      }
     }
   }
 }

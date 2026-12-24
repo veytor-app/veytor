@@ -18,6 +18,7 @@ import { applicationOffersQuery, createOffer, isLive, type Offer, refreshOffers 
 import { offerErrorKey } from "@/lib/offers/errors";
 
 import { OfferActions } from "./offer-actions";
+import { OfferDeliveries } from "./offer-delivery";
 import { LetterText, OfferStatusBadge, useFormatAmount, useFormatDay } from "./offer-display";
 
 /** The application drawer's Offer section (spec S5 item 1). */
@@ -224,6 +225,7 @@ function OfferSummary({ unit, job, offer }: { unit: string; job: string; offer: 
           <LetterText text={letter} testId="offer-letter" />
         </details>
       ) : null}
+      <OfferDeliveries offer={offer} />
       <Approvers offer={offer} />
       <OfferActions unit={unit} job={job} offer={offer} />
     </div>
