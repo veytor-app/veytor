@@ -8,6 +8,7 @@ use utoipa::{IntoParams, OpenApi, ToSchema};
 use uuid::Uuid;
 
 use crate::error::ProblemDetails;
+use crate::resume_matching_contract::Distance;
 use crate::routes::jobs::JobStatusName;
 use crate::routes::patch::present;
 
@@ -412,6 +413,15 @@ pub struct PipelineApplication {
     #[serde(default)]
     #[schema(required = true)]
     pub intake: Option<crate::fast_apply_contract::ApplicationIntake>,
+    /// From the candidate to the job, in the business unit's distance unit. Null for a remote
+    /// job, a missing or unknown postal code, or when masked for the caller (listed in
+    /// `masked_fields`). It is shown, never scored.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub distance: Option<Distance>,
+    #[serde(default)]
+    #[schema(required = true)]
+    pub masked_fields: Vec<String>,
 }
 
 #[derive(Deserialize, Serialize, ToSchema)]

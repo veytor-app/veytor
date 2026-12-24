@@ -445,6 +445,7 @@ mod tests {
             "location_country_code",
             "location_subdivision_code",
             "location_city",
+            "location_postal_code",
             "salary_min_cents",
             "salary_max_cents",
             "currency",

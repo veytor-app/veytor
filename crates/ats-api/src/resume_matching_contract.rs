@@ -401,7 +401,10 @@ pub struct FitCriterion {
     pub recency_factor: u16,
 }
 
-#[derive(Clone, Deserialize, Serialize, ToSchema)]
+// `value` is a distance between two points on the Earth: always finite, so equality is total.
+impl Eq for Distance {}
+
+#[derive(Clone, PartialEq, Deserialize, Serialize, ToSchema)]
 pub struct Distance {
     /// One decimal.
     pub value: f64,

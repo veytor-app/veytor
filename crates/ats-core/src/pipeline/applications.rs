@@ -8,6 +8,7 @@ use uuid::Uuid;
 use crate::candidates;
 use crate::country_packs::CountryCode;
 use crate::db::DbError;
+use crate::ids::ReferralLinkId;
 use crate::ids::{ApplicationId, BusinessUnitId, CandidateId, JobId, JobOfferId, PipelineStageId};
 use crate::jobs::{JobStatus, accepts_applications};
 use crate::pipeline::automations::{self, StageEntryDispatch, StageEntryPurpose};
@@ -62,6 +63,8 @@ pub struct Intake {
     pub dispatch: Dispatch,
     /// Where the application came from: `staff`, or the source of the submission it confirms.
     pub source: &'static str,
+    /// The link a `referral` source credits, and `None` for every other source.
+    pub referral_link: Option<ReferralLinkId>,
     pub trace_id: Option<TraceId>,
     pub at: Timestamp,
 }
@@ -100,6 +103,7 @@ pub async fn create(
             creator: creator.clone(),
             held: matches!(input.dispatch, Dispatch::Hold),
             source: input.source,
+            referral_link: input.referral_link,
         },
     )
     .await?

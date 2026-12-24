@@ -216,6 +216,21 @@ export function toFormValues(variant: ToolVariant, args: JsonObject): Record<str
   return values;
 }
 
+/**
+ * The members of `args` that the form would drop or overwrite: names the schema does not have, and
+ * constants with another value.
+ */
+export function unheldMembers(variant: ToolVariant, args: JsonObject): string[] {
+  const fields = new Set(variant.fields.map((field) => field.name));
+  return Object.keys(args).filter(
+    (name) =>
+      !fields.has(name) &&
+      !(
+        Object.hasOwn(variant.constants, name) && JSON.stringify(args[name]) === JSON.stringify(variant.constants[name])
+      ),
+  );
+}
+
 /** The JSON object in the raw editor, or `null` when it does not hold one. */
 export function parseArguments(text: string): JsonObject | null {
   try {

@@ -53,7 +53,7 @@ pub struct CandidateExport {
     pub offers_note: Option<String>,
     pub screenings: Vec<ExportScreening>,
     pub application_submissions: Vec<ExportSubmission>,
-    /// `complete`, or `partial` when `omitted` says what was left out.
+    /// `complete`, or `partial` when `omitted` or `offers_status` says that something was left out.
     pub status: String,
     pub omitted: Vec<ExportOmission>,
 }
@@ -206,6 +206,7 @@ pub struct ExportCandidate {
     pub phone: Option<String>,
     /// The canonical profile URL, or `null`.
     pub linkedin_url: Option<String>,
+    pub postal_code: Option<String>,
     /// Which kind of person tax ID is on file, never its value; `null` when none is.
     pub tax_id: Option<ExportTaxId>,
     pub country_code: Option<String>,

@@ -90,6 +90,8 @@ fn application_history_and_masked_candidate_round_trip_in_both_editions() {
         "unconfirmed": false,
         "confirmed_after_move": false,
         "intake": null,
+        "distance": null,
+        "masked_fields": [],
         "automation_runs": [{ "id": id, "transition_id": id, "automation_id": id, "type": "send_candidate_email",
             "status": "skipped", "outcome_code": "candidate_erased", "completed_at": timestamp }],
         "history": [{

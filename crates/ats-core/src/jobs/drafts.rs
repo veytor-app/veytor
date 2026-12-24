@@ -83,6 +83,7 @@ pub struct ContentInput {
     pub location_country_code: String,
     pub location_subdivision_code: Option<String>,
     pub location_city: Option<String>,
+    pub location_postal_code: Option<String>,
     pub salary_min: Option<i64>,
     pub salary_max: Option<i64>,
     pub currency: String,
@@ -103,6 +104,7 @@ impl fmt::Debug for ContentInput {
             .field("language", &self.language)
             .field("contract_type", &self.contract_type)
             .field("location_country_code", &self.location_country_code)
+            .field("location_postal_code", &self.location_postal_code)
             .field("currency", &self.currency)
             .field("criteria", &self.criteria.len())
             .finish_non_exhaustive()
@@ -122,6 +124,7 @@ impl ContentInput {
             location_country_code: country.as_str().to_owned(),
             location_subdivision_code: None,
             location_city: None,
+            location_postal_code: None,
             salary_min: None,
             salary_max: None,
             currency: currency.as_str().to_owned(),
@@ -147,6 +150,7 @@ impl JobContent {
             location_country_code: self.location.country.as_str().to_owned(),
             location_subdivision_code: self.location.subdivision.clone(),
             location_city: self.location.city.clone(),
+            location_postal_code: self.location.postal_code.clone(),
             salary_min: self.salary.map(|s| s.min_minor_units),
             salary_max: self.salary.map(|s| s.max_minor_units),
             currency: self.currency.as_str().to_owned(),
@@ -317,6 +321,22 @@ pub fn validate(input: ContentInput) -> Result<JobContent, Vec<JobIssue>> {
         .map(Some),
     };
 
+    let postal_code = match (country, input.location_postal_code.as_deref()) {
+        // An unknown country is reported on its own field: there is no pack to read the code in.
+        (_, None) | (None, _) => Some(None),
+        (Some(country), Some(code)) => {
+            let code = CountryPackRegistry::normalize_postal_code(country, code);
+            if code.is_none() {
+                issues.push(issue(
+                    "/location_postal_code",
+                    "postal_code.invalid",
+                    "Enter a postal code of the job's country.",
+                ));
+            }
+            code.map(Some)
+        }
+    };
+
     let department = match input.department.as_deref() {
         None => Some(None),
         Some(department) => line(
@@ -373,11 +393,20 @@ pub fn validate(input: ContentInput) -> Result<JobContent, Vec<JobIssue>> {
         ));
     }
 
-    match (title, country, city, department, currency, autopilot_mode) {
+    match (
+        title,
+        country,
+        city,
+        postal_code,
+        department,
+        currency,
+        autopilot_mode,
+    ) {
         (
             Some(title),
             Some(country),
             Some(city),
+            Some(postal_code),
             Some(department),
             Some(currency),
             Some(autopilot_mode),
@@ -390,6 +419,7 @@ pub fn validate(input: ContentInput) -> Result<JobContent, Vec<JobIssue>> {
                 country,
                 subdivision: input.location_subdivision_code,
                 city,
+                postal_code,
             },
             currency,
             salary,

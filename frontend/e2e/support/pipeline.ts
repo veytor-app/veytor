@@ -139,6 +139,8 @@ export function pipelineFixture(applicationCount = 1, screeningCount = 0) {
         ...application,
         automation_runs: [],
         intake: null,
+        distance: null,
+        masked_fields: [],
         history: [transition(null, ids.applied, null, initialTime)],
       },
     ],
@@ -151,6 +153,8 @@ export function pipelineFixture(applicationCount = 1, screeningCount = 0) {
       ...item,
       automation_runs: [],
       intake: null,
+      distance: null,
+      masked_fields: [],
       history: [transition(null, destination, null, item.created_at)],
     });
   }
@@ -195,7 +199,16 @@ export function pipelineFixture(applicationCount = 1, screeningCount = 0) {
   function cardsIn(stageId: string): Card[] {
     return [...applications.values()]
       .filter((application) => application.stage_id === stageId)
-      .map(({ history: _, automation_runs: _runs, intake: _intake, ...card }) => card)
+      .map(
+        ({
+          history: _,
+          automation_runs: _runs,
+          intake: _intake,
+          distance: _distance,
+          masked_fields: _masked,
+          ...card
+        }) => card,
+      )
       .sort((left, right) => comparePositions(position(left), position(right)));
   }
 
@@ -323,6 +336,8 @@ export function pipelineFixture(applicationCount = 1, screeningCount = 0) {
           ...newCard,
           automation_runs: [],
           intake: null,
+          distance: null,
+          masked_fields: [],
           history: [transition(null, first.id, null, enteredAt)],
         };
         applications.set(created.id, created);
@@ -395,7 +410,16 @@ export function pipelineFixture(applicationCount = 1, screeningCount = 0) {
     if (candidateId && method === "GET") {
       const result = [...applications.values()]
         .filter((application) => application.candidate.id === candidateId)
-        .map(({ history: _, automation_runs: _runs, intake: _intake, ...card }) => card);
+        .map(
+          ({
+            history: _,
+            automation_runs: _runs,
+            intake: _intake,
+            distance: _distance,
+            masked_fields: _masked,
+            ...card
+          }) => card,
+        );
       return Response.json({ items: result } satisfies Schema["CandidateApplications"]);
     }
 

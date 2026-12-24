@@ -29,6 +29,7 @@ import {
   toArguments,
   toFormValues,
   toolVariants,
+  unheldMembers,
 } from "@/lib/mcp";
 
 import { ConfirmAction, type ConfirmRequest } from "./confirm-action";
@@ -124,6 +125,8 @@ function ToolRunner({ tool }: { tool: McpTool }) {
   // `null` while the form is shown; the text of the raw editor otherwise.
   const [raw, setRaw] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
+  // Set when the form was asked for and could not hold the raw arguments.
+  const [refused, setRefused] = useState(false);
 
   const variant = variants.find((candidate) => candidate.id === variantId) ?? variants[0];
   const args = raw === null ? (variant ? toArguments(variant, values) : {}) : parseArguments(raw);
@@ -135,6 +138,8 @@ function ToolRunner({ tool }: { tool: McpTool }) {
   const mutation = useMutation({
     mutationKey,
     gcTime: Number.POSITIVE_INFINITY,
+    // Offline, fail at once: a paused call would be sent on reconnect, after the page was left.
+    networkMode: "always",
     mutationFn: async (callArguments: JsonObject): Promise<Run> => {
       const request = rpcRequest("tools/call", { name: tool.name, arguments: callArguments });
       return { request, response: await sendRpc(request) };
@@ -154,16 +159,35 @@ function ToolRunner({ tool }: { tool: McpTool }) {
   const pending = call?.status === "pending";
   const outcome = call?.data as Run | undefined;
 
+  const unheld = refused && raw !== null && variant && args ? unheldMembers(variant, args) : [];
+
   const toggleRaw = () => {
     if (!variant) {
       return;
     }
     if (raw === null) {
       setRaw(JSON.stringify(toArguments(variant, values), null, 2));
+    } else if (args && unheldMembers(variant, args).length > 0) {
+      setRefused(true);
     } else if (args) {
+      setRefused(false);
       setValues(toFormValues(variant, args));
       setRaw(null);
     }
+  };
+
+  // Like `toggleRaw`, never drops raw text: only the gate's constants change in it, and text that
+  // is not a JSON object keeps its variant.
+  const selectVariant = (id: string) => {
+    if (raw !== null) {
+      const next = variants.find((candidate) => candidate.id === id);
+      if (!args || !next) {
+        return;
+      }
+      setRaw(JSON.stringify({ ...args, ...next.constants }, null, 2));
+    }
+    setVariantId(id);
+    setRefused(false);
   };
 
   const run = () => {
@@ -194,13 +218,7 @@ function ToolRunner({ tool }: { tool: McpTool }) {
       {variants.length > 1 ? (
         <FieldShell testId="mcp-variant" label={t("settings.mcp.playground.gate")}>
           {(control) => (
-            <Select
-              value={variantId}
-              onValueChange={(next) => {
-                setVariantId(next);
-                setRaw(null);
-              }}
-            >
+            <Select value={variantId} onValueChange={selectVariant}>
               <SelectTrigger {...control} className="w-full" data-testid="mcp-variant">
                 <SelectValue />
               </SelectTrigger>
@@ -253,6 +271,16 @@ function ToolRunner({ tool }: { tool: McpTool }) {
           )}
         </FieldShell>
       )}
+      {unheld.length > 0 ? (
+        <ErrorText testId="mcp-raw-unheld">
+          <span>
+            {t("settings.mcp.playground.unheldMembers")}{" "}
+            <span className="font-mono break-all" {...USER_CONTENT}>
+              {unheld.join(", ")}
+            </span>
+          </span>
+        </ErrorText>
+      ) : null}
       <div>
         <Button type="button" onClick={run} disabled={!args || pending} data-testid="mcp-run">
           <Play size={16} strokeWidth={1.75} aria-hidden="true" />

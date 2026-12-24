@@ -1439,7 +1439,7 @@
         },
         "privacy": {
           "read": "Ver a trilha de auditoria e os registros de privacidade",
-          "manage": "Apagar dados pessoais e verificar a cadeia de auditoria de IA"
+          "manage": "Apagar e exportar dados pessoais, registrar solicitações de privacidade e retiradas de consentimento, verificar identidades, cadastrar telefones, enviar códigos de recuperação, definir limites de envio e verificar ou exportar registros de auditoria de IA"
         },
         "sso": {
           "manage": "Gerenciar o login único"
@@ -1968,6 +1968,7 @@
         "required": "(obrigatório)",
         "unset": "Não definido",
         "onePerLine": "Um por linha.",
+        "unheldMembers": "O formulário não comporta alguns membros. Remova-os para voltar ao formulário:",
         "rawToggle": "JSON bruto",
         "rawLabel": "Argumentos (JSON)",
         "gate": "Etapa de decisão",

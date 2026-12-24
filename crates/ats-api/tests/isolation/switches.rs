@@ -61,7 +61,7 @@ use crate::common::{self, AuthApp, TestResponse};
 
 /// The steps of the pass, in order: one documented operation each, its path as documented. A
 /// step's request fills the path's parameters from what the caller's earlier steps created.
-pub const SWITCH_STEPS: [(&str, &str); 100] = [
+pub const SWITCH_STEPS: [(&str, &str); 102] = [
     ("get", "/v1/organization"),
     ("patch", "/v1/organization"),
     ("get", "/v1/me"),
@@ -126,6 +126,15 @@ pub const SWITCH_STEPS: [(&str, &str); 100] = [
     (
         "post",
         "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications",
+    ),
+    // While the job is open.
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/referral-links",
+    ),
+    (
+        "get",
+        "/v1/business-units/{business_unit_id}/referral-links",
     ),
     (
         "post",
@@ -1595,6 +1604,10 @@ async fn switch(
             })),
             200,
         ),
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/referral-links") => {
+            (Auth::Staff, None, 201)
+        }
+        ("get", "/v1/business-units/{business_unit_id}/referral-links") => (Auth::Staff, None, 200),
         _ => panic!("no switch request for {method} {path}"),
     };
 
@@ -1869,6 +1882,21 @@ async fn switch(
             caller.applied = Some(applied);
             caller.application = Some(id.clone());
             stored = Some(("applications", "id", id));
+        }
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/referral-links") => {
+            let id = json["id"].as_str().expect("a referral link ID").to_owned();
+            assert_eq!(json["job_id"], Caller::id(&caller.job, "job"), "{what}");
+            caller.created.insert(id.clone());
+            stored = Some(("referral_links", "id", id));
+        }
+        ("get", "/v1/business-units/{business_unit_id}/referral-links") => {
+            let items = json["items"].as_array().expect("referral links");
+            assert_eq!(items.len(), 1, "exactly the caller's own link: {what}");
+            assert_eq!(
+                items[0]["job"]["id"],
+                Caller::id(&caller.job, "job"),
+                "{what}"
+            );
         }
         (
             "post",

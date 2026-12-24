@@ -399,6 +399,7 @@ fn application(input: ApplicationInput) -> Result<apply::Application, ApiError> 
         notice_version: input.privacy_notice.version,
         notice_sha256: input.privacy_notice.sha256,
         utm_source: input.utm_source,
+        referral_code: input.referral_code,
         honeypot: !input.website.is_empty(),
     })
 }

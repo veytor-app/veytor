@@ -1310,6 +1310,33 @@ pub async fn run(binary: &Binary) -> String {
     assert_eq!(approved.status, 200, "{}", approved.body);
     assert_eq!(approved.body["status"], "open");
 
+    // Referral links (ATS-005 S3): one per job and referrer, and the caller's own list.
+    for (title, status) in [
+        ("the owner creates a referral link to the open job", 201),
+        ("the same request answers with the same link", 200),
+    ] {
+        let link = run
+            .call(
+                title,
+                owner,
+                Method::POST,
+                &format!("{job}/referral-links"),
+                Request::default(),
+            )
+            .await;
+        assert_eq!(link.status, status, "{}", link.body);
+    }
+    let links = run
+        .call(
+            "the owner lists their referral links",
+            owner,
+            Method::GET,
+            &format!("/v1/business-units/{engineering}/referral-links"),
+            Request::default(),
+        )
+        .await;
+    assert_eq!(links.status, 200, "{}", links.body);
+
     let stages = run
         .call(
             "list the job's default pipeline stages",

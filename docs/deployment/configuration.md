@@ -205,6 +205,32 @@ identity digest, encryption, page-token, and provider keys.
 | `SCREENING_REPLY_DAYS` | Days a candidate has to reply before the session expires: 1 to 30, default 7. |
 | `SCREENING_TURN_DEBOUNCE_SECONDS` | Seconds the next question waits for further messages of the same answer: 0 to 60, default 10. |
 
+## Postal codes and distance
+
+An application shows the distance from the candidate to the job when both have a postal code and
+Veytor knows where the codes are. No postal code data ships with Veytor: you supply the file.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `POSTAL_CODES_PATH` | unset | A postal code file in the GeoNames format. Unset: every distance is unknown, and nothing else changes. |
+
+- **Source.** Download the postal code files from
+  <https://download.geonames.org/export/zip/>: one country (`US.zip`, `BR.zip`, and so on) or
+  `allCountries.zip`. Unpack it and point `POSTAL_CODES_PATH` at the `.txt` file. To cover several
+  countries, concatenate their files.
+- **License.** GeoNames data is licensed under
+  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Credit GeoNames
+  (<https://www.geonames.org/>) where your installation credits third-party data.
+- **Loading.** The API reads the file once, at startup, and keeps only the country, the postal code
+  and the coordinates in memory. A configured file that cannot be read stops the startup. Restart
+  the API to load a new file.
+- **Matching.** A code is matched in the form its country stores it: the first five digits of a US
+  ZIP code, a Brazilian CEP as `NNNNN-NNN`, and uppercase with single spaces elsewhere. When a
+  file repeats a code, its first row counts.
+
+The distance is a straight line between the two centroids, not a travel distance. It is shown to
+people and never used in a score.
+
 ## License key
 
 Only the Enterprise build (`veytor-ee`) reads a license.

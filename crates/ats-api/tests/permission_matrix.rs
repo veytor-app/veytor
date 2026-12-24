@@ -600,6 +600,24 @@ fn requirement(
                 ),
             )
         }
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/referral-links") => (
+            Unit(UnitPermission::ReferralsCreate),
+            "POST",
+            "/v1/business-units/{u}/jobs/{pj}/referral-links",
+            None,
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/referral-links") => (
+            Unit(UnitPermission::ReferralsCreate),
+            "GET",
+            "/v1/business-units/{u}/referral-links",
+            None,
+        ),
+        ("get", "/v1/public/organizations/{organization_slug}/feeds/jobs.xml") => (
+            Nothing,
+            "GET",
+            "/v1/public/organizations/nobody/feeds/jobs.xml",
+            None,
+        ),
         // Job requisitions spec §7.6: public, no credential.
         ("get", "/v1/public/organizations/{organization_slug}/jobs") => {
             (Nothing, "GET", "/v1/public/organizations/nobody/jobs", None)

@@ -129,6 +129,8 @@ pub const PROVIDERS: &[&dyn CandidateDataProvider] = &[
     &AiAudit,
     &PortalSignIn,
     &IdentityProofs,
+    // Before the resume parses its profiles are built from.
+    &crate::talent::privacy::PROVIDER,
     // Before the documents and applications its rows refer to.
     &crate::resumes::privacy::PROVIDER,
     &crate::messaging::candidate_data::PROVIDER,
@@ -447,6 +449,7 @@ impl CandidateDataProvider for Candidates {
                         "email": candidate.email,
                         "phone": candidate.phone,
                         "linkedin_url": candidate.linkedin_url,
+                        "postal_code": candidate.postal_code,
                         // The tax ID itself is never stored: the export says only that one is
                         // on file, and of which kind.
                         "tax_id": candidate.tax_id.as_ref().map(|tax_id| json!({

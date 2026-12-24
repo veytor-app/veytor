@@ -60,7 +60,7 @@ pub(crate) async fn anonymize(
 SET full_name = NULL, email = NULL, phone = NULL, phone_digest = NULL,
     phone_revision = phone_revision + (phone IS NOT NULL)::int,
     phone_enrolled_at = NULL, phone_enrollment_seq = NULL, tax_id_kind = NULL, tax_id_digest = NULL,
-    linkedin_url = NULL, country_code = NULL, locale = DEFAULT,
+    linkedin_url = NULL, postal_code = NULL, country_code = NULL, locale = DEFAULT,
     privacy_notice_status = NULL, privacy_notice_outcome = NULL, privacy_notice_due_at = NULL,
     privacy_notice_at = NULL, privacy_notice_address_kind = NULL,
     privacy_notice_address_digest = NULL, privacy_notice_reopened_at = NULL,
@@ -68,6 +68,8 @@ SET full_name = NULL, email = NULL, phone = NULL, phone_digest = NULL,
     privacy_notice_attempt_origin = NULL, privacy_notice_legacy_redelivery = false,
     privacy_notice_claim_id = NULL, privacy_notice_claimed_at = NULL,
     privacy_notice_last_rejected_at_micros = NULL,
+    desired_pay_min_cents = NULL, desired_pay_currency = NULL, desired_pay_period = NULL,
+    desired_contract_types = '{}',
     anonymized_at = to_timestamp($4::float8 / 1000000)
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3 AND anonymized_at IS NULL";
     const DIGEST: &str = "SELECT phone_digest FROM candidates

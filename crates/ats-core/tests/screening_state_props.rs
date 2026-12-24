@@ -294,6 +294,7 @@ impl World {
                 tax_id: None,
                 linkedin_url: None,
                 country_code: None,
+                postal_code: None,
                 locale: None,
             },
             &ValidationContext {
