@@ -197,8 +197,8 @@ macro_rules! application_columns {
 }
 
 /// With a search term the matches are joined to the job's applications once, as one array
-/// against the unique index on the job and the candidate, which holds every column read here.
-/// The matched counts and the page of every stage come from that one set.
+/// against the unique index on the job and the candidate, which holds every column read here
+/// without a scorecard filter. The matched counts and the page of every stage come from that one set.
 macro_rules! found_cte {
     () => {
         concat!(

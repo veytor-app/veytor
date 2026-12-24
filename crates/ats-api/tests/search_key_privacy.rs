@@ -15,6 +15,11 @@ use uuid::Uuid;
 use common::{AuthApp, CapturedLogs, call};
 
 const NAME: &str = "Zo\u{eb} \u{c5}ngstr\u{f6}m-Prob\u{e9}";
+/// The edit's new name, and its folded form.
+const EDITED: &str = "Chlo\u{e9} \u{c5}ngstr\u{f6}m-Prob\u{e9}";
+const EDITED_FOLDED: &str = "chloe angstrom-probe";
+/// What both folded names hold and no stored or shown name spells.
+const NEEDLE: &str = "angstrom-probe";
 const EMAIL: &str = "z.probe@example.test";
 /// What only the folded copy spells: the name lower case and without accents.
 const FOLDED: &str = "zoe angstrom-probe";
@@ -97,7 +102,9 @@ async fn the_folded_copy_reaches_no_response_export_audit_entry_or_log() {
         answers.push(send("GET", uri, None).await);
     }
     answers.push(send("POST", format!("{one}/export"), None).await);
-    answers.push(send("PATCH", one.clone(), Some(json!({"full_name": NAME}))).await);
+    answers.push(send("PATCH", one.clone(), Some(json!({"full_name": EDITED}))).await);
+    let key = testing::system_scalar(&app.pool, "SELECT search_key FROM candidates").await;
+    assert_eq!(key, Some(format!("{EDITED_FOLDED} {EMAIL}")));
 
     // A write that breaks a `CHECK` of `candidates`: PostgreSQL's `DETAIL` prints the row, the
     // stored key included.
@@ -134,15 +141,22 @@ async fn the_folded_copy_reaches_no_response_export_audit_entry_or_log() {
             answer.text
         );
         assert!(
-            !answer.text.to_lowercase().contains(FOLDED),
+            !answer.text.to_lowercase().contains(NEEDLE),
             "{}",
             answer.text
         );
     }
     let audit = testing::snapshot(&app.pool, "audit_logs").await;
-    assert!(audit.len() >= 2, "intake and erasure are audited");
-    assert!(!audit.join("\n").to_lowercase().contains(FOLDED));
+    let audit = audit.join("\n");
+    for action in [
+        "candidate.created",
+        "candidate.updated",
+        "erasure.scheduled",
+    ] {
+        assert!(audit.contains(action), "no {action} entry: {audit}");
+    }
+    assert!(!audit.to_lowercase().contains(NEEDLE));
     let logs = logs.contents();
     assert!(!logs.is_empty());
-    assert!(!logs.to_lowercase().contains(FOLDED), "{logs}");
+    assert!(!logs.to_lowercase().contains(NEEDLE), "{logs}");
 }
