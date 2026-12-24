@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
@@ -45,6 +45,7 @@ export function OfferActions({ unit, job, offer }: { unit: string; job: string; 
   const [comment, setComment] = useState("");
   const [editing, setEditing] = useState(false);
   const [link, setLink] = useState<string>();
+  const shareButton = useRef<HTMLButtonElement>(null);
   const action = useMutation({
     mutationFn: (request: OfferAction) => runOfferAction(unit, offer, request),
     // A refusal means this page may be stale, so both outcomes read the offer again.
@@ -88,6 +89,7 @@ export function OfferActions({ unit, job, offer }: { unit: string; job: string; 
   const button = (name: Confirm, visible: boolean) =>
     visible ? (
       <Button
+        ref={name === "share" ? shareButton : undefined}
         variant={name === "send" ? "default" : "outline"}
         disabled={action.isPending}
         data-testid={`offer-${name}`}
@@ -242,6 +244,7 @@ export function OfferActions({ unit, job, offer }: { unit: string; job: string; 
       </AlertDialog>
       <ShareLinkDialog
         link={link}
+        returnFocus={shareButton}
         close={() => {
           action.reset();
           setLink(undefined);

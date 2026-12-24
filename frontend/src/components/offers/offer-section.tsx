@@ -41,9 +41,8 @@ function Offers({ unit, job, applicationId }: { unit: string; job: string; appli
       <h3 id="offer-section-heading" className="font-display text-sm font-semibold">
         {t("offers.section.title")}
       </h3>
-      {offers.isPending ? (
-        <QueryLoading testId="offer-loading" label={t("offers.loading")} />
-      ) : offers.isError ? (
+      {offers.isPending ? <QueryLoading testId="offer-loading" label={t("offers.loading")} /> : null}
+      {offers.isError ? (
         <QueryError
           error={offers.error}
           testId="offer-load-error"
@@ -51,7 +50,9 @@ function Offers({ unit, job, applicationId }: { unit: string; job: string; appli
           retryLabel={t("offers.retry")}
           onRetry={() => void offers.refetch()}
         />
-      ) : (
+      ) : null}
+      {/* A failed refetch keeps the summary: unmounting it would drop a share link that is shown only once. */}
+      {offers.data ? (
         <>
           {shown ? (
             <OfferSummary key={shown.id} unit={unit} job={job} offer={shown} />
@@ -64,7 +65,7 @@ function Offers({ unit, job, applicationId }: { unit: string; job: string; appli
             <CreateOffer unit={unit} job={job} applicationId={applicationId} />
           ) : null}
         </>
-      )}
+      ) : null}
     </section>
   );
 }

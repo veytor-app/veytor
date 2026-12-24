@@ -3217,6 +3217,7 @@
     },
     "page": {
       "description": "Ofertas da unidade ativa e as que aguardam sua decisão.",
+      "mineDescription": "Ofertas que aguardam sua decisão.",
       "all": "Todas as ofertas",
       "mine": "Minhas aprovações",
       "anyStatus": "Qualquer status",
