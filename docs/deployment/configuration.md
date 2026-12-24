@@ -44,9 +44,10 @@ To replace this key, follow the rotation steps in [Live pipeline boards](#live-p
 
 ## Required by a feature
 
-Storage, email, and the LLM provider are off while `STORAGE_BACKEND`, `EMAIL_BACKEND`, and
-`LLM_PROVIDER` are unset. After you switch one on, a missing or invalid value below stops the
-startup.
+Storage and email are off while `STORAGE_BACKEND` and `EMAIL_BACKEND` are unset. The
+[LLM provider](#llm-provider) differs: an organization can use credentials it stored itself while
+`LLM_PROVIDER` is unset. After you set `STORAGE_BACKEND`, `EMAIL_BACKEND`, or `LLM_PROVIDER`, a
+missing or invalid value below stops the startup.
 
 ### Object storage
 
@@ -81,6 +82,18 @@ the erasure limit plus the reserved connections (7 with their defaults), or the 
 for a loopback host). `SMTP_PORT` overrides the port.
 
 ### LLM provider
+
+By default, each organization stores its own provider credentials, which requires
+[`SECRETS_ENCRYPTION_KEYS`](#stored-secrets), and an organization without them has no LLM
+provider. `LLM_CREDENTIALS_FALLBACK` sets this:
+
+| `LLM_CREDENTIALS_FALLBACK` | An organization without stored credentials uses |
+| :--- | :--- |
+| `none` (default) | Nothing: its AI calls answer as not configured. |
+| `env` | The provider set by the variables below. It is meant for single-company self-hosting. |
+
+Any other value stops the startup. `LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY`, and `LLM_BASE_URL`
+serve organizations only with `env`.
 
 `LLM_PROVIDER` is `openai-compatible`, `anthropic`, `gemini`, or `ollama`. The value `fake` is a
 test provider and is not for production.
