@@ -259,9 +259,10 @@ fn shows(glyph: &Glyph, fills: &[Fill], limits: &mut Vec<HiddenTextLimit>, blank
             .iter()
             .fold(color, |under, (color, alpha)| color.over(under, *alpha))
     };
+    // A paint that is not read is taken to be seen.
     let visible = glyph.paints.iter().any(|paint| {
         paint.alpha >= MIN_OPACITY
-            && paint.color.is_none_or(|color| {
+            && paint.color.filter(|_| !glyph.unread).is_none_or(|color| {
                 veil(color.over(background, paint.alpha)).contrast(veil(background))
                     >= MIN_CONTRAST_RATIO
             })

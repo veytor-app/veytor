@@ -172,6 +172,8 @@ pub(super) enum Backing {
     Mixed,
     /// A group's own shapes are not placed, so contrast is not judged.
     Unjudged,
+    /// A colour that is not read, so contrast is not judged.
+    Unread,
 }
 
 /// A run, or the part of it that falls on one line.
@@ -184,6 +186,8 @@ pub(super) struct Piece {
     pub(super) boxed: bool,
     /// A reader cannot see it, whatever lies under or over it.
     pub(super) hidden: bool,
+    /// How it is painted is not read, so contrast is not judged.
+    pub(super) unread: bool,
     /// `None` is the automatic colour.
     pub(super) paint: Option<Paint>,
     /// The highlight or shading it is drawn on.
@@ -201,6 +205,7 @@ impl Piece {
             level: BODY,
             boxed: false,
             hidden: false,
+            unread: false,
             paint: None,
             shade: None,
             fill: Backing::None,
@@ -222,6 +227,8 @@ pub(super) struct Shape {
     pub(super) wrapped: bool,
     pub(super) color: Option<Rgb>,
     pub(super) alpha: f64,
+    /// A graphic that is not read: it covers nothing, and lying over a line it is a limit.
+    pub(super) unread: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

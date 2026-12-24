@@ -22,6 +22,8 @@ pub(super) struct Drawing<'a, 'input> {
     pub(super) unplaced: bool,
     /// Whether it is a group or a canvas, whose shapes are not placed.
     pub(super) grouped: bool,
+    /// Whether it holds a graphic that is not read, such as a chart or a diagram.
+    pub(super) unread: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -145,6 +147,7 @@ pub(super) fn read<'a, 'input>(
             .filter_map(|axis| named(node, axis))
             .any(|position| !is_placed(position)),
         grouped: false,
+        unread: false,
     };
     for graphic in data.into_iter().flat_map(elements) {
         match graphic.tag_name().name() {
@@ -164,8 +167,8 @@ pub(super) fn read<'a, 'input>(
                         .filter_map(|shape| text_box(shape, area)),
                 );
             }
-            // A chart or a diagram holds no body text.
-            _ => {}
+            // A chart or a diagram holds no body text, but it may lie over some.
+            _ => drawing.unread = true,
         }
     }
     drawing
@@ -206,9 +209,8 @@ fn shape_fill(shape: Node<'_, '_>, theme: &Theme) -> Option<Fill> {
         }
     }
     let reference = named(named(shape, "style")?, "fillRef")?;
-    (reference.attribute("idx") != Some("0"))
-        .then(|| color(reference, theme))
-        .flatten()
+    // A referenced fill whose colour is not read still fills.
+    (reference.attribute("idx") != Some("0")).then(|| color(reference, theme).unwrap_or(opaque))
 }
 
 /// The `DrawingML` colour inside `holder`, with its modifiers.

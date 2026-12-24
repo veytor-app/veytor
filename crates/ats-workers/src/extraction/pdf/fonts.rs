@@ -28,6 +28,8 @@ pub(super) struct GlyphShape {
     pub(super) outline_height: Option<f64>,
     /// The text mapping gives other characters than the glyph shows.
     pub(super) disagrees: bool,
+    /// Its paint is not the page's and is not read, so contrast is not judged.
+    pub(super) unread: bool,
     pub(super) limits: Vec<HiddenTextLimit>,
 }
 
@@ -53,9 +55,19 @@ pub(super) struct Font {
     /// The characters each glyph has in the font's own character map.
     characters: HashMap<u16, Vec<char>>,
     /// Type 3: what each code's procedure paints.
-    paints: Option<HashMap<u32, Painted>>,
+    paints: Option<HashMap<u32, Procedure>>,
+    /// Type 3: whether the em is that of the tallest glyph.
+    scaled_by_tallest: bool,
     /// Type 3: how the font's matrix scales the height of its glyphs.
     height_factor: f64,
+}
+
+/// A Type 3 glyph procedure as far as it is read.
+#[derive(Debug, Clone, Copy)]
+struct Procedure {
+    painted: Painted,
+    /// Whether it sets how it is painted, instead of taking the page's colour.
+    own_paint: bool,
 }
 
 /// What a Type 3 glyph procedure paints.
@@ -111,6 +123,7 @@ impl Font {
             cid_to_gid: None,
             characters: HashMap::new(),
             paints: None,
+            scaled_by_tallest: false,
             height_factor: 1.0,
         };
         if let Some(Object::Stream(map)) = get(dictionary, b"ToUnicode") {
@@ -304,12 +317,18 @@ impl Font {
             .and_then(|r| get(&r, b"XObject"))
             .and_then(|x| x.as_dict().ok().cloned())
             .unwrap_or_default();
-        let is_image = |selected: &[u8]| {
-            matches!(
-                get(&images, selected),
-                Some(Object::Stream(image))
-                    if get(&image.dict, b"Subtype").is_some_and(|s| s.as_name().ok() == Some(b"Image"))
-            )
+        // For an image, whether it is a mask.
+        let image = |selected: &[u8]| match get(&images, selected) {
+            Some(Object::Stream(image))
+                if get(&image.dict, b"Subtype")
+                    .is_some_and(|s| s.as_name().ok() == Some(b"Image")) =>
+            {
+                Some(matches!(
+                    get(&image.dict, b"ImageMask"),
+                    Some(Object::Boolean(true))
+                ))
+            }
+            _ => None,
         };
         let mut paints = HashMap::new();
         let mut tallest = 0.0_f64;
@@ -321,11 +340,12 @@ impl Font {
             };
             let content =
                 Content::decode(&budget.read(&procedure)?).map_err(|_| ExtractError::Unreadable)?;
-            let painted = painted(&content, Matrix([a, b, c, d, 0.0, 0.0]), &is_image);
+            let painted = painted(&content, Matrix([a, b, c, d, 0.0, 0.0]), &image);
             if let Painted::Height(height) = painted {
                 tallest = tallest.max(height);
             }
-            paints.insert(*code, painted);
+            let own_paint = own_paint(&content, &image);
+            paints.insert(*code, Procedure { painted, own_paint });
         }
         // The height of an em in text space: that of a thousand units, as an ordinary font
         // has, or of the tallest glyph when the font's units are finer than that. The box the
@@ -337,6 +357,7 @@ impl Font {
             0.0
         };
         self.height_factor = em.max(tallest);
+        self.scaled_by_tallest = tallest > em;
         self.paints = Some(paints);
         Ok(())
     }
@@ -377,8 +398,17 @@ impl Font {
         let blank = text.chars().all(char::is_whitespace);
         let shown = named.or(mapped).and_then(|text| text.chars().next());
         let mut outline = shown.and_then(|character| self.outline(None, name, character));
+        let mut unread = false;
         if let Some(paints) = &self.paints {
-            match paints.get(&code).copied().unwrap_or(Painted::Nothing) {
+            let procedure = paints.get(&code).copied();
+            unread = procedure.is_some_and(|procedure| procedure.own_paint);
+            // A height over an em no file declares says nothing of a sign that is not judged.
+            let unmeasured =
+                self.scaled_by_tallest && text.chars().any(|c| !has_x_height(c) && !is_flat(c));
+            if unread || unmeasured {
+                limits.push(HiddenTextLimit::UnreadConstruct);
+            }
+            match procedure.map_or(Painted::Nothing, |procedure| procedure.painted) {
                 Painted::Height(height) => outline = Some(Some(height)),
                 Painted::Nothing | Painted::Unchecked if !blank => {
                     limits.push(HiddenTextLimit::Type3NoPaint);
@@ -386,7 +416,9 @@ impl Font {
                 Painted::Nothing | Painted::Unchecked => {}
             }
         }
-        self.shape(code, text, disagrees, limits, outline)
+        let mut shape = self.shape(code, text, disagrees, limits, outline);
+        shape.unread = unread;
+        shape
     }
 
     fn composite_glyph(&self, code: u32) -> GlyphShape {
@@ -439,6 +471,7 @@ impl Font {
             // Punctuation is small in every font.
             outline_height: outline.flatten().filter(|_| text.chars().all(has_x_height)),
             disagrees,
+            unread: false,
             limits,
         }
     }
@@ -489,7 +522,7 @@ impl Font {
 
 /// Measures what a glyph procedure paints: how far its paths and images reach at right angles
 /// to the baseline, after the font's matrix.
-fn painted(content: &Content, font: Matrix, is_image: &dyn Fn(&[u8]) -> bool) -> Painted {
+fn painted(content: &Content, font: Matrix, image: &dyn Fn(&[u8]) -> Option<bool>) -> Painted {
     let [a, b, ..] = font.0;
     let along = a.hypot(b);
     let upward = |point: Point| {
@@ -566,13 +599,13 @@ fn painted(content: &Content, font: Matrix, is_image: &dyn Fn(&[u8]) -> bool) ->
             }
             "n" => path = None,
             operator @ ("BI" | "Do") => {
-                let image = operator == "BI"
+                let is_image = operator == "BI"
                     || operation
                         .operands
                         .first()
                         .and_then(|selected| selected.as_name().ok())
-                        .is_some_and(is_image);
-                if image {
+                        .is_some_and(|selected| image(selected).is_some());
+                if is_image {
                     for point in ctm.quad(0.0, 0.0, 1.0, 1.0) {
                         reach(&mut marks, upward(point));
                     }
@@ -589,6 +622,42 @@ fn painted(content: &Content, font: Matrix, is_image: &dyn Fn(&[u8]) -> bool) ->
         Some((low, high)) => Painted::Height(high - low),
         None => Painted::Nothing,
     }
+}
+
+/// Whether a procedure decides how it is painted: it has no `d1`, which would give it the
+/// page's colour, and sets a colour, a graphics state or a clip, or paints an image in the
+/// image's own colours.
+fn own_paint(content: &Content, image: &dyn Fn(&[u8]) -> Option<bool>) -> bool {
+    let operations = &content.operations;
+    !operations
+        .iter()
+        .any(|operation| operation.operator == "d1")
+        && operations
+            .iter()
+            .any(|operation| match operation.operator.as_str() {
+                "g" | "G" | "rg" | "RG" | "k" | "K" | "cs" | "CS" | "sc" | "SC" | "scn" | "SCN"
+                | "gs" | "W" | "W*" => true,
+                "Do" => operation
+                    .operands
+                    .first()
+                    .and_then(|selected| selected.as_name().ok())
+                    .is_some_and(|selected| image(selected) == Some(false)),
+                "BI" => !operation.operands.iter().any(|operand| {
+                    operand.as_stream().is_ok_and(|stream| {
+                        [b"IM".as_slice(), b"ImageMask"]
+                            .iter()
+                            .any(|key| matches!(stream.dict.get(key), Ok(Object::Boolean(true))))
+                    })
+                }),
+                _ => false,
+            })
+}
+
+/// A blank or punctuation, which is small in every font.
+fn is_flat(character: char) -> bool {
+    character.is_whitespace()
+        || character.is_ascii_punctuation()
+        || matches!(u32::from(character), 0xA1..=0xBF | 0x2000..=0x206F | 0x3000..=0x303F)
 }
 
 /// Whether a character stands at least as high as a Latin lower case letter in an ordinary

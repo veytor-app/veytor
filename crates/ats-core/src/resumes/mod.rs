@@ -58,6 +58,7 @@ stored_names! {
         EmbeddedFont = "embedded_font",
         UnplacedLine = "unplaced_line",
         Photo = "photo",
+        UnreadConstruct = "unread_construct",
     }
     /// `candidate_documents.channel` (§5.1a).
     DocumentChannel {

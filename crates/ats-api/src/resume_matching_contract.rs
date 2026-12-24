@@ -85,6 +85,7 @@ pub enum HiddenTextLimitCode {
     EmbeddedFont,
     UnplacedLine,
     Photo,
+    UnreadConstruct,
 }
 
 /// What the inbound relay reported about a message.

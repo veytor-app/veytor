@@ -19,8 +19,8 @@ mod table;
 use compat::elements;
 use drawing::{Drawing, Fill, TextBox};
 use layout::{Align, Backing, Depth, Flow, Item, Line, Lines, Piece, Section, Shape};
-use package::{Package, target};
-use paint::{BLACK, Paint, Rgb, Shade, Stop, Theme, WHITE};
+use package::{Package, has_lookalike, target};
+use paint::{BLACK, Effect, Paint, Rgb, Shade, Stop, Theme, WHITE};
 use table::{Condition, Look, TableShading};
 
 use super::ExtractError;
@@ -60,8 +60,8 @@ const W14: &str = "http://schemas.microsoft.com/office/word/2010/wordml";
 
 pub fn extract(bytes: &[u8]) -> Result<Extraction, ExtractError> {
     let mut package = Package::open(bytes)?;
-    let main = package.relationships("")?;
-    let main = target(&main, "officeDocument").ok_or(ExtractError::Unreadable)?;
+    let roots = package.relationships("")?;
+    let main = target(&roots, "officeDocument").ok_or(ExtractError::Unreadable)?;
     let document = package.part(main)?;
     let document = document.ok_or(ExtractError::Unreadable)?;
     let related = package.relationships(main)?;
@@ -106,13 +106,20 @@ pub fn extract(bytes: &[u8]) -> Result<Extraction, ExtractError> {
     let settings_shown = settings
         .as_ref()
         .is_some_and(|settings| child(settings.root_element(), "displayBackgroundShape").is_some());
+    let unread_page = settings_shown && is_page_unread(document.root_element(), &theme);
     let page = Some(())
         .filter(|()| settings_shown)
         .and_then(|_| page_background(document.root_element(), &theme))
         .unwrap_or(WHITE);
     let picture_page =
         settings_shown && child(document.root_element(), "background").is_some_and(has_elements);
-    let page = (!picture_page).then_some(page);
+    let page = if picture_page {
+        Backing::Mixed
+    } else if unread_page {
+        Backing::Unread
+    } else {
+        Backing::Uniform(page)
+    };
 
     let body = child(document.root_element(), "body").ok_or(ExtractError::Unreadable)?;
     let sections = sections(body);
@@ -133,6 +140,9 @@ pub fn extract(bytes: &[u8]) -> Result<Extraction, ExtractError> {
         characters: 0,
         unchecked: Vec::new(),
     };
+    if has_lookalike(&roots) || has_lookalike(&related) {
+        reader.unread();
+    }
     reader.blocks(body, &mut flow, None, 0)?;
     if fonts
         .as_deref()
@@ -156,6 +166,18 @@ fn note(limits: &mut Vec<HiddenTextLimit>, limit: HiddenTextLimit) {
     if !limits.contains(&limit) {
         limits.push(limit);
     }
+}
+
+fn is_page_unread(root: Node<'_, '_>, theme: &Theme) -> bool {
+    child(root, "background").is_some_and(|background| {
+        theme.is_unread(value(background, "themeColor"))
+            || value(background, "color").is_some_and(is_unknown_color)
+    })
+}
+
+/// A colour value that is neither `auto` nor six hexadecimal digits.
+fn is_unknown_color(color: &str) -> bool {
+    color != "auto" && Rgb::parse(color).is_none()
 }
 
 fn has_elements(node: Node<'_, '_>) -> bool {
@@ -210,7 +232,7 @@ fn sections(body: Node<'_, '_>) -> Vec<Section> {
 fn emit(
     items: &[Item],
     shapes: &[Shape],
-    page: Option<Rgb>,
+    page: Backing,
     mut unchecked: Vec<HiddenTextLimit>,
 ) -> Result<Extraction, ExtractError> {
     let mut text = Collector::default();
@@ -220,6 +242,9 @@ fn emit(
                 let background = background(piece, shapes, page);
                 let shown = shows(piece, shapes, background);
                 if shown && !piece.text.trim().is_empty() {
+                    if piece.unread || background == Backing::Unread {
+                        note(&mut unchecked, HiddenTextLimit::UnreadConstruct);
+                    }
                     if background == Backing::Mixed {
                         note(&mut unchecked, HiddenTextLimit::PictureBackground);
                     }
@@ -259,15 +284,17 @@ fn meeting<'a>(piece: &'a Piece, shapes: &'a [Shape]) -> impl Iterator<Item = &'
 /// The limits the shapes around a visible line bring.
 fn limits_at(piece: &Piece, shapes: &[Shape]) -> impl Iterator<Item = HiddenTextLimit> {
     let above = || meeting(piece, shapes).filter(|shape| shape.level > piece.level);
-    let picture = above().any(|shape| shape.color.is_none());
+    let picture = above().any(|shape| !shape.unread && shape.color.is_none());
+    let unread = above().any(|shape| shape.unread);
     let buried = piece.line.buried(
         above()
-            .filter(|shape| shape.alpha >= COVERS)
+            .filter(|shape| !shape.unread && shape.alpha >= COVERS)
             .map(|shape| shape.area),
     );
     [
         picture.then_some(HiddenTextLimit::PictureBackground),
         buried.then_some(HiddenTextLimit::MultiShapeCover),
+        unread.then_some(HiddenTextLimit::UnreadConstruct),
     ]
     .into_iter()
     .flatten()
@@ -275,20 +302,28 @@ fn limits_at(piece: &Piece, shapes: &[Shape]) -> impl Iterator<Item = HiddenText
 
 /// What `piece` is drawn on: the page, then every shape under it in z order, then the fill of
 /// its text box, then its highlight or shading.
-fn background(piece: &Piece, shapes: &[Shape], page: Option<Rgb>) -> Backing {
+fn background(piece: &Piece, shapes: &[Shape], page: Backing) -> Backing {
     if let Some(shade) = piece.shade {
-        return shade.map_or(Backing::Mixed, Backing::Uniform);
+        return match shade {
+            Shade::Color(color) => Backing::Uniform(color),
+            Shade::Pattern => Backing::Mixed,
+            Shade::Unread => Backing::Unread,
+        };
     }
-    if piece.fill == Backing::Unjudged {
-        return Backing::Unjudged;
+    if matches!(piece.fill, Backing::Unjudged | Backing::Unread) {
+        return piece.fill;
     }
+    let of_page = match page {
+        Backing::Uniform(color) => Some(color),
+        _ => None,
+    };
     let mut under: Vec<&Shape> = meeting(piece, shapes)
         .filter(|shape| shape.level < piece.level)
         .collect();
     under.sort_by_key(|shape| shape.level);
     let below = under
         .into_iter()
-        .fold(page, |below, shape| match shape.color {
+        .fold(of_page, |below, shape| match shape.color {
             None if shape.alpha > 0.0 => None,
             Some(color) if shape.area.contains(piece.line) => {
                 if shape.alpha >= 1.0 {
@@ -299,6 +334,10 @@ fn background(piece: &Piece, shapes: &[Shape], page: Option<Rgb>) -> Backing {
             }
             _ => below,
         });
+    // An unread page shows wherever nothing opaque lies on it.
+    if page == Backing::Unread && below.is_none() && piece.fill == Backing::None {
+        return Backing::Unread;
+    }
     match piece.fill {
         Backing::Uniform(color) => Backing::Uniform(color),
         Backing::Translucent(color, alpha) => below.map_or(Backing::Mixed, |below| {
@@ -316,12 +355,17 @@ fn shows(piece: &Piece, shapes: &[Shape], background: Backing) -> bool {
         return false;
     }
     let mut veils: Vec<&Shape> = meeting(piece, shapes)
-        .filter(|shape| shape.level > piece.level && shape.area.contains(piece.line))
+        .filter(|shape| {
+            !shape.unread && shape.level > piece.level && shape.area.contains(piece.line)
+        })
         .collect();
     if veils.iter().any(|shape| shape.alpha >= COVERS) {
         return false;
     }
     veils.sort_by_key(|shape| shape.level);
+    if piece.unread {
+        return true;
+    }
     let Backing::Uniform(background) = background else {
         return piece
             .paint
@@ -394,10 +438,19 @@ fn shading(properties: Option<Node<'_, '_>>, theme: &Theme) -> Option<Layer> {
         return Some(None);
     }
     if is_pattern(shade) && value(shade, "val") != Some("solid") {
-        return Some(Some(None));
+        return Some(Some(Shade::Pattern));
     }
     // A solid pattern paints its colour over the whole fill.
-    if value(shade, "val") == Some("solid") {
+    let solid = value(shade, "val") == Some("solid");
+    let (named, literal) = if solid {
+        ("themeColor", "color")
+    } else {
+        ("themeFill", "fill")
+    };
+    if theme.is_unread(value(shade, named)) || value(shade, literal).is_some_and(is_unknown_color) {
+        return Some(Some(Shade::Unread));
+    }
+    if solid {
         return theme
             .resolve(
                 value(shade, "themeColor"),
@@ -406,7 +459,7 @@ fn shading(properties: Option<Node<'_, '_>>, theme: &Theme) -> Option<Layer> {
             )
             .or_else(|| value(shade, "color").and_then(Rgb::parse))
             .or(Some(BLACK))
-            .map(|color| Some(Some(color)));
+            .map(|color| Some(Shade::Color(color)));
     }
     let fill = theme
         .resolve(
@@ -415,15 +468,82 @@ fn shading(properties: Option<Node<'_, '_>>, theme: &Theme) -> Option<Layer> {
             value(shade, "themeFillShade"),
         )
         .or_else(|| value(shade, "fill").and_then(Rgb::parse));
-    Some(fill.map(Some))
+    Some(fill.map(Shade::Color))
 }
 
 /// A `w14` text effect of a properties element.
-fn text_effect(properties: Node<'_, '_>, name: &str, theme: &Theme) -> Option<Paint> {
+fn text_effect(properties: Node<'_, '_>, name: &str, theme: &Theme) -> Option<Effect> {
     elements(properties)
         .into_iter()
         .find(|node| node.has_tag_name((W14, name)))
-        .and_then(|node| paint::effect(node, theme))
+        .map(|node| paint::effect(node, theme))
+}
+
+/// The run properties that are read, and those that change nothing about whether text is
+/// seen.
+const RUN_PROPERTIES: &[&str] = &[
+    "rStyle",
+    "rFonts",
+    "b",
+    "bCs",
+    "i",
+    "iCs",
+    "caps",
+    "smallCaps",
+    "strike",
+    "dstrike",
+    "noProof",
+    "snapToGrid",
+    "vanish",
+    "specVanish",
+    "color",
+    "spacing",
+    "w",
+    "kern",
+    "sz",
+    "szCs",
+    "highlight",
+    "u",
+    "shd",
+    "vertAlign",
+    "rtl",
+    "cs",
+    "em",
+    "lang",
+    "eastAsianLayout",
+    "webHidden",
+    "fitText",
+    "rPrChange",
+    "ins",
+    "del",
+    "moveFrom",
+    "moveTo",
+    "oMath",
+];
+const EFFECT_PROPERTIES: &[&str] = &[
+    "textFill",
+    "textOutline",
+    "ligatures",
+    "numForm",
+    "numSpacing",
+    "stylisticSets",
+    "cntxtAlts",
+];
+
+/// Whether a properties element holds something that can change how text is seen and is not
+/// handled.
+fn is_unhandled(property: Node<'_, '_>) -> bool {
+    let tag = property.tag_name();
+    let known = match tag.namespace() {
+        Some(W) => RUN_PROPERTIES,
+        Some(W14) => EFFECT_PROPERTIES,
+        _ => &[],
+    };
+    !known.contains(&tag.name())
+        && !matches!(
+            value(property, "val"),
+            Some("0" | "false" | "off" | "none" | "nil")
+        )
 }
 
 /// The run properties the rules judge, each absent until some level sets it.
@@ -443,6 +563,8 @@ struct RunProperties {
     shade: Option<Layer>,
     text_fill: Option<Paint>,
     text_outline: Option<Paint>,
+    /// Whether some level paints in a way that is not read.
+    unread: bool,
     /// The fonts of Latin and of other text: `w:ascii` and `w:hAnsi`.
     fonts: [Option<String>; 2],
     /// `w:spacing`, in twips.
@@ -460,7 +582,23 @@ impl RunProperties {
                 .map(|node| !matches!(value(node, "val"), Some("0" | "false" | "off")))
         };
         let number = |name| of(name).and_then(|v| v.trim_end_matches('%').parse::<f64>().ok());
+        let text_fill = text_effect(properties, "textFill", theme);
+        let text_outline = text_effect(properties, "textOutline", theme);
+        let unread = elements(properties).into_iter().any(is_unhandled)
+            || ["sz", "szCs", "w", "spacing"]
+                .into_iter()
+                .any(|name| of(name).is_some() && number(name).is_none())
+            || of("highlight").is_some_and(|name| name != "none" && Rgb::highlight(name).is_none())
+            || child(properties, "color").is_some_and(|color| {
+                theme.is_unread(value(color, "themeColor"))
+                    || value(color, "val").is_some_and(is_unknown_color)
+            })
+            || [&text_fill, &text_outline]
+                .into_iter()
+                .flatten()
+                .any(|effect| effect.unread);
         Self {
+            unread,
             vanish: toggle("vanish"),
             spec_vanish: toggle("specVanish"),
             color: child(properties, "color").map(|color| {
@@ -479,8 +617,8 @@ impl RunProperties {
             scale_percent: number("w"),
             highlight: of("highlight").map(Rgb::highlight),
             shade: shading(Some(properties), theme),
-            text_fill: text_effect(properties, "textFill", theme),
-            text_outline: text_effect(properties, "textOutline", theme),
+            text_fill: text_fill.and_then(|effect| effect.paint),
+            text_outline: text_outline.and_then(|effect| effect.paint),
             fonts: ["ascii", "hAnsi"].map(|slot| {
                 child(properties, "rFonts")
                     .and_then(|fonts| value(fonts, slot))
@@ -493,6 +631,7 @@ impl RunProperties {
     /// `self` with every property `over` sets.
     fn then(self, over: &Self) -> Self {
         Self {
+            unread: self.unread || over.unread,
             vanish: over.vanish.or(self.vanish),
             spec_vanish: over.spec_vanish.or(self.spec_vanish),
             color: over.color.or(self.color),
@@ -795,6 +934,12 @@ struct Reader<'a> {
 }
 
 impl Reader<'_> {
+    /// Notes a construct that can change how text is seen and is not read (§6.2). The text
+    /// is kept.
+    fn unread(&mut self) {
+        note(&mut self.unchecked, HiddenTextLimit::UnreadConstruct);
+    }
+
     /// What the style of a table gives its cells.
     fn table_style(&self, table: Node<'_, '_>) -> Table {
         let properties = child(table, "tblPr");
@@ -1245,10 +1390,11 @@ impl Reader<'_> {
         let shade = effective
             .highlight
             .flatten()
-            .map(Some)
+            .map(Shade::Color)
             .or(effective.shade.flatten())
             .or(open.paragraph.shade);
         let paint = effective.paint();
+        let unread = effective.unread;
         let (level, boxed, fill) = (flow.level, flow.boxed, flow.fill);
         let piece = |hidden: bool| {
             let paint = paint.clone();
@@ -1257,6 +1403,7 @@ impl Reader<'_> {
                 level,
                 boxed,
                 hidden,
+                unread,
                 paint: paint.clone(),
                 shade,
                 fill,
@@ -1283,6 +1430,39 @@ impl Reader<'_> {
                     .unwrap_or(char::REPLACEMENT_CHARACTER);
                 (&*symbol.encode_utf8(&mut buffer), true)
             } else {
+                // What else a run holds paints nothing over text.
+                let silent = [
+                    "rPr",
+                    "instrText",
+                    "delInstrText",
+                    "delText",
+                    "fldChar",
+                    "lastRenderedPageBreak",
+                    "noBreakHyphen",
+                    "softHyphen",
+                    "footnoteReference",
+                    "endnoteReference",
+                    "footnoteRef",
+                    "endnoteRef",
+                    "annotationRef",
+                    "commentReference",
+                    "separator",
+                    "continuationSeparator",
+                    "pgNum",
+                    "ptab",
+                    "dayShort",
+                    "dayLong",
+                    "monthShort",
+                    "monthLong",
+                    "yearShort",
+                    "yearLong",
+                ];
+                if !silent.iter().any(|name| is_w(content, name))
+                    && !is_w(content, "drawing")
+                    && !is_w(content, "pict")
+                {
+                    self.unread();
+                }
                 if is_w(content, "drawing") {
                     self.drawing(content, open, flow);
                 } else if is_w(content, "pict") {
@@ -1340,6 +1520,7 @@ impl Reader<'_> {
                 text_boxes,
                 unplaced,
                 grouped,
+                unread,
             } = drawing::read(node, flow, &self.theme);
             if unplaced {
                 note(&mut self.unchecked, HiddenTextLimit::UnplacedLine);
@@ -1352,6 +1533,19 @@ impl Reader<'_> {
                     wrapped: !anchor.overlaps,
                     color: fill.color,
                     alpha: fill.alpha,
+                    unread: false,
+                });
+            }
+            if let Some(anchor) = anchor.filter(|anchor| unread && anchor.overlaps) {
+                // Behind the text it is a background of no one colour, as a picture is.
+                self.shapes.push(Shape {
+                    page: flow.page,
+                    area,
+                    level: anchor.level(),
+                    wrapped: false,
+                    color: None,
+                    alpha: 1.0,
+                    unread: true,
                 });
             }
             // An anchored box is a layer of its own; an inline one stays in the text's.

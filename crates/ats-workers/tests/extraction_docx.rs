@@ -993,3 +993,154 @@ fn a_table_style_formats_the_runs_of_its_cells() {
         "Head\nBody\nAfter"
     );
 }
+
+/// The paragraphs of `body`, with `scheme` as the only colours of the theme when it is given.
+fn read_with_scheme(scheme: Option<&str>, background: &str, body: &str) -> docx::Extraction {
+    let document = format!(
+        r#"<w:document xmlns:w="{W}" {NAMESPACES} {DRAWING} xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart">{background}<w:body>{body}</w:body></w:document>"#
+    );
+    let settings = format!(r#"<w:settings xmlns:w="{W}"><w:displayBackgroundShape/></w:settings>"#);
+    let theme = scheme.map(|scheme| {
+        format!(
+            r#"<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:themeElements><a:clrScheme name="t">{scheme}</a:clrScheme></a:themeElements></a:theme>"#
+        )
+    });
+    let mut parts = vec![
+        ("word/document.xml", document.as_str()),
+        ("word/settings.xml", settings.as_str()),
+    ];
+    if let Some(theme) = &theme {
+        parts.push(("word/theme/theme1.xml", theme));
+    }
+    docx::extract(&package(&parts)).unwrap()
+}
+
+/// `Secret` is kept and the document gets the limit of a construct that is not read.
+fn assert_unread(extraction: &docx::Extraction, case: &str) {
+    assert_eq!(extraction.source_text, "Secret", "{case}");
+    assert!(
+        extraction
+            .unchecked
+            .contains(&(1, HiddenTextLimit::UnreadConstruct)),
+        "{case}: {:?}",
+        extraction.unchecked
+    );
+}
+
+#[test]
+fn a_text_effect_colour_that_cannot_be_resolved_keeps_its_text() {
+    let scheme = r#"<w14:schemeClr w14:val="accent1"/>"#;
+    for effect in [
+        format!("<w14:textFill><w14:solidFill>{scheme}</w14:solidFill></w14:textFill>"),
+        format!(
+            r#"<w14:textFill><w14:gradFill><w14:gsLst><w14:gs w14:pos="0">{scheme}</w14:gs></w14:gsLst><w14:lin w14:ang="0"/></w14:gradFill></w14:textFill>"#
+        ),
+        r#"<w14:textFill><w14:other/></w14:textFill>"#.to_owned(),
+        r#"<w14:textFill><w14:solidFill><w14:srgbClr w14:val="000000"><w14:satMod w14:val="5"/></w14:srgbClr></w14:solidFill></w14:textFill>"#.to_owned(),
+    ] {
+        let extraction = read_with_scheme(None, "", &paragraph(&run(&effect, "Secret")));
+        assert_unread(&extraction, &effect);
+    }
+}
+
+#[test]
+fn a_theme_colour_of_another_kind_is_a_limit_where_it_is_used() {
+    let scheme = r#"<a:accent1><a:prstClr val="white"/></a:accent1>"#;
+    let themed = r#"<w:color w:val="000000" w:themeColor="accent1"/>"#;
+    let shaded = r#"<w:shd w:val="clear" w:fill="000000" w:themeFill="accent1"/>"#;
+    for (background, properties) in [
+        ("", themed.to_owned()),
+        ("", format!(r#"<w:color w:val="FFFFFF"/>{shaded}"#)),
+        (
+            r#"<w:background w:color="000000" w:themeColor="accent1"/>"#,
+            r#"<w:color w:val="FFFFFF"/>"#.to_owned(),
+        ),
+    ] {
+        let body = paragraph(&run(&properties, "Secret"));
+        let extraction = read_with_scheme(Some(scheme), background, &body);
+        assert_unread(&extraction, &properties);
+    }
+    let unused = read_with_scheme(Some(scheme), "", &paragraph(&run("", "Secret")));
+    assert!(unused.unchecked.is_empty(), "{:?}", unused.unchecked);
+}
+
+#[test]
+fn a_graphic_that_is_not_read_is_a_limit_over_a_line() {
+    let chart = r#"<c:chart/>"#;
+    let text = paragraph(&run("", "Secret"));
+    let over = text.clone() + &paragraph(&band(0, 600, chart));
+    assert_unread(&read_with_scheme(None, "", &over), "in front");
+    let wrapped = text.clone()
+        + &paragraph(&band(0, 600, chart).replace("<wp:wrapNone/>", "<wp:wrapSquare/>"));
+    let inline = text.clone()
+        + &paragraph(
+            r#"<w:r><w:drawing><wp:inline><wp:extent cx="1000" cy="1000"/><a:graphic><a:graphicData><c:chart/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>"#,
+        );
+    let apart = text + &paragraph(&anchored(0, (1000, 9000), (100, 100), chart));
+    for body in [wrapped, inline, apart] {
+        let extraction = read_with_scheme(None, "", &body);
+        assert!(extraction.unchecked.is_empty(), "{body}");
+    }
+}
+
+#[test]
+fn a_construct_the_reader_does_not_handle_keeps_its_text_with_a_limit() {
+    let white = r#"<w:color w:val="FFFFFF"/>"#;
+    for properties in [
+        format!("{white}<w:outline/>"),
+        format!(r#"{white}<w:position w:val="24"/>"#),
+        r#"<w:color w:val="red"/>"#.to_owned(),
+        r#"<w:sz w:val="large"/>"#.to_owned(),
+        format!(r#"{white}<w:highlight w:val="plaid"/>"#),
+    ] {
+        let extraction = read_with_scheme(None, "", &paragraph(&run(&properties, "Secret")));
+        assert_unread(&extraction, &properties);
+    }
+    let object = paragraph(&(run("", "Secret") + "<w:r><w:object/></w:r>"));
+    assert_unread(&read_with_scheme(None, "", &object), "object");
+
+    let lookalike = relationships(&[("styles", "styles.xml", "")])
+        .replace("schemas.openxmlformats.org/officeDocument", "example.org");
+    let main = document(&paragraph(&run("", "Secret")));
+    let bytes = package(&[
+        ("word/document.xml", &main),
+        ("word/_rels/document.xml.rels", &lookalike),
+    ]);
+    assert_unread(&docx::extract(&bytes).unwrap(), "relationship");
+}
+
+/// The parts and properties an ordinary file has bring no warning.
+#[test]
+fn an_ordinary_document_has_no_limit() {
+    let properties = r#"<w:b/><w:i w:val="0"/><w:kern w:val="2"/><w:lang w:val="en-US"/><w:outline w:val="0"/><w:noProof/><w14:ligatures w14:val="standard"/>"#;
+    let body = format!(
+        r#"<w:hyperlink><w:r><w:rPr>{properties}</w:rPr><w:lastRenderedPageBreak/><w:t>Secret</w:t></w:r></w:hyperlink>"#
+    );
+    let main = document(&paragraph(&body)).replace(
+        "<w:document ",
+        r#"<w:document xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" "#,
+    );
+    let rels = relationships(&[
+        ("webSettings", "webSettings.xml", ""),
+        ("customXml", "../customXml/item1.xml", ""),
+        (
+            "hyperlink",
+            "https://example.org",
+            r#"TargetMode="External""#,
+        ),
+    ]);
+    let bytes = package(&[
+        ("word/document.xml", &main),
+        ("word/_rels/document.xml.rels", &rels),
+        ("word/webSettings.xml", "<a/>"),
+        ("customXml/item1.xml", "<a/>"),
+        ("docProps/core.xml", "<a/>"),
+    ]);
+    let extraction = docx::extract(&bytes).unwrap();
+    assert_eq!(extraction.source_text, "Secret");
+    assert!(
+        extraction.unchecked.is_empty(),
+        "{:?}",
+        extraction.unchecked
+    );
+}

@@ -899,9 +899,12 @@ fn type3(document: &mut Document) -> lopdf::Dictionary {
         ("Speck", "0 0 500 10 re f"),
         (
             "Bitmap",
-            "q 500 0 0 700 0 0 cm BI /W 1 /H 1 /CS /G /BPC 8 ID \0 EI Q",
+            "500 0 0 0 500 700 d1 q 500 0 0 700 0 0 cm BI /W 1 /H 1 /CS /G /BPC 8 ID \0 EI Q",
         ),
-        ("Picture", "q 500 0 0 700 0 0 cm /Dot Do Q"),
+        (
+            "Picture",
+            "500 0 0 0 500 700 d1 q 500 0 0 700 0 0 cm /Dot Do Q",
+        ),
         ("Nested", "/Shape Do"),
     ]
     .into_iter()
@@ -1015,4 +1018,140 @@ fn indirect_kinds_widths_names_and_colour_spaces_are_followed() {
     assert_eq!(renamed.hidden_text, "a");
     let white = read(&format!("{SEEN}/Grey cs 1 sc {SECRET}"));
     assert_eq!(white.hidden_text, "Secret");
+}
+
+/// Type 3 fonts: `/Own` paints `a` in its own white, `/Stencil` takes the page's colour, and
+/// `/Stretched` has a Han character beside an unused glyph a hundred times as high.
+fn coloured_type3(document: &mut Document) -> lopdf::Dictionary {
+    let mut named = lopdf::Dictionary::new();
+    for (name, glyphs) in [
+        (
+            "Own",
+            [("a", "500 0 d0 1 g 0 0 500 700 re f"), ("b", "500 0 d0")],
+        ),
+        (
+            "Stencil",
+            [
+                ("a", "500 0 0 0 500 700 d1 0 0 500 700 re f"),
+                ("b", "500 0 d0"),
+            ],
+        ),
+        (
+            "Stretched",
+            [
+                ("uni4E00", "0 0 500 700 re f"),
+                ("uni4E01", "0 0 500 100000 re f"),
+            ],
+        ),
+    ] {
+        let mut procedures = lopdf::Dictionary::new();
+        for (glyph, content) in glyphs {
+            let content = Stream::new(dictionary! {}, content.as_bytes().to_vec());
+            procedures.set(glyph, document.add_object(content));
+        }
+        let names = glyphs.map(|(glyph, _)| Object::Name(glyph.into()));
+        let font = dictionary! {
+            "Type" => "Font", "Subtype" => "Type3",
+            "FontMatrix" => vec![Object::Real(0.001), 0.into(), 0.into(), Object::Real(0.001),
+                0.into(), 0.into()],
+            "Encoding" => dictionary! { "Differences" => [vec![97.into()], names.to_vec()].concat() },
+            "CharProcs" => procedures,
+        };
+        named.set(name, document.add_object(font));
+    }
+    dictionary! {
+        "Font" => named,
+        "ExtGState" => dictionary! {
+            "Plain" => dictionary! { "Type" => "ExtGState", "OP" => false, "TR2" => "Default" },
+            "Curve" => dictionary! { "TR" => dictionary! { "FunctionType" => 2 } },
+            "Worded" => dictionary! { "ca" => "half" },
+        },
+    }
+}
+
+fn kept_and_limits(content: &str) -> (String, Vec<HiddenTextLimit>) {
+    let extraction = pdf::extract(&document(&[content], coloured_type3)).unwrap();
+    let limits = extraction
+        .unchecked
+        .iter()
+        .map(|(_, limit)| *limit)
+        .collect();
+    (extraction.source_text, limits)
+}
+
+#[test]
+fn a_type3_glyph_that_sets_its_own_paint_is_kept_with_a_limit() {
+    let unread = vec![HiddenTextLimit::UnreadConstruct];
+    let on_white = format!("{SEEN}BT /Own 12 Tf 72 600 Td (a) Tj ET");
+    assert_eq!(
+        kept_and_limits(&on_white),
+        ("Seen\na".to_owned(), unread.clone())
+    );
+    // Readable: white on black, whatever the colour of the page's text.
+    let on_black = format!("{SEEN}0 g 60 590 100 30 re f BT /Own 12 Tf 72 600 Td (a) Tj ET");
+    assert_eq!(kept_and_limits(&on_black), ("Seen\na".to_owned(), unread));
+    let stencil = format!("{SEEN}BT /Stencil 12 Tf 72 600 Td (a) Tj ET");
+    assert_eq!(kept_and_limits(&stencil), ("Seen\na".to_owned(), vec![]));
+}
+
+#[test]
+fn a_height_taken_from_the_tallest_type3_glyph_is_a_limit() {
+    let content = format!("{SEEN}BT /Stretched 0.1 Tf 72 600 Td (a) Tj ET");
+    assert_eq!(
+        kept_and_limits(&content),
+        (
+            "Seen\n\u{4E00}".to_owned(),
+            vec![HiddenTextLimit::UnreadConstruct]
+        )
+    );
+}
+
+#[test]
+fn a_drawn_annotation_without_an_appearance_is_a_limit_over_text() {
+    let read = |subtype: &str, flags: i64, rect: [i64; 4]| {
+        let mut document = Document::load_mem(&self::document(&[SEEN], states)).unwrap();
+        let annotation = document.add_object(dictionary! {
+            "Type" => "Annot", "Subtype" => subtype, "F" => flags,
+            "Rect" => rect.map(Object::from).to_vec(),
+            "IC" => vec![1.into(), 1.into(), 1.into()],
+        });
+        let page = document.get_pages()[&1];
+        document
+            .get_dictionary_mut(page)
+            .unwrap()
+            .set("Annots", vec![annotation.into()]);
+        let extraction = pdf::extract(&save(document)).unwrap();
+        assert_eq!(extraction.source_text, "Seen", "{subtype}");
+        extraction.unchecked
+    };
+    const OVER: [i64; 4] = [72, 710, 172, 740];
+    assert_eq!(
+        read("Square", 0, OVER),
+        [(1, HiddenTextLimit::UnreadConstruct)]
+    );
+    for (subtype, flags, rect) in [
+        ("Square", 2, OVER),
+        ("Square", 0, [72, 500, 172, 530]),
+        ("Link", 0, OVER),
+        ("Popup", 0, OVER),
+        ("Text", 0, OVER),
+        ("Widget", 0, OVER),
+    ] {
+        assert!(read(subtype, flags, rect).is_empty(), "{subtype} {flags}");
+    }
+}
+
+#[test]
+fn a_construct_the_reader_does_not_handle_is_a_limit() {
+    let unread = ("Secret".to_owned(), vec![HiddenTextLimit::UnreadConstruct]);
+    for content in [
+        format!("/Curve gs {SECRET}"),
+        format!("/Worded gs {SECRET}"),
+        format!("1 2 zz {SECRET}"),
+        format!("9 Tr {SECRET}"),
+    ] {
+        assert_eq!(kept_and_limits(&content), unread, "{content}");
+    }
+    let ordinary = format!("/Plain gs 1 j 1 J 4 M /Perceptual ri 1 i BX EX /Tag MP {SECRET}");
+    assert_eq!(kept_and_limits(&ordinary), ("Secret".to_owned(), vec![]));
 }

@@ -25,6 +25,17 @@ pub(super) struct Relationship {
     part: String,
 }
 
+/// The kinds that are followed.
+const FOLLOWED: [&str; 5] = ["officeDocument", "styles", "theme", "settings", "fontTable"];
+
+/// Whether a relationship only ends like one that is followed. It is not followed, though a
+/// reader's application may follow it.
+pub(super) fn has_lookalike(relationships: &[Relationship]) -> bool {
+    relationships
+        .iter()
+        .any(|relationship| relationship.kind.is_empty())
+}
+
 /// The part the first relationship of this kind names.
 pub(super) fn target<'a>(relationships: &'a [Relationship], kind: &str) -> Option<&'a str> {
     relationships
@@ -94,7 +105,13 @@ impl<'a> Package<'a> {
             .filter(|node| node.attribute("TargetMode") != Some("External"))
             .filter_map(|node| {
                 let full = node.attribute("Type")?;
-                let kind = TYPE_BASES.iter().find_map(|base| full.strip_prefix(base))?;
+                let Some(kind) = TYPE_BASES.iter().find_map(|base| full.strip_prefix(base)) else {
+                    let last = full.rsplit('/').next()?;
+                    return FOLLOWED.contains(&last).then(|| Relationship {
+                        kind: String::new(),
+                        part: String::new(),
+                    });
+                };
                 Some(Relationship {
                     kind: kind.to_owned(),
                     // A target that leaves the package names no part, so it is missing.

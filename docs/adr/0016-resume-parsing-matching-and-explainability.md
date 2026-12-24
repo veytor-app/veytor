@@ -19,6 +19,8 @@ PDF extraction tracks drawing order and graphics state across page content and f
 
 Both formats use the thresholds and closed limit lists in spec section 6.2. Return the filtered source, page map, and warnings. Keep any removed excerpt only in the warning. Source references in v1 locate explanation quotes in the filtered source. Parsed scoring facts have no individual source span.
 
+The rules are best effort within the closed list of limits. Each format has one path for a construct that can change how text is seen and is not handled or cannot be read, taken as the default: it keeps the text and notes `unread_construct`. Constructs that cannot change how text is seen are skipped without it.
+
 ### A2. Image input at the gateway (S2)
 
 Extend the A1 process to decode JPEG and PNG, with image dimensions checked before allocation and a cap of 40 megapixels in addition to the process budget. Re-encode the decoded pixels to the same format without copying metadata. The parent accepts a bounded result and checks its magic bytes again. Construct the checked `UntrustedImage` only from the result of sanitizing a proof-backed document read. Carry the organization, candidate, source document, and consent grant from that read through sanitization in the parent. The child handles bytes only. The caller cannot construct the checked image from arbitrary bytes or supply its provenance independently. S2 selects the pure Rust codec features and verifies the dependency policy on the implementation head.

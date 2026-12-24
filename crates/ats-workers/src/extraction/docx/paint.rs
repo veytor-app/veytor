@@ -9,8 +9,15 @@ pub(super) use crate::extraction::color::{BLACK, Rgb, WHITE};
 const A: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
 const W14: &str = "http://schemas.microsoft.com/office/word/2010/wordml";
 
-/// A shading: one colour, or `None` for a pattern.
-pub(super) type Shade = Option<Rgb>;
+/// What a shading paints.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum Shade {
+    Color(Rgb),
+    /// A pattern, which is no one colour.
+    Pattern,
+    /// A colour that is not read.
+    Unread,
+}
 
 /// The names `w:themeColor` uses for what `w:clrSchemeMapping` can move, and the attribute
 /// of the mapping that moves each.
@@ -49,6 +56,8 @@ pub(super) struct Theme {
     colors: [Option<Rgb>; 12],
     /// The scheme colour each name of [`MAPPED`] stands for, when the settings say.
     mapping: [Option<String>; 12],
+    /// The colours the theme defines in a way that is not read.
+    unread: [bool; 12],
 }
 
 impl Default for Theme {
@@ -59,6 +68,7 @@ impl Default for Theme {
         Self {
             colors,
             mapping: Default::default(),
+            unread: [false; 12],
         }
     }
 }
@@ -75,12 +85,19 @@ impl Theme {
                 continue;
             };
             theme.colors[slot] = elements(entry).first().and_then(|color| {
-                if color.tag_name().name() == "sysClr" {
+                // A modifier of a theme colour is not read.
+                if !elements(*color).is_empty() {
+                    None
+                } else if color.tag_name().name() == "sysClr" {
                     system(color.attribute("val"), color.attribute("lastClr"))
                 } else {
-                    color.attribute("val").and_then(Rgb::parse)
+                    color
+                        .attribute("val")
+                        .filter(|_| color.tag_name().name() == "srgbClr")
+                        .and_then(Rgb::parse)
                 }
             });
+            theme.unread[slot] = theme.colors[slot].is_none();
         }
         theme
     }
@@ -99,6 +116,16 @@ impl Theme {
 
     /// The colour of a `w:themeColor` or `w14:schemeClr` name.
     pub(super) fn color(&self, name: &str) -> Option<Rgb> {
+        self.colors[self.slot(name)?]
+    }
+
+    /// Whether the theme defines the colour of this name and it is not read.
+    pub(super) fn is_unread(&self, name: Option<&str>) -> bool {
+        name.and_then(|name| self.slot(name))
+            .is_some_and(|slot| self.unread[slot])
+    }
+
+    fn slot(&self, name: &str) -> Option<usize> {
         let name = MAPPED
             .iter()
             .position(|(word, drawing, _)| name == *word || name == *drawing)
@@ -113,8 +140,7 @@ impl Theme {
             "followedHyperlink" => "folHlink",
             other => other,
         };
-        let slot = SCHEME.iter().position(|known| *known == slot)?;
-        self.colors[slot]
+        SCHEME.iter().position(|known| *known == slot)
     }
 
     /// A theme reference with its `tint` or `shade`, two hexadecimal digits out of 255.
@@ -151,30 +177,62 @@ pub(super) struct Stop {
 /// for a solid fill, several for a gradient.
 pub(super) type Paint = Vec<Stop>;
 
-/// The paint of a `w14` effect element; `None` when it does not say.
-pub(super) fn effect(node: Node<'_, '_>, theme: &Theme) -> Option<Paint> {
-    for fill in elements(node) {
-        if fill.tag_name().namespace() != Some(W14) {
-            continue;
-        }
-        return match fill.tag_name().name() {
-            "noFill" => Some(Vec::new()),
-            "solidFill" => Some(stop(fill, theme).into_iter().collect()),
-            "gradFill" => Some(
-                elements(fill)
-                    .into_iter()
-                    .flat_map(elements)
-                    .filter_map(|gradient_stop| stop(gradient_stop, theme))
-                    .collect(),
-            ),
-            _ => continue,
-        };
-    }
-    None
+/// What a `w14` effect element says: its paint, when it can be told, and whether a part of it
+/// is not read.
+pub(super) struct Effect {
+    pub(super) paint: Option<Paint>,
+    pub(super) unread: bool,
 }
 
-/// The colour element inside `holder`, with its modifiers.
-fn stop(holder: Node<'_, '_>, theme: &Theme) -> Option<Stop> {
+/// The paint of a `w14` effect element. Only `w14:noFill` is no paint: a fill whose colour is
+/// not read says nothing.
+pub(super) fn effect(node: Node<'_, '_>, theme: &Theme) -> Effect {
+    let mut effect = Effect {
+        paint: None,
+        unread: false,
+    };
+    for fill in elements(node) {
+        if fill.tag_name().namespace() != Some(W14) {
+            effect.unread = true;
+            continue;
+        }
+        let holders = match fill.tag_name().name() {
+            "noFill" => {
+                effect.paint = Some(Vec::new());
+                return effect;
+            }
+            "solidFill" => vec![fill],
+            "gradFill" => elements(fill)
+                .into_iter()
+                .filter(|list| list.tag_name().name() == "gsLst")
+                .flat_map(elements)
+                .collect(),
+            // The line of an outline, not its paint.
+            "prstDash" | "round" | "bevel" | "miter" => continue,
+            _ => {
+                effect.unread = true;
+                continue;
+            }
+        };
+        let mut stops = Vec::new();
+        for holder in &holders {
+            match stop(*holder, theme) {
+                Some((stop, unread)) => {
+                    effect.unread |= unread;
+                    stops.push(stop);
+                }
+                None => effect.unread = true,
+            }
+        }
+        effect.unread |= holders.is_empty();
+        effect.paint = (!stops.is_empty()).then_some(stops);
+        return effect;
+    }
+    effect
+}
+
+/// The colour element inside `holder`, with its modifiers, and whether one is not read.
+fn stop(holder: Node<'_, '_>, theme: &Theme) -> Option<(Stop, bool)> {
     elements(holder).into_iter().find_map(|node| {
         let value = node.attribute((W14, "val"))?;
         let mut color = match node.tag_name().name() {
@@ -182,21 +240,22 @@ fn stop(holder: Node<'_, '_>, theme: &Theme) -> Option<Stop> {
             "schemeClr" => theme.color(value)?,
             _ => return None,
         };
-        let mut alpha = 1.0;
+        let (mut alpha, mut unread) = (1.0, false);
         for modifier in elements(node) {
-            let Some(amount) = modifier
+            let name = modifier.tag_name().name();
+            let amount = modifier
                 .attribute((W14, "val"))
                 .and_then(|v| v.parse::<f64>().ok())
-                .map(|v| v / 100_000.0)
-            else {
-                continue;
-            };
-            match modifier.tag_name().name() {
+                .map(|v| v / 100_000.0);
+            match (name, amount) {
                 // `w14` stores transparency, the opposite of `a:alpha`.
-                "alpha" => alpha = 1.0 - amount.clamp(0.0, 1.0),
-                name => color = color.modified(name, amount),
+                ("alpha", Some(amount)) => alpha = 1.0 - amount.clamp(0.0, 1.0),
+                ("tint" | "shade" | "lumMod" | "lumOff", Some(amount)) => {
+                    color = color.modified(name, amount);
+                }
+                _ => unread = true,
             }
         }
-        Some(Stop { color, alpha })
+        Some((Stop { color, alpha }, unread))
     })
 }

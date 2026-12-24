@@ -46,6 +46,8 @@ pub(super) struct Glyph {
     pub(super) hidden: bool,
     /// Its text mapping gives other characters than it shows.
     pub(super) disagrees: bool,
+    /// Its paint is not read, so contrast is not judged.
+    pub(super) unread: bool,
     pub(super) limits: Vec<HiddenTextLimit>,
 }
 
@@ -226,6 +228,12 @@ impl<'a> Reader<'a> {
 
     fn get(&self, dictionary: &'a Dictionary, key: &[u8]) -> Option<&'a Object> {
         resolve(self.document, dictionary.get(key).ok()?)
+    }
+
+    /// Notes on the page a construct that can change how text is seen and is not read
+    /// (§6.2). The text is kept.
+    fn unread(&mut self) {
+        note(&mut self.page.limits, HiddenTextLimit::UnreadConstruct);
     }
 
     fn dictionary(&self, parent: &'a Dictionary, key: &[u8]) -> Option<&'a Dictionary> {
@@ -422,10 +430,10 @@ impl<'a> Reader<'a> {
                 .get(annotation, b"F")
                 .and_then(|flags| flags.as_i64().ok())
                 .unwrap_or_default();
-            let Some(appearance) = self.dictionary(annotation, b"AP") else {
-                continue;
-            };
-            let normal = match self.get(appearance, b"N") {
+            let normal = match self
+                .dictionary(annotation, b"AP")
+                .and_then(|appearance| self.get(appearance, b"N"))
+            {
                 Some(Object::Stream(stream)) => Some(stream),
                 Some(Object::Dictionary(states)) => self
                     .get(annotation, b"AS")
@@ -436,11 +444,27 @@ impl<'a> Reader<'a> {
                     }),
                 _ => None,
             };
-            let (Some(stream), Some([left, bottom, right, top])) = (
-                normal,
-                self.get(annotation, b"Rect")
-                    .and_then(|object| self.rectangle(object)),
-            ) else {
+            let rect = self.get(annotation, b"Rect");
+            let area = rect.and_then(|object| self.rectangle(object));
+            if rect.is_some() && area.is_none() {
+                self.unread();
+            }
+            let Some([left, bottom, right, top]) = area else {
+                continue;
+            };
+            let subtype = self.get(annotation, b"Subtype").and_then(name);
+            let Some(stream) = normal else {
+                // A viewer may draw it itself, over what the page holds.
+                let quiet = matches!(subtype, Some(b"Link" | b"Popup" | b"Text" | b"Widget"));
+                let area = Path::of_quad(Matrix::IDENTITY.quad(left, bottom, right, top));
+                if !quiet
+                    && flags & (HIDDEN | NO_VIEW) == 0
+                    && self.page.glyphs[..written]
+                        .iter()
+                        .any(|glyph| area.coverage(&glyph.quad) != Coverage::Outside)
+                {
+                    self.unread();
+                }
                 continue;
             };
             let [x0, y0, x1, y1] = self
@@ -451,7 +475,7 @@ impl<'a> Reader<'a> {
             let (sx, sy) = (scale(x1 - x0, right - left), scale(y1 - y0, top - bottom));
             let mut inner = state.clone();
             inner.ctm = Matrix([sx, 0.0, 0.0, sy, left - x0 * sx, bottom - y0 * sy]);
-            let widget = self.get(annotation, b"Subtype").and_then(name) == Some(b"Widget");
+            let widget = subtype == Some(b"Widget");
             inner.concealed = !widget || flags & PRINT == 0 || flags & (HIDDEN | NO_VIEW) != 0;
             let before = self.drawn;
             self.form(stream, &Dictionary::new(), inner, 1)?;
@@ -619,6 +643,25 @@ impl<'a> Reader<'a> {
                 .ok()
                 .and_then(|object| resolve(document, object))
         };
+        let mut unread = false;
+        for (key, _) in dictionary {
+            unread |= match key.as_slice() {
+                b"ca" | b"CA" | b"LW" => value(key).and_then(number).is_none(),
+                b"TR" | b"TR2" => {
+                    !matches!(value(key).and_then(name), Some(b"Identity" | b"Default"))
+                }
+                b"D" | b"Font" => value(key).is_none_or(|v| v.as_array().is_err()),
+                b"SMask" | b"BM" => value(key).is_none(),
+                // These change nothing a reader sees of text on a screen.
+                b"Type" | b"LC" | b"LJ" | b"ML" | b"RI" | b"OP" | b"op" | b"OPM" | b"BG"
+                | b"BG2" | b"UCR" | b"UCR2" | b"FL" | b"SM" | b"SA" | b"AIS" | b"TK" | b"HT"
+                | b"UseBlackPtComp" => false,
+                _ => true,
+            };
+        }
+        if unread {
+            self.unread();
+        }
         if let Some(alpha) = value(b"ca").and_then(number) {
             state.fill_alpha = alpha.clamp(0.0, 1.0);
         }
@@ -909,7 +952,7 @@ impl<'a> Reader<'a> {
                                 self.fill(area, &state, (None, state.fill_alpha), masked, false)?;
                             }
                         }
-                        _ => {}
+                        _ => self.unread(),
                     }
                 }
                 "BMC" => marked.push(state.concealed),
@@ -938,7 +981,15 @@ impl<'a> Reader<'a> {
                 "Tz" => state.horizontal_scale = first / 100.0,
                 "TL" => state.leading = first,
                 "Ts" => state.rise = first,
-                "Tr" => state.mode = operands.first().and_then(|o| o.as_i64().ok()).unwrap_or(0),
+                "Tr" => {
+                    let mode = operands.first().and_then(|o| o.as_i64().ok());
+                    state.mode = mode
+                        .filter(|mode| (0..=7).contains(mode))
+                        .unwrap_or_else(|| {
+                            self.unread();
+                            0
+                        });
+                }
                 "Tf" => {
                     if let Some(selected) = operands.first().and_then(name) {
                         state.font = Some(self.font(resources, selected)?);
@@ -984,7 +1035,10 @@ impl<'a> Reader<'a> {
                         }
                     }
                 }
-                _ => {}
+                // These paint nothing and change nothing about how text is seen.
+                "ET" | "j" | "J" | "M" | "i" | "ri" | "MP" | "DP" | "BX" | "EX" | "d0" | "d1"
+                | "ID" | "EI" => {}
+                _ => self.unread(),
             }
             if points > MAX_POINTS {
                 return Err(ExtractError::TooLarge);
@@ -1115,6 +1169,7 @@ impl<'a> Reader<'a> {
                 paints,
                 hidden,
                 disagrees: shape.disagrees,
+                unread: shape.unread,
                 limits,
             });
         }

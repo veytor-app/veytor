@@ -6073,7 +6073,8 @@
           "vml_shape",
           "embedded_font",
           "unplaced_line",
-          "photo"
+          "photo",
+          "unread_construct"
         ],
         "type": "string"
       },
