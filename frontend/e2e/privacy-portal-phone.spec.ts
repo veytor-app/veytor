@@ -35,26 +35,27 @@ async function rejectWrongCode(app: AppDriver, page: Page, code: string) {
   await expect(page.getByTestId("portal-unit-0")).toHaveCount(0);
 }
 
-test("without phone sign-in the help block speaks of no code", async ({ app, account, page }) => {
-  // The E2E server always has a code channel, so the answer of a server without one is set here.
-  await page.route(
-    (url) => url.pathname.endsWith("/v1/portal/capabilities"),
-    async (route) => {
-      const response = await route.fetch();
-      await route.fulfill({ response, json: { ...(await response.json()), phone_sign_in: false } });
-    },
-  );
-  app.monitor.expectErrorResponse({ url: apiUrl(app, "v1/portal/me"), status: 401 });
-  await app.open(`/privacy/${account.organizationSlug}`, { layout: "auth" });
-  await expect(page.getByTestId("portal-phone-unavailable")).toBeVisible();
-  await expect(page.getByTestId("portal-phone-option")).toHaveCount(0);
-  const help = page.getByTestId("portal-code-help");
-  await expect(help.getByRole("heading")).toHaveText(app.t("privacy.phone.otherHelp"));
-  await expect(help.getByRole("listitem")).toHaveText([
-    app.t("privacy.phone.requestHelp"),
-    app.t("privacy.phone.recoveryHelp"),
-  ]);
-});
+for (const phoneSignIn of [false, true]) {
+  test(`the sign-in page help with phone_sign_in ${phoneSignIn}`, async ({ app, account, page }) => {
+    // The E2E server always has a code channel, so the answer of a server without one is set here.
+    await page.route(
+      (url) => url.pathname.endsWith("/v1/portal/capabilities"),
+      async (route) => {
+        const response = await route.fetch();
+        await route.fulfill({ response, json: { ...(await response.json()), phone_sign_in: phoneSignIn } });
+      },
+    );
+    app.monitor.expectErrorResponse({ url: apiUrl(app, "v1/portal/me"), status: 401 });
+    await app.open(`/privacy/${account.organizationSlug}`, { layout: "auth" });
+    await expect(page.getByTestId(phoneSignIn ? "portal-phone-option" : "portal-phone-unavailable")).toBeVisible();
+    const help = page.getByTestId("portal-code-help");
+    await expect(help.getByRole("heading")).toHaveText(app.t("privacy.phone.otherHelp"));
+    await expect(help.getByRole("listitem")).toHaveText([
+      app.t("privacy.phone.requestHelp"),
+      ...(phoneSignIn ? [app.t("privacy.phone.recoveryHelp")] : []),
+    ]);
+  });
+}
 
 test("an unknown phone receives no message and sees the same code form and help", async ({ app, account, page }) => {
   const owner = await OwnerApi.signIn(app.monitor.appOrigin, account);
@@ -150,6 +151,10 @@ test("a phone-only candidate can correct a wrong code and choose their unit", as
   await expect(page.getByTestId("portal-phone-overview")).toBeVisible();
   expect(phone.grant_blocked_reason).toBe("shared_number");
   await expect(page.getByTestId("phone-grant-blocked")).toHaveText(app.t("privacy.phone.sharedNumber"));
+  // Signed in: the help offers no sign-in code.
+  await expect(help.getByRole("heading")).toHaveText(app.t("privacy.phone.otherHelp"));
+  await expect(help.getByRole("listitem")).toHaveText([app.t("privacy.phone.requestHelp")]);
+  await help.screenshot({ path: test.info().outputPath("signed-in-help.png"), animations: "disabled" });
   await expect(page.getByTestId("privacy-candidate-phone")).toHaveText(destination);
   await expect(page.getByTestId("privacy-candidate-email")).toHaveCount(0);
   await expect(page.getByTestId(/^consent-grant-/)).toHaveCount(0);

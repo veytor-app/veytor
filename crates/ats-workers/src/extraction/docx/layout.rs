@@ -188,6 +188,8 @@ pub(super) struct Piece {
     pub(super) hidden: bool,
     /// How it is painted is not read, so contrast is not judged.
     pub(super) unread: bool,
+    /// It is moved off its line, by a distance the line estimate does not apply.
+    pub(super) moved: bool,
     /// `None` is the automatic colour.
     pub(super) paint: Option<Paint>,
     /// The highlight or shading it is drawn on.
@@ -206,6 +208,7 @@ impl Piece {
             boxed: false,
             hidden: false,
             unread: false,
+            moved: false,
             paint: None,
             shade: None,
             fill: Backing::None,

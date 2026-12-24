@@ -87,8 +87,35 @@ Register `FakeProvider::respond_with(purpose, fn(&ProviderRequest) -> Value)` on
 
 Reuse the matcher, normalization, and rule file format of ADR 0005 section 4. Put the English list under `crates/ats-core/src/resumes/injection/` and other languages in their country packs. Use the shared loader tests and matching vectors. Warning excerpts are staff data and never become trusted instructions. Keep authenticity warnings out of scoring and application decisions.
 
+### A11. Stored ranking state (S3, amendment of 2026-12-24)
+
+**Why.** The budgets of spec section 6.8 stay, and the first implementation misses them. On 120,000 applications, with one session on a shared development host, the p95 was 8.4 s for the first page (budget 150 ms), 8.6 s for a later page (100 ms), 18.1 s for a preview (400 ms) and 7.7 s for a `not_scored` page (100 ms). Three reads grow with the job: the exact `pending_count`, the `not_scored` list when fewer applications than a page are not scored, and the previous-address check of every Fast Apply and inbound email resume. The dataset of that run had 10,000 `not_scored` applications and only staff uploads, so it did not show the last two. Moving `pending_count` to its own operation would leave them, so the response keeps its shape.
+
+**The table.** `application_ranking_states` has one row per application, with the tenant policy and `FORCE ROW LEVEL SECURITY`. It stores facts, never the answer "scored" or "pending", because that answer also changes when nobody writes:
+
+| Kind of change | Where it is decided |
+| :--- | :--- |
+| One candidate or application: grant, scheduled erasure, anonymization, resume document, parse, evaluation, failed evaluation | Stored in the row, in the transaction of the change |
+| Time: the grant expires | The row stores the grant's `expires_at`; the read compares it with its clock |
+| Unit: the minimum notice version, or the unit's country | The row stores the grant's notice version; the read compares it with the minimum |
+| Job or organization: settings version, criteria digest, embedding configuration, no criteria, no provider | The row stores the versions of its evaluation; the read compares them with the current ones |
+
+So a consent that expires stops counting as scored at that moment, and a settings save still writes no application row. The row also copies the order key and the subscores of the evaluation, so that a preview reads one covering index.
+
+- **Triggers write it, so no writer can forget it,** as for the stored counts of [ADR 0008](0008-pipeline-kanban-and-scorecards.md) section 6. They cover `applications`, `candidate_documents`, `application_submissions`, `resume_parses`, `privacy_consents`, `privacy_requests`, `application_fit_evaluations` and the anonymization of `candidates`. They are `SECURITY INVOKER` with a fixed `search_path`. The trigger for updates of `applications` names the column `resume_document_id`, so a stage move does not fire it.
+- **Concurrent writers.** A trigger first locks the candidate's state rows in the order of the application ID, and then computes them in a new statement. The second of two writers therefore sees what the first one committed, also when both hold only a shared lock on the candidate.
+- **Two facts come from Rust.** SQL cannot check an address digest, because the keys are not in the database. `candidate_documents` gets a nullable column for "under a previous address", which the intake of the document and the key-change hook write under the candidate lock. A null reads as a previous address, so it fails closed, and a bounded worker task fills the rows that exist. The function that records `ai.failed_after_call` for an evaluation stores the same inputs digest in the state row.
+- **The reads.** The stored page and the `not_scored` page each walk an index and stop when the page is full, also when the list is empty or short. `pending_count` and a preview read one covering index of the job. No ranking request loads documents, consents or audit rows for an application that is not on the page.
+- **The stored state never proves consent.** Every row of a page is checked again with the full current-evaluation rule before it is returned, as today. A row that fails is left out and counted in a metric without personal data. The state decides which rows are looked at and how many are pending, not whether a score may be shown.
+- **Purge, erasure and export.** Deleting an evaluation clears its copied values in the same transaction, so the purge of a withdrawn or expired consent needs no step of its own. Erasure deletes the candidate's state rows. The staff and portal exports leave the table out, because it holds only copies of exported data.
+- **Rebuild.** One documented procedure in `docs/deployment/database.md` computes the table again from its sources. It is needed after a data-only restore, after an address digest key is retired, or when a comparison finds a difference. The migration uses the same statement for the rows that exist.
+
+**Checks.** A property test runs random intakes, grants, withdrawals, erasure requests, parses, evaluations, failures, address changes, settings saves and clock steps. After each step, it compares the list, the reasons and the count with the full rule for every application. A race test runs two writers for one candidate at once. A test moves the clock past an expiry with no write between two reads. The volume run seeds Fast Apply and inbound email resumes, adds a job with every application scored, and compares all rows with the full rule after the load.
+
+**If a budget still fails,** the measurement from the volume run goes to the Board. The count and the preview still read one index entry per application, and the board's exact count was too slow under 50 sessions for that reason (ADR 0008 section 6). Stored counts for `pending_count` are the next step then. They are not built now, because no measurement shows the need.
+
 ## Consequences
 
-Implement A1, A3's stored-grant foundation and extraction dispatch guard, A9's fixture registration, and A10 with S1. S2 extends the extraction process for A2 and adds A7 and A8. S3 adds the embedding and scoring paths, the v2 audit writer, and the shared re-score infrastructure. S4 applies the dispatch, grant, and audit rules to explanations. Every slice still waits for its prerequisite contracts on main.
+Implement A1, A3's stored-grant foundation and extraction dispatch guard, A9's fixture registration, and A10 with S1. S2 extends the extraction process for A2 and adds A7 and A8. S3 adds the embedding and scoring paths, the v2 audit writer, and the shared re-score infrastructure. A11 follows the first version of the ranking in its own change and is on main before the first release. S4 applies the dispatch, grant, and audit rules to explanations. Every slice still waits for its prerequisite contracts on main.
 
 Both editions use the same contracts. The staged dependency review, tenant-isolation checks, mixed-version audit verification, and the spec's section 10 gate apply to the implementation heads.

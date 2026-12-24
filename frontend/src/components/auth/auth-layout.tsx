@@ -17,10 +17,16 @@ import { ThemeToggle } from "@/components/theme/theme-toggle";
 export function AuthLayout({
   page,
   portalOrganizationSlug,
+  standalone = false,
+  localeSwitcher = true,
   children,
 }: {
   page: PageMeta;
   portalOrganizationSlug?: string;
+  /** A page whose reader has no home in this app: the wordmark is not a link. */
+  standalone?: boolean;
+  /** Off when the page's language is set by its content. */
+  localeSwitcher?: boolean;
   children: ReactNode;
 }) {
   const { t } = useTranslation();
@@ -30,35 +36,47 @@ export function AuthLayout({
       ? ({ to: "/" } as const)
       : ({ to: "/privacy/$organizationSlug", params: { organizationSlug: portalOrganizationSlug } } as const);
 
+  const wordmark = (
+    <>
+      {/* The wordmark as shipped in assets/brand/, one file per theme. */}
+      <img
+        src="/veytor-wordmark-dark.svg"
+        alt=""
+        width={130}
+        height={32}
+        className="h-8 w-auto dark:hidden"
+        data-testid="auth-wordmark-light-theme"
+      />
+      <img
+        src="/veytor-wordmark-light.svg"
+        alt=""
+        width={130}
+        height={32}
+        className="hidden h-8 w-auto dark:block"
+        data-testid="auth-wordmark-dark-theme"
+      />
+    </>
+  );
+
   return (
     <div data-testid="auth-layout" className="bg-background text-foreground flex min-h-svh flex-col">
       <header className="flex h-13 shrink-0 items-center justify-between gap-3 border-b px-4">
-        <Link
-          {...homeLink}
-          aria-label={portalOrganizationSlug === undefined ? t("shell.home") : t("privacy.home.wordmark")}
-          data-testid="auth-home"
-          className="focus-visible:ring-ring/50 rounded-md outline-hidden focus-visible:ring-[3px]"
-        >
-          {/* The wordmark as shipped in assets/brand/, one file per theme. */}
-          <img
-            src="/veytor-wordmark-dark.svg"
-            alt=""
-            width={130}
-            height={32}
-            className="h-8 w-auto dark:hidden"
-            data-testid="auth-wordmark-light-theme"
-          />
-          <img
-            src="/veytor-wordmark-light.svg"
-            alt=""
-            width={130}
-            height={32}
-            className="hidden h-8 w-auto dark:block"
-            data-testid="auth-wordmark-dark-theme"
-          />
-        </Link>
+        {standalone ? (
+          <span role="img" aria-label={t("common.appName")}>
+            {wordmark}
+          </span>
+        ) : (
+          <Link
+            {...homeLink}
+            aria-label={portalOrganizationSlug === undefined ? t("shell.home") : t("privacy.home.wordmark")}
+            data-testid="auth-home"
+            className="focus-visible:ring-ring/50 rounded-md outline-hidden focus-visible:ring-[3px]"
+          >
+            {wordmark}
+          </Link>
+        )}
         <div className="flex items-center gap-1">
-          <LocaleSwitcher />
+          {localeSwitcher && <LocaleSwitcher />}
           <ThemeToggle />
         </div>
       </header>

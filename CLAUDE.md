@@ -18,7 +18,7 @@
 
 ## 4. Verification Gate
 - Never push directly to `main`. Work on an isolated feature branch and open a pull request.
-- Every PR passes `/verify` (`.claude/skills/verify/SKILL.md`) before it merges. All of these must pass with zero warnings. The full test suites and the full Playwright suite run in CI on the PR; run everything else, the tests of what you changed and the mapped E2E scenarios locally before opening or updating it:
+- Every PR passes `/verify` (`.claude/skills/verify/SKILL.md`) before it merges. All of these must pass with zero warnings. The full test suites and the full Playwright suite run in CI on the PR; run everything else and the tests of what you changed locally before opening or updating it, and the mapped E2E scenarios locally before opening it (CI runs them for every later commit):
   - `cargo fmt --all -- --check`
   - `cargo clippy --workspace --exclude ats-ee --no-default-features --all-targets -- -D warnings`
   - `cargo clippy --workspace --all-features --all-targets -- -D warnings`

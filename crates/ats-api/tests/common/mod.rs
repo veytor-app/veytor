@@ -4,6 +4,7 @@
 pub mod held;
 pub mod mcp;
 pub mod portal;
+pub mod roles;
 pub mod team;
 pub mod world;
 
@@ -11,6 +12,8 @@ use std::io::Write;
 use std::sync::{Arc, Mutex};
 
 use ats_api::app::AppState;
+use ats_core::extensions::license::{EnterpriseModule, LicenseDetails, LicenseGate, LicenseStatus};
+use ats_core::ids::OrganizationId;
 use axum::Router;
 use axum::body::Body;
 use axum::http::{HeaderMap, Request, StatusCode};
@@ -292,6 +295,27 @@ impl AuthApp {
         }
     }
 
+    /// Replaces the router with one whose license allows `white_label_rpo`, so the Community
+    /// routes can be driven with active `client_reviewer` memberships.
+    pub fn license_white_label(&mut self) {
+        let mut state = AppState::new(self.pool.clone(), ats_core::testing::digest_keys())
+            .with_clock(self.clock.clone())
+            .with_passwords(self.passwords.clone())
+            .with_auth(AuthConfig {
+                public_origin: Some(ORIGIN.to_owned()),
+                sessions: SessionSettings::default(),
+                trusted_proxies: Vec::new(),
+            })
+            .with_llm_gateway(default_test_gateway(&self.pool, self.clock.clone()))
+            .with_extensions(white_label_extensions());
+        state.email = self.email.clone();
+        state.background = self.background.clone();
+        state.secrets = Some(test_secret_keys());
+        state.geocoder = Arc::new(ats_core::geo::FixturePostalGeocoder);
+        state.screening_hash_key = Some(ats_core::testing::screening_hash_key());
+        self.router = ats_api::app::router(state, LayerConfig::default());
+    }
+
     /// Replaces the router with one that also has screening messaging configured, with the
     /// fake email channel.
     pub fn configure_screening(&mut self) {
@@ -514,6 +538,43 @@ fn router_with_gateway(
     state.geocoder = Arc::new(ats_core::geo::FixturePostalGeocoder);
     state.screening_hash_key = Some(ats_core::testing::screening_hash_key());
     ats_api::app::router(state, LayerConfig::default())
+}
+
+/// The Community extensions under a license that allows `white_label_rpo`.
+pub fn white_label_extensions() -> ats_core::extensions::Extensions {
+    let mut extensions = ats_core::extensions::Extensions::community();
+    extensions.license = Arc::new(WhiteLabelLicense);
+    extensions
+}
+
+/// A gate that allows `white_label_rpo`, and nothing else, for every organization.
+#[derive(Debug)]
+struct WhiteLabelLicense;
+
+impl LicenseGate for WhiteLabelLicense {
+    fn status(&self, _organization: OrganizationId, now: jiff::Timestamp) -> LicenseStatus {
+        LicenseStatus::enterprise(
+            Some(Arc::new(LicenseDetails {
+                license_id: uuid::Uuid::nil(),
+                licensee: "Test".to_owned(),
+                tier: "enterprise".to_owned(),
+                max_seats: u32::MAX,
+                issued_at: jiff::Timestamp::UNIX_EPOCH,
+                expires_at: jiff::Timestamp::MAX,
+                enabled_modules: vec![EnterpriseModule::WhiteLabelRpo],
+                unsupported_modules: Vec::new(),
+                test_license: true,
+            })),
+            Arc::from([]),
+            now,
+        )
+    }
+
+    fn any_valid(&self, _now: jiff::Timestamp) -> bool {
+        true
+    }
+
+    fn log_startup_events(&self) {}
 }
 
 /// Screening messaging over the fake email channel.

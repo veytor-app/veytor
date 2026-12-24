@@ -342,6 +342,40 @@ fn requirement(
             "/v1/business-units/{u}/offers/00000000-0000-4000-8000-000000000000/reject",
             Some(json!({ "revision": 1, "comment": "Not now." })),
         ),
+        ("post", "/v1/business-units/{business_unit_id}/offers/{offer_id}/send") => (
+            UnitTransition(UnitPermission::OffersManage),
+            "POST",
+            "/v1/business-units/{u}/offers/00000000-0000-4000-8000-000000000000/send",
+            Some(json!({})),
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/offers/{offer_id}/resend") => (
+            UnitTransition(UnitPermission::OffersManage),
+            "POST",
+            "/v1/business-units/{u}/offers/00000000-0000-4000-8000-000000000000/resend",
+            Some(json!({})),
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/offers/{offer_id}/share") => (
+            UnitTransition(UnitPermission::OffersManage),
+            "POST",
+            "/v1/business-units/{u}/offers/00000000-0000-4000-8000-000000000000/share",
+            Some(json!({})),
+        ),
+        ("get", "/v1/offers/current") => (Nothing, "GET", "/v1/offers/current", None),
+        ("post", "/v1/offers/current/accept") => (
+            Nothing,
+            "POST",
+            "/v1/offers/current/accept",
+            Some(json!({
+                "signature_name": "Nobody", "letter_sha256": "x", "disclosure_version": 1,
+                "disclosure_sha256": "x", "agree_to_electronic_signature": true,
+            })),
+        ),
+        ("post", "/v1/offers/current/decline") => (
+            Nothing,
+            "POST",
+            "/v1/offers/current/decline",
+            Some(json!({ "reason": "other" })),
+        ),
         ("get", "/v1/me/offer-approvals") => (Nothing, "GET", "/v1/me/offer-approvals", None),
         // Career site spec §7.3 to §7.5: users with `career_site.manage` only.
         ("get", "/v1/business-units/{business_unit_id}/career-site") => (
@@ -1088,6 +1122,48 @@ fn requirement(
             "/v1/business-units/{u}/jobs/{pj}/intake-drops",
             None,
         ),
+        ("post", "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents") => (
+            Unit(UnitPermission::CandidatesManage),
+            "POST",
+            "/v1/business-units/{u}/candidates/{c}/documents",
+            None,
+        ),
+        (
+            "put",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/resume-document",
+        ) => (
+            Unit(UnitPermission::ApplicationsManage),
+            "PUT",
+            "/v1/business-units/{u}/applications/{pa}/resume-document",
+            Some(json!({"document_id": "00000000-0000-0000-0000-000000000000"})),
+        ),
+        (
+            "get",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/resume-parses",
+        ) => (
+            Unit(UnitPermission::CandidatesRead),
+            "GET",
+            "/v1/business-units/{u}/candidates/{c}/resume-parses",
+            None,
+        ),
+        (
+            "get",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/resume-parses/{parse_id}",
+        ) => (
+            Unit(UnitPermission::CandidatesRead),
+            "GET",
+            "/v1/business-units/{u}/candidates/{c}/resume-parses/00000000-0000-0000-0000-000000000000",
+            None,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/resume-parses",
+        ) => (
+            Unit(UnitPermission::CandidatesManage),
+            "POST",
+            "/v1/business-units/{u}/candidates/{c}/resume-parses",
+            Some(json!({"document_id": "00000000-0000-0000-0000-000000000000"})),
+        ),
         ("get", "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents") => (
             Unit(UnitPermission::CandidatesRead),
             "GET",
@@ -1294,6 +1370,36 @@ fn every_documented_operation_has_a_requirement() {
         missing.is_empty(),
         "operations without a requirement: {missing:?}"
     );
+}
+
+/// Enterprise license spec §6.5, coverage (a): the operations the Community build refuses as
+/// Enterprise features for their normal request are exactly those annotated
+/// `x-enterprise-module`. The matrix below proves each requirement's answer, and fails on any
+/// other operation that answers `enterprise-feature`. The invitation and membership routes
+/// answer it only for a `client_reviewer` request, so they carry neither.
+#[test]
+fn the_enterprise_operations_are_exactly_the_annotated_ones() {
+    let document = serde_json::to_value(ats_api::openapi::document()).expect("the document");
+    let operations = documented_operations();
+    let refused: Vec<_> = operations
+        .iter()
+        .filter(|(method, path)| {
+            matches!(
+                requirement(method, path),
+                Some((
+                    Requirement::EnterpriseFeature | Requirement::EnterpriseOrganization(_),
+                    ..
+                ))
+            )
+        })
+        .collect();
+    let annotated: Vec<_> = operations
+        .iter()
+        .filter(|(method, path)| {
+            document["paths"][path.as_str()][*method]["x-enterprise-module"].is_string()
+        })
+        .collect();
+    assert_eq!(annotated, refused);
 }
 
 #[derive(Debug, Clone)]
@@ -1700,6 +1806,23 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                                 "POST",
                                 "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents/{document_id}/download",
                             ) => 404,
+                            // The matrix sends no file, and names no stored document or parse.
+                            (
+                                "POST",
+                                "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents",
+                            ) => 415,
+                            (
+                                "POST",
+                                "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/resume-parses",
+                            )
+                            | (
+                                "PUT",
+                                "/v1/business-units/{business_unit_id}/applications/{application_id}/resume-document",
+                            ) => 422,
+                            (
+                                "GET",
+                                "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/resume-parses/{parse_id}",
+                            ) => 404,
                             ("POST", _) => 201,
                             _ => 200,
                         };
@@ -1836,7 +1959,11 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
 fn forbidden_exactly_when_the_matrix_denies() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let email = std::sync::Arc::new(ats_core::email::RecordingEmailSender::new());
-    let app = runtime.block_on(common::AuthApp::with_email(email));
+    let mut app = runtime.block_on(common::AuthApp::with_email(email));
+    // The generated users hold `client_reviewer` memberships. The matrix proves what that role
+    // may do, so the license allows its module; inert memberships are `inert_reviewers.rs`.
+    // Every Enterprise route still answers from the Community implementations.
+    app.license_white_label();
     runtime.block_on(common::assert_rls_applies(&app.pool));
     let mut runner = TestRunner::new(Config {
         cases: 64,

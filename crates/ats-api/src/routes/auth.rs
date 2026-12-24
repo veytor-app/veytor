@@ -60,17 +60,23 @@ pub struct EditionInfo {
     pub edition: EditionName,
 }
 
-/// Report the build's edition without requiring credentials.
+/// Report the edition of the install without requiring credentials: `enterprise` when the build
+/// is Enterprise and at least one license is valid. It names no organization and no license.
 #[utoipa::path(
     get,
     path = "/v1/edition",
     tag = "meta",
     operation_id = "getEdition",
-    responses((status = 200, description = "The build's edition.", body = EditionInfo)),
+    responses((status = 200, description = "The effective edition of the install.", body = EditionInfo)),
 )]
 pub async fn get_edition(State(state): State<AppState>) -> Json<EditionInfo> {
+    let licensed = state.extensions.license.any_valid(state.clock.now());
     Json(EditionInfo {
-        edition: edition_name(state.extensions.edition),
+        edition: edition_name(if licensed {
+            state.extensions.edition
+        } else {
+            Edition::Community
+        }),
     })
 }
 
@@ -296,7 +302,7 @@ pub async fn create_session(
         )
         .await?
     };
-    let me = load_me(&ctx, state.extensions.edition).await?;
+    let me = load_me(&ctx).await?;
     let mut response = (StatusCode::OK, axum::Json(me)).into_response();
     let headers = response.headers_mut();
     headers.insert(SET_COOKIE, session_cookie(&signed_in.token));
@@ -356,7 +362,7 @@ pub async fn delete_current_session(
 /// The signed-in user.
 ///
 /// The user, their organization, the business units they can read, their permissions, and the
-/// build's edition.
+/// organization's effective edition.
 #[utoipa::path(
     get,
     path = "/v1/me",
@@ -367,8 +373,8 @@ pub async fn delete_current_session(
         (status = 401, description = "Unauthenticated: no session or API key, or it expired, ended, or was revoked.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
-pub async fn get_me(State(state): State<AppState>, ctx: AuthContext) -> Result<Response, ApiError> {
-    let me = load_me(&ctx, state.extensions.edition).await?;
+pub async fn get_me(ctx: AuthContext) -> Result<Response, ApiError> {
+    let me = load_me(&ctx).await?;
     let mut response = axum::Json(me).into_response();
     response
         .headers_mut()
@@ -378,7 +384,7 @@ pub async fn get_me(State(state): State<AppState>, ctx: AuthContext) -> Result<R
 
 /// Reads `Me` in the caller's tenant transaction: the units the caller can read (archived ones
 /// only with `business_units.manage`), with the membership role and the permissions held in each.
-pub(crate) async fn load_me(ctx: &AuthContext, edition: Edition) -> Result<Me, ApiError> {
+pub(crate) async fn load_me(ctx: &AuthContext) -> Result<Me, ApiError> {
     let mut tx = ctx.tenant_tx().await?;
     let organization = repo::organizations::current(&mut tx)
         .await?
@@ -419,7 +425,7 @@ pub(crate) async fn load_me(ctx: &AuthContext, edition: Edition) -> Result<Me, A
         })
         .collect();
     Ok(Me {
-        edition: edition_name(edition),
+        edition: edition_name(ctx.effective_edition()),
         enterprise_modules: module_names(ctx.license().active_modules()),
         user: user.map(|user| MeUser {
             id: user.id.as_uuid(),

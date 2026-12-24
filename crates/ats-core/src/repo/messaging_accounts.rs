@@ -177,7 +177,10 @@ RETURNING id, organization_id, kind, display_name, sender_id, provider_account_i
     (extract(epoch FROM updated_at) * 1000000)::bigint AS updated_at";
 
 /// Every query of this module, so a test can prove it ran each one (REL-01).
-pub const QUERIES: [&str; 5] = [LIST, GET, GET_FOR_UPDATE, UPDATE, DISABLE];
+const HAS_OPEN_SESSION: &str = "SELECT EXISTS (SELECT 1 FROM messaging_sessions
+WHERE /*tenant*/organization_id = $1 AND account_id = $2
+    AND status IN ('initiated', 'awaiting_consent', 'in_question_loop'))";
+pub const QUERIES: [&str; 6] = [LIST, GET, GET_FOR_UPDATE, UPDATE, DISABLE, HAS_OPEN_SESSION];
 
 fn unknown(column: &'static str) -> DbError {
     #[derive(Debug, thiserror::Error)]
@@ -289,20 +292,17 @@ pub async fn get_for_update(
     row.as_ref().map(stored).transpose()
 }
 
-/// Stores a new `active` account at revision 1.
 /// Whether an open screening session, in any unit, runs on the account. Under the account's
 /// `FOR UPDATE` lock the answer holds until commit: a start's session insert waits for that lock.
 pub async fn has_open_session(tx: &mut TenantTx, id: ChannelAccountId) -> Result<bool, DbError> {
-    const OPEN: &str = "SELECT EXISTS (SELECT 1 FROM messaging_sessions
-WHERE /*tenant*/organization_id = $1 AND account_id = $2
-    AND status IN ('initiated', 'awaiting_consent', 'in_question_loop'))";
-    Ok(sqlx::query_scalar(&tenant_sql(OPEN))
+    Ok(sqlx::query_scalar(&tenant_sql(HAS_OPEN_SESSION))
         .bind(tx.organization_id().as_uuid())
         .bind(id.as_uuid())
         .fetch_one(tx.conn())
         .await?)
 }
 
+/// Stores a new `active` account at revision 1.
 pub async fn insert(
     tx: &mut TenantTx,
     account: &NewStoredAccount,
