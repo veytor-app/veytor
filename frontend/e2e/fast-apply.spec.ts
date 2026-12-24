@@ -19,7 +19,7 @@ import { phoneDirectory } from "./support/phone-launch";
 import { OwnerApi, uniqueEmail } from "./support/team-api";
 import { join } from "node:path";
 
-test("a visitor applies twice by email and the recruiter sees one candidate once confirmed", async ({
+test("a visitor applies twice by email, once by referral, and the recruiter sees one candidate once confirmed", async ({
   app,
   account,
   browser,
@@ -40,18 +40,26 @@ test("a visitor applies twice by email and the recruiter sees one candidate once
     await expectJobPosting(page, first);
     await fastApply(page, app, applicant);
     await page.screenshot({ path: testInfo.outputPath("receipt.png") });
+    // Without a code channel the form offers no phone option and asks for an email.
     await page.goto(path);
     await page.getByRole("link", { name: second.title }).click();
-    // Without a code channel the form offers no phone option and asks for an email.
     await page.getByTestId("careers-apply").click();
     await expect(page.getByTestId("apply-email")).toBeVisible();
     await expect(page.getByTestId("apply-contact-toggle")).toHaveCount(0);
-    await page.getByTestId("apply-back").click();
+    // The second application comes from the recruiter's own referral link to that job.
+    await app.open(`/jobs/${second.id}`);
+    await app.page.getByTestId("job-referral-get").click();
+    const referral = new URL((await app.page.getByTestId("job-referral-url").textContent()) ?? "");
+    await page.goto(`${referral.pathname}${referral.search}`);
     await fastApply(page, app, applicant);
     await expectEmptyBoard(app, first);
     await expectEmptyBoard(app, second);
     await confirmByEmail(page, app, applicant.contact.email, 2);
     await expectOneCandidate(app, unit, applicant, [first, second]);
+    await app.open(`/jobs/${second.id}/pipeline`);
+    await app.page.getByTestId(/^application-open-/).click();
+    await expect(app.page.getByTestId("intake-source")).toContainText(app.t("jobs.fastApply.intake.sources.referral"));
+    await expect(app.page.getByTestId("intake-referrer")).toContainText("Ada Lovelace");
     expect(visitor.errors).toEqual([]);
   } finally {
     await visitor.close();
