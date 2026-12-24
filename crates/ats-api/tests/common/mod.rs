@@ -506,6 +506,7 @@ pub fn default_test_gateway(pool: &PgPool, clock: Arc<ManualClock>) -> ats_core:
             model: "fake-model".to_owned(),
             api_key: Secret::default(),
             embedding_model: None,
+            account_generation: None,
         })),
         Arc::new(PgUsageStore::new(pool.clone())),
         clock as Arc<dyn Clock>,

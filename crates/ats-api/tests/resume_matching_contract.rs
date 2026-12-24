@@ -1,6 +1,8 @@
 //! Resume parsing and matching operations published for fixture-backed clients before they are
 //! served.
 
+use std::collections::BTreeSet;
+
 use ats_api::openapi;
 use ats_api::resume_matching_contract as contract;
 use ats_core::{fit, resumes};
@@ -31,6 +33,7 @@ fn matching_operations_are_documented_without_being_served() {
         (format!("{job}/ranking"), "get", "200"),
         (format!("{application}/fit"), "get", "200"),
         (format!("{application}/fit/evaluate"), "post", "202"),
+        ("/v1/portal/applications".to_owned(), "get", "200"),
     ] {
         let operation = &doc["paths"][&path][method];
         assert!(
@@ -53,6 +56,64 @@ fn matching_operations_are_documented_without_being_served() {
     ] {
         assert!(doc["components"]["schemas"][schema].is_object(), "{schema}");
     }
+}
+
+/// The property names of a schema and of every schema it refers to.
+fn properties(doc: &Value, schema: &Value, names: &mut BTreeSet<String>) {
+    match schema {
+        Value::Object(members) => {
+            if let Some(reference) = members.get("$ref").and_then(Value::as_str) {
+                let target = reference.trim_start_matches('#');
+                properties(doc, doc.pointer(target).expect(reference), names);
+            }
+            if let Some(Value::Object(fields)) = members.get("properties") {
+                names.extend(fields.keys().cloned());
+            }
+            for member in members.values() {
+                properties(doc, member, names);
+            }
+        }
+        Value::Array(entries) => {
+            for entry in entries {
+                properties(doc, entry, names);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[test]
+fn the_portal_applications_hold_the_members_of_the_spec_and_no_score() {
+    let doc = document();
+    let body = &doc["paths"]["/v1/portal/applications"]["get"]["responses"]["200"];
+    let mut names = BTreeSet::new();
+    properties(&doc, body, &mut names);
+    // An exact list, so no score, tier, subscore, weight or rank can be added unseen (spec §7.10).
+    let expected = [
+        "ai_audit_entry_id",
+        "business_unit_name",
+        "count",
+        "created_at",
+        "criteria",
+        "dimension",
+        "evaluated_at",
+        "evaluation",
+        "human_review",
+        "id",
+        "items",
+        "job",
+        "name",
+        "omitted",
+        "polarity",
+        "quote",
+        "reason",
+        "request_id",
+        "section",
+        "statement",
+        "status",
+        "title",
+    ];
+    assert_eq!(names, expected.map(str::to_owned).into());
 }
 
 /// Every stored name reads as a name of the contract, and writes back unchanged.
