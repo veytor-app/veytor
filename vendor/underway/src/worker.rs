@@ -132,7 +132,10 @@ use sqlx::{
     postgres::{types::PgInterval, PgListener, PgNotification},
     Acquire, PgConnection,
 };
-use tokio::{sync::Semaphore, task::JoinSet};
+use tokio::{
+    sync::Semaphore,
+    task::{JoinHandle, JoinSet},
+};
 use tokio_util::sync::CancellationToken;
 use tracing::instrument;
 
@@ -760,8 +763,10 @@ impl<T: Task + Sync> Worker<T> {
             .try_into()
             .expect("Task heartbeat should be compatible with std::time");
 
-        // Spawn a task to send heartbeats alongside task processing.
-        let heartbeat_task = tokio::spawn({
+        // Spawn a task to send heartbeats alongside task processing. The guard stops it on
+        // every exit, an early return, a panic, or a drop of this future included: a heartbeat
+        // that outlives the processing keeps the task from being dequeued again.
+        let heartbeat_task = AbortOnDrop(tokio::spawn({
             let pool = self.queue.pool.clone();
             let in_progress_task = in_progress_task.clone();
             async move {
@@ -779,7 +784,7 @@ impl<T: Task + Sync> Worker<T> {
                     heartbeat_interval.tick().await;
                 }
             }
-        });
+        }));
 
         // Execute savepoint, available directly to the task execute method.
         let execute_tx = tx.begin().await?;
@@ -807,7 +812,7 @@ impl<T: Task + Sync> Worker<T> {
             }
         }
 
-        heartbeat_task.abort();
+        drop(heartbeat_task);
 
         tx.commit().await?;
 
@@ -896,6 +901,15 @@ impl<T: Task + Sync> Worker<T> {
         }
 
         Ok(())
+    }
+}
+
+/// Aborts its task when dropped. Dropping a `JoinHandle` alone leaves the task running.
+struct AbortOnDrop(JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
     }
 }
 

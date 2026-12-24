@@ -27,13 +27,15 @@ These annotations preserve the existing lifetime inference. The crate is exclude
 
 `src/worker.rs` exposes `current_task_id()` through a Tokio task-local scoped to the execution future. The scheduler reuses its serialized job ID across firings. Privacy sweeps need the queue row ID to persist one cutoff per firing across retries without changing payloads.
 
+`src/worker.rs` also holds the heartbeat of `Worker::process_next_task` in a guard that aborts it on drop. Upstream aborts it only on the straight path, so after a database error, a panic in the handler, or a drop of the processing future the heartbeat went on, and the task was not dequeued again while the process lived. `crates/ats-workers/tests/abandoned_tasks.rs` covers it. Keep this change until an upstream release stops the heartbeat on every exit.
+
 ## Why
 
 `runtime-tokio-rustls` turns on SQLx's `tls-rustls-ring`, which uses the bundled `webpki-roots` certificate store. Cargo features only add up, so our crates cannot turn it off. With both that store and our `tls-rustls-ring-native-roots` on, SQLx trusts the bundled store as well as the operating system's roots. Veytor trusts only the operating system's roots, so TLS must come only from the SQLx features in the root `Cargo.toml`. This change also keeps `webpki-roots` (`CDLA-Permissive-2.0`) out of the dependency tree.
 
 ## Removal
 
-Migrate the privacy workers to an equivalent per-task ID first. Delete this directory and the `[patch.crates-io]` entry when an Underway release lets the caller choose the SQLx TLS backend (for example, by not turning on a TLS feature itself). Check with `cargo tree -i webpki-roots --all-features`, which must find nothing.
+Migrate the privacy workers to an equivalent per-task ID first, and check that the release stops the heartbeat on every exit. Delete this directory and the `[patch.crates-io]` entry when an Underway release lets the caller choose the SQLx TLS backend (for example, by not turning on a TLS feature itself). Check with `cargo tree -i webpki-roots --all-features`, which must find nothing.
 
 ## Updating
 
