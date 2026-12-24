@@ -3292,7 +3292,14 @@
       "empty": "Nenhuma avaliação de IA dos seus dados foi registrada.",
       "purpose": "Finalidade",
       "occurredAt": "Quando",
-      "model": "Recurso, provedor e modelo"
+      "model": "Recurso, provedor e modelo",
+      "older": {
+        "load": "Carregar avaliações mais antigas",
+        "loading": "Carregando avaliações mais antigas…",
+        "failed": "Não foi possível carregar as avaliações mais antigas. Tente de novo.",
+        "loaded_one": "{{count}} avaliação mais antiga carregada.",
+        "loaded_other": "{{count}} avaliações mais antigas carregadas."
+      }
     },
     "requests": {
       "confirmExport": "Confirmar e baixar",
