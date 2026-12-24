@@ -1103,6 +1103,7 @@
         "loadFailed": "The match fit could not be loaded.",
         "evaluate": "Score again",
         "evaluateFailed": "Scoring could not be started.",
+        "requested": "Scoring requested. This can take a moment.",
         "consentRequired": "The candidate has not consented to AI scoring.",
         "weight": "weight {{weight}}",
         "unused": "Not used",

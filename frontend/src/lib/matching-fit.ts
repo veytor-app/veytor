@@ -7,6 +7,8 @@ import { queryOptions } from "@tanstack/react-query";
 
 import { apiClient } from "./api-client";
 import type { components } from "./api-types.gen";
+import { backgroundHeaders, liveReads } from "./background-reads";
+import { pipelineKey } from "./pipeline/api";
 
 type Schema = components["schemas"];
 export type FitSummary = Schema["FitSummary"];
@@ -15,10 +17,12 @@ export type FitEvaluation = Schema["FitEvaluation"];
 /** The three weighted components, in the order the pages show them. */
 export const WEIGHT_KEYS = ["overall_skill", "recent_skill", "seniority"] as const;
 
-/** How often the drawer asks again while an evaluation is running. */
-const PENDING_POLL_MS = 3000;
+/** How often the drawer asks again while an evaluation is running or was just requested. */
+export const FIT_POLL_MS = 3000;
 
-export const fitKey = (unit: string, application: string) => ["fit", unit, application] as const;
+/** Under the application's key, so the board's live reads refresh it with the drawer. */
+export const fitKey = (unit: string, application: string) =>
+  [...pipelineKey(unit), "application", application, "fit"] as const;
 
 const applicationPath = (unit: string, application: string) => ({
   business_unit_id: unit,
@@ -27,14 +31,15 @@ const applicationPath = (unit: string, application: string) => ({
 
 export function fitQuery(unit: string, application: string) {
   return queryOptions({
+    ...liveReads,
     queryKey: fitKey(unit, application),
     staleTime: 0,
-    queryFn: ({ signal }) =>
+    queryFn: (context) =>
       apiClient.GET("/v1/business-units/{business_unit_id}/applications/{application_id}/fit", {
         params: { path: applicationPath(unit, application) },
-        signal,
+        signal: context.signal,
+        ...backgroundHeaders(context),
       }),
-    refetchInterval: ({ state }) => (state.data?.status === "pending" ? PENDING_POLL_MS : false),
   });
 }
 

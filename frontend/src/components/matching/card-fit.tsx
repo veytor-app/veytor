@@ -1,6 +1,6 @@
-import { ShieldCheck } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import { ConsentStatusBadge } from "@/components/privacy/consent-status-badge";
 import type { FitSummary } from "@/lib/matching-fit";
 
 import { FitBadge } from "./fit-badge";
@@ -11,14 +11,13 @@ import { FitBadge } from "./fit-badge";
  */
 export function CardFit({ fit, id }: { fit: FitSummary; id: string }) {
   const { t } = useTranslation();
-  const consent = `${t("jobs.matching.consent")}: ${t("privacy.consents.status.active")}`;
   return (
     <div className="flex min-w-0 items-center gap-2 overflow-hidden whitespace-nowrap">
       <FitBadge fit={fit} testId={`pipeline-fit-${id}`} className="min-w-0 flex-nowrap" />
       {fit.status === "scored" ? (
-        <span title={consent} className="text-muted-foreground" data-testid={`pipeline-fit-consent-${id}`}>
-          <ShieldCheck size={16} strokeWidth={1.75} aria-hidden />
-          <span className="sr-only">{consent}</span>
+        <span className="text-muted-foreground flex items-center gap-1 text-xs">
+          {t("jobs.matching.consent")}
+          <ConsentStatusBadge status="active" testId={`pipeline-fit-consent-${id}`} />
         </span>
       ) : null}
     </div>

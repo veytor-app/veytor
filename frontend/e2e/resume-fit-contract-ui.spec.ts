@@ -22,6 +22,14 @@ const evaluation: Schema["FitEvaluation"] = {
   distance: { value: 12.4, unit: "mi", source: "candidate" },
 };
 
+const pendingCard: Schema["FitSummary"] = {
+  status: "not_scored",
+  score: null,
+  score_100: null,
+  tier: null,
+  reason: "evaluation_failed",
+};
+
 // The three cards of the first column, in the order the board's own sort gives them.
 const boardOrder = [ids.application, "10000000-0000-4000-8000-000000010001", "10000000-0000-4000-8000-000000010002"];
 // The second card scores higher than the first, so a board that sorted by score would swap them.
@@ -32,21 +40,21 @@ const fits = new Map([
 ]);
 
 /** The pipeline fixture, with a score on the first two applications only. */
-function scoredPipeline() {
+function scoredPipeline(first: () => Schema["FitSummary"]) {
   const fetchPipeline = pipelineFixture(3);
   return async (request: Request) => {
     const response = await fetchPipeline(request);
     if (!response.headers.get("content-type")?.includes("json")) return response;
     const body: unknown = JSON.parse(await response.text(), (_, value) =>
       value && typeof value === "object" && "fit" in value && fits.has(value.id)
-        ? { ...value, fit: fits.get(value.id) }
+        ? { ...value, fit: value.id === ids.application ? first() : fits.get(value.id) }
         : value,
     );
     return Response.json(body, { status: response.status, headers: response.headers });
   };
 }
 
-async function openBoard(page: Page, fit = evaluation) {
+async function openBoard(page: Page, fit = evaluation, first = () => scored) {
   const me: Schema["Me"] = {
     business_units: [
       {
@@ -70,7 +78,7 @@ async function openBoard(page: Page, fit = evaluation) {
   };
   await page.route("**/v1/me", (route) => route.fulfill({ json: me }));
   await page.route("**/readyz", (route) => route.fulfill({ json: { status: "ready", checks: [] } }));
-  await installPipelineFixture(page, scoredPipeline());
+  await installPipelineFixture(page, scoredPipeline(first));
   // Registered last, so these answer before the pipeline fixture's empty fit.
   await page.route(
     (url) => url.pathname.endsWith(`/applications/${ids.application}/fit`),
@@ -89,6 +97,7 @@ scenario("shows the fit on cards and its breakdown in the drawer", async ({ page
   const score = page.getByTestId(`pipeline-fit-${ids.application}`);
   await expect(score).toHaveAttribute("data-tier", "high");
   await expect(score).toContainText(appLocale === "pt-BR" ? "4,0" : "4.0");
+  await expect(page.getByTestId(`pipeline-fit-consent-${ids.application}`)).toBeVisible();
   await expect(page.getByTestId(`pipeline-fit-consent-${ids.application}`)).toContainText(
     translate(appLocale, "privacy.consents.status.active"),
   );
@@ -128,4 +137,63 @@ scenario("shows no distance when there is none", async ({ page }) => {
   await page.getByTestId(`application-open-${ids.application}`).click();
   await expect(page.getByTestId("application-fit-score")).toBeVisible();
   await expect(page.getByTestId("application-fit-distance")).toHaveCount(0);
+});
+
+const failed: Schema["FitEvaluation"] = {
+  ...evaluation,
+  status: "not_scored",
+  reason: "evaluation_failed",
+  score: null,
+  score_100: null,
+  tier: null,
+  subscores: null,
+  criteria: [],
+};
+
+/** Answers the drawer's reads from `answer`, and keeps each read's background mark. */
+async function followFit(page: Page, answer: (read: number) => Schema["FitEvaluation"]) {
+  const marks: (string | undefined)[] = [];
+  await page.route(
+    (url) => url.pathname.endsWith(`/applications/${ids.application}/fit`),
+    (route) => {
+      marks.push(route.request().headers()["x-talvoro-background"]);
+      return route.fulfill({ json: answer(marks.length) });
+    },
+  );
+  return marks;
+}
+
+scenario("reads a pending fit again without extending the session", async ({ page }) => {
+  await openBoard(page);
+  const marks = await followFit(page, (read) =>
+    read < 3 ? { ...failed, status: "pending", reason: "parse_pending" } : evaluation,
+  );
+  await page.getByTestId(`application-open-${ids.application}`).click();
+  await expect(page.getByTestId("application-fit-score")).toHaveAttribute("data-status", "scored", { timeout: 15_000 });
+  // The first read is the recruiter's own; the rest are the drawer's.
+  expect(marks).toEqual([undefined, "1", "1"]);
+});
+
+scenario("follows a new scoring after a failed one, in the drawer and on the card", async ({ page }) => {
+  let done = false;
+  await openBoard(page, failed, () => (done ? scored : pendingCard));
+  await page.route(
+    (url) => url.pathname.endsWith(`/applications/${ids.application}/fit/evaluate`),
+    (route) => route.fulfill({ status: 202, json: {} }),
+  );
+  // The open and the read after the request still answer the failure.
+  const marks = await followFit(page, (read) => {
+    done = read > 2;
+    return done ? evaluation : failed;
+  });
+  const card = page.getByTestId(`pipeline-fit-${ids.application}`);
+  await expect(card).toHaveAttribute("data-status", "not_scored");
+
+  await page.getByTestId(`application-open-${ids.application}`).click();
+  await page.getByTestId("application-fit-evaluate").click();
+  await expect(page.getByTestId("application-fit-requested")).toBeVisible();
+  await expect(page.getByTestId("application-fit-score")).toHaveAttribute("data-status", "scored", { timeout: 15_000 });
+  await expect(page.getByTestId("application-fit-requested")).toHaveCount(0);
+  await expect(card).toHaveAttribute("data-status", "scored");
+  expect(marks.at(-1)).toBe("1");
 });

@@ -1,3 +1,5 @@
+import { useEffect, useRef, useState } from "react";
+
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { useTranslation } from "react-i18next";
@@ -7,7 +9,8 @@ import { ConsentStatusBadge } from "@/components/privacy/consent-status-badge";
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { Button } from "@/components/ui/button";
 import { isApiError } from "@/lib/api-client";
-import { evaluateFit, type FitEvaluation, fitKey, fitQuery, WEIGHT_KEYS } from "@/lib/matching-fit";
+import { refreshActive } from "@/lib/background-reads";
+import { evaluateFit, FIT_POLL_MS, type FitEvaluation, fitKey, fitQuery, WEIGHT_KEYS } from "@/lib/matching-fit";
 import { pipelineKey } from "@/lib/pipeline/api";
 
 import { FitBadge, MicroBar } from "./fit-badge";
@@ -17,6 +20,12 @@ const SUBSCORES = {
   recent_skill: "recent_skill_sim",
   seniority: "seniority_fit",
 } as const;
+
+/** How many times the drawer reads for the result of "Score again": about a minute. */
+const REQUESTED_READS = 20;
+
+/** What the card shows too: a change here makes the board behind the drawer old. */
+const answerOf = (fit: FitEvaluation | undefined) => fit && `${fit.status}|${fit.reason}|${fit.score}`;
 
 /** The fit of one application in its drawer (spec §9 S5 AC 6). */
 export function FitBreakdown({
@@ -31,15 +40,45 @@ export function FitBreakdown({
   const { t } = useTranslation();
   const client = useQueryClient();
   const fit = useQuery(fitQuery(unit, applicationId));
+  const answer = answerOf(fit.data);
+  // The answer at the time of "Score again". The request only enqueues, so the drawer reads until it changes.
+  const [requestedFrom, setRequestedFrom] = useState<string | null>(null);
+  const awaiting = requestedFrom !== null && answer === requestedFrom;
   const evaluate = useMutation({
     mutationFn: () => evaluateFit(unit, applicationId),
-    // The card on the board behind the drawer shows the same evaluation.
-    onSuccess: () =>
-      Promise.all([
-        client.invalidateQueries({ queryKey: fitKey(unit, applicationId) }),
-        client.invalidateQueries({ queryKey: pipelineKey(unit) }),
-      ]),
+    onSuccess: () => {
+      setRequestedFrom(answer ?? null);
+      return client.invalidateQueries({ queryKey: pipelineKey(unit) });
+    },
   });
+
+  // Automatic reads go through `refreshActive`, which marks them so they never extend the session.
+  const pending = fit.data?.status === "pending";
+  useEffect(() => {
+    if (!pending && !awaiting) return;
+    let reads = 0;
+    const timer = setInterval(() => {
+      const key = fitKey(unit, applicationId);
+      if (client.isFetching({ queryKey: key })) return;
+      reads += 1;
+      if (awaiting && reads >= REQUESTED_READS) setRequestedFrom(null);
+      void refreshActive(client, key).catch(() => undefined);
+    }, FIT_POLL_MS);
+    return () => clearInterval(timer);
+  }, [client, unit, applicationId, pending, awaiting]);
+
+  // An evaluation records no board event, so the card is read again from here.
+  const shown = useRef(answer);
+  useEffect(() => {
+    if (answer === undefined || answer === shown.current) return;
+    const first = shown.current === undefined;
+    shown.current = answer;
+    if (first) return;
+    setRequestedFrom(null);
+    for (const part of ["board", "column"]) {
+      void refreshActive(client, [...pipelineKey(unit), part]).catch(() => undefined);
+    }
+  }, [client, unit, answer]);
 
   return (
     <section aria-labelledby="application-fit-title" data-testid="application-fit" className="space-y-3">
@@ -51,7 +90,7 @@ export function FitBreakdown({
           <Button
             size="sm"
             variant="outline"
-            disabled={evaluate.isPending}
+            disabled={evaluate.isPending || awaiting}
             onClick={() => evaluate.mutate()}
             data-testid="application-fit-evaluate"
           >
@@ -59,6 +98,11 @@ export function FitBreakdown({
           </Button>
         ) : null}
       </div>
+      {awaiting ? (
+        <p role="status" className="text-muted-foreground text-sm" data-testid="application-fit-requested">
+          {t("jobs.matching.breakdown.requested")}
+        </p>
+      ) : null}
       {evaluate.isError ? (
         <p role="alert" className="text-destructive text-sm" data-testid="application-fit-evaluate-error">
           {t(

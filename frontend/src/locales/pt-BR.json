@@ -1103,6 +1103,7 @@
         "loadFailed": "Não foi possível carregar a aderência.",
         "evaluate": "Avaliar novamente",
         "evaluateFailed": "Não foi possível iniciar a avaliação.",
+        "requested": "Pontuação solicitada. Isso pode levar um instante.",
         "consentRequired": "O candidato não consentiu com a avaliação por IA.",
         "weight": "peso {{weight}}",
         "unused": "Não usado",
