@@ -132,6 +132,7 @@ test.describe("Privacy portal overview and erasure", () => {
         json: { ...body, ai_evaluations: [latest], ai_evaluations_next_cursor: "first" },
       });
     });
+    app.monitor.expectErrorResponse({ url: /\/v1\/portal\/ai-evaluations\?/, status: 503 });
     let failNext = true;
     await page.route(
       (url) => url.pathname.endsWith("/v1/portal/ai-evaluations"),
@@ -180,10 +181,13 @@ test.describe("Privacy portal overview and erasure", () => {
     await page.getByTestId("field-review-message").fill("Please review this evaluation.");
     const requestsUrl = apiUrl(app, "v1/portal/requests");
     // The evaluation exists only in this test's answers, so the request is read here and not sent on.
+    app.monitor.expectErrorResponse({ url: requestsUrl, status: 503 });
     await page.route(requestsUrl, (route: Route) => route.fulfill({ status: 503, json: {} }));
-    const sent = page.waitForRequest((request) => request.url() === requestsUrl && request.method() === "POST");
+    const sent = page.waitForResponse(
+      (response) => response.url() === requestsUrl && response.request().method() === "POST",
+    );
     await page.getByTestId("privacy-review-submit").click();
-    expect((await sent).postDataJSON()).toMatchObject({ kind: "human_review", ai_audit_entry_id: oldest.id });
+    expect((await sent).request().postDataJSON()).toMatchObject({ kind: "human_review", ai_audit_entry_id: oldest.id });
   });
 
   test("a candidate erases their data and keeps the receipt; the session ends and a new link sends nothing", async ({
