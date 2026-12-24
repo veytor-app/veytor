@@ -1,6 +1,7 @@
 //! The candidate data provider: what a confirmed candidate's export lists and what their erasure
 //! removes (§§5.5, 5.7).
 
+use ats_core::candidates::identity::ProofKind;
 use ats_core::ids::CandidateId;
 use ats_core::portal::PortalAccess;
 use ats_core::privacy::audit::Actor;
@@ -31,6 +32,10 @@ async fn confirmed(fixture: &Fixture) -> CandidateId {
 }
 
 impl Fixture {
+    async fn execute(&self, sql: &str) {
+        testing::system_execute(&self.pool, sql).await;
+    }
+
     fn reference(&self, candidate: CandidateId, at: Timestamp) -> CandidateRef {
         CandidateRef {
             business_unit_id: self.unit,
@@ -308,4 +313,66 @@ async fn an_export_gives_a_profile_only_under_the_grant_active_now() {
     let document = fixture.export(candidate, Duration::ZERO).await.unwrap();
     assert_eq!(document["resume_parses"][0]["status"], "succeeded");
     assert_eq!(document["resume_parses"][0]["profile"], Value::Null);
+}
+
+/// Each document row is exported or withheld by its own address proof, never by its object: a
+/// mailed-in row and a phone-confirmed row on one object (resume matching spec §4).
+#[tokio::test]
+async fn two_rows_on_one_object_are_each_decided_by_their_own_address() {
+    const PHONE: &str = "+5511999990000";
+    let fixture = fixture().await;
+    let candidate = confirmed(&fixture).await;
+    let digest = |kind, value| {
+        fixture
+            .keys
+            .proof_key_digest(fixture.org, kind, value)
+            .to_array()
+    };
+    let phone_digest = hex::encode(digest(ProofKind::Phone, PHONE));
+    let email_digest = hex::encode(digest(ProofKind::Email, EMAIL));
+    fixture
+        .execute(&format!(
+            "UPDATE application_submissions SET contact_key_kind = 'phone',
+                 confirmation_token_sha256 = repeat('a', 64),
+                 confirmed_via = 'phone_code',
+                 contact_key_digest = decode('{phone_digest}', 'hex')"
+        ))
+        .await;
+    fixture
+        .execute(&format!(
+            "INSERT INTO candidate_documents (id, organization_id, business_unit_id,
+                 candidate_id, kind, object_key, content_kind, size_bytes, sha256, file_name,
+                 channel, review_status, created_at, sender_key_digest)
+             SELECT gen_random_uuid(), organization_id, business_unit_id, candidate_id, kind,
+                 object_key, content_kind, size_bytes + 1, sha256, 'mailed.pdf',
+                 'inbound_email', 'accepted', created_at, decode('{email_digest}', 'hex')
+             FROM candidate_documents"
+        ))
+        .await;
+
+    for (email, phone, listed, withheld) in [
+        (EMAIL, PHONE, 2, 0),
+        ("moved@example.test", PHONE, 1, 1),
+        ("moved@example.test", "+5511999991111", 0, 1),
+        (EMAIL, PHONE, 2, 0),
+    ] {
+        fixture
+            .execute(&format!(
+                "UPDATE candidates SET email = '{email}', phone = '{phone}',
+                     phone_digest = decode(repeat('ab', 32), 'hex')
+                 WHERE id = '{}'",
+                candidate.as_uuid()
+            ))
+            .await;
+        let document = fixture.export(candidate, Duration::ZERO).await.unwrap();
+        let files = document["files"].as_array().unwrap();
+        assert_eq!(files.len(), listed, "{email} {phone}: {document}");
+        let counted = document["omitted"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["section"] == "candidate_documents")
+            .map_or(0, |entry| entry["count"].as_u64().unwrap());
+        assert_eq!(counted, withheld, "{email} {phone}: {document}");
+    }
 }
