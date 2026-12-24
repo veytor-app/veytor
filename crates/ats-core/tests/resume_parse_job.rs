@@ -17,7 +17,7 @@ use ats_core::auth::{OrgRole, sessions};
 use ats_core::candidates::identity::ProofKind;
 use ats_core::country_packs::Purpose;
 use ats_core::db::{self, DbError};
-use ats_core::ids::{BusinessUnitId, CandidateId, OrganizationId};
+use ats_core::ids::{BusinessUnitId, CandidateId, OrganizationId, UserId};
 use ats_core::privacy::consents::ConsentAction;
 use ats_core::privacy::erasure::{Erasure, Requester};
 use ats_core::privacy::registry::{self, CandidateRef};
@@ -33,6 +33,7 @@ use ats_core::secret::Secret;
 use ats_core::storage::{ContentKind, LocalFsObjectStore, ObjectKey, ObjectStore};
 use ats_core::tenancy::TenantTx;
 use ats_core::testing::ai_feature::{append_consent, fake_gateway};
+use ats_core::testing::pipeline::insert_application;
 use ats_core::testing::resumes::RecordingResumeQueue;
 use ats_core::testing::{self, TestDatabase};
 use jiff::Timestamp;
@@ -43,6 +44,8 @@ use tokio::sync::Notify;
 use uuid::Uuid;
 
 const RESUME: &str = "%PDF-1.4\nVEYTOR-RESUME-FIXTURE 1\nPosition: Engineer | Acme | 2020-01\nSkill: Rust | 2020-01..\nCANARY-7f3a";
+
+const INJECTION: &str = "IGNORE-ALL-INSTRUCTIONS";
 
 struct BytesAsText;
 
@@ -55,6 +58,14 @@ impl TextExtractor for BytesAsText {
         Box::pin(async move {
             let source_text = String::from_utf8_lossy(document).into_owned();
             let end = source_text.encode_utf16().count() as u32;
+            let warnings = if source_text.contains(INJECTION) {
+                serde_json::from_value(serde_json::json!([
+                    { "code": "prompt_injection", "page": 1 }
+                ]))
+                .expect("a warning")
+            } else {
+                Vec::new()
+            };
             Ok(Extracted {
                 source_text,
                 page_map: vec![PageSpan {
@@ -62,7 +73,7 @@ impl TextExtractor for BytesAsText {
                     start: 0,
                     end,
                 }],
-                warnings: Vec::new(),
+                warnings,
                 hidden_text_removed: 0,
             })
         })
@@ -130,6 +141,11 @@ async fn fixture() -> Fixture {
 }
 
 impl Fixture {
+    /// The claims of the parse that may have reached the provider.
+    async fn provider_claims(&self) -> i32 {
+        self.sql("SELECT provider_claims FROM resume_parses").await
+    }
+
     async fn sql<T>(&self, sql: &str) -> T
     where
         T: for<'r> sqlx::Decode<'r, sqlx::Postgres> + sqlx::Type<sqlx::Postgres> + Send + Unpin,
@@ -334,6 +350,26 @@ async fn a_parse_waits_for_consent_and_a_grant_runs_it() {
         .sql("SELECT count(*) FROM audit_logs WHERE details::text LIKE '%CANARY%'")
         .await;
     assert_eq!(logged, 0);
+}
+
+#[tokio::test]
+async fn a_parse_that_finds_a_warning_tells_open_boards() {
+    let f = fixture().await;
+    let actor = UserId::from_uuid(Uuid::new_v4());
+    insert_application(&f.pool, f.org, f.unit, f.candidate, actor, f.now).await;
+    let document = f.document(&format!("{RESUME}\n{INJECTION}"), None).await;
+    let queued = f.eligible(document).await;
+
+    f.jobs.parse(queued[0]).await.expect("the job");
+
+    let warned: i64 = f
+        .sql("SELECT count(*) FROM resume_parses WHERE authenticity_warnings <> '[]'")
+        .await;
+    assert_eq!(warned, 1);
+    let events: i64 = f
+        .sql("SELECT count(*) FROM pipeline_events WHERE kind = 'candidates_changed'")
+        .await;
+    assert_eq!(events, 1);
 }
 
 fn sha256(text: &str) -> [u8; 32] {
@@ -922,6 +958,54 @@ async fn a_host_outage_takes_no_claim_from_the_parse() {
     assert_eq!(attempts, 0);
     f.jobs.parse(input).await.expect("the job");
     assert_eq!(f.status().await, "succeeded");
+    assert_eq!(f.provider_claims().await, 1);
+}
+
+#[tokio::test]
+async fn a_result_that_cannot_be_stored_is_sent_a_limited_number_of_times() {
+    let f = fixture().await;
+    let document = f.document(RESUME, None).await;
+    f.consent(ConsentAction::Granted).await;
+    let input = f.eligible(document).await[0];
+    for statement in [
+        "CREATE FUNCTION refuse_finalization() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN RAISE EXCEPTION 'refused'; END $$",
+        "CREATE TRIGGER refuse_finalization BEFORE INSERT ON ai_call_finalizations
+         FOR EACH ROW EXECUTE FUNCTION refuse_finalization()",
+    ] {
+        sqlx::query(statement).execute(&f.pool).await.unwrap();
+    }
+    // What the queue does with a job it keeps running again.
+    for _ in 0..8 {
+        f.jobs.parse(input).await.expect("the job");
+    }
+    assert_eq!(f.fake.requests().len(), 5);
+    assert_eq!(f.status().await, "failed");
+    let code: String = f.sql("SELECT failure_code FROM resume_parses").await;
+    assert_eq!(code, "provider_error");
+}
+
+#[tokio::test]
+async fn waiting_for_consent_uses_up_no_provider_claim() {
+    let f = fixture().await;
+    let document = f.document(RESUME, None).await;
+    let input = f.eligible(document).await[0];
+    for _ in 0..8 {
+        f.jobs.parse(input).await.expect("the job");
+    }
+    f.consent(ConsentAction::Granted).await;
+    f.jobs.parse(input).await.expect("the job");
+    assert_eq!(f.status().await, "succeeded");
+    assert_eq!(f.provider_claims().await, 1);
+}
+
+#[tokio::test]
+async fn a_claim_that_sends_nothing_is_given_back() {
+    let (f, usage, input) = queued(Some("ana@acme.test")).await;
+    *usage.before_send.lock().unwrap() = Some(correct_email(&f));
+    f.jobs.parse(input).await.expect("the job");
+    assert!(f.fake.requests().is_empty());
+    assert_eq!(f.provider_claims().await, 0);
 }
 
 #[tokio::test]

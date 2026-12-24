@@ -432,16 +432,95 @@
           },
           "location": {
             "subdivision_required": "Choose a state for the work location."
+          },
+          "age": {
+            "preference": "Remove the preference about age."
+          },
+          "sex": {
+            "preference": "Remove the preference about sex or gender."
+          },
+          "citizenship": {
+            "requirement": "Check the citizenship requirement."
+          },
+          "knockout": {
+            "disability": "Do not ask about disability before an offer."
           }
         },
         "eu": {
           "pay": {
             "range_required": "Add a salary range."
+          },
+          "age": {
+            "preference": "Remove the preference about age."
+          },
+          "origin": {
+            "nationality": "Check the nationality requirement."
           }
         },
         "br": {
           "pay": {
             "range_recommended": "Consider including a salary range."
+          },
+          "appearance": {
+            "good_appearance": "Remove the requirement about appearance."
+          },
+          "sex": {
+            "military_certificate": "Check the military service certificate requirement, which can exclude by sex."
+          },
+          "origin": {
+            "nationality": "Check the nationality requirement."
+          }
+        },
+        "generic": {
+          "sex": {
+            "preference": "Remove the preference for one sex or gender."
+          },
+          "age": {
+            "limit": "Remove the age limit.",
+            "range": "Check whether this age range is needed.",
+            "youth_preference": "Check wording that favors younger people.",
+            "digital_native": "Describe the digital skills, not “digital native”.",
+            "recent_graduate": "Check whether only recent graduates can apply."
+          },
+          "pregnancy": {
+            "exclusion": "Remove the condition about pregnancy.",
+            "test": "Remove the requirement for a pregnancy test, a sterility test or a sterilization certificate."
+          },
+          "family": {
+            "children": "Remove the condition about children."
+          },
+          "marital": {
+            "status": "Remove the condition about marital status."
+          },
+          "religion": {
+            "preference": "Remove the preference about religion."
+          },
+          "race": {
+            "preference": "Remove the preference about race or color."
+          },
+          "origin": {
+            "exclusion": "Remove the exclusion by national origin.",
+            "native_speaker": "State the language level needed, not “native speaker”."
+          },
+          "disability": {
+            "exclusion": "Remove the exclusion of people with disabilities."
+          },
+          "orientation": {
+            "preference": "Remove the preference about sexual orientation."
+          },
+          "knockout": {
+            "pregnancy": "Do not ask about pregnancy.",
+            "children": "Do not ask about children.",
+            "marital_status": "Do not ask about marital status.",
+            "sex": "Do not ask about sex or gender.",
+            "age": "Do not ask about age.",
+            "age_bound": "Check whether this minimum or maximum age question is allowed.",
+            "religion": "Do not ask about religion.",
+            "race": "Do not ask about race or color.",
+            "origin": "Do not ask about national origin.",
+            "nationality": "Check whether this nationality question is allowed.",
+            "sexual_orientation": "Do not ask about sexual orientation.",
+            "disability": "Check whether this disability question is allowed."
           }
         }
       },
@@ -1416,7 +1495,8 @@
         "add": "Add attribute",
         "remove": "Remove"
       }
-    }
+    },
+    "underAnHour": "less than an hour ago"
   },
   "interviews": {
     "description": "The scorecards you are asked to fill in, and the ones you submitted.",
@@ -3077,7 +3157,10 @@
       "reject": "Reject",
       "recall": "Recall",
       "reopen": "Reopen",
-      "withdraw": "Withdraw offer"
+      "withdraw": "Withdraw offer",
+      "send": "Send to candidate",
+      "resend": "Resend",
+      "share": "Share link"
     },
     "confirm": {
       "recall": {
@@ -3096,6 +3179,20 @@
         "title": "Reject this offer?",
         "description": "The offer returns to draft. Say what must change.",
         "comment": "Comment (required)"
+      },
+      "send": {
+        "title": "Send this offer?",
+        "description": "The candidate gets the offer. You cannot reopen it after this.",
+        "descriptionNoEmail": "This candidate has no email, so nothing is sent. Share the link next. You cannot reopen the offer after this."
+      },
+      "resend": {
+        "title": "Resend this offer?",
+        "description": "A new link is emailed to the candidate. Every older link stops working.",
+        "descriptionNoEmail": "This candidate has no email, so nothing is emailed. Every older link stops working, including one you shared."
+      },
+      "share": {
+        "title": "Create a link to share?",
+        "description": "Every older link stops working. Anyone holding the new link can sign the offer."
       }
     },
     "recipient": {
@@ -3120,6 +3217,7 @@
     },
     "page": {
       "description": "Offers of the active unit, and the ones that wait for your decision.",
+      "mineDescription": "Offers that wait for your decision.",
       "all": "All offers",
       "mine": "My approvals",
       "anyStatus": "Any status",
@@ -3143,7 +3241,36 @@
       "anonymized": "This candidate's data was erased.",
       "validation": "Correct the marked fields.",
       "termMissing": "The letter does not show this term: {{term}}. Add {{placeholder}} to the letter.",
-      "applicationRejected": "The application is in a rejected stage. Move it to another stage first."
+      "applicationRejected": "The application is in a rejected stage. Move it to another stage first.",
+      "recipientChangeNeedsUser": "The candidate's contact changed after the approval. A signed-in user must send this offer."
+    },
+    "share": {
+      "title": "Offer link",
+      "description": "This link is shown only once. Anyone holding it can sign the offer, so give it only to the candidate.",
+      "link": "Offer link",
+      "copy": "Copy link",
+      "copied": "Link copied.",
+      "failed": "The link could not be copied. Select it and copy it.",
+      "close": "Close"
+    },
+    "delivery": {
+      "noEmail": "Not sent: this candidate has no email. Share the link.",
+      "shared": "Shared by link. Anyone holding it can sign.",
+      "email": {
+        "queued": "The offer email is queued.",
+        "sent": "The offer was emailed to the candidate.",
+        "failed": "The offer email could not be sent.",
+        "recipientChanged": "Not sent: the candidate's contact changed. Resend the offer.",
+        "skipped": "The offer email was not sent."
+      },
+      "receipt": {
+        "queued": "The receipt email is queued.",
+        "sent": "The receipt was emailed to the candidate.",
+        "failed": "The receipt could not be sent.",
+        "noEmail": "Receipt not sent: no email",
+        "sharedRecord": "Receipt not sent: signed through a shared link",
+        "skipped": "The receipt was not sent."
+      }
     }
   },
   "offerPage": {

@@ -13,6 +13,7 @@ pub mod location;
 pub(crate) mod privacy;
 pub mod profile;
 mod recover;
+pub mod staff;
 
 use serde::{Deserialize, Serialize};
 

@@ -8,7 +8,7 @@ use sqlx::Row;
 use sqlx::postgres::PgRow;
 use uuid::Uuid;
 
-use super::{DocumentContentKind, DocumentKind, IntakeDropReason};
+use super::IntakeDropReason;
 use crate::db::DbError;
 use crate::ids::{ApplicationId, BusinessUnitId, CandidateDocumentId, CandidateId, JobId};
 use crate::referrals::{self, Referrer};
@@ -35,14 +35,6 @@ const DROPS: &str = "SELECT reason, dropped_count,
 FROM job_intake_drops
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND job_id = $3
 ORDER BY reason";
-
-const DOCUMENTS: &str = "SELECT d.id, d.kind, d.content_kind, d.size_bytes, d.file_name,
-    d.application_id, s.id AS submission_id,
-    (extract(epoch FROM d.created_at) * 1000000)::bigint AS created_at
-FROM candidate_documents d
-JOIN application_submissions s ON s.organization_id = d.organization_id AND s.document_id = d.id
-WHERE /*tenant*/d.organization_id = $1 AND d.business_unit_id = $2 AND d.candidate_id = $3
-ORDER BY d.created_at DESC, d.id DESC";
 
 const OBJECT_KEY: &str = "SELECT object_key FROM candidate_documents
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3 AND id = $4";
@@ -147,46 +139,6 @@ pub async fn intake_drops(
         })
         .collect::<Result<_, DbError>>()
         .map(Some)
-}
-
-/// One document of a candidate. The file name is candidate PII.
-pub struct Document {
-    pub id: CandidateDocumentId,
-    pub kind: DocumentKind,
-    pub content_kind: DocumentContentKind,
-    pub size_bytes: i64,
-    pub file_name: Option<String>,
-    pub application_id: Option<Uuid>,
-    pub submission_id: Uuid,
-    pub created_at: Timestamp,
-}
-
-/// The candidate's documents, newest first.
-pub async fn documents(
-    tx: &mut TenantTx,
-    unit: BusinessUnitId,
-    candidate: CandidateId,
-) -> Result<Vec<Document>, DbError> {
-    let rows = sqlx::query(&tenant_sql(DOCUMENTS))
-        .bind(tx.organization_id().as_uuid())
-        .bind(unit.as_uuid())
-        .bind(candidate.as_uuid())
-        .fetch_all(tx.conn())
-        .await?;
-    rows.iter()
-        .map(|row| {
-            Ok(Document {
-                id: CandidateDocumentId::from_uuid(row.try_get("id")?),
-                kind: named(row, "kind", DocumentKind::parse)?,
-                content_kind: named(row, "content_kind", DocumentContentKind::parse)?,
-                size_bytes: row.try_get("size_bytes")?,
-                file_name: row.try_get("file_name")?,
-                application_id: row.try_get("application_id")?,
-                submission_id: row.try_get("submission_id")?,
-                created_at: from_micros(row.try_get("created_at")?),
-            })
-        })
-        .collect()
 }
 
 /// The stored object of one document of the candidate.
