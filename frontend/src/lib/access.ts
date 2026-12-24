@@ -41,7 +41,10 @@ export type UnitPermission =
   | "candidates.manage"
   | "candidates.pii.read"
   | "interviews.feedback.write"
-  | "screening.read";
+  | "screening.read"
+  | "offers.read"
+  | "offers.manage"
+  | "offers.approve";
 
 /**
  * What a page needs: an organization permission, any one of several, or a permission in the active

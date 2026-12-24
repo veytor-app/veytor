@@ -40,6 +40,36 @@ pub fn queue_error(error: underway::job::Error) -> DbError {
     }
 }
 
+/// Enqueues one run of `job` for each input, with one multi-row insert.
+///
+/// Underway batches tasks but not jobs, so this builds the job state that `Job::enqueue` would:
+/// the first step, with a new job run ID. Returns those IDs, in the order of the inputs.
+pub async fn enqueue_job(
+    connection: &mut PgConnection,
+    job: &underway::Job<StageEntryInput, ()>,
+    inputs: &[StageEntryInput],
+) -> Result<Vec<Uuid>, DbError> {
+    type State = <underway::Job<StageEntryInput, ()> as underway::Task>::Input;
+    let ids: Vec<_> = inputs.iter().map(|_| Uuid::new_v4()).collect();
+    let states = inputs
+        .iter()
+        .zip(&ids)
+        .map(|(input, id)| {
+            serde_json::from_value::<State>(serde_json::json!({
+                "step_input": input,
+                "step_index": 0,
+                "job_id": id,
+            }))
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| DbError::Query(Box::new(error)))?;
+    job.queue()
+        .enqueue_multi(connection, job, &states)
+        .await
+        .map_err(|error| queue_error(underway::job::Error::Queue(error)))?;
+    Ok(ids)
+}
+
 /// The producer side of a stage-entry queue: enqueue, recovery eligibility and, for the
 /// protected layout, the single-use permit that the trusted domain operation records after its
 /// own authorization checks and immediately before the enqueue on the same transaction.
@@ -53,23 +83,46 @@ pub trait StageEntryDispatch: StageEntryQueue + StageEntryRecovery {
     ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>> {
         Box::pin(async { Ok(()) })
     }
+
+    /// [`Self::authorize`] for every input. A layout that records permits overrides it to do so
+    /// in one statement.
+    fn authorize_all<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        inputs: &'a [StageEntryInput],
+        purpose: StageEntryPurpose,
+    ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>> {
+        Box::pin(async move {
+            for input in inputs {
+                self.authorize(&mut *connection, input, purpose).await?;
+            }
+            Ok(())
+        })
+    }
 }
 
+/// Inserts the runs of the transitions and enqueues one task for each transition.
 pub(crate) async fn enqueue(
     tx: &mut TenantTx,
     queue: &dyn StageEntryDispatch,
     unit: BusinessUnitId,
-    transition: StageTransitionId,
+    transitions: &[StageTransitionId],
     at: jiff::Timestamp,
     purpose: StageEntryPurpose,
 ) -> Result<(), DbError> {
-    repo::stage_automation_runs::insert(tx, unit, transition, at).await?;
-    let input = StageEntryInput {
-        organization_id: tx.organization_id().as_uuid(),
-        transition_id: transition.as_uuid(),
-    };
-    queue.authorize(tx.conn(), &input, purpose).await?;
-    queue.enqueue(tx.conn(), &input).await
+    if transitions.is_empty() {
+        return Ok(());
+    }
+    repo::stage_automation_runs::insert(tx, unit, transitions, at).await?;
+    let inputs: Vec<_> = transitions
+        .iter()
+        .map(|transition| StageEntryInput {
+            organization_id: tx.organization_id().as_uuid(),
+            transition_id: transition.as_uuid(),
+        })
+        .collect();
+    queue.authorize_all(tx.conn(), &inputs, purpose).await?;
+    queue.enqueue_all(tx.conn(), &inputs).await
 }
 
 const MAX_ATTEMPTS: i32 = 5;

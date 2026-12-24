@@ -69,7 +69,9 @@ export function ApplyPage({
       />
     );
   }
-  if (shownForm) {
+  // A job that stopped being public answers 404 in every language, so no retry can bring its form.
+  const gone = !fresh && isApiError(form.error) && form.error.status === 404;
+  if (shownForm && !gone) {
     return (
       <ApplyFormView
         organizationSlug={organizationSlug}
@@ -96,7 +98,7 @@ export function ApplyPage({
     );
   }
   if (form.isPending) return <QueryLoading testId="apply-loading" label={t("jobs.fastApply.loading")} />;
-  if (isApiError(form.error) && form.error.status === 404) {
+  if (gone) {
     return (
       <div className="bg-card grid gap-2 rounded-md border p-5" data-testid="apply-not-found">
         <h1 className="font-display text-2xl font-semibold">{t("jobs.careers.notFoundTitle")}</h1>
