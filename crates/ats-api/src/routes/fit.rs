@@ -4,12 +4,15 @@ use std::collections::HashMap;
 
 use ats_core::ai::EmbeddingSupport;
 use ats_core::fit::FitTier;
+use ats_core::fit::job::{has_resumes, request_reevaluation};
 use ats_core::fit::read::{self, Reason, Standing};
-use ats_core::ids::BusinessUnitId;
+use ats_core::ids::{BusinessUnitId, JobId};
 use ats_core::tenancy::TenantTx;
+use ats_workers::resume_jobs::ResumeQueues;
 use uuid::Uuid;
 
 use crate::app::AppState;
+use crate::auth::BusinessUnitScope;
 use crate::error::ApiError;
 use crate::resume_matching_contract::{FitReason, FitStatus, FitSummary, FitTierName};
 
@@ -51,6 +54,41 @@ impl Fits {
                 .unwrap_or(Standing::NotScored(Reason::NoConsent)),
         )
     }
+}
+
+/// The queue a change of `job` needs, taken before the transaction that writes: its first use
+/// registers it through the pool. `None` when the job has nothing to score again.
+pub(crate) async fn reevaluation_queue<'a>(
+    state: &'a AppState,
+    scope: &BusinessUnitScope,
+    job: JobId,
+) -> Result<Option<&'a ResumeQueues>, ApiError> {
+    let mut read = scope.ctx.guarded_tx(state.lock_timeout).await?;
+    let held = has_resumes(&mut read, scope.business_unit.id, job).await?;
+    drop(read);
+    if held {
+        Ok(Some(state.resume_queue().await?))
+    } else {
+        Ok(None)
+    }
+}
+
+/// Asks, in the transaction that opened the job or changed its criteria, for its applications to
+/// be scored again.
+pub(crate) async fn reevaluate(
+    queue: Option<&ResumeQueues>,
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    job: JobId,
+) -> Result<(), ApiError> {
+    if !has_resumes(tx, unit, job).await? {
+        return Ok(());
+    }
+    // A resume stored since the queue was looked for: nothing is written, and a retry finds it.
+    let queue = queue.ok_or_else(|| {
+        ApiError::service_unavailable("a resume was stored while the job changed")
+    })?;
+    Ok(request_reevaluation(queue, tx, unit, job).await?)
 }
 
 fn reason(reason: Reason) -> FitReason {

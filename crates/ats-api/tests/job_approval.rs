@@ -201,6 +201,58 @@ async fn reevaluations(org: &Org, job: &Value) -> i64 {
     .expect("read the queue")
 }
 
+/// An application of `job` whose candidate has a resume waiting for its parse.
+async fn insert_parsed_applicant(org: &Org, job: &Value) {
+    let base = format!("/v1/business-units/{}", org.unit);
+    let candidate = org
+        .call(
+            &org.owner,
+            "POST",
+            &format!("{base}/candidates"),
+            Some(json!({ "full_name": "Ana Souza", "email": "ana@example.com" })),
+        )
+        .await;
+    assert_eq!(candidate.status, 201, "{}", candidate.text);
+    let candidate = candidate.json()["id"].as_str().unwrap().to_owned();
+    let application = org
+        .call(
+            &org.owner,
+            "POST",
+            &format!("{}/applications", job_uri(org.unit, job)),
+            Some(json!({ "candidate_id": candidate })),
+        )
+        .await;
+    assert_eq!(application.status, 201, "{}", application.text);
+    let document = uuid::Uuid::new_v4();
+    for statement in [
+        "INSERT INTO candidate_documents (id, organization_id, business_unit_id, candidate_id,
+             kind, object_key, content_kind, size_bytes, sha256, created_at, channel,
+             review_status)
+         VALUES ($1, $2, $3, $4::uuid, 'resume', 'org/' || $2 || '/resumes/' || $1, 'pdf', 10,
+             encode(sha256(convert_to($1::text, 'UTF8')), 'hex'), now(), 'staff_upload',
+             'accepted')",
+        "INSERT INTO resume_parses (id, organization_id, business_unit_id, candidate_id,
+             document_id, status, extractor, parser_version, received_on, created_at)
+         VALUES (gen_random_uuid(), $2, $3, $4::uuid, $1, 'pending', 'pdf_text', 'rp1',
+             current_date, now())",
+    ] {
+        let mut tx = org.app.pool.begin().await.unwrap();
+        sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        sqlx::query(statement)
+            .bind(document)
+            .bind(org.id.as_uuid())
+            .bind(org.unit.as_uuid())
+            .bind(&candidate)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+}
+
 fn ready_body(title: &str) -> Value {
     json!({
         "title": title,
@@ -307,8 +359,8 @@ async fn a_job_is_submitted_approved_and_opened_by_two_people() {
     assert!(approved["pending_approval"].is_null());
     assert!(approved["opened_at"].is_string());
     assert_eq!(approved["headcount"]["open"], 2);
-    // Opening the job asks for its applications to be scored again.
-    assert_eq!(reevaluations(&org, &job).await, 1);
+    // A job with no resume to score needs no job queue to open.
+    assert_eq!(reevaluations(&org, &job).await, 0);
 
     let approvals = org.approvals(&job).await;
     assert_eq!(approvals.len(), 1);
@@ -1054,6 +1106,8 @@ async fn openings_fill_cancel_and_reopen_and_the_job_follows_them() {
         .await;
     assert_eq!(approved.status, 200, "{}", approved.text);
 
+    insert_parsed_applicant(&org, &job).await;
+
     // An unknown opening, and an opening of another job, are `404`.
     let unknown = opening_op(uuid::Uuid::new_v4().to_string(), "fill").await;
     assert_problem(&unknown, 404, "not-found");
@@ -1101,8 +1155,8 @@ async fn openings_fill_cancel_and_reopen_and_the_job_follows_them() {
     let body = reopened.json();
     assert_eq!(body["status"], "open");
     assert!(body["filled_at"].is_null());
-    // Once by the approval and once by the reopening.
-    assert_eq!(reevaluations(&org, &job).await, 2);
+    // Opening it again with a resume to score asks for its applications to be scored.
+    assert_eq!(reevaluations(&org, &job).await, 1);
 
     // Cancelling the only open opening of a job with nothing filled closes it.
     let closed = opening_op(a.clone(), "cancel").await;
