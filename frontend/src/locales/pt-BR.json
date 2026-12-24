@@ -3209,7 +3209,8 @@
     },
     "changed": "Esta proposta mudou. Leia novamente antes de responder.",
     "errors": {
-      "send": "Sua resposta não chegou até nós. Envie novamente.",
+      "unconfirmed": "Não conseguimos confirmar sua resposta. Ela pode já ter sido registrada. Você pode enviá-la novamente.",
+      "offline": "Você está offline, por isso sua resposta não foi enviada. Envie novamente quando a conexão voltar.",
       "rateLimited": "Muitas tentativas. Aguarde um momento e tente novamente."
     },
     "accepted": {
