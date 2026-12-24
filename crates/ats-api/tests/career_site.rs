@@ -606,6 +606,7 @@ fn scripted_router(app: &AuthApp) -> (axum::Router, Arc<FakeProvider>) {
             model: "fake-model".to_owned(),
             api_key: Secret::default(),
             embedding_model: None,
+            account_generation: None,
         })),
         Arc::new(PgUsageStore::new(app.pool.clone())),
         app.clock.clone() as Arc<dyn Clock>,

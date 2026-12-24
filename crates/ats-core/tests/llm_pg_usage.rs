@@ -51,6 +51,7 @@ fn gateway(
         model: "fake-model".to_owned(),
         api_key: Secret::default(),
         embedding_model: Some("fake-embed".to_owned()),
+        account_generation: None,
     };
     let gateway = LlmGateway::new(
         settings,

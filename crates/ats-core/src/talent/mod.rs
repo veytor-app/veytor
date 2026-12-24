@@ -5,7 +5,10 @@
 //! The row types leave out the `tsvector` and `vector` columns, which only SQL reads. Rows that
 //! hold candidate PII have no `Debug`.
 
+mod embedding_config;
 pub(crate) mod privacy;
+
+pub use embedding_config::{EmbeddingConfiguration, embedding_config_digest};
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
