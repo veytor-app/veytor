@@ -41,6 +41,11 @@ export function apiUrl(app: AppDriver, path: string): string {
 }
 
 /** What the request page asks, to offer sign-in by phone code where the deployment sends codes. */
+/** "Applications to confirm", which the portal home reads in an email-link session (career site spec §7.6). */
+export function submissionsUrl(app: AppDriver): string {
+  return apiUrl(app, "v1/portal/application-submissions");
+}
+
 export function capabilitiesUrl(app: AppDriver, organizationSlug: string): string {
   return apiUrl(app, `v1/portal/capabilities?organization_slug=${organizationSlug}`);
 }

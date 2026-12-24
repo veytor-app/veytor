@@ -21,6 +21,7 @@ import {
   screenshot,
   signInToPortal,
   signOutElsewhere,
+  submissionsUrl,
 } from "./support/portal";
 import { OwnerApi } from "./support/team-api";
 import { randomUUID } from "node:crypto";
@@ -92,6 +93,7 @@ test.describe("Privacy portal export", () => {
     const exportUrl = apiUrl(app, "v1/portal/export");
     const baseRequests = [
       capabilitiesUrl(app, account.organizationSlug),
+      submissionsUrl(app),
       meUrl,
       apiUrl(app, "v1/portal/links"),
       apiUrl(app, "v1/portal/sessions"),
@@ -229,6 +231,7 @@ test.describe("Privacy portal export", () => {
     const exportUrl = apiUrl(app, "v1/portal/export");
     const baseRequests = [
       capabilitiesUrl(app, account.organizationSlug),
+      submissionsUrl(app),
       meUrl,
       apiUrl(app, "v1/portal/links"),
       apiUrl(app, "v1/portal/sessions"),
@@ -266,6 +269,7 @@ test.describe("Privacy portal export", () => {
     const exportUrl = apiUrl(app, "v1/portal/export");
     const baseRequests = [
       capabilitiesUrl(app, account.organizationSlug),
+      submissionsUrl(app),
       meUrl,
       apiUrl(app, "v1/portal/links"),
       apiUrl(app, "v1/portal/sessions"),
@@ -333,6 +337,7 @@ test.describe("Privacy portal rights: review and dispute", () => {
     const requestsUrl = apiUrl(app, "v1/portal/requests");
     const baseRequests = [
       capabilitiesUrl(app, account.organizationSlug),
+      submissionsUrl(app),
       meUrl,
       apiUrl(app, "v1/portal/links"),
       apiUrl(app, "v1/portal/sessions"),
@@ -445,6 +450,7 @@ test.describe("Privacy portal rights: review and dispute", () => {
     const requestsUrl = apiUrl(app, "v1/portal/requests");
     const baseRequests = [
       capabilitiesUrl(app, account.organizationSlug),
+      submissionsUrl(app),
       meUrl,
       apiUrl(app, "v1/portal/links"),
       apiUrl(app, "v1/portal/sessions"),
@@ -669,6 +675,7 @@ test.describe("Privacy portal rights: review and dispute", () => {
       const requestsUrl = apiUrl(app, "v1/portal/requests");
       const baseRequests = [
         capabilitiesUrl(app, account.organizationSlug),
+        submissionsUrl(app),
         meUrl,
         apiUrl(app, "v1/portal/links"),
         apiUrl(app, "v1/portal/sessions"),
@@ -733,6 +740,7 @@ test.describe("Privacy portal rights: review and dispute", () => {
     const requestsUrl = apiUrl(app, "v1/portal/requests");
     const baseRequests = [
       capabilitiesUrl(app, account.organizationSlug),
+      submissionsUrl(app),
       meUrl,
       apiUrl(app, "v1/portal/links"),
       apiUrl(app, "v1/portal/sessions"),

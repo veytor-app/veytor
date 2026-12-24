@@ -121,7 +121,7 @@ test.describe("Candidate PII masking (Enterprise)", () => {
       await expect(page.getByTestId("candidate-ai-restricted")).toBeVisible();
       await expectNoCandidatePii();
       await app.expectGlobalCriteria("candidates.detail.pageTitle", {
-        apiRequests: [...listed(), candidateUrl, `${candidateUrl}/applications`],
+        apiRequests: [...listed(), candidateUrl, `${candidateUrl}/applications`, `${candidateUrl}/documents`],
       });
       await screenshot(page, `candidate-masked-${testInfo.project.name}.png`, (name) => testInfo.outputPath(name));
     });
