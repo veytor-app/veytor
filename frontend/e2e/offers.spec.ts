@@ -173,6 +173,8 @@ test("an offer needs the approver's decision on the revision they read", async (
     });
 
     await test.step("an approver opens My approvals while another unit is active", async () => {
+      // The stored choice needs a page of the app's origin first.
+      await approver.open("/");
       await approverPage.evaluate(({ key, value }) => localStorage.setItem(key, value), {
         key: `${STORAGE_KEYS.activeBusinessUnit}.${manager.id}`,
         value: otherUnit,
