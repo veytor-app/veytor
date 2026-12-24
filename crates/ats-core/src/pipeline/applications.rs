@@ -345,12 +345,12 @@ pub async fn move_stage(
     let principal = actor.to_json();
     let mut moved_stage_ids = vec![input.to_stage.as_uuid()];
     let mut moved_application_ids = Vec::with_capacity(applications.len());
+    repo::applications::move_to(tx, unit, job, &ids, input.to_stage.as_uuid(), at).await?;
     for row in applications {
         if !moved_stage_ids.contains(&row.current_stage_id) {
             moved_stage_ids.push(row.current_stage_id);
         }
         moved_application_ids.push(row.id);
-        repo::applications::move_to(tx, unit, job, row.id, input.to_stage.as_uuid(), at).await?;
         let transition = repo::applications::append_transition(
             tx,
             unit,

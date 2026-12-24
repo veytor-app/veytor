@@ -8,6 +8,7 @@ use serde::Serialize;
 
 use crate::api::RequestLine;
 use crate::budgets::Budgets;
+use crate::cpu::CpuTime;
 use crate::stats::percentile;
 
 /// An operation of a scenario, and the route the API logs it under.
@@ -58,9 +59,11 @@ pub struct OperationResult {
     pub within_budget: bool,
 }
 
-/// The count of the board, read from its plan after the run.
+/// A count of the board that is still an index-only scan, read from its plan after the run.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct HeapFetches {
+    /// Which count.
+    pub count: &'static str,
     pub rows_counted: u64,
     pub heap_fetches: u64,
     pub limit_percent: u32,
@@ -96,7 +99,8 @@ pub struct Report {
     pub operations: u64,
     pub elapsed_secs: f64,
     pub results: Vec<OperationResult>,
-    pub heap_fetches: Option<HeapFetches>,
+    pub heap_fetches: Vec<HeapFetches>,
+    pub cpu: Vec<CpuTime>,
     pub failures: Vec<String>,
     pub passed: bool,
 }
@@ -223,12 +227,28 @@ impl Report {
                 cell(result.budget_p95_us)
             );
         }
-        if let Some(heap) = &self.heap_fetches {
+        for heap in &self.heap_fetches {
             let _ = writeln!(
                 out,
-                "\nCount of the board: {} heap fetches for {} rows counted (limit {}%).",
-                heap.heap_fetches, heap.rows_counted, heap.limit_percent
+                "\nMatched count of the board, {}: {} heap fetches for {} rows counted (limit {}%).",
+                heap.count, heap.heap_fetches, heap.rows_counted, heap.limit_percent
             );
+        }
+        if !self.cpu.is_empty() {
+            let _ = writeln!(out, "\n| Process | CPU s | Share of the CPUs % |");
+            let _ = writeln!(out, "| :--- | ---: | ---: |");
+            let number = |value: Option<f64>| {
+                value.map_or_else(|| "n/a".to_owned(), |value| format!("{value:.1}"))
+            };
+            for cpu in &self.cpu {
+                let _ = writeln!(
+                    out,
+                    "| {} | {} | {} |",
+                    cpu.process,
+                    number(cpu.seconds),
+                    number(cpu.share_percent)
+                );
+            }
         }
         if !self.failures.is_empty() {
             let _ = writeln!(out, "\nFailures:");

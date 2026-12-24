@@ -233,15 +233,7 @@ macro_rules! board_filtered_sql {
         concat!(
             "WITH ",
             $with,
-            "counts AS (
-         SELECT current_stage_id, count(*) AS application_count
-         FROM (
-             SELECT current_stage_id FROM applications
-             WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND job_id = $3
-             ORDER BY current_stage_id, stage_entered_at, id
-         ) job_range
-         GROUP BY current_stage_id
-     )",
+            stage_counts_cte!(),
             $matched_cte,
             "
      SELECT j.id AS job_id, j.title, j.status,
@@ -262,7 +254,7 @@ macro_rules! board_filtered_sql {
      LEFT JOIN pipeline_stages s ON (s.organization_id, s.business_unit_id, s.job_id) =
                                     (j.organization_id, j.business_unit_id, j.id)
                                 AND s.archived_at IS NULL
-     LEFT JOIN counts ON counts.current_stage_id = s.id
+     LEFT JOIN counts ON counts.stage_id = s.id
      ",
             $matched_join,
             "

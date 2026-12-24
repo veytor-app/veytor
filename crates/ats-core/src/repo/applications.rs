@@ -288,17 +288,24 @@ pub struct BoardColumn {
     pub cards: sqlx::types::Json<Vec<Card>>,
 }
 
-// Count the job's index range once. For each stage, limit applications before joining candidates.
+/// The exact count of each stage of the job: the sum of its stored changes (ADR 0008 §6), never
+/// an aggregate over `applications`.
+macro_rules! stage_counts_cte {
+    () => {
+        "counts AS (
+         SELECT stage_id, sum(delta)::bigint AS application_count
+         FROM pipeline_stage_count_entries
+         WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND job_id = $3
+         GROUP BY stage_id
+     )"
+    };
+}
+
+// Sum the job's stored counts once. For each stage, limit applications before joining candidates.
 const BOARD: &str = concat!(
-    "WITH counts AS (
-         SELECT current_stage_id, count(*) AS application_count
-         FROM (
-             SELECT current_stage_id FROM applications
-             WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND job_id = $3
-             ORDER BY current_stage_id, stage_entered_at, id
-         ) job_range
-         GROUP BY current_stage_id
-     )
+    "WITH ",
+    stage_counts_cte!(),
+    "
      SELECT j.id AS job_id, j.title, j.status,
             CASE WHEN s.id IS NOT NULL THEN jsonb_build_object(
                 'id', s.id, 'job_id', s.job_id, 'category', s.category, 'default_key', s.default_key,
@@ -313,7 +320,7 @@ const BOARD: &str = concat!(
      LEFT JOIN pipeline_stages s ON (s.organization_id, s.business_unit_id, s.job_id) =
                                     (j.organization_id, j.business_unit_id, j.id)
                                 AND s.archived_at IS NULL
-     LEFT JOIN counts ON counts.current_stage_id = s.id
+     LEFT JOIN counts ON counts.stage_id = s.id
      LEFT JOIN LATERAL (
          SELECT jsonb_agg(to_jsonb(card) ORDER BY card.stage_entered_at, card.id) AS cards
          FROM (
@@ -495,11 +502,11 @@ const LOCK_TARGET_STAGE: &str = "
 SELECT job_id, archived_at IS NOT NULL FROM pipeline_stages
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
 FOR SHARE";
-const MOVE_APPLICATION: &str = "
+const MOVE_APPLICATIONS: &str = "
 UPDATE applications SET current_stage_id = $5,
     stage_entered_at = to_timestamp($6::bigint / 1000000) + ($6 % 1000000) * interval '1 microsecond',
     updated_at = to_timestamp($6::bigint / 1000000) + ($6 % 1000000) * interval '1 microsecond'
-WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND job_id = $3 AND id = $4";
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND job_id = $3 AND id = ANY($4)";
 
 pub(crate) async fn move_rows(
     tx: &mut TenantTx,
@@ -558,19 +565,21 @@ pub(crate) async fn lock_target(
         .await?)
 }
 
+/// Moves every application of `applications` in one statement, so the stored stage counts gain
+/// one row per stage, not one per application (ADR 0008 §6).
 pub(crate) async fn move_to(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     job: JobId,
-    application: Uuid,
+    applications: &[Uuid],
     stage: Uuid,
     at: Timestamp,
 ) -> Result<(), DbError> {
-    sqlx::query(&tenant_sql(MOVE_APPLICATION))
+    sqlx::query(&tenant_sql(MOVE_APPLICATIONS))
         .bind(tx.organization_id().as_uuid())
         .bind(unit.as_uuid())
         .bind(job.as_uuid())
-        .bind(application)
+        .bind(applications)
         .bind(stage)
         .bind(micros(at))
         .execute(tx.conn())

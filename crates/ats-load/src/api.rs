@@ -130,6 +130,10 @@ impl ApiProcess {
         }
     }
 
+    pub fn pid(&self) -> u32 {
+        self.child.id()
+    }
+
     /// Stops the API and returns every request it logged. The reader ends when the child's
     /// standard error closes, so every line is in the result.
     pub fn stop(&mut self) -> Vec<RequestLine> {

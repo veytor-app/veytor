@@ -7,6 +7,7 @@
 
 pub mod api;
 pub mod budgets;
+pub mod cpu;
 pub mod report;
 pub mod rng;
 pub mod run;
