@@ -170,6 +170,30 @@ for (const [type, key] of [
   });
 }
 
+scenario("the reject dialog gives focus back to the Reject button", async ({ page, appLocale }) => {
+  await candidatePage(page, ["candidates.manage"]);
+  await page.route("**/documents/*/review", (route) =>
+    route.fulfill({
+      status: 409,
+      contentType: "application/problem+json",
+      json: { type: "urn:talvoro:problem:conflict", title: "Conflict", status: 409 },
+    }),
+  );
+  await page.goto(`/candidates/${ids.candidate}`);
+  await localize(page, appLocale);
+  const reject = page.getByTestId(`${review}-reject`);
+  await reject.press("Enter");
+  await expect(page.getByTestId(`${review}-confirm`)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(reject).toBeFocused();
+
+  await reject.press("Enter");
+  await page.getByTestId(`${review}-confirm-reject`).press("Enter");
+  await expect(page.getByTestId(`${review}-error`)).toBeVisible();
+  await expect(page.getByTestId(`${review}-confirm`)).toHaveCount(0);
+  await expect(reject).toBeFocused();
+});
+
 const other = "31000000-0000-4000-8000-000000000012";
 const accepted: Schema["CandidateDocumentItem"] = { ...pending, review_status: "accepted", file_name: "first.pdf" };
 
@@ -208,6 +232,53 @@ scenario("a refused resume choice says why and reads the documents again", async
     translate(appLocale, "candidates.resume.selectIneligible"),
   );
   await widths(page, "drawer", (file) => testInfo.outputPath(file));
+});
+
+scenario("a resume choice is saved, and the drawer shows that resume", async ({ page, appLocale }) => {
+  await drawer(page, ["applications.manage"]);
+  const summary = (id: string, documentId: string): Schema["ResumeParseSummary"] => ({
+    id,
+    document_id: documentId,
+    status: "succeeded",
+    extractor: "pdf_text",
+    failure_code: null,
+    warning_codes: [],
+    created_at: at,
+    completed_at: at,
+  });
+  // The newest parse is of the first document, so the choice has to change what the drawer shows.
+  const parses: Schema["ResumeParseSummary"][] = [
+    { ...summary("parse-first", ids.document), status: "failed", failure_code: "provider_error" },
+    summary("parse-second", other),
+  ];
+  await page.route("**/resume-parses", (route) => route.fulfill({ json: { latest_parse_id: null, items: parses } }));
+  let chosen: string | null = null;
+  await page.route(
+    ({ pathname }) => pathname.endsWith(`/applications/${pipeline.application}`),
+    async (route) => {
+      const response = await pipelineFixture(1)(new Request(route.request().url()));
+      await route.fulfill({ json: { ...(await response.json()), resume_document_id: chosen } });
+    },
+  );
+  await page.route("**/resume-document", async (route) => {
+    chosen = route.request().postDataJSON().document_id;
+    await route.fulfill({ json: {} });
+  });
+  await openDrawer(page, appLocale);
+  await expect(page.getByTestId("resume-others")).toHaveText(translate(appLocale, "candidates.resume.others"));
+  await expect(page.getByTestId("resume-status")).toHaveAttribute("data-status", "failed");
+
+  await page.getByTestId("resume-choice").press("Enter");
+  const saved = page.waitForRequest((request) => request.url().endsWith("/resume-document"));
+  await page.getByTestId(`resume-choice-${other}`).press("Enter");
+  const request = await saved;
+  expect(request.method()).toBe("PUT");
+  expect(request.url()).toContain(`/applications/${pipeline.application}/resume-document`);
+  expect(request.postDataJSON()).toEqual({ document_id: other });
+
+  await expect(page.getByTestId("resume-status")).toHaveAttribute("data-status", "succeeded");
+  await expect(page.getByTestId("resume-choice")).toContainText("second.pdf");
+  await expect(page.getByTestId("resume-others")).toHaveCount(0);
 });
 
 scenario("without applications.manage there is no resume choice", async ({ page, appLocale }) => {

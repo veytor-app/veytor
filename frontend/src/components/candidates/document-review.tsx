@@ -14,6 +14,7 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
+  AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -52,11 +53,11 @@ export function DocumentReview({
   const review = useMutation({
     ...reviewDocumentMutation(unit, candidate, document.id),
     // A refusal can mean that the list is out of date, so both outcomes read it again.
-    onSettled: () => {
-      setConfirming(false);
-      return refresh();
-    },
+    onSettled: refresh,
   });
+  // Closed only once the request settled: the dialog gives focus back to the Reject button, which is
+  // disabled while the request runs.
+  const reject = () => review.mutate("reject", { onSettled: () => setConfirming(false) });
   const { sender_authentication: authentication, posted_by: poster, requested_job: job } = document;
   const mayAccept = !job || canCreateApplications;
   const testId = `document-review-${document.id}`;
@@ -122,17 +123,42 @@ export function DocumentReview({
                 {t(job ? "candidates.documentReview.acceptAndApply" : "candidates.documentReview.accept")}
               </Button>
             ) : null}
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={review.isPending}
-              onClick={() => setConfirming(true)}
-              data-testid={`${testId}-reject`}
-            >
-              <X size={16} strokeWidth={1.75} aria-hidden="true" />
-              {t("candidates.documentReview.reject")}
-            </Button>
+            <AlertDialog open={confirming} onOpenChange={(open) => !review.isPending && setConfirming(open)}>
+              <AlertDialogTrigger asChild>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={review.isPending}
+                  data-testid={`${testId}-reject`}
+                >
+                  <X size={16} strokeWidth={1.75} aria-hidden="true" />
+                  {t("candidates.documentReview.reject")}
+                </Button>
+              </AlertDialogTrigger>
+              <AlertDialogContent data-testid={`${testId}-confirm`}>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>{t("candidates.documentReview.rejectDialog.title")}</AlertDialogTitle>
+                  <AlertDialogDescription>
+                    {t("candidates.documentReview.rejectDialog.description")}
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel disabled={review.isPending} data-testid={`${testId}-cancel`}>
+                    {t("candidates.documentReview.rejectDialog.cancel")}
+                  </AlertDialogCancel>
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    disabled={review.isPending}
+                    onClick={reject}
+                    data-testid={`${testId}-confirm-reject`}
+                  >
+                    {t("candidates.documentReview.rejectDialog.confirm")}
+                  </Button>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
           </div>
         </>
       ) : null}
@@ -141,28 +167,6 @@ export function DocumentReview({
           {t(reviewErrorKey(review.error))}
         </p>
       ) : null}
-      <AlertDialog open={confirming} onOpenChange={setConfirming}>
-        <AlertDialogContent data-testid={`${testId}-confirm`}>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t("candidates.documentReview.rejectDialog.title")}</AlertDialogTitle>
-            <AlertDialogDescription>{t("candidates.documentReview.rejectDialog.description")}</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel data-testid={`${testId}-cancel`}>
-              {t("candidates.documentReview.rejectDialog.cancel")}
-            </AlertDialogCancel>
-            <Button
-              type="button"
-              variant="destructive"
-              disabled={review.isPending}
-              onClick={() => review.mutate("reject")}
-              data-testid={`${testId}-confirm-reject`}
-            >
-              {t("candidates.documentReview.rejectDialog.confirm")}
-            </Button>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </div>
   );
 }
