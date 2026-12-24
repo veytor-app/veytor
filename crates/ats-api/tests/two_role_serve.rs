@@ -16,6 +16,7 @@ use ats_core::queue::{MessageDeliveryInput, ScreeningTurnInput, StageEntryInput}
 use ats_core::secret::Secret;
 use ats_core::testing::{self, TestDatabase};
 use ats_core::webhooks::DispatchInput;
+use base64::Engine;
 use common::roles::{Login, RoleGuard, admin_options, apply_grants, create_logins, documented_sql};
 use common::{CapturedLogs, ORIGIN};
 use serde_json::{Value, json};
@@ -26,14 +27,14 @@ use uuid::Uuid;
 /// migration ledger gets nothing.
 const QUEUE_PRIVILEGES: [(&str, &[&str]); 5] = [
     ("_sqlx_migrations", &[]),
-    ("task", &["SELECT", "INSERT", "UPDATE", "DELETE"]),
+    ("task", &["SELECT", "INSERT", "UPDATE"]),
     ("task_attempt", &["SELECT", "INSERT", "UPDATE"]),
     ("task_queue", &["INSERT"]),
     ("task_schedule", &["SELECT", "INSERT", "UPDATE"]),
 ];
 
-/// One input of every queue, by queue name. A queue that is not listed fails the test, so a new
-/// queue states here what its tasks hold. The literals name every field, so a new field does not
+/// One input of every queue, by queue name. The test configures every optional job and fails
+/// unless `serve` registers exactly these queues, so a new queue states here what its tasks hold. The literals name every field, so a new field does not
 /// compile until it is listed.
 fn queue_inputs() -> BTreeMap<&'static str, Value> {
     let id = Uuid::new_v4();
@@ -197,12 +198,22 @@ async fn serve_runs_the_job_workers_with_the_documented_two_role_grants() {
     .await
     .expect("bootstrap");
 
+    // Email, storage and screening configured, so that `serve` registers every optional queue.
+    let storage_root = tempfile::tempdir().expect("storage directory");
+    let screening_key = base64::engine::general_purpose::STANDARD.encode([7u8; 32]);
     let mut config = ApiConfig::from_lookup(|name| match name {
         "DATABASE_URL" => Some(api.url(&test_db)),
         "IDENTITY_DIGEST_KEY" => Some(testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
         "PIPELINE_CURSOR_KEY" => Some(testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
         "VEYTOR_MIGRATE_ON_START" => Some("false".to_owned()),
         "PUBLIC_ORIGIN" => Some(ORIGIN.to_owned()),
+        "EMAIL_BACKEND" => Some("smtp".to_owned()),
+        "EMAIL_FROM" => Some("jobs@example.com".to_owned()),
+        "SMTP_HOST" => Some("localhost".to_owned()),
+        "STORAGE_BACKEND" => Some("local".to_owned()),
+        "STORAGE_LOCAL_ROOT" => Some(storage_root.path().display().to_string()),
+        "STORAGE_SIGNING_KEY" => Some("test-signing-key-0123456789abcdef".to_owned()),
+        "SCREENING_PAGE_TOKEN_KEY" | "SCREENING_HASH_KEY" => Some(screening_key.clone()),
         _ => None,
     })
     .expect("config");
@@ -239,13 +250,12 @@ async fn serve_runs_the_job_workers_with_the_documented_two_role_grants() {
     for (queue, input) in &known {
         assert!(ids_only(input), "{queue}: {input}");
     }
-    let registered: Vec<String> = sqlx::query_scalar("SELECT name FROM underway.task_queue")
-        .fetch_all(&owner_pool)
-        .await
-        .unwrap();
-    for queue in &registered {
-        assert!(known.contains_key(queue.as_str()), "unlisted queue {queue}");
-    }
+    let registered: Vec<String> =
+        sqlx::query_scalar("SELECT name FROM underway.task_queue ORDER BY name COLLATE \"C\"")
+            .fetch_all(&owner_pool)
+            .await
+            .unwrap();
+    assert_eq!(registered, known.keys().copied().collect::<Vec<_>>());
     let stored: Vec<Value> = sqlx::query_scalar(
         "SELECT input FROM underway.task UNION ALL SELECT input FROM underway.task_schedule",
     )
@@ -257,9 +267,11 @@ async fn serve_runs_the_job_workers_with_the_documented_two_role_grants() {
         assert!(ids_only(input), "{input}");
     }
 
-    // A worker logs a refused statement and goes on, so the logs must hold none.
+    // A worker logs a refused statement, or the failed task that hid it, and goes on.
     let logs = logs.contents();
-    assert!(!logs.contains("permission denied"), "{logs}");
+    for refused in ["permission denied", "Task execution encountered an error"] {
+        assert!(!logs.contains(refused), "{logs}");
+    }
     owner_pool.close().await;
     owner_conn.close().await.unwrap();
 }

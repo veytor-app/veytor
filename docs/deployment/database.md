@@ -125,8 +125,8 @@ the public schema's statements above. They are idempotent.
 
 ```sql
 GRANT USAGE ON SCHEMA underway TO talvoro_api;
-GRANT SELECT, INSERT, UPDATE, DELETE ON underway.task TO talvoro_api;
-GRANT SELECT, INSERT, UPDATE ON underway.task_attempt, underway.task_schedule TO talvoro_api;
+GRANT SELECT, INSERT, UPDATE ON underway.task, underway.task_attempt, underway.task_schedule
+    TO talvoro_api;
 GRANT INSERT ON underway.task_queue TO talvoro_api;
 ```
 
