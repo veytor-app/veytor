@@ -33,8 +33,9 @@ use crate::routes::{
     erasure, fast_apply, files, invitations, job_workflow, jobs, license, llm_credentials,
     mcp_keys, messaging_accounts, offer_page, offers, organization, password_reset,
     phone_enrollment, pipeline, portal, portal_codes, privacy_requests, public_jobs,
-    recorded_requests, recovery_code, referral_links, roles, scorecards, screening_questions,
-    screening_sessions, screening_webhooks, sso, staff_intake, submission_erasure, users, webhooks,
+    recorded_requests, recovery_code, referral_links, resumes, roles, scorecards,
+    screening_questions, screening_sessions, screening_webhooks, sso, staff_intake,
+    submission_erasure, users, webhooks,
 };
 
 /// The fixed parts of the document. The version is the API contract's version, written here by
@@ -276,6 +277,16 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(staff_intake::get_job_intake_drops))
         .routes(routes!(staff_intake::list_candidate_documents))
         .routes(routes!(staff_intake::download_candidate_document))
+        .routes(
+            routes!(resumes::upload_candidate_document)
+                .layer(DefaultBodyLimit::max(resumes::MAX_UPLOAD_BODY_BYTES)),
+        )
+        .routes(routes!(resumes::select_resume_document))
+        .routes(routes!(
+            resumes::list_resume_parses,
+            resumes::create_resume_parse
+        ))
+        .routes(routes!(resumes::get_resume_parse))
         .routes(routes!(recorded_requests::identity_check))
         .routes(routes!(recorded_requests::record_request))
         .routes(routes!(recorded_requests::record_withdrawal))
