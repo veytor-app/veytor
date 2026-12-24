@@ -841,6 +841,37 @@ pub async fn seed(pool: &PgPool, input: &FoldInput) -> Result<TenantScope, DbErr
         .execute(tx.conn())
         .await?;
     }
+    // A referral application names a link of its own job, so one referrer has a link per job.
+    let referrer = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO users (id, organization_id, email, display_name, org_role, status, \
+         created_at) VALUES ($1, $2, 'referrer@example.test', 'Referrer', 'member', 'active', \
+         $3::text::timestamptz)",
+    )
+    .bind(referrer)
+    .bind(organization)
+    .bind(at)
+    .execute(tx.conn())
+    .await?;
+    let mut referral_links = BTreeMap::new();
+    for job in &input.jobs {
+        let link = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO referral_links (id, organization_id, business_unit_id, job_id, \
+             referrer_user_id, code, created_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7::text::timestamptz)",
+        )
+        .bind(link)
+        .bind(organization)
+        .bind(job.unit)
+        .bind(job.id)
+        .bind(referrer)
+        .bind(&link.simple().to_string()[..22])
+        .bind(at)
+        .execute(tx.conn())
+        .await?;
+        referral_links.insert(job.id, link);
+    }
     for application in &input.applications {
         let unit = unit_of_job[&application.job];
         let Some(((current, entered), (_, created))) =
@@ -851,9 +882,9 @@ pub async fn seed(pool: &PgPool, input: &FoldInput) -> Result<TenantScope, DbErr
         sqlx::query(
             "INSERT INTO applications (id, organization_id, business_unit_id, job_id, \
              candidate_id, current_stage_id, source, stage_entered_at, created_at, updated_at, \
-             created_by) \
+             created_by, referral_link_id) \
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8::text::timestamptz, $9::text::timestamptz, \
-             $8::text::timestamptz, $10)",
+             $8::text::timestamptz, $10, $11)",
         )
         .bind(application.id)
         .bind(organization)
@@ -865,6 +896,7 @@ pub async fn seed(pool: &PgPool, input: &FoldInput) -> Result<TenantScope, DbErr
         .bind(text(*entered))
         .bind(text(*created))
         .bind(&actor)
+        .bind((application.source == "referral").then(|| referral_links[&application.job]))
         .execute(tx.conn())
         .await?;
         let mut from = None;
