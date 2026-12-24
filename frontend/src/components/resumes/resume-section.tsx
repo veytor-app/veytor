@@ -1,0 +1,177 @@
+import { useRef, useState } from "react";
+
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+
+import { FileText, RotateCw, TriangleAlert, Upload } from "lucide-react";
+import { useTranslation } from "react-i18next";
+
+import { useFormatDateTime } from "@/components/privacy/portal-format";
+import { QueryError, QueryLoading } from "@/components/shell/query-status";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { isApiError } from "@/lib/api-client";
+import { pipelineKey } from "@/lib/pipeline/api";
+import {
+  parseAgain,
+  RESUME_ACCEPT,
+  resumeKey,
+  resumeParsesQuery,
+  uploadErrorKey,
+  uploadResume,
+} from "@/lib/resume-matching";
+
+import { ResumeViewer } from "./resume-viewer";
+
+/**
+ * A candidate's resume on their page and in the application drawer (spec §9 S5 AC 1): upload, the
+ * latest parse's status, "Parse again", and the viewer. The caller shows it only to readers.
+ */
+export function ResumeSection({
+  unit,
+  candidateId,
+  applicationId,
+  canManage,
+}: {
+  unit: string;
+  candidateId: string;
+  applicationId?: string | undefined;
+  canManage: boolean;
+}) {
+  const { t } = useTranslation();
+  const formatDate = useFormatDateTime();
+  const client = useQueryClient();
+  const input = useRef<HTMLInputElement>(null);
+  const [viewing, setViewing] = useState(false);
+  const parses = useQuery(resumeParsesQuery(unit, candidateId));
+  // The pipeline key covers the board's warning icon and the candidate's document list.
+  const refresh = () =>
+    Promise.all([
+      client.invalidateQueries({ queryKey: resumeKey(unit, candidateId) }),
+      client.invalidateQueries({ queryKey: pipelineKey(unit) }),
+    ]);
+  const upload = useMutation({
+    mutationFn: (file: File) => uploadResume(unit, candidateId, file, applicationId),
+    onSuccess: refresh,
+  });
+  const reparse = useMutation({
+    mutationFn: (document: string) => parseAgain(unit, candidateId, document),
+    onSuccess: refresh,
+  });
+  const latest = parses.data?.items.find(({ id }) => id === parses.data.latest_parse_id);
+
+  return (
+    <section aria-labelledby="resume-title" data-testid="resume-section" className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 id="resume-title" className="font-display text-base font-semibold tracking-tight">
+          {t("candidates.resume.title")}
+        </h2>
+        {canManage ? (
+          <>
+            <input
+              ref={input}
+              type="file"
+              accept={RESUME_ACCEPT}
+              className="sr-only"
+              tabIndex={-1}
+              aria-hidden="true"
+              data-testid="resume-file"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = "";
+                if (file) upload.mutate(file);
+              }}
+            />
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={upload.isPending}
+              onClick={() => input.current?.click()}
+              data-testid="resume-upload"
+            >
+              <Upload size={16} strokeWidth={1.75} aria-hidden="true" />
+              {t(upload.isPending ? "candidates.resume.upload.uploading" : "candidates.resume.upload.action")}
+            </Button>
+          </>
+        ) : null}
+      </div>
+      {upload.isError ? (
+        <p role="alert" className="text-destructive text-sm" data-testid="resume-upload-error">
+          {t(uploadErrorKey(upload.error))}
+        </p>
+      ) : null}
+      {parses.isPending ? (
+        <QueryLoading testId="resume-loading" label={t("candidates.resume.loading")} />
+      ) : parses.isError ? (
+        <QueryError
+          error={parses.error}
+          testId="resume-error"
+          message={t("candidates.resume.loadFailed")}
+          retryLabel={t("candidates.resume.retry")}
+          onRetry={() => void parses.refetch()}
+        />
+      ) : !latest ? (
+        <p className="bg-card text-muted-foreground rounded-md border p-4 text-sm" data-testid="resume-empty">
+          {t("candidates.resume.empty")}
+        </p>
+      ) : (
+        <div className="bg-card flex flex-col gap-2 rounded-md border p-4" data-testid="resume-latest">
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <Badge variant="outline" data-testid="resume-status" data-status={latest.status} role="status">
+              {t(`candidates.resume.status.${latest.status}`)}
+            </Badge>
+            {latest.warning_codes.length > 0 ? (
+              <span className="text-foreground inline-flex items-center gap-1" data-testid="resume-warning">
+                <TriangleAlert size={16} strokeWidth={1.75} aria-hidden="true" className="text-warning" />
+                {t("candidates.resume.warnings.count", { count: latest.warning_codes.length })}
+              </span>
+            ) : null}
+            <time dateTime={latest.created_at} className="text-muted-foreground ms-auto font-mono text-xs tabular-nums">
+              {formatDate(latest.created_at)}
+            </time>
+          </div>
+          {latest.failure_code ? (
+            <p className="text-sm" data-testid="resume-failure" data-code={latest.failure_code}>
+              {t(`candidates.resume.failures.${latest.failure_code}`)}
+            </p>
+          ) : null}
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="outline" onClick={() => setViewing(true)} data-testid="resume-view">
+              <FileText size={16} strokeWidth={1.75} aria-hidden="true" />
+              {t("candidates.resume.view")}
+            </Button>
+            {canManage ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={reparse.isPending || latest.status === "pending"}
+                onClick={() => reparse.mutate(latest.document_id)}
+                data-testid="resume-parse-again"
+              >
+                <RotateCw size={16} strokeWidth={1.75} aria-hidden="true" />
+                {t("candidates.resume.parseAgain")}
+              </Button>
+            ) : null}
+          </div>
+          {reparse.isError ? (
+            <p role="alert" className="text-destructive text-sm" data-testid="resume-parse-again-error">
+              {t(
+                isApiError(reparse.error) && reparse.error.status === 422
+                  ? "candidates.resume.parseAgainIneligible"
+                  : "candidates.resume.parseAgainFailed",
+              )}
+            </p>
+          ) : null}
+        </div>
+      )}
+      {latest ? (
+        <ResumeViewer
+          unit={unit}
+          candidateId={candidateId}
+          parseId={latest.id}
+          open={viewing}
+          onOpenChange={setViewing}
+        />
+      ) : null}
+    </section>
+  );
+}

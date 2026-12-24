@@ -262,6 +262,8 @@ const USER_CONTENT_FILES = [
   "src/components/privacy/review-request-page.tsx",
   "src/components/referrals/job-referral.tsx",
   "src/components/referrals/referrals-page.tsx",
+  "src/components/resumes/resume-section.tsx",
+  "src/components/resumes/resume-viewer.tsx",
   "src/components/roles/roles-page.tsx",
   "src/components/shell/business-unit-switcher.tsx",
   "src/components/shell/user-menu.tsx",
