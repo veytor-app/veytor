@@ -1205,3 +1205,6 @@ async fn the_export_leaves_out_what_a_parse_found_under_a_previous_address() {
             .contains("Zyxwvu")
     );
 }
+
+#[path = "resume_parse_job/explanation_input.rs"]
+mod explanation_input;
