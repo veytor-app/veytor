@@ -13,20 +13,25 @@ const api = portalCodes();
 
 export function CodeHelp({
   controller,
-  noCode = false,
+  codeRequested = true,
+  canSendCodes = true,
 }: {
   controller?: components["schemas"]["PortalController"];
-  /** No code can be sent from the page, so the heading must not speak of one. */
-  noCode?: boolean;
+  /** False where no code has been asked for, so the heading must not speak of a missing one. */
+  codeRequested?: boolean;
+  /** Recovery-code advice: false without a channel to carry the code, or for someone already signed in. */
+  canSendCodes?: boolean;
 }) {
   const contact = controller?.privacy_contact_email?.trim();
   const { t } = useTranslation();
   return (
     <section className="space-y-2 border-t pt-4 text-sm" data-testid="portal-code-help">
-      <h2 className="font-display font-semibold">{t(noCode ? "privacy.phone.otherHelp" : "privacy.phone.help")}</h2>
+      <h2 className="font-display font-semibold">
+        {t(codeRequested ? "privacy.phone.help" : "privacy.phone.otherHelp")}
+      </h2>
       <ul className="text-muted-foreground list-disc space-y-1 pl-5">
         <li>{t("privacy.phone.requestHelp")}</li>
-        <li>{t("privacy.phone.recoveryHelp")}</li>
+        {canSendCodes && <li>{t("privacy.phone.recoveryHelp")}</li>}
       </ul>
       {contact && (
         <a

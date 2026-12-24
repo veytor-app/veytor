@@ -578,8 +578,8 @@ async fn members_act_only_where_the_matrix_allows() {
             BusinessUnitRole::Recruiter,
         )
         .await;
-    // `client_reviewer` cannot be granted in this build; inserted directly, it still sees every
-    // value: the Community masker masks nothing.
+    // `client_reviewer` cannot be granted in this build; inserted directly, it is inert, so it
+    // never sees an unmasked value.
     testing::set_business_unit_state(&org.app.pool, org.us_unit, false, true).await;
     let reviewer = org
         .member(
@@ -589,7 +589,7 @@ async fn members_act_only_where_the_matrix_allows() {
         )
         .await;
 
-    // The recruiter manages; the hiring manager and the client reviewer read.
+    // The recruiter manages; the hiring manager reads.
     let made = org
         .call(
             &recruiter,
@@ -605,7 +605,14 @@ async fn members_act_only_where_the_matrix_allows() {
             .status,
         200
     );
-    for reader in [&hiring, &reviewer] {
+    for path in [&list, &one] {
+        assert_problem(
+            &org.call(&reviewer, "GET", path, None).await,
+            404,
+            "not-found",
+        );
+    }
+    for reader in [&hiring] {
         let listed = org.call(reader, "GET", &list, None).await;
         assert_eq!(listed.status, 200, "{}", listed.text);
         let read = org.call(reader, "GET", &one, None).await;

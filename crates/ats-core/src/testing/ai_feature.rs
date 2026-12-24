@@ -49,12 +49,15 @@ const INSTRUCTIONS: &str = "Score the candidate from 0 to 100 against the criter
 /// The criteria and weights of the feature.
 pub fn weights() -> Weights {
     Weights {
+        components: None,
         criteria: vec![
             WeightedCriterion {
+                criterion_id: None,
                 name: "experience".to_owned(),
                 weight: 2,
             },
             WeightedCriterion {
+                criterion_id: None,
                 name: "location".to_owned(),
                 weight: 1,
             },
@@ -91,6 +94,7 @@ pub fn fake_gateway(fake: Arc<FakeProvider>, clock: Arc<dyn Clock>) -> LlmGatewa
         model: FAKE_MODEL.to_owned(),
         api_key: Secret::default(),
         embedding_model: None,
+        account_generation: None,
     };
     LlmGateway::new(
         settings,

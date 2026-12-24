@@ -8,7 +8,9 @@ on:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # A newer push cancels the older run of a pull request. A run of `main` that has started ends, so
+  # `main` always gets a result and a saved Rust cache; only the newest push waits behind it.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -43,7 +45,7 @@ jobs:
   # skipped job satisfies a required check). Every push to `main` runs everything.
   #
   # The two Rust suites and Playwright each run as parallel parts with one final job that keeps the
-  # required check's name. GitHub counts a skipped required check as passed, and by default it skips
+  # required check's name; a Rust suite's final job also requires its build and lint jobs. GitHub counts a skipped required check as passed, and by default it skips
   # a job whose `needs` did not succeed, so every final job runs with `always()` and passes only when
   # the result of its parts is exactly `success` (.github/scripts/require-parts.sh).
   changes:
@@ -86,7 +88,7 @@ jobs:
   msrv-check:
     name: MSRV (rust-version)
     needs: changes
-    # Same fail-closed condition as rust-ce-part.
+    # Same fail-closed condition as rust-ce-build.
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     steps:
@@ -99,27 +101,122 @@ jobs:
 
   rust-ce-check:
     name: Rust Community Edition (--no-default-features)
-    needs: [changes, rust-ce-part]
-    # `always()`: also when a part failed or was cancelled. Skipped only for a docs-only PR.
+    needs: [changes, rust-ce-build, rust-ce-lint, rust-ce-part]
+    # `always()`: also when a needed job failed or was cancelled. Skipped only for a docs-only PR.
     if: ${{ always() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Require every part to have succeeded
+      - name: Require the build, the lint and every part to have succeeded
         env:
+          BUILD_RESULT: ${{ needs.rust-ce-build.result }}
+          LINT_RESULT: ${{ needs.rust-ce-lint.result }}
           PARTS_RESULT: ${{ needs.rust-ce-part.result }}
-        run: bash .github/scripts/require-parts.sh "$PARTS_RESULT"
+        run: bash .github/scripts/require-parts.sh "$BUILD_RESULT" "$LINT_RESULT" "$PARTS_RESULT"
 
-  # nextest's `slice:` partition deals the whole test list out in turn, so every test runs in
-  # exactly one part. Each part is its own runner with its own database, so the test groups of
-  # .config/nextest.toml hold within it. Part 1 also runs fmt, Clippy and the doctests.
-  rust-ce-part:
-    name: Rust CE part ${{ matrix.part }}
+  # Each edition compiles its tests once: the build job writes them to a nextest archive, and the
+  # parts run that archive. It also saves the edition's Rust cache and runs the doctests, which
+  # nextest does not run and which reuse this build.
+  rust-ce-build:
+    name: Rust CE test build
     needs: changes
     # Runs unless `changes` explicitly classified the PR as docs-only. A plain `needs:` would skip
     # this job when `changes` fails, so a broken filter would pass every required check; here a
     # failed or missing classification (empty output) still runs it (fail closed).
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Disk space at the start of the job
+        run: df -h
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Records which commit and tree this job tested. On a pull request the checkout is GitHub's
+      # test merge of the head with `main`, so the tree equals the head's own tree only while the
+      # PR is up to date with `main`. The PR head SHA arrives through `env:`, never in the script.
+      - name: Record the tested commit and tree
+        env: &tested-tree-env
+          EVENT_NAME: ${{ github.event_name }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: &record-tested-tree |
+          commit="$(git rev-parse HEAD)"
+          tree="$(git rev-parse 'HEAD^{tree}')"
+          record="commit=$commit tree=$tree"
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            # A whole-value match: `grep -x` matches per line, so it would let a second line through.
+            # The rejected value is never printed, so it cannot run as a workflow command.
+            if ! [[ "$PR_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "unexpected pull request head SHA (not 40 lowercase hex characters)"
+              exit 1
+            fi
+            record="$record head=$PR_HEAD_SHA"
+          fi
+          echo "::notice title=tested-tree::$record"
+          echo "::notice title=tested-tree::$record" >> "$GITHUB_STEP_SUMMARY"
+      # Pinned by commit, so the toolchain is named here instead of by the ref.
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      # Caches ~/.cargo/registry, ~/.cargo/git and target/ only (cache-bin off), one entry per
+      # edition and job. Only pushes to `main` save; pull requests restore `main`'s cache.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ce
+          cache-bin: "false"
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-nextest@0.9.152
+      - name: Disk space before the build
+        run: df -h
+      - name: Build the test archive
+        run: cargo nextest archive --workspace --exclude ats-ee --no-default-features --archive-file "$RUNNER_TEMP/tests.tar.zst"
+      - name: Size of the test archive
+        run: ls -l "$RUNNER_TEMP/tests.tar.zst"
+      # Already zstd, so not compressed again. `overwrite`: "Re-run all jobs" uploads it again.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rust-ce-tests
+          path: ${{ runner.temp }}/tests.tar.zst
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: true
+      - run: cargo test --doc --workspace --exclude ats-ee --no-default-features
+      - name: Disk space after the build
+        if: always()
+        run: df -h
+
+  rust-ce-lint:
+    name: Rust CE lint
+    needs: changes
+    # Same fail-closed condition as rust-ce-build.
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Record the tested commit and tree
+        env: *tested-tree-env
+        run: *record-tested-tree
+      # Pinned by commit, so the toolchain is named here instead of by the ref.
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ce
+          cache-bin: "false"
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --exclude ats-ee --no-default-features --all-targets -- -D warnings
+
+  # nextest's `slice:` partition deals the whole test list out in turn, so every test runs in
+  # exactly one part. Each part is its own runner with its own database, so the test groups of
+  # .config/nextest.toml hold within it.
+  rust-ce-part:
+    name: Rust CE part ${{ matrix.part }}
+    needs: [changes, rust-ce-build]
+    # Same fail-closed condition as rust-ce-build, and only with that edition's test archive.
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.rust-ce-build.result == 'success' }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -146,33 +243,14 @@ jobs:
         image: axllent/mailpit@sha256:23a2ef85bc50853ab3093645d1d64679afd8887e89da5e48a88940c172591a4e # v1.34.0
         ports: ["1025:1025", "8025:8025"]
     steps:
-      # The free disk space at the start, before the build and after the tests: the test S3
-      # server and PostgreSQL share the runner's disk with the build.
+      # The free disk space at the start, before and after the tests: the test S3 server and
+      # PostgreSQL share the runner's disk with the extracted test binaries.
       - name: Disk space at the start of the job
         run: df -h
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # Records which commit and tree this job tested. On a pull request the checkout is GitHub's
-      # test merge of the head with `main`, so the tree equals the head's own tree only while the
-      # PR is up to date with `main`. The PR head SHA arrives through `env:`, never in the script.
       - name: Record the tested commit and tree
-        env: &tested-tree-env
-          EVENT_NAME: ${{ github.event_name }}
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: &record-tested-tree |
-          commit="$(git rev-parse HEAD)"
-          tree="$(git rev-parse 'HEAD^{tree}')"
-          record="commit=$commit tree=$tree"
-          if [ "$EVENT_NAME" = "pull_request" ]; then
-            # A whole-value match: `grep -x` matches per line, so it would let a second line through.
-            # The rejected value is never printed, so it cannot run as a workflow command.
-            if ! [[ "$PR_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]; then
-              echo "unexpected pull request head SHA (not 40 lowercase hex characters)"
-              exit 1
-            fi
-            record="$record head=$PR_HEAD_SHA"
-          fi
-          echo "::notice title=tested-tree::$record"
-          echo "::notice title=tested-tree::$record" >> "$GITHUB_STEP_SUMMARY"
+        env: *tested-tree-env
+        run: *record-tested-tree
       - name: Start test S3 (SeaweedFS) and wait for every service
         run: &start-s3 |
           mkdir -p "$RUNNER_TEMP/s3"
@@ -219,28 +297,24 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
-          components: clippy, rustfmt
-      # Caches ~/.cargo/registry, ~/.cargo/git and target/ only (cache-bin off), one entry per
-      # edition. Only pushes to `main` save; pull requests restore `main`'s cache.
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          key: ce
-          cache-bin: "false"
-          save-if: ${{ github.ref == 'refs/heads/main' && matrix.part == 1 }}
-      # nextest does not run doctests, so each edition runs `cargo nextest run` and `cargo test --doc`,
-      # the same two commands as the verification gate (.claude/skills/verify/SKILL.md).
       - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-nextest@0.9.152
-      - name: Disk space before the build
+      # A test runs `cargo metadata --locked`, which needs the dependencies' sources.
+      - run: cargo fetch --locked
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rust-ce-tests
+          path: ${{ runner.temp }}
+      - name: Disk space before the tests
         run: df -h
-      - if: matrix.part == 1
-        run: cargo fmt --all -- --check
-      - if: matrix.part == 1
-        run: cargo clippy --workspace --exclude ats-ee --no-default-features --all-targets -- -D warnings
-      - run: cargo nextest run --workspace --exclude ats-ee --no-default-features --partition slice:${{ matrix.part }}/${{ strategy.job-total }}
-      - if: matrix.part == 1
-        run: cargo test --doc --workspace --exclude ats-ee --no-default-features
+      # The tests hold absolute paths from the build (`env!("CARGO_MANIFEST_DIR")`,
+      # `env!("CARGO_BIN_EXE_...")`), so the archive is extracted into the checkout, not into a
+      # temporary directory: `target/` is then where the build job had it.
+      - run: >-
+          cargo nextest run --archive-file "$RUNNER_TEMP/tests.tar.zst"
+          --extract-to "$GITHUB_WORKSPACE"
+          --partition slice:${{ matrix.part }}/${{ strategy.job-total }}
       - name: Disk space after the tests
         if: always()
         run: df -h
@@ -253,22 +327,94 @@ jobs:
 
   rust-ee-check:
     name: Rust Enterprise Edition (--all-features)
-    needs: [changes, rust-ee-part]
-    # `always()`: also when a part failed or was cancelled. Skipped only for a docs-only PR.
+    needs: [changes, rust-ee-build, rust-ee-lint, rust-ee-part]
+    # `always()`: also when a needed job failed or was cancelled. Skipped only for a docs-only PR.
     if: ${{ always() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Require every part to have succeeded
+      - name: Require the build, the lint and every part to have succeeded
         env:
+          BUILD_RESULT: ${{ needs.rust-ee-build.result }}
+          LINT_RESULT: ${{ needs.rust-ee-lint.result }}
           PARTS_RESULT: ${{ needs.rust-ee-part.result }}
-        run: bash .github/scripts/require-parts.sh "$PARTS_RESULT"
+        run: bash .github/scripts/require-parts.sh "$BUILD_RESULT" "$LINT_RESULT" "$PARTS_RESULT"
+
+  rust-ee-build:
+    name: Rust EE test build
+    needs: changes
+    # Runs unless `changes` explicitly classified the PR as docs-only. A plain `needs:` would skip
+    # this job when `changes` fails, so a broken filter would pass every required check; here a
+    # failed or missing classification (empty output) still runs it (fail closed).
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Disk space at the start of the job
+        run: df -h
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Record the tested commit and tree
+        env: *tested-tree-env
+        run: *record-tested-tree
+      # Pinned by commit, so the toolchain is named here instead of by the ref.
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ee
+          cache-bin: "false"
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-nextest@0.9.152
+      - name: Disk space before the build
+        run: df -h
+      - name: Build the test archive
+        run: cargo nextest archive --workspace --all-features --archive-file "$RUNNER_TEMP/tests.tar.zst"
+      - name: Size of the test archive
+        run: ls -l "$RUNNER_TEMP/tests.tar.zst"
+      # Already zstd, so not compressed again. `overwrite`: "Re-run all jobs" uploads it again.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rust-ee-tests
+          path: ${{ runner.temp }}/tests.tar.zst
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: true
+      - run: cargo test --doc --workspace --all-features
+      - name: Disk space after the build
+        if: always()
+        run: df -h
+
+  rust-ee-lint:
+    name: Rust EE lint
+    needs: changes
+    # Same fail-closed condition as rust-ce-build.
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Record the tested commit and tree
+        env: *tested-tree-env
+        run: *record-tested-tree
+      # Pinned by commit, so the toolchain is named here instead of by the ref.
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ee
+          cache-bin: "false"
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo clippy --workspace --all-features --all-targets -- -D warnings
 
   rust-ee-part:
     name: Rust EE part ${{ matrix.part }}
-    needs: changes
-    # Same fail-closed condition as rust-ce-part.
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    needs: [changes, rust-ee-build]
+    # Same fail-closed condition as rust-ce-build, and only with that edition's test archive.
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.rust-ee-build.result == 'success' }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -296,25 +442,24 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
-          components: clippy
-      # Caches ~/.cargo/registry, ~/.cargo/git and target/ only (cache-bin off), one entry per
-      # edition. Only pushes to `main` save; pull requests restore `main`'s cache.
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          key: ee
-          cache-bin: "false"
-          save-if: ${{ github.ref == 'refs/heads/main' && matrix.part == 1 }}
-      # Same two test commands as rust-ce-part, for this edition.
       - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-nextest@0.9.152
-      - name: Disk space before the build
+      # A test runs `cargo metadata --locked`, which needs the dependencies' sources.
+      - run: cargo fetch --locked
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rust-ee-tests
+          path: ${{ runner.temp }}
+      - name: Disk space before the tests
         run: df -h
-      - if: matrix.part == 1
-        run: cargo clippy --workspace --all-features --all-targets -- -D warnings
-      - run: cargo nextest run --workspace --all-features --partition slice:${{ matrix.part }}/${{ strategy.job-total }}
-      - if: matrix.part == 1
-        run: cargo test --doc --workspace --all-features
+      # The tests hold absolute paths from the build (`env!("CARGO_MANIFEST_DIR")`,
+      # `env!("CARGO_BIN_EXE_...")`), so the archive is extracted into the checkout, not into a
+      # temporary directory: `target/` is then where the build job had it.
+      - run: >-
+          cargo nextest run --archive-file "$RUNNER_TEMP/tests.tar.zst"
+          --extract-to "$GITHUB_WORKSPACE"
+          --partition slice:${{ matrix.part }}/${{ strategy.job-total }}
       - name: Disk space after the tests
         if: always()
         run: df -h
@@ -325,7 +470,7 @@ jobs:
   license-audit:
     name: License & Dependency Audit (cargo-deny)
     needs: changes
-    # Same fail-closed condition as rust-ce-part.
+    # Same fail-closed condition as rust-ce-build.
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     steps:
@@ -337,7 +482,7 @@ jobs:
   frontend-check:
     name: Frontend Typecheck & Build
     needs: changes
-    # Same fail-closed condition as rust-ce-part.
+    # Same fail-closed condition as rust-ce-build.
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     steps:
@@ -388,7 +533,7 @@ jobs:
   frontend-e2e-part:
     name: Playwright shard ${{ matrix.shard }}
     needs: changes
-    # Same fail-closed condition as rust-ce-part.
+    # Same fail-closed condition as rust-ce-build.
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     strategy:

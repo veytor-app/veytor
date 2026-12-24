@@ -8,6 +8,7 @@ import { FieldShell } from "@/components/forms/field-shell";
 import { useErrorText } from "@/components/jobs/form-controls";
 import { useJobLabels } from "@/components/jobs/job-labels";
 import { USER_CONTENT } from "@/components/jobs/user-content";
+import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -267,6 +268,18 @@ export function OfferEditor({
             <fieldset className="space-y-2" data-testid="offer-approver-picker">
               <legend className="mb-2 text-sm font-medium">{t("offers.fields.approver_user_ids")}</legend>
               <p className="text-muted-foreground text-xs">{t("offers.editor.approversHint")}</p>
+              {members.isPending ? (
+                <QueryLoading testId="offer-approvers-loading" label={t("offers.editor.approversLoading")} />
+              ) : null}
+              {members.isError ? (
+                <QueryError
+                  error={members.error}
+                  testId="offer-approvers-error"
+                  message={t("offers.editor.approversError")}
+                  retryLabel={t("offers.retry")}
+                  onRetry={() => void members.refetch()}
+                />
+              ) : null}
               {eligible.map((member) => (
                 <Label key={member.user_id} className="flex items-center gap-2 font-normal">
                   <Checkbox

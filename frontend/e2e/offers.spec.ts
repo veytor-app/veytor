@@ -30,8 +30,10 @@ test("an offer needs the approver's decision on the revision they read", async (
     const recruiter = await owner.createUser("offer-recruiter", "member", [
       { business_unit_id: unit, role: "recruiter" },
     ]);
+    const otherUnit = await owner.createUnit(`Offers elsewhere ${randomUUID().slice(0, 8)}`);
     const manager = await owner.createUser("offer-manager", "member", [
       { business_unit_id: unit, role: "hiring_manager" },
+      { business_unit_id: otherUnit, role: "interviewer" },
     ]);
     const candidate = `Offer Candidate ${randomUUID().slice(0, 8)}`;
     const candidateId = await owner.createCandidate(unit, {
@@ -84,7 +86,27 @@ test("an offer needs the approver's decision on the revision they read", async (
       await openDrawer();
       await page.getByTestId("offer-create").click();
       await expect(status(page)).toHaveAttribute("data-status", "draft");
+      const members = new URL(`v1/business-units/${unit}/members`, app.monitor.apiBase).toString();
+      let release = () => {};
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let failing = true;
+      await page.route(members, async (route) => {
+        if (!failing) return route.fallback();
+        await held;
+        // A 404 is not retried by the query client, so the error shows at once.
+        await route.fulfill({ status: 404 });
+      });
+      app.monitor.expectErrorResponse({ url: members, status: 404 });
       await page.getByTestId("offer-edit").click();
+      await expect(page.getByTestId("offer-approvers-loading")).toBeVisible();
+      release();
+      await expect(page.getByTestId("offer-approvers-error")).toContainText(app.t("offers.editor.approversError"));
+      failing = false;
+      await page.getByTestId("offer-approvers-error-retry").click();
+      await expect(page.getByTestId(`offer-approver-${manager.id}`)).toBeVisible();
+      await page.unroute(members);
       await page.getByTestId("field-offer-start_date").fill("2099-03-01");
       await page.getByTestId("field-offer-currency").click();
       await page.getByTestId("offer-currency-option-BRL").click();
@@ -109,6 +131,38 @@ test("an offer needs the approver's decision on the revision they read", async (
       await page.getByTestId("field-offer-sign_on_bonus_cents").fill("500");
       await page.getByTestId("offer-editor-save").click();
       await expect(page.getByTestId("offer-editor")).toHaveCount(0);
+      // A letter that lost its terms is refused with each missing one named.
+      await page.getByTestId("offer-edit").click();
+      const letter = page.getByTestId("field-offer-letter_body");
+      const complete = await letter.inputValue();
+      await letter.fill("Hello {candidate_name}");
+      await page.getByTestId("offer-editor-save").click();
+      await expect(page.getByTestId("offer-editor")).toHaveCount(0);
+      const offer = await page.getByTestId("offer-summary").getAttribute("data-offer");
+      app.monitor.expectErrorResponse({
+        url: new URL(`v1/business-units/${unit}/offers/${offer}/submit`, app.monitor.apiBase).toString(),
+        status: 422,
+      });
+      await page.getByTestId("offer-submit").click();
+      const terms = [
+        ["base_salary_cents", "{base_salary}"],
+        ["start_date", "{start_date}"],
+        ["sign_on_bonus_cents", "{sign_on_bonus}"],
+      ] as const;
+      await expect(page.getByTestId("offer-not-ready-item")).toHaveText(
+        terms.map(([field, placeholder]) =>
+          app
+            .t("offers.errors.termMissing")
+            .replace("{{term}}", app.t(`offers.fields.${field}`))
+            .replace("{{placeholder}}", placeholder),
+        ),
+      );
+      await captureLayouts(page, "not-ready");
+      await page.getByTestId("offer-edit").click();
+      await letter.fill(complete);
+      await page.getByTestId("offer-editor-save").click();
+      await expect(page.getByTestId("offer-editor")).toHaveCount(0);
+
       await page.getByTestId("offer-submit").click();
       await expect(status(page)).toHaveAttribute("data-status", "pending_approver");
       await expect(page.getByTestId("offer-approve")).toHaveCount(0);
@@ -116,6 +170,22 @@ test("an offer needs the approver's decision on the revision they read", async (
       await animationsFinished(page);
       expect(await findContrastFailures(page, '[data-testid="offer-section"]')).toEqual([]);
       await captureLayouts(page, "pending");
+    });
+
+    await test.step("an approver opens My approvals while another unit is active", async () => {
+      // The stored choice needs a page of the app's origin first.
+      await approver.open("/");
+      await approverPage.evaluate(({ key, value }) => localStorage.setItem(key, value), {
+        key: `${STORAGE_KEYS.activeBusinessUnit}.${manager.id}`,
+        value: otherUnit,
+      });
+      await approver.open("/offers");
+      await expect(approverPage.getByTestId("nav-offers")).toBeVisible();
+      await expect(approverPage.getByTestId("offers-view-approvals")).toHaveAttribute("aria-pressed", "true");
+      await expect(approverPage.getByTestId("offers-view-all")).toHaveCount(0);
+      await expect(approverPage.getByTestId("offers-status-filters")).toHaveCount(0);
+      await expect(approverPage.getByTestId("offers-row").filter({ hasText: candidate })).toBeVisible();
+      await captureLayouts(approverPage, "my-approvals-other-unit");
     });
 
     await test.step("a rejection with a comment returns the offer to draft", async () => {

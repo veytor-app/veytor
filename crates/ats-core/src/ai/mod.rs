@@ -30,8 +30,8 @@ use uuid::Uuid;
 
 pub use adapters::{HttpClientError, ProviderHttp, adapter_for};
 pub use candidate::{
-    AttemptCheck, AttemptRefusal, CandidateCallError, CandidateCompletion, CandidateImage,
-    CandidateRequest, NoFurtherCheck, RefusalReason,
+    AttemptCheck, AttemptRefusal, CandidateCallError, CandidateCompletion, CandidateEmbeddings,
+    CandidateImage, CandidateRequest, NoFurtherCheck, RefusalReason,
 };
 pub use clock::{Clock, ManualClock, SystemClock};
 pub use credentials::{
@@ -206,6 +206,11 @@ pub struct Embeddings {
     pub model: String,
     pub dimensions: usize,
     pub usage: TokenUsage,
+    /// The provider of the configuration used.
+    pub provider: ProviderKind,
+    /// The digest of that configuration at `dimensions`
+    /// ([`crate::talent::embedding_config_digest`]), stored next to each vector.
+    pub config_digest: String,
 }
 
 #[cfg(test)]

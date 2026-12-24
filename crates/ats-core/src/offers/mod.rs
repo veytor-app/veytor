@@ -4,9 +4,15 @@
 //! offer, job, opening, writes with the status it expects in its `WHERE` clause, and records
 //! `audit_logs`. The caller owns the guarded transaction and commits.
 
+pub mod access;
+pub mod delivery;
+pub mod dispatch;
 pub mod letter;
+pub mod links;
+mod outbox;
 pub(crate) mod privacy;
 mod repository;
+mod sending;
 mod transitions;
 mod view;
 
@@ -23,12 +29,13 @@ use crate::jobs::{JobStatus, OpeningStatus, drafts::JobIssue};
 use crate::repo::candidates::Candidate;
 use crate::tenancy::TenantTx;
 
+pub use sending::{Shared, correct_links, ensure_shareable_candidate, resend, send, share};
 pub use transitions::{
-    Decision, approve, create, recall, reject, reopen, send, submit, update, withdraw,
+    Decision, approve, create, recall, reject, reopen, submit, update, withdraw,
 };
 pub use view::{
-    ApprovalView, OfferPage, OfferView, PayFinding, Recipient, list, parse_cursor, pay_findings,
-    pending_for, view, views_for_application,
+    ApprovalView, Delivery, OfferPage, OfferView, PayFinding, Recipient, list, parse_cursor,
+    pay_findings, pending_for, view, views_for_application,
 };
 
 /// The most approvers an offer names.

@@ -386,7 +386,7 @@ fn invalid(pointer: &'static str, code: &'static str, message: &'static str) -> 
 }
 
 /// The kind of the resume by its magic bytes, within the size limit.
-fn content_kind(bytes: &[u8]) -> Result<ContentKind, ApplyError> {
+pub fn content_kind(bytes: &[u8]) -> Result<ContentKind, ApplyError> {
     if bytes.len() as u64 > MAX_RESUME_BYTES {
         return Err(ApplyError::FileTooLarge);
     }
@@ -398,7 +398,7 @@ fn content_kind(bytes: &[u8]) -> Result<ContentKind, ApplyError> {
     }
 }
 
-fn document_kind(kind: ContentKind) -> Result<DocumentContentKind, ApplyError> {
+pub fn document_kind(kind: ContentKind) -> Result<DocumentContentKind, ApplyError> {
     DocumentContentKind::parse(kind.as_str()).ok_or(ApplyError::UnsupportedFile)
 }
 

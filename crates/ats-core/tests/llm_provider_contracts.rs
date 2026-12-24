@@ -411,6 +411,7 @@ async fn an_unreachable_provider_is_unavailable() {
         model: MODEL.into(),
         api_key: ats_core::secret::Secret::new(TEST_KEY.into()),
         embedding_model: None,
+        account_generation: None,
     };
     let request = ats_core::ai::provider::ProviderRequest {
         purpose: PURPOSE,
@@ -520,6 +521,7 @@ async fn openai_accepts_an_image_and_its_ocr_fixture_parses() {
         model: MODEL.into(),
         api_key: ats_core::secret::Secret::new(TEST_KEY.into()),
         embedding_model: None,
+        account_generation: None,
     };
     let answer = adapter.complete(&config, &image_request()).await.unwrap();
     assert_eq!(
@@ -551,6 +553,7 @@ async fn adapters_without_vision_refuse_an_image_without_a_request() {
             model: MODEL.into(),
             api_key: ats_core::secret::Secret::new(TEST_KEY.into()),
             embedding_model: None,
+            account_generation: None,
         };
         let error = adapter
             .complete(&config, &image_request())

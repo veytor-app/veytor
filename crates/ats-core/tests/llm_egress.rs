@@ -19,6 +19,7 @@ fn config(kind: ProviderKind, base_url: String, source: EndpointSource) -> Provi
         model: MODEL.into(),
         api_key: ats_core::secret::Secret::new(TEST_KEY.into()),
         embedding_model: None,
+        account_generation: None,
     }
 }
 

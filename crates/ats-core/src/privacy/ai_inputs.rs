@@ -8,6 +8,7 @@
 
 use std::fmt;
 
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::ai::{Label, ProvenImage};
@@ -15,6 +16,8 @@ use crate::db::DbError;
 use crate::ids::{CandidateId, OrganizationId};
 use crate::privacy::guard::{ConsentError, ConsentProof};
 use crate::repo;
+use crate::resumes::ParsedProfile;
+use crate::resumes::profile::normalize_name;
 use crate::tenancy::TenantTx;
 
 /// Candidate data read for one AI call. `Debug` shows the label and the length only.
@@ -139,4 +142,59 @@ pub async fn resume_image(
         document_id: document,
         object_key: object_key.ok_or(ConsentError::NotFound)?,
     })
+}
+
+/// One skill of a parse, ready to embed.
+#[derive(Debug, Clone)]
+pub struct SkillInput {
+    /// The skill's position in the profile.
+    pub index: usize,
+    /// SHA-256 of the normalized name: a stored vector is reused only while it is equal.
+    pub text_digest: [u8; 32],
+    pub input: CandidateAiInput,
+}
+
+/// The skills of one of the candidate's parses, each name normalized (resume parsing spec §6.6).
+/// A name that normalizes to nothing is left out. Only a profile stored under the proof's grant
+/// is read (§4): any other is `NotFound`.
+pub async fn skill_names(
+    tx: &mut TenantTx,
+    proof: &ConsentProof,
+    parse: Uuid,
+) -> Result<Vec<SkillInput>, ConsentError> {
+    proof.check(tx)?;
+    let profile: Option<String> = sqlx::query_scalar(&repo::tenant_sql(
+        "SELECT parsed_profile_json::text FROM resume_parses
+         WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
+           AND id = $4 AND consent_grant_id = $5",
+    ))
+    .bind(proof.organization_id().as_uuid())
+    .bind(proof.business_unit_id().as_uuid())
+    .bind(proof.candidate_id().as_uuid())
+    .bind(parse)
+    .bind(proof.consent_id().as_uuid())
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(DbError::from)?
+    .flatten();
+    let profile: ParsedProfile = serde_json::from_str(&profile.ok_or(ConsentError::NotFound)?)
+        .map_err(|err| DbError::Query(Box::new(err)))?;
+    Ok(profile
+        .skills
+        .iter()
+        .enumerate()
+        .filter_map(|(index, skill)| {
+            let text = normalize_name(&skill.name);
+            (!text.is_empty()).then(|| SkillInput {
+                index,
+                text_digest: Sha256::digest(text.as_bytes()).into(),
+                input: CandidateAiInput {
+                    organization_id: proof.organization_id(),
+                    candidate_id: proof.candidate_id(),
+                    label: Label::new("untrusted_candidate_data").expect("a valid label"),
+                    text,
+                },
+            })
+        })
+        .collect())
 }

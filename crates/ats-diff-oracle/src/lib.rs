@@ -16,6 +16,9 @@ pub mod server;
 
 use std::path::{Path, PathBuf};
 
+use normalize::Editions;
+
+pub use scenario::ORGANIZATION_ID;
 pub use server::Binary;
 
 /// The committed transcript.
@@ -24,19 +27,58 @@ pub fn transcript_path() -> PathBuf {
 }
 
 /// Runs the edition parity scenario against `binary`, whose database is `database_url` (fresh
-/// and empty; `serve` migrates it), and checks the transcript.
-pub async fn assert_edition_parity(binary: impl AsRef<Path>, database_url: &str) {
-    let transcript = scenario::run(&Binary {
-        path: binary.as_ref().to_path_buf(),
-        database_url: database_url.to_owned(),
-    })
-    .await;
+/// and empty; `serve` migrates it), with `license_key` configured, and checks the transcript
+/// with the edition and the modules normalized.
+pub async fn assert_edition_parity(
+    binary: impl AsRef<Path>,
+    database_url: &str,
+    license_key: Option<String>,
+) {
+    let transcript = run(binary, database_url, license_key, Editions::Normalize).await;
     check_transcript(
         &transcript,
         &transcript_path(),
         std::env::var("UPDATE_TRANSCRIPT").ok().as_deref() == Some("1"),
         std::env::var_os("CI").is_some(),
     );
+}
+
+/// The differential proof of graceful fallback (enterprise license spec §10, D2): the same
+/// scenario with the edition and the modules left as answered must read as the Community
+/// Edition, so every binary that passes this produces the same transcript. `public_as_community`
+/// is for a run whose install holds another organization's valid license.
+pub async fn assert_fallback_parity(
+    binary: impl AsRef<Path>,
+    database_url: &str,
+    license_key: Option<String>,
+    public_as_community: bool,
+) {
+    let editions = Editions::Keep {
+        public_as_community,
+    };
+    let transcript = run(binary, database_url, license_key, editions).await;
+    let committed = std::fs::read_to_string(transcript_path()).expect("the committed transcript");
+    let community = committed.replace(r#""edition": "<edition>""#, r#""edition": "community""#);
+    if let Some(difference) = first_difference(&community, &transcript) {
+        panic!("the run differs from the Community Edition:\n{difference}");
+    }
+}
+
+async fn run(
+    binary: impl AsRef<Path>,
+    database_url: &str,
+    license_key: Option<String>,
+    editions: Editions,
+) -> String {
+    scenario::run(
+        &Binary {
+            path: binary.as_ref().to_path_buf(),
+            database_url: database_url.to_owned(),
+            license_key,
+        },
+        editions,
+    )
+    .await
 }
 
 /// Compares `actual` with the file at `path`, or writes it there when `update` is set. Updating

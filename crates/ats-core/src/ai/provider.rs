@@ -198,6 +198,11 @@ pub trait LlmProvider: Send + Sync {
         true
     }
 
+    /// The most inputs one embedding request takes. The gateway splits a larger batch.
+    fn max_embed_inputs(&self) -> usize {
+        usize::MAX
+    }
+
     /// Providers without embeddings also return `Unsupported { capability: "embeddings" }` here
     /// without a network call, should anything call them directly.
     fn embed<'a>(

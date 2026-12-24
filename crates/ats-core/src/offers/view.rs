@@ -18,6 +18,7 @@ use crate::repo::from_micros;
 use crate::repo::jobs::Job;
 use crate::tenancy::TenantTx;
 
+use super::dispatch::{EmailKind, EmailStatus, LinkDelivery, SkipReason};
 use super::letter;
 use super::repository::{self, ApprovalRow, Row, timestamp};
 use super::{OfferError, OfferStatus, Submitter, contact_binding};
@@ -130,9 +131,22 @@ pub struct OfferView {
     pub expires_in_days: i16,
     pub sent_at: Option<Timestamp>,
     pub expires_at: Option<Timestamp>,
+    pub link_delivery: Option<LinkDelivery>,
+    /// The candidate's emails about the offer, oldest first.
+    pub deliveries: Vec<Delivery>,
     pub created_by: serde_json::Value,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+}
+
+/// The outcome of one email of the candidate (§7.16, **What staff and the candidate see**).
+#[derive(Clone)]
+pub struct Delivery {
+    pub kind: EmailKind,
+    pub status: EmailStatus,
+    pub skip_reason: Option<SkipReason>,
+    /// When it ended, or when it was queued while it has not.
+    pub at: Timestamp,
 }
 
 pub struct OfferPage {
@@ -174,6 +188,8 @@ async fn assemble(
 ) -> Result<Vec<OfferView>, OfferError> {
     let ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
     let approvals = repository::approvals(tx, &ids).await?;
+    let offer_ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
+    let deliveries = repository::deliveries(tx, &offer_ids).await?;
     let mut jobs: HashMap<Uuid, Job> = HashMap::new();
     let mut candidates: HashMap<Uuid, Candidate> = HashMap::new();
     let mut names: HashMap<Uuid, String> = HashMap::new();
@@ -284,6 +300,12 @@ async fn assemble(
             expires_in_days: row.expires_in_days,
             sent_at: timestamp(row.sent_at),
             expires_at: timestamp(row.expires_at),
+            link_delivery: row.link_delivery.as_deref().and_then(LinkDelivery::parse),
+            deliveries: deliveries
+                .iter()
+                .filter(|delivery| delivery.offer_id == row.id)
+                .map(repository::DeliveryRow::delivery)
+                .collect::<Result<_, _>>()?,
             created_by: row.created_by.0,
             created_at: from_micros(row.created_at),
             updated_at: from_micros(row.updated_at),
