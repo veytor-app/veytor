@@ -48,6 +48,8 @@ export function OfferActions({ unit, job, offer }: { unit: string; job: string; 
   const shareButton = useRef<HTMLButtonElement>(null);
   const action = useMutation({
     mutationFn: (request: OfferAction) => runOfferAction(unit, offer, request),
+    // Fail offline: a paused action would run on reconnect, after its confirmation was closed.
+    networkMode: "always",
     // A refusal means this page may be stale, so both outcomes read the offer again.
     onSettled: () => refreshOffers(client),
     onSuccess: (result) => {

@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { hasUnitPermission, useMe } from "@/lib/access";
+import { isApiError } from "@/lib/api-client";
 import { jobProfileQueryOptions, jobQueryOptions } from "@/lib/jobs/api";
 import { applicationOffersQuery, createOffer, isLive, type Offer, refreshOffers } from "@/lib/offers/api";
 import { offerErrorKey } from "@/lib/offers/errors";
@@ -36,6 +37,7 @@ function Offers({ unit, job, applicationId }: { unit: string; job: string; appli
   const items = offers.data?.items ?? [];
   const live = items.find((offer) => isLive(offer.status));
   const shown = live ?? items[0];
+  const refused = isApiError(offers.error) && [401, 403, 404].includes(offers.error.status);
   return (
     <section aria-labelledby="offer-section-heading" data-testid="offer-section" className="space-y-3">
       <h3 id="offer-section-heading" className="font-display text-sm font-semibold">
@@ -51,8 +53,9 @@ function Offers({ unit, job, applicationId }: { unit: string; job: string; appli
           onRetry={() => void offers.refetch()}
         />
       ) : null}
-      {/* A failed refetch keeps the summary: unmounting it would drop a share link that is shown only once. */}
-      {offers.data ? (
+      {/* A network or server failure keeps the summary: unmounting it would drop a share link that is shown
+          only once. A refusal removes it, with its actions and any open link. */}
+      {offers.data && !refused ? (
         <>
           {shown ? (
             <OfferSummary key={shown.id} unit={unit} job={job} offer={shown} />
@@ -79,6 +82,7 @@ function CreateOffer({ unit, job, applicationId }: { unit: string; job: string; 
   const opening = choice ?? open[0]?.id;
   const create = useMutation({
     mutationFn: (id: string) => createOffer(unit, applicationId, id),
+    networkMode: "always",
     onSettled: () => refreshOffers(client),
   });
   if (detail.data && open.length === 0) {

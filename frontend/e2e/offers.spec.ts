@@ -406,6 +406,20 @@ test("staff send, resend and share an approved offer from the drawer", async ({ 
     const mailed = await approvedOffer(withEmail);
     const shared = await approvedOffer(withoutEmail);
 
+    await test.step("a send started offline fails at once and never goes out later", async () => {
+      await openDrawer(mailed.application);
+      const send = api(`/offers/${mailed.id}/send`);
+      app.monitor.expectFailedRequest(send);
+      await page.context().setOffline(true);
+      await confirmAction("send");
+      // A paused action would leave the confirmation open and send on reconnect.
+      await expect(page.getByTestId("offer-confirm")).toHaveCount(0);
+      await expect(page.getByTestId("offer-action-error")).toHaveText(app.t("offers.errors.generic"));
+      await page.context().setOffline(false);
+      await openDrawer(mailed.application);
+      await expect(status).toHaveAttribute("data-status", "approved");
+    });
+
     await test.step("an approved offer is sent and its link reaches the candidate's mailbox", async () => {
       await openDrawer(mailed.application);
       await expect(page.getByTestId("offer-share")).toHaveCount(0);
