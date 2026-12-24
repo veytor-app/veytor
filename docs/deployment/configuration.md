@@ -1,10 +1,110 @@
-# Configuration: identity and screening keys
+# Configuration
 
-This page documents `IDENTITY_DIGEST_KEY` (ADR 0010 section 2) and
-`SCREENING_HASH_KEY` (ADR 0018 A6), and lists the other screening messaging settings. The database roles are on `database.md`; the other variables are read by
-`ApiConfig` and `DatabaseSettings` in the code.
+The API reads its settings from environment variables when it starts. This page covers the settings
+it cannot start without, those that a switched-on feature requires, and the optional settings of
+the features below. An empty value counts as unset. When a setting is missing or invalid, the API
+stops and names the variable, without printing its value. Database roles and connection limits are
+on [database.md](database.md).
 
-## What the key is for
+## Always required
+
+| Variable | Format | Details |
+| :--- | :--- | :--- |
+| `DATABASE_URL` | A PostgreSQL connection URL that starts with `postgres://` or `postgresql://` | [Database URL](#database-url) |
+| `IDENTITY_DIGEST_KEY` | 32 random bytes in standard base64, with padding | [Identity digest key](#identity-digest-key) |
+| `PIPELINE_CURSOR_KEY` | 32 random bytes in base64url, without padding | [Pipeline cursor key](#pipeline-cursor-key) |
+
+`PUBLIC_ORIGIN` does not stop the startup when it is unset, but a deployment needs it: set it to
+the origin that serves the app and the API, such as `https://ats.example.com`. Without it, the API
+rejects every `POST`, `PUT`, `PATCH`, and `DELETE` request that does not use an API key.
+
+## Database URL
+
+`DATABASE_URL` names the database and the role the API and its job workers connect as, for example
+`postgres://talvoro_api:<password>@db.internal:5432/veytor`. `ats-api migrate` also requires it.
+See [database.md](database.md) for the roles.
+
+## Pipeline cursor key
+
+`PIPELINE_CURSOR_KEY` seals the cursors of the live pipeline boards. It is required, even if nobody
+opens a board. It holds 32 random bytes encoded as base64url **without padding** (43 characters).
+Set the same value on every API instance.
+
+Generate it, and keep it in the secret store of the deployment:
+
+```bash
+openssl rand -base64 32 | tr '+/' '-_' | tr -d '='
+```
+
+The encoding differs from that of [`IDENTITY_DIGEST_KEY`](#identity-digest-key), which takes
+standard base64 **with** padding. A value made for one can be refused by the other, so use the
+command of each key and do not reuse one value for both.
+
+To replace this key, follow the rotation steps in [Live pipeline boards](#live-pipeline-boards).
+
+## Required by a feature
+
+Storage, email, and the LLM provider are off while `STORAGE_BACKEND`, `EMAIL_BACKEND`, and
+`LLM_PROVIDER` are unset. After you switch one on, a missing or invalid value below stops the
+startup.
+
+### Object storage
+
+`STORAGE_BACKEND` is `s3` (any S3-compatible service) or `local` (a directory).
+
+| Variable | Required when | Value |
+| :--- | :--- | :--- |
+| `S3_ENDPOINT` | `STORAGE_BACKEND=s3` | The `http` or `https` URL of the service, without credentials, query, or fragment. |
+| `S3_REGION` | `STORAGE_BACKEND=s3` | The region name: letters, digits, and hyphens. |
+| `S3_BUCKET` | `STORAGE_BACKEND=s3` | The bucket name. |
+| `AWS_ACCESS_KEY_ID` | `STORAGE_BACKEND=s3` | The access key ID. |
+| `AWS_SECRET_ACCESS_KEY` | `STORAGE_BACKEND=s3` | The secret access key. |
+| `STORAGE_LOCAL_ROOT` | `STORAGE_BACKEND=local` | The absolute path of the directory that holds the objects. |
+| `STORAGE_SIGNING_KEY` | `STORAGE_BACKEND=local` | A secret of at least 32 bytes that signs file URLs, for example from `openssl rand -base64 32`. |
+
+With storage on, `VEYTOR_DB_MAX_CONNECTIONS` (default 10) must be at least the upload limit plus
+the erasure limit plus the reserved connections (7 with their defaults), or the API does not start.
+
+### Email
+
+`EMAIL_BACKEND` is `smtp` or `resend`.
+
+| Variable | Required when | Value |
+| :--- | :--- | :--- |
+| `EMAIL_FROM` | `EMAIL_BACKEND` is set | The sender: `local@domain` or `Name <local@domain>`. |
+| `SMTP_HOST` | `EMAIL_BACKEND=smtp` | The host name or address of the SMTP server. |
+| `SMTP_USERNAME` | `EMAIL_BACKEND=smtp` and `SMTP_PASSWORD` is set | The user name. Set both or neither. |
+| `SMTP_PASSWORD` | `EMAIL_BACKEND=smtp` and `SMTP_USERNAME` is set | The password. Set both or neither. |
+| `RESEND_API_KEY` | `EMAIL_BACKEND=resend` | The Resend API key. |
+
+`SMTP_TLS` is `starttls` (default, port 587), `tls` (port 465), or `none` (port 25, accepted only
+for a loopback host). `SMTP_PORT` overrides the port.
+
+### LLM provider
+
+`LLM_PROVIDER` is `openai-compatible`, `anthropic`, `gemini`, or `ollama`. The value `fake` is a
+test provider and is not for production.
+
+| Variable | Required when | Value |
+| :--- | :--- | :--- |
+| `LLM_MODEL` | `LLM_PROVIDER` is set | The model name. |
+| `LLM_API_KEY` | `LLM_PROVIDER` is `openai-compatible`, `anthropic`, or `gemini` | The API key of the provider. |
+
+`LLM_BASE_URL` optionally replaces the provider's endpoint with another `http` or `https` URL.
+
+### Stored secrets
+
+`SECRETS_ENCRYPTION_KEYS` encrypts the third-party secrets that organizations store, such as model
+provider keys and webhook secrets. It is a comma-separated list of `<version>:<key>` entries, where
+the version is a number and the key is 32 bytes in standard base64. It is optional until a secret
+is stored. From then on, every version that a stored secret uses must stay in the list, or the API
+does not start.
+
+## Identity digest key
+
+`IDENTITY_DIGEST_KEY` is described by ADR 0010 section 2.
+
+### What the key is for
 
 A candidate's person tax ID (a CPF, for example) is never stored. Veytor stores its kind and a
 keyed digest. A portal link or session records which email or phone it proved the same way, so a
@@ -14,11 +114,11 @@ HMAC-SHA-256 under a key derived for each organization from `IDENTITY_DIGEST_KEY
 each use, so an organization cannot compare digests with another's and a digest made for one
 purpose cannot stand in for another.
 
-## The variable
+### The variable
 
 | Variable | Value | Required |
 | :--- | :--- | :--- |
-| `IDENTITY_DIGEST_KEY` | 32 random bytes, base64 (standard alphabet) | Yes: the API refuses to start without a valid one |
+| `IDENTITY_DIGEST_KEY` | 32 random bytes, base64 (standard alphabet, with padding) | Yes: the API refuses to start without a valid one |
 
 Generate one, once per installation, and keep it with the other secrets of the deployment (a secret
 store, never the repository or an image):
@@ -34,7 +134,7 @@ the right key never starts work.
 The example compose files and the development setup of a deployment must generate a key the same
 way. This repository ships no compose file; the one a deployment keeps must set the variable.
 
-## How a wrong key is caught
+### How a wrong key is caught
 
 The first process that starts after the migration writes `identity_key_check`, a one-row table that
 holds a keyed digest of a constant, never the key. Every later start compares it in constant time and
@@ -48,7 +148,7 @@ it could make an existing tax ID look free, or hide a phone number from erasure.
 The check needs the migrated database. With `VEYTOR_MIGRATE_ON_START=false`, run `ats-api migrate`
 before you start the API.
 
-## Rotation and loss
+### Rotation and loss
 
 **There is no rotation in this release.** A tax ID digest cannot be rewritten from the digest alone,
 so changing the key is a break-glass operation:
@@ -61,6 +161,10 @@ Keep a backup of the key with the database backups. A database restored without 
 started with another one for the reasons above.
 
 ## Upgrading an installation
+
+Before you start a version that requires them, set [`IDENTITY_DIGEST_KEY`](#identity-digest-key)
+and [`PIPELINE_CURSOR_KEY`](#pipeline-cursor-key). An installation that lacks either one does not
+start. See also the upgrade notes in [database.md](database.md).
 
 The migration `20261225000000_candidate_identity_keys.sql`:
 
@@ -119,9 +223,7 @@ the API call internal hosts (spec §9.2.5, P15). The API logs a warning at start
 
 ## Live pipeline boards
 
-Set `PIPELINE_CURSOR_KEY` on every API instance to the same 32 random bytes encoded
-as unpadded base64url. Generate it in your secret manager. The API rejects missing
-or malformed keys. To rotate, install the new value on all instances and set
+The boards need [`PIPELINE_CURSOR_KEY`](#pipeline-cursor-key). To rotate it, install the new value on all instances and set
 `PIPELINE_CURSOR_PREVIOUS_KEY` to the old value for one hour. Remove the previous
 key after that hour. Only the current key seals new cursors.
 
