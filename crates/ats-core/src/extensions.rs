@@ -9,6 +9,7 @@
 
 pub mod compliance;
 pub mod license;
+pub mod onboarding;
 pub mod pii;
 pub mod sso;
 
@@ -18,6 +19,7 @@ use std::sync::Arc;
 use crate::identity::{CodeChannel, UnavailableCodeChannel};
 use compliance::{CommunityExporter, ComplianceExporter};
 use license::{CommunityLicenseGate, LicenseGate};
+use onboarding::{CommunityOnboarding, Onboarding};
 use pii::{CommunityMasker, PiiMasker};
 
 /// The build's edition, reported as `edition` in `Me`.
@@ -59,6 +61,8 @@ pub struct Extensions {
     pub code_channel: Arc<dyn CodeChannel>,
     /// What each organization's license unlocks (spec enterprise-license §6).
     pub license: Arc<dyn LicenseGate>,
+    /// Starts onboarding for an accepted offer (offers spec §7.9).
+    pub onboarding: Arc<dyn Onboarding>,
 }
 
 impl Extensions {
@@ -79,6 +83,7 @@ impl Extensions {
             sso_provider: None,
             code_channel: Arc::new(UnavailableCodeChannel),
             license: Arc::new(CommunityLicenseGate),
+            onboarding: Arc::new(CommunityOnboarding),
         }
     }
 }
@@ -91,6 +96,7 @@ impl fmt::Debug for Extensions {
             .field("compliance_exporter", &self.compliance_exporter)
             .field("code_channel", &self.code_channel)
             .field("license", &self.license)
+            .field("onboarding", &self.onboarding)
             .finish()
     }
 }

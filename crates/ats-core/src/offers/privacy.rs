@@ -40,6 +40,8 @@ async fn section(
         false,
     )
     .await?;
+    let ids: Vec<_> = rows.iter().map(|row| row.id).collect();
+    let answers = repository::answers(tx, &ids).await?;
     let mut offers = Vec::new();
     let mut withheld = false;
     // An offer is listed only once it was sent: what never reached the candidate can still change.
@@ -48,7 +50,13 @@ async fn section(
             withheld = true;
             continue;
         }
+        // The answer and its evidence follow their own provenance: without it the offer
+        // reads as unanswered.
+        let answer = answers.iter().find(|answer| answer.id == row.id);
+        let shown = answer.filter(|answer| answer.answered_email_sha256.as_deref() == binding);
+        withheld |= answer.is_some() && shown.is_none();
         offers.push(json!({
+            "answer": shown.map(answer_json),
             "letter": row.rendered_letter,
             "terms": row.terms_snapshot.as_ref().map(|terms| &terms.0),
             "sent_at": repository::timestamp(row.sent_at).map(|at| at.to_string()),
@@ -66,6 +74,28 @@ async fn section(
         section.insert("offers_status".into(), json!("complete"));
     }
     Ok(section)
+}
+
+/// The answer with its signature evidence, as the candidate made it.
+fn answer_json(answer: &repository::AnswerRow) -> Value {
+    json!({
+        "status": answer.status,
+        "answered_at": repository::timestamp(Some(answer.answered_at)).map(|at| at.to_string()),
+        "signature_name": answer.signature_name,
+        "signature_ip": answer.signature_ip,
+        "signature_user_agent": answer.signature_user_agent,
+        "signed_letter_sha256": answer.signed_letter_sha256.as_deref().map(hex::encode),
+        "disclosure": answer.signed_disclosure_sha256.as_deref().map(|sha256| json!({
+            "pack": answer.signed_disclosure_pack,
+            "version": answer.signed_disclosure_version,
+            "locale": answer.signed_disclosure_locale,
+            "sha256": hex::encode(sha256),
+        })),
+        "link_delivery": answer.link_delivery,
+        "answer_proof": answer.answer_proof,
+        "decline_reason": answer.decline_reason,
+        "decline_note": answer.decline_note,
+    })
 }
 
 impl CandidateDataProvider for Offers {
