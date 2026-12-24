@@ -2780,6 +2780,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/portal/applications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Resume matching contract preview. The signed-in candidate's applications. A phone session never gets an evaluation, and an unenrolled one gets no application. */
+        get: operations["listPortalApplications"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/portal/capabilities": {
         parameters: {
             query?: never;
@@ -5525,7 +5542,10 @@ export interface components {
             count: number;
             /** @description `confirmed_under_previous_address`. */
             reason: string;
-            /** @description `application_submissions`, `resume_parses` or `ai_audit_entries`. */
+            /**
+             * @description `application_submissions`, `resume_parses`, `ai_audit_entries` or
+             *     `application_fit_evaluations`.
+             */
             section: string;
         };
         ExportPeriod: {
@@ -7093,6 +7113,26 @@ export interface components {
             provider: string;
             purpose: components["schemas"]["PurposeBody"];
         };
+        PortalApplication: {
+            business_unit_name: string;
+            /** Format: date-time */
+            created_at: string;
+            evaluation: null | components["schemas"]["PortalEvaluation"];
+            /** Format: uuid */
+            id: string;
+            job: components["schemas"]["PortalApplicationJob"];
+        };
+        PortalApplicationJob: {
+            title: string;
+        };
+        PortalApplicationList: {
+            items: components["schemas"]["PortalApplication"][];
+            omitted: components["schemas"]["ExportOmission"][];
+            /** @description `partial` when `omitted` says that an evaluation was left out. */
+            status: components["schemas"]["PortalApplicationsStatus"];
+        };
+        /** @enum {string} */
+        PortalApplicationsStatus: "complete" | "partial";
         /** @description The candidate's own record. */
         PortalCandidateBody: {
             /** @description `null` for a candidate who holds no email. */
@@ -7191,6 +7231,31 @@ export interface components {
             confirm: boolean;
             /** @description Reference from the displayed overview; required after session authentication. */
             session_reference: string;
+        };
+        PortalEvaluation: {
+            /** Format: uuid */
+            ai_audit_entry_id: string;
+            criteria: components["schemas"]["PortalEvaluationCriterion"][];
+            /** Format: date-time */
+            evaluated_at: string;
+            human_review: null | components["schemas"]["PortalEvaluationReview"];
+        };
+        /** @description One criterion in plain language. Never a score, a weight, or a rank. */
+        PortalEvaluationCriterion: {
+            dimension: components["schemas"]["ExplanationDimension"];
+            name: string;
+            /** @description `unverified` marks a downgraded item: the statement was not found in the resume. */
+            polarity: components["schemas"]["ExplanationPolarity"];
+            /** @description The resume's own words, only when the quote is verified or relocated. */
+            quote: string | null;
+            statement: string;
+        };
+        /** @description The human review request filed on an evaluation. */
+        PortalEvaluationReview: {
+            /** Format: uuid */
+            request_id: string;
+            /** @description Awaiting identity check, open, scheduled, completed, or rejected. */
+            status: string;
         };
         /** @description A magic link request. */
         PortalLinkRequest: {
@@ -21256,6 +21321,44 @@ export interface operations {
             };
             /** @description Service Unavailable. Nothing was done; retry. */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    listPortalApplications: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PortalApplicationList"];
+                };
+            };
+            /** @description Unauthenticated: no portal session, or it expired or ended; or the request carries an `Authorization` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };
