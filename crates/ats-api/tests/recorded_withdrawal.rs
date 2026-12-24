@@ -169,6 +169,30 @@ async fn a_contact_correction_runs_the_resume_hooks() {
     };
     update(json!({ "full_name": "Ana Maria Souza" })).await;
     assert_eq!(f.purges().await, 0);
+    // Without a resume there is nothing to purge, and the queue is not touched.
+    update(json!({ "email": "other@example.com" })).await;
+    assert_eq!(f.purges().await, 0);
+
+    let mut tx = f.app.pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+        .bind(f.org.id.to_string())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO candidate_documents (id, organization_id, business_unit_id, candidate_id,
+             kind, object_key, content_kind, size_bytes, sha256, created_at, channel,
+             review_status)
+         VALUES (gen_random_uuid(), $1, $2, $3, 'resume', 'resumes/correction', 'pdf', 10,
+             encode(sha256('resume'), 'hex'), now(), 'staff_upload', 'accepted')",
+    )
+    .bind(f.org.id.as_uuid())
+    .bind(f.org.unit.as_uuid())
+    .bind(uuid::Uuid::parse_str(&f.candidate).unwrap())
+    .execute(&mut *tx)
+    .await
+    .expect("store a resume");
+    tx.commit().await.unwrap();
     update(json!({ "email": "new@example.com" })).await;
     assert_eq!(f.purges().await, 1);
 }

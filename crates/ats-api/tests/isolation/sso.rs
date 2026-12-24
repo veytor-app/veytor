@@ -25,6 +25,13 @@ struct Provider {
 }
 
 impl SsoProvider for Provider {
+    fn available(
+        &self,
+        _organization: ats_core::ids::OrganizationId,
+        _now: jiff::Timestamp,
+    ) -> bool {
+        true
+    }
     fn discover<'a>(
         &'a self,
         _issuer: &'a str,

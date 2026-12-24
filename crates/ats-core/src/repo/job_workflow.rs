@@ -16,7 +16,7 @@ use sqlx::postgres::PgRow;
 use uuid::Uuid;
 
 use crate::db::DbError;
-use crate::ids::{BusinessUnitId, JobApprovalId, JobId, JobOpeningId};
+use crate::ids::{ApiKeyId, BusinessUnitId, JobApprovalId, JobId, JobOpeningId, UserId};
 use crate::jobs::{ApprovalDecision, JobStatus, OpeningStatus, SalaryPeriod};
 use crate::repo::candidates::CreatedBy;
 use crate::repo::jobs::Opening;
@@ -110,6 +110,15 @@ FROM job_approvals
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND job_id = $3
 ORDER BY submitted_at DESC, id DESC"
 );
+
+/// The names of the users (`$2`) and API keys (`$3`) of the organization, in one read. A
+/// deactivated user and a revoked key keep theirs.
+const PRINCIPAL_NAMES: &str = "\
+SELECT FALSE AS is_api_key, id, display_name AS name FROM users
+WHERE /*tenant*/organization_id = $1 AND id = ANY($2)
+UNION ALL
+SELECT TRUE AS is_api_key, id, name FROM api_keys
+WHERE /*tenant*/organization_id = $1 AND id = ANY($3)";
 
 const INSERT_APPROVAL: &str = "\
 INSERT INTO job_approvals (
@@ -266,6 +275,41 @@ pub async fn list(
         .fetch_all(tx.conn())
         .await?;
     rows.into_iter().map(read_approval).collect()
+}
+
+/// The display name of each of `principals` found in the organization: a user's name or an API
+/// key's name. A principal with no such record has no entry.
+pub async fn principal_names(
+    tx: &mut TenantTx,
+    principals: &[CreatedBy],
+) -> Result<Vec<(CreatedBy, String)>, DbError> {
+    let organization_id = tx.organization_id();
+    let mut users: Vec<Uuid> = Vec::new();
+    let mut keys: Vec<Uuid> = Vec::new();
+    for principal in principals {
+        match principal {
+            CreatedBy::User(id) => users.push(id.as_uuid()),
+            CreatedBy::ApiKey(id) => keys.push(id.as_uuid()),
+            CreatedBy::Candidate(_) => {}
+        }
+    }
+    let rows = sqlx::query(&tenant_sql(PRINCIPAL_NAMES))
+        .bind(organization_id.as_uuid())
+        .bind(users)
+        .bind(keys)
+        .fetch_all(tx.conn())
+        .await?;
+    rows.into_iter()
+        .map(|row| {
+            let id: Uuid = row.try_get("id")?;
+            let principal = if row.try_get("is_api_key")? {
+                CreatedBy::ApiKey(ApiKeyId::from_uuid(id))
+            } else {
+                CreatedBy::User(UserId::from_uuid(id))
+            };
+            Ok((principal, row.try_get("name")?))
+        })
+        .collect()
 }
 
 /// Records a submission of `job` at `now`: a pending approval.

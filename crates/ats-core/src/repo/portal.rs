@@ -249,7 +249,7 @@ pub(crate) async fn revoke_sign_in(
 }
 
 /// Deletes the identity proofs bound to one candidate: its selections, delivery holder rows,
-/// evidence links and recovery challenges, by `candidate_id` only (ADR 0010 section 5, **Expiry
+/// evidence links, and recovery and offer proof challenges, by `candidate_id` only (ADR 0010 section 5, **Expiry
 /// and erasure**). A digest match must never delete them, because another unit can hold the same
 /// number. The caller holds the candidate lock.
 pub(crate) async fn erase_identity_proofs(
@@ -265,7 +265,7 @@ pub(crate) async fn erase_identity_proofs(
         WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3";
     const RECOVERY: &str = "DELETE FROM identity_challenges
         WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
-          AND purpose = 'recovery'";
+          AND purpose IN ('recovery', 'offer_proof')";
     const NOTICES: &str = "DELETE FROM privacy_notices
         WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3";
     let organization = tx.organization_id().as_uuid();

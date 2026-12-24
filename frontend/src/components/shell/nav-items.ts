@@ -24,6 +24,7 @@ import {
 
 import type { PageAccess } from "@/lib/access";
 import type { EnterpriseModule } from "@/lib/license";
+import { OFFERS_PAGE_ACCESS } from "@/lib/offers/api";
 
 type NavLabelKey = `nav.${
   | "overview"
@@ -88,7 +89,7 @@ export const WORKSPACE_NAV: readonly NavItem[] = [
     icon: CalendarClock,
     access: { unit: "interviews.feedback.write" },
   },
-  { labelKey: "nav.offers", to: "/offers", testId: "nav-offers", icon: FileSignature, access: { unit: "offers.read" } },
+  { labelKey: "nav.offers", to: "/offers", testId: "nav-offers", icon: FileSignature, access: OFFERS_PAGE_ACCESS },
   { labelKey: "nav.inbox", to: "/inbox", testId: "nav-inbox", icon: Inbox },
   { labelKey: "nav.documents", to: "/documents", testId: "nav-documents", icon: FileText },
   {

@@ -478,6 +478,15 @@
         "withdrawn": "Retirado"
       },
       "selfApproved": "Autoaprovação pelo proprietário",
+      "submittedBy": "Enviado por {{name}}",
+      "decidedBy": {
+        "approved": "Aprovado por {{name}}",
+        "rejected": "Rejeitado por {{name}}",
+        "withdrawn": "Retirado por {{name}}"
+      },
+      "apiKeyName": "{{name}} (chave de API)",
+      "unknownUser": "um usuário desconhecido",
+      "unknownApiKey": "uma chave de API desconhecida",
       "submittedHeadcount": "Número de posições enviado",
       "submittedPay": "Remuneração enviada",
       "saveFirst": "Salve as alterações antes de enviar ou encerrar esta vaga.",
@@ -1350,6 +1359,7 @@
         "candidate_erased": "Os dados da pessoa candidata foram apagados.",
         "no_email": "A pessoa candidata não tem e-mail.",
         "no_recipient": "O destinatário não pode mais ler esta candidatura.",
+        "shared_record": "Não enviado: a proposta foi assinada por um link compartilhado.",
         "send_failed": "Não foi possível enviar o e-mail."
       }
     },
@@ -3038,7 +3048,7 @@
       "pending": "Sem decisão"
     },
     "fields": {
-      "job_opening_id": "Vaga aberta",
+      "job_opening_id": "Posição",
       "contract_type": "Tipo de contrato",
       "start_date": "Data de início",
       "currency": "Moeda",
@@ -3104,6 +3114,8 @@
         "format": "Informe um valor sem separador de milhar.",
         "too_many_decimals": "Esta moeda não permite tantas casas decimais."
       },
+      "approversLoading": "Carregando quem pode aprovar",
+      "approversError": "Não foi possível carregar a lista de aprovadores.",
       "ineligible": "Não pode mais aprovar. Desmarque para remover."
     },
     "page": {
@@ -3130,7 +3142,86 @@
       "jobState": "A vaga ou a posição não está mais aberta.",
       "anonymized": "Os dados desta pessoa candidata foram apagados.",
       "validation": "Corrija os campos indicados.",
+      "termMissing": "A carta não mostra este item: {{term}}. Adicione {{placeholder}} à carta.",
       "applicationRejected": "A candidatura está em uma etapa de reprovação. Mova-a para outra etapa antes."
+    }
+  },
+  "offerPage": {
+    "title": "Sua proposta",
+    "loading": "Abrindo sua proposta…",
+    "loadFailed": "Não foi possível carregar esta página.",
+    "retry": "Tentar novamente",
+    "privacy": "Portal de privacidade",
+    "invalid": {
+      "title": "Este link não é válido",
+      "body": "Peça um novo link à equipe de contratação."
+    },
+    "expired": {
+      "title": "Esta proposta expirou",
+      "body": "Fale com a equipe de contratação da {{organization}} se ainda quiser conversar sobre ela."
+    },
+    "heading": "Proposta da {{organization}}",
+    "terms": "Condições",
+    "letter": "Carta-proposta",
+    "fields": {
+      "contractType": "Tipo de contrato",
+      "startDate": "Data de início",
+      "baseSalary": "Salário base",
+      "signOnBonus": "Bônus de contratação",
+      "variablePay": "Remuneração variável prevista",
+      "additionalTerms": "Condições adicionais",
+      "expires": "Responder até"
+    },
+    "periods": {
+      "year": "por ano",
+      "month": "por mês",
+      "week": "por semana",
+      "day": "por dia",
+      "hour": "por hora"
+    },
+    "sign": {
+      "title": "Assinar e aceitar",
+      "disclosure": "Aviso sobre assinatura eletrônica",
+      "name": "Digite seu nome completo",
+      "nameError": "Digite seu nome completo, de 2 a 200 caracteres.",
+      "agree": "Concordo em assinar eletronicamente",
+      "accept": "Aceitar proposta",
+      "declineInstead": "Recusar esta proposta",
+      "agreeError": "Marque a caixa para assinar eletronicamente."
+    },
+    "decline": {
+      "title": "Recusar esta proposta",
+      "reason": "Motivo",
+      "choose": "Escolha um motivo",
+      "note": "Observação (opcional)",
+      "confirm": "Recusar proposta",
+      "back": "Voltar à proposta",
+      "reasonError": "Escolha um motivo."
+    },
+    "reasons": {
+      "compensation": "Remuneração",
+      "accepted_other_offer": "Aceitei outra proposta",
+      "role_or_scope": "Cargo ou escopo",
+      "location_or_remote": "Local ou trabalho remoto",
+      "start_date": "Data de início",
+      "personal": "Motivos pessoais",
+      "other": "Outro"
+    },
+    "changed": "Esta proposta mudou. Leia novamente antes de responder.",
+    "errors": {
+      "send": "Sua resposta não chegou até nós. Envie novamente.",
+      "rateLimited": "Muitas tentativas. Aguarde um momento e tente novamente."
+    },
+    "accepted": {
+      "title": "Você aceitou esta proposta",
+      "signedBy": "Assinado por",
+      "signedAt": "Assinado em",
+      "noReceipt": "Nenhum comprovante será enviado por e-mail. Imprima ou salve esta página.",
+      "print": "Imprimir ou salvar"
+    },
+    "declined": {
+      "title": "Você recusou esta proposta",
+      "at": "Recusada em"
     }
   }
 }

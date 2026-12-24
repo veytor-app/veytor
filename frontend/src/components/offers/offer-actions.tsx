@@ -20,11 +20,20 @@ import { Textarea } from "@/components/ui/textarea";
 import { hasUnitPermission, useMe } from "@/lib/access";
 import { type Offer, type OfferAction, refreshOffers, runOfferAction } from "@/lib/offers/api";
 import { offerErrorKey, problemName } from "@/lib/offers/errors";
+import { missingTerms, type Term } from "@/lib/offers/letter";
 import { fieldErrorKey } from "@/lib/server-errors";
 
 import { OfferEditor } from "./offer-editor";
 
 type Confirm = "recall" | "reopen" | "withdraw" | "reject";
+
+const TERM_LABELS = {
+  base_salary: "offers.fields.base_salary_cents",
+  start_date: "offers.fields.start_date",
+  sign_on_bonus: "offers.fields.sign_on_bonus_cents",
+  variable_pay_target: "offers.fields.variable_pay_target_cents",
+  additional_terms: "offers.fields.additional_terms",
+} as const satisfies Record<Term, string>;
 
 /** The actions an offer's status allows this user (spec S5 item 3); the API enforces each. */
 export function OfferActions({ unit, job, offer }: { unit: string; job: string; offer: Offer }) {
@@ -57,6 +66,18 @@ export function OfferActions({ unit, job, offer }: { unit: string; job: string; 
   const canApprove = deciding && (!submittedByMe || me?.user?.org_role === "owner");
   const changed = offer.recipient.changed_since_submission;
   const notReady = problemName(action.error) === "offer-not-ready" ? (action.error as { errors?: Problem[] }) : null;
+  // One line per problem; a missing letter term is named, from the offer the server refused.
+  const terms = missingTerms(offer);
+  const notReadyLines = new Map(
+    (notReady?.errors ?? []).flatMap((item): [string, string][] =>
+      item.code === "offer.term_missing_from_letter" && terms.length > 0
+        ? terms.map((term) => [
+            term,
+            t("offers.errors.termMissing", { term: t(TERM_LABELS[term]), placeholder: `{${term}}` }),
+          ])
+        : [[`${item.pointer}-${item.code}`, t(fieldErrorKey(i18n, item.code))]],
+    ),
+  );
   const button = (name: Confirm, visible: boolean) =>
     visible ? (
       <Button
@@ -102,11 +123,11 @@ export function OfferActions({ unit, job, offer }: { unit: string; job: string; 
               { status: t(`offers.statuses.${offer.status}`) },
             )}
           </p>
-          {notReady?.errors ? (
+          {notReadyLines.size > 0 ? (
             <ul className="list-disc pl-5">
-              {notReady.errors.map((item) => (
-                <li key={`${item.pointer}-${item.code}`} data-testid="offer-not-ready-item">
-                  {t(fieldErrorKey(i18n, item.code))}
+              {Array.from(notReadyLines, ([key, line]) => (
+                <li key={key} data-testid="offer-not-ready-item">
+                  {line}
                 </li>
               ))}
             </ul>

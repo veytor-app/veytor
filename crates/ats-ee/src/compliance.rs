@@ -19,6 +19,7 @@ use ats_core::extensions::compliance::{
     ComplianceDocument, ComplianceError, ComplianceExportRequest, ComplianceExporter, Pack,
     PreparedComplianceExport,
 };
+use ats_core::ids::OrganizationId;
 use ats_core::privacy::ai_audit::AiAuditEntry;
 use ats_core::privacy::reports::{self, Verification, Window};
 use ats_core::repo::reports::{ConsentTotalsRow, RegisterRow};
@@ -64,7 +65,7 @@ impl EnterpriseExporter {
 }
 
 impl ComplianceExporter for EnterpriseExporter {
-    fn available(&self) -> bool {
+    fn available(&self, _organization: OrganizationId, _now: Timestamp) -> bool {
         true
     }
 

@@ -13,7 +13,7 @@
 //! candidate's country of residence, and is recomputed whenever the record changes. Every PII
 //! field of a response passes through the build's PII masker.
 
-use ats_core::resumes::hooks::Hooks;
+use ats_core::resumes::hooks::{Hooks, has_resume_data};
 use std::fmt;
 
 use std::collections::{BTreeMap, HashMap};
@@ -1344,8 +1344,20 @@ pub async fn update_candidate(
 ) -> Result<Json<CandidateBody>, ApiError> {
     let id = candidate_id(&raw_id)?;
     let unit = scope.business_unit.id;
-    // Built on first use from the pool, so before the transaction holds a connection.
-    let resumes = state.resume_queue().await?;
+    // Only a candidate with a resume needs the resume queue. Its first use registers it through
+    // the pool, so this is read before the transaction that writes holds a connection.
+    let resumes = if request.email.is_some() || request.phone.is_some() {
+        let mut read = scope.ctx.guarded_tx(state.lock_timeout).await?;
+        let held = has_resume_data(&mut read, unit, id).await?;
+        drop(read);
+        if held {
+            Some(state.resume_queue().await?)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
     let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
     let write_error = |error| database_error(error, state.lock_timeout);
     // The candidate's row is locked first (spec §4, lock order).
@@ -1521,10 +1533,18 @@ pub async fn update_candidate(
     };
     enqueue_notice(&state, &mut tx, unit, id, attempt).await?;
     // Which resumes an AI call may read follows the keys (resume matching spec §7.11).
-    if contact_changed {
+    if contact_changed
+        && has_resume_data(&mut tx, unit, id)
+            .await
+            .map_err(write_error)?
+    {
+        // A resume stored since the read above: nothing is written, and a retry finds it.
+        let queue = resumes.ok_or_else(|| {
+            ApiError::service_unavailable("a resume was stored while the contact keys changed")
+        })?;
         Hooks {
             keys: &state.digest_keys,
-            queue: resumes,
+            queue,
         }
         .key_changed(&mut tx, unit, id, now)
         .await

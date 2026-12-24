@@ -204,6 +204,14 @@ function ApprovalHistory({ items }: { items: Approval[] }) {
   if (items.length === 0) {
     return <p className="text-muted-foreground text-sm">{t("jobs.workflow.emptyHistory")}</p>;
   }
+  // A principal with no name is described, never shown by its ID.
+  const principalName = (principal: Approval["submitted_by"], name: string | null) => {
+    const isKey = principal.kind === "api_key";
+    if (name === null) {
+      return t(isKey ? "jobs.workflow.unknownApiKey" : "jobs.workflow.unknownUser");
+    }
+    return isKey ? t("jobs.workflow.apiKeyName", { name }) : name;
+  };
   return (
     <ol className="divide-y">
       {items.map((item, index) => {
@@ -219,6 +227,16 @@ function ApprovalHistory({ items }: { items: Approval[] }) {
                 {dateFormat.format(new Date(date))}
               </time>
             </div>
+            <p className="text-muted-foreground break-words" {...USER_CONTENT}>
+              {t("jobs.workflow.submittedBy", { name: principalName(item.submitted_by, item.submitted_by_name) })}
+            </p>
+            {item.decision && item.decided_by ? (
+              <p className="text-muted-foreground break-words" {...USER_CONTENT}>
+                {t(`jobs.workflow.decidedBy.${item.decision}`, {
+                  name: principalName(item.decided_by, item.decided_by_name),
+                })}
+              </p>
+            ) : null}
             {item.comment ? (
               <p className="break-words whitespace-pre-wrap" {...USER_CONTENT}>
                 {item.comment}

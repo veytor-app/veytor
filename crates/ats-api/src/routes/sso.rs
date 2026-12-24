@@ -78,6 +78,7 @@ fn callback_uri(state: &AppState) -> Result<String, ApiError> {
     Ok(format!("{origin}/v1/auth/sso/callback"))
 }
 
+/// The build's provider: `403 enterprise-feature` in the Community build.
 fn provider(state: &AppState) -> Result<&dyn SsoProvider, ApiError> {
     if state.extensions.edition != ats_core::extensions::Edition::Enterprise {
         return Err(ApiError::EnterpriseFeature);
@@ -94,6 +95,9 @@ fn owner_provider<'a>(
     caller: &AuthContext,
 ) -> Result<&'a dyn SsoProvider, ApiError> {
     let provider = provider(state)?;
+    if !provider.available(caller.organization_id, caller.license().at()) {
+        return Err(ApiError::EnterpriseFeature);
+    }
     caller.require(OrgPermission::SsoManage)?;
     Ok(provider)
 }
@@ -181,6 +185,7 @@ fn save_error(error: sso::SaveError) -> ApiError {
 #[utoipa::path(
     get,
     path = "/v1/sso/oidc",
+    extensions(("x-enterprise-module" = json!("sso_saml"))),
     tag = "auth",
     operation_id = "getSsoConfiguration",
     responses(
@@ -211,6 +216,7 @@ pub async fn get_configuration(
 #[utoipa::path(
     put,
     path = "/v1/sso/oidc",
+    extensions(("x-enterprise-module" = json!("sso_saml"))),
     tag = "auth",
     operation_id = "putSsoConfiguration",
     request_body = PutSsoConfiguration,
@@ -277,6 +283,7 @@ pub async fn put_configuration(
 #[utoipa::path(
     delete,
     path = "/v1/sso/oidc",
+    extensions(("x-enterprise-module" = json!("sso_saml"))),
     tag = "auth",
     operation_id = "deleteSsoConfiguration",
     responses(

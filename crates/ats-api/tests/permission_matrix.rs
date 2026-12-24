@@ -1433,6 +1433,36 @@ async fn stored(pool: &sqlx::PgPool) -> Vec<String> {
     digests
 }
 
+/// Enterprise license spec §6.5, coverage (a): the operations the Community build refuses as
+/// Enterprise features for their normal request are exactly those annotated
+/// `x-enterprise-module`. The matrix below proves each requirement's answer, and fails on any
+/// other operation that answers `enterprise-feature`. The invitation and membership routes
+/// answer it only for a `client_reviewer` request, so they carry neither.
+#[test]
+fn the_enterprise_operations_are_exactly_the_annotated_ones() {
+    let document = serde_json::to_value(ats_api::openapi::document()).expect("the document");
+    let operations = documented_operations();
+    let refused: Vec<_> = operations
+        .iter()
+        .filter(|(method, path)| {
+            matches!(
+                requirement(method, path),
+                Some((
+                    Requirement::EnterpriseFeature | Requirement::EnterpriseOrganization(_),
+                    ..
+                ))
+            )
+        })
+        .collect();
+    let annotated: Vec<_> = operations
+        .iter()
+        .filter(|(method, path)| {
+            document["paths"][path.as_str()][*method]["x-enterprise-module"].is_string()
+        })
+        .collect();
+    assert_eq!(annotated, refused);
+}
+
 #[derive(Debug, Clone)]
 struct Case {
     tenant: TenantSpec,
@@ -1990,7 +2020,11 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
 fn forbidden_exactly_when_the_matrix_denies() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let email = std::sync::Arc::new(ats_core::email::RecordingEmailSender::new());
-    let app = runtime.block_on(common::AuthApp::with_email(email));
+    let mut app = runtime.block_on(common::AuthApp::with_email(email));
+    // The generated users hold `client_reviewer` memberships. The matrix proves what that role
+    // may do, so the license allows its module; inert memberships are `inert_reviewers.rs`.
+    // Every Enterprise route still answers from the Community implementations.
+    app.license_white_label();
     runtime.block_on(common::assert_rls_applies(&app.pool));
     let mut runner = TestRunner::new(Config {
         cases: 64,

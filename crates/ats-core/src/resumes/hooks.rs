@@ -42,6 +42,17 @@ VALUES ($4, $1, $2, $3, $5, 'pending', $6, $7,
     (to_timestamp($8::float8 / 1000000) AT TIME ZONE 'UTC')::date,
     to_timestamp($9::float8 / 1000000))";
 
+const HAS_DATA: &str = "\
+SELECT EXISTS (SELECT 1 FROM candidate_documents
+               WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2
+                 AND candidate_id = $3 AND kind = 'resume')
+    OR EXISTS (SELECT 1 FROM resume_parses
+               WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3)
+    OR EXISTS (SELECT 1 FROM candidate_skill_embeddings
+               WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3)
+    OR EXISTS (SELECT 1 FROM application_fit_evaluations
+               WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3)";
+
 /// The parses of the candidate in the statuses a job still has to run.
 const PARSES: &str = "\
 SELECT id, document_id, status FROM resume_parses
@@ -91,6 +102,21 @@ pub async fn eligible_documents(
         }
     }
     Ok(eligible)
+}
+
+/// Whether the candidate holds a resume or anything derived from one. Without either, a key change
+/// has nothing to parse or purge, so it needs no queue.
+pub async fn has_resume_data(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+) -> Result<bool, DbError> {
+    Ok(sqlx::query_scalar(&tenant_sql(HAS_DATA))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(candidate.as_uuid())
+        .fetch_one(tx.conn())
+        .await?)
 }
 
 /// What a re-parse request did.
