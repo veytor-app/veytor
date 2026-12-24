@@ -86,6 +86,7 @@ function overview(locale: AppLocale, signedInWith: "email_link" | "phone_code"):
 type Options = {
   signedInWith?: "email_link" | "phone_code";
   list?: () => Schema["PortalApplicationList"] | null;
+  scoring?: Schema["PortalConsentState"];
 };
 
 /** Every `/v1` call is answered here; a `null` list answers `500`. */
@@ -93,7 +94,7 @@ async function openPortal(
   page: Page,
   baseURL: string | undefined,
   appLocale: AppLocale,
-  { signedInWith = "email_link", list = () => complete }: Options = {},
+  { signedInWith = "email_link", list = () => complete, scoring }: Options = {},
 ) {
   const record = { organizationSlug: slug, organizationName: "Northstar", businessUnitName: "Engineering" };
   await page.context().addCookies([
@@ -110,7 +111,10 @@ async function openPortal(
   );
   await page.route(
     ({ pathname }) => pathname === "/v1/portal/me",
-    (route) => route.fulfill({ json: overview(appLocale, signedInWith) }),
+    (route) => {
+      const me = overview(appLocale, signedInWith);
+      return route.fulfill({ json: scoring ? { ...me, consents: { ...me.consents, ai_scoring: scoring } } : me });
+    },
   );
   await page.route(
     ({ pathname }) => pathname === "/v1/portal/application-submissions",
@@ -272,3 +276,39 @@ scenario("keeps a failed read inside its section", async ({ page, baseURL, appLo
   await page.getByTestId("privacy-applications-error-retry").click();
   await expect(page.getByTestId(`privacy-application-${ids.scored}`)).toBeVisible();
 });
+
+for (const [name, replyLost, readFails] of [
+  ["removes the evaluation when AI scoring consent is withdrawn", false, false],
+  ["removes the evaluation when the reply to a withdrawal is lost", true, false],
+  ["removes the evaluation when the read after a withdrawal fails", false, true],
+] as const) {
+  scenario(name, async ({ page, baseURL, appLocale }) => {
+    let withdrawn = false;
+    const hidden: Schema["PortalApplicationList"] = { ...complete, items: [{ ...scored, evaluation: null }, plain] };
+    await openPortal(page, baseURL, appLocale, {
+      scoring: { status: "active", since: at },
+      list: () => {
+        if (!withdrawn) return complete;
+        return readFails ? null : hidden;
+      },
+    });
+    await page.route(
+      ({ pathname }) => pathname === "/v1/portal/consents/ai_scoring",
+      (route) => {
+        withdrawn = true;
+        const result: Schema["ConsentDecisionResult"] = { purpose: "ai_scoring", status: "withdrawn", since: at };
+        return replyLost ? route.abort() : route.fulfill({ json: result });
+      },
+    );
+    const evaluation = page.getByTestId(`privacy-application-evaluation-${ids.scored}`);
+    await expect(evaluation).toBeVisible();
+
+    await page.getByTestId("consent-withdraw-ai_scoring").click();
+
+    await expect(
+      page.getByTestId(readFails ? "privacy-applications-error" : `privacy-application-${ids.scored}`),
+    ).toBeVisible();
+    await expect(evaluation).toHaveCount(0);
+    await expect(page.getByTestId(`privacy-application-review-${ids.scored}`)).toHaveCount(0);
+  });
+}

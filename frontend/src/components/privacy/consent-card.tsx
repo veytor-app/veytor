@@ -24,6 +24,7 @@ import {
   portalReceiptQueryKey,
   refreshPhoneOverview,
 } from "@/lib/portal";
+import { PORTAL_APPLICATIONS_QUERY_KEY } from "@/lib/portal-applications";
 
 import { ReceiptDetails } from "./consent-receipt-page";
 import { ConsentStatusBadge } from "./consent-status-badge";
@@ -108,6 +109,13 @@ export function ConsentCard({
       // A changed notice: the overview loads again, with the current notice.
       if (isNoticeChanged(error) || (phone && action === "grant")) {
         void queryClient.invalidateQueries({ queryKey: PORTAL_ME_QUERY_KEY });
+      }
+    },
+    // A withdrawal hides the evaluations, also when its reply was lost. A reset, not an
+    // invalidation: what was on screen goes at once, even when the next read fails.
+    onSettled: (_result, error) => {
+      if (!isSignedOutOfPortal(error) && !isPortalSessionChanged(error)) {
+        void queryClient.resetQueries({ queryKey: PORTAL_APPLICATIONS_QUERY_KEY });
       }
     },
   });

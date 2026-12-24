@@ -11,13 +11,16 @@ export type PortalApplication = components["schemas"]["PortalApplication"];
 export type PortalEvaluation = components["schemas"]["PortalEvaluation"];
 
 /**
- * Under the overview's key, so what refreshes the overview (a consent decision, a new request)
- * reads these again, and leaving the portal drops them. An evaluation can be withdrawn at any
- * time, so a read is never fresh.
+ * Under the overview's key, so invalidating or resetting the overview reaches these, and leaving
+ * the portal drops them. Writing the overview's data does not: whoever does that after a change
+ * that can withdraw an evaluation resets this prefix.
  */
+export const PORTAL_APPLICATIONS_QUERY_KEY = [...PORTAL_ME_QUERY_KEY, "applications"] as const;
+
+/** An evaluation can be withdrawn at any time, so a read is never fresh. */
 export function portalApplicationsQueryOptions(sessionReference: string) {
   return queryOptions({
-    queryKey: [...PORTAL_ME_QUERY_KEY, "applications", sessionReference] as const,
+    queryKey: [...PORTAL_APPLICATIONS_QUERY_KEY, sessionReference] as const,
     staleTime: 0,
     gcTime: 0,
     retry: (count, error) => !isSignedOutOfPortal(error) && count < 2,
