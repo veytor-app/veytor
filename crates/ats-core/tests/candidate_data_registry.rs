@@ -43,7 +43,6 @@ async fn every_table_with_candidate_data_is_claimed_by_one_provider() {
 async fn applications_export_includes_only_the_candidates_stage_history_and_survives_erasure() {
     use ats_core::ids::UserId;
     use ats_core::privacy::registry::{self, CandidateRef};
-    use ats_core::privacy::requests::RequestedBy;
     use ats_core::privacy::{ExportAudience, audit::Actor};
     use ats_core::testing::{self, pipeline::insert_application};
     use serde_json::json;
@@ -142,18 +141,20 @@ async fn applications_export_includes_only_the_candidates_stage_history_and_surv
         .unwrap()
         .unwrap();
     let audience = ExportAudience::Candidate(principal);
-    let exported = registry::export(
+    let exported = testing::export_document(
         &mut tx,
         &reference,
-        &audience,
-        RequestedBy::Candidate,
-        Actor::Candidate(reference.candidate_id),
-        ats_core::privacy::registry::ExportFor::NewRequest,
-        None,
+        &ats_core::privacy::export::Caller {
+            audience: &audience,
+            actor: Actor::Candidate(reference.candidate_id),
+            trace_id: None,
+        },
+        ats_core::privacy::export::ExportFor::NewRequest,
         &registry::ExportContext {
             keys: &ats_core::testing::digest_keys(),
             store: None,
             clock: &clock,
+            white_label_rpo: false,
         },
     )
     .await

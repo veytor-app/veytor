@@ -7,7 +7,6 @@ use ats_core::ids::{ApplicationId, JobId, PipelineStageId};
 use ats_core::jobs::drafts::AttributeInput;
 use ats_core::portal;
 use ats_core::privacy::registry::{self, CandidateRef, PROVIDERS};
-use ats_core::privacy::requests::RequestedBy;
 use ats_core::privacy::{ExportAudience, audit::Actor};
 use ats_core::repo::candidates::CreatedBy;
 use ats_core::scorecards::{
@@ -131,18 +130,20 @@ async fn panelist_cannot_read_peer_content_until_own_final_submission() {
         at,
     };
     let mut tx = testing::tenant_tx(&pool, org).await;
-    let staff_export = registry::export(
+    let staff_export = testing::export_document(
         &mut tx,
         &reference,
-        &ExportAudience::Staff(staff[1].clone()),
-        RequestedBy::Staff,
-        Actor::User(second),
-        ats_core::privacy::registry::ExportFor::NewRequest,
-        None,
+        &ats_core::privacy::export::Caller {
+            audience: &ExportAudience::Staff(staff[1].clone()),
+            actor: Actor::User(second),
+            trace_id: None,
+        },
+        ats_core::privacy::export::ExportFor::NewRequest,
         &registry::ExportContext {
             keys: &ats_core::testing::digest_keys(),
             store: None,
             clock: &ats_core::ai::SystemClock,
+            white_label_rpo: false,
         },
     )
     .await
@@ -167,18 +168,20 @@ async fn panelist_cannot_read_peer_content_until_own_final_submission() {
         .await
         .unwrap()
         .unwrap();
-    let candidate_export = registry::export(
+    let candidate_export = testing::export_document(
         &mut tx,
         &reference,
-        &ExportAudience::Candidate(principal),
-        RequestedBy::Candidate,
-        Actor::Candidate(candidate),
-        ats_core::privacy::registry::ExportFor::NewRequest,
-        None,
+        &ats_core::privacy::export::Caller {
+            audience: &ExportAudience::Candidate(principal),
+            actor: Actor::Candidate(candidate),
+            trace_id: None,
+        },
+        ats_core::privacy::export::ExportFor::NewRequest,
         &registry::ExportContext {
             keys: &ats_core::testing::digest_keys(),
             store: None,
             clock: &clock,
+            white_label_rpo: false,
         },
     )
     .await
@@ -254,18 +257,20 @@ async fn panelist_cannot_read_peer_content_until_own_final_submission() {
     tx.commit().await.unwrap();
 
     let mut tx = testing::tenant_tx(&pool, org).await;
-    let unlocked_export = registry::export(
+    let unlocked_export = testing::export_document(
         &mut tx,
         &reference,
-        &ExportAudience::Staff(staff[1].clone()),
-        RequestedBy::Staff,
-        Actor::User(second),
-        ats_core::privacy::registry::ExportFor::NewRequest,
-        None,
+        &ats_core::privacy::export::Caller {
+            audience: &ExportAudience::Staff(staff[1].clone()),
+            actor: Actor::User(second),
+            trace_id: None,
+        },
+        ats_core::privacy::export::ExportFor::NewRequest,
         &registry::ExportContext {
             keys: &ats_core::testing::digest_keys(),
             store: None,
             clock: &ats_core::ai::SystemClock,
+            white_label_rpo: false,
         },
     )
     .await

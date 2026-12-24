@@ -354,10 +354,11 @@ async fn both_exports_include_every_section_and_record_a_completed_request() {
                 .iter()
                 .any(|request| request["id"] == review.json()["id"])
         );
+        // The document is sent before its own request completes.
         assert!(
             requests
                 .iter()
-                .any(|request| request["kind"] == "export" && request["status"] == "completed")
+                .any(|request| request["kind"] == "export" && request["status"] == "open")
         );
         assert_eq!(exported["files"], json!([]));
         assert!(!response.text.contains("other-candidate@example.com"));
@@ -556,7 +557,12 @@ async fn the_portal_export_refuses_cross_site_requests_and_writes_nothing() {
         assert_eq!(response.status, 200, "{headers:?}: {}", response.text);
     }
     let exports = testing::snapshot(&app.pool, "privacy_requests").await;
-    assert_eq!(exports.len(), requests.len() + 5);
+    // One session, one request: the later downloads deliver it again.
+    assert_eq!(exports.len(), requests.len() + 1);
+    let trail = testing::snapshot(&app.pool, "audit_logs").await;
+    let written = |action| trail.iter().filter(|row| row.contains(action)).count();
+    assert_eq!(written("export.generated"), 1);
+    assert_eq!(written("export.redelivered"), 4);
 }
 
 /// These cases use real foreign request and evaluation IDs, including when the caller substitutes

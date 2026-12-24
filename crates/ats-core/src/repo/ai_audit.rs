@@ -443,32 +443,6 @@ pub fn entry_id(row: &ChainRow) -> AiAuditEntryId {
     AiAuditEntryId::from_uuid(row.id)
 }
 
-/// The candidate's evaluation records and the original JSON outcomes where they still exist.
-pub(crate) async fn export_evaluations(
-    tx: &mut TenantTx,
-    unit: BusinessUnitId,
-    candidate: CandidateId,
-) -> Result<Vec<(ChainRow, Option<String>)>, DbError> {
-    const EVALUATIONS: &str = concat!(
-        "SELECT ", row_columns!(),
-        ", p.outcome
-         FROM ai_scoring_audit_logs l
-         LEFT JOIN ai_audit_payloads p ON p.entry_id = l.id AND p.organization_id = l.organization_id
-              AND p.business_unit_id = l.business_unit_id AND p.candidate_id = l.candidate_id
-         WHERE /*tenant*/l.organization_id = $1 AND l.business_unit_id = $2 AND l.candidate_id = $3
-         ORDER BY l.chain_seq DESC"
-    );
-    let rows = sqlx::query(&tenant_sql(EVALUATIONS))
-        .bind(tx.organization_id().as_uuid())
-        .bind(unit.as_uuid())
-        .bind(candidate.as_uuid())
-        .fetch_all(tx.conn())
-        .await?;
-    rows.iter()
-        .map(|row| Ok((read_row(row)?, row.try_get("outcome")?)))
-        .collect()
-}
-
 /// Deletes erasable outcomes and their salts. The chained rows stay intact.
 pub(crate) async fn erase_payloads(
     tx: &mut TenantTx,
