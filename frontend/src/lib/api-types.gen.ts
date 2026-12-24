@@ -2623,7 +2623,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Candidate offer page contract preview. Public, with the link's token. Requires Origin. An identical retry of an accepted offer answers 200. */
+        /** @description Accepts the offer of the link's token. Public. Requires Origin. An identical retry of an accepted offer answers 200. */
         post: operations["acceptCurrentOffer"];
         delete?: never;
         options?: never;
@@ -2640,7 +2640,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Candidate offer page contract preview. Public, with the link's token. Requires Origin. */
+        /** @description Declines the offer of the link's token. Public. Requires Origin. */
         post: operations["declineCurrentOffer"];
         delete?: never;
         options?: never;
@@ -8448,14 +8448,24 @@ export interface components {
             /** Format: uuid */
             updated_by: string;
         };
-        /** @description Names the open export request this export completes. */
+        /**
+         * @description Names the open export request this export completes, and the share whose holder staff
+         *     identified.
+         */
         StaffExportRequest: {
             /**
              * Format: uuid
              * @description A request of this candidate that is `open`: staff recorded it, or an identity check
              *     released it. Without it, the export is stored as a new completed request.
              */
-            privacy_request_id: string;
+            privacy_request_id?: string;
+            /**
+             * Format: uuid
+             * @description A share grant of this candidate, issued under the contact they have now. The export then
+             *     lists the answers and signature evidence given through that share; without it, none that
+             *     was given through any share.
+             */
+            share_grant_id?: string;
         };
         StageEntryAutomation: {
             body: string;
@@ -12368,7 +12378,7 @@ export interface operations {
             };
             cookie?: never;
         };
-        /** @description Optional: the open request this export completes. */
+        /** @description Optional: the open request this export completes, and a share grant. */
         requestBody?: {
             content: {
                 "application/json": null | components["schemas"]["StaffExportRequest"];
@@ -12424,6 +12434,15 @@ export interface operations {
             };
             /** @description The candidate's personal data has been erased. */
             410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed: `share_grant_id` is not a share of this candidate under their current contact. Nothing was written. */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -20644,6 +20663,8 @@ export interface operations {
             /** @description Accepted. */
             200: {
                 headers: {
+                    /** @description no-store */
+                    "Cache-Control"?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -20738,6 +20759,8 @@ export interface operations {
             /** @description Declined. */
             200: {
                 headers: {
+                    /** @description no-store */
+                    "Cache-Control"?: string;
                     [name: string]: unknown;
                 };
                 content: {
