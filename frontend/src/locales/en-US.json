@@ -946,6 +946,7 @@
         "closed": "This job no longer accepts applications.",
         "csrf": "The page could not send your application. Reload it and try again.",
         "unavailable": "Your application was not sent. Try again in a few minutes.",
+        "offline": "You are offline, so your application was not sent. Send it again when you are back online.",
         "unknownOutcome": "We do not know whether your application was sent. Check for the confirmation message before you send it again."
       },
       "receipt": {

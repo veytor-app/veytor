@@ -161,14 +161,17 @@ test.describe("Privacy portal export", () => {
 
     await page.context().setOffline(true);
     await download.click();
-    await expect(download).toBeDisabled();
+    await expect(page.getByTestId("privacy-export-error")).toHaveText(app.t("privacy.export.failed"));
+    await screenshot(page, "privacy-export-offline");
+    // The browser reports the attempt that failed offline; nothing else may follow it.
+    const attempted = [...watched.references];
     await review.click();
     await expect(download).toHaveCount(0);
     const overview = page.waitForResponse(apiUrl(app, "v1/portal/me"));
     await page.context().setOffline(false);
     expect((await overview).status()).toBe(200);
     await expect(page.getByTestId("privacy-review-form")).toBeVisible();
-    expect(watched.references).toEqual([]);
+    expect(watched.references).toEqual(attempted);
     expect(watched.downloads).toEqual([]);
   });
 

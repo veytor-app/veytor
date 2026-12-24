@@ -946,6 +946,7 @@
         "closed": "Esta vaga não aceita mais candidaturas.",
         "csrf": "A página não conseguiu enviar a candidatura. Recarregue e tente de novo.",
         "unavailable": "Sua candidatura não foi enviada. Tente novamente em alguns minutos.",
+        "offline": "Você está offline, por isso sua candidatura não foi enviada. Envie novamente quando estiver online.",
         "unknownOutcome": "Não sabemos se sua candidatura foi enviada. Verifique se a mensagem de confirmação chegou antes de enviar novamente."
       },
       "receipt": {

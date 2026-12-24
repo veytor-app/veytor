@@ -12,7 +12,7 @@
  *   are never fresh: every visit to a page asks the API again (`ALWAYS_STALE`), instead of showing
  *   a consent or a request list up to 30 seconds old.
  */
-import { type QueryClient, queryOptions } from "@tanstack/react-query";
+import { onlineManager, type QueryClient, queryOptions } from "@tanstack/react-query";
 
 import { type ApiClient, type ApiError, apiClient, INVALID_RESPONSE_TYPE, isApiError } from "./api-client";
 import type { components } from "./api-types.gen";
@@ -191,30 +191,35 @@ async function writeCandidate(
     await sameIdentity(() => queryClient.cancelQueries({ queryKey: listKey, exact: true }));
     await sameIdentity(() => queryClient.invalidateQueries({ queryKey: listKey, exact: true }));
   }
+  async function readAgain() {
+    await sameIdentity(() => queryClient.cancelQueries({ queryKey: detail.queryKey }));
+    // Mark the pre-write snapshot invalid before fetching. Only a successful read
+    // clears this flag, even if cancellation resolves with the reverted cached data.
+    await sameIdentity(() => queryClient.invalidateQueries({ queryKey: detail.queryKey, refetchType: "none" }));
+    try {
+      await sameIdentity(() => queryClient.fetchQuery(detail));
+    } catch {
+      // A failed read leaves the query in its error state for the page to display.
+    } finally {
+      await sameIdentity(() => {
+        const state = queryClient.getQueryState(detail.queryKey);
+        if (state?.status === "success" && state.isInvalidated) {
+          // Navigation restored the pre-write snapshot. Returning staff must load
+          // current data before either write form becomes available again.
+          return queryClient.resetQueries({ queryKey: detail.queryKey, exact: true });
+        }
+      });
+      await refreshList();
+    }
+  }
   let updated: Candidate;
   try {
     updated = await write();
   } catch (error) {
     if (isCandidateWriteOutcomeUnknown(error) || (reconcileConflict && isApiError(error) && error.status === 409)) {
-      await sameIdentity(() => queryClient.cancelQueries({ queryKey: detail.queryKey }));
-      // Mark the pre-write snapshot invalid before fetching. Only a successful read
-      // clears this flag, even if cancellation resolves with the reverted cached data.
-      await sameIdentity(() => queryClient.invalidateQueries({ queryKey: detail.queryKey, refetchType: "none" }));
-      try {
-        await sameIdentity(() => queryClient.fetchQuery(detail));
-      } catch {
-        // A failed read leaves the query in its error state for the page to display.
-      } finally {
-        await sameIdentity(() => {
-          const state = queryClient.getQueryState(detail.queryKey);
-          if (state?.status === "success" && state.isInvalidated) {
-            // Navigation restored the pre-write snapshot. Returning staff must load
-            // current data before either write form becomes available again.
-            return queryClient.resetQueries({ queryKey: detail.queryKey, exact: true });
-          }
-        });
-        await refreshList();
-      }
+      const read = readAgain();
+      // Offline, the read waits for the reconnect. The error must not wait with it.
+      if (onlineManager.isOnline()) await read;
     }
     throw error;
   }
