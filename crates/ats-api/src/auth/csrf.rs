@@ -9,7 +9,8 @@
 //! Veytor cookie. A mere Bearer header, a key that does not authenticate, a valid key on
 //! a public route, and a key with a session or portal cookie all still need the `Origin`:
 //! principal resolution (step 1) writes nothing, and its outcome only decides whether
-//! this exemption applies. The resolved principal is kept in the request's extensions, so
+//! this exemption applies. A lookup that fails decides nothing: its own error (`503`) is the
+//! answer, whatever the `Origin`. The resolved principal is kept in the request's extensions, so
 //! the handler's `AuthContext` does not look it up again — and records its use only after
 //! this check has passed.
 //!
@@ -383,24 +384,24 @@ pub async fn require_origin(
         return require_mcp_origin(state, request, next).await;
     }
     if unsafe_method && serves(&request) && !exempt_from_origin(&request) {
-        let key = if matched_path(&request)
+        let lookup = if matched_path(&request)
             .is_some_and(|path| accepts_api_key(request.method().as_str(), path))
         {
             resolve_bearer(request.headers(), &state).await
         } else {
             Ok(None)
         };
-        if !matches!(key, Ok(Some(_)))
-            && !origin_matches(request.headers(), state.auth.public_origin.as_deref())
+        // A lookup that failed says nothing about the key: answer its error (a retryable 503)
+        // instead of treating the request as one without a key. Nothing has run or been written.
+        let key = match lookup {
+            Ok(key) => key,
+            Err(err) => return err.into_response(),
+        };
+        if key.is_none() && !origin_matches(request.headers(), state.auth.public_origin.as_deref())
         {
             return ApiError::CsrfRejected.into_response();
         }
-        match key {
-            Ok(key) => {
-                request.extensions_mut().insert(ResolvedBearer(key));
-            }
-            Err(err) => return err.into_response(),
-        }
+        request.extensions_mut().insert(ResolvedBearer(key));
     }
     next.run(request).await
 }
