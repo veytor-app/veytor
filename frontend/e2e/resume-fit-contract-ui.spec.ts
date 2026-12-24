@@ -22,22 +22,31 @@ const evaluation: Schema["FitEvaluation"] = {
   distance: { value: 12.4, unit: "mi", source: "candidate" },
 };
 
-/** The pipeline fixture, with a score on the first application only. */
+// The three cards of the first column, in the order the board's own sort gives them.
+const boardOrder = [ids.application, "10000000-0000-4000-8000-000000010001", "10000000-0000-4000-8000-000000010002"];
+// The second card scores higher than the first, so a board that sorted by score would swap them.
+const higher: Schema["FitSummary"] = { status: "scored", score: "4.5", score_100: 90, tier: "high", reason: null };
+const fits = new Map([
+  [boardOrder[0], scored],
+  [boardOrder[1], higher],
+]);
+
+/** The pipeline fixture, with a score on the first two applications only. */
 function scoredPipeline() {
-  const fetchPipeline = pipelineFixture(2);
+  const fetchPipeline = pipelineFixture(3);
   return async (request: Request) => {
     const response = await fetchPipeline(request);
     if (!response.headers.get("content-type")?.includes("json")) return response;
     const body: unknown = JSON.parse(await response.text(), (_, value) =>
-      value && typeof value === "object" && value.id === ids.application && "fit" in value
-        ? { ...value, fit: scored }
+      value && typeof value === "object" && "fit" in value && fits.has(value.id)
+        ? { ...value, fit: fits.get(value.id) }
         : value,
     );
     return Response.json(body, { status: response.status, headers: response.headers });
   };
 }
 
-async function openBoard(page: Page) {
+async function openBoard(page: Page, fit = evaluation) {
   const me: Schema["Me"] = {
     business_units: [
       {
@@ -65,7 +74,7 @@ async function openBoard(page: Page) {
   // Registered last, so these answer before the pipeline fixture's empty fit.
   await page.route(
     (url) => url.pathname.endsWith(`/applications/${ids.application}/fit`),
-    (route) => route.fulfill({ json: evaluation }),
+    (route) => route.fulfill({ json: fit }),
   );
   await page.goto(`/jobs/${ids.job}/pipeline`);
   await expect(page.getByTestId("pipeline-board")).toBeVisible();
@@ -85,6 +94,11 @@ scenario("shows the fit on cards and its breakdown in the drawer", async ({ page
   );
   const unscored = page.getByTestId(/^pipeline-fit-.*-reason$/);
   await expect(unscored).toHaveText(translate(appLocale, "jobs.matching.reasons.no_consent"));
+  const cards = page.getByTestId(/^pipeline-card-/);
+  await expect(cards).toHaveCount(boardOrder.length);
+  for (const [index, id] of boardOrder.entries()) {
+    await expect(cards.nth(index)).toHaveAttribute("data-testid", `pipeline-card-${id}`);
+  }
   await page.screenshot({ path: testInfo.outputPath("fit-board.png"), animations: "disabled" });
 
   await page.getByTestId(`application-open-${ids.application}`).click();
@@ -107,4 +121,11 @@ scenario("shows the fit on cards and its breakdown in the drawer", async ({ page
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     await page.screenshot({ path: testInfo.outputPath(`fit-drawer-${width}.png`), animations: "disabled" });
   }
+});
+
+scenario("shows no distance when there is none", async ({ page }) => {
+  await openBoard(page, { ...evaluation, distance: null });
+  await page.getByTestId(`application-open-${ids.application}`).click();
+  await expect(page.getByTestId("application-fit-score")).toBeVisible();
+  await expect(page.getByTestId("application-fit-distance")).toHaveCount(0);
 });
