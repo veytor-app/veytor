@@ -281,7 +281,12 @@ scenario("the application drawer shows the application's own resume", async ({ p
   await page.route("**/candidates/*/documents", (route) =>
     route.fulfill({ json: { items: documents } satisfies Schema["CandidateDocumentList"] }),
   );
-  await installPipelineFixture(page, pipelineFixture(1));
+  const answer = pipelineFixture(1);
+  await installPipelineFixture(page, async (request) => {
+    const response = await answer(request);
+    if (!new URL(request.url).pathname.endsWith(`/applications/${pipeline.application}`)) return response;
+    return Response.json({ ...(await response.json()), resume_document_id: ids.document });
+  });
   await parses(page, [clean, warned], newerParse);
   // The drawer covers the language menu, so the choice comes first.
   await page.goto(`/jobs/${pipeline.job}/pipeline`);

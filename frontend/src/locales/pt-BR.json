@@ -1024,7 +1024,8 @@
           "talent_rediscovery": "Redescoberta de talentos",
           "career_site": "Site de carreiras",
           "job_board": "Portal de vagas",
-          "referral": "Indicação"
+          "referral": "Indicação",
+          "email": "E-mail"
         },
         "kinds": {
           "initial": "Primeiro envio",
@@ -1362,7 +1363,48 @@
           "description": "Seu perfil de acesso não permite ver o perfil extraído."
         },
         "consent": "Consentimento de IA"
-      }
+      },
+      "others": "Esta candidatura não tem currículo próprio. Estes são os outros currículos da pessoa.",
+      "choice": "Currículo desta candidatura",
+      "choosePlaceholder": "Escolha um currículo",
+      "unread": "Este currículo ainda não foi lido.",
+      "selectIneligible": "Este arquivo não pode ser o currículo desta candidatura: ele não foi confirmado ou chegou por um endereço que a pessoa não usa mais.",
+      "selectFailed": "O currículo não foi alterado. Tente novamente."
+    },
+    "documentReview": {
+      "waiting": "Aguardando revisão",
+      "channel": "Recebido por",
+      "channels": {
+        "staff_upload": "Envio da equipe",
+        "api_upload": "Envio por API",
+        "fast_apply": "Formulário de candidatura",
+        "inbound_email": "E-mail"
+      },
+      "postedBy": "Enviado por",
+      "posters": {
+        "user": "Pessoa da equipe",
+        "api_key": "Chave de API"
+      },
+      "sender": "Remetente",
+      "authenticated": "Autenticado pelo relay de e-mail (DMARC aprovado):",
+      "notAuthenticated": "Não autenticado. Nenhum relay de e-mail confirmou esta mensagem.",
+      "job": "Vaga solicitada",
+      "createsApplication": "Ao aceitar, a candidatura para esta vaga é criada, ou o arquivo é adicionado à que já existe.",
+      "needsApplications": "Aceitar criaria uma candidatura, por isso também é preciso ter permissão para gerenciar candidaturas.",
+      "accept": "Aceitar",
+      "acceptAndApply": "Aceitar e criar candidatura",
+      "reject": "Recusar",
+      "rejectDialog": {
+        "title": "Recusar este documento?",
+        "description": "O arquivo é excluído e nenhuma candidatura é criada. Não é possível desfazer.",
+        "cancel": "Cancelar",
+        "confirm": "Recusar e excluir"
+      },
+      "jobClosed": "Não aceito: a vaga não está aberta. O documento continua aqui; você pode recusá-lo.",
+      "pipelineNotReady": "Não aceito: o processo da vaga não tem etapa ativa. Adicione uma e aceite novamente.",
+      "alreadyReviewed": "Este documento já foi revisado.",
+      "forbidden": "Você não tem permissão para esta decisão.",
+      "failed": "A decisão não foi salva. Tente novamente."
     }
   },
   "pipeline": {

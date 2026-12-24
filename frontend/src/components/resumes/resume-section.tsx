@@ -10,7 +10,6 @@ import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { isApiError } from "@/lib/api-client";
-import { candidateDocumentsQueryOptions } from "@/lib/fast-apply";
 import { pipelineKey } from "@/lib/pipeline/api";
 import {
   parseAgainMutation,
@@ -22,6 +21,7 @@ import {
   uploadResumeMutation,
 } from "@/lib/resume-matching";
 
+import { ResumeChoice } from "./resume-choice";
 import { ResumeViewer } from "./resume-viewer";
 
 /**
@@ -32,11 +32,16 @@ export function ResumeSection({
   unit,
   candidateId,
   applicationId,
+  resumeDocumentId,
+  canSelect = false,
   canManage,
 }: {
   unit: string;
   candidateId: string;
   applicationId?: string | undefined;
+  /** The application's resume document in effect, the one its card's warning refers to. */
+  resumeDocumentId?: string | null | undefined;
+  canSelect?: boolean;
   canManage: boolean;
 }) {
   const { t } = useTranslation();
@@ -64,13 +69,10 @@ export function ResumeSection({
     ...parseAgainMutation(unit, candidateId),
     onSuccess: refresh,
   });
-  const documents = useQuery({ ...candidateDocumentsQueryOptions(unit, candidateId), enabled: !!applicationId });
-  // An application shows its own resume, as its card's warning does; with none, the candidate's.
-  const own = new Set(
-    documents.data?.items.filter(({ application_id }) => application_id === applicationId).map(({ id }) => id),
-  );
-  const ofApplication = applicationId ? (parses.data?.items.filter((parse) => own.has(parse.document_id)) ?? []) : [];
-  const items = ofApplication.length > 0 ? ofApplication : (parses.data?.items ?? []);
+  // An application shows its resume in effect; with none, the candidate's other resumes, and says so.
+  const all = parses.data?.items ?? [];
+  const items = resumeDocumentId ? all.filter((parse) => parse.document_id === resumeDocumentId) : all;
+  const others = !!applicationId && !resumeDocumentId && all.length > 0;
   // Status, failure, and "Parse again" follow the newest parse (the list is newest first). The
   // viewer and the warnings follow the newest one that read the document: a failed parse counts
   // when it left warnings.
@@ -80,7 +82,7 @@ export function ResumeSection({
       ({ status, warning_codes }) =>
         status === "succeeded" || status === "awaiting_consent" || warning_codes.length > 0,
     ) ?? newest;
-  const failed = parses.isError ? parses : documents.isError ? documents : null;
+  const failed = parses.isError ? parses : null;
 
   return (
     <section aria-labelledby="resume-title" data-testid="resume-section" className="flex flex-col gap-3">
@@ -122,7 +124,21 @@ export function ResumeSection({
           {t(uploadErrorKey(upload.error))}
         </p>
       ) : null}
-      {parses.isPending || (applicationId && documents.isPending) ? (
+      {applicationId && canSelect ? (
+        <ResumeChoice
+          unit={unit}
+          candidateId={candidateId}
+          applicationId={applicationId}
+          value={resumeDocumentId ?? null}
+          onSelected={refresh}
+        />
+      ) : null}
+      {others ? (
+        <p className="text-muted-foreground text-sm" data-testid="resume-others">
+          {t("candidates.resume.others")}
+        </p>
+      ) : null}
+      {parses.isPending ? (
         <QueryLoading testId="resume-loading" label={t("candidates.resume.loading")} />
       ) : failed ? (
         <QueryError
@@ -134,7 +150,7 @@ export function ResumeSection({
         />
       ) : !newest || !read ? (
         <p className="bg-card text-muted-foreground rounded-md border p-4 text-sm" data-testid="resume-empty">
-          {t("candidates.resume.empty")}
+          {t(resumeDocumentId ? "candidates.resume.unread" : "candidates.resume.empty")}
         </p>
       ) : (
         <div className="bg-card flex flex-col gap-2 rounded-md border p-4" data-testid="resume-latest">

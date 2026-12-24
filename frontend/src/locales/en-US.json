@@ -1024,7 +1024,8 @@
           "talent_rediscovery": "Talent rediscovery",
           "career_site": "Career site",
           "job_board": "Job board",
-          "referral": "Referral"
+          "referral": "Referral",
+          "email": "Email"
         },
         "kinds": {
           "initial": "First submission",
@@ -1362,7 +1363,48 @@
           "description": "Your role cannot see the parsed profile."
         },
         "consent": "AI consent"
-      }
+      },
+      "others": "This application has no resume of its own. These are the candidate's other resumes.",
+      "choice": "Resume of this application",
+      "choosePlaceholder": "Choose a resume",
+      "unread": "This resume has not been read yet.",
+      "selectIneligible": "This file cannot be the resume of this application: it is not confirmed, or it came under an address the candidate no longer has.",
+      "selectFailed": "The resume was not changed. Try again."
+    },
+    "documentReview": {
+      "waiting": "Waiting for review",
+      "channel": "Received by",
+      "channels": {
+        "staff_upload": "Staff upload",
+        "api_upload": "API upload",
+        "fast_apply": "Application form",
+        "inbound_email": "Email"
+      },
+      "postedBy": "Posted by",
+      "posters": {
+        "user": "Team member",
+        "api_key": "API key"
+      },
+      "sender": "Sender",
+      "authenticated": "Authenticated by the mail relay (DMARC pass):",
+      "notAuthenticated": "Not authenticated. No mail relay vouched for this message.",
+      "job": "Job asked for",
+      "createsApplication": "Accepting creates the application for this job, or adds the file to the one the candidate already has.",
+      "needsApplications": "Accepting would create an application, so it also needs permission to manage applications.",
+      "accept": "Accept",
+      "acceptAndApply": "Accept and create application",
+      "reject": "Reject",
+      "rejectDialog": {
+        "title": "Reject this document?",
+        "description": "The file is deleted and no application is created. You cannot undo this.",
+        "cancel": "Cancel",
+        "confirm": "Reject and delete"
+      },
+      "jobClosed": "Not accepted: the job is not open. The document stays here; you can reject it.",
+      "pipelineNotReady": "Not accepted: the job's pipeline has no active stage. Add one, then accept again.",
+      "alreadyReviewed": "This document was already reviewed.",
+      "forbidden": "You do not have permission for this decision.",
+      "failed": "The decision was not saved. Try again."
     }
   },
   "pipeline": {

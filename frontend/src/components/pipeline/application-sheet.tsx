@@ -171,12 +171,21 @@ function ApplicationDetails({ unit, job, id }: { unit: string; job: string; id: 
           candidate={application.data.candidate.id}
         />
       )}
+      {/* A mailed-in resume leaves no submission, so the application states its source itself. */}
+      {!application.data.intake && application.data.source === "email" && (
+        <p className="text-sm" data-testid="application-source">
+          <span className="text-muted-foreground">{t("jobs.fastApply.intake.source")}: </span>
+          {t("jobs.fastApply.intake.sources.email")}
+        </p>
+      )}
       {/* The resume is the candidate's data: an erased candidate has none. */}
       {!erased && hasUnitPermission(me, unit, "candidates.read") && (
         <ResumeSection
           unit={unit}
           candidateId={application.data.candidate.id}
           applicationId={id}
+          resumeDocumentId={application.data.resume_document_id}
+          canSelect={hasUnitPermission(me, unit, "applications.manage")}
           canManage={hasUnitPermission(me, unit, "candidates.manage")}
         />
       )}
