@@ -30,7 +30,7 @@ use crate::health;
 use crate::routes::{
     ai_audit_logs, api_keys, application_submissions, audit_logs, auth, business_units,
     candidate_exports, candidates, career_site, code_channel, compliance_exports, countries,
-    erasure, fast_apply, files, invitations, job_workflow, jobs, license, llm_credentials,
+    erasure, fast_apply, files, fit, invitations, job_workflow, jobs, license, llm_credentials,
     mcp_keys, messaging_accounts, offers, organization, password_reset, phone_enrollment, pipeline,
     portal, portal_codes, privacy_requests, public_jobs, recorded_requests, recovery_code,
     referral_links, roles, scorecards, screening_questions, screening_sessions, screening_webhooks,
@@ -139,6 +139,8 @@ fn documented_routes() -> OpenApiRouter<AppState> {
             pipeline::create_pipeline_application
         ))
         .routes(routes!(pipeline::get_pipeline_application))
+        .routes(routes!(fit::get_application_fit))
+        .routes(routes!(fit::evaluate_application_fit))
         .routes(routes!(pipeline::list_candidate_applications))
         .routes(routes!(pipeline::move_pipeline_application))
         .routes(routes!(pipeline::move_pipeline_applications))

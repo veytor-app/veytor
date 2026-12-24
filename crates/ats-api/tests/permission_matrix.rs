@@ -613,6 +613,21 @@ fn requirement(
                 ),
             )
         }
+        ("get", "/v1/business-units/{business_unit_id}/applications/{application_id}/fit") => (
+            Unit(UnitPermission::ApplicationsRead),
+            "GET",
+            "/v1/business-units/{u}/applications/{pa}/fit",
+            None,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/fit/evaluate",
+        ) => (
+            UnitTransition(UnitPermission::ApplicationsManage),
+            "POST",
+            "/v1/business-units/{u}/applications/{pa}/fit/evaluate",
+            None,
+        ),
         ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/referral-links") => (
             Unit(UnitPermission::ReferralsCreate),
             "POST",

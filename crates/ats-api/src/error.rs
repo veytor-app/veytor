@@ -234,6 +234,12 @@ pub enum ApiError {
     /// §4).
     #[error("candidate anonymized")]
     CandidateAnonymized,
+    /// An AI operation on a candidate who has not actively consented to its purpose (consent and
+    /// privacy spec §3). `code` names the purpose.
+    #[error("consent required")]
+    ConsentRequired {
+        purpose: ats_core::country_packs::Purpose,
+    },
     /// No channel of the job's Country Pack can reach the candidate: the reason per kind.
     #[error("no messaging channel is available")]
     MessagingChannelUnavailable {
@@ -422,6 +428,7 @@ impl ApiError {
             Self::StageConflict { .. } | Self::BulkStageConflict { .. } => &STAGE_CONFLICT,
             Self::CareerSiteConflict { .. } => &CAREER_SITE_CONFLICT,
             Self::CandidateAnonymized => &CANDIDATE_ANONYMIZED,
+            Self::ConsentRequired { .. } => &CONSENT_REQUIRED,
             Self::MessagingChannelUnavailable { .. } => &MESSAGING_CHANNEL_UNAVAILABLE,
             Self::ScreeningSessionActive { .. } => &SCREENING_SESSION_ACTIVE,
             Self::ScreeningNotConfigured => &SCREENING_NOT_CONFIGURED,
@@ -490,6 +497,7 @@ impl ApiError {
     fn code(&self) -> Option<&'static str> {
         match self {
             Self::PasswordRequired => Some("password-required"),
+            Self::ConsentRequired { purpose } => Some(purpose.as_str()),
             Self::McpKeyLimit => Some("mcp_keys.limit"),
             Self::WebhookLimit => Some("webhooks.limit"),
             Self::WebhookUrlRejected { rule } => Some(rule.as_str()),
@@ -723,6 +731,8 @@ kinds! {
         "One or more applications changed stages. Refresh before moving them.";
     CAREER_SITE_CONFLICT: "career-site-conflict", CONFLICT, "Career Site Conflict",
         "The request conflicts with the current state of the career site.";
+    CONSENT_REQUIRED: "consent-required", CONFLICT, "Consent Required",
+        "The candidate has not consented to this use of their data.";
     CANDIDATE_ANONYMIZED: "candidate-anonymized", GONE, "Candidate Anonymized",
         "This candidate's personal data was erased; the record can no longer change.";
     MESSAGING_CHANNEL_UNAVAILABLE: "messaging-channel-unavailable", CONFLICT, "Messaging Channel Unavailable",

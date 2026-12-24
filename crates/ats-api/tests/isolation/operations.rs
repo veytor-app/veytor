@@ -473,6 +473,21 @@ fn pipeline_plans(
             None,
             UnitPermission::ApplicationsRead,
         ),
+        ("get", "/v1/business-units/{business_unit_id}/applications/{application_id}/fit") => (
+            "GET",
+            format!("/applications/{application}/fit"),
+            None,
+            UnitPermission::ApplicationsRead,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/fit/evaluate",
+        ) => (
+            "POST",
+            format!("/applications/{application}/fit/evaluate"),
+            None,
+            UnitPermission::ApplicationsManage,
+        ),
         ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/referral-links") => (
             "POST",
             format!("/jobs/{job}/referral-links"),
