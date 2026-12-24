@@ -461,6 +461,7 @@ async fn a_restricted_serving_login_enqueues_delivers_and_recovers_stage_entry_w
             moved_by: CreatedBy::User(user),
             trace_id: None,
             at: now,
+            candidate_message_provenance: None,
         },
         &dispatch,
     )
@@ -590,6 +591,7 @@ async fn a_restricted_serving_login_enqueues_delivers_and_recovers_stage_entry_w
             moved_by: CreatedBy::User(user),
             trace_id: None,
             at: now,
+            candidate_message_provenance: None,
         },
         &dispatch,
     )

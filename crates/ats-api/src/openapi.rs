@@ -181,6 +181,8 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(offers::resend_offer))
         .routes(routes!(offers::share_offer))
         .routes(routes!(offer_page::get_current_offer))
+        .routes(routes!(offer_page::accept_current_offer))
+        .routes(routes!(offer_page::decline_current_offer))
         .routes(routes!(offers::list_my_offer_approvals))
         .routes(routes!(public_jobs::get_job_feed))
         .routes(routes!(referral_links::create_referral_link))

@@ -1,0 +1,7 @@
+You accepted your offer from {organization_name}
+---
+Your acceptance of the offer for the position of {job_title} is recorded. You can see and print the signed copy for 30 days:
+
+{link}
+
+Anyone who has this link can read the offer. Do not forward this email.

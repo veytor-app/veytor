@@ -339,6 +339,16 @@ pub const SWITCH_STEPS: [(&str, &str); 107] = [
 pub const SWITCH_EXCLUSIONS: &[(&str, &str, &str)] = &[
     (
         "post",
+        "/v1/offers/current/accept",
+        "Public, scoped by the offer link alone: the offers tests cover its tenant rows.",
+    ),
+    (
+        "post",
+        "/v1/offers/current/decline",
+        "Public, scoped by the offer link alone: the offers tests cover its tenant rows.",
+    ),
+    (
+        "post",
         "/v1/portal/application-confirmations",
         "Public, scoped by the link alone: the operations pass covers it, fast_apply_apply its writes.",
     ),

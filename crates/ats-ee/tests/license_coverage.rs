@@ -125,6 +125,8 @@ fn the_registry_lists_every_enterprise_implementation() {
             sso_provider,
             code_channel,
             license: _,
+            // Both editions launch nothing until the Enterprise checklists (offers spec S3).
+            onboarding: _,
         } = extensions;
         [
             ("pii_masker", format!("{pii_masker:?}")),

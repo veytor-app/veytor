@@ -292,6 +292,7 @@ async fn board_and_column_queries_use_the_indexes_at_volume() {
                 moved_by: CreatedBy::User(UserId::from_uuid(Uuid::nil())),
                 trace_id: None,
                 at: AT.parse().unwrap(),
+                candidate_message_provenance: None,
             },
             &queue,
         )

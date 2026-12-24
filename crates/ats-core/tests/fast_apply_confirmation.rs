@@ -910,6 +910,7 @@ async fn move_application(fixture: &Fixture, application: Uuid, from: Uuid) {
             moved_by: CreatedBy::User(fixture.actor),
             trace_id: None,
             at: now(),
+            candidate_message_provenance: None,
         },
         &fixture.queue,
     )
