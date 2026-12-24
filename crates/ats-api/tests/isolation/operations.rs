@@ -170,14 +170,16 @@ fn readable_unit(own: &Tenant, caller: &User) -> Option<ats_core::ids::BusinessU
     }
 }
 
-/// Whether some unit of the caller's organization lets the caller read the dashboards.
+/// Whether some unit of the caller's organization lets the caller read the dashboards: an
+/// archived one counts only with `business_units.manage`, whose holders read every unit.
 fn reads_analytics(own: &Tenant, caller: &User) -> bool {
-    use ats_core::auth::permissions::{Permissions, UnitPermission};
+    use ats_core::auth::permissions::{OrgPermission, Permissions, UnitPermission};
 
     let permissions = Permissions::for_user(caller.role, &caller.memberships);
-    own.units
-        .iter()
-        .any(|unit| permissions.has_in(unit.id, UnitPermission::AnalyticsRead))
+    let manages = permissions.has(OrgPermission::BusinessUnitsManage);
+    own.units.iter().any(|unit| {
+        (manages || !unit.archived) && permissions.has_in(unit.id, UnitPermission::AnalyticsRead)
+    })
 }
 
 /// The webhook rows of one organization, with IDs derived from its own so that a plan can name
