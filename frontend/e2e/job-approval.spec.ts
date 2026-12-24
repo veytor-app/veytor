@@ -388,6 +388,10 @@ test("a compliant Colorado job goes live only after approval and disappears when
       await expect(page.getByTestId("job-approval-history-1")).toContainText(
         app.t("jobs.workflow.submittedBy", { name: app.t("jobs.workflow.unknownApiKey") }),
       );
+      // Only the principal's name is user content: the app copy around it stays translatable.
+      await expect(latest.locator("[data-user-content]").filter({ hasText: "Hiring integration" })).toHaveText(
+        "Hiring integration",
+      );
       await captureLayouts(page, "approval-history");
     });
 
