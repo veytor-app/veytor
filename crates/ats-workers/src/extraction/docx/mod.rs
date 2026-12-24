@@ -191,6 +191,7 @@ pub fn extract(bytes: &[u8]) -> Result<Extraction, ExtractError> {
     }
     let stack = Stack {
         shapes: &reader.shapes,
+        parts: &reader.parts,
         pages,
         page,
         layered: reader.layered,
@@ -315,6 +316,7 @@ fn emit(
 /// What the pieces are judged against.
 struct Stack<'a> {
     shapes: &'a [Shape],
+    parts: &'a [Part],
     /// The pages each part's shapes are on.
     pages: Vec<parts::Pages>,
     page: Backing,
@@ -329,14 +331,29 @@ impl Stack<'_> {
             .map_or(shape.page == page, |part| self.pages[part].has(page))
     }
 
+    /// Whether `shape` is of the other placed header or footer, on a page that shows `piece`'s.
+    fn is_beside(&self, shape: &Shape, piece: &Piece) -> bool {
+        match (piece.part, shape.part) {
+            (Some(own), Some(other)) => {
+                own != other
+                    && self.parts[other].placed
+                    && self.pages[other].meets(&self.pages[own])
+            }
+            _ => false,
+        }
+    }
+
     /// The shapes that `piece`'s line meets. Body text flows around a wrapped shape of the
     /// body, which therefore neither covers it nor lies under it; the text of a box does not.
-    /// A header or footer meets only its own shapes here.
+    /// A header or footer meets its own shapes, and those of the other one that lie behind it.
     fn meeting<'a>(&'a self, piece: &'a Piece) -> impl Iterator<Item = &'a Shape> {
         self.shapes.iter().filter(move |shape| {
             let near = match piece.part {
                 None => self.is_on(shape, piece.page),
-                part => shape.part == part,
+                part => {
+                    shape.part == part
+                        || (shape.level < piece.level && self.is_beside(shape, piece))
+                }
             };
             near && shape.area.overlaps(piece.line)
                 && (piece.boxed || !shape.wrapped || shape.part != piece.part)
@@ -368,10 +385,17 @@ impl Stack<'_> {
                 })
                 .map(|shape| shape.page)
                 .collect();
-            if pages.is_some_and(|pages| covered.len() == pages.count()) {
+            let every_page = piece.part.is_some_and(|part| !self.parts[part].more_pages);
+            if every_page && pages.is_some_and(|pages| covered.len() == pages.count()) {
                 return (false, Vec::new());
             }
-            if !piece.hidden && over().next().is_some() {
+            // Whether the header or the footer lies in front of the other is not certain.
+            let crossed = self.shapes.iter().any(|shape| {
+                self.is_beside(shape, piece)
+                    && shape.level > piece.level
+                    && shape.area.overlaps(piece.line)
+            });
+            if !piece.hidden && (crossed || over().next().is_some()) {
                 return (true, vec![HiddenTextLimit::UnplacedLine]);
             }
         }
@@ -384,6 +408,18 @@ impl Stack<'_> {
                     .iter()
                     .any(|shape| self.is_on(shape, piece.page) && shape.level < piece.level));
         let shown = shows(piece, self.meeting(piece).collect(), background, unread);
+        // The other part's shape is no reason to remove the line where it may be missing.
+        let elsewhere = piece.part.is_some_and(|own| {
+            self.meeting(piece).any(|shape| {
+                self.is_beside(shape, piece)
+                    && shape.part.is_some_and(|other| {
+                        self.parts[own].more_pages || !self.pages[other].includes(&self.pages[own])
+                    })
+            })
+        });
+        if !shown && !piece.hidden && elsewhere {
+            return (true, vec![HiddenTextLimit::UnplacedLine]);
+        }
         let mut limits = Vec::new();
         if unread || background == Backing::Unread {
             limits.push(HiddenTextLimit::UnreadConstruct);

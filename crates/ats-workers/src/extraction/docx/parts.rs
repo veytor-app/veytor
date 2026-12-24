@@ -26,6 +26,8 @@ const EVEN: usize = 2;
 #[derive(Default)]
 pub(super) struct Sheet<'a> {
     title_page: bool,
+    /// Whether the section starts on a new page.
+    new_page: bool,
     /// The relationship id of each type, of headers and of footers.
     references: [[Option<&'a str>; 3]; 2],
 }
@@ -34,6 +36,8 @@ impl<'a> Sheet<'a> {
     pub(super) fn read(properties: Node<'a, '_>) -> Self {
         let mut sheet = Self {
             title_page: is_on(properties, "titlePg"),
+            new_page: child(properties, "type").and_then(|of| value(of, "val"))
+                != Some("continuous"),
             ..Self::default()
         };
         for node in elements(properties) {
@@ -75,6 +79,7 @@ impl<'a> Shown<'a> {
                 }
                 Sheet {
                     title_page: sheet.title_page,
+                    new_page: sheet.new_page,
                     references: before,
                 }
             })
@@ -155,6 +160,23 @@ impl Pages {
         }
     }
 
+    /// Whether a page is in both.
+    pub(super) fn meets(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Some(on), Self::Some(other)) => on.iter().zip(other).any(|(a, b)| *a && *b),
+            _ => true,
+        }
+    }
+
+    /// Whether every page of `other` is one of these.
+    pub(super) fn includes(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Every, _) => true,
+            (Self::Some(_), Self::Every) => false,
+            (Self::Some(on), Self::Some(other)) => on.iter().zip(other).all(|(a, b)| *a || !*b),
+        }
+    }
+
     /// How many pages show it; only asked of a part that has a place.
     pub(super) fn count(&self) -> usize {
         match self {
@@ -169,6 +191,9 @@ impl Pages {
 pub(super) struct Part {
     /// Whether the estimate places it: the header and the footer of page 1.
     pub(super) placed: bool,
+    /// Whether a later section that starts a new page shows it too. The estimate adds no page
+    /// there, so it does not know every page the part is on.
+    pub(super) more_pages: bool,
     /// The relationship ids that name it.
     ids: Vec<String>,
 }
@@ -260,6 +285,7 @@ impl Reader<'_> {
                     part.placed = true;
                     self.parts[part.number].placed = true;
                 }
+                self.parts[part.number].more_pages |= section > part.section && sheet.new_page;
                 if of != EVEN {
                     part.heads.push((section, of));
                 }
