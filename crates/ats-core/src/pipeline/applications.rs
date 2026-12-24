@@ -90,7 +90,7 @@ pub async fn create(
     let stage = repo::applications::first_active_stage(tx, unit, input.job)
         .await?
         .ok_or(ApplicationError::PipelineNotReady)?;
-    let actor = audit_actor(input.created_by);
+    let actor = input.created_by.actor();
     let creator = actor.to_json();
     let id = repo::applications::insert(
         tx,
@@ -474,14 +474,6 @@ fn move_timestamp(clock: Timestamp, latest: Option<i64>) -> Result<Timestamp, Db
     };
     Timestamp::from_microsecond(at)
         .map_err(|_| DbError::Query("pipeline transition time out of range".into()))
-}
-
-fn audit_actor(actor: CreatedBy) -> Actor {
-    match actor {
-        CreatedBy::User(id) => Actor::User(id),
-        CreatedBy::ApiKey(id) => Actor::ApiKey(id),
-        CreatedBy::Candidate(id) => Actor::Candidate(id),
-    }
 }
 
 #[cfg(test)]

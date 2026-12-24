@@ -559,6 +559,14 @@ impl Permissions {
         }
     }
 
+    /// No permission at all: the inbound relay key (resume matching spec §7.4).
+    pub fn none() -> Self {
+        Self {
+            organization: BTreeSet::new(),
+            units: UnitGrants::PerUnit(BTreeMap::new()),
+        }
+    }
+
     /// An API key with `grant`.
     pub fn for_api_key(grant: &ApiKeyGrant) -> Self {
         match *grant {
