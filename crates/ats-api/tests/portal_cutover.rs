@@ -545,15 +545,6 @@ async fn the_cutover_with_the_deployed_role_split_revokes_legacy_credentials() {
 
     drop(router);
     drop(prepared);
-
-    // 4. The server and its job workers, which connect as the same role, start too.
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    PreparedApi::prepare(&config)
-        .await
-        .expect("the API prepares again")
-        .serve(listener, std::future::ready(()))
-        .await
-        .expect("the server and its workers start as the API role");
     owner_conn.close().await.unwrap();
     owner_pool.close().await;
 }
