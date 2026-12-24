@@ -1118,7 +1118,27 @@
         "none": "Nenhum"
       },
       "consent": "Consentimento de IA",
-      "consentShort": "Consent. IA"
+      "consentShort": "Consent. IA",
+      "explanation": {
+        "title": "Explicação",
+        "pending": "Escrevendo a explicação. Isso pode levar um momento.",
+        "failed": "Não foi possível escrever a explicação.",
+        "empty": "A explicação não tem critérios.",
+        "dimensions": {
+          "skill_relevance": "Relevância de competências",
+          "experience_relevance": "Relevância da experiência"
+        },
+        "polarity": {
+          "supporting": "Favorável",
+          "contradicting": "Contrário",
+          "missing": "Ausente",
+          "unverified": "Não verificado"
+        },
+        "masked": "A afirmação está oculta para o seu perfil.",
+        "notFound": "Não encontrado no currículo",
+        "cite": "Mostrar no currículo, página {{page}}: {{criterion}}",
+        "source": "Escrito por IA:"
+      }
     }
   },
   "candidates": {

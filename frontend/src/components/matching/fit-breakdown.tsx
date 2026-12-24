@@ -14,6 +14,7 @@ import { evaluateFit, FIT_POLL_MS, type FitEvaluation, fitKey, fitQuery, WEIGHT_
 import { pipelineKey } from "@/lib/pipeline/api";
 
 import { FitBadge, MicroBar } from "./fit-badge";
+import { FitExplanation } from "./fit-explanation";
 
 const SUBSCORES = {
   overall_skill: "overall_skill_sim",
@@ -30,10 +31,12 @@ const answerOf = (fit: FitEvaluation | undefined) => fit && `${fit.status}|${fit
 /** The fit of one application in its drawer (spec §9 S5 AC 6). */
 export function FitBreakdown({
   unit,
+  candidateId,
   applicationId,
   canManage,
 }: {
   unit: string;
+  candidateId: string;
   applicationId: string;
   canManage: boolean;
 }) {
@@ -53,7 +56,8 @@ export function FitBreakdown({
   });
 
   // Automatic reads go through `refreshActive`, which marks them so they never extend the session.
-  const pending = fit.data?.status === "pending";
+  // The explanation is written after the score, so it can still be pending on a scored fit.
+  const pending = fit.data?.status === "pending" || fit.data?.explanation?.status === "pending";
   useEffect(() => {
     if (!pending && !awaiting) return;
     let reads = 0;
@@ -123,7 +127,12 @@ export function FitBreakdown({
           onRetry={() => void fit.refetch()}
         />
       ) : (
-        <Breakdown fit={fit.data} />
+        <>
+          <Breakdown fit={fit.data} />
+          {fit.data.explanation ? (
+            <FitExplanation unit={unit} candidateId={candidateId} fit={fit.data} explanation={fit.data.explanation} />
+          ) : null}
+        </>
       )}
     </section>
   );
