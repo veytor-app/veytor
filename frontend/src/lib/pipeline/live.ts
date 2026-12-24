@@ -208,8 +208,10 @@ export function useBoardLive({
 
   // A failed subscription retry can coincide with the fallback timer or a
   // focus read. Leave that snapshot in flight, including optimistic moves.
+  // A running refresh reads once more instead, so a retry never restarts its slow columns.
   const fallback = useCallback(() => {
-    if (!client.isFetching({ queryKey: [...pipelineKey(unit), "board", job] })) void refresh();
+    if (running.current) queued.current = true;
+    else if (!client.isFetching({ queryKey: [...pipelineKey(unit), "board", job] })) void refresh();
   }, [client, job, refresh, unit]);
 
   useEffect(() => {
