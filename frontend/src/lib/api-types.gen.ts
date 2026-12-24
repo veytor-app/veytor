@@ -6629,7 +6629,7 @@ export interface components {
         };
         PipelineApplicationCard: {
             /** @description The resume document of the application has an authenticity warning. */
-            authenticity_warning?: boolean;
+            authenticity_warning: boolean;
             candidate: components["schemas"]["PipelineCandidate"];
             confirmed_after_move: boolean;
             /** Format: date-time */

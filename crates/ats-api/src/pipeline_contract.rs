@@ -285,6 +285,7 @@ pub struct PipelineApplicationCard {
     pub confirmed_after_move: bool,
     /// The resume document of the application has an authenticity warning.
     #[serde(default)]
+    #[schema(required = true)]
     pub authenticity_warning: bool,
 }
 

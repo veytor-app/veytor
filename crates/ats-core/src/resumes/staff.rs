@@ -522,10 +522,11 @@ pub async fn warned_applications(
     let mut flagged = HashSet::new();
     for row in &rows {
         let document: Uuid = row.try_get("document_id")?;
-        if row.try_get::<bool, _>("has_read")? && read.insert(document) {
-            if row.try_get::<bool, _>("flagged")? {
-                flagged.insert(document);
-            }
+        if row.try_get::<bool, _>("has_read")?
+            && read.insert(document)
+            && row.try_get::<bool, _>("flagged")?
+        {
+            flagged.insert(document);
         }
     }
     Ok(documents
