@@ -56,6 +56,8 @@ mod phone_races;
 mod privacy;
 #[path = "fast_apply_confirmation/purge.rs"]
 mod purge;
+#[path = "fast_apply_confirmation/referral.rs"]
+mod referral;
 #[path = "fast_apply_confirmation/tenants.rs"]
 mod tenants;
 
@@ -188,6 +190,20 @@ impl Fixture {
         questions: &[KnockoutQuestion],
         pending: Vec<PendingConsent>,
     ) -> (ApplicationSubmissionId, intake::Outcome) {
+        self.store_attributed(contact, name, file, questions, pending, (None, None))
+            .await
+    }
+
+    /// Stores a submission whose page URL held `ref` and `utm_source`.
+    async fn store_attributed(
+        &self,
+        contact: Key<'_>,
+        name: &str,
+        file: char,
+        questions: &[KnockoutQuestion],
+        pending: Vec<PendingConsent>,
+        (referral_code, utm_source): (Option<&str>, Option<&str>),
+    ) -> (ApplicationSubmissionId, intake::Outcome) {
         let orphan = Uuid::new_v4();
         let key = format!("orgs/{}/resumes/{orphan}", self.org.as_uuid());
         self.run(&format!(
@@ -243,8 +259,12 @@ impl Fixture {
                 locale: NoticeLocale::EnUs,
                 sha256: "0".repeat(64),
             },
-            source: SubmissionSource::CareerSite,
-            source_detail: None,
+            source: match utm_source {
+                Some(_) => SubmissionSource::JobBoard,
+                None => SubmissionSource::CareerSite,
+            },
+            source_detail: utm_source.map(str::to_owned),
+            referral_code: referral_code.map(str::to_owned),
             pending_consents: pending,
         };
         let ip = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1));

@@ -347,6 +347,7 @@ impl AuthApp {
         state.background = self.background.clone();
         state.secrets = Some(test_secret_keys());
         state.screening_hash_key = Some(ats_core::testing::screening_hash_key());
+        state.geocoder = Arc::new(ats_core::geo::FixturePostalGeocoder);
         ats_api::app::router(state, LayerConfig::default())
     }
 
@@ -509,6 +510,7 @@ fn router_with_gateway(
     state.email = email;
     state.background = background;
     state.secrets = Some(test_secret_keys());
+    state.geocoder = Arc::new(ats_core::geo::FixturePostalGeocoder);
     state.screening_hash_key = Some(ats_core::testing::screening_hash_key());
     ats_api::app::router(state, LayerConfig::default())
 }

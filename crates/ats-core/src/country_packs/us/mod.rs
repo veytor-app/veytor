@@ -16,8 +16,8 @@ use super::messaging::{MessageFiles, MessageKind};
 use super::privacy::NoticeLocale;
 use super::privacy::PrivacyProfile;
 use super::{
-    ContractType, CountryCode, CountryPack, PackId, PhonePlan, TaxId, TaxIdError, TaxIdKind,
-    TaxIdSubject,
+    ContractType, CountryCode, CountryPack, EmploymentType, PackId, PhonePlan, TaxId, TaxIdError,
+    TaxIdKind, TaxIdSubject,
 };
 use crate::jobs::JobLanguage;
 use crate::messaging::ChannelKind;
@@ -56,22 +56,27 @@ static CONTRACT_TYPES: [ContractType; 5] = [
     ContractType {
         id: "full_time",
         label: "Full-time employee",
+        employment_type: EmploymentType::FullTime,
     },
     ContractType {
         id: "part_time",
         label: "Part-time employee",
+        employment_type: EmploymentType::PartTime,
     },
     ContractType {
         id: "temporary",
         label: "Temporary employee",
+        employment_type: EmploymentType::Temporary,
     },
     ContractType {
         id: "contractor",
         label: "Independent contractor (1099)",
+        employment_type: EmploymentType::Contractor,
     },
     ContractType {
         id: "internship",
         label: "Internship",
+        employment_type: EmploymentType::Intern,
     },
 ];
 
@@ -261,6 +266,20 @@ static MESSAGES: MessageFiles = MessageFiles {
 };
 
 impl CountryPack for UsPack {
+    /// The first five digits of a ZIP or ZIP+4.
+    fn normalize_postal_code(&self, _country: CountryCode, input: &str) -> Option<String> {
+        let input = input.trim();
+        let (zip, plus) = match input.split_once('-') {
+            Some((zip, plus)) => (zip, Some(plus)),
+            None if input.len() == 9 => input.split_at_checked(5).map(|(z, p)| (z, Some(p)))?,
+            None => (input, None),
+        };
+        let digits = |part: &str, length| {
+            part.len() == length && part.bytes().all(|byte| byte.is_ascii_digit())
+        };
+        (digits(zip, 5) && plus.is_none_or(|plus| digits(plus, 4))).then(|| zip.to_owned())
+    }
+
     fn job_rule_files(&self) -> &'static JobRuleFiles {
         &JOB_RULE_FILES
     }

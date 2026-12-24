@@ -8,6 +8,7 @@ updates:
     cooldown:
       default-days: 7
     open-pull-requests-limit: 5
+    rebase-strategy: "disabled"
     # Every workflow update, majors included, arrives as one PR to rebase once.
     groups:
       github-actions:
@@ -20,6 +21,7 @@ updates:
     cooldown:
       default-days: 7
     open-pull-requests-limit: 5
+    rebase-strategy: "disabled"
     # Majors of these crates need code changes and land through planned migrations.
     ignore:
       - dependency-name: "sha2"
@@ -50,6 +52,7 @@ updates:
     cooldown:
       default-days: 7
     open-pull-requests-limit: 5
+    rebase-strategy: "disabled"
     # Majors of these packages wait until their toolchain migration is planned.
     ignore:
       - dependency-name: "typescript"

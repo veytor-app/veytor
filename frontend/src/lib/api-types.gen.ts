@@ -1379,6 +1379,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/referral-links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * The caller's link to an open job: the one they have, or a new one.
+         * @description Requires a user session with `referrals.create`.
+         */
+        post: operations["createReferralLink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/business-units/{business_unit_id}/jobs/{job_id}/reject": {
         parameters: {
             query?: never;
@@ -1637,6 +1657,26 @@ export interface paths {
         put?: never;
         /** Resolve an open review request and make the response available in the privacy portal. */
         post: operations["resolvePrivacyRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/referral-links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The caller's own links in the unit, newest first, with the applications each brought.
+         * @description Requires a user session with `referrals.create`.
+         */
+        get: operations["listReferralLinks"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2915,6 +2955,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/public/organizations/{organization_slug}/feeds/jobs.xml": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The XML feed of an organization's open jobs, for job boards.
+         * @description Public: no credential. Newest first, at most 5,000 jobs. An unknown organization and an
+         *     organization with no open job get the same `404` as every public read.
+         */
+        get: operations["getJobFeed"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/public/organizations/{organization_slug}/jobs": {
         parameters: {
             query?: never;
@@ -3874,6 +3935,11 @@ export interface components {
              *     the phone carries the value the user saw (`409 candidate.phone_changed` otherwise).
              */
             phone_revision: number;
+            /**
+             * @description In the form of the pack of the country of residence. `null` when not given, once
+             *     anonymized, or when masked for the caller (listed in `masked_fields`).
+             */
+            postal_code?: string | null;
             privacy_notice?: null | components["schemas"]["PrivacyNoticeBody"];
             /**
              * Format: date-time
@@ -4540,6 +4606,8 @@ export interface components {
             phone?: string | null;
             /** @description The country a national `phone` is read in, ISO 3166-1 alpha-2, uppercase. Not stored. */
             phone_country_code?: string | null;
+            /** @description A postal code of `country_code`, else of the unit's country, stored in that pack's form. */
+            postal_code?: string | null;
             tax_id?: null | components["schemas"]["TaxIdRequest"];
         };
         /** @description A new invitation. */
@@ -4573,6 +4641,8 @@ export interface components {
             location_city?: string | null;
             /** @description ISO 3166-1 alpha-2, uppercase. Default: the business unit's country. */
             location_country_code?: string | null;
+            /** @description A postal code of `location_country_code`, stored in its pack's form. */
+            location_postal_code?: string | null;
             /** @description ISO 3166-2, a subdivision of `location_country_code`, such as `US-CO`. */
             location_subdivision_code?: string | null;
             /** @description 1 to 100 openings. Default: one opening without a target start date. */
@@ -4951,6 +5021,7 @@ export interface components {
             linkedin_url?: string | null;
             locale: string;
             phone?: string | null;
+            postal_code?: string | null;
             /** Format: date-time */
             retention_until: string;
             tax_id?: null | components["schemas"]["ExportTaxId"];
@@ -5448,7 +5519,7 @@ export interface components {
             id: string;
             knockout_questions: components["schemas"]["KnockoutQuestionBody"][];
             language: components["schemas"]["JobLanguageName"];
-            location: components["schemas"]["LocationBody"];
+            location: components["schemas"]["JobLocationBody"];
             /**
              * Format: date-time
              * @description The latest approval.
@@ -5489,6 +5560,11 @@ export interface components {
             items: components["schemas"]["JobBody"][];
             /** @description Pass it as `cursor` for the next page; `null` on the last page. */
             next_cursor?: string | null;
+        };
+        /** @description Where the person will work, as staff read it: with the postal code distances are measured to. */
+        JobLocationBody: components["schemas"]["LocationBody"] & {
+            /** @description In the form of the country's pack; `null` when not given. */
+            postal_code?: string | null;
         };
         /** @description The stored settings with what "How this score works" shows. */
         JobMatchSettings: {
@@ -6129,9 +6205,11 @@ export interface components {
         };
         PipelineApplication: components["schemas"]["PipelineApplicationCard"] & {
             automation_runs: components["schemas"]["PipelineAutomationRun"][];
+            distance: null | components["schemas"]["Distance"];
             /** @description Most recent transition first. */
             history: components["schemas"]["PipelineTransition"][];
             intake: null | components["schemas"]["ApplicationIntake"];
+            masked_fields: string[];
         };
         PipelineApplicationCard: {
             candidate: components["schemas"]["PipelineCandidate"];
@@ -6660,6 +6738,12 @@ export interface components {
             description: string;
             /** @description The `form_revision` of the application form. */
             form_revision?: string;
+            /**
+             * @description The schema.org `JobPosting` of the job. Escape `<`, `>`, `&`, U+2028, and U+2029 as
+             *     `\u` sequences before writing it into a `script` element. `null` only when the server has
+             *     no public origin configured.
+             */
+            posting_json_ld: Record<string, never> | null;
             requirements: components["schemas"]["PublicRequirementBody"][];
         };
         /** @description A page of an organization's open jobs. */
@@ -6865,6 +6949,45 @@ export interface components {
         RediscoverySuggestionStatus: "suggested" | "added" | "dismissed" | "superseded";
         /** @enum {string} */
         RediscoveryTrigger: "job_opened" | "job_reopened";
+        /** @description The caller's link to one job. */
+        ReferralLink: {
+            /** Format: date-time */
+            created_at: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            job_id: string;
+            /**
+             * Format: uri
+             * @description The public job page with the link's `ref` code.
+             */
+            url: string;
+        };
+        /** @description One of the caller's own links. It never names a candidate or an application. */
+        ReferralLinkItem: {
+            /**
+             * Format: int64
+             * @description The applications attributed to the link. An unconfirmed submission is not one.
+             */
+            applications: number;
+            /** Format: uuid */
+            id: string;
+            job: components["schemas"]["ReferralLinkJob"];
+            /** Format: uri */
+            url: string;
+        };
+        ReferralLinkJob: {
+            /** Format: uuid */
+            id: string;
+            status: components["schemas"]["JobStatusName"];
+            title: string;
+        };
+        ReferralLinkList: {
+            /** @description Newest first. */
+            items: components["schemas"]["ReferralLinkItem"][];
+            /** @description Pass it as `cursor` for the next page; `null` on the last page. */
+            next_cursor: string | null;
+        };
         /** @enum {string} */
         RejectReasonName: "malformed" | "bad_signature" | "invalid_payload";
         /** @description The rejection of a pending submission. */
@@ -7900,6 +8023,8 @@ export interface components {
             phone?: string | null;
             /** @description The country a national `phone` of this request is read in. Not stored. */
             phone_country_code?: string;
+            /** @description `null` removes the postal code. A missing member keeps the one on file. */
+            postal_code?: string | null;
             tax_id?: null | components["schemas"]["TaxIdRequest"];
         };
         UpdateCareerSiteSettings: {
@@ -7931,6 +8056,8 @@ export interface components {
              *     country, unless the same request changes them too.
              */
             location_country_code?: string;
+            /** @description `null` clears the postal code. */
+            location_postal_code?: string | null;
             location_subdivision_code?: string | null;
             /** @description Replaces every criterion. */
             requirements_json?: components["schemas"]["RequirementsRequest"];
@@ -12747,7 +12874,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Validation Failed. Codes: `title.invalid_length`, `title.control_characters`, `location_country_code.unknown`, `location_subdivision_code.unknown`, `location_subdivision_code.not_in_country`, `location_city.invalid_length`, `location_city.control_characters`, `department.invalid_length`, `department.control_characters`, `contract_type.not_in_pack`, `currency.unknown`, `salary.incomplete`, `salary.out_of_range`, `salary.min_above_max`, `salary_period.required`, `salary_period.without_salary`, `description.too_long`, `description.control_characters`, `requirements.too_many`, `requirements.weights_sum`, `criterion.duplicate_id`, `criterion.name_invalid_length`, `criterion.name_control_characters`, `criterion.description_too_long`, `criterion.description_control_characters`, `criterion.weight_out_of_range`, `knockout_questions.too_many`, `knockout_question.duplicate_id`, `knockout_question.invalid_length`, `knockout_question.control_characters`, `scorecard.too_many`, `scorecard_attribute.duplicate_id`, `scorecard_attribute.name_invalid_length`, `scorecard_attribute.name_control_characters`, `scorecard_attribute.description_too_long`, `scorecard_attribute.description_control_characters`, `scorecard_attribute.unknown_criterion`, `autopilot_mode.unavailable`, `openings.count`, `opening.target_start_date_invalid`, `opening.unknown_id`; or a field is missing, unknown, or of the wrong type. */
+            /** @description Validation Failed. Codes: `title.invalid_length`, `title.control_characters`, `location_country_code.unknown`, `location_subdivision_code.unknown`, `location_subdivision_code.not_in_country`, `location_city.invalid_length`, `location_city.control_characters`, `postal_code.invalid`, `department.invalid_length`, `department.control_characters`, `contract_type.not_in_pack`, `currency.unknown`, `salary.incomplete`, `salary.out_of_range`, `salary.min_above_max`, `salary_period.required`, `salary_period.without_salary`, `description.too_long`, `description.control_characters`, `requirements.too_many`, `requirements.weights_sum`, `criterion.duplicate_id`, `criterion.name_invalid_length`, `criterion.name_control_characters`, `criterion.description_too_long`, `criterion.description_control_characters`, `criterion.weight_out_of_range`, `knockout_questions.too_many`, `knockout_question.duplicate_id`, `knockout_question.invalid_length`, `knockout_question.control_characters`, `scorecard.too_many`, `scorecard_attribute.duplicate_id`, `scorecard_attribute.name_invalid_length`, `scorecard_attribute.name_control_characters`, `scorecard_attribute.description_too_long`, `scorecard_attribute.description_control_characters`, `scorecard_attribute.unknown_criterion`, `autopilot_mode.unavailable`, `openings.count`, `opening.target_start_date_invalid`, `opening.unknown_id`; or a field is missing, unknown, or of the wrong type. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -14311,6 +14438,83 @@ export interface operations {
             };
         };
     };
+    createReferralLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller already had a link to the job. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReferralLink"];
+                };
+            };
+            /** @description Created. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReferralLink"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Job-state-conflict: the job is not open. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     rejectJob: {
         parameters: {
             query?: never;
@@ -15623,6 +15827,78 @@ export interface operations {
             };
             /** @description The response is invalid. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    listReferralLinks: {
+        parameters: {
+            query?: {
+                /** @description The `next_cursor` of the previous page. */
+                cursor?: string;
+                /** @description 1 to 100. Default 50. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                business_unit_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReferralLinkList"];
+                };
+            };
+            /** @description Malformed request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not found. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -17896,7 +18172,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Validation Failed. The codes of `createMessagingAccount`; or a field is unknown or of the wrong type. */
+            /** @description Validation Failed. The codes of `createMessagingAccount`; `session_open` when `sender_id` or `provider_account_id` changes while a screening session is open on the account; or a field is unknown or of the wrong type. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -20048,6 +20324,59 @@ export interface operations {
                 };
             };
             /** @description Not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getJobFeed: {
+        parameters: {
+            query?: {
+                /** @description Limit the feed to the unit with this published career site. */
+                career_site?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The organization's slug. */
+                organization_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The feed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/xml": string;
+                };
+            };
+            /** @description Malformed request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found: the same answer whatever the cause. */
             404: {
                 headers: {
                     [name: string]: unknown;

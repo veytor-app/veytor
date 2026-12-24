@@ -167,7 +167,9 @@ async fn a_draft_is_created_with_the_units_defaults_and_one_opening() {
     assert_eq!(job["workplace_type"], "onsite");
     assert_eq!(
         job["location"],
-        json!({ "country_code": "US", "subdivision_code": null, "city": null })
+        json!({
+            "country_code": "US", "subdivision_code": null, "city": null, "postal_code": null
+        })
     );
     assert_eq!(job["contract_type"], Value::Null);
     assert_eq!(job["salary"], Value::Null);
@@ -315,7 +317,9 @@ async fn every_field_is_stored_and_returned() {
     assert_eq!(job["workplace_type"], "hybrid");
     assert_eq!(
         job["location"],
-        json!({ "country_code": "US", "subdivision_code": "US-CO", "city": "Denver" })
+        json!({
+            "country_code": "US", "subdivision_code": "US-CO", "city": "Denver", "postal_code": null
+        })
     );
     assert_eq!(
         job["salary"],

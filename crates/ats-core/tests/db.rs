@@ -426,6 +426,7 @@ async fn portal_credentials_after_a_stop_then_start_upgrade() {
             phone_country_code: None,
             tax_id: None,
             linkedin_url: None,
+            postal_code: None,
             country_code: None,
             locale: None,
         },

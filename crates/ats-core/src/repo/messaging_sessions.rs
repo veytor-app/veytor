@@ -687,6 +687,30 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3";
     Ok(())
 }
 
+/// Moves a running reply deadline to at least `grace` after `now`; a session without one, or
+/// ended, keeps none.
+pub(crate) async fn extend_reply_deadline(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    session: Uuid,
+    now: Timestamp,
+    grace: Duration,
+) -> Result<(), DbError> {
+    const EXTEND: &str = "UPDATE messaging_sessions SET reply_due_at =
+    greatest(reply_due_at, to_timestamp($4::float8 / 1000000) + $5 * interval '1 second')
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+    AND reply_due_at IS NOT NULL";
+    sqlx::query(&tenant_sql(EXTEND))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(session)
+        .bind(micros(now))
+        .bind(grace.as_secs_f64())
+        .execute(tx.conn())
+        .await?;
+    Ok(())
+}
+
 /// Skips the prompts of the session that no delivery has claimed.
 pub(crate) async fn skip_pending_prompts(
     tx: &mut TenantTx,

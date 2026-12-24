@@ -43,7 +43,9 @@ use crate::pipeline_contract::{
 };
 use crate::request_id::RequestId;
 use crate::routes::auth::trace_id;
+use crate::routes::distance;
 use crate::routes::jobs::{created_by, job_id};
+use crate::routes::masking::PersonMasker;
 use crate::routes::team::database_error;
 
 fn decode<T: DeserializeOwned>(value: Value) -> Result<T, ApiError> {
@@ -606,12 +608,28 @@ async fn application_body(
             })
         })
         .collect::<Result<_, ApiError>>()?;
+    let masker = PersonMasker {
+        masker: state.extensions.pii_masker.as_ref(),
+        viewer: scope.ctx.viewer(),
+        business_unit: unit,
+    };
+    let mut masked_fields = Vec::new();
+    // Distance says where a candidate lives, so it is masked as their address is, and nothing is
+    // read for a caller who may not see it.
+    let distance = if masker.reveals(PiiField::PostalAddress) {
+        distance::of_application(tx, state, scope, &card).await?
+    } else {
+        masked_fields.push("distance".to_owned());
+        None
+    };
     Ok(PipelineApplication {
         automation_runs,
         card: card_body(state, scope, card)?,
         history,
         intake: crate::routes::staff_intake::application_intake(tx, state, scope, application)
             .await?,
+        distance,
+        masked_fields,
     })
 }
 
@@ -654,6 +672,7 @@ pub async fn create_pipeline_application(
         created_by: created_by(&scope.ctx),
         dispatch: Dispatch::Enqueue,
         source: "staff",
+        referral_link: None,
         trace_id: TraceId::parse(trace_id(&request_id)),
         at: state.clock.now(),
     };

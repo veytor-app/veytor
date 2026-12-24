@@ -1439,7 +1439,7 @@
         },
         "privacy": {
           "read": "View the privacy audit trail and registers",
-          "manage": "Erase personal data and verify the AI audit chain"
+          "manage": "Erase and export personal data, record privacy requests and consent withdrawals, check identities, enroll phones, send recovery codes, set send limits, and verify or export AI audit records"
         },
         "sso": {
           "manage": "Manage single sign-on"
@@ -1450,6 +1450,9 @@
         },
         "scorecards": {
           "read_all": "View all scorecards"
+        },
+        "referrals": {
+          "create": "Create referral links"
         },
         "career_site": {
           "manage": "Manage the career site"
@@ -1965,6 +1968,7 @@
         "required": "(required)",
         "unset": "Not set",
         "onePerLine": "One per line.",
+        "unheldMembers": "The form cannot hold some members. Remove them to return to the form:",
         "rawToggle": "Raw JSON",
         "rawLabel": "Arguments (JSON)",
         "gate": "Gate",
