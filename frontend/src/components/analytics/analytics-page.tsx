@@ -14,15 +14,16 @@ import { Button } from "@/components/ui/button";
 import { useMe } from "@/lib/access";
 import {
   type AnalyticsSearch,
+  analyticsKey,
   type Dashboard,
   type DashboardId,
   dashboardQuery,
   dashboardsKey,
+  isRefused,
   REFRESH_INTERVAL_MS,
   readableDashboards,
   type Widget,
 } from "@/lib/analytics";
-import { isApiError } from "@/lib/api-client";
 import { refreshActive } from "@/lib/background-reads";
 import { cn } from "@/lib/utils";
 
@@ -92,12 +93,24 @@ function DashboardView({
 }) {
   const { t } = useTranslation();
   const formatDateTime = useFormatDateTime();
+  const client = useQueryClient();
+  // Set from a refused read until a read succeeds again.
+  const [withheld, setWithheld] = useState(false);
   // A filter change keeps the old widgets until the new ones arrive, so the focused control stays.
-  const query = useQuery({ ...dashboardQuery(user, dashboard, search), placeholderData: keepPreviousData });
+  const query = useQuery({
+    ...dashboardQuery(user, dashboard, search),
+    placeholderData: withheld ? undefined : keepPreviousData,
+  });
   const [drilling, setDrilling] = useState<OpenDrilldown | null>(null);
   const { data, error } = query;
   // A permission or a job that is gone must not leave its numbers on the screen.
-  const refused = isApiError(error) && (error.status === 403 || error.status === 404);
+  const refused = isRefused(error);
+  if (refused && !withheld) setWithheld(true);
+  if (withheld && query.isSuccess && !query.isPlaceholderData) setWithheld(false);
+  useEffect(() => {
+    // Nor may what was read before come back from the cache.
+    if (refused) client.removeQueries({ queryKey: analyticsKey, type: "inactive" });
+  }, [refused, client]);
   const shown = refused ? undefined : data;
   const jobs = shown?.widgets.find(
     (widget): widget is Extract<Widget, { kind: "breakdown" }> => widget.kind === "breakdown" && widget.key === "jobs",
@@ -176,7 +189,7 @@ function DashboardView({
           />
         </div>
       ) : null}
-      {drilling ? (
+      {drilling && !refused ? (
         <DrilldownDialog
           user={user}
           open={drilling}

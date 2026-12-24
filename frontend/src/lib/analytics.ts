@@ -6,7 +6,7 @@ import { infiniteQueryOptions, queryOptions } from "@tanstack/react-query";
 
 import { z } from "zod";
 
-import { apiClient } from "./api-client";
+import { apiClient, isApiError } from "./api-client";
 import type { components } from "./api-types.gen";
 import { backgroundHeaders, liveReads } from "./background-reads";
 import type { Session } from "./session";
@@ -44,31 +44,43 @@ export const analyticsSearchSchema = z.object({
 export type AnalyticsSearch = z.infer<typeof analyticsSearchSchema>;
 
 const DAY_MS = 86_400_000;
+const EARLIEST_DAY = "2000-01-01";
+const utcDay = (time: number) => new Date(time).toISOString().slice(0, 10);
 
 /** The number of days of an inclusive period. */
 export function periodDays(from: string, to: string): number {
   return Math.round((Date.parse(to) - Date.parse(from)) / DAY_MS) + 1;
 }
 
-export function periodProblem(from: string, to: string): "incomplete" | "order" | "tooLong" | undefined {
+/** The bounds of the API: from 2000-01-01 to the day after `now`'s UTC day, at most 366 days. */
+export function periodProblem(
+  from: string,
+  to: string,
+  now = Date.now(),
+): "incomplete" | "order" | "outOfRange" | "tooLong" | undefined {
   if (!from || !to) return "incomplete";
   const days = periodDays(from, to);
   if (days < 1) return "order";
+  if (from < EARLIEST_DAY || to > utcDay(now + DAY_MS)) return "outOfRange";
   return days > MAX_PERIOD_DAYS ? "tooLong" : undefined;
 }
 
 /** The period's dates (UTC, inclusive): the custom range, else the preset that ends on `now`'s day. */
 export function periodRange(search: AnalyticsSearch, now = Date.now()): { from: string; to: string } {
-  if (search.from && search.to && !periodProblem(search.from, search.to)) {
+  if (search.from && search.to && !periodProblem(search.from, search.to, now)) {
     return { from: search.from, to: search.to };
   }
   const days = search.period ?? DEFAULT_PERIOD;
-  const date = (time: number) => new Date(time).toISOString().slice(0, 10);
-  return { from: date(now - (days - 1) * DAY_MS), to: date(now) };
+  return { from: utcDay(now - (days - 1) * DAY_MS), to: utcDay(now) };
 }
 
 export function hasCustomRange(search: AnalyticsSearch): boolean {
   return search.from !== undefined && search.to !== undefined && !periodProblem(search.from, search.to);
+}
+
+/** A permission or a record that is gone: what was read before must not stay on the screen. */
+export function isRefused(error: unknown): boolean {
+  return isApiError(error) && (error.status === 403 || error.status === 404);
 }
 
 /** The dashboards the user can read, in tab order. */

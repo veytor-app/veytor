@@ -3216,9 +3216,11 @@
     "from": "From",
     "to": "To",
     "apply": "Apply",
+    "unlistedJob": "Selected job (not in this list)",
     "periodProblem": {
       "incomplete": "Enter both dates.",
       "order": "The end date must not be before the start date.",
+      "outOfRange": "Choose dates from 2000 up to today.",
       "tooLong": "Choose at most 366 days."
     },
     "allUnits": "All business units",

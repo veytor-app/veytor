@@ -19,6 +19,7 @@ import {
   type DrilldownTarget,
   drilldownQuery,
   formatCount,
+  isRefused,
 } from "@/lib/analytics";
 
 import { analyticsLabel } from "./labels";
@@ -50,8 +51,9 @@ export function DrilldownDialog({
   const [measure, setMeasure] = useState(open.measure);
   const { dashboard, widget, bar } = open;
   const query = useInfiniteQuery(drilldownQuery(user, { dashboard, widget, bar, measure }, open.period, search));
-  const items = query.data?.pages.flatMap((page) => page.items) ?? [];
-  const total = query.data?.pages[0]?.total;
+  const data = isRefused(query.error) ? undefined : query.data;
+  const items = data?.pages.flatMap((page) => page.items) ?? [];
+  const total = data?.pages[0]?.total;
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
   const sentinel = useRef<HTMLDivElement>(null);
   const { hasNextPage, isFetching, isError, fetchNextPage } = query;
@@ -138,7 +140,7 @@ export function DrilldownDialog({
               onRetry={() => void (query.isFetchNextPageError ? query.fetchNextPage() : query.refetch())}
             />
           ) : null}
-          {query.data && items.length === 0 ? (
+          {data && items.length === 0 ? (
             <p data-testid="analytics-drilldown-empty" className="text-muted-foreground text-sm">
               {t("analytics.emptyList")}
             </p>
@@ -149,7 +151,7 @@ export function DrilldownDialog({
             ))}
           </ul>
           <div ref={sentinel} />
-          {hasNextPage ? (
+          {data && hasNextPage ? (
             <Button
               variant="outline"
               size="sm"
@@ -189,6 +191,10 @@ function ApplicationRow({ item }: { item: DrilldownApplication }) {
             params={{ jobId: item.job.id }}
             search={{ application: item.application_id }}
             onClick={() => select(item.business_unit_id)}
+            // A middle click opens a tab without a click event, and that tab reads the stored unit.
+            onAuxClick={(event) => {
+              if (event.button === 1) select(item.business_unit_id);
+            }}
             className="font-medium hover:underline"
             data-testid={`analytics-open-${item.application_id}`}
           >

@@ -27,6 +27,15 @@ describe("analytics filters", () => {
     expect(periodProblem("", "2024-01-01")).toBe("incomplete");
   });
 
+  it("refuses the dates the API refuses", () => {
+    const now = Date.parse("2026-12-23T12:00:00Z");
+    expect(periodProblem("1999-12-31", "2000-01-02", now)).toBe("outOfRange");
+    expect(periodProblem("2000-01-01", "2000-01-02", now)).toBeUndefined();
+    expect(periodProblem("2026-12-01", "2026-12-24", now)).toBeUndefined();
+    expect(periodProblem("2026-12-01", "2026-12-25", now)).toBe("outOfRange");
+    expect(periodRange({ from: "2026-12-01", to: "2027-01-31" }, now).to).toBe("2026-12-23");
+  });
+
   it("drops URL values it cannot read", () => {
     expect(analyticsSearchSchema.parse({ tab: "offers", period: 7, from: "soon", unit: ["x"], job: 3 })).toEqual({});
   });

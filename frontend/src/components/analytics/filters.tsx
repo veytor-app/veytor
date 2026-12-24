@@ -32,6 +32,8 @@ export function PeriodPicker({ search, change }: { search: AnalyticsSearch; chan
   const custom = hasCustomRange(search);
   const [editing, setEditing] = useState(false);
   const range = periodRange(search);
+  // Once the URL carries a custom range, the URL alone says that it is selected.
+  if (editing && custom) setEditing(false);
   return (
     <div className="flex flex-col gap-2">
       <fieldset className="flex flex-wrap gap-1">
@@ -66,7 +68,7 @@ export function PeriodPicker({ search, change }: { search: AnalyticsSearch; chan
         </Button>
       </fieldset>
       {custom || editing ? (
-        // `editing` stays set on Apply: the URL changes later, and the form must not unmount in between.
+        // `editing` outlives Apply: the URL changes later, and the form must not unmount in between.
         <CustomRange range={range} apply={(from, to) => change({ ...search, period: undefined, from, to })} />
       ) : null}
     </div>
@@ -205,6 +207,11 @@ export function JobFilter({
         <SelectItem value={ALL_JOBS} data-testid="analytics-job-option-all">
           {t("analytics.allJobs")}
         </SelectItem>
+        {search.job && !jobs.some((job) => job.key === search.job) ? (
+          <SelectItem value={search.job} data-testid="analytics-job-option-unlisted">
+            {t("analytics.unlistedJob")}
+          </SelectItem>
+        ) : null}
         {jobs.map((job) => (
           <SelectItem key={job.key} value={job.key} data-testid={`analytics-job-option-${job.key}`}>
             <bdi {...USER_CONTENT}>{job.label}</bdi>

@@ -3216,9 +3216,11 @@
     "from": "De",
     "to": "Até",
     "apply": "Aplicar",
+    "unlistedJob": "Vaga selecionada (fora desta lista)",
     "periodProblem": {
       "incomplete": "Informe as duas datas.",
       "order": "A data final não pode ser anterior à inicial.",
+      "outOfRange": "Escolha datas entre 2000 e hoje.",
       "tooLong": "Escolha no máximo 366 dias."
     },
     "allUnits": "Todas as unidades de negócio",
