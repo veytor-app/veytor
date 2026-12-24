@@ -1538,3 +1538,19 @@ async fn the_gateway_sends_no_image_of_another_document_or_candidate() {
     }
     assert!(f.fake.requests().is_empty());
 }
+
+#[tokio::test]
+async fn a_transcript_with_a_control_character_ends_in_one_outcome() {
+    let f = fixture().await;
+    let input = f.photo().await;
+    // The answer and its repair.
+    f.fake.script(transcript("Engineer\u{0}"));
+    f.fake.script(transcript("Engineer\u{0}"));
+    f.jobs.parse(input).await.expect("the job");
+
+    assert_eq!(f.status().await, "failed");
+    assert_eq!(f.failure().await, "invalid_profile");
+    assert_eq!(f.fake.requests().len(), 2);
+    assert_eq!(f.count("ai.failed_after_call").await, 1);
+    assert!(f.failed_details().await.contains("resume.ocr:1"));
+}

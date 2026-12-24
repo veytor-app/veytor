@@ -40,6 +40,9 @@ use super::{
 const FEATURE: &str = "resume.parse";
 /// The most characters of a transcript.
 const MAX_TRANSCRIPT_CHARACTERS: u32 = 200_000;
+/// Text with no control character but tab, line feed and carriage return: PostgreSQL stores no
+/// NUL, and a refused answer is repaired or fails the parse instead.
+const TRANSCRIPT_PATTERN: &str = "^[^\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F-\\x9F]*$";
 /// The claims a parse gets before a refusal that keeps coming back is its final failure.
 const MAX_CLAIMS: i32 = 5;
 /// The tries of the transaction that ends a dispatched call.
@@ -69,7 +72,11 @@ fn transcript_schema() -> serde_json::Value {
         "additionalProperties": false,
         "required": ["text", "pages"],
         "properties": {
-            "text": { "type": "string", "maxLength": MAX_TRANSCRIPT_CHARACTERS },
+            "text": {
+                "type": "string",
+                "maxLength": MAX_TRANSCRIPT_CHARACTERS,
+                "pattern": TRANSCRIPT_PATTERN,
+            },
             "pages": { "type": "integer", "minimum": 1, "maximum": 1 },
         },
     })
