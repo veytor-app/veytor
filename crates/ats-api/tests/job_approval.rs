@@ -189,6 +189,17 @@ impl Org {
 
 /// The content of a job that can be submitted: a US job in a state without a pay transparency
 /// law.
+async fn reevaluations(org: &Org, job: &Value) -> i64 {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM underway.task WHERE task_queue_name = 'fit.reevaluate_job'
+           AND input -> 'step_input' ->> 'job_id' = $1",
+    )
+    .bind(job["id"].as_str().unwrap())
+    .fetch_one(&org.app.pool)
+    .await
+    .expect("read the queue")
+}
+
 fn ready_body(title: &str) -> Value {
     json!({
         "title": title,
@@ -295,6 +306,8 @@ async fn a_job_is_submitted_approved_and_opened_by_two_people() {
     assert!(approved["pending_approval"].is_null());
     assert!(approved["opened_at"].is_string());
     assert_eq!(approved["headcount"]["open"], 2);
+    // Opening the job asks for its applications to be scored again.
+    assert_eq!(reevaluations(&org, &job).await, 1);
 
     let approvals = org.approvals(&job).await;
     assert_eq!(approvals.len(), 1);
@@ -1087,6 +1100,8 @@ async fn openings_fill_cancel_and_reopen_and_the_job_follows_them() {
     let body = reopened.json();
     assert_eq!(body["status"], "open");
     assert!(body["filled_at"].is_null());
+    // Once by the approval and once by the reopening.
+    assert_eq!(reevaluations(&org, &job).await, 2);
 
     // Cancelling the only open opening of a job with nothing filled closes it.
     let closed = opening_op(a.clone(), "cancel").await;
