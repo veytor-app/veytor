@@ -575,7 +575,12 @@ impl Workers {
             None => None,
         };
         let offer_email = match settings.offer_mail {
-            Some(mail) => Some(offers::start(pool.clone(), mail).await?),
+            Some(mail) => {
+                let recovery =
+                    offers::start_recovery(pool.clone(), settings.clock.clone(), mail.lock_timeout)
+                        .await?;
+                Some([offers::start(pool.clone(), mail).await?, recovery])
+            }
             None => None,
         };
         let webhook_queue = webhooks::DispatchQueue::build(pool.clone()).await?;
@@ -602,7 +607,7 @@ impl Workers {
         }
         handles.extend(upload_sweep);
         handles.extend(confirmation_email);
-        handles.extend(offer_email);
+        handles.extend(offer_email.into_iter().flatten());
         let stage_entry = stage_entry.map(|(queue, recovery)| {
             handles.push(queue.start());
             handles.push(recovery);
