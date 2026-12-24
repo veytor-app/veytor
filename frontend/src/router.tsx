@@ -1,6 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { createRouter } from "@tanstack/react-router";
 
+import { parseSearch, stringifySearch } from "@/lib/attribution";
 import { createQueryClient } from "@/lib/query-client";
 import { watchSessionExpiry, watchSessionIdentity } from "@/lib/session";
 
@@ -15,6 +16,8 @@ export function getRouter() {
   const router = createRouter({
     routeTree,
     context: { queryClient },
+    parseSearch,
+    stringifySearch,
     // Unknown paths always render the root not-found page inside the app shell (AC-R5).
     notFoundMode: "root",
     scrollRestoration: true,

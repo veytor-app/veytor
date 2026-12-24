@@ -95,9 +95,19 @@ impl Binary {
     }
 
     /// Starts `serve`, sending email to `email_api`, and waits until it serves.
-    pub fn serve(&self, email_api: &str) -> Server {
+    pub fn serve(&self, email_api: &str, graph_api: &str) -> Server {
         let mut child = self
             .command(Some(email_api))
+            // Screening over the WhatsApp stand-in.
+            .env("WHATSAPP_GRAPH_BASE_URL", graph_api)
+            .env(
+                "SCREENING_HASH_KEY",
+                "cGFyaXR5LXNjcmVlbmluZy1oYXNoLWtleS0wMDAwMDE=",
+            )
+            .env(
+                "SCREENING_PAGE_TOKEN_KEY",
+                "cGFyaXR5LXNjcmVlbmluZy1wYWdlLWtleS0wMDAwMDE=",
+            )
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())

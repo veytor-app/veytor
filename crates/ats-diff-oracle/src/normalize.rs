@@ -10,6 +10,8 @@
 //! - **Cookies**: the value of the session cookie and of the portal session cookie in
 //!   `Set-Cookie` becomes `<cookie>`; its attributes stay.
 //! - **API keys**: a JSON string that is an API key (`tlv_…`) becomes `<api-key>`.
+//! - **Recipient tags**: an offer's `recipient.tag`, and the `recipient_tag` an approval sends
+//!   back, is a MAC over the offer's ID and becomes `<recipient-tag>`.
 //! - **Webhook secrets**: a JSON string that is a signing secret (`whsec_…`) becomes
 //!   `<webhook-secret>`.
 //! - **Referral codes**: the random code after `?ref=` of a link's URL becomes `<referral-code>`.
@@ -103,6 +105,10 @@ impl Normalizer {
             }
         }
         let mut normalized = self.value(&body);
+        // The webhook verify token is random and shown once.
+        if let Some(token) = normalized.get_mut("verify_token") {
+            *token = Value::String("<verify-token>".to_owned());
+        }
         if let Value::Object(object) = &mut normalized {
             let me = object.contains_key("user");
             let public = object.len() == 1;
@@ -139,7 +145,15 @@ impl Normalizer {
             Value::Object(object) => Value::Object(
                 object
                     .iter()
-                    .map(|(key, v)| (self.text(key), self.value(v)))
+                    .map(|(key, v)| {
+                        let value =
+                            if matches!(key.as_str(), "tag" | "recipient_tag") && v.is_string() {
+                                Value::String("<recipient-tag>".to_owned())
+                            } else {
+                                self.value(v)
+                            };
+                        (self.text(key), value)
+                    })
                     .collect(),
             ),
             other => other.clone(),

@@ -1,0 +1,10 @@
+{
+  "country": "BR",
+  "city": "São Paulo",
+  "subdivision": "BR-SP",
+  "workplace": "remote",
+  "currency": "BRL",
+  "contract_type": "clt",
+  "canonical": "{\"letter\":\"Olá, Ada Example.\\n\\nExample Group tem a satisfação de oferecer a você a posição de Backend Engineer em Example Unit.\\n\\n- Tipo de contrato: CLT\\n- Local de trabalho: São Paulo, BR-SP, BR (Remoto)\\n- Data de início: 5 de janeiro de 2027\\n- Remuneração base: BRL 120.000,00 por ano\\n- Bônus de contratação: BRL 5.000,00\\n\\nCondições adicionais:\\n\\nEquity: \\\"100\\\" units.\\nBadge {A}.\\n\\nEsta proposta está sujeita às formalidades da legislação trabalhista brasileira, incluindo os documentos de admissão e o exame médico admissional aplicáveis.\\n\\nAtenciosamente,\\nExample Group\\n\",\"terms\":{\"additional_terms\":\"Equity: \\\"100\\\" units.\\nBadge {A}.\",\"base_salary_cents\":12000000,\"contract_type\":\"clt\",\"contract_type_label\":\"CLT\",\"currency\":\"BRL\",\"salary_period\":\"year\",\"sign_on_bonus_cents\":500000,\"start_date\":\"2027-01-05\",\"variable_pay_target_cents\":null},\"v\":1}",
+  "sha256": "c92988d4d96589f8813bcab33c35bc1a30d083e0af3fec6bfefb860ae9e16a5c"
+}

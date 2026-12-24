@@ -9,7 +9,7 @@ use crate::candidates;
 use crate::country_packs::CountryCode;
 use crate::db::DbError;
 use crate::ids::ReferralLinkId;
-use crate::ids::{ApplicationId, BusinessUnitId, CandidateId, JobId, PipelineStageId};
+use crate::ids::{ApplicationId, BusinessUnitId, CandidateId, JobId, JobOfferId, PipelineStageId};
 use crate::jobs::{JobStatus, accepts_applications};
 use crate::pipeline::automations::{self, StageEntryDispatch, StageEntryPurpose};
 use crate::pipeline::events::{self, EventKind, NewEvent};
@@ -45,6 +45,9 @@ pub enum ApplicationError {
     ArchivedTarget,
     #[error("an application has changed stages")]
     Stale(Vec<StaleMove>),
+    /// A live offer holds the application, so it cannot be rejected (offers spec §7.15).
+    #[error("a live offer holds an application")]
+    OfferLive(Vec<(ApplicationId, JobOfferId)>),
 }
 
 /// Staff intake enqueues automations; held intake waits for release.
@@ -228,6 +231,8 @@ pub(crate) async fn record_activity(
 pub struct MoveItem {
     pub application: ApplicationId,
     pub from_stage: PipelineStageId,
+    /// The revision the caller read.
+    pub expected_revision: i64,
 }
 
 pub struct Move {
@@ -244,6 +249,7 @@ pub struct Move {
 pub struct StaleMove {
     pub application: ApplicationId,
     pub current_stage: PipelineStageId,
+    pub revision: i64,
 }
 
 pub struct Moved {
@@ -265,7 +271,12 @@ pub async fn move_stage(
     let expected: BTreeMap<_, _> = input
         .items
         .iter()
-        .map(|item| (item.application.as_uuid(), item.from_stage.as_uuid()))
+        .map(|item| {
+            (
+                item.application.as_uuid(),
+                (item.from_stage.as_uuid(), item.expected_revision),
+            )
+        })
         .collect();
     if expected.len() != input.items.len() {
         return Err(ApplicationError::InvalidItems);
@@ -273,7 +284,7 @@ pub async fn move_stage(
     if input.job.is_none()
         && expected
             .values()
-            .any(|stage| *stage == input.to_stage.as_uuid())
+            .any(|(stage, _)| *stage == input.to_stage.as_uuid())
     {
         return Err(ApplicationError::SameStage);
     }
@@ -316,16 +327,24 @@ pub async fn move_stage(
     let stale: Vec<_> = applications
         .iter()
         .filter(|row| {
-            expected[&row.id] != row.current_stage_id
+            expected[&row.id] != (row.current_stage_id, row.revision)
                 || row.current_stage_id == input.to_stage.as_uuid()
         })
         .map(|row| StaleMove {
             application: ApplicationId::from_uuid(row.id),
             current_stage: PipelineStageId::from_uuid(row.current_stage_id),
+            revision: row.revision,
         })
         .collect();
     if !stale.is_empty() {
         return Err(ApplicationError::Stale(stale));
+    }
+    // Read under the application locks and before the stage lock (offers spec §7.15).
+    if repo::applications::is_rejected_stage(tx, unit, input.to_stage.as_uuid()).await? {
+        let held = crate::offers::holding(tx, unit, &ids).await?;
+        if !held.is_empty() {
+            return Err(ApplicationError::OfferLive(held));
+        }
     }
     match repo::applications::lock_target(tx, unit, input.to_stage.as_uuid()).await? {
         None => return Err(ApplicationError::NotFound),
@@ -345,12 +364,12 @@ pub async fn move_stage(
     let principal = actor.to_json();
     let mut moved_stage_ids = vec![input.to_stage.as_uuid()];
     let mut moved_application_ids = Vec::with_capacity(applications.len());
+    repo::applications::move_to(tx, unit, job, &ids, input.to_stage.as_uuid(), at).await?;
     for row in applications {
         if !moved_stage_ids.contains(&row.current_stage_id) {
             moved_stage_ids.push(row.current_stage_id);
         }
         moved_application_ids.push(row.id);
-        repo::applications::move_to(tx, unit, job, row.id, input.to_stage.as_uuid(), at).await?;
         let transition = repo::applications::append_transition(
             tx,
             unit,

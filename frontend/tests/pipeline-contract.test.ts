@@ -19,7 +19,7 @@ test("the board, column page, and application history agree after a move", async
   const api = client();
   const move = await api.POST("/v1/business-units/{business_unit_id}/applications/{application_id}/move-stage", {
     params: { path: application },
-    body: { from_stage_id: ids.applied, to_stage_id: ids.interview },
+    body: { from_stage_id: ids.applied, expected_revision: 0, to_stage_id: ids.interview },
   });
   expect(move.data?.stage_id).toBe(ids.interview);
   expect(move.data?.history.map((transition) => transition.from_stage_id)).toEqual([ids.applied, null]);
@@ -52,15 +52,15 @@ test("a stale bulk move leaves all applications in place", async () => {
     body: {
       to_stage_id: ids.interview,
       items: [
-        { application_id: added.data.id, from_stage_id: ids.applied },
-        { application_id: ids.application, from_stage_id: ids.offer },
+        { application_id: added.data.id, from_stage_id: ids.applied, expected_revision: 0 },
+        { application_id: ids.application, from_stage_id: ids.offer, expected_revision: 0 },
       ],
     },
   });
   expect(move.response.status).toBe(409);
   expect(move.error).toMatchObject({
     type: "urn:talvoro:problem:stage-conflict",
-    items: [{ application_id: ids.application, current_stage_id: ids.applied }],
+    items: [{ application_id: ids.application, current_stage_id: ids.applied, revision: 0 }],
   });
 
   const first = await api.GET("/v1/business-units/{business_unit_id}/jobs/{job_id}/applications", {
@@ -132,7 +132,7 @@ test("column paging resumes from the same position after the anchor moves and ac
 
   const move = await api.POST("/v1/business-units/{business_unit_id}/applications/{application_id}/move-stage", {
     params: { path: application },
-    body: { from_stage_id: ids.applied, to_stage_id: ids.interview },
+    body: { from_stage_id: ids.applied, expected_revision: 0, to_stage_id: ids.interview },
   });
   const remaining = await api.GET(column, {
     params: { path: job, query: { stage_id: ids.applied, cursor, limit: 1 } },
@@ -169,8 +169,8 @@ test("bulk moves share one entry time and column paging breaks ties by applicati
     body: {
       to_stage_id: ids.interview,
       items: [
-        { application_id: added.data.id, from_stage_id: ids.applied },
-        { application_id: ids.application, from_stage_id: ids.applied },
+        { application_id: added.data.id, from_stage_id: ids.applied, expected_revision: 0 },
+        { application_id: ids.application, from_stage_id: ids.applied, expected_revision: 0 },
       ],
     },
   });

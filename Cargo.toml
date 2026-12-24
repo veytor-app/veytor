@@ -3,6 +3,7 @@ resolver = "2"
 members = [
   "crates/ats-core",
   "crates/ats-api",
+  "crates/ats-channel-inspector",
   "crates/ats-workers",
   "crates/ats-ee",
   "crates/ats-diff-oracle",

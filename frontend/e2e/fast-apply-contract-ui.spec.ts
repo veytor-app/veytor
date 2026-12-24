@@ -13,6 +13,7 @@ import {
   fastApplyFixtureIds as ids,
   installFastApplyFixture,
 } from "./support/fast-apply";
+import { chooseLocale } from "./support/locale";
 import { translate } from "./support/locale-bundles";
 import { installPipelineFixture, pipelineFixtureIds as pipeline, pipelineFixture } from "./support/pipeline";
 
@@ -24,13 +25,18 @@ scenario.use({ viewport: { width: 390, height: 844 } });
 
 const applyPath = `/careers/${ids.organizationSlug}/jobs/${ids.job}/apply`;
 
-async function openForm(page: Page, locale: AppOptions["appLocale"], options?: FastApplyFixtureOptions) {
+async function openForm(
+  page: Page,
+  locale: AppOptions["appLocale"],
+  options?: FastApplyFixtureOptions,
+  beforeLoad?: () => Promise<unknown>,
+) {
   await installFastApplyFixture(page, options);
+  await beforeLoad?.();
   await page.goto(applyPath);
   await expect(page.getByTestId("apply-form")).toBeVisible();
   if (locale !== "en-US") {
-    await page.getByTestId("locale-switcher").click();
-    await page.getByTestId(`locale-option-${locale}`).click();
+    await chooseLocale(page, locale);
     await expect(page.locator("html")).toHaveAttribute("lang", locale);
   }
 }
@@ -167,6 +173,20 @@ scenario("shows the new consent state in the portal after a confirmation", async
   await expect(card).toHaveAttribute("data-status", "active");
 });
 
+scenario("opens the language menu again right after a choice", async ({ page, appLocale }) => {
+  const other = appLocale === "en-US" ? "pt-BR" : "en-US";
+  await openForm(page, appLocale);
+  // Holds any closing animation, so the second click lands while the menu is still closing.
+  await page.addStyleTag({
+    content: "[data-slot=dropdown-menu-content][data-state=closed] { animation-duration: 10s !important; }",
+  });
+  await chooseLocale(page, other);
+  await expect(page.locator("html")).toHaveAttribute("lang", other);
+  await page.getByTestId("locale-switcher").click();
+  await expect(page.getByTestId("locale-switcher")).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByTestId(`locale-option-${other}`)).toHaveAttribute("aria-checked", "true");
+});
+
 for (const noticeVersion of [1, 2]) {
   const outcome =
     noticeVersion === 1 ? "keeps the tick when the notice did not change" : "clears the tick when the notice changed";
@@ -186,8 +206,7 @@ for (const noticeVersion of [1, 2]) {
         return route.fulfill({ json: { ...fastApplyForm, privacy: { ...fastApplyForm.privacy, purposes } } });
       },
     );
-    await page.getByTestId("locale-switcher").click();
-    await page.getByTestId(`locale-option-${other}`).click();
+    await chooseLocale(page, other);
     await expect(page.locator("html")).toHaveAttribute("lang", other);
     await expect(page.getByTestId("apply-submit")).toBeEnabled();
     const tick = page.getByTestId("apply-consent-ai_scoring");
@@ -245,6 +264,154 @@ scenario("says that a closed job deleted the submission", async ({ page, appLoca
     translate(appLocale, "jobs.fastApply.code.errors.jobClosed"),
   );
   await expect(page.getByTestId(`submission-${ids.submission}`)).toHaveCount(0);
+});
+
+scenario("keeps what was typed when the other language fails to load", async ({ page, appLocale }, testInfo) => {
+  const other = appLocale === "en-US" ? "pt-BR" : "en-US";
+  await openForm(page, appLocale);
+  await fill(page);
+  await page.getByTestId("apply-consent-ai_scoring").check();
+  let failing = true;
+  await page.route(
+    (url) => url.pathname.endsWith("/application-form") && url.searchParams.get("locale") === other,
+    (route) => (failing ? route.fulfill({ status: 500 }) : route.fulfill({ json: fastApplyForm })),
+  );
+  await chooseLocale(page, other);
+  await expect(page.getByTestId("apply-language-error")).toContainText(
+    translate(other, "jobs.fastApply.languageFailed"),
+  );
+  await expect(page.getByTestId("apply-submit")).toBeDisabled();
+  await expect(page.getByTestId("apply-full_name")).toHaveValue("Example Candidate");
+  await expect(page.getByTestId(`apply-question-${ids.question}-yes`)).toBeChecked();
+  await expect(page.getByTestId("apply-consent-ai_scoring")).toBeChecked();
+  await expect(page.getByTestId("apply-resume")).toHaveJSProperty("files.length", 1);
+  await page.screenshot({ path: testInfo.outputPath("apply-language-error.png"), fullPage: true });
+  failing = false;
+  await page.getByTestId("apply-language-error-retry").click();
+  await expect(page.getByTestId("apply-submit")).toBeEnabled();
+  await expect(page.getByTestId("apply-language-error")).toHaveCount(0);
+  await expect(page.getByTestId("apply-full_name")).toHaveValue("Example Candidate");
+});
+
+scenario("says that the outcome is unknown when no answer arrives", async ({ page, appLocale }, testInfo) => {
+  await openForm(page, appLocale);
+  await page.route(
+    ({ pathname }) => pathname.endsWith("/applications"),
+    (route) => route.abort(),
+  );
+  await fill(page);
+  await page.getByTestId("apply-email").fill("candidate@example.test");
+  await page.getByTestId("apply-submit").click();
+  await expect(page.getByTestId("apply-error")).toHaveText(
+    translate(appLocale, "jobs.fastApply.errors.unknownOutcome"),
+  );
+  await page.screenshot({ path: testInfo.outputPath("apply-unknown-outcome.png"), fullPage: true });
+});
+
+for (const written of ["2024", "true", "1e5", "12345678901234567890"]) {
+  scenario(`sends the attribution as the link writes it: ${written}`, async ({ page }) => {
+    await installFastApplyFixture(page);
+    await page.goto(`${applyPath}?ref=${written}&utm_source=${written}`);
+    await fill(page);
+    await page.getByTestId("apply-email").fill("candidate@example.test");
+    await expect(page.getByTestId("apply-back")).toHaveAttribute(
+      "href",
+      new RegExp(`\\?ref=${written}&utm_source=${written}$`),
+    );
+    const request = page.waitForRequest((sent) => sent.url().endsWith("/applications") && sent.method() === "POST");
+    await page.getByTestId("apply-submit").click();
+    const body = (await request).postData() ?? "";
+    expect(body).toContain(`"referral_code":"${written}"`);
+    expect(body).toContain(`"utm_source":"${written}"`);
+  });
+}
+
+scenario("ties each error to its control", async ({ page }) => {
+  await openForm(page, "en-US");
+  await page.getByTestId("apply-submit").click();
+  await expect(page.getByTestId("apply-resume")).toHaveAttribute(
+    "aria-describedby",
+    "apply-resume-hint apply-error-resume",
+  );
+  await expect(page.getByTestId(`apply-question-${ids.question}`)).toHaveAttribute(
+    "aria-describedby",
+    `apply-error-${ids.question}`,
+  );
+});
+
+for (const type of ["notice-changed", "form-changed"] as const) {
+  scenario(`says ${type} once, until the person chooses again`, async ({ page, appLocale }) => {
+    // Every notice is longer than a phone screen, as real ones are.
+    const long = (text: string) => Array.from({ length: 40 }, () => text).join("\n\n");
+    let refused = false;
+    await openForm(page, appLocale, { submitProblem: { status: 409, type } }, () =>
+      page.route(
+        ({ pathname }) => pathname.endsWith("/application-form"),
+        (route) =>
+          route.fulfill({
+            json: {
+              ...fastApplyForm,
+              // The reload after the refusal reads newer texts.
+              form_revision: refused ? "newer-revision" : fastApplyForm.form_revision,
+              privacy: {
+                ...fastApplyForm.privacy,
+                privacy_notice: { ...fastApplyForm.privacy.privacy_notice, version: refused ? 2 : 1 },
+                purposes: fastApplyForm.privacy.purposes.map(({ purpose, notice }) => ({
+                  purpose,
+                  notice: { ...notice, text: long(notice.text) },
+                })),
+              },
+            },
+          }),
+      ),
+    );
+    await fill(page);
+    await page.getByTestId("apply-email").fill("candidate@example.test");
+    refused = true;
+    await page.getByTestId("apply-submit").click();
+    const [section, key] =
+      type === "notice-changed"
+        ? (["apply-notice-changed", "noticeChanged"] as const)
+        : (["apply-questions-changed", "formChanged"] as const);
+    const message = page.getByText(translate(appLocale, `jobs.fastApply.errors.${key}`));
+    await expect(page.getByTestId(section)).toBeInViewport();
+    await expect(page.getByTestId(section)).toBeFocused();
+    await expect(message).toHaveCount(1);
+    if (type === "notice-changed") await page.getByTestId("apply-consent-ai_scoring").check();
+    else await page.getByTestId(`apply-question-${ids.question}-no`).check();
+    await expect(message).toHaveCount(0);
+  });
+}
+
+scenario("drops the pending card at once while the list reloads", async ({ page, appLocale }) => {
+  await openForm(page, appLocale);
+  await page.goto(`/privacy/${ids.organizationSlug}/confirm#token=fixture-link`);
+  await expect(page.getByTestId(`submission-${ids.submission}`)).toBeVisible();
+  // The reload is held until the page has been checked.
+  let release = () => {};
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(
+    ({ pathname }) => pathname.endsWith("/application-submissions"),
+    async (route) => {
+      await released;
+      await route.fallback();
+    },
+  );
+  await page.getByTestId(`submission-confirm-${ids.submission}`).click();
+  await expect(page.getByTestId("to-confirm-result")).toBeVisible();
+  await expect(page.getByTestId(`submission-${ids.submission}`)).toHaveCount(0);
+  release();
+});
+
+scenario("says that an expired submission can no longer be confirmed", async ({ page, appLocale }, testInfo) => {
+  await openForm(page, appLocale, { expired: true });
+  await page.goto(`/privacy/${ids.organizationSlug}/confirm#token=fixture-link`);
+  await page.getByTestId(`submission-confirm-${ids.submission}`).click();
+  await expect(page.getByTestId("to-confirm-gone")).toHaveText(translate(appLocale, "jobs.fastApply.code.errors.gone"));
+  await expect(page.getByTestId(`submission-${ids.submission}`)).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath("to-confirm-gone.png"), fullPage: true });
 });
 
 scenario.describe("for staff", () => {
@@ -307,8 +474,7 @@ scenario.describe("for staff", () => {
     await page.goto(`/jobs/${pipeline.job}/pipeline`);
     await expect(page.getByTestId("pipeline-board")).toBeVisible();
     if (appLocale !== "en-US") {
-      await page.getByTestId("locale-switcher").click();
-      await page.getByTestId(`locale-option-${appLocale}`).click();
+      await chooseLocale(page, appLocale);
       await expect(page.locator("html")).toHaveAttribute("lang", appLocale);
     }
     await expect(page.getByTestId("intake-drop-expired")).toHaveText(
@@ -382,8 +548,7 @@ scenario.describe("for staff", () => {
     await page.goto(`/candidates/${ids.candidate}`);
     await expect(page.getByTestId("candidate-documents")).toBeVisible();
     if (appLocale !== "en-US") {
-      await page.getByTestId("locale-switcher").click();
-      await page.getByTestId(`locale-option-${appLocale}`).click();
+      await chooseLocale(page, appLocale);
       await expect(page.locator("html")).toHaveAttribute("lang", appLocale);
     }
     await expect(page.getByTestId("candidate-documents")).toContainText(

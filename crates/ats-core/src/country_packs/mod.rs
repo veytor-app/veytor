@@ -209,6 +209,12 @@ pub trait CountryPack: Send + Sync {
         None
     }
 
+    /// The one form of an E.164 mobile number of the pack's countries, for a number that
+    /// providers also write another way (ADR 0018 A6). `None` for every other number.
+    fn canonical_mobile(&self, _e164: &str) -> Option<String> {
+        None
+    }
+
     /// The tax ID kinds used in `country`, the organization kind first. Empty for a country
     /// this pack does not cover.
     fn tax_id_kinds(&self, country: CountryCode) -> &'static [TaxIdKind];
@@ -248,6 +254,12 @@ pub trait CountryPack: Send + Sync {
     /// The legal guardrail's committed files of the pack (job requisitions spec §6.3, ADR 0005
     /// §4).
     fn job_rule_files(&self) -> &'static JobRuleFiles;
+
+    /// The pack's lists of instructions aimed at an AI system, one for each language it owns
+    /// (resume parsing spec §6.3). English has its list in `resumes`.
+    fn injection_phrases(&self) -> &'static [crate::resumes::authenticity::PhraseList] {
+        &[]
+    }
 
     /// The pack's own guardrail rules and phrases, parsed once. The generic pack's are the
     /// baseline every job is also checked against ([`CountryPackRegistry::baseline_job_rules`]).

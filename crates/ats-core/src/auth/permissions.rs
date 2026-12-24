@@ -69,6 +69,10 @@ pub enum UnitPermission {
     JobsApprove,
     ApplicationsRead,
     ApplicationsManage,
+    OffersRead,
+    OffersManage,
+    /// Sign off an offer (offers spec §7.1). Never an API key: a person always does.
+    OffersApprove,
     CandidatesRead,
     CandidatesManage,
     CandidatesPiiRead,
@@ -151,13 +155,16 @@ impl OrgPermission {
 }
 
 impl UnitPermission {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 18] = [
         Self::BusinessUnitRead,
         Self::JobsRead,
         Self::JobsManage,
         Self::JobsApprove,
         Self::ApplicationsRead,
         Self::ApplicationsManage,
+        Self::OffersRead,
+        Self::OffersManage,
+        Self::OffersApprove,
         Self::CandidatesRead,
         Self::CandidatesManage,
         Self::CandidatesPiiRead,
@@ -177,6 +184,9 @@ impl UnitPermission {
             Self::JobsApprove => "jobs.approve",
             Self::ApplicationsRead => "applications.read",
             Self::ApplicationsManage => "applications.manage",
+            Self::OffersRead => "offers.read",
+            Self::OffersManage => "offers.manage",
+            Self::OffersApprove => "offers.approve",
             Self::CandidatesRead => "candidates.read",
             Self::CandidatesManage => "candidates.manage",
             Self::CandidatesPiiRead => "candidates.pii.read",
@@ -198,6 +208,7 @@ impl UnitPermission {
             self,
             Self::JobsApprove
                 | Self::ScorecardsReadAll
+                | Self::OffersApprove
                 | Self::ScreeningManage
                 | Self::CareerSiteManage
                 | Self::ReferralsCreate
@@ -346,7 +357,7 @@ const fn unit(
 }
 
 /// The role matrix of spec §6.2, one row per permission, in the spec's order.
-pub const MATRIX: [MatrixRow; 31] = [
+pub const MATRIX: [MatrixRow; 34] = [
     org(
         OrgPermission::OrganizationRead,
         &[Owner, Admin, Member],
@@ -399,6 +410,9 @@ pub const MATRIX: [MatrixRow; 31] = [
         UnitPermission::ApplicationsManage,
         &[Recruiter, HiringManager],
     ),
+    unit(UnitPermission::OffersRead, &[Recruiter, HiringManager]),
+    unit(UnitPermission::OffersManage, &[Recruiter]),
+    unit(UnitPermission::OffersApprove, &[HiringManager]),
     unit(
         UnitPermission::CandidatesRead,
         &[Recruiter, HiringManager, ClientReviewer],

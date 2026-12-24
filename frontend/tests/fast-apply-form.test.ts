@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 
-import { ApiError } from "../src/lib/api-client";
+import { ApiError, NETWORK_ERROR_TYPE } from "../src/lib/api-client";
 import {
   type ApplicationForm,
   applicationInput,
@@ -154,5 +154,19 @@ describe("what the applicant was shown", () => {
 
   test("tracks the question set by its revision", () => {
     expect(readShownText(first, { ...form, form_revision: "next" }, "en-US").questionsChanged).toBe(true);
+  });
+});
+
+describe("a submission with no answer from the API", () => {
+  const problem = (status: number, type = "about:blank") => new ApiError({ type, title: "Failed", status });
+
+  test("has an unknown outcome", () => {
+    for (const error of [problem(0, NETWORK_ERROR_TYPE), problem(502), problem(504)]) {
+      expect(submitFailure(error).message).toBe("unknownOutcome");
+    }
+  });
+
+  test("differs from a refusal the API answers", () => {
+    expect(submitFailure(problem(503, "urn:talvoro:problem:service-unavailable")).message).toBe("unavailable");
   });
 });

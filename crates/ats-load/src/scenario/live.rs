@@ -7,7 +7,7 @@ use reqwest::{Client, Response};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use super::pipeline_board::Dataset;
+use super::pipeline_board::{Dataset, move_body};
 use crate::api::RequestLine;
 use crate::report::Tally;
 
@@ -95,15 +95,15 @@ pub async fn drive(
         });
     }
     let mut samples = Vec::new();
-    for (application, from) in dataset.owned_by(0).into_iter().take(MOVES) {
+    for card in dataset.owned_by(0).into_iter().take(MOVES) {
+        let application = card.application;
         let stages = dataset.large.stages;
-        let body =
-            serde_json::json!({"from_stage_id": stages[from], "to_stage_id": stages[(from+1)%4]});
+        let body = move_body(&stages, card, (card.stage + 1) % 4);
         let send = client
             .post(format!("{base}/applications/{application}/move-stage"))
             .bearer_auth(key)
             .header("content-type", "application/json")
-            .body(body.to_string())
+            .body(body)
             .send();
         let receive = async {
             let mut readers = tokio::task::JoinSet::new();

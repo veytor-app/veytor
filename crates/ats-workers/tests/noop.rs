@@ -1,5 +1,7 @@
 //! The `system.noop` job runs end to end on a real PostgreSQL 17 queue.
 
+mod common;
+
 use ats_core::db;
 use ats_core::testing::TestDatabase;
 use ats_workers::{NOOP_JOB, Noop, Workers};
@@ -37,10 +39,16 @@ async fn noop_job_completes_on_a_worker_and_the_worker_stops_cleanly() {
     let workers = Workers::start(pool.clone(), ats_core::testing::digest_keys())
         .await
         .expect("start workers");
+    // Another queue's job finishes first, as a scheduled job can: the wait passes over it.
+    sqlx::query("SELECT pg_notify($1, 'other.queue:succeeded')")
+        .bind(DONE_CHANNEL)
+        .execute(&pool)
+        .await
+        .expect("send another queue's notification");
     workers.noop().enqueue(&Noop {}).await.expect("enqueue");
 
-    let notification = done.recv().await.expect("task completion notification");
-    assert_eq!(notification.payload(), format!("{NOOP_JOB}:succeeded"));
+    let done = common::done_of(&mut done, NOOP_JOB).await;
+    assert_eq!(done, format!("{NOOP_JOB}:succeeded"));
     let succeeded: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM underway.task WHERE task_queue_name = $1 AND state = 'succeeded'",
     )

@@ -380,6 +380,11 @@ async fn a_confirmation_creates_a_candidate_holding_only_the_proven_email() {
         .await;
     assert_eq!(created, 1);
     assert_eq!(fixture.count("applications").await, applications + 1);
+    // The public application is counted on the board (ADR 0008 §6).
+    let differences: i64 = fixture
+        .scalar(ats_core::pipeline::counts::RECOUNT_DIFFERENCES)
+        .await;
+    assert_eq!(differences, 0);
     assert_eq!(fixture.count("candidate_documents").await, 1);
     let source: String = fixture
         .scalar("SELECT source FROM applications WHERE source <> 'staff'")
@@ -873,6 +878,11 @@ async fn move_to_interview(fixture: &Fixture, from: Uuid) {
 }
 
 async fn move_application(fixture: &Fixture, application: Uuid, from: Uuid) {
+    let revision: i64 = fixture
+        .scalar(&format!(
+            "SELECT revision FROM applications WHERE id = '{application}'"
+        ))
+        .await;
     let mut tx = testing::tenant_tx(&fixture.pool, fixture.org).await;
     applications::move_stage(
         &mut tx,
@@ -883,6 +893,7 @@ async fn move_application(fixture: &Fixture, application: Uuid, from: Uuid) {
             items: vec![MoveItem {
                 application: ApplicationId::from_uuid(application),
                 from_stage: PipelineStageId::from_uuid(from),
+                expected_revision: revision,
             }],
             moved_by: CreatedBy::User(fixture.actor),
             trace_id: None,

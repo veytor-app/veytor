@@ -1,0 +1,25 @@
+thousands	.
+decimal	,
+money	{currency} {amount}
+pay	{money} por {period}
+date	{day} de {month} de {year}
+month.1	janeiro
+month.2	fevereiro
+month.3	março
+month.4	abril
+month.5	maio
+month.6	junho
+month.7	julho
+month.8	agosto
+month.9	setembro
+month.10	outubro
+month.11	novembro
+month.12	dezembro
+period.year	ano
+period.month	mês
+period.week	semana
+period.day	dia
+period.hour	hora
+workplace.remote	Remoto
+workplace.hybrid	Híbrido
+workplace.onsite	Presencial

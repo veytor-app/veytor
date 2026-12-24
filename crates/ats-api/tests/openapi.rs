@@ -115,6 +115,10 @@ fn every_operation_lists_its_error_responses_with_the_problem_details_schema() {
                     assert_eq!(schema, "#/components/schemas/BulkPipelineMoveConflict");
                     &doc["components"]["schemas"]["BulkPipelineMoveConflict"]["allOf"][0]["$ref"]
                 }
+                (Some("createOffer"), "409") => {
+                    assert_eq!(schema, "#/components/schemas/OfferProblem");
+                    &doc["components"]["schemas"]["OfferProblem"]["allOf"][0]["$ref"]
+                }
                 _ => schema,
             };
             assert_eq!(
@@ -371,8 +375,14 @@ fn no_operation_takes_a_token_in_a_query_string() {
         for parameter in operation["parameters"].as_array().into_iter().flatten() {
             if parameter["in"] == "query" {
                 let name = parameter["name"].as_str().unwrap().to_lowercase();
+                // The one exception: Meta's subscription handshake sends the account's verify
+                // token this way (async screening spec §7.6). It reads nothing and writes
+                // nothing, and the request log records the route template only.
+                let handshake = path == "/v1/webhooks/messaging/whatsapp_cloud/{account_id}"
+                    && method == "get"
+                    && name == "hub.verify_token";
                 assert!(
-                    !name.contains("token"),
+                    handshake || !name.contains("token"),
                     "{method} {path} takes `{name}` in its query string"
                 );
             }

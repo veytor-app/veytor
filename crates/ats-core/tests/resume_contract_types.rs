@@ -35,7 +35,7 @@ fn every_limit_is_stored_under_its_spec_name() {
     for limit in HiddenTextLimit::ALL {
         assert_eq!(to_value(limit).unwrap(), limit.as_str());
     }
-    assert_eq!(HiddenTextLimit::ALL.len(), 15);
+    assert_eq!(HiddenTextLimit::ALL.len(), 16);
 }
 
 #[test]

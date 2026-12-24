@@ -228,7 +228,7 @@ async fn interviewer_and_admin_sessions_and_panelist_keys_obey_blind_review() {
             fixture.application_id
         ),
         &owner_cookie,
-        Some(json!({"from_stage_id":fixture.applied_stage_id, "to_stage_id":offer})),
+        Some(json!({"from_stage_id":fixture.applied_stage_id, "to_stage_id":offer, "expected_revision":0})),
     )
     .await;
     assert_eq!(moved.status, 200, "{}", moved.text);

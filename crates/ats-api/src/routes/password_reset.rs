@@ -16,6 +16,7 @@ use ats_core::auth::sessions::SessionPrincipal;
 use ats_core::auth::throttle::Reservation;
 use ats_core::auth::throttle::{AttemptKeys, LoginThrottle};
 use ats_core::auth::validate;
+use ats_core::country_packs::NoticeLocale;
 use ats_core::db::DbError;
 use ats_core::privacy::audit::{Actor, TraceId};
 use ats_core::repo;
@@ -33,6 +34,7 @@ use crate::emails;
 use crate::error::{ApiError, ApiJson, ProblemDetails};
 use crate::request_id::RequestId;
 use crate::routes::auth::trace_id;
+use crate::routes::countries::NoticeLocaleName;
 use crate::routes::team::{database_error, invalid_field};
 
 /// A password reset request.
@@ -43,6 +45,11 @@ pub struct PasswordResetRequest {
     pub organization_slug: String,
     /// Compared case-insensitively after trimming.
     pub email: String,
+    /// The language of the email: the one of the interface that sends the request. Default
+    /// `en-US`.
+    #[serde(default)]
+    #[schema(value_type = Option<NoticeLocaleName>)]
+    pub locale: Option<NoticeLocale>,
 }
 
 impl std::fmt::Debug for PasswordResetRequest {
@@ -149,6 +156,7 @@ pub async fn request_password_reset(
     };
     let pool = state.pool.clone();
     let slug = request.organization_slug;
+    let locale = request.locale.unwrap_or(NoticeLocale::EnUs);
     state.background.spawn(async move {
         let link = match password_reset::prepare(&pool, &slug, &email, now).await {
             Ok(Some(link)) => link,
@@ -181,6 +189,7 @@ pub async fn request_password_reset(
             link: &url,
             sent_at: now,
             issuance_id: uuid::Uuid::new_v4(),
+            locale,
         }) {
             Ok(email) => sender.send(email).await.map(|_| ()),
             Err(err) => Err(err),

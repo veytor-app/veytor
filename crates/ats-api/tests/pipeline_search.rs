@@ -401,7 +401,7 @@ async fn a_scorecard_status_counts_every_stage_not_the_current_one() {
         "POST",
         &format!("{}/applications/{id}/move-stage", board.scope),
         &board.session,
-        Some(json!({"to_stage_id": target, "from_stage_id": current})),
+        Some(json!({"to_stage_id": target, "from_stage_id": current, "expected_revision": 0})),
     )
     .await;
     assert_eq!(response.status, 200, "{}", response.text);

@@ -98,6 +98,8 @@ export type FastApplyFixtureOptions = {
   phoneForm?: boolean;
   /** Confirming a submission answers that its job closed, which deletes it. */
   jobClosed?: boolean;
+  /** Confirming a submission answers that it is gone, as after 48 hours. */
+  expired?: boolean;
   /** The `consent` outcome the phone code answers with. */
   codeConsent?: Schema["ApplicationConsentOutcome"];
   /** The first submission answers with this problem; later ones are accepted. */
@@ -116,6 +118,7 @@ export function fastApplyFixture({
   phoneForm = contact === "phone",
   submitProblem,
   jobClosed = false,
+  expired = false,
   codeConsent = "none_ticked",
 }: FastApplyFixtureOptions = {}) {
   let refusal = submitProblem;
@@ -192,6 +195,10 @@ export function fastApplyFixture({
         return session ? Response.json(unconfirmed()) : problem(401, "unauthenticated");
       case `POST ${submissionsPath}/${ids.submission}/confirmation`:
         if (!session) return problem(401, "unauthenticated");
+        if (expired) {
+          confirmed = { confirmed_at: at, consent: "none_ticked", granted: [] };
+          return problem(404, "not-found");
+        }
         if (jobClosed) {
           confirmed = { confirmed_at: at, consent: "none_ticked", granted: [] };
           return problem(409, "job-state-conflict");

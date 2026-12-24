@@ -1406,6 +1406,10 @@ pub async fn replace_job_openings(
     )
     .map_err(validation)?;
     let now = state.clock.now();
+    // An offer keeps the row of the opening it named (offers spec §5.1).
+    if ats_core::offers::references_openings(&mut tx, unit, &plan.remove).await? {
+        return Err(ApiError::OfferHoldsOpening);
+    }
     repo::jobs::remove_openings(&mut tx, unit, id, &plan.remove).await?;
     for (opening, target_start_date) in plan.keep {
         repo::jobs::set_opening_date(&mut tx, unit, id, opening, target_start_date).await?;

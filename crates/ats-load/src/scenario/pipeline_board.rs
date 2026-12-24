@@ -7,8 +7,11 @@ use std::collections::{BTreeMap, HashSet};
 use std::time::Duration;
 
 use ats_core::auth::api_keys::ApiKeyToken;
+use ats_core::pipeline::counts;
+use ats_core::repo::applications::BOARD_FILTERED_SQL;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use serde_json::Value;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -100,8 +103,42 @@ pub struct Dataset {
     /// The large job.
     pub large: Job,
     pub others: Vec<Job>,
-    /// The applications of the large job in row-index order, each with its stage index.
-    pub large_applications: Vec<(Uuid, usize)>,
+    /// The applications of the large job in row-index order.
+    pub large_applications: Vec<Card>,
+}
+
+/// An application as a session last saw it, which is what its next move names.
+#[derive(Debug, Clone, Copy)]
+pub struct Card {
+    pub application: Uuid,
+    pub stage: usize,
+    pub revision: i64,
+}
+
+/// The body of a single move. The server refuses a move that names another revision.
+pub fn move_body(stages: &[Uuid; 6], card: Card, to: usize) -> String {
+    format!(
+        r#"{{"from_stage_id":"{}","to_stage_id":"{}","expected_revision":{}}}"#,
+        stages[card.stage], stages[to], card.revision
+    )
+}
+
+/// The body of a bulk move of `cards` to the stage `to`.
+pub fn bulk_move_body(stages: &[Uuid; 6], cards: &[Card], to: usize) -> String {
+    let items: Vec<String> = cards
+        .iter()
+        .map(|card| {
+            format!(
+                r#"{{"application_id":"{}","from_stage_id":"{}","expected_revision":{}}}"#,
+                card.application, stages[card.stage], card.revision
+            )
+        })
+        .collect();
+    format!(
+        r#"{{"to_stage_id":"{}","items":[{}]}}"#,
+        stages[to],
+        items.join(",")
+    )
 }
 
 /// The cursor a column page reads after: base64url of the `stage_entered_at` in microseconds
@@ -131,7 +168,13 @@ pub async fn seed(connection: &mut PgConnection) -> Result<(), String> {
         .execute(&mut *connection)
         .await
         .map_err(|error| format!("the seed failed: {}", describe(error)))?;
-    for table in ["applications", "candidates", "pipeline_stages", "jobs"] {
+    for table in [
+        "applications",
+        "candidates",
+        "pipeline_stages",
+        "pipeline_stage_count_entries",
+        "jobs",
+    ] {
         sqlx::raw_sql(&format!("VACUUM (ANALYZE) {table}"))
             .execute(&mut *connection)
             .await
@@ -245,8 +288,8 @@ impl Dataset {
         }
         let large = built.remove(0);
         // Row index = position in `created_at` order (the seed's contract).
-        let rows: Vec<(Uuid, Uuid)> = sqlx::query_as(
-            "SELECT id, current_stage_id FROM applications WHERE job_id = $1 ORDER BY created_at, id",
+        let rows: Vec<(Uuid, Uuid, i64)> = sqlx::query_as(
+            "SELECT id, current_stage_id, revision FROM applications WHERE job_id = $1 ORDER BY created_at, id",
         )
         .bind(large.id)
         .fetch_all(&mut *connection)
@@ -260,13 +303,17 @@ impl Dataset {
         }
         let large_applications = rows
             .into_iter()
-            .map(|(id, stage)| {
+            .map(|(application, stage, revision)| {
                 let index = large
                     .stages
                     .iter()
                     .position(|candidate| *candidate == stage);
                 index
-                    .map(|index| (id, index))
+                    .map(|stage| Card {
+                        application,
+                        stage,
+                        revision,
+                    })
                     .ok_or("an application is in an unknown stage")
             })
             .collect::<Result<_, _>>()?;
@@ -280,15 +327,15 @@ impl Dataset {
     }
 
     /// The applications session `session` may move: the large job's rows with `i % 50 = session`
-    /// that are in an active stage, with their stage.
-    pub fn owned_by(&self, session: usize) -> Vec<(Uuid, usize)> {
+    /// that are in an active stage.
+    pub fn owned_by(&self, session: usize) -> Vec<Card> {
         self.large_applications
             .iter()
             .enumerate()
-            .filter(|(row, (_, stage))| {
-                row % PARTITIONS == session % PARTITIONS && *stage < ACTIVE_STAGES
+            .filter(|(row, card)| {
+                row % PARTITIONS == session % PARTITIONS && card.stage < ACTIVE_STAGES
             })
-            .map(|(_, application)| *application)
+            .map(|(_, card)| *card)
             .collect()
     }
 }
@@ -349,8 +396,8 @@ struct Session {
     base: String,
     key: String,
     dataset: std::sync::Arc<Dataset>,
-    /// The applications this session moves, with their stage as this session left them.
-    owned: Vec<(Uuid, usize)>,
+    /// The applications this session moves, as this session left them.
+    owned: Vec<Card>,
     tally: Tally,
 }
 
@@ -423,20 +470,17 @@ impl Session {
 
     async fn single_move(&mut self) {
         let slot = self.rng.below(self.owned.len());
-        let (application, from) = self.owned[slot];
+        let card = self.owned[slot];
         // One of the three other active stages.
         let mut to = self.rng.below(ACTIVE_STAGES - 1);
-        if to >= from {
+        if to >= card.stage {
             to += 1;
         }
         let stages = self.dataset.large.stages;
-        let url = format!("{}/applications/{application}/move-stage", self.base);
-        let body = format!(
-            r#"{{"from_stage_id":"{}","to_stage_id":"{}"}}"#,
-            stages[from], stages[to]
-        );
+        let url = format!("{}/applications/{}/move-stage", self.base, card.application);
+        let body = move_body(&stages, card, to);
         if self.post("single_move", &url, body).await {
-            self.owned[slot].1 = to;
+            self.moved(slot, to);
         }
     }
 
@@ -446,35 +490,28 @@ impl Session {
         let mut seen = HashSet::new();
         while chosen.len() < BULK_SIZE {
             let slot = self.rng.below(self.owned.len());
-            if self.owned[slot].1 != to && seen.insert(slot) {
+            if self.owned[slot].stage != to && seen.insert(slot) {
                 chosen.push(slot);
             }
         }
         let stages = self.dataset.large.stages;
-        let items: Vec<String> = chosen
-            .iter()
-            .map(|&slot| {
-                let (application, from) = self.owned[slot];
-                format!(
-                    r#"{{"application_id":"{application}","from_stage_id":"{}"}}"#,
-                    stages[from]
-                )
-            })
-            .collect();
+        let cards: Vec<Card> = chosen.iter().map(|&slot| self.owned[slot]).collect();
         let url = format!(
             "{}/jobs/{}/applications/move-stage",
             self.base, self.dataset.large.id
         );
-        let body = format!(
-            r#"{{"to_stage_id":"{}","items":[{}]}}"#,
-            stages[to],
-            items.join(",")
-        );
+        let body = bulk_move_body(&stages, &cards, to);
         if self.post("bulk_move", &url, body).await {
             for slot in chosen {
-                self.owned[slot].1 = to;
+                self.moved(slot, to);
             }
         }
+    }
+
+    /// A committed move advances the application's revision by one.
+    fn moved(&mut self, slot: usize, to: usize) {
+        self.owned[slot].stage = to;
+        self.owned[slot].revision += 1;
     }
 
     async fn get(&mut self, operation: &'static str, url: &str) -> bool {
@@ -567,68 +604,97 @@ pub async fn counter_mismatches(connection: &mut PgConnection) -> Result<i64, St
     .map_err(describe)
 }
 
-/// The count of the board, run as `EXPLAIN (ANALYZE)` after the load: its Heap Fetches against the
-/// rows it counted.
+/// Why the run fails when the stored count of any job and stage differs from a full recount of
+/// `applications` (ADR 0008 §6); `None` when every count is exact.
+pub async fn stored_count_failure(connection: &mut PgConnection) -> Result<Option<String>, String> {
+    system_access(connection).await?;
+    let differences: i64 = sqlx::query_scalar(counts::RECOUNT_DIFFERENCES)
+        .fetch_one(&mut *connection)
+        .await
+        .map_err(describe)?;
+    Ok((differences != 0).then(|| {
+        format!("{differences} job stages have a stored count that differs from a recount")
+    }))
+}
+
+/// The time bounds of the first check, in microseconds: 1970 to 2100 includes every application.
+const EVERY_TIME: (i64, i64) = (0, 4_102_444_800_000_000);
+
+/// The counts of the board that still read an index: the matched count of the large job for time
+/// bounds alone and for `scorecards=pending`. Each is the production filtered board, run as
+/// `EXPLAIN (ANALYZE)` after the load: its Heap Fetches against the rows it counted.
 pub async fn heap_fetches(
     connection: &mut PgConnection,
     dataset: &Dataset,
     budgets: &Budgets,
-) -> Result<HeapFetches, String> {
+) -> Result<Vec<HeapFetches>, String> {
     system_access(connection).await?;
     sqlx::query("SET max_parallel_workers_per_gather = 0")
         .execute(&mut *connection)
         .await
         .map_err(describe)?;
-    // The count of `repo::applications::BOARD`, for the large job.
-    let sql = format!(
-        "EXPLAIN (ANALYZE, FORMAT TEXT)
-         SELECT current_stage_id, count(*) AS application_count FROM (
-             SELECT current_stage_id FROM applications
-             WHERE organization_id = '{}' AND business_unit_id = '{}' AND job_id = '{}'
-             ORDER BY current_stage_id, stage_entered_at, id
-         ) job_range GROUP BY current_stage_id",
-        dataset.organization, dataset.unit, dataset.large.id
-    );
-    let plan: Vec<String> = sqlx::query_scalar(&sql)
-        .fetch_all(&mut *connection)
-        .await
-        .map_err(describe)?;
-    let (rows_counted, heap_fetches) = parse_heap_fetches(&plan)?;
+    let sql = format!("EXPLAIN (ANALYZE, FORMAT JSON) {BOARD_FILTERED_SQL}");
     let limit = u64::from(budgets.max_heap_fetch_percent);
-    Ok(HeapFetches {
-        rows_counted,
-        heap_fetches,
-        limit_percent: budgets.max_heap_fetch_percent,
-        within_limit: heap_fetches * 100 <= rows_counted * limit,
-    })
+    let mut checks = Vec::new();
+    for (count, index, bounds, scorecards) in [
+        (
+            "time bounds",
+            "applications_board_idx",
+            Some(EVERY_TIME),
+            None,
+        ),
+        (
+            "scorecards=pending",
+            "applications_board_requested_idx",
+            None,
+            Some("pending"),
+        ),
+    ] {
+        let plan: Value = sqlx::query_scalar(&sql)
+            .persistent(false)
+            .bind(dataset.organization)
+            .bind(dataset.unit)
+            .bind(dataset.large.id)
+            .bind(i64::from(PAGE_LIMIT))
+            .bind(bounds.map(|(after, _)| after))
+            .bind(bounds.map(|(_, before)| before))
+            .bind(scorecards)
+            .fetch_one(&mut *connection)
+            .await
+            .map_err(describe)?;
+        let (rows_counted, heap_fetches) = parse_heap_fetches(&plan, index)?;
+        checks.push(HeapFetches {
+            count,
+            rows_counted,
+            heap_fetches,
+            limit_percent: budgets.max_heap_fetch_percent,
+            within_limit: heap_fetches * 100 <= rows_counted * limit,
+        });
+    }
+    Ok(checks)
 }
 
-/// The rows an `Index Only Scan` of `applications_board_idx` returned, and its `Heap Fetches`, from
-/// the lines of a text plan. A plan with another scan is an error: the count must be index-only.
-pub fn parse_heap_fetches(plan: &[String]) -> Result<(u64, u64), String> {
-    let position = plan
-        .iter()
-        .position(|line| {
-            line.contains("Index Only Scan") && line.contains("applications_board_idx")
-        })
-        .ok_or("the count of the board is not an index-only scan of applications_board_idx")?;
-    let actual = plan[position]
-        .split("(actual")
-        .nth(1)
-        .ok_or("the plan has no actual rows")?;
-    let number = |text: &str, key: &str| -> Option<u64> {
-        text.split_whitespace()
-            .find_map(|token| token.strip_prefix(key))
-            .and_then(|value| value.trim_end_matches(')').parse().ok())
+/// The rows an `Index Only Scan` of `index` returned over all its loops, and its `Heap Fetches`,
+/// from a JSON plan. A plan without that scan is an error: the count must be index-only.
+pub fn parse_heap_fetches(plan: &Value, index: &str) -> Result<(u64, u64), String> {
+    fn find<'a>(node: &'a Value, index: &str) -> Option<&'a Value> {
+        if node["Node Type"] == "Index Only Scan" && node["Index Name"] == index {
+            return Some(node);
+        }
+        node["Plans"]
+            .as_array()?
+            .iter()
+            .find_map(|child| find(child, index))
+    }
+    let scan = find(&plan[0]["Plan"], index)
+        .ok_or_else(|| format!("the count of the board is not an index-only scan of {index}"))?;
+    let number = |key: &str| {
+        scan[key]
+            .as_f64()
+            .ok_or_else(|| format!("the plan has no {key}"))
     };
-    let rows = number(actual, "rows=").ok_or("the plan has no rows")?;
-    let loops = number(actual, "loops=").ok_or("the plan has no loops")?;
-    let fetches = plan[position + 1..]
-        .iter()
-        .find_map(|line| line.trim().strip_prefix("Heap Fetches:"))
-        .and_then(|value| value.trim().parse().ok())
-        .ok_or("the plan has no Heap Fetches")?;
-    Ok((rows * loops, fetches))
+    let rows = number("Actual Rows")? * number("Actual Loops")?;
+    Ok((rows as u64, number("Heap Fetches")? as u64))
 }
 
 /// Which operations a draw sequence produced, for tests.
@@ -652,6 +718,23 @@ mod tests {
     use ats_core::repo::applications::Cursor;
 
     use super::*;
+
+    #[test]
+    fn every_move_names_the_revision_it_was_drawn_from() {
+        let stages: [Uuid; 6] = std::array::from_fn(|index| Uuid::from_u128(index as u128 + 1));
+        let card = |stage, revision| Card {
+            application: Uuid::from_u128(9),
+            stage,
+            revision,
+        };
+        let single: serde_json::Value =
+            serde_json::from_str(&move_body(&stages, card(1, 3), 2)).unwrap();
+        assert_eq!(single["expected_revision"], 3);
+        let bulk: serde_json::Value =
+            serde_json::from_str(&bulk_move_body(&stages, &[card(0, 0), card(1, 7)], 2)).unwrap();
+        assert_eq!(bulk["items"][0]["expected_revision"], 0);
+        assert_eq!(bulk["items"][1]["expected_revision"], 7);
+    }
 
     #[test]
     fn a_cursor_decodes_with_the_api_decoder() {
@@ -680,22 +763,23 @@ mod tests {
 
     #[test]
     fn the_count_is_read_from_an_index_only_scan_plan() {
-        let plan: Vec<String> = [
-            "HashAggregate  (cost=1.00..2.00 rows=6 width=24) (actual time=100.0..100.1 rows=6 loops=1)",
-            "  ->  Index Only Scan using applications_board_idx on applications  (cost=0.42..4000.00 rows=120000 width=32) (actual time=0.03..60.00 rows=120000 loops=1)",
-            "        Index Cond: ((organization_id = 'x'::uuid) AND (job_id = 'y'::uuid))",
-            "        Heap Fetches: 1234",
-            "Planning Time: 0.1 ms",
-        ]
-        .iter()
-        .map(|line| (*line).to_owned())
-        .collect();
-        assert_eq!(parse_heap_fetches(&plan), Ok((120_000, 1_234)));
-    }
-
-    #[test]
-    fn a_plan_without_the_index_only_scan_is_refused() {
-        let plan = vec!["Seq Scan on applications  (actual time=1..2 rows=3 loops=1)".to_owned()];
-        assert!(parse_heap_fetches(&plan).is_err());
+        let plan = serde_json::json!([{ "Plan": {
+            "Node Type": "Nested Loop",
+            "Plans": [{
+                "Node Type": "Aggregate",
+                "Plans": [{
+                    "Node Type": "Index Only Scan",
+                    "Index Name": "applications_board_idx",
+                    "Actual Rows": 20000,
+                    "Actual Loops": 6,
+                    "Heap Fetches": 1234,
+                }],
+            }],
+        }}]);
+        assert_eq!(
+            parse_heap_fetches(&plan, "applications_board_idx"),
+            Ok((120_000, 1_234))
+        );
+        assert!(parse_heap_fetches(&plan, "applications_board_requested_idx").is_err());
     }
 }

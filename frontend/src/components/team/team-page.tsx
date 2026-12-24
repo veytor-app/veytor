@@ -17,6 +17,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useMe } from "@/lib/access";
+import { resolveLocale } from "@/lib/preferences";
 import {
   assignableOrgRoles,
   canManageRole,
@@ -340,7 +341,8 @@ export function TeamPage() {
   const [notice, setNotice] = useState<Notice | null>(null);
 
   const resend = useMutation({
-    mutationFn: (invitation: Invitation) => resendInvitation(queryClient, invitation.id),
+    mutationFn: (invitation: Invitation) =>
+      resendInvitation(queryClient, invitation.id, resolveLocale(i18n.resolvedLanguage ?? null)),
     onSuccess: (invitation) =>
       setNotice({ tone: "info", text: t("settings.team.notices.resent", { email: invitation.email }) }),
     onError: (error) =>
