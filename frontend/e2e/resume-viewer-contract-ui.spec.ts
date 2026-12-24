@@ -289,3 +289,46 @@ scenario("the application drawer shows the application's own resume", async ({ p
   await expect(page.getByTestId("resume-status")).toHaveAttribute("data-status", "failed");
   await openSpan(page);
 });
+
+scenario(
+  "a viewer opened on a pending parse shows the result, with repeated entries once each",
+  async ({ page, appLocale }) => {
+    await candidatePage(page, true);
+    const position = { title: "Engineer", employer: "Example", start: "2020-01", end: null };
+    const other = { ...position, title: "Analyst" };
+    const profile = (positions: (typeof position)[]): Schema["ResumeParse"]["profile"] => ({
+      location: { city: null, postal_code: null, country_code: null },
+      positions,
+      skills: [],
+      languages: [],
+      version: 1,
+    });
+    let done = false;
+    await page.route(
+      ({ pathname }) => pathname.endsWith(`/resume-parses/${parseId}`),
+      (route) =>
+        route.fulfill({
+          json: {
+            ...parse,
+            status: done ? "succeeded" : "pending",
+            source_text: done ? text : null,
+            pages: done ? parse.pages : [],
+            profile: profile(done ? [other] : [position, position, other]),
+          } satisfies Schema["ResumeParse"],
+        }),
+    );
+    await page.clock.install();
+    await page.goto(`/candidates/${ids.candidate}`);
+    await expect(page.getByTestId(`candidate-document-${ids.document}`)).toBeVisible();
+    await localize(page, appLocale);
+    await page.getByTestId("resume-view").click();
+    const viewer = page.getByTestId("resume-viewer");
+    const entries = viewer.getByTestId("resume-viewer-profile").getByRole("listitem");
+    await expect(viewer.getByTestId("resume-viewer-no-text")).toBeVisible();
+    await expect(entries).toHaveCount(3);
+    done = true;
+    await page.clock.runFor(4_000);
+    await expect(viewer.getByTestId("resume-viewer-page-1")).toContainText(text);
+    await expect(entries).toHaveCount(1);
+  },
+);

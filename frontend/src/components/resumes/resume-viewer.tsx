@@ -300,7 +300,7 @@ function useMonth() {
 
 function Profile({ parse }: { parse: ResumeParse }) {
   const { t } = useTranslation();
-  const window = useMonth();
+  const months = useMonth();
   const profile = parse.profile;
   if (!profile) {
     // The text shows either way; the profile is AI-derived and needs the consent (spec §4).
@@ -337,8 +337,9 @@ function Profile({ parse }: { parse: ResumeParse }) {
         </p>
       ) : null}
       <ProfileList title={t("candidates.resume.profile.positions")}>
-        {profile.positions.map((position) => (
-          <li key={`${position.title}-${position.employer}-${position.start}`} className="text-sm">
+        {profile.positions.map((position, index) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: model output can repeat an entry, and the list never reorders.
+          <li key={index} className="text-sm">
             <span className="block font-medium" {...USER_CONTENT}>
               {position.title}
             </span>
@@ -347,19 +348,21 @@ function Profile({ parse }: { parse: ResumeParse }) {
                 {position.employer}
               </span>
             ) : null}
-            <span className="text-muted-foreground font-mono text-xs tabular-nums">{window(position)}</span>
+            <span className="text-muted-foreground font-mono text-xs tabular-nums">{months(position)}</span>
           </li>
         ))}
       </ProfileList>
       <ProfileList title={t("candidates.resume.profile.skills")}>
-        {profile.skills.map((skill) => (
-          <li key={skill.name} className="text-sm">
+        {profile.skills.map((skill, index) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: model output can repeat an entry, and the list never reorders.
+          <li key={index} className="text-sm">
             <span className="block font-medium" {...USER_CONTENT}>
               {skill.name}
             </span>
-            {skill.windows.map((entry) => (
-              <span key={entry.start} className="text-muted-foreground block font-mono text-xs tabular-nums">
-                {window(entry)}
+            {skill.windows.map((entry, at) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: model output can repeat an entry, and the list never reorders.
+              <span key={at} className="text-muted-foreground block font-mono text-xs tabular-nums">
+                {months(entry)}
               </span>
             ))}
           </li>
@@ -367,8 +370,9 @@ function Profile({ parse }: { parse: ResumeParse }) {
       </ProfileList>
       {profile.languages.length > 0 ? (
         <ProfileList title={t("candidates.resume.profile.languages")}>
-          {profile.languages.map((language) => (
-            <li key={language.language} className="text-sm" {...USER_CONTENT}>
+          {profile.languages.map((language, index) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: model output can repeat an entry, and the list never reorders.
+            <li key={index} className="text-sm" {...USER_CONTENT}>
               {[language.language, language.level].filter(Boolean).join(" · ")}
             </li>
           ))}
