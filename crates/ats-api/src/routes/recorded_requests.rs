@@ -673,6 +673,7 @@ pub async fn confirm_portal_request(
                         .map(ConfiguredStore::store)
                         .as_deref(),
                     clock: state.clock.as_ref(),
+                    share_grant: None,
                 },
             )
             .await

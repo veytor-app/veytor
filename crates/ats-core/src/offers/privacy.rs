@@ -6,13 +6,13 @@ use crate::ids::JobOfferId;
 use crate::privacy::ExportAudience;
 use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject};
 use crate::privacy::registry::{
-    CandidateDataProvider, CandidateRef, CurrentKeys, ExportSection, PrivacyError,
+    CandidateDataProvider, CandidateRef, CurrentKeys, ExportSection, PrivacyError, Recipient,
 };
 use crate::repo;
 use crate::storage::{BoxFuture, ObjectKey};
 use crate::tenancy::TenantTx;
 
-use super::repository;
+use super::{SHARED_PROVENANCE, repository};
 
 pub(crate) struct Offers;
 
@@ -26,12 +26,13 @@ fn note(locale: &str) -> &'static str {
     .trim_end()
 }
 
-/// Lists the offers that were sent to the address the candidate has now, whose digest is
-/// `binding`. Without a binding nothing can be shown to match, so nothing is listed.
+/// Lists the offers that were sent to the address the candidate has now. Without a recipient
+/// nothing can be shown to match, so nothing is listed. An answer follows its own provenance:
+/// the share grant when one is named, else the address.
 async fn section(
     tx: &mut TenantTx,
     candidate: &CandidateRef,
-    binding: Option<&str>,
+    recipient: Option<Recipient<'_>>,
 ) -> Result<ExportSection, PrivacyError> {
     let rows = repository::for_candidate(
         tx,
@@ -44,6 +45,11 @@ async fn section(
     let answers = repository::answers(tx, &ids).await?;
     let mut offers = Vec::new();
     let mut withheld = false;
+    let binding = recipient.map(|recipient| recipient.binding);
+    let answered_by = recipient.and_then(|recipient| match recipient.share_grant {
+        Some(grant) => Some(format!("{SHARED_PROVENANCE}{grant}")),
+        None => binding.map(str::to_owned),
+    });
     // An offer is listed only once it was sent: what never reached the candidate can still change.
     for row in rows.iter().filter(|row| row.sent_at.is_some()) {
         if binding.is_none() || row.provenance_email_sha256.as_deref() != binding {
@@ -53,7 +59,8 @@ async fn section(
         // The answer and its evidence follow their own provenance: without it the offer
         // reads as unanswered.
         let answer = answers.iter().find(|answer| answer.id == row.id);
-        let shown = answer.filter(|answer| answer.answered_email_sha256.as_deref() == binding);
+        let shown = answer
+            .filter(|answer| answered_by.is_some() && answer.answered_email_sha256 == answered_by);
         withheld |= answer.is_some() && shown.is_none();
         offers.push(json!({
             "answer": shown.map(answer_json),
@@ -124,9 +131,9 @@ impl CandidateDataProvider for Offers {
         candidate: &'a CandidateRef,
         _audience: &'a ExportAudience,
         _current: &'a CurrentKeys,
-        binding: &'a str,
+        recipient: Recipient<'a>,
     ) -> BoxFuture<'a, Result<ExportSection, PrivacyError>> {
-        Box::pin(section(tx, candidate, Some(binding)))
+        Box::pin(section(tx, candidate, Some(recipient)))
     }
 
     fn erase<'a>(

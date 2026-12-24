@@ -14438,17 +14438,19 @@
       },
       "StaffExportRequest": {
         "additionalProperties": false,
-        "description": "Names the open export request this export completes.",
+        "description": "Names the open export request this export completes, and the share whose holder staff\nidentified.",
         "properties": {
           "privacy_request_id": {
             "description": "A request of this candidate that is `open`: staff recorded it, or an identity check\nreleased it. Without it, the export is stored as a new completed request.",
             "format": "uuid",
             "type": "string"
+          },
+          "share_grant_id": {
+            "description": "A share grant of this candidate, issued under the contact they have now. The export then\nlists the answers and signature evidence given through that share; without it, none that\nwas given through any share.",
+            "format": "uuid",
+            "type": "string"
           }
         },
-        "required": [
-          "privacy_request_id"
-        ],
         "type": "object"
       },
       "StageEntryAutomation": {
@@ -20791,7 +20793,7 @@
               }
             }
           },
-          "description": "Optional: the open request this export completes."
+          "description": "Optional: the open request this export completes, and a share grant."
         },
         "responses": {
           "200": {
@@ -20861,6 +20863,16 @@
               }
             },
             "description": "The candidate's personal data has been erased."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed: `share_grant_id` is not a share of this candidate under their current contact. Nothing was written."
           },
           "500": {
             "content": {

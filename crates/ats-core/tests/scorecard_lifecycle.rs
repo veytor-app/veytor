@@ -143,6 +143,7 @@ async fn panelist_cannot_read_peer_content_until_own_final_submission() {
             keys: &ats_core::testing::digest_keys(),
             store: None,
             clock: &ats_core::ai::SystemClock,
+            share_grant: None,
         },
     )
     .await
@@ -179,6 +180,7 @@ async fn panelist_cannot_read_peer_content_until_own_final_submission() {
             keys: &ats_core::testing::digest_keys(),
             store: None,
             clock: &clock,
+            share_grant: None,
         },
     )
     .await
@@ -266,6 +268,7 @@ async fn panelist_cannot_read_peer_content_until_own_final_submission() {
             keys: &ats_core::testing::digest_keys(),
             store: None,
             clock: &ats_core::ai::SystemClock,
+            share_grant: None,
         },
     )
     .await

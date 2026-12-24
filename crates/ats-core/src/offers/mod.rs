@@ -211,6 +211,25 @@ pub fn contact_binding(
     }
 }
 
+/// Whether `grant` is a share of this candidate made under the contact they have now (§7.16).
+/// The caller holds the candidate's row lock.
+pub async fn is_current_share_grant(
+    tx: &mut TenantTx,
+    keys: &DigestKeys,
+    candidate: &Candidate,
+    grant: uuid::Uuid,
+) -> Result<bool, DbError> {
+    let binding = contact_binding(keys, tx.organization_id(), candidate);
+    repository::grant_bound_to(
+        tx,
+        candidate.business_unit_id,
+        candidate.id,
+        grant,
+        &binding,
+    )
+    .await
+}
+
 /// The shared form of a link provenance (§7.16): no digest begins with it.
 pub(crate) const SHARED_PROVENANCE: &str = "shared:";
 

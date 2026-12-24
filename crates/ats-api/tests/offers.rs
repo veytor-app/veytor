@@ -3132,6 +3132,29 @@ impl World {
         (offer, token, state)
     }
 
+    /// Past the read window, no answer may tell that the offer was answered.
+    async fn assert_answers_refused_as_the_read(&self, token: &str, state: &Value) {
+        // The request's own path and trace aside, the body is the read's.
+        let refusal_of = |response: &TestResponse| {
+            let mut problem = assert_problem(response, 400, "invalid-token");
+            let fields = problem.as_object_mut().unwrap();
+            fields.remove("instance");
+            fields.remove("trace_id");
+            problem
+        };
+        let read = refusal_of(&self.read_offer(token).await);
+        let mut other = signature(state);
+        other["signature_name"] = json!("Someone Else");
+        for (operation, body) in [
+            ("accept", signature(state)),
+            ("accept", other),
+            ("decline", refusal()),
+        ] {
+            let response = self.answer(token, operation, &body).await;
+            assert_eq!(refusal_of(&response), read, "{operation}");
+        }
+    }
+
     /// Everything an answer writes.
     async fn answer_state(&self) -> Vec<String> {
         let mut rows = self.dispatch_state().await;
@@ -3303,7 +3326,9 @@ async fn an_accept_signs_fills_hires_and_tells_everyone_once() {
         .app
         .clock
         .advance(std::time::Duration::from_secs(30 * 24 * 3600 + 1));
-    assert_problem(&world.read_offer(&token).await, 400, "invalid-token");
+    world
+        .assert_answers_refused_as_the_read(&token, &state)
+        .await;
 }
 
 #[tokio::test]
@@ -3411,7 +3436,7 @@ async fn a_decline_records_the_reason_and_moves_nothing() {
     let mail = Mail::new().await;
     let world = &mail.world;
     let applied = world.apply().await;
-    let (offer, token, _) = world.open_offer(&applied, 0).await;
+    let (offer, token, state) = world.open_offer(&applied, 0).await;
     let before = world.application(&applied).await;
 
     let declined = assert_status(&world.answer(&token, "decline", &refusal()).await, 200);
@@ -3451,6 +3476,14 @@ async fn a_decline_records_the_reason_and_moves_nothing() {
     for export in world.exports(&applied.candidate, true).await {
         assert!(export.text.contains("note-canary"), "{}", export.text);
     }
+
+    world
+        .app
+        .clock
+        .advance(std::time::Duration::from_secs(30 * 24 * 3600 + 1));
+    world
+        .assert_answers_refused_as_the_read(&token, &state)
+        .await;
 }
 
 /// Each step of the accept is made to fail in the database; nothing of the accept stays.
@@ -4020,4 +4053,57 @@ async fn an_enrolled_phone_is_refused_a_phone_share_and_signs_a_plain_one() {
         world.column(&offer, "answer_proof").await.unwrap(),
         "staff_statement"
     );
+}
+
+#[tokio::test]
+async fn an_answer_through_a_share_is_exported_only_for_its_grant() {
+    let world = World::new().await;
+    let applied = world.apply_with(json!({ "phone": "+15125550101" })).await;
+    let offer = world.sent(&applied, 0).await;
+    world.share_token(&offer).await;
+    let first = world.column(&offer, "share_grant_id").await.unwrap();
+    let token = world.share_token(&offer).await;
+    let second = world.column(&offer, "share_grant_id").await.unwrap();
+    let state = world.state(&token).await;
+    let mut body = signature(&state);
+    body["signature_name"] = json!("Signer Canary");
+    assert_status(&world.answer(&token, "accept", &body).await, 200);
+
+    let other = world.apply_with(json!({ "phone": "+15125550102" })).await;
+    let other_offer = world.sent(&other, 1).await;
+    world.share_token(&other_offer).await;
+    let foreign = world.column(&other_offer, "share_grant_id").await.unwrap();
+
+    let path = format!("{}/candidates/{}/export", world.base(), applied.candidate);
+    let owner = &world.owner.token;
+    let export = |body: Option<Value>| world.call(owner, "POST", &path, body);
+
+    let granted = export(Some(json!({ "share_grant_id": second }))).await;
+    assert_status(&granted, 200);
+    for present in ["Signer Canary", "agent-canary"] {
+        assert!(granted.text.contains(present), "{}", granted.text);
+    }
+    for body in [Some(json!({ "share_grant_id": first })), None] {
+        let withheld = export(body).await;
+        let document = assert_status(&withheld, 200);
+        assert_eq!(document["offers_status"], "partial");
+        assert_eq!(document["offers"][0]["answer"], Value::Null);
+        for absent in ["Signer Canary", "agent-canary"] {
+            assert!(!withheld.text.contains(absent), "{}", withheld.text);
+        }
+    }
+
+    let requests = "SELECT count(*)::text FROM privacy_requests";
+    let before = world.scalar(requests).await;
+    let refused = export(Some(json!({ "share_grant_id": foreign }))).await;
+    assert_problem(&refused, 422, "validation-failed");
+    assert!(refused.text.contains("/share_grant_id"), "{}", refused.text);
+    assert_eq!(world.scalar(requests).await, before);
+
+    world
+        .change_contact(owner, &applied, json!({ "phone": "+15125550103" }))
+        .await;
+    let stale = export(Some(json!({ "share_grant_id": second }))).await;
+    assert_problem(&stale, 422, "validation-failed");
+    assert_eq!(world.scalar(requests).await, before);
 }
