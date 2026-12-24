@@ -234,6 +234,8 @@ impl Hooks<'_> {
                 self.enqueue(tx, unit, candidate, parse).await?;
             }
         }
+        // The documents that are eligible changed, and the talent profile is built from them.
+        crate::talent::enqueue_refresh(tx, unit, candidate).await?;
         self.consent_withdrawn(tx, unit, candidate).await
     }
 

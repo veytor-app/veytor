@@ -59,6 +59,8 @@ const CACHE_BATCH: i64 = 1_000;
 pub const DEFAULT_REPAIR_BATCH: u32 = 2_000;
 
 const EMBED_PURPOSE: &str = "talent.embed";
+/// The tries of the transaction that ends a dispatched call.
+const FINALIZE_TRIES: u32 = 5;
 
 /// The job could not finish and the queue runs it again. Fixed text: it is logged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -256,8 +258,8 @@ impl TalentJobs {
         .await
     }
 
-    /// The latest parse of an eligible document, when it succeeded under the active `ai_scoring`
-    /// grant, and everything a profile is computed from.
+    /// The latest succeeded parse of an eligible document under the active `ai_scoring` grant (by
+    /// receipt, then creation: §5.1), and everything a profile is computed from.
     async fn sources(
         &self,
         tx: &mut TenantTx,
@@ -270,28 +272,24 @@ impl TalentJobs {
             .map(|document| document.id)
             .collect();
         let Some(row) = sqlx::query(&tenant_sql(
-            "SELECT id, status, consent_grant_id, source_text,
-                 parsed_profile_json::text AS profile, to_char(received_on, 'YYYY-MM') AS received
+            "SELECT id, source_text, parsed_profile_json::text AS profile,
+                 to_char(received_on, 'YYYY-MM') AS received
              FROM resume_parses
              WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
-               AND document_id = ANY($4)
-             ORDER BY created_at DESC, id DESC
+               AND document_id = ANY($4) AND status = 'succeeded' AND consent_grant_id = $5
+             ORDER BY received_on DESC, created_at DESC, id DESC
              LIMIT 1",
         ))
         .bind(tx.organization_id().as_uuid())
         .bind(holder.business_unit_id.as_uuid())
         .bind(holder.id.as_uuid())
         .bind(&documents)
+        .bind(ai_grant.as_uuid())
         .fetch_optional(tx.conn())
         .await?
         else {
             return Ok(None);
         };
-        if row.try_get::<&str, _>("status")? != "succeeded"
-            || row.try_get::<Option<Uuid>, _>("consent_grant_id")? != Some(ai_grant.as_uuid())
-        {
-            return Ok(None);
-        }
         let parse_id: Uuid = row.try_get("id")?;
         let unreadable = || DbError::Query("a parse holds no readable profile".into());
         let parse: ParsedProfile = serde_json::from_str(
@@ -305,7 +303,15 @@ impl TalentJobs {
         let inputs =
             sanitize::profile(&parse, source_text.as_deref().unwrap_or_default(), received);
         let text_config = TextConfig::for_locale(holder.locale.as_str());
-        let location = self.locate(holder, &parse);
+        let unit_country: String = sqlx::query_scalar(&tenant_sql(
+            "SELECT country_code FROM business_units
+             WHERE /*tenant*/organization_id = $1 AND id = $2",
+        ))
+        .bind(tx.organization_id().as_uuid())
+        .bind(holder.business_unit_id.as_uuid())
+        .fetch_one(tx.conn())
+        .await?;
+        let location = self.locate(holder, &parse, CountryCode::parse(&unit_country));
         let coordinate = |value: Option<f64>| value.map_or_else(String::new, |v| v.to_string());
         let digest = digest_of(&[
             &INDEX_VERSION.to_be_bytes(),
@@ -336,23 +342,30 @@ impl TalentJobs {
         }))
     }
 
-    /// The candidate's own postal code, else the one of the resume (resume matching spec §6.5).
-    fn locate(&self, holder: &Candidate, parse: &ParsedProfile) -> Location {
+    /// The candidate's own postal code, else the one of the resume (resume matching spec §6.5). The
+    /// unit's country reads a code that has no other one, as the distance on the card does.
+    fn locate(
+        &self,
+        holder: &Candidate,
+        parse: &ParsedProfile,
+        unit_country: Option<CountryCode>,
+    ) -> Location {
         let resume_country = parse
             .location
             .country_code
             .as_deref()
             .and_then(CountryCode::parse);
-        let found = match (holder.postal_code.as_deref(), holder.country) {
-            (Some(code), Some(country)) => self
-                .geocoder
-                .locate(country, code)
+        let found = match holder.postal_code.as_deref() {
+            Some(code) => holder
+                .country
+                .or(unit_country)
+                .and_then(|country| self.geocoder.locate(country, code))
                 .map(|at| (at, LocationSource::Candidate)),
-            _ => parse
+            None => parse
                 .location
                 .postal_code
                 .as_deref()
-                .zip(resume_country.or(holder.country))
+                .zip(resume_country.or(holder.country).or(unit_country))
                 .and_then(|(code, country)| self.geocoder.locate(country, code))
                 .map(|at| (at, LocationSource::Resume)),
         };
@@ -367,8 +380,8 @@ impl TalentJobs {
         }
     }
 
-    /// Rebuilds one candidate's profile (§6.1 step 2). A candidate who is not in the pool, or has
-    /// no succeeded parse, changes nothing.
+    /// Rebuilds one candidate's profile (§6.1 step 2). A candidate who is not in the pool changes
+    /// nothing; one with no usable parse keeps no profile (§6.1 step 3).
     pub async fn refresh(&self, input: RefreshInput) -> Result<(), Retry> {
         let organization = OrganizationId::from_uuid(input.organization_id);
         let unit = BusinessUnitId::from_uuid(input.business_unit_id);
@@ -386,7 +399,8 @@ impl TalentJobs {
             .sources(&mut tx, &holder, grants.ai.consent_id())
             .await?
         else {
-            return Ok(());
+            tx.commit().await?;
+            return self.remove_unsourced(organization, unit, candidate).await;
         };
         let stored = stored_profile(&mut tx, unit, candidate).await?;
         let configuration = match &self.ai {
@@ -471,19 +485,78 @@ impl TalentJobs {
             .await;
         let answer = match outcome {
             Ok(embeddings) => Answer::Embedded(Box::new(embeddings), text_digest),
-            // No embedding is not a failure (§6.1 step 4).
+            // No embedding is not a failure (§6.1 step 4). What was sent is recorded all the same.
             Err(CandidateCallError::AttemptRefused { reason, sent }) => match reason {
-                RefusalReason::Consent | RefusalReason::Feature(_) => Answer::Refused(sent),
-                RefusalReason::Superseded => Answer::None,
+                RefusalReason::Consent | RefusalReason::Feature(_) => Answer::Failed {
+                    code: "attempt_refused",
+                    dispatched: !sent.is_empty(),
+                    sent,
+                },
+                RefusalReason::Superseded => Answer::Superseded(sent),
             },
+            Err(CandidateCallError::AfterDispatch { sent, .. }) => Answer::failed(sent),
+            Err(CandidateCallError::AuthorizationUnavailable { sent }) => Answer::failed(sent),
+            Err(CandidateCallError::AccountingUnavailable { sent }) => Answer::failed(sent),
             Err(CandidateCallError::Llm(LlmError::Storage(_))) => {
                 self.release(organization, call.claim).await?;
                 return Err(Retry);
             }
             Err(_) => Answer::None,
         };
-        self.commit(input, &prepared, Some((call.claim, answer)))
-            .await
+        self.finish(input, &prepared, call.claim, &answer).await
+    }
+
+    /// Stores the result of a call. A call that was dispatched is never made again because this
+    /// failed: the same result is committed again here, and one that still cannot be is left.
+    async fn finish(
+        &self,
+        input: RefreshInput,
+        prepared: &Prepared,
+        claim: Uuid,
+        answer: &Answer,
+    ) -> Result<(), Retry> {
+        for tries in 1..=FINALIZE_TRIES {
+            match self.commit(input, prepared, Some((claim, answer))).await {
+                Ok(()) => return Ok(()),
+                Err(_) if tries < FINALIZE_TRIES => {
+                    let jitter = u64::from(Uuid::new_v4().as_bytes()[0]);
+                    tokio::time::sleep(Duration::from_millis(100 * u64::from(tries) + jitter))
+                        .await;
+                }
+                Err(error) if !answer.dispatched() => return Err(error),
+                Err(_) => tracing::error!(
+                    parse_id = %prepared.parse,
+                    "a dispatched profile embedding could not be finalized"
+                ),
+            }
+        }
+        Ok(())
+    }
+
+    /// Deletes the profile of a candidate who has no parse to build one from, looking again under
+    /// the candidate's row.
+    async fn remove_unsourced(
+        &self,
+        organization: OrganizationId,
+        unit: BusinessUnitId,
+        candidate: CandidateId,
+    ) -> Result<(), Retry> {
+        let mut tx = self.begin(organization).await?;
+        let Some(holder) = repo::candidates::get_for_update(&mut tx, unit, candidate).await? else {
+            return Ok(());
+        };
+        let Some(grants) = both(&mut tx, unit, candidate, self.clock.now()).await? else {
+            return Ok(());
+        };
+        if self
+            .sources(&mut tx, &holder, grants.ai.consent_id())
+            .await?
+            .is_none()
+        {
+            delete_profile(&mut tx, unit, candidate).await?;
+        }
+        tx.commit().await?;
+        Ok(())
     }
 
     /// The lease on the provider call of one input; `None` while another refresh holds it.
@@ -530,7 +603,7 @@ impl TalentJobs {
         &self,
         input: RefreshInput,
         prepared: &Prepared,
-        called: Option<(Uuid, Answer)>,
+        called: Option<(Uuid, &Answer)>,
     ) -> Result<(), Retry> {
         let organization = OrganizationId::from_uuid(input.organization_id);
         let unit = BusinessUnitId::from_uuid(input.business_unit_id);
@@ -545,10 +618,22 @@ impl TalentJobs {
         let answer = match called {
             Some((claim, answer)) => {
                 release_in(&mut tx, claim).await?;
+                // One outcome per call, also when a commit whose reply was lost is tried again.
+                if answer.dispatched()
+                    && !claim_call(&mut tx, prepared.parse, &call_key(claim), now).await?
+                {
+                    return Ok(());
+                }
                 answer
             }
-            None => Answer::None,
+            None => &Answer::None,
         };
+        let call = called.map(|(claim, answer)| DispatchedCall {
+            parse_id: prepared.parse,
+            attempt_key: call_key(claim),
+            usage_record_ids: answer.sent().to_vec(),
+        });
+        let dispatched = call.filter(|_| answer.dispatched());
         let pool_kept = pool
             .as_ref()
             .is_some_and(|proof| proof.consent_id() == prepared.grants.pool);
@@ -556,7 +641,7 @@ impl TalentJobs {
             .as_ref()
             .is_some_and(|proof| proof.consent_id() == prepared.grants.ai);
         let (Some(pool), Some(ai), true) = (pool, ai, pool_kept && ai_kept) else {
-            if !answer.sent().is_empty() {
+            if let Some(call) = dispatched {
                 let (purpose, began) = if pool_kept {
                     (Purpose::AiScoring, prepared.grants.ai)
                 } else {
@@ -570,7 +655,7 @@ impl TalentJobs {
                     feature: ai_audit::TALENT_PROFILE_FEATURE,
                     consent_id: began,
                     latest_consent_id: latest,
-                    call: Some(answer.call(prepared.parse)),
+                    call: Some(call),
                 };
                 record(&mut tx, unit, candidate, event, now).await?;
             }
@@ -583,7 +668,7 @@ impl TalentJobs {
             .sources(&mut tx, &holder, grants.ai.consent_id())
             .await?
             .filter(|sources| sources.digest == prepared.digest);
-        let fenced = match &answer {
+        let fenced = match answer {
             Answer::Embedded(embeddings, _) => {
                 let ai = self.ai.as_ref().ok_or(Retry)?;
                 ai.credentials
@@ -597,12 +682,21 @@ impl TalentJobs {
             }
             _ => true,
         };
+        if sources.is_none() {
+            // The inputs changed, or nothing is left to build a profile from.
+            let current = self
+                .sources(&mut tx, &holder, grants.ai.consent_id())
+                .await?;
+            if current.is_none() {
+                delete_profile(&mut tx, unit, candidate).await?;
+            }
+        }
         let Some(sources) = sources.filter(|_| fenced) else {
-            if !answer.sent().is_empty() {
+            if let Some(call) = dispatched {
                 let event = AuditEvent::AiDiscardedSuperseded {
                     purpose: Purpose::AiScoring,
                     feature: ai_audit::TALENT_PROFILE_FEATURE,
-                    call: answer.call(prepared.parse),
+                    call,
                 };
                 record(&mut tx, unit, candidate, event, now).await?;
             }
@@ -631,7 +725,25 @@ impl TalentJobs {
         .bind(grants.ai.consent_id().as_uuid())
         .execute(tx.conn())
         .await?;
-        if let Answer::Embedded(embeddings, digest) = &answer {
+        let unused = match answer {
+            Answer::Failed { code, .. } => dispatched.map(|call| AuditEvent::AiFailedAfterCall {
+                feature: ai_audit::TALENT_PROFILE_FEATURE,
+                failure_code: code,
+                provider: None,
+                model: None,
+                call,
+            }),
+            Answer::Superseded(_) => dispatched.map(|call| AuditEvent::AiDiscardedSuperseded {
+                purpose: Purpose::AiScoring,
+                feature: ai_audit::TALENT_PROFILE_FEATURE,
+                call,
+            }),
+            Answer::None | Answer::Embedded(..) => None,
+        };
+        if let Some(event) = unused {
+            record(&mut tx, unit, candidate, event, now).await?;
+        }
+        if let Answer::Embedded(embeddings, digest) = answer {
             store_embedding(
                 &mut tx, unit, candidate, profile, &grants, embeddings, digest,
             )
@@ -961,29 +1073,91 @@ impl TalentJobs {
 
 /// What a refresh's provider call gave.
 enum Answer {
-    /// No call was made, or it gave no embedding.
+    /// No call was made, or nothing left for the provider.
     None,
-    /// An attempt was refused because consent ended; the usage records of what was sent before.
-    Refused(Vec<Uuid>),
+    /// The call gave no embedding. `sent` is empty all the same when the first request's usage
+    /// record could not be written.
+    Failed {
+        code: &'static str,
+        sent: Vec<Uuid>,
+        dispatched: bool,
+    },
+    /// The account changed between two attempts.
+    Superseded(Vec<Uuid>),
     Embedded(Box<CandidateEmbeddings>, [u8; 32]),
 }
 
 impl Answer {
+    /// A call that failed after it was sent.
+    fn failed(sent: Vec<Uuid>) -> Self {
+        Self::Failed {
+            code: "provider_error",
+            sent,
+            dispatched: true,
+        }
+    }
+
     fn sent(&self) -> &[Uuid] {
         match self {
             Self::None => &[],
-            Self::Refused(sent) => sent,
+            Self::Failed { sent, .. } | Self::Superseded(sent) => sent,
             Self::Embedded(embeddings, _) => &embeddings.sent,
         }
     }
 
-    fn call(&self, parse: Uuid) -> DispatchedCall {
-        DispatchedCall {
-            parse_id: parse,
-            attempt_key: EMBED_PURPOSE.to_owned(),
-            usage_record_ids: self.sent().to_vec(),
+    fn dispatched(&self) -> bool {
+        match self {
+            Self::None => false,
+            Self::Failed { dispatched, .. } => *dispatched,
+            Self::Superseded(sent) => !sent.is_empty(),
+            Self::Embedded(..) => true,
         }
     }
+}
+
+/// The key of one provider call: the claim it was made under.
+fn call_key(claim: Uuid) -> String {
+    format!("{EMBED_PURPOSE}:{claim}")
+}
+
+/// Takes the outcome of one call; `false` when it has one already.
+async fn claim_call(
+    tx: &mut TenantTx,
+    parse: Uuid,
+    key: &str,
+    now: Timestamp,
+) -> Result<bool, DbError> {
+    let inserted = sqlx::query(
+        "INSERT INTO ai_call_finalizations (organization_id, subject_kind, subject_id,
+             call_attempt_key, created_at)
+         VALUES ($1, 'resume_parse', $2, $3, to_timestamp($4::float8 / 1000000))
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(tx.organization_id().as_uuid())
+    .bind(parse)
+    .bind(key)
+    .bind(now.as_microsecond() as f64)
+    .execute(tx.conn())
+    .await?;
+    Ok(inserted.rows_affected() == 1)
+}
+
+/// Removes a candidate's profile; its embedding goes with it.
+async fn delete_profile(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+) -> Result<(), DbError> {
+    sqlx::query(&tenant_sql(
+        "DELETE FROM talent_profiles
+         WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3",
+    ))
+    .bind(tx.organization_id().as_uuid())
+    .bind(unit.as_uuid())
+    .bind(candidate.as_uuid())
+    .execute(tx.conn())
+    .await?;
+    Ok(())
 }
 
 async fn record(
