@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { buildUrl, isApiError } from "@/lib/api-client";
-import { refreshActive } from "@/lib/background-reads";
+import { readAfter, refreshActive } from "@/lib/background-reads";
 import { bindToIdentity } from "@/lib/session";
 
 import { pipelineKey } from "./api";
@@ -39,6 +39,9 @@ const EVENT_KINDS = [...Object.keys(DATA_EVENTS), "resync", "delayed", "live", "
 
 /** The fallback poll while the board is not live (spec §7.10): every 15 seconds. */
 export const POLL_INTERVAL_MS = 15_000;
+
+/** How many polls wait for a running refresh before one gives it up as hung and starts again. */
+const HUNG_REFRESH_POLLS = 8;
 
 /**
  * The stream's URL for a board, after the position the board read covered. The ids are opaque:
@@ -99,6 +102,7 @@ export function useBoardLive({
   const [denied, setDenied] = useState<number>();
   const running = useRef<symbol | null>(null);
   const queued = useRef(false);
+  const waited = useRef(0);
   const refresh = useCallback(
     async (event?: LiveEvent) => {
       // Coalesce moves, but never wait for an old snapshot when an erasure
@@ -128,6 +132,7 @@ export function useBoardLive({
       try {
         do {
           queued.current = false;
+          waited.current = 0;
           const reads = [read("board", job)];
           const data = change?.data;
           // Panel and submission events can name an earlier stage. A filtered card
@@ -203,8 +208,10 @@ export function useBoardLive({
 
   // A failed subscription retry can coincide with the fallback timer or a
   // focus read. Leave that snapshot in flight, including optimistic moves.
+  // A running refresh reads once more instead, so a retry never restarts its slow columns.
   const fallback = useCallback(() => {
-    if (!client.isFetching({ queryKey: [...pipelineKey(unit), "board", job] })) void refresh();
+    if (running.current) queued.current = true;
+    else if (!client.isFetching({ queryKey: [...pipelineKey(unit), "board", job] })) void refresh();
   }, [client, job, refresh, unit]);
 
   useEffect(() => {
@@ -282,15 +289,30 @@ export function useBoardLive({
 
   useEffect(() => {
     if (checking || state === "ended" || (!failed && state !== "delayed" && state !== "closed")) return;
-    const timer = setInterval(() => {
+    const poll = () => {
       if (holdRef.current()) {
         held.current.push({ kind: "resync", id: "", data: null });
         return;
       }
-      fallback();
-    }, POLL_INTERVAL_MS);
+      // Reading again now would restart a column slower than the poll, for ever. The running
+      // refresh reads once more when all of its reads have settled.
+      if (running.current && ++waited.current < HUNG_REFRESH_POLLS) {
+        queued.current = true;
+        return;
+      }
+      const reading = running.current
+        ? undefined
+        : client
+            .getQueryCache()
+            .findAll({ queryKey: [...pipelineKey(unit), "board", job], type: "active" })
+            .find((query) => query.state.fetchStatus !== "idle");
+      // The read in flight can be older than what this poll came for.
+      if (reading) readAfter(reading, poll);
+      else void refresh();
+    };
+    const timer = setInterval(poll, POLL_INTERVAL_MS);
     return () => clearInterval(timer);
-  }, [checking, failed, fallback, state]);
+  }, [checking, client, failed, job, refresh, state, unit]);
 
   return { state: failed && state === "live" ? ("delayed" as const) : state, flush, denied };
 }
