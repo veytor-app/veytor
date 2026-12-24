@@ -21,7 +21,7 @@ use crate::candidates::identity::DigestKeys;
 use crate::db::DbError;
 use crate::ids::{BusinessUnitId, JobId};
 use crate::repo::tenant_sql;
-use crate::resumes::location::under_keys;
+use crate::resumes::location::under_current_key;
 use crate::tenancy::TenantTx;
 
 /// The documents whose eligibility depends on an address the candidate may no longer hold.
@@ -633,7 +633,7 @@ async fn inputs(
         }
         let email: Option<String> = row.try_get("email")?;
         let phone: Option<String> = row.try_get("phone")?;
-        if !under_keys(keys, organization, email.as_deref(), phone.as_deref(), &row)? {
+        if !under_current_key(keys, organization, email.as_deref(), phone.as_deref(), &row)? {
             previous.push(row.try_get("id")?);
         }
     }
