@@ -192,18 +192,22 @@ test("an offer needs the approver's decision on the revision they read", async (
       await expect(page.getByTestId("offer-editor")).toHaveCount(0);
       await expect(page.getByTestId("offer-approvers")).toHaveCount(0);
 
-      // Leave an approved offer for the list below, decided by the owner.
-      const ownerId = (await (await page.request.get(new URL("v1/me", app.monitor.apiBase).toString())).json()).user.id;
+      // Leave an approved offer for the list below, decided by a replacement approver.
+      const backup = await owner.createUser("offer-backup", "member", [
+        { business_unit_id: unit, role: "hiring_manager" },
+      ]);
       const patched = await page.request.patch(url(""), {
         headers: { Origin: origin },
-        data: { approver_user_ids: [ownerId] },
+        data: { approver_user_ids: [backup.id] },
       });
       expect(patched.status()).toBe(200);
       await openDrawer();
       await page.getByTestId("offer-submit").click();
       await expect(status(page)).toHaveAttribute("data-status", "pending_approver");
-      await page.getByTestId("offer-approve").click();
-      await expect(status(page)).toHaveAttribute("data-status", "approved");
+      await signInAs(approverPage, origin, backup);
+      await openFromMyApprovals();
+      await approverPage.getByTestId("offer-approve").click();
+      await expect(status(approverPage)).toHaveAttribute("data-status", "approved");
     });
 
     await test.step("the offers list filters by status and a stale page shows the current one", async () => {
