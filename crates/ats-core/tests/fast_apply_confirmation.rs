@@ -873,6 +873,11 @@ async fn move_to_interview(fixture: &Fixture, from: Uuid) {
 }
 
 async fn move_application(fixture: &Fixture, application: Uuid, from: Uuid) {
+    let revision: i64 = fixture
+        .scalar(&format!(
+            "SELECT revision FROM applications WHERE id = '{application}'"
+        ))
+        .await;
     let mut tx = testing::tenant_tx(&fixture.pool, fixture.org).await;
     applications::move_stage(
         &mut tx,
@@ -883,6 +888,7 @@ async fn move_application(fixture: &Fixture, application: Uuid, from: Uuid) {
             items: vec![MoveItem {
                 application: ApplicationId::from_uuid(application),
                 from_stage: PipelineStageId::from_uuid(from),
+                expected_revision: revision,
             }],
             moved_by: CreatedBy::User(fixture.actor),
             trace_id: None,

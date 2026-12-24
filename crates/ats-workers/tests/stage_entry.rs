@@ -169,6 +169,7 @@ async fn deliver_transition(maximum: bool) {
             items: vec![applications::MoveItem {
                 application: ApplicationId::from_uuid(fixture.application_id),
                 from_stage: PipelineStageId::from_uuid(fixture.applied_stage_id),
+                expected_revision: 0,
             }],
             moved_by: CreatedBy::User(owner),
             trace_id: None,

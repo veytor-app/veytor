@@ -108,6 +108,7 @@ function card(applicationId: string, candidateId: string, stageId: string, enter
       anonymized: false,
     },
     stage_id: stageId,
+    revision: 0,
     stage_entered_at: enteredAt,
     created_at: enteredAt,
     scorecards: { requested: 0, submitted: 0 },
@@ -173,6 +174,7 @@ export function pipelineFixture(applicationCount = 1, screeningCount = 0) {
     const moved = {
       ...app,
       stage_id: target,
+      revision: app.revision + 1,
       stage_entered_at: movedAt,
       history: [transition(app.stage_id, target, bulkMove, movedAt), ...app.history],
     };
@@ -363,8 +365,12 @@ export function pipelineFixture(applicationCount = 1, screeningCount = 0) {
       for (const item of body.items) {
         const app = applications.get(item.application_id);
         if (!app) return problem(422, "validation-failed");
-        if (app.stage_id === target.id || app.stage_id !== item.from_stage_id) {
-          stale.push({ application_id: app.id, current_stage_id: app.stage_id });
+        if (
+          app.stage_id === target.id ||
+          app.stage_id !== item.from_stage_id ||
+          app.revision !== item.expected_revision
+        ) {
+          stale.push({ application_id: app.id, current_stage_id: app.stage_id, revision: app.revision });
         }
         moving.push(app);
       }
@@ -399,8 +405,8 @@ export function pipelineFixture(applicationCount = 1, screeningCount = 0) {
         const target = stages.find((stage) => stage.id === body.to_stage_id);
         if (!target || body.from_stage_id === target.id) return problem(422, "validation-failed");
         if (target.archived_at !== null) return problem(409, "pipeline-conflict");
-        if (app.stage_id !== body.from_stage_id) {
-          return problem(409, "stage-conflict", { current_stage_id: app.stage_id });
+        if (app.stage_id !== body.from_stage_id || app.revision !== body.expected_revision) {
+          return problem(409, "stage-conflict", { current_stage_id: app.stage_id, revision: app.revision });
         }
         return Response.json(move(app, target.id, null, tick()));
       }

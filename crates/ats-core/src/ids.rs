@@ -49,6 +49,10 @@ impl From<Uuid> for StageAutomationRunId {
 }
 
 typed_ids! {
+    /// An offer of employment to the candidate of one application.
+    JobOfferId;
+    /// One approver's row for one submitted revision of an offer.
+    OfferApprovalId;
     /// The searchable profile of one candidate in the talent pool.
     TalentProfileId;
     /// One automatic rediscovery run of a job.
