@@ -89,19 +89,22 @@ export function offerBody(form: OfferForm): FormResult {
   };
 }
 
+const MONEY_FIELDS: readonly OfferField[] = ["currency", "salary_period", ...AMOUNT_FIELDS];
+
 /**
  * The `PATCH` body: only what the user changed since the editor opened. The server rebuilds an
  * untouched default letter from the terms only when `letter_body` is absent, and an unchanged field
- * must not overwrite another user's edit.
+ * must not overwrite another user's edit. Money is one group: an amount alone would take the currency
+ * and period the offer holds by then, which the user may never have seen.
  */
 export function offerPatch(initial: OfferForm, form: OfferForm): FormResult {
   const result = offerBody(form);
   if (!result.ok) return result;
+  const moneyChanged = MONEY_FIELDS.some((field) => form[field] !== initial[field]);
   const changed = (field: OfferField) => {
+    if (MONEY_FIELDS.includes(field)) return moneyChanged;
     if (field === "approver_user_ids") return [...form[field]].sort().join() !== [...initial[field]].sort().join();
-    // The same amount means other minor units in another currency.
-    const amount = (AMOUNT_FIELDS as readonly string[]).includes(field);
-    return form[field] !== initial[field] || (amount && form.currency !== initial.currency);
+    return form[field] !== initial[field];
   };
   const body = Object.fromEntries(Object.entries(result.body).filter(([field]) => changed(field as OfferField)));
   return { ok: true, body };
