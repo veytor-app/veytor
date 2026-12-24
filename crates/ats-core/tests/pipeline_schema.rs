@@ -412,12 +412,32 @@ async fn board_and_search_indexes_match_the_storage_contract() {
         ),
         "{referral}"
     );
+    // It replaces the unique index on the job and the candidate, so a move writes as many
+    // indexes as before (ADR 0008 section 6).
+    let job_candidate = &indexes
+        .iter()
+        .find(|(index, _)| index == "applications_job_candidate_key")
+        .unwrap()
+        .1;
+    assert!(
+        job_candidate.ends_with(
+            "USING btree (organization_id, business_unit_id, job_id, candidate_id) \
+             INCLUDE (current_stage_id, stage_entered_at, id)"
+        ),
+        "{job_candidate}"
+    );
+    assert!(
+        job_candidate.starts_with("CREATE UNIQUE INDEX"),
+        "{job_candidate}"
+    );
     let search_index: String = sqlx::query_scalar(
         "SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'candidates_search_idx'",
     ).fetch_one(&pool).await.unwrap();
-    assert!(search_index.ends_with(
-        "USING gin (organization_id, business_unit_id, talvoro_candidate_search_key(full_name, email) gin_trgm_ops)"
-    ), "{search_index}");
+    assert!(
+        search_index
+            .ends_with("USING gin (organization_id, business_unit_id, search_key gin_trgm_ops)"),
+        "{search_index}"
+    );
     for search in ["JOS\u{c9}", "Jos\u{e9}", "Jose\u{301}", "jose"] {
         let folded: String = sqlx::query_scalar("SELECT talvoro_search_fold($1)")
             .bind(search)
