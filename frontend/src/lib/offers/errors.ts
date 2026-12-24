@@ -7,6 +7,7 @@ const PREFIX = "urn:talvoro:problem:";
 const PROBLEMS: Readonly<Record<string, ParseKeys>> = {
   "offer-state-conflict": "offers.errors.stateConflict",
   "offer-recipient-changed": "offers.errors.recipientChanged",
+  "recipient-change-needs-user": "offers.errors.recipientChangeNeedsUser",
   "offer-exists": "offers.errors.exists",
   "offer-not-ready": "offers.errors.notReady",
   "not-an-approver": "offers.errors.notAnApprover",
@@ -22,7 +23,8 @@ export function problemName(error: unknown): string | undefined {
 
 /**
  * `rejectedStage` is for a call that a state conflict can only refuse because the application sits
- * in a rejected stage: a create, and a submit of an offer that is still a draft.
+ * in a rejected stage: a create, a submit of an offer that is still a draft, and a send of one
+ * that is still approved.
  */
 export function offerErrorKey(error: unknown, { rejectedStage = false } = {}): ParseKeys {
   if (rejectedStage && problemName(error) === "offer-state-conflict") return "offers.errors.applicationRejected";

@@ -7,7 +7,13 @@ import { type CreatedUser, signInAs } from "./team-api";
 
 type Schema = components["schemas"];
 
-export async function openJob(app: AppDriver, unit: string, recruiter: CreatedUser, approver: CreatedUser) {
+export async function openJob(
+  app: AppDriver,
+  unit: string,
+  recruiter: CreatedUser,
+  approver: CreatedUser,
+  openings?: Schema["OpeningRequest"][],
+) {
   const { page } = app;
   const origin = app.monitor.appOrigin;
   const headers = { Origin: origin };
@@ -21,6 +27,7 @@ export async function openJob(app: AppDriver, unit: string, recruiter: CreatedUs
     location_subdivision_code: "BR-SP",
     description: "Build reliable software for the recruiting team.",
     requirements_json: { criteria: [{ name: "Software development", weight: 100 }] },
+    ...(openings ? { openings } : {}),
   } satisfies Schema["CreateJob"];
   const created = await page.request.post(jobs, { headers, data: draft });
   expect(created.status(), "create pipeline job").toBe(201);
