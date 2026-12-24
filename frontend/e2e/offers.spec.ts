@@ -430,11 +430,17 @@ test("staff send, resend and share an approved offer from the drawer", async ({ 
       const sent = await page.request.post(api(`/offers/${shared.id}/send`), { headers, data: {} });
       expect(sent.status(), "send from elsewhere").toBe(200);
       app.monitor.expectErrorResponse({ url: api(`/offers/${shared.id}/send`), status: 409 });
-      await confirmAction("send");
+      await page.getByTestId("offer-send").click();
+      await expect(page.getByTestId("offer-confirm")).toContainText(app.t("offers.confirm.send.descriptionNoEmail"));
+      await page.getByTestId("offer-confirm-submit").click();
       await expect(page.getByTestId("offer-action-error")).toContainText(app.t("offers.statuses.sent_to_candidate"));
       await expect(delivery).toHaveText(app.t("offers.delivery.noEmail"));
       await delivery.scrollIntoViewIfNeeded();
       await captureLayouts("no-email");
+      await page.getByTestId("offer-resend").click();
+      await expect(page.getByTestId("offer-confirm")).toContainText(app.t("offers.confirm.resend.descriptionNoEmail"));
+      await captureLayouts("resend-no-email");
+      await page.getByTestId("offer-confirm-cancel").click();
     });
 
     await test.step("a shared link is shown once, copied, and opens the offer", async () => {

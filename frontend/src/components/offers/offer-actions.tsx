@@ -200,7 +200,12 @@ export function OfferActions({ unit, job, offer }: { unit: string; job: string; 
           <AlertDialogContent data-testid="offer-confirm">
             <AlertDialogHeader>
               <AlertDialogTitle>{t(`offers.confirm.${confirm}.title`)}</AlertDialogTitle>
-              <AlertDialogDescription>{t(`offers.confirm.${confirm}.description`)}</AlertDialogDescription>
+              <AlertDialogDescription>
+                {/* Without an email nothing is delivered, and a resend still ends the link staff handed over. */}
+                {(confirm === "send" || confirm === "resend") && !offer.recipient.has_email
+                  ? t(`offers.confirm.${confirm}.descriptionNoEmail`)
+                  : t(`offers.confirm.${confirm}.description`)}
+              </AlertDialogDescription>
             </AlertDialogHeader>
             {confirm === "reject" ? (
               <div className="flex flex-col gap-2">
