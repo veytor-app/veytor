@@ -16,7 +16,7 @@ import { hasUnitPermission, useMe } from "@/lib/access";
 import { isApiError } from "@/lib/api-client";
 import { jobProfileQueryOptions, jobQueryOptions } from "@/lib/jobs/api";
 import { applicationOffersQuery, createOffer, isLive, type Offer, refreshOffers } from "@/lib/offers/api";
-import { offerErrorKey } from "@/lib/offers/errors";
+import { offerErrorKey, offerErrorWait } from "@/lib/offers/errors";
 
 import { OfferActions } from "./offer-actions";
 import { OfferDeliveries } from "./offer-delivery";
@@ -128,7 +128,7 @@ function CreateOffer({ unit, job, applicationId }: { unit: string; job: string; 
       </div>
       {create.isError ? (
         <p role="alert" data-testid="offer-create-error" className="text-destructive text-sm font-medium">
-          {t(offerErrorKey(create.error, { rejectedStage: true }))}
+          {t(offerErrorKey(create.error, { rejectedStage: true }), offerErrorWait(create.error))}
         </p>
       ) : null}
     </div>

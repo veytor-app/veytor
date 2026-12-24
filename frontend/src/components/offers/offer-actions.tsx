@@ -19,7 +19,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { hasUnitPermission, useMe } from "@/lib/access";
 import { type Offer, type OfferAction, refreshOffers, runOfferAction } from "@/lib/offers/api";
-import { offerErrorKey, problemName } from "@/lib/offers/errors";
+import { offerErrorKey, offerErrorWait, problemName } from "@/lib/offers/errors";
 import { missingTerms, type Term } from "@/lib/offers/letter";
 import { fieldErrorKey } from "@/lib/server-errors";
 
@@ -133,7 +133,7 @@ export function OfferActions({ unit, job, offer }: { unit: string; job: string; 
                   (action.variables?.action === "submit" && offer.status === "draft") ||
                   (action.variables?.action === "send" && offer.status === "approved"),
               }),
-              { status: t(`offers.statuses.${offer.status}`) },
+              { status: t(`offers.statuses.${offer.status}`), ...offerErrorWait(action.error) },
             )}
           </p>
           {notReadyLines.size > 0 ? (
@@ -211,6 +211,16 @@ export function OfferActions({ unit, job, offer }: { unit: string; job: string; 
                   : t(`offers.confirm.${confirm}.description`)}
               </AlertDialogDescription>
             </AlertDialogHeader>
+            {(confirm === "send" || confirm === "resend") && changed ? (
+              <div role="alert" data-testid="offer-confirm-contact-changed" className="rounded-md border p-3 text-sm">
+                <p className="text-destructive font-medium">{t("offers.confirm.contactChanged")}</p>
+                {offer.recipient.has_email ? (
+                  <p {...USER_CONTENT} className="font-mono break-all">
+                    {offer.recipient.email}
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
             {confirm === "reject" ? (
               <div className="flex flex-col gap-2">
                 <Label htmlFor="offer-reject-comment">{t("offers.confirm.reject.comment")}</Label>
@@ -223,7 +233,7 @@ export function OfferActions({ unit, job, offer }: { unit: string; job: string; 
                 />
                 {action.isError ? (
                   <p role="alert" data-testid="offer-reject-error" className="text-destructive text-sm font-medium">
-                    {t(offerErrorKey(action.error))}
+                    {t(offerErrorKey(action.error), offerErrorWait(action.error))}
                   </p>
                 ) : null}
               </div>
