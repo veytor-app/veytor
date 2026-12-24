@@ -32,24 +32,7 @@ LIMIT 1";
 /// Whether the document of `row` came under an address the candidate still holds. `row` gives
 /// `channel`, `sender_key_digest`, `contact_key_kind` and `contact_key_digest`. A channel that
 /// proves its sender by a session stores no address, so it always passes.
-pub(super) fn under_current_key(
-    keys: &DigestKeys,
-    organization: OrganizationId,
-    email: Option<&str>,
-    phone: Option<&str>,
-    row: &PgRow,
-) -> Result<bool, sqlx::Error> {
-    under_keys(
-        keys,
-        organization,
-        candidate.email.as_deref(),
-        candidate.phone.as_deref(),
-        row,
-    )
-}
-
-/// [`under_current_key`] with the candidate's keys as they are stored.
-pub(crate) fn under_keys(
+pub(crate) fn under_current_key(
     keys: &DigestKeys,
     organization: OrganizationId,
     email: Option<&str>,

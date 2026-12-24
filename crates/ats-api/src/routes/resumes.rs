@@ -354,6 +354,7 @@ pub async fn select_resume_document(
         .ctx
         .require_in(unit, UnitPermission::ApplicationsManage)?;
     let application = path_id(&raw_application)?;
+    let queue = state.resume_queue().await?;
     let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
     let owner = staff::application_candidate(&mut tx, unit, application)
         .await?
@@ -368,6 +369,12 @@ pub async fn select_resume_document(
         return Err(not_eligible());
     }
     staff::select_document(&mut tx, unit, application, body.document_id).await?;
+    Hooks {
+        keys: &state.digest_keys,
+        queue,
+    }
+    .evaluate_applications(&mut tx, unit, candidate.id)
+    .await?;
     // The card's warning may change. The candidate row is held, as the event requires.
     ats_core::pipeline::events::record_candidates_changed(&mut tx, unit, candidate.id).await?;
     repo::audit_logs::append(
