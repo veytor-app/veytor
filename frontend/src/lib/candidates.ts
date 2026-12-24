@@ -176,6 +176,9 @@ export function isCandidateWriteOutcomeUnknown(error: unknown): boolean {
   );
 }
 
+/** The newest write that took over each candidate's detail query. */
+const detailOwners = new WeakMap<object, symbol>();
+
 async function writeCandidate(
   queryClient: QueryClient,
   candidate: Candidate,
@@ -191,7 +194,15 @@ async function writeCandidate(
     await sameIdentity(() => queryClient.cancelQueries({ queryKey: listKey, exact: true }));
     await sameIdentity(() => queryClient.invalidateQueries({ queryKey: listKey, exact: true }));
   }
+  /** Claims the detail query; the answer is `false` once a later write has claimed it. */
+  function claimDetail() {
+    const query = queryClient.getQueryCache().build(queryClient, { queryKey: detail.queryKey });
+    const claim = Symbol();
+    detailOwners.set(query, claim);
+    return () => detailOwners.get(query) === claim;
+  }
   async function readAgain() {
+    const isNewest = claimDetail();
     await sameIdentity(() => queryClient.cancelQueries({ queryKey: detail.queryKey }));
     // Mark the pre-write snapshot invalid before fetching. Only a successful read
     // clears this flag, even if cancellation resolves with the reverted cached data.
@@ -203,7 +214,8 @@ async function writeCandidate(
     } finally {
       await sameIdentity(() => {
         const state = queryClient.getQueryState(detail.queryKey);
-        if (state?.status === "success" && state.isInvalidated) {
+        // A later write cancels this read and takes over. Resetting then would blank the page.
+        if (isNewest() && state?.status === "success" && state.isInvalidated) {
           // Navigation restored the pre-write snapshot. Returning staff must load
           // current data before either write form becomes available again.
           return queryClient.resetQueries({ queryKey: detail.queryKey, exact: true });
@@ -223,6 +235,7 @@ async function writeCandidate(
     }
     throw error;
   }
+  claimDetail();
   await sameIdentity(() => queryClient.cancelQueries({ queryKey: detail.queryKey }));
   sameIdentity(() => queryClient.setQueryData(detail.queryKey, updated));
   await Promise.all([sameIdentity(() => queryClient.invalidateQueries({ queryKey: detail.queryKey })), refreshList()]);
