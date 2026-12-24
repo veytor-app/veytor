@@ -544,3 +544,45 @@ async fn startup_requires_the_key_version_used_by_a_stored_oidc_secret() {
         .await
         .expect("retaining the old OIDC key version allows startup");
 }
+
+#[tokio::test]
+async fn a_changed_embedding_configuration_asks_for_one_scan_of_the_organization() {
+    let app = AuthApp::new().await;
+    let org = org(&app.pool, "llm-scan").await;
+    let owner = session_for(&app.pool, org.id, org.owner).await;
+    let gateway = ats_core::ai::LlmGateway::new(
+        ats_core::ai::GatewaySettings::default(),
+        Arc::new(ats_core::llm_credentials::DbCredentialResolver::new(
+            app.pool.clone(),
+            Some(common::test_secret_keys()),
+        )),
+        Arc::new(ats_core::ai::InMemoryUsageStore::new()),
+        app.clock.clone(),
+    );
+    let router = app.router_with_gateway(gateway);
+    let scans = || async {
+        let count: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM underway.task
+             WHERE task_queue_name = 'fit.rescore_organization'",
+        )
+        .fetch_one(&app.pool)
+        .await
+        .expect("read the queue");
+        count
+    };
+    // The same body twice changes the configuration once.
+    for _ in 0..2 {
+        let body = full("openai-compatible", Some(KEY));
+        let saved = call(&router, "PUT", PATH, &owner, Some(body)).await;
+        assert_eq!(saved.status, 200, "{}", saved.text);
+    }
+    let after_same_body = scans().await;
+    let mut other_model = full("openai-compatible", None);
+    other_model["embedding_model"] = json!("embed-y");
+    let saved = call(&router, "PUT", PATH, &owner, Some(other_model.clone())).await;
+    assert_eq!(saved.status, 200, "{}", saved.text);
+    assert_eq!(scans().await, after_same_body + 1);
+    let saved = call(&router, "PUT", PATH, &owner, Some(other_model)).await;
+    assert_eq!(saved.status, 200, "{}", saved.text);
+    assert_eq!(scans().await, after_same_body + 1);
+}
