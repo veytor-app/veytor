@@ -1,6 +1,12 @@
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use serde_json::json;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::net::TcpListener;
 
 use super::*;
+use crate::messaging::delivery::SEND_DEADLINE;
 
 fn message(body: OutboundBody) -> OutboundMessage {
     OutboundMessage {
@@ -187,4 +193,76 @@ async fn refusals_happen_before_any_request() {
         })
     );
     assert!(!format!("{adapter:?}").contains("canary"));
+}
+
+/// A provider that answers every request `200` with a body it never finishes: it closes the
+/// connection, or with `stall` it keeps it open. Returns the adapter and the request count.
+async fn unfinished_answers(stall: bool) -> (WhatsappCloud, ChannelAccount, Arc<AtomicUsize>) {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let base = format!("http://{}/v21.0", listener.local_addr().unwrap());
+    let requests = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&requests);
+    tokio::spawn(async move {
+        let mut open = Vec::new();
+        loop {
+            let (mut connection, _) = listener.accept().await.unwrap();
+            let mut request = [0; 4096];
+            assert!(connection.read(&mut request).await.unwrap() > 0);
+            counted.fetch_add(1, Ordering::SeqCst);
+            connection
+                .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 100\r\n\r\n{\"messages\"")
+                .await
+                .unwrap();
+            if stall {
+                open.push(connection);
+            }
+        }
+    });
+    let settings =
+        GraphSettings::from_lookup(&|name| (name == BASE_URL_VARIABLE).then(|| base.clone()))
+            .unwrap();
+    let account = ChannelAccount {
+        id: crate::ids::ChannelAccountId::new(),
+        kind: ChannelKind::Whatsapp,
+        sender_id: "1".to_owned(),
+        provider_account_id: "2".to_owned(),
+        access_secret: Secret::new("token".to_owned()),
+        webhook_secret: None,
+    };
+    let adapter = WhatsappCloud::direct(settings, None).unwrap();
+    (adapter, account, requests)
+}
+
+/// Meta accepted the message, so it is not sent again, whether the answer breaks off or stalls
+/// until after the delivery's own deadline would have given up.
+#[tokio::test]
+async fn an_accepted_send_with_an_unfinished_answer_is_not_retried() {
+    for stall in [false, true] {
+        let (adapter, account, requests) = unfinished_answers(stall).await;
+        let text = message(OutboundBody::Text(Secret::new("hi".to_owned())));
+        let sent = tokio::time::timeout(
+            SEND_DEADLINE,
+            adapter.send(Some(&account), &text, WindowDecision::NotApplicable),
+        )
+        .await
+        .expect("the adapter answers inside the send deadline");
+        assert_eq!(
+            sent,
+            Err(SendFailure::Permanent {
+                code: "answer_unreadable"
+            }),
+            "stall: {stall}"
+        );
+        assert_eq!(requests.load(Ordering::SeqCst), 1);
+    }
+}
+
+#[tokio::test]
+async fn a_media_lookup_with_an_unfinished_answer_is_retryable() {
+    let (adapter, account, _) = unfinished_answers(false).await;
+    let media = MediaRef(Secret::new("9".to_owned()));
+    assert_eq!(
+        adapter.fetch_media(&account, &media).await.err(),
+        Some(MediaError::Retryable)
+    );
 }

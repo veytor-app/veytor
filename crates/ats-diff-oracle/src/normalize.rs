@@ -67,7 +67,9 @@ impl Normalizer {
             *edition = Value::String("<edition>".to_owned());
         }
         // The webhook verify token is random and shown once.
-        if let Some(token) = normalized.get_mut("verify_token") {
+        if let Some(token) = normalized.get_mut("verify_token")
+            && token.as_str().is_some_and(|token| !token.is_empty())
+        {
             *token = Value::String("<verify-token>".to_owned());
         }
         // The license status names the build and its license (enterprise license spec §10).
@@ -252,6 +254,20 @@ mod tests {
         );
         let cleared = "__Host-talvoro_portal=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0";
         assert_eq!(n.set_cookie(cleared), cleared);
+    }
+
+    #[test]
+    fn a_missing_verify_token_is_not_masked() {
+        let mut n = Normalizer::new();
+        for token in [json!(null), json!("")] {
+            let body = json!({ "verify_token": token });
+            assert_eq!(n.body(&body), body);
+        }
+        assert_eq!(n.body(&json!({})), json!({}));
+        assert_eq!(
+            n.body(&json!({ "verify_token": "abc" })),
+            json!({ "verify_token": "<verify-token>" })
+        );
     }
 
     proptest! {
