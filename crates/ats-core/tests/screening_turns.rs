@@ -182,7 +182,7 @@ async fn answers_move_through_the_questions_to_the_closing() {
 
     world.reply("a2", "Like this", None).await;
     assert!(world.run(world.job(1)).await);
-    assert_eq!(world.state().await, "completed 1");
+    assert_eq!(world.state().await, "completed");
     assert_eq!(world.sent("closing").await, 1);
 }
 

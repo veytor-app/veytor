@@ -277,7 +277,8 @@
     "settingsPrivacy": "Privacy",
     "settingsLicense": "License",
     "settingsMcp": "MCP and webhooks",
-    "referrals": "Referrals"
+    "referrals": "Referrals",
+    "offers": "Offers"
   },
   "shell": {
     "home": "Veytor home",
@@ -1349,6 +1350,7 @@
         "candidate_erased": "The candidate's data was erased.",
         "no_email": "The candidate has no email address.",
         "no_recipient": "The recipient can no longer read this application.",
+        "shared_record": "Not sent: the offer was signed through a shared link.",
         "send_failed": "The email could not be sent."
       }
     },
@@ -2582,6 +2584,29 @@
         "required": "Add at least one email domain.",
         "too_many": "Use at most 20 email domains.",
         "invalid": "Enter a domain such as example.com."
+      },
+      "offer": {
+        "additional_terms_too_long": "The additional terms are too long.",
+        "amount_out_of_range": "The amount is out of range.",
+        "approver_not_eligible": "One of these people cannot approve offers.",
+        "approvers_invalid": "Choose 1 to 3 different people.",
+        "approvers_required": "Choose at least one approver.",
+        "base_salary_required": "Enter the base salary.",
+        "contract_type_required": "Choose the contract type.",
+        "contract_type_unknown": "This contract type is not valid for the job's country.",
+        "control_characters": "Remove the control characters.",
+        "currency_unknown": "Choose a valid currency.",
+        "expires_in_days_out_of_range": "Enter from 1 to 30 days.",
+        "letter_too_long": "The letter is too long.",
+        "opening_required": "Choose an opening.",
+        "opening_unknown": "This opening is not available.",
+        "placeholder_without_value": "The letter uses a field that has no value.",
+        "salary_period_unknown": "Choose a pay period.",
+        "self_approver_not_allowed": "You cannot name yourself as approver.",
+        "start_date_in_past": "The start date is in the past.",
+        "start_date_required": "Enter the start date.",
+        "term_missing_from_letter": "The letter does not show one of the offer's terms. Add its placeholder.",
+        "unknown_placeholder": "The letter has an unknown placeholder."
       }
     }
   },
@@ -2980,6 +3005,139 @@
     "empty": {
       "title": "No referral links yet",
       "description": "Open a published job and choose Get referral link."
+    }
+  },
+  "offers": {
+    "loading": "Loading offers…",
+    "retry": "Try again",
+    "notSet": "Not set",
+    "revision": "Revision {{revision}}",
+    "days_one": "{{count}} day",
+    "days_other": "{{count}} days",
+    "history": "Earlier decisions",
+    "selfApproved": "Self-approved",
+    "section": {
+      "title": "Offer",
+      "empty": "No offer yet.",
+      "noOpening": "This job has no open opening for a new offer."
+    },
+    "opening": {
+      "numbered": "Opening {{number}}",
+      "dated": "Opening {{number}} · starts {{date}}"
+    },
+    "statuses": {
+      "draft": "Draft",
+      "pending_approver": "Waiting for approval",
+      "approved": "Approved",
+      "sent_to_candidate": "Sent to candidate",
+      "accepted": "Accepted",
+      "declined": "Declined",
+      "withdrawn": "Withdrawn"
+    },
+    "decisions": {
+      "none": "No decision yet",
+      "approved": "Approved",
+      "rejected": "Rejected",
+      "superseded": "Superseded",
+      "pending": "No decision yet"
+    },
+    "fields": {
+      "job_opening_id": "Opening",
+      "contract_type": "Contract type",
+      "start_date": "Start date",
+      "currency": "Currency",
+      "base_salary_cents": "Base salary",
+      "salary_period": "Pay period",
+      "sign_on_bonus_cents": "Sign-on bonus",
+      "variable_pay_target_cents": "Variable pay target (per year)",
+      "additional_terms": "Additional terms",
+      "letter_body": "Offer letter",
+      "approver_user_ids": "Approvers",
+      "expires_in_days": "Days to answer"
+    },
+    "findings": {
+      "outside_job_range": "The base salary is outside the job's salary range.",
+      "currency_differs": "The currency is not the job's currency, so the pay is not compared.",
+      "period_differs": "The pay period is not the job's pay period.",
+      "job_has_no_range": "The job has no salary range to compare."
+    },
+    "actions": {
+      "create": "Create offer",
+      "edit": "Edit offer",
+      "save": "Save offer",
+      "cancel": "Cancel",
+      "submit": "Submit for approval",
+      "approve": "Approve",
+      "reject": "Reject",
+      "recall": "Recall",
+      "reopen": "Reopen",
+      "withdraw": "Withdraw offer"
+    },
+    "confirm": {
+      "recall": {
+        "title": "Recall this offer?",
+        "description": "The offer returns to draft. Pending approvals end."
+      },
+      "reopen": {
+        "title": "Reopen this offer?",
+        "description": "The offer returns to draft and must be approved again."
+      },
+      "withdraw": {
+        "title": "Withdraw this offer?",
+        "description": "This is final. You cannot undo it."
+      },
+      "reject": {
+        "title": "Reject this offer?",
+        "description": "The offer returns to draft. Say what must change.",
+        "comment": "Comment (required)"
+      }
+    },
+    "recipient": {
+      "title": "This approval is for",
+      "share": "This candidate has no email. Staff will share the link.",
+      "changed": "The candidate's contact changed. The offer must be recalled and submitted again."
+    },
+    "editor": {
+      "title": "Edit offer",
+      "description": "Every change after a submission needs a new approval.",
+      "preview": "Preview",
+      "previewHint": "An approximation. The final letter is produced when you submit.",
+      "placeholders": "Placeholders: {{list}}",
+      "approversHint": "Choose 1 to 3 people.",
+      "amount": {
+        "format": "Enter an amount without thousands separators.",
+        "too_many_decimals": "This currency does not allow that many decimals."
+      },
+      "approversLoading": "Loading the people who can approve",
+      "approversError": "The list of approvers could not be loaded.",
+      "ineligible": "No longer allowed to approve. Uncheck to remove."
+    },
+    "page": {
+      "description": "Offers of the active unit, and the ones that wait for your decision.",
+      "all": "All offers",
+      "mine": "My approvals",
+      "anyStatus": "Any status",
+      "empty": "No offers here.",
+      "candidate": "Candidate",
+      "job": "Job",
+      "status": "Status",
+      "unnamed": "Unnamed candidate",
+      "more": "Load more"
+    },
+    "errors": {
+      "generic": "The action failed. Try again.",
+      "load": "The offers could not be loaded.",
+      "stateConflict": "This offer changed. Its current status is: {{status}}.",
+      "recipientChanged": "The candidate's contact changed. The offer must be submitted again.",
+      "exists": "This application already has an offer.",
+      "notReady": "The offer is not ready to submit.",
+      "notAnApprover": "You cannot approve this offer.",
+      "selfApproval": "You cannot approve an offer that you submitted.",
+      "jobState": "The job or the opening is no longer open.",
+      "anonymized": "This candidate's data was erased.",
+      "validation": "Correct the marked fields.",
+      "termMissing": "The letter does not show this term: {{term}}. Add {{placeholder}} to the letter.",
+      "applicationRejected": "The application is in a rejected stage. Move it to another stage first."
     }
   }
 }

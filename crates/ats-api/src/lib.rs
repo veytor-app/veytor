@@ -11,6 +11,7 @@ pub mod fast_apply_contract;
 pub mod health;
 pub mod live;
 pub mod mcp;
+pub mod offer_contract;
 pub mod openapi;
 pub mod pipeline_contract;
 pub mod referral_contract;

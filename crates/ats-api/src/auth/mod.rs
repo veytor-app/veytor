@@ -21,7 +21,10 @@ use ats_core::auth::permissions::{
 };
 use ats_core::auth::sessions::{self, SessionPrincipal, SessionToken, StaffPrincipal};
 use ats_core::auth::team::Caller;
-use ats_core::extensions::license::{LicenseGate, LicenseStatus};
+use ats_core::extensions::Edition;
+use ats_core::extensions::license::{
+    EnterpriseFeature, EnterpriseModule, LicenseGate, LicenseStatus,
+};
 use ats_core::extensions::pii::Viewer;
 use ats_core::ids::{ApiKeyId, BusinessUnitId, OrganizationId, SessionId, UserId};
 use ats_core::privacy::audit::Actor;
@@ -375,6 +378,16 @@ impl AuthContext {
         &self.license
     }
 
+    /// `enterprise` only while the organization's license is valid (spec §6.4).
+    pub fn effective_edition(&self) -> Edition {
+        self.license.effective_edition()
+    }
+
+    /// Whether the license allows `module` for this request.
+    pub fn enterprise_module(&self, module: EnterpriseModule) -> bool {
+        self.license.allows(EnterpriseFeature::Module(module))
+    }
+
     /// The signed-in user, or `None` for an API key.
     pub fn user_id(&self) -> Option<UserId> {
         match self.principal {
@@ -498,7 +511,7 @@ impl AuthContext {
         }) {
             return Err(ApiError::Unauthenticated);
         }
-        let memberships = match session.org_role() {
+        let mut memberships = match session.org_role() {
             // Owners and admins act in every unit; any stored membership is ignored.
             OrgRole::Owner | OrgRole::Admin => BTreeMap::new(),
             OrgRole::Member => {
@@ -508,13 +521,18 @@ impl AuthContext {
                 memberships
             }
         };
+        let permissions = Permissions::for_licensed_user(
+            session.org_role(),
+            &mut memberships,
+            license.allows(EnterpriseFeature::Module(EnterpriseModule::WhiteLabelRpo)),
+        );
         Ok(Self {
             organization_id: session.organization_id(),
             principal: Principal::User {
                 user_id: session.user_id(),
                 org_role: session.org_role(),
             },
-            permissions: Permissions::for_user(session.org_role(), &memberships),
+            permissions,
             memberships,
             session_id: Some(session.session_id()),
             credential: Credential::Session(session),
@@ -558,7 +576,7 @@ impl AuthContext {
         pool: PgPool,
         license: LicenseStatus,
     ) -> Result<Self, ApiError> {
-        let memberships = match key.org_role {
+        let mut memberships = match key.org_role {
             OrgRole::Owner | OrgRole::Admin => BTreeMap::new(),
             OrgRole::Member => {
                 let mut tx = TenantTx::begin(&pool, &key.scope).await?;
@@ -567,13 +585,18 @@ impl AuthContext {
                 memberships
             }
         };
+        let permissions = Permissions::for_licensed_user(
+            key.org_role,
+            &mut memberships,
+            license.allows(EnterpriseFeature::Module(EnterpriseModule::WhiteLabelRpo)),
+        );
         Ok(Self {
             organization_id: key.organization_id(),
             principal: Principal::User {
                 user_id: key.user_id,
                 org_role: key.org_role,
             },
-            permissions: Permissions::for_user(key.org_role, &memberships),
+            permissions,
             memberships,
             session_id: None,
             credential: Credential::McpKey(key),
@@ -930,7 +953,7 @@ mod tests {
         use ats_core::auth::invitations::{self, Acceptance};
         use ats_core::auth::password::Argon2Passwords;
         use ats_core::auth::sign_in::{SignInAttempt, SignInService};
-        use ats_core::extensions::Edition;
+        use ats_core::extensions::license::CommunityLicenseGate;
         use ats_core::secret::Secret;
         use ats_core::testing::{self, TestDatabase};
         use std::sync::Arc;
@@ -960,7 +983,7 @@ mod tests {
             &pool,
             passwords.clone(),
             &sessions,
-            Edition::Community,
+            &CommunityLicenseGate,
             Acceptance {
                 token,
                 display_name: "Invited Admin".into(),

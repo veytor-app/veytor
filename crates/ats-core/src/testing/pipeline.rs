@@ -131,6 +131,17 @@ pub async fn insert_application(
 pub struct TestStageEntryQueue(underway::Job<crate::pipeline::automations::StageEntryInput, ()>);
 
 impl crate::pipeline::automations::StageEntryQueue for TestStageEntryQueue {
+    fn enqueue_all<'a>(
+        &'a self,
+        connection: &'a mut sqlx::PgConnection,
+        inputs: &'a [crate::pipeline::automations::StageEntryInput],
+    ) -> Pin<Box<dyn Future<Output = Result<(), crate::db::DbError>> + Send + 'a>> {
+        Box::pin(async move {
+            crate::pipeline::automations::enqueue_job(connection, &self.0, inputs).await?;
+            Ok(())
+        })
+    }
+
     fn enqueue<'a>(
         &'a self,
         connection: &'a mut sqlx::PgConnection,

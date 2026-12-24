@@ -7,6 +7,7 @@ import { refreshActive } from "@/lib/background-reads";
 import { bindToIdentity } from "@/lib/session";
 
 import { pipelineKey } from "./api";
+import { createBoardRefresh } from "./board-refresh";
 
 /**
  * The IDs-only data of one pipeline event (spec §7.10): the job, the stages, and the applications
@@ -97,72 +98,21 @@ export function useBoardLive({
   const [checking, setChecking] = useState(false);
   const [failed, setFailed] = useState(false);
   const [denied, setDenied] = useState<number>();
-  const running = useRef<symbol | null>(null);
-  const queued = useRef(false);
+  const [reads] = useState(() =>
+    createBoardRefresh({
+      onRead: () => setFailed(false),
+      onFailed: () => setFailed(true),
+      onDenied: (status) => {
+        source.current?.close();
+        source.current = null;
+        setDenied(status);
+        setState("ended");
+      },
+    }),
+  );
   const refresh = useCallback(
-    async (event?: LiveEvent) => {
-      // Coalesce moves, but never wait for an old snapshot when an erasure
-      // or a resync could have invalidated personally identifiable data.
-      if (running.current && event && event.kind !== "candidates_changed") {
-        queued.current = true;
-        return;
-      }
-      const generation = Symbol();
-      running.current = generation;
-      const prefix = pipelineKey(unit);
-      // A targeted reset can supersede an in-flight move, but it cannot
-      // consume an unrelated panel invalidation. Include queued work in
-      // the replacement snapshot before clearing the flag. A full reset
-      // also cancels obsolete drawer reads before they can publish data.
-      let change = queued.current ? undefined : event;
-      const read = async (...key: string[]) => {
-        const detail = key[0] === "application" || key[0] === "scorecards";
-        try {
-          await refreshActive(client, [...prefix, ...key], detail && (!change || change.kind === "candidates_changed"));
-        } catch (error) {
-          // A reviewer may read this board without access to its feedback.
-          if (key[0] !== "board" && isApiError(error) && [403, 404].includes(error.status)) return;
-          throw error;
-        }
-      };
-      try {
-        do {
-          queued.current = false;
-          const reads = [read("board", job)];
-          const data = change?.data;
-          // Panel and submission events can name an earlier stage. A filtered card
-          // may enter a column where the client has never seen it.
-          if (!data?.stage_ids.length || change?.kind !== "applications_moved") {
-            reads.push(read("column", job));
-          } else {
-            for (const stage of data.stage_ids) reads.push(read("column", job, stage));
-          }
-          if (!data || change?.kind === "stages_changed") reads.push(read("stages", job));
-          if (data && change?.kind === "candidates_changed") {
-            for (const id of data.application_ids) {
-              reads.push(read("application", id), read("scorecards", "application", id));
-            }
-          } else {
-            reads.push(read("application"), read("scorecards", "application"));
-          }
-          await Promise.all(reads);
-          if (running.current !== generation) return;
-          change = undefined;
-        } while (queued.current);
-        if (!event) setFailed(false);
-      } catch (error) {
-        if (running.current !== generation) return;
-        if (isApiError(error) && [401, 403, 404].includes(error.status)) {
-          source.current?.close();
-          source.current = null;
-          setDenied(error.status);
-          setState("ended");
-        } else setFailed(true);
-      } finally {
-        if (running.current === generation) running.current = null;
-      }
-    },
-    [client, job, unit],
+    (event?: LiveEvent) => reads.refresh({ client, unit, job }, event),
+    [client, job, reads, unit],
   );
 
   const apply = useCallback(
@@ -176,8 +126,7 @@ export function useBoardLive({
           held.current = [];
           source.current?.close();
           source.current = null;
-          running.current = null;
-          queued.current = false;
+          reads.stop();
           setState("closed");
           setChecking(true);
           return;
@@ -191,7 +140,7 @@ export function useBoardLive({
           if (event.data) void refresh(event);
       }
     },
-    [refresh],
+    [reads, refresh],
   );
 
   /** Applies the events a drag held back; the board calls it when the drop is done. */
@@ -201,11 +150,7 @@ export function useBoardLive({
     for (const event of events) apply(event);
   }, [apply]);
 
-  // A failed subscription retry can coincide with the fallback timer or a
-  // focus read. Leave that snapshot in flight, including optimistic moves.
-  const fallback = useCallback(() => {
-    if (!client.isFetching({ queryKey: [...pipelineKey(unit), "board", job] })) void refresh();
-  }, [client, job, refresh, unit]);
+  const fallback = useCallback(() => reads.fallback({ client, unit, job }), [client, job, reads, unit]);
 
   useEffect(() => {
     if (!hasPosition || denied || checking) return;
@@ -282,15 +227,16 @@ export function useBoardLive({
 
   useEffect(() => {
     if (checking || state === "ended" || (!failed && state !== "delayed" && state !== "closed")) return;
-    const timer = setInterval(() => {
+    const poll = () => {
       if (holdRef.current()) {
         held.current.push({ kind: "resync", id: "", data: null });
         return;
       }
-      fallback();
-    }, POLL_INTERVAL_MS);
+      reads.poll({ client, unit, job }, poll);
+    };
+    const timer = setInterval(poll, POLL_INTERVAL_MS);
     return () => clearInterval(timer);
-  }, [checking, failed, fallback, state]);
+  }, [checking, client, failed, job, reads, state, unit]);
 
   return { state: failed && state === "live" ? ("delayed" as const) : state, flush, denied };
 }

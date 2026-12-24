@@ -293,6 +293,24 @@ scenario("keeps what was typed when the other language fails to load", async ({ 
   await expect(page.getByTestId("apply-full_name")).toHaveValue("Example Candidate");
 });
 
+scenario(
+  "says that the job is gone when it stops being public before a language switch",
+  async ({ page, appLocale }, testInfo) => {
+    const other = appLocale === "en-US" ? "pt-BR" : "en-US";
+    await openForm(page, appLocale);
+    await fill(page);
+    await page.route(
+      (url) => url.pathname.endsWith("/application-form"),
+      (route) => route.fulfill({ status: 404 }),
+    );
+    await chooseLocale(page, other);
+    await expect(page.getByTestId("apply-not-found")).toContainText(translate(other, "jobs.careers.notFoundTitle"));
+    await expect(page.getByTestId("apply-form")).toHaveCount(0);
+    await expect(page.getByTestId("apply-language-error")).toHaveCount(0);
+    await page.screenshot({ path: testInfo.outputPath("apply-not-found.png"), fullPage: true });
+  },
+);
+
 scenario("says that the outcome is unknown when no answer arrives", async ({ page, appLocale }, testInfo) => {
   await openForm(page, appLocale);
   await page.route(

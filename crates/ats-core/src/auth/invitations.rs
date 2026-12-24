@@ -24,7 +24,7 @@ use crate::auth::sessions::{SessionPrincipal, SessionToken, StaffPrincipal, expi
 use crate::auth::validate::{self, Invalid};
 use crate::auth::{OrgRole, SessionSettings};
 use crate::db::DbError;
-use crate::extensions::Edition;
+use crate::extensions::license::{EnterpriseFeature, EnterpriseModule, LicenseGate, LicenseStatus};
 use crate::ids::{BusinessUnitId, InvitationId, OrganizationId, SessionId, UserId};
 use crate::repo;
 use crate::repo::micros;
@@ -155,7 +155,7 @@ pub enum AcceptError {
     /// The organization has had a user with this email since the invitation was sent.
     #[error("the email is already in use in this organization")]
     EmailTaken { organization_id: OrganizationId },
-    /// Community cannot accept an invitation containing an Enterprise role (ADR 0003 A4).
+    /// The license does not allow the invitation's Enterprise role (ADR 0003 A4).
     #[error("the invitation requires an Enterprise feature")]
     EnterpriseFeature,
     /// The invitation intended a `client_reviewer` membership and no grant is left: its unit is
@@ -182,11 +182,13 @@ pub struct AcceptedInvitation {
     pub token: SessionToken,
     pub principal: SessionPrincipal,
     pub staff_principal: Option<StaffPrincipal>,
+    /// The license status the grant was decided under, for the response built from it.
+    pub license: LicenseStatus,
 }
 
 /// The memberships an invitation still grants at acceptance: none for owners and admins, and
-/// for members those whose unit is still active, with a role the build grants in that unit
-/// ([`BusinessUnitRole::grantable_in`]: `client_reviewer` only in the Enterprise build and in a
+/// for members those whose unit is still active, with a role the license grants in that unit
+/// ([`BusinessUnitRole::grantable_in`]: `client_reviewer` only with `white_label_rpo` and in a
 /// unit that is still an external client). A unit archived since the invitation was sent
 /// refuses new memberships, so its membership is dropped rather than failing the acceptance,
 /// except when nothing is left and the invitation intended a `client_reviewer` grant: the member
@@ -196,7 +198,7 @@ async fn grantable_memberships(
     tx: &mut TenantTx,
     org_role: OrgRole,
     intended: &BTreeMap<BusinessUnitId, BusinessUnitRole>,
-    edition: Edition,
+    white_label_rpo: bool,
 ) -> Result<BTreeMap<BusinessUnitId, BusinessUnitRole>, AcceptError> {
     let mut granted = BTreeMap::new();
     if org_role != OrgRole::Member || intended.is_empty() {
@@ -206,7 +208,7 @@ async fn grantable_memberships(
     let ids: Vec<BusinessUnitId> = intended.keys().copied().collect();
     for unit in repo::business_units::get_many(tx, &ids).await? {
         let role = intended[&unit.id];
-        match role.grantable_in(edition, unit.is_external_client) {
+        match role.grantable_in(white_label_rpo, unit.is_external_client) {
             Err(NotGrantable::EnterpriseOnly) => return Err(AcceptError::EnterpriseFeature),
             Ok(()) if !unit.is_archived() => {
                 granted.insert(unit.id, role);
@@ -235,11 +237,14 @@ async fn grantable_memberships(
 /// by `lock_timeout` ([`DbError::LockTimeout`]), and expiry judged on a clock reading taken after
 /// the organization lock, never on the reading taken before the password was hashed and the lock
 /// was waited for. That reading is the one the conditional consume, the user, and the session use.
+///
+/// The license is different: it is read once, when the acceptance starts, and that one status
+/// decides the grant and comes back for the response (ADR 0003 §5, A3).
 pub async fn accept(
     pool: &PgPool,
     passwords: Arc<dyn PasswordHasher>,
     sessions: &SessionSettings,
-    edition: Edition,
+    license: &dyn LicenseGate,
     acceptance: Acceptance,
     clock: &dyn Clock,
     lock_timeout: std::time::Duration,
@@ -247,6 +252,7 @@ pub async fn accept(
     let found = find(pool, &acceptance.token, clock.now())
         .await?
         .ok_or(AcceptError::InvalidToken)?;
+    let license = license.status(found.organization_id, clock.now());
     let mut invalid = Vec::new();
     let display_name = validate::name(&acceptance.display_name)
         .map_err(|reason| invalid.push((AcceptField::DisplayName, reason)))
@@ -279,8 +285,13 @@ pub async fn accept(
     let invitation = repo::invitations::get(&mut tx, found.id)
         .await?
         .ok_or(AcceptError::InvalidToken)?;
-    let memberships =
-        grantable_memberships(&mut tx, found.org_role, &invitation.memberships, edition).await?;
+    let memberships = grantable_memberships(
+        &mut tx,
+        found.org_role,
+        &invitation.memberships,
+        license.allows(EnterpriseFeature::Module(EnterpriseModule::WhiteLabelRpo)),
+    )
+    .await?;
     let user_id = UserId::new();
     repo::users::insert(
         &mut tx,
@@ -325,6 +336,7 @@ pub async fn accept(
         token,
         principal,
         staff_principal,
+        license,
     })
 }
 
