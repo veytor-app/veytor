@@ -21,7 +21,11 @@ function ShareLink({ link, close }: { link: string; close: () => void }) {
   const [copy, setCopy] = useState<"idle" | "copied" | "failed">("idle");
   return (
     // A click outside would lose a link that cannot be read again.
-    <DialogContent data-testid="offer-share-dialog" onInteractOutside={(event) => event.preventDefault()}>
+    <DialogContent
+      data-testid="offer-share-dialog"
+      className="gap-3 p-4"
+      onInteractOutside={(event) => event.preventDefault()}
+    >
       <DialogTitle>{t("offers.share.title")}</DialogTitle>
       <DialogDescription>{t("offers.share.description")}</DialogDescription>
       <Input
