@@ -344,7 +344,7 @@ function LocationSection() {
       title={t("jobs.editor.sections.location")}
       description={t("jobs.editor.sections.locationHint")}
     >
-      <div className="grid gap-4 sm:grid-cols-3">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <FieldShell
           testId="job-country"
           label={t("jobs.editor.fields.country")}
@@ -416,6 +416,21 @@ function LocationSection() {
         >
           {(props) => (
             <Input {...props} data-testid="field-job-city" autoComplete="off" {...register("location_city")} />
+          )}
+        </FieldShell>
+        <FieldShell
+          testId="job-postal-code"
+          label={t("jobs.editor.fields.postalCode")}
+          error={errorText(errors.location_postal_code?.message)}
+        >
+          {(props) => (
+            <Input
+              {...props}
+              className="font-mono"
+              data-testid="field-job-postal-code"
+              autoComplete="off"
+              {...register("location_postal_code")}
+            />
           )}
         </FieldShell>
       </div>

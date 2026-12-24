@@ -760,7 +760,8 @@
         "period": "Período",
         "periodNone": "Escolha um período",
         "description": "Descrição da vaga",
-        "descriptionHint": "Texto simples. Deixe uma linha em branco entre parágrafos e comece uma linha com hífen e espaço para um item de lista."
+        "descriptionHint": "Texto simples. Deixe uma linha em branco entre parágrafos e comece uma linha com hífen e espaço para um item de lista.",
+        "postalCode": "CEP ou código postal"
       },
       "openings": {
         "targetStartDate": "Posição {{number}}: data de início prevista",
@@ -1234,7 +1235,8 @@
         "phoneCountry": "Código do país do telefone",
         "phoneCountryHint": "Para números locais, informe o código de país de duas letras. País padrão: {{country}}.",
         "cpf": "CPF",
-        "ssn": "Número de seguridade social (SSN)"
+        "ssn": "Número de seguridade social (SSN)",
+        "postalCode": "CEP ou código postal"
       },
       "submit": "Adicionar candidato",
       "cancel": "Cancelar",
@@ -1272,7 +1274,8 @@
         "retentionUntil": "Mantido até",
         "id": "ID do candidato",
         "linkedin_url": "Perfil do LinkedIn",
-        "tax_id": "Identificação fiscal da pessoa"
+        "tax_id": "Identificação fiscal da pessoa",
+        "postalCode": "CEP ou código postal"
       },
       "consentTitle": "Consentimento",
       "consentDescription": "Só o candidato dá ou retira o consentimento, no portal de privacidade.",
@@ -2929,6 +2932,9 @@
         "start_date_required": "Informe a data de início.",
         "term_missing_from_letter": "A carta não mostra uma das condições da oferta. Adicione o campo automático correspondente.",
         "unknown_placeholder": "A carta tem um campo automático desconhecido."
+      },
+      "postal_code": {
+        "invalid": "Informe um código postal válido."
       }
     }
   },

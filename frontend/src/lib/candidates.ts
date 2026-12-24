@@ -323,7 +323,7 @@ export async function resolveReview(
   return resolved;
 }
 
-const CANDIDATE_FIELDS = ["full_name", ...CANDIDATE_KEYS, "phone_country_code", "locale"] as const;
+const CANDIDATE_FIELDS = ["full_name", ...CANDIDATE_KEYS, "phone_country_code", "postal_code", "locale"] as const;
 export type CandidateField = (typeof CANDIDATE_FIELDS)[number];
 
 export function candidateFieldErrors(error: ApiError) {

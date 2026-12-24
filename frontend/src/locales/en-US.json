@@ -760,7 +760,8 @@
         "period": "Period",
         "periodNone": "Choose a period",
         "description": "Job description",
-        "descriptionHint": "Plain text. Leave a blank line between paragraphs, and start a line with a hyphen and a space for a list item."
+        "descriptionHint": "Plain text. Leave a blank line between paragraphs, and start a line with a hyphen and a space for a list item.",
+        "postalCode": "Postal code"
       },
       "openings": {
         "targetStartDate": "Opening {{number}}: target start date",
@@ -1234,7 +1235,8 @@
         "phoneCountry": "Phone country code",
         "phoneCountryHint": "For local numbers, enter a two-letter country code. Defaults to {{country}}.",
         "cpf": "Personal tax ID (CPF)",
-        "ssn": "Social Security number (SSN)"
+        "ssn": "Social Security number (SSN)",
+        "postalCode": "Postal code"
       },
       "submit": "Add candidate",
       "cancel": "Cancel",
@@ -1272,7 +1274,8 @@
         "retentionUntil": "Kept until",
         "id": "Candidate ID",
         "linkedin_url": "LinkedIn profile",
-        "tax_id": "Personal tax ID"
+        "tax_id": "Personal tax ID",
+        "postalCode": "Postal code"
       },
       "consentTitle": "Consent",
       "consentDescription": "Only the candidate gives or withdraws consent, in the privacy portal.",
@@ -2929,6 +2932,9 @@
         "start_date_required": "Enter the start date.",
         "term_missing_from_letter": "The letter does not show one of the offer's terms. Add its placeholder.",
         "unknown_placeholder": "The letter has an unknown placeholder."
+      },
+      "postal_code": {
+        "invalid": "Enter a valid postal code."
       }
     }
   },
