@@ -147,6 +147,20 @@ test.describe("Privacy portal export", () => {
     await screenshot(page, "privacy-export-downloaded");
   });
 
+  test("a portal link asked for offline fails at once and can be asked again", async ({ app, page, account }) => {
+    await useOwnClientAddress(page);
+    app.monitor.expectErrorResponse({ url: apiUrl(app, "v1/portal/me"), status: 401 });
+    await app.open(`/privacy/${account.organizationSlug}`, { layout: "auth" });
+    await page.getByTestId("field-email").fill("nobody@example.test");
+    await page.context().setOffline(true);
+    await page.getByTestId("privacy-request-submit").click();
+    await expect(page.getByTestId("privacy-request-offline")).toHaveText(app.t("privacy.request.offline"));
+    await screenshot(page, "privacy-request-offline");
+    await page.context().setOffline(false);
+    await page.getByTestId("privacy-request-submit").click();
+    await expect(page.getByTestId("privacy-request-confirmation")).toBeVisible();
+  });
+
   test("an offline export cannot start after leaving the overview and reconnecting", async ({ app, page, account }) => {
     await useOwnClientAddress(page);
     await signInToPortal(app, account);
