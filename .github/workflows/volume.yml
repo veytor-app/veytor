@@ -53,6 +53,8 @@ jobs:
           psql -v ON_ERROR_STOP=1 -d talvoro_test \
             -c 'CREATE EXTENSION IF NOT EXISTS vector' \
             -c "CREATE ROLE talvoro_app LOGIN PASSWORD 'veytor-app-ci-throwaway' NOSUPERUSER NOBYPASSRLS" \
+            -c 'CREATE ROLE talvoro_search_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT BYPASSRLS' \
+            -c 'GRANT talvoro_search_owner TO talvoro_app WITH INHERIT FALSE, SET TRUE' \
             -c 'ALTER DATABASE talvoro_test OWNER TO talvoro_app'
       # Pinned by commit, so the toolchain is named here instead of by the ref.
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
@@ -65,6 +67,18 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # The release build: the budgets are for the binary that ships, not for a debug build.
       - run: cargo build --locked --release -p ats-api -p ats-load
+      # Without the search role the migrations leave the search under row-level security, which
+      # cannot use the trigram index: a run would measure that slow path and not the product.
+      # The scenario's own start of the API then finds nothing left to migrate.
+      - name: Migrate and check the owner of the search function
+        run: |
+          target/release/ats-api migrate
+          owner="$(psql -v ON_ERROR_STOP=1 -At "$DATABASE_URL" \
+            -c "SELECT pg_get_userbyid(proowner) FROM pg_proc WHERE oid = 'public.talvoro_search_candidates(uuid, uuid, text)'::regprocedure")"
+          if [ "$owner" != "talvoro_search_owner" ]; then
+            echo "::error::talvoro_search_candidates is owned by '$owner', not by talvoro_search_owner"
+            exit 1
+          fi
       - name: Run the pipeline board scenario
         env:
           ATS_LOAD_RUNNER: GitHub-hosted ${{ runner.name }}

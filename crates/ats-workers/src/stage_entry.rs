@@ -45,9 +45,12 @@ impl StageEntryQueue for StageEntryJob {
                 .map_err(automations::queue_error)?;
             // Underway 0.2's Job builder has no task timeout option. In the legacy
             // layout, set the timeout on the exact row just inserted by this transaction.
+            // Its default priority and its `created_at`, the start of this transaction, keep
+            // the read of the queue's index to the rows this transaction inserted.
             let updated = sqlx::query(
                 "UPDATE underway.task SET timeout = $3::float8 * interval '1 second'
                  WHERE task_queue_name = $4 AND state = 'pending'
+                   AND priority = 0 AND created_at = now()
                    AND input -> 'step_input' ->> 'organization_id' = $1::uuid::text
                    AND input -> 'step_input' ->> 'transition_id' = $2::uuid::text
                    AND xmin = pg_current_xact_id()::xid",

@@ -134,7 +134,12 @@ function SecretValue({ secret, onDone }: { secret: string; onDone: () => void })
         <CopyButton value={secret} testId="webhook-secret-copy" />
       </div>
       <div className="flex justify-end pt-2">
-        <Button type="button" onClick={onDone} data-testid="webhook-secret-done">
+        <Button
+          type="button"
+          // The next queued secret puts its own Done here: the rest of a double click is not for it.
+          onClick={(event) => (event.detail > 1 ? undefined : onDone())}
+          data-testid="webhook-secret-done"
+        >
           {t("settings.webhooks.done")}
         </Button>
       </div>

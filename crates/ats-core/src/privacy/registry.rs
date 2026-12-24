@@ -116,6 +116,8 @@ pub const PROVIDERS: &[&dyn CandidateDataProvider] = &[
     &AiAudit,
     &PortalSignIn,
     &IdentityProofs,
+    // Before the resume parses its profiles are built from.
+    &crate::talent::privacy::PROVIDER,
     // Before the documents and applications its rows refer to.
     &crate::resumes::privacy::PROVIDER,
     &crate::messaging::candidate_data::PROVIDER,

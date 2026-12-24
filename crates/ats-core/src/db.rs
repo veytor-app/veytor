@@ -144,6 +144,19 @@ pub async fn latest_applied_version(pool: &PgPool) -> Result<Option<i64>, DbErro
     )
 }
 
+/// Underway keeps finished tasks for their time to live (14 days), and none of its indexes leads
+/// with the state. This one keeps the queue's reads to the live tasks, in the order of the dequeue.
+/// The stage-entry producer reads it too, to reach the task it has just inserted. Created here,
+/// after Underway's migrations, because `migrations/` runs before Underway creates its table. The
+/// guard spares a later startup the table lock.
+const QUEUE_INDEX: &str = "DO $$ BEGIN
+       IF to_regclass('underway.veytor_task_live_idx') IS NULL THEN
+         CREATE INDEX veytor_task_live_idx
+           ON underway.task (task_queue_name, priority DESC, created_at, id)
+           WHERE state IN ('pending', 'in_progress');
+       END IF;
+     END $$;";
+
 /// Applies pending migrations: first `migrations/`, then the Underway job queue's migrations
 /// (schema `underway`).
 ///
@@ -184,6 +197,7 @@ async fn migrate_locked(conn: &mut sqlx::PgConnection) -> Result<MigrationReport
     )
     .execute(&mut *conn)
     .await?;
+    sqlx::raw_sql(QUEUE_INDEX).execute(&mut *conn).await?;
     conn.unlock().await?;
     Ok(MigrationReport {
         applied: after.difference(&before).copied().collect(),
