@@ -160,9 +160,7 @@ test("a compliant Colorado job goes live only after approval and disappears when
       await expect(page.getByTestId("job-withdraw")).toHaveCount(0);
       await expect(page.getByTestId("job-approval-headcount")).toHaveText("1");
       await expect(page.getByTestId("job-findings-warn")).toContainText("younger than 10");
-      await expect(page.getByTestId("job-findings-warn")).toContainText(
-        app.t("jobs.workflow.rules.generic.age.range"),
-      );
+      await expect(page.getByTestId("job-findings-warn")).toContainText(app.t("jobs.workflow.rules.generic.age.range"));
       await captureLayouts(page, "approval");
       const approveUrl = `${jobUrl}/approve`;
       const missingRule = { pointer: "/description", code: "compliance.new_description_rule" };
