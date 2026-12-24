@@ -229,10 +229,6 @@ impl Hooks<'_> {
             "docx" => Extractor::DocxText,
             _ => Extractor::VisionOcr,
         };
-        // A photo is read by the OCR call, which is not built yet.
-        if extractor == Extractor::VisionOcr {
-            return Ok(());
-        }
         let id = Uuid::new_v4();
         sqlx::query(INSERT)
             .bind(tx.organization_id().as_uuid())

@@ -38,6 +38,8 @@ pub const PURGE_CONCURRENCY: usize = 1;
 pub struct ResumeSettings {
     pub gateway: LlmGateway,
     pub extractor: Arc<dyn TextExtractor>,
+    /// Re-encodes a photo before the OCR call reads it.
+    pub images: Arc<dyn ImageSanitizer>,
     pub lock_timeout: Duration,
 }
 

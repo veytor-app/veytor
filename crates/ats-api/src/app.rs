@@ -1111,13 +1111,17 @@ impl PreparedApi {
         shutdown: impl Future<Output = ()> + Send + 'static,
     ) -> Result<(), StartupError> {
         let resumes = match &self.state.llm_gateway {
-            Some(gateway) => Some(ResumeSettings {
-                gateway: gateway.clone(),
-                extractor: Arc::new(SandboxExtractor::of_server(
+            Some(gateway) => {
+                let sandbox = Arc::new(SandboxExtractor::of_server(
                     std::env::current_exe().map_err(StartupError::Executable)?,
-                )),
-                lock_timeout: self.state.lock_timeout,
-            }),
+                ));
+                Some(ResumeSettings {
+                    gateway: gateway.clone(),
+                    extractor: sandbox.clone(),
+                    images: sandbox,
+                    lock_timeout: self.state.lock_timeout,
+                })
+            }
             None => None,
         };
         let settings = WorkerSettings {
