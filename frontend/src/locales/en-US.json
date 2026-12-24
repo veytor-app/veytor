@@ -3135,8 +3135,8 @@
       "erasure": "Erasure",
       "human_review": "Human review",
       "dispute": "Dispute"
-      }
-    },
+    }
+  },
   "offers": {
     "loading": "Loading offers…",
     "retry": "Try again",

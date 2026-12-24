@@ -3135,8 +3135,8 @@
       "erasure": "Exclusão",
       "human_review": "Revisão humana",
       "dispute": "Contestação"
-      }
-    },
+    }
+  },
   "offers": {
     "loading": "Carregando ofertas…",
     "retry": "Tentar novamente",
