@@ -839,7 +839,7 @@ impl FitJobs {
             // One order for every writer of a job's vectors.
             wanted.sort_unstable_by_key(|(wanted, _)| wanted.criterion);
             for (wanted, vector) in wanted {
-                sqlx::query(&tenant_sql(STORE_CRITERION))
+                sqlx::query(STORE_CRITERION)
                     .bind(target.organization.as_uuid())
                     .bind(target.unit.as_uuid())
                     .bind(plan.job_id)
@@ -861,7 +861,7 @@ impl FitJobs {
                 .filter(|skill| !scoring.reused.contains_key(&skill_index(skill)));
             let vectors = &sent.embeddings;
             for (skill, vector) in new.zip(&vectors.vectors) {
-                sqlx::query(&tenant_sql(STORE_SKILL))
+                sqlx::query(STORE_SKILL)
                     .bind(target.organization.as_uuid())
                     .bind(target.unit.as_uuid())
                     .bind(plan.candidate.as_uuid())
