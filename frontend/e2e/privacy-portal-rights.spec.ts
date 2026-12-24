@@ -156,7 +156,12 @@ test.describe("Privacy portal export", () => {
     await page.getByTestId("privacy-request-submit").click();
     await expect(page.getByTestId("privacy-request-offline")).toHaveText(app.t("privacy.request.offline"));
     await screenshot(page, "privacy-request-offline");
+    // Reconnecting reads the overview again, and the signed-out form starts over.
+    const reread = page.waitForResponse(apiUrl(app, "v1/portal/me"));
     await page.context().setOffline(false);
+    await reread;
+    await expect(page.getByTestId("privacy-request-offline")).toHaveCount(0);
+    await page.getByTestId("field-email").fill("nobody@example.test");
     await page.getByTestId("privacy-request-submit").click();
     await expect(page.getByTestId("privacy-request-confirmation")).toBeVisible();
   });
