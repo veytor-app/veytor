@@ -2606,7 +2606,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Candidate offer page contract preview. Public, with the link's token. Requires Origin. An identical retry of an accepted offer answers 200. */
+        /** @description Accepts the offer of the link's token. Public. Requires Origin. An identical retry of an accepted offer answers 200. */
         post: operations["acceptCurrentOffer"];
         delete?: never;
         options?: never;
@@ -2623,7 +2623,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Candidate offer page contract preview. Public, with the link's token. Requires Origin. */
+        /** @description Declines the offer of the link's token. Public. Requires Origin. */
         post: operations["declineCurrentOffer"];
         delete?: never;
         options?: never;
@@ -20532,6 +20532,8 @@ export interface operations {
             /** @description Accepted. */
             200: {
                 headers: {
+                    /** @description no-store */
+                    "Cache-Control"?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -20626,6 +20628,8 @@ export interface operations {
             /** @description Declined. */
             200: {
                 headers: {
+                    /** @description no-store */
+                    "Cache-Control"?: string;
                     [name: string]: unknown;
                 };
                 content: {
