@@ -1,0 +1,4 @@
+# The SHA-256 of each published disclosure text, the whole file. A published version is
+# immutable: new wording is a new version. Columns: version, locale, sha256.
+1	en-US	c907f4552698640d743077007733661605efc0073fdd9f8bee23173274b3d387
+1	pt-BR	a3e97717434ddeffd473b96730888db6f9a12a981682faa8f1c2ddcdb98d52b8
