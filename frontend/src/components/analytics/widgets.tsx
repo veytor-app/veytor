@@ -486,10 +486,16 @@ export function SeriesCard({ widget }: { widget: WidgetOf<"series"> }) {
             {widget.points.map((point) => (
               <TableRow key={point.week_start}>
                 <TableCell className={NUMBER}>
-                  <span {...USER_CONTENT}>{formatDay(i18n.language, point.week_start)}</span>
+                  <span {...USER_CONTENT} data-testid={`analytics-week-${widget.key}`}>
+                    {formatDay(i18n.language, point.week_start)}
+                  </span>
                   {point.partial ? <span className="text-muted-foreground ml-2">{t("analytics.partial")}</span> : null}
                 </TableCell>
-                <TableCell {...USER_CONTENT} className={cn(NUMBER, "text-end")}>
+                <TableCell
+                  {...USER_CONTENT}
+                  data-testid={`analytics-point-${widget.key}`}
+                  className={cn(NUMBER, "text-end")}
+                >
                   {formatCount(i18n.language, point.value)}
                 </TableCell>
               </TableRow>

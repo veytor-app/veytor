@@ -119,6 +119,25 @@ test("dashboards show the exact numbers of a known history, list the application
     await expect(page.getByTestId("analytics-updated")).toBeVisible();
     await expectLocalizedStrings(page, appLocale);
 
+    // The only hire came the day of the application, and its opening was filled that day.
+    const days = (value: string) => (appLocale === "pt-BR" ? `${value.replace(".", ",")} dias` : `${value} days`);
+    await expectText(page, {
+      "analytics-median-time_to_hire": days("0.00"),
+      "analytics-mean-time_to_hire": days("0.00"),
+      "analytics-count-time_to_hire": "1",
+      "analytics-count-time_to_fill": "1",
+      "analytics-median-time_to_fill": days("0.00"),
+      "analytics-mean-time_to_fill": days("0.00"),
+    });
+    for (const [series, total] of [
+      ["applications_per_week", "6"],
+      ["hires_per_week", "1"],
+    ] as const) {
+      await page.getByTestId(`analytics-view-${series}`).click();
+      await expect(page.getByTestId(`analytics-point-${series}`).last()).toHaveText(total);
+      await page.getByTestId(`analytics-view-${series}`).click();
+    }
+
     // The funnel's drill-down lists exactly the applications of the bar, by keyboard.
     const interview = page.getByTestId("analytics-bar-interview");
     const rows = page.getByTestId(/^analytics-application-/);
@@ -185,10 +204,22 @@ test("dashboards show the exact numbers of a known history, list the application
       [`analytics-value-jobs-${second.id}-hires`]: "0",
       [`analytics-value-jobs-${second.id}-passthrough_to_interview`]: percent("100.00"),
     });
-    await page.getByTestId(`analytics-job-${second.id}`).click();
+    // A filter change keeps the focus on the control that made it.
+    await page.getByTestId(`analytics-job-${second.id}`).focus();
+    await page.keyboard.press("Enter");
     await expect(page).toHaveURL(new RegExp(`job=${second.id}`));
     await expect(page.getByTestId("analytics-reached-applied")).toHaveText("2");
     await expect(page.getByTestId("analytics-reached-interview")).toHaveText("2");
+    await expect(page.getByTestId(`analytics-job-${second.id}`)).toBeFocused();
+    const jobFilter = page.getByTestId("analytics-job-filter");
+    await jobFilter.focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("analytics-job-option-all")).toBeVisible();
+    await page.keyboard.press("Home");
+    await expect(page.getByTestId("analytics-job-option-all")).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("analytics-reached-applied")).toHaveText("6");
+    await expect(jobFilter).toBeFocused();
     await page.screenshot({ path: info.outputPath("analytics-jobs.png"), fullPage: true });
 
     await page.getByTestId("analytics-tab-sourcing").click();
@@ -204,7 +235,46 @@ test("dashboards show the exact numbers of a known history, list the application
       "analytics-value-sources-referral-conversion_rate": percent("50.00"),
       "analytics-value-sources-referral-share_of_hires": percent("100.00"),
     });
-    await page.getByTestId("analytics-cell-sources-referral-applications").click();
+    await page.getByTestId("analytics-view-hires_by_source").click();
+    await expectText(page, {
+      "analytics-value-hires_by_source-staff-hires": "0",
+      "analytics-value-hires_by_source-career_site-hires": "0",
+      "analytics-value-hires_by_source-referral-hires": "1",
+    });
+
+    // The list is cut in two pages here, so the second one loads as the reader reaches the end.
+    const drilldown = /\/v1\/analytics\/drilldown/;
+    const cursors: (string | null)[] = [];
+    await page.route(drilldown, async (route) => {
+      const url = new URL(route.request().url());
+      const cursor = url.searchParams.get("cursor");
+      cursors.push(cursor);
+      url.searchParams.delete("cursor");
+      const response = await route.fetch({ url: url.toString() });
+      const body: Schema["AnalyticsDrilldown"] = await response.json();
+      const items = cursor ? body.items.slice(1) : body.items.slice(0, 1);
+      await route.fulfill({ response, json: { ...body, items, next_cursor: cursor ? null : "second" } });
+    });
+    const referrals = page.getByTestId("analytics-cell-sources-referral-applications");
+    await referrals.click();
+    await listed(["caio", "dora"]);
+    expect(cursors).toEqual([null, "second"]);
+    await page.getByTestId("analytics-drilldown-close").click();
+    await page.unroute(drilldown);
+
+    // A list that cannot be read again says so, and the retry reads it from the start.
+    app.monitor.expectErrorResponse({ url: drilldown, status: 503 });
+    await page.route(drilldown, (route) => route.fulfill({ status: 503 }));
+    await referrals.click();
+    await expect(async () => {
+      await page.clock.runFor(10_000);
+      await expect(page.getByTestId("analytics-drilldown-error")).toBeVisible({ timeout: 1_000 });
+    }).toPass();
+    await page.unroute(drilldown);
+    const reread = page.waitForRequest((request) => drilldown.test(request.url()));
+    await page.getByTestId("analytics-drilldown-error-retry").click();
+    expect(new URL((await reread).url()).searchParams.get("cursor")).toBeNull();
+    await expect(page.getByTestId("analytics-drilldown-error")).toBeHidden();
     await listed(["caio", "dora"]);
     await page.getByTestId("analytics-drilldown-close").click();
     await page.screenshot({ path: info.outputPath("analytics-sourcing.png"), fullPage: true });
@@ -220,9 +290,31 @@ test("dashboards show the exact numbers of a known history, list the application
       "analytics-value-privacy_requests-erasure-open": "0",
     });
     await expect(page.getByTestId("analytics-units")).toHaveCount(0);
+    // No request was completed, so the on-time rate has no number.
+    const onTime = page.getByTestId("analytics-value-privacy_requests-erasure-on_time_rate");
+    await expect(onTime).toContainText("—");
+    await expect(onTime.getByTestId("analytics-no-value")).toHaveAttribute("title", app.t("analytics.noValue"));
     await animationsFinished(page);
     expect(await findContrastFailures(page), `privacy contrast in ${appTheme}`).toEqual([]);
     await page.screenshot({ path: info.outputPath("analytics-privacy.png"), fullPage: true });
+
+    // A backlog that is not zero is warned about. A test cannot age the data, so the answer is changed.
+    const privacy = /\/v1\/analytics\/dashboards\/talent_privacy/;
+    const backlogs = ["retention_backlog", "object_deletion_backlog"];
+    await page.route(privacy, async (route) => {
+      const response = await route.fetch();
+      const body: Schema["AnalyticsDashboard"] = await response.json();
+      const widgets = body.widgets.map((widget) => (backlogs.includes(widget.key) ? { ...widget, value: 2 } : widget));
+      await route.fulfill({ response, json: { ...body, widgets } });
+    });
+    await expect(async () => {
+      await page.clock.runFor(61_000);
+      await expect(page.getByTestId("analytics-warning-retention_backlog")).toBeVisible({ timeout: 1_000 });
+    }).toPass();
+    await expect(page.getByTestId("analytics-warning-object_deletion_backlog")).toHaveText(
+      app.t("analytics.backlogWarning"),
+    );
+    await page.unroute(privacy);
 
     // The period lives in the URL, and a range over 366 days is refused before any request.
     await page.getByTestId("analytics-period-30").click();
@@ -232,6 +324,13 @@ test("dashboards show the exact numbers of a known history, list the application
     await page.getByTestId("analytics-to").fill("2025-06-01");
     await page.getByTestId("analytics-apply").click();
     await expect(page.getByTestId("analytics-period-error")).toHaveText(app.t("analytics.periodProblem.tooLong"));
+    // A range that is applied keeps the focus on the button.
+    await page.getByTestId("analytics-from").fill("2025-01-01");
+    await page.getByTestId("analytics-apply").focus();
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(/from=2025-01-01/);
+    await expect(page.getByTestId("analytics-updating")).toBeHidden();
+    await expect(page.getByTestId("analytics-apply")).toBeFocused();
   } finally {
     await owner.dispose();
   }
