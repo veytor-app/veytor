@@ -2,7 +2,13 @@
 
 #![allow(dead_code)] // each test binary uses its own part
 
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+
 use ats_api::app::InboundEmailSettings;
+use ats_core::email::{EmailError, EmailSender, OutboundEmail, SentEmail};
+use ats_core::fast_apply::upload::Limits;
 use axum::body::Body;
 use axum::http::Request;
 use serde_json::{Value, json};
@@ -12,17 +18,61 @@ use super::support::{Fixture, fixture_built};
 
 pub const AUTHSERV: &str = "mx.example.test";
 
-pub async fn fixture_with_limit(per_hour: u32) -> Fixture {
+/// The subjects of the emails the app sent.
+#[derive(Default)]
+pub struct Outbox(Mutex<Vec<String>>);
+
+impl Outbox {
+    pub fn subjects(&self) -> Vec<String> {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+impl EmailSender for Outbox {
+    fn send(
+        &self,
+        message: OutboundEmail,
+    ) -> Pin<Box<dyn Future<Output = Result<SentEmail, EmailError>> + Send + '_>> {
+        Box::pin(async move {
+            self.0.lock().unwrap().push(message.subject().to_owned());
+            Ok(SentEmail {
+                message_id: "accepted@example.com".to_owned(),
+            })
+        })
+    }
+}
+
+async fn built(per_hour: u32, email: Option<Arc<Outbox>>) -> Fixture {
     fixture_built(
         ats_core::extensions::Extensions::community(),
         move |state| {
-            state.with_inbound_email(InboundEmailSettings {
-                authserv_id: Some(AUTHSERV.into()),
-                new_candidates_per_hour: per_hour,
-            })
+            let state = state
+                .with_inbound_email(InboundEmailSettings {
+                    authserv_id: Some(AUTHSERV.into()),
+                    new_candidates_per_hour: per_hour,
+                })
+                // Two deliveries of one organization may be in flight together.
+                .with_upload_limits(Limits {
+                    total: 5,
+                    per_organization: 2,
+                });
+            match email {
+                Some(email) => state.with_email(email),
+                None => state,
+            }
         },
     )
     .await
+}
+
+pub async fn fixture_with_limit(per_hour: u32) -> Fixture {
+    built(per_hour, None).await
+}
+
+/// A fixture that records the email the app sends.
+pub async fn fixture_with_outbox(per_hour: u32) -> (Fixture, Arc<Outbox>) {
+    let outbox = Arc::new(Outbox::default());
+    (built(per_hour, Some(outbox.clone())).await, outbox)
 }
 
 pub async fn fixture() -> Fixture {
@@ -96,9 +146,13 @@ impl Fixture {
     }
 
     pub async fn new_key(&self, name: &str, relay: bool) -> TestResponse {
+        self.new_key_in(&self.unit, name, relay).await
+    }
+
+    pub async fn new_key_in(&self, unit: &str, name: &str, relay: bool) -> TestResponse {
         let body = json!({
             "name": name,
-            "grant": { "role": "recruiter", "business_unit_id": self.unit },
+            "grant": { "role": "recruiter", "business_unit_id": unit },
             "inbound_email_relay": relay,
         });
         call(

@@ -30,8 +30,10 @@ use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 
 use common::{PEER, call, from_peer, send};
-use mail::{AUTHSERV, Who, fixture, fixture_with_limit, message, ok, pass, verified};
-use support::{Fixture, assert_field, open_job};
+use mail::{
+    AUTHSERV, Who, fixture, fixture_with_limit, fixture_with_outbox, message, ok, pass, verified,
+};
+use support::{Fixture, assert_field};
 
 #[tokio::test]
 async fn a_relayed_message_waits_for_review_and_a_retry_changes_nothing() {
@@ -298,18 +300,20 @@ async fn the_database_refuses_a_relay_flag_outside_a_units_organization_key() {
 #[tokio::test]
 async fn another_units_relay_key_finds_nothing_here() {
     let f = fixture().await;
-    let other = open_job(&f.app, "globex").await;
-    let relay = f.key("relay", true).await;
-    let elsewhere = other.unit.to_string();
-    let response = f
-        .post_to(
-            &elsewhere,
-            Who::Key(&relay),
-            None,
-            verified("ana@example.com", "1@x"),
-        )
-        .await;
-    assert_eq!(response.status, 404, "{}", response.text);
+    // The same organization, so that row-level security alone would let the key through.
+    let second = testing::create_business_unit(&f.app.pool, f.organization, "second")
+        .await
+        .to_string();
+    let first_key = f.key("relay", true).await;
+    let second_key = ok(&f.new_key_in(&second, "second relay", true).await)["key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    for (unit, key) in [(&second, &first_key), (&f.unit, &second_key)] {
+        let message = verified("ana@example.com", "1@x");
+        let response = f.post_to(unit, Who::Key(key), None, message).await;
+        assert_eq!(response.status, 404, "{}", response.text);
+    }
     f.nothing_stored().await;
 }
 
@@ -333,19 +337,167 @@ async fn the_hourly_limit_counts_new_candidates_only() {
 
 #[tokio::test]
 async fn two_deliveries_for_the_last_place_create_one_candidate() {
-    let f = fixture_with_limit(1).await;
+    let (f, outbox) = fixture_with_outbox(1).await;
+    // Sessions, so that only the unit's own lock can make the two take turns.
+    let (first, second) = in_order(
+        &f,
+        HOLD_DELIVERY,
+        f.post_to(
+            &f.unit,
+            Who::Session(&f.owner),
+            None,
+            verified("ana@example.com", "1@x"),
+        ),
+        f.post_to(
+            &f.unit,
+            Who::Session(&f.owner),
+            None,
+            verified("bia@example.com", "2@x"),
+        ),
+    )
+    .await;
+    assert_eq!(
+        [first.status.as_u16(), second.status.as_u16()],
+        [201, 429],
+        "{} {}",
+        first.text,
+        second.text
+    );
+    assert_eq!(f.count("candidates").await, 1);
+    f.app.background.idle().await;
+    assert_eq!(outbox.subjects().len(), 1);
+}
+
+/// Puts an email to the candidate and a team notification on the job's first stage.
+async fn automate_first_stage(f: &Fixture) {
+    let stages = format!("{}/jobs/{}/stages", f.unit_path(), f.job);
+    let list = ok(&call(&f.router, "GET", &stages, &f.owner, None).await);
+    let stage = list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|stage| stage["category"] == "active")
+        .expect("an active stage");
+    let owner = ok(&call(&f.router, "GET", "/v1/me", &f.owner, None).await);
+    let body = json!({
+        "entry_automations": [
+            { "type": "send_candidate_email", "subject": "STAGE-mail", "body": "Message" },
+            { "type": "notify_users", "user_ids": [owner["user"]["id"]] },
+        ],
+        "expected_entry_automations": stage["entry_automations"],
+    });
+    let uri = format!("{stages}/{}", stage["id"].as_str().unwrap());
+    ok(&call(&f.router, "PATCH", &uri, &f.owner, Some(body)).await);
+}
+
+async fn assert_no_automation(f: &Fixture) {
+    assert_eq!(f.count("applications").await, 0);
+    assert_eq!(f.count("stage_automation_runs").await, 0);
+    assert_eq!(
+        testing::pipeline::queued_stage_entry_jobs(&f.app.pool).await,
+        Vec::<uuid::Uuid>::new()
+    );
+}
+
+#[tokio::test]
+async fn nothing_is_sent_about_a_known_candidate_before_the_review() {
+    for decision in ["accept", "reject"] {
+        let (f, outbox) = fixture_with_outbox(100).await;
+        automate_first_stage(&f).await;
+        let create = json!({ "full_name": "Ana Souza", "email": "ana@example.com" });
+        let uri = format!("{}/candidates", f.unit_path());
+        ok(&call(&f.router, "POST", &uri, &f.owner, Some(create)).await);
+        f.app.background.idle().await;
+        let before = outbox.subjects();
+        let relay = f.key("relay", true).await;
+
+        let received = ok(&f
+            .deliver(&relay, Some(&f.job), verified("ana@example.com", "1@x"))
+            .await);
+        assert_eq!(received["created"], false);
+        f.app.background.idle().await;
+        assert_eq!(outbox.subjects(), before);
+        assert_no_automation(&f).await;
+
+        assert!(f.review(&received, decision).await.status.is_success());
+        f.app.background.idle().await;
+        if decision == "accept" {
+            assert_eq!(f.count("stage_automation_runs").await, 2);
+        } else {
+            assert_eq!(outbox.subjects(), before);
+            assert_no_automation(&f).await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_new_candidate_is_sent_the_privacy_notice_and_nothing_else() {
+    let (f, outbox) = fixture_with_outbox(100).await;
+    automate_first_stage(&f).await;
     let relay = f.key("relay", true).await;
-    let (first, second) = tokio::join!(
-        f.deliver(&relay, None, verified("ana@example.com", "1@x")),
-        f.deliver(&relay, None, verified("bia@example.com", "2@x")),
-    );
-    let mut statuses = [first.status.as_u16(), second.status.as_u16()];
-    statuses.sort_unstable();
-    // The upload admission of one organization may refuse the second before it is read.
-    assert!(
-        statuses == [201, 429] || statuses == [201, 503],
-        "{statuses:?}"
-    );
+    let received = ok(&f
+        .deliver(&relay, Some(&f.job), verified("ana@example.com", "1@x"))
+        .await);
+    assert_eq!(received["created"], true);
+    f.app.background.idle().await;
+    assert_eq!(outbox.subjects().len(), 1, "{:?}", outbox.subjects());
+    assert_ne!(outbox.subjects()[0], "STAGE-mail");
+    assert_no_automation(&f).await;
+}
+
+#[tokio::test]
+async fn a_message_that_is_not_taken_sends_no_notice() {
+    let (f, outbox) = fixture_with_outbox(1).await;
+    let relay = f.key("relay", true).await;
+    let unverified = message("", "ana@example.com", "1@x", "resume");
+    let refused = f.deliver(&relay, None, unverified).await;
+    assert_eq!(refused.status, 422, "{}", refused.text);
+    f.app.background.idle().await;
+    assert_eq!(outbox.subjects(), Vec::<String>::new());
+
+    ok(&f
+        .deliver(&relay, None, verified("ana@example.com", "2@x"))
+        .await);
+    let limited = f
+        .deliver(&relay, None, verified("bia@example.com", "3@x"))
+        .await;
+    assert_eq!(limited.status, 429, "{}", limited.text);
+    f.scalar(
+        "WITH archived AS (UPDATE pipeline_stages SET archived_at = now()
+             WHERE category = 'active' RETURNING 1) SELECT count(*) FROM archived",
+    )
+    .await;
+    let unready = f
+        .deliver(&relay, Some(&f.job), verified("ana@example.com", "4@x"))
+        .await;
+    assert_eq!(unready.status, 409, "{}", unready.text);
+    f.app.background.idle().await;
+    // The one notice of the one candidate that was stored.
+    assert_eq!(outbox.subjects().len(), 1, "{:?}", outbox.subjects());
+}
+
+#[tokio::test]
+async fn the_relay_of_an_imported_message_is_answered_with_the_import() {
+    let f = fixture().await;
+    let relay = f.key("relay", true).await;
+    let message = verified("ana@example.com", "1@x");
+    let imported = f
+        .post_to(
+            &f.unit,
+            Who::Session(&f.owner),
+            Some(&f.job),
+            message.clone(),
+        )
+        .await;
+    assert_eq!(imported.status, 201, "{}", imported.text);
+    let relayed = f.deliver(&relay, Some(&f.job), message).await;
+    assert_eq!(relayed.status, 200, "{}", relayed.text);
+    assert_eq!(relayed.json(), imported.json());
+    let documents = f.documents(&imported.json()["candidate_id"]).await;
+    assert_eq!(documents.len(), 1);
+    assert_eq!(documents[0]["sender_authentication"], Value::Null);
+    assert_eq!(documents[0]["posted_by"]["kind"], "user");
+    assert_eq!(f.count("inbound_email_receipts").await, 1);
     assert_eq!(f.count("candidates").await, 1);
 }
 
@@ -725,6 +877,47 @@ async fn an_archival_and_a_delivery_take_turns() {
             let (delivered, archived) = in_order(&f, HOLD_DELIVERY, delivery, archive).await;
             assert_eq!(delivered.status, 201, "{}", delivered.text);
             assert_eq!(archived.status, 200, "{}", archived.text);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_repeat_after_a_revocation_or_an_archival_that_won_is_told_nothing() {
+    for (hold, status) in [
+        (
+            "SELECT 1 FROM api_keys WHERE inbound_email_relay FOR SHARE",
+            401,
+        ),
+        ("SELECT 1 FROM business_units FOR SHARE", 404),
+    ] {
+        let f = fixture().await;
+        testing::create_business_unit(&f.app.pool, f.organization, "second").await;
+        let created = ok(&f.new_key("relay", true).await);
+        let relay = created["key"].as_str().unwrap();
+        let received = ok(&f
+            .deliver(relay, None, verified("ana@example.com", "1@x"))
+            .await);
+        let (method, uri) = if status == 401 {
+            let id = created["api_key"]["id"].as_str().unwrap();
+            ("DELETE", format!("/v1/api-keys/{id}"))
+        } else {
+            ("POST", format!("{}/archive", f.unit_path()))
+        };
+        let (won, repeated) = in_order(
+            &f,
+            hold,
+            call(&f.router, method, &uri, &f.owner, None),
+            f.deliver(relay, None, verified("ana@example.com", "1@x")),
+        )
+        .await;
+        assert!(won.status.is_success(), "{}", won.text);
+        assert_eq!(repeated.status, status, "{}", repeated.text);
+        for detail in [&received["candidate_id"], &received["document_ids"][0]] {
+            assert!(
+                !repeated.text.contains(detail.as_str().unwrap()),
+                "{}",
+                repeated.text
+            );
         }
     }
 }
