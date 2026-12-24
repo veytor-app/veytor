@@ -103,6 +103,12 @@ scenario("shows the fit on cards and its breakdown in the drawer", async ({ page
   );
   const unscored = page.getByTestId(/^pipeline-fit-.*-reason$/);
   await expect(unscored).toHaveText(translate(appLocale, "jobs.matching.reasons.no_consent"));
+  // The card may cut the reason: keyboard focus shows all of it.
+  await unscored.focus();
+  await expect(page.getByTestId(/^pipeline-fit-.*-reason-full$/)).toContainText(
+    translate(appLocale, "jobs.matching.reasons.no_consent"),
+  );
+  await unscored.blur();
   const cards = page.getByTestId(/^pipeline-card-/);
   await expect(cards).toHaveCount(boardOrder.length);
   for (const [index, id] of boardOrder.entries()) {

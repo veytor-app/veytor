@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next";
 
 import { Badge } from "@/components/ui/badge";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import type { FitSummary } from "@/lib/matching-fit";
 import { cn } from "@/lib/utils";
 
@@ -51,14 +52,22 @@ export function FitBadge({ fit, testId, className }: { fit: FitSummary; testId: 
         {label}
       </Badge>
       {reason ? (
-        <span
-          className="text-muted-foreground min-w-0 truncate text-xs"
-          title={reason}
-          data-testid={`${testId}-reason`}
-          data-reason={fit.reason}
-        >
-          {reason}
-        </span>
+        // A card row cuts a long reason: focus or hover shows all of it.
+        <TooltipProvider>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                className="text-muted-foreground focus-visible:outline-ring min-w-0 truncate rounded-md text-start text-xs focus-visible:outline-2 focus-visible:-outline-offset-2"
+                data-testid={`${testId}-reason`}
+                data-reason={fit.reason}
+              >
+                {reason}
+              </button>
+            </TooltipTrigger>
+            <TooltipContent data-testid={`${testId}-reason-full`}>{reason}</TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
       ) : null}
     </span>
   );
