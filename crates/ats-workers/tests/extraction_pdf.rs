@@ -1395,3 +1395,25 @@ fn a_glyph_whose_place_is_not_known_is_not_hidden_by_its_place() {
     assert_eq!(white.source_text, "Seen");
     assert_eq!(white.hidden_text, "Secret");
 }
+
+#[test]
+fn text_after_a_glyph_of_unknown_width_is_kept_with_a_limit() {
+    let resources = |document: &mut Document| {
+        let descendant = document.add_object(dictionary! {
+            "Type" => "Font", "Subtype" => "CIDFontType0", "BaseFont" => "Test",
+        });
+        let font = document.add_object(dictionary! {
+            "Type" => "Font", "Subtype" => "Type0", "BaseFont" => "Test",
+            "Encoding" => "UniGB-UCS2-H", "DescendantFonts" => vec![descendant.into()],
+        });
+        dictionary! { "Font" => dictionary! { "Coded" => font } }
+    };
+    // The coded glyph has no text, so only what follows it can carry the limit.
+    let content = "0 0 10 1 re f BT /Coded 12 Tf 72 600 Td <0001> Tj 1 g /F1 12 Tf (Secret) Tj ET";
+    let extraction = pdf::extract(&document(&[content], resources)).unwrap();
+    assert_eq!(extraction.source_text, "Secret");
+    assert_eq!(
+        extraction.unchecked,
+        [(1, HiddenTextLimit::UnreadConstruct)]
+    );
+}

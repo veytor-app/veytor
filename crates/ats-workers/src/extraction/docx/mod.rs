@@ -677,7 +677,6 @@ impl RunProperties {
             shade: shading(Some(properties), theme),
             text_fill: text_fill.and_then(|effect| effect.paint),
             text_outline: text_outline.and_then(|effect| effect.paint),
-            // A theme font wins over the named one; no theme font is taken for a symbol font.
             east_asian_hint: child(properties, "rFonts")
                 .and_then(|fonts| value(fonts, "hint"))
                 .map(|hint| hint == "eastAsia"),

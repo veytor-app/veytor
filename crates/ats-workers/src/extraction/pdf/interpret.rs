@@ -1151,6 +1151,10 @@ impl<'a> Reader<'a> {
                     note(&mut limits, limit);
                 }
             }
+            // A glyph kept without the place rules is never kept without saying so.
+            if unplaced && !limits.contains(&HiddenTextLimit::UnverifiedEncoding) {
+                note(&mut limits, HiddenTextLimit::UnreadConstruct);
+            }
             let mut clipped = false;
             let mut relevant = 0;
             let mut composite = false;
