@@ -32,6 +32,11 @@ DATABASE_URL=postgres://… target/release/ats-load run pipeline-board \
   --api-bin target/release/ats-api --report report.json --summary summary.md
 ```
 
+Create the role `talvoro_search_owner` before the database migrates, as
+[`docs/deployment/database.md`](../../docs/deployment/database.md) says. Without it a search runs under
+row-level security without its trigram index, and the run measures that slow path. The workflow checks
+the owner of the search function before the load.
+
 Use a new database for every run: the API stores its identity digest key in the database, and the seed
 refuses a database that holds it already. `--operations`, `--sessions`, `--seed`, `--listen-addr`, and
 `--db-connections` (the API's pool, default 20) change the run; a run with other numbers is a
