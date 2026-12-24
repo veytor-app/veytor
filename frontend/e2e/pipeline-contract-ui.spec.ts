@@ -322,30 +322,74 @@ scenario("keeps affected cards and counts together when an unrelated column refr
   }
 });
 
+scenario("reads the board again after a poll that found an older read in flight", async ({ page }) => {
+  const older = latch();
+  const held = latch();
+  const fetch = pipelineFixture();
+  let boardReads = 0;
+  await page.clock.install();
+  try {
+    await openFixture(page, async (request) => {
+      if (!new URL(request.url).pathname.endsWith("/pipeline")) return fetch(request);
+      boardReads += 1;
+      const read = boardReads;
+      const response = await fetch(request);
+      // The first read loads the board; the second follows the ended stream and stays in flight.
+      if (read === 1) return response;
+      const board: components["schemas"]["PipelineBoard"] = await response.json();
+      if (read === 2) {
+        held.release();
+        await older.wait;
+        return Response.json({ ...board, job: { ...board.job, title: "Older answer" } });
+      }
+      return Response.json({ ...board, job: { ...board.job, title: "Newer answer" } });
+    });
+    await held.wait;
+    await expect(page.getByTestId("pipeline-live-status")).toHaveAttribute("data-live", "false");
+    // The 15-second poll comes due while the older read is unanswered.
+    await page.clock.fastForward(16_000);
+    older.release();
+    // No more time is advanced, so only the dropped poll's own follow-up can bring this.
+    await expect(page.getByRole("heading", { name: "Newer answer" })).toBeVisible();
+  } finally {
+    older.release();
+  }
+});
+
 scenario("keeps a pending move when an older board read completes", async ({ page }) => {
   const read = latch();
   const write = latch();
+  const holding = latch();
+  const later = latch();
   const fetch = pipelineFixture();
   let delayRead = false;
   let staleResponse: Promise<Response> | undefined;
+  let boardAnswers = 0;
+  page.on("requestfinished", (request) => {
+    if (new URL(request.url()).pathname.endsWith("/pipeline")) boardAnswers += 1;
+  });
   await page.clock.install();
   try {
     await openFixture(page, async (request) => {
       const path = new URL(request.url).pathname;
       if (delayRead && !staleResponse && path.endsWith("/pipeline")) {
         staleResponse = fetch(request);
+        holding.release();
         await read.wait;
         const stale: components["schemas"]["PipelineBoard"] = await (await staleResponse).json();
         return Response.json({ ...stale, job: { ...stale.job, title: "Background read completed" } });
       }
+      // The board reads again after the held read; hold that too, so the old answer stays visible.
+      if (staleResponse && path.endsWith("/pipeline")) await later.wait;
       if (path.endsWith("/move-stage")) await write.wait;
       return fetch(request);
     });
-    const boardRead = page.waitForRequest((request) => request.url().includes("/pipeline?"));
+    // The board reads once to appear and once more when the fixture ends its stream.
+    await expect.poll(() => boardAnswers).toBeGreaterThanOrEqual(2);
     delayRead = true;
     await page.clock.fastForward(31_000);
     await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
-    await boardRead;
+    await holding.wait;
     const posted = page.waitForRequest((request) => request.url().endsWith("/move-stage"));
     await page.getByTestId(`pipeline-move-${ids.application}`).click();
     await page.getByTestId(`pipeline-move-${ids.application}-${ids.screening}`).click();
@@ -356,10 +400,12 @@ scenario("keeps a pending move when an older board read completes", async ({ pag
     await expect(page.getByRole("heading", { name: "Background read completed" })).toBeVisible();
     await expect(screening.getByTestId(`pipeline-card-${ids.application}`)).toBeVisible();
     await expect(page.getByTestId(`pipeline-count-${ids.screening}`)).toHaveText("1");
+    later.release();
     write.release();
     await expect(page.getByTestId(`drag-${ids.application}`)).not.toHaveAttribute("aria-disabled", "true");
   } finally {
     read.release();
+    later.release();
     write.release();
   }
 });

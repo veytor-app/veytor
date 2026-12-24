@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { buildUrl, isApiError } from "@/lib/api-client";
-import { refreshActive } from "@/lib/background-reads";
+import { readAfter, refreshActive } from "@/lib/background-reads";
 import { bindToIdentity } from "@/lib/session";
 
 import { pipelineKey } from "./api";
@@ -282,15 +282,22 @@ export function useBoardLive({
 
   useEffect(() => {
     if (checking || state === "ended" || (!failed && state !== "delayed" && state !== "closed")) return;
-    const timer = setInterval(() => {
+    const poll = () => {
       if (holdRef.current()) {
         held.current.push({ kind: "resync", id: "", data: null });
         return;
       }
-      fallback();
-    }, POLL_INTERVAL_MS);
+      const reading = client
+        .getQueryCache()
+        .findAll({ queryKey: [...pipelineKey(unit), "board", job], type: "active" })
+        .find((query) => query.state.fetchStatus !== "idle");
+      // The read in flight can be older than what this poll came for.
+      if (reading) readAfter(reading, poll);
+      else void refresh();
+    };
+    const timer = setInterval(poll, POLL_INTERVAL_MS);
     return () => clearInterval(timer);
-  }, [checking, failed, fallback, state]);
+  }, [checking, client, failed, job, refresh, state, unit]);
 
   return { state: failed && state === "live" ? ("delayed" as const) : state, flush, denied };
 }

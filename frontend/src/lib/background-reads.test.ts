@@ -1,6 +1,6 @@
 import { InfiniteQueryObserver, QueryClient, QueryObserver } from "@tanstack/react-query";
 
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import { backgroundHeaders, backgroundRefetch, loadVisiblePage, refreshActive } from "./background-reads";
 
@@ -139,5 +139,72 @@ it("marks stale panel members on focus and reconnect only", async () => {
   const marked = { "X-Talvoro-Background": "1" };
   expect(reads).toEqual([undefined, marked, marked, undefined]);
   stop();
+  client.clear();
+});
+
+it("reads once more after a focus or reconnect that found an older read in flight", async () => {
+  const client = new QueryClient();
+  const releases: (() => void)[] = [];
+  const reads: unknown[] = [];
+  const queryFn = async (context: Parameters<typeof backgroundHeaders>[0]) => {
+    reads.push(backgroundHeaders(context));
+    const answer = reads.length;
+    await new Promise<void>((resolve) => releases.push(resolve));
+    return answer;
+  };
+  const options = { queryKey: ["board"], queryFn, staleTime: 0, refetchOnWindowFocus: backgroundRefetch };
+  // Two observers of one query must still make one follow-up read.
+  const observers = [new QueryObserver(client, options), new QueryObserver(client, options)];
+  const stops = observers.map((observer) => observer.subscribe(() => {}));
+  const query = client.getQueryCache().find({ queryKey: options.queryKey });
+  if (!query) throw new Error("No board query");
+  query.onFocus();
+  query.onFocus();
+  expect(reads).toHaveLength(1);
+  releases[0]?.();
+  await vi.waitFor(() => expect(reads).toHaveLength(2));
+  expect(reads[1]).toEqual({ headers: { "X-Talvoro-Background": "1" } });
+  releases[1]?.();
+  await query.promise;
+  expect(observers[0]?.getCurrentResult().data).toBe(2);
+  expect(reads).toHaveLength(2);
+  for (const stop of stops) stop();
+  client.clear();
+});
+
+it("adds no read when a focus starts one itself or a newer read replaces the old one", async () => {
+  const client = new QueryClient();
+  const releases: (() => void)[] = [];
+  let reads = 0;
+  const options = {
+    queryKey: ["board"],
+    initialData: 0,
+    staleTime: 0,
+    refetchOnMount: false,
+    queryFn: async () => {
+      const answer = ++reads;
+      await new Promise<void>((resolve) => releases.push(resolve));
+      return answer;
+    },
+    refetchOnWindowFocus: backgroundRefetch,
+  };
+  const observers = [new QueryObserver(client, options), new QueryObserver(client, options)];
+  const stops = observers.map((observer) => observer.subscribe(() => {}));
+  const query = client.getQueryCache().find({ queryKey: options.queryKey });
+  if (!query) throw new Error("No board query");
+  // Both observers hear the same focus.
+  query.onFocus();
+  releases[0]?.();
+  await query.promise;
+  expect(reads).toBe(1);
+  // A focus during a read that a live event then replaces: the replacement is already newer.
+  query.onFocus();
+  await Promise.resolve();
+  query.onFocus();
+  const replaced = refreshActive(client, options.queryKey);
+  releases.at(-1)?.();
+  await replaced;
+  expect(reads).toBe(3);
+  for (const stop of stops) stop();
   client.clear();
 });
