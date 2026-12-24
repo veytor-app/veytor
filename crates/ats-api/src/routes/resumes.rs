@@ -348,12 +348,12 @@ pub async fn select_resume_document(
     scope
         .ctx
         .require_in(unit, UnitPermission::ApplicationsManage)?;
-    scope.ctx.require_user_session()?;
     let application = path_id(&raw_application)?;
     let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
     let owner = staff::application_candidate(&mut tx, unit, application)
         .await?
         .ok_or(ApiError::NotFound)?;
+    scope.ctx.require_user_session()?;
     let candidate = held_candidate(&mut tx, &scope, owner).await?;
     let eligible = hooks::eligible_documents(&mut tx, &state.digest_keys, &candidate).await?;
     if !eligible
