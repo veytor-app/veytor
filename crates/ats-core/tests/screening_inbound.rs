@@ -301,7 +301,8 @@ async fn a_text_session_takes_the_choice_and_then_answers() {
     let turns = conversation.turns.enqueued.lock().unwrap().clone();
     assert_eq!(turns.len(), 1);
     assert_eq!(turns[0].turn, 2);
-    assert_eq!(conversation.delivery.enqueued.lock().unwrap().len(), 3);
+    // The opening and the acknowledgement: the delivery of the latter enqueues the question.
+    assert_eq!(conversation.delivery.enqueued.lock().unwrap().len(), 2);
 }
 
 #[tokio::test]

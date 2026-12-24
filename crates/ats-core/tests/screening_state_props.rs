@@ -192,8 +192,13 @@ impl World {
             lock_timeout: LOCK,
             monotonic: &Instant::now,
         };
-        let inputs = self.queue.enqueued.lock().unwrap().clone();
-        for input in inputs {
+        // A delivery may enqueue the next one, which goes in the same pass.
+        let mut next = 0;
+        loop {
+            let Some(input) = self.queue.enqueued.lock().unwrap().get(next).copied() else {
+                break;
+            };
+            next += 1;
             deliver(&self.fixture.pool, &settings, input)
                 .await
                 .expect("deliver");
