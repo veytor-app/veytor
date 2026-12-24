@@ -85,7 +85,7 @@ pub struct AiAuditLogEntry {
     pub request_id: Option<String>,
     #[schema(format = "date-time")]
     pub occurred_at: String,
-    /// The canonical encoding version (`1` = `talvoro.ai-audit.v1`).
+    /// The canonical encoding version (`1` = `talvoro.ai-audit.v1`, `2` = `talvoro.ai-audit.v2`).
     pub chain_version: i32,
     /// The entry's position in the organization's chain, from 1.
     pub chain_seq: i64,
