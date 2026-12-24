@@ -2152,10 +2152,34 @@ thread_local! {
 
 struct CountStatements;
 
+/// The catalog reads SQLx runs when a connection first meets a database type. Which pooled
+/// connection a move gets decides whether they run, so they are not statements of the move.
+const TYPE_LOOKUPS: [&str; 3] = [
+    "SELECT $1::regtype::oid",
+    "SELECT oid::regtype::text, typtype",
+    "SELECT attname, atttypid FROM",
+];
+
+#[derive(Default)]
+struct TypeLookup(bool);
+
+impl tracing::field::Visit for TypeLookup {
+    fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+        self.0 |= field.name() == "summary"
+            && TYPE_LOOKUPS.iter().any(|lookup| value.starts_with(lookup));
+    }
+
+    fn record_debug(&mut self, _: &tracing::field::Field, _: &dyn std::fmt::Debug) {}
+}
+
 impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for CountStatements {
     fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
         if event.metadata().target() == "sqlx::query" {
-            STATEMENTS.set(STATEMENTS.get() + 1);
+            let mut lookup = TypeLookup::default();
+            event.record(&mut lookup);
+            if !lookup.0 {
+                STATEMENTS.set(STATEMENTS.get() + 1);
+            }
         }
     }
 }
