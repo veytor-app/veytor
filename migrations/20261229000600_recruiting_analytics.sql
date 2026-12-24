@@ -20,8 +20,8 @@ CREATE INDEX IF NOT EXISTS stage_transitions_analytics_idx
 
 -- The set-based form of `talvoro_consent_active` (ADR 0012 section 5), for statements that count
 -- or list a whole organization: every (unit, candidate, purpose) whose latest ledger row
--- satisfies the predicate. It holds the same six conditions, as joins, an anti-join and two
--- `NOT IN` sets, and a change to one of the two changes both.
+-- satisfies the predicate. It holds the same six conditions, as a `DISTINCT ON` pass, joins and
+-- two `NOT IN` sets, and a change to one of the two changes both.
 --
 -- SECURITY INVOKER (the default), so row-level security applies. No `SET` and not `STRICT`, so
 -- PostgreSQL inlines it into the calling statement.
