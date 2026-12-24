@@ -2,6 +2,7 @@
 
 use ats_core::db;
 use ats_core::testing::TestDatabase;
+use ats_load::budgets::Budgets;
 use ats_load::scenario::pipeline_board::{self, Dataset};
 use sqlx::{Connection, PgConnection};
 
@@ -96,7 +97,37 @@ async fn the_seed_builds_the_reference_dataset() {
         0
     );
 
+    // The seed's applications are counted by the triggers, and a wrong count fails the run.
+    assert_eq!(
+        pipeline_board::stored_count_failure(&mut connection)
+            .await
+            .unwrap(),
+        None
+    );
+    sqlx::query(
+        "UPDATE pipeline_stage_count_entries SET delta = delta + 1
+         WHERE id = (SELECT min(id) FROM pipeline_stage_count_entries)",
+    )
+    .execute(&mut connection)
+    .await
+    .unwrap();
+    assert_eq!(
+        pipeline_board::stored_count_failure(&mut connection)
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("1 job stages have a stored count that differs from a recount")
+    );
+
     let dataset = Dataset::load(&mut connection).await.unwrap();
+    // Both counts that still read an index are index-only scans of the whole large job, or of
+    // its pending scorecards.
+    let budgets = Budgets::parse(pipeline_board::BUDGETS_JSON).unwrap();
+    let checks = pipeline_board::heap_fetches(&mut connection, &dataset, &budgets)
+        .await
+        .unwrap();
+    assert_eq!(checks[0].rows_counted, 120_000);
+    assert!(checks[1].rows_counted > 0 && checks[1].rows_counted < 12_000);
     let per_stage = |stage: usize| {
         dataset
             .large_applications

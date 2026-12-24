@@ -13,6 +13,7 @@ import {
   fastApplyFixtureIds as ids,
   installFastApplyFixture,
 } from "./support/fast-apply";
+import { chooseLocale } from "./support/locale";
 import { translate } from "./support/locale-bundles";
 import { installPipelineFixture, pipelineFixtureIds as pipeline, pipelineFixture } from "./support/pipeline";
 
@@ -35,8 +36,7 @@ async function openForm(
   await page.goto(applyPath);
   await expect(page.getByTestId("apply-form")).toBeVisible();
   if (locale !== "en-US") {
-    await page.getByTestId("locale-switcher").click();
-    await page.getByTestId(`locale-option-${locale}`).click();
+    await chooseLocale(page, locale);
     await expect(page.locator("html")).toHaveAttribute("lang", locale);
   }
 }
@@ -173,6 +173,20 @@ scenario("shows the new consent state in the portal after a confirmation", async
   await expect(card).toHaveAttribute("data-status", "active");
 });
 
+scenario("opens the language menu again right after a choice", async ({ page, appLocale }) => {
+  const other = appLocale === "en-US" ? "pt-BR" : "en-US";
+  await openForm(page, appLocale);
+  // Holds any closing animation, so the second click lands while the menu is still closing.
+  await page.addStyleTag({
+    content: "[data-slot=dropdown-menu-content][data-state=closed] { animation-duration: 10s !important; }",
+  });
+  await chooseLocale(page, other);
+  await expect(page.locator("html")).toHaveAttribute("lang", other);
+  await page.getByTestId("locale-switcher").click();
+  await expect(page.getByTestId("locale-switcher")).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByTestId(`locale-option-${other}`)).toHaveAttribute("aria-checked", "true");
+});
+
 for (const noticeVersion of [1, 2]) {
   const outcome =
     noticeVersion === 1 ? "keeps the tick when the notice did not change" : "clears the tick when the notice changed";
@@ -192,8 +206,7 @@ for (const noticeVersion of [1, 2]) {
         return route.fulfill({ json: { ...fastApplyForm, privacy: { ...fastApplyForm.privacy, purposes } } });
       },
     );
-    await page.getByTestId("locale-switcher").click();
-    await page.getByTestId(`locale-option-${other}`).click();
+    await chooseLocale(page, other);
     await expect(page.locator("html")).toHaveAttribute("lang", other);
     await expect(page.getByTestId("apply-submit")).toBeEnabled();
     const tick = page.getByTestId("apply-consent-ai_scoring");
@@ -263,8 +276,7 @@ scenario("keeps what was typed when the other language fails to load", async ({ 
     (url) => url.pathname.endsWith("/application-form") && url.searchParams.get("locale") === other,
     (route) => (failing ? route.fulfill({ status: 500 }) : route.fulfill({ json: fastApplyForm })),
   );
-  await page.getByTestId("locale-switcher").click();
-  await page.getByTestId(`locale-option-${other}`).click();
+  await chooseLocale(page, other);
   await expect(page.getByTestId("apply-language-error")).toContainText(
     translate(other, "jobs.fastApply.languageFailed"),
   );
@@ -462,8 +474,7 @@ scenario.describe("for staff", () => {
     await page.goto(`/jobs/${pipeline.job}/pipeline`);
     await expect(page.getByTestId("pipeline-board")).toBeVisible();
     if (appLocale !== "en-US") {
-      await page.getByTestId("locale-switcher").click();
-      await page.getByTestId(`locale-option-${appLocale}`).click();
+      await chooseLocale(page, appLocale);
       await expect(page.locator("html")).toHaveAttribute("lang", appLocale);
     }
     await expect(page.getByTestId("intake-drop-expired")).toHaveText(
@@ -537,8 +548,7 @@ scenario.describe("for staff", () => {
     await page.goto(`/candidates/${ids.candidate}`);
     await expect(page.getByTestId("candidate-documents")).toBeVisible();
     if (appLocale !== "en-US") {
-      await page.getByTestId("locale-switcher").click();
-      await page.getByTestId(`locale-option-${appLocale}`).click();
+      await chooseLocale(page, appLocale);
       await expect(page.locator("html")).toHaveAttribute("lang", appLocale);
     }
     await expect(page.getByTestId("candidate-documents")).toContainText(

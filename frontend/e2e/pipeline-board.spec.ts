@@ -3,6 +3,7 @@ import type { Locator, Page } from "@playwright/test";
 import type { components } from "../src/lib/api-types.gen";
 import { expect, test } from "./support/app-test";
 import { animationsFinished, findContrastFailures } from "./support/audits";
+import { chooseLocale } from "./support/locale";
 import { openJob } from "./support/pipeline-job";
 import { OwnerApi, signInAs, uniqueEmail } from "./support/team-api";
 import { execFileSync } from "node:child_process";
@@ -313,7 +314,7 @@ test("recruiters intake and move applications, manage stages, and reconcile stal
     });
     await other.goto(job.path);
     if (appLocale !== "en-US") {
-      await choose(other, "locale-switcher", `locale-option-${appLocale}`);
+      await chooseLocale(other, appLocale);
     }
     await expect(other.locator("html")).toHaveAttribute("lang", appLocale);
     await expect(

@@ -9,15 +9,15 @@
 use std::fmt;
 
 use jiff::Timestamp;
-use sqlx::Row;
 use sqlx::postgres::PgRow;
+use sqlx::{PgPool, Row};
 
 use crate::db::DbError;
 use crate::ids::{ChannelAccountId, OrganizationId};
 use crate::messaging::ChannelKind;
 use crate::messaging::accounts::{AccountStatus, Templates};
 use crate::repo::{from_micros, micros, tenant_sql};
-use crate::tenancy::TenantTx;
+use crate::tenancy::{SystemTx, TenantTx};
 
 /// An account as stored. `Debug` leaves the secrets and the staff text out.
 #[derive(Clone, PartialEq, Eq)]
@@ -212,6 +212,45 @@ fn stored(row: &PgRow) -> Result<StoredAccount, DbError> {
 
 fn templates_json(templates: &Templates) -> Result<String, DbError> {
     serde_json::to_string(templates).map_err(|err| DbError::Query(Box::new(err)))
+}
+
+/// What authenticates a webhook, read by the account ID of its path before any tenant scope
+/// exists (ADR 0018 A2). The secrets are still encrypted.
+pub(crate) struct WebhookMaterial {
+    pub organization_id: OrganizationId,
+    pub sender_id: String,
+    pub provider_account_id: String,
+    pub webhook_secret: Option<Vec<u8>>,
+    pub verify_token: Option<Vec<u8>>,
+    pub verification_revision: i64,
+}
+
+/// The material of an `active` WhatsApp account; `None` for any other ID.
+pub(crate) async fn webhook_material(
+    pool: &PgPool,
+    id: ChannelAccountId,
+) -> Result<Option<WebhookMaterial>, DbError> {
+    const MATERIAL: &str = "SELECT organization_id, sender_id, provider_account_id,
+    webhook_secret, verify_token, verification_revision
+FROM messaging_channel_accounts
+WHERE id = $1 AND kind = 'whatsapp' AND status = 'active'";
+    let mut tx = SystemTx::begin(pool).await?;
+    let row = sqlx::query(MATERIAL)
+        .bind(id.as_uuid())
+        .fetch_optional(tx.conn())
+        .await?;
+    tx.commit().await?;
+    row.map(|row| {
+        Ok(WebhookMaterial {
+            organization_id: OrganizationId::from_uuid(row.try_get("organization_id")?),
+            sender_id: row.try_get("sender_id")?,
+            provider_account_id: row.try_get("provider_account_id")?,
+            webhook_secret: row.try_get("webhook_secret")?,
+            verify_token: row.try_get("verify_token")?,
+            verification_revision: row.try_get("verification_revision")?,
+        })
+    })
+    .transpose()
 }
 
 /// The organization's accounts, oldest first.

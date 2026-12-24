@@ -20,6 +20,8 @@ use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, COOKIE, ORIGIN, SET_COOKIE};
 use serde_json::{Value, json};
 
 use crate::normalize::Normalizer;
+use ats_channel_inspector::{Inspector, OPENING, RESUME, WhatsappAccount};
+
 use crate::server::{self, Binary, EmailApi, Server};
 
 const OWNER_PASSWORD: &str = "parity owner long password";
@@ -325,6 +327,125 @@ async fn candidate_email(email: &EmailApi, to: &str, kind: &str) -> Value {
     .expect("the recipient's email")
 }
 
+/// A screening session started on WhatsApp (ATS-008 S2): a Brazilian job, the messaging
+/// account, and a candidate with a phone. It comes last, because the opening is delivered in the
+/// background: nothing recorded depends on when.
+async fn started_screening(run: &mut Run, owner: As<'_>, engineering: &str) {
+    let jobs = format!("/v1/business-units/{engineering}/jobs");
+    let created = run
+        .call(
+            "create a job draft in Brazil",
+            owner,
+            Method::POST,
+            &jobs,
+            Request::json(json!({
+                "title": "Support Analyst",
+                "description": "Answer customers.",
+                "contract_type": "clt",
+                "location_country_code": "BR",
+                "location_subdivision_code": "BR-SP",
+                "requirements_json": { "criteria": [
+                    { "name": "Portuguese", "description": "Native.", "weight": 100, "must_have": true },
+                ] },
+            })),
+        )
+        .await;
+    assert_eq!(created.status, 201, "{}", created.body);
+    let job = format!("{jobs}/{}", id(&created.body["id"]));
+    let submitted = run
+        .call(
+            "submit the Brazilian job for approval",
+            owner,
+            Method::POST,
+            &format!("{job}/submit"),
+            Request::default(),
+        )
+        .await;
+    assert_eq!(submitted.status, 200, "{}", submitted.body);
+    let approved = run
+        .call(
+            "the owner approves the Brazilian job",
+            owner,
+            Method::POST,
+            &format!("{job}/approve"),
+            Request::json(json!({ "approval_id": submitted.body["pending_approval"]["id"] })),
+        )
+        .await;
+    assert_eq!(approved.status, 200, "{}", approved.body);
+    let saved = run
+        .call(
+            "the owner saves screening questions on the Brazilian job",
+            owner,
+            Method::PUT,
+            &format!("{job}/screening-questions"),
+            Request::json(json!({ "questions": [{
+                "text": "Which shifts can you work?",
+                "criteria": [{ "text": "Names at least one shift" }],
+            }] })),
+        )
+        .await;
+    assert_eq!(saved.status, 200, "{}", saved.body);
+    let languages = json!({ "en-US": "en_US", "pt-BR": "pt_BR" });
+    let account = run
+        .call(
+            "the owner adds the WhatsApp account",
+            owner,
+            Method::POST,
+            "/v1/messaging/accounts",
+            Request::json(json!({
+                "kind": "whatsapp",
+                "display_name": "Recruiting",
+                "sender_id": "100",
+                "provider_account_id": "200",
+                "access_secret": "parity-access-token",
+                "webhook_secret": "parity-app-secret",
+                "templates": {
+                    "opening": { "name": OPENING, "languages": languages },
+                    "resume": { "name": RESUME, "languages": languages },
+                },
+            })),
+        )
+        .await;
+    assert_eq!(account.status, 201, "{}", account.body);
+    let candidate = run
+        .call(
+            "the owner creates a candidate with a Brazilian phone",
+            owner,
+            Method::POST,
+            &format!("/v1/business-units/{engineering}/candidates"),
+            Request::json(json!({
+                "full_name": "Bruna Screening",
+                "phone": "+5511987650000",
+                "locale": "pt-BR",
+            })),
+        )
+        .await;
+    assert_eq!(candidate.status, 201, "{}", candidate.body);
+    let application = run
+        .call(
+            "the owner adds the candidate to the Brazilian job",
+            owner,
+            Method::POST,
+            &format!("{job}/applications"),
+            Request::json(json!({ "candidate_id": candidate.body["id"] })),
+        )
+        .await;
+    assert_eq!(application.status, 201, "{}", application.body);
+    let started = run
+        .call(
+            "the owner starts a screening on WhatsApp",
+            owner,
+            Method::POST,
+            &format!(
+                "/v1/business-units/{engineering}/applications/{}/screening-sessions",
+                id(&application.body["id"])
+            ),
+            Request::json(json!({ "contact_attestation": true })),
+        )
+        .await;
+    assert_eq!(started.status, 201, "{}", started.body);
+}
+
 /// Runs the scenario against `binary` on a fresh database and returns the normalized
 /// transcript.
 pub async fn run(binary: &Binary) -> String {
@@ -349,8 +470,16 @@ pub async fn run(binary: &Binary) -> String {
         ),
         step: 0,
     };
+    let inspector = Inspector::start(vec![WhatsappAccount::new(
+        "100",
+        "200",
+        "parity-access-token",
+        "parity-app-secret",
+    )])
+    .await
+    .expect("the WhatsApp stand-in");
     // `serve` migrates the database before it serves; bootstrap needs the schema.
-    run.server = Some(binary.serve(&email.base_url));
+    run.server = Some(binary.serve(&email.base_url, &inspector.graph_url()));
 
     run.bootstrap(
         binary,
@@ -1701,6 +1830,7 @@ pub async fn run(binary: &Binary) -> String {
         )
         .await;
     assert_eq!(endpoint.status, 201, "{}", endpoint.body);
+    started_screening(&mut run, owner, &engineering).await;
     // Stops the server.
     run.server = None;
     run.out

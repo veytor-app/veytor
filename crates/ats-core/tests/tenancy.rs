@@ -150,6 +150,7 @@ async fn every_tenant_table_has_forced_row_level_security_and_the_policy() {
             "organizations",
             "password_reset_tokens",
             "pipeline_events",
+            "pipeline_stage_count_entries",
             "pipeline_stages",
             "portal_links",
             "portal_sessions",

@@ -3,6 +3,7 @@ import type { Page } from "@playwright/test";
 import type { components } from "../src/lib/api-types.gen";
 import { expect, test } from "./support/app-test";
 import { animationsFinished, findContrastFailures } from "./support/audits";
+import { chooseLocale } from "./support/locale";
 import type { AppLocale } from "./support/locale-bundles";
 import { openJob } from "./support/pipeline-job";
 import { OwnerApi, signInAs } from "./support/team-api";
@@ -15,8 +16,7 @@ async function openAs(page: Page, origin: string, user: Parameters<typeof signIn
   await page.goto("/interviews");
   await expect(page.getByTestId("page-interviews")).toBeVisible();
   if (locale !== "en-US") {
-    await page.getByTestId("locale-switcher").click();
-    await page.getByTestId(`locale-option-${locale}`).click();
+    await chooseLocale(page, locale);
   }
   await expect(page.locator("html")).toHaveAttribute("lang", locale);
 }

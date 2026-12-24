@@ -3,6 +3,7 @@
 //! Ownership digests have a distinct domain with no organization input. The installation-wide
 //! check prevents two different keys from producing ownership digests in the same database.
 
+use crate::country_packs::CountryPackRegistry;
 use base64::Engine as _;
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
@@ -79,13 +80,22 @@ impl HashKey {
     }
 
     /// The routing and suppression digest of a canonical address (ADR 0018 A6): an E.164 number,
-    /// or a normalized email.
+    /// or a normalized email. A phone number is digested in its Country Pack's canonical mobile
+    /// form.
     pub fn address_digest(
         &self,
         organization: OrganizationId,
         channel: ChannelKind,
         address: &str,
     ) -> [u8; 32] {
+        let mobile = matches!(channel, ChannelKind::Whatsapp | ChannelKind::Sms)
+            .then(|| {
+                CountryPackRegistry::packs()
+                    .iter()
+                    .find_map(|pack| pack.canonical_mobile(address))
+            })
+            .flatten();
+        let address = mobile.as_deref().unwrap_or(address);
         self.digest_fields(
             b"talvoro:screening-address:v1\0",
             &[
