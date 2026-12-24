@@ -75,7 +75,11 @@ async fn a_relayed_message_waits_for_review_and_a_retry_changes_nothing() {
     // The message for no job asked for none.
     let asked: Vec<&Value> = documents.iter().map(|d| &d["requested_job"]).collect();
     assert_eq!(asked.iter().filter(|job| job.is_null()).count(), 1);
-    assert!(asked.iter().any(|job| job["id"] == f.job.as_str() && job["title"].is_string()));
+    assert!(
+        asked
+            .iter()
+            .any(|job| job["id"] == f.job.as_str() && job["title"].is_string())
+    );
 
     // Another message under the same ID is not taken for the retry.
     let other = message(&pass("example.com"), "ana@example.com", "1@x", "other file");
