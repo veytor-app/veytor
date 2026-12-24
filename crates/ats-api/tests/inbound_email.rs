@@ -7,11 +7,26 @@ mod mail;
 #[path = "common/fast_apply.rs"]
 mod support;
 
+use std::sync::Mutex;
 use std::time::Duration;
 
-use ats_core::testing;
+use ats_core::ai::Clock as _;
+use ats_core::auth::sessions::{self, SessionToken};
+use ats_core::ids::{BusinessUnitId, CandidateId};
+use ats_core::privacy::ExportAudience;
+use ats_core::privacy::audit::Actor;
+use ats_core::privacy::registry::{self, CandidateRef};
+use ats_core::privacy::requests::RequestedBy;
+use ats_core::storage::{
+    ContentKind, DEFAULT_MAX_OBJECT_BYTES, ErasureReceipt, LocalFsObjectStore, ObjectContent,
+    ObjectKey, ObjectStore, SignedUrl, StorageError, StoredObject,
+};
+use ats_core::{portal, testing};
 use axum::body::Body;
 use axum::http::Request;
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 
 use common::{PEER, call, from_peer, send};
@@ -413,6 +428,218 @@ async fn erasure_removes_the_receipts_and_no_trail_row_names_the_sender() {
         )
         .await;
     assert_eq!(leaks, 0);
+}
+
+/// An object store that records what it is asked to sign.
+#[derive(Debug)]
+struct Signing {
+    inner: LocalFsObjectStore,
+    signed: Mutex<Vec<String>>,
+}
+
+impl ObjectStore for Signing {
+    fn put<'a>(
+        &'a self,
+        key: &'a ObjectKey,
+        bytes: &'a [u8],
+        declared: ContentKind,
+    ) -> BoxFuture<'a, Result<StoredObject, StorageError>> {
+        self.inner.put(key, bytes, declared)
+    }
+
+    fn get<'a>(&'a self, key: &'a ObjectKey) -> BoxFuture<'a, Result<ObjectContent, StorageError>> {
+        self.inner.get(key)
+    }
+
+    fn head<'a>(&'a self, key: &'a ObjectKey) -> BoxFuture<'a, Result<StoredObject, StorageError>> {
+        self.inner.head(key)
+    }
+
+    fn signed_download_url<'a>(
+        &'a self,
+        key: &'a ObjectKey,
+        ttl: Duration,
+    ) -> BoxFuture<'a, Result<SignedUrl, StorageError>> {
+        self.signed.lock().unwrap().push(key.as_str().to_owned());
+        self.inner.signed_download_url(key, ttl)
+    }
+
+    fn delete_permanently<'a>(
+        &'a self,
+        key: &'a ObjectKey,
+    ) -> BoxFuture<'a, Result<ErasureReceipt, StorageError>> {
+        self.inner.delete_permanently(key)
+    }
+
+    fn check_ready(&self) -> BoxFuture<'_, Result<(), StorageError>> {
+        self.inner.check_ready()
+    }
+}
+
+/// The staff export and the portal export of `candidate`, whose email is `email`, as one text
+/// each, and the object keys they signed. A candidate with no email has no portal session.
+async fn exports(f: &Fixture, candidate: &str, email: Option<&str>) -> (Vec<String>, Vec<String>) {
+    let store = Signing {
+        inner: LocalFsObjectStore::new(
+            f._files.path().to_path_buf(),
+            b"0123456789abcdef0123456789abcdef".to_vec().into(),
+            DEFAULT_MAX_OBJECT_BYTES,
+            f.app.clock.clone(),
+        ),
+        signed: Mutex::default(),
+    };
+    let keys = testing::digest_keys();
+    let id = CandidateId::from_uuid(candidate.parse().unwrap());
+    let unit = BusinessUnitId::from_uuid(f.unit.parse().unwrap());
+    let token = SessionToken::from_cookie_value(&f.owner).unwrap();
+    let staff = sessions::resolve(&f.app.pool, &token, f.app.clock.now())
+        .await
+        .unwrap()
+        .unwrap()
+        .1
+        .unwrap();
+    let user = staff.user_id();
+    let mut audiences = vec![(
+        ExportAudience::Staff(staff),
+        RequestedBy::Staff,
+        Actor::User(user),
+    )];
+    if let Some(email) = email {
+        let (_, token) = ats_core::testing::insert_portal_session(
+            &f.app.pool,
+            f.organization,
+            unit,
+            id,
+            email,
+            f.app.clock.now(),
+        )
+        .await;
+        let principal =
+            portal::sessions::authenticate(&f.app.pool, &keys, &token, f.app.clock.as_ref())
+                .await
+                .unwrap()
+                .expect("a portal session");
+        audiences.push((
+            ExportAudience::Candidate(principal),
+            RequestedBy::Candidate,
+            Actor::Candidate(id),
+        ));
+    }
+    let mut texts = Vec::new();
+    for (audience, requester, actor) in audiences {
+        let mut tx = testing::tenant_tx(&f.app.pool, f.organization).await;
+        let exported = registry::export(
+            &mut tx,
+            &CandidateRef {
+                business_unit_id: unit,
+                candidate_id: id,
+                at: f.app.clock.now(),
+            },
+            &audience,
+            requester,
+            actor,
+            registry::ExportFor::NewRequest,
+            None,
+            &registry::ExportContext {
+                keys: &keys,
+                store: Some(&store),
+                clock: f.app.clock.as_ref(),
+            },
+        )
+        .await
+        .expect("export");
+        tx.commit().await.unwrap();
+        texts.push(exported.to_string());
+    }
+    (texts, store.signed.into_inner().unwrap())
+}
+
+/// What could name the document: its ID, its object key, as a signed link carries the key, and
+/// its file name. A listed document shows the first and the link.
+async fn traces(f: &Fixture, document: &str) -> [String; 4] {
+    let mut tx = f.app.pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let key: String =
+        sqlx::query_scalar("SELECT object_key FROM candidate_documents WHERE id::text = $1")
+            .bind(document)
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+    let linked = URL_SAFE_NO_PAD.encode(&key);
+    [document.to_owned(), linked, key, "cv.pdf".to_owned()]
+}
+
+async fn assert_withheld(f: &Fixture, candidate: &str, email: Option<&str>, traces: &[String; 4]) {
+    let (texts, signed) = exports(f, candidate, email).await;
+    for text in &texts {
+        for trace in traces {
+            assert!(!text.contains(trace.as_str()), "{trace} in {text}");
+        }
+    }
+    assert_eq!(signed, Vec::<String>::new());
+}
+
+async fn assert_listed(f: &Fixture, candidate: &str, email: &str, traces: &[String; 4]) {
+    let (texts, signed) = exports(f, candidate, Some(email)).await;
+    assert_eq!(texts.len(), 2);
+    for text in &texts {
+        for trace in &traces[..2] {
+            assert!(text.contains(trace.as_str()), "{trace} not in {text}");
+        }
+    }
+    assert_eq!(signed, [traces[2].clone(), traces[2].clone()]);
+}
+
+#[tokio::test]
+async fn neither_export_names_a_document_under_a_previous_address() {
+    let f = fixture().await;
+    let relay = f.key("relay", true).await;
+    let received = ok(&f
+        .deliver(&relay, None, verified("ana@example.com", "1@x"))
+        .await);
+    let candidate = received["candidate_id"].as_str().unwrap();
+    let traces = traces(&f, received["document_ids"][0].as_str().unwrap()).await;
+    let base = format!("{}/candidates/{candidate}", f.unit_path());
+    let set = |email: Value| json!({ "email": email });
+    assert_listed(&f, candidate, "ana@example.com", &traces).await;
+
+    let corrected = Some(set("ana@new.example.org".into()));
+    ok(&call(&f.router, "PATCH", &base, &f.owner, corrected).await);
+    assert_withheld(&f, candidate, Some("ana@new.example.org"), &traces).await;
+
+    let cleared = json!({ "email": null, "phone": "+5511987654321" });
+    ok(&call(&f.router, "PATCH", &base, &f.owner, Some(cleared)).await);
+    assert_withheld(&f, candidate, None, &traces).await;
+
+    let restored = Some(set("ana@example.com".into()));
+    ok(&call(&f.router, "PATCH", &base, &f.owner, restored).await);
+    assert_listed(&f, candidate, "ana@example.com", &traces).await;
+}
+
+#[tokio::test]
+async fn a_candidate_from_a_phone_submission_exports_no_mailed_document() {
+    let f = fixture().await;
+    let relay = f.key("relay", true).await;
+    let received = ok(&f
+        .deliver(&relay, None, verified("ana@example.com", "1@x"))
+        .await);
+    let traces = traces(&f, received["document_ids"][0].as_str().unwrap()).await;
+    let create = json!({ "full_name": "Bia", "phone": "+5511987654321", "country_code": "BR" });
+    let uri = format!("{}/candidates", f.unit_path());
+    let phone = ok(&call(&f.router, "POST", &uri, &f.owner, Some(create)).await);
+    let phone = phone["id"].as_str().unwrap();
+    // No message reaches a candidate without an email, so the rows are moved to this one.
+    for table in ["candidate_documents", "inbound_email_receipts"] {
+        f.scalar(&format!(
+            "WITH moved AS (UPDATE {table} SET candidate_id = '{phone}' RETURNING 1)
+             SELECT count(*) FROM moved"
+        ))
+        .await;
+    }
+    assert_withheld(&f, phone, None, &traces).await;
 }
 
 /// Holds the lock `hold` takes, starts `first`, then `second` behind it, and releases.

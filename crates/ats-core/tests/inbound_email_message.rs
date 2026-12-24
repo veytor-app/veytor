@@ -249,6 +249,91 @@ fn two_senders_are_not_verified() {
     }
 }
 
+/// The size of the thread that reads a message in the server.
+const BLOCKING_STACK: usize = 2 * 1024 * 1024;
+const NEAR_LIMIT: usize = 25 * 1024 * 1024 - 1024;
+
+fn read_on_a_small_stack(raw: Vec<u8>) -> Option<MessageError> {
+    std::thread::Builder::new()
+        .stack_size(BLOCKING_STACK)
+        .spawn(move || read(&raw).err())
+        .expect("a thread")
+        .join()
+        .expect("no panic")
+}
+
+fn repeated_to_the_limit(mut entity: String, unit: &str) -> Vec<u8> {
+    let count = (NEAR_LIMIT - entity.len()) / unit.len();
+    entity.push_str(&unit.repeat(count));
+    message(plain_headers(), &entity)
+}
+
+#[test]
+fn deeply_nested_messages_are_refused_before_they_are_built() {
+    let unit = "Content-Type:message/rfc822\n\n";
+    let raw = repeated_to_the_limit(unit.to_owned(), unit);
+    assert_eq!(read_on_a_small_stack(raw), Some(MessageError::Structure));
+}
+
+#[test]
+fn millions_of_empty_parts_are_refused_at_the_part_budget() {
+    let head = "Content-Type: multipart/mixed; boundary=b\n\n".to_owned();
+    let raw = repeated_to_the_limit(head, "--b\n\n");
+    assert_eq!(read_on_a_small_stack(raw), Some(MessageError::Structure));
+}
+
+/// A part of an HTML body's signature, or a photo a person attached.
+fn image_part(disposition: &str, content_id: bool) -> String {
+    let id = if content_id {
+        "Content-ID: <logo@x>\r\n"
+    } else {
+        ""
+    };
+    format!(
+        "Content-Type: image/png\r\nContent-Disposition: {disposition}\r\n{id}\
+         Content-Transfer-Encoding: base64\r\n\r\niVBORw0KGgoAAAANSUhEUg==\r\n"
+    )
+}
+
+fn related(parts: &[String]) -> String {
+    mixed("rel", parts).replacen("multipart/mixed", "multipart/related", 1)
+}
+
+#[test]
+fn the_images_of_an_html_body_are_not_attachments() {
+    let html = "Content-Type: text/html\r\n\r\n<img src=cid:logo@x>\r\n".to_owned();
+    let mut body = vec![html];
+    body.extend(vec![image_part("inline", true); 6]);
+    let raw = message(
+        plain_headers(),
+        &mixed("b", &[related(&body), pdf_part("cv.pdf")]),
+    );
+    let read = read(&raw).expect("readable");
+    assert_eq!(read.attachments.len(), 1);
+    assert_eq!(read.attachments[0].file_name.as_deref(), Some("cv.pdf"));
+}
+
+#[test]
+fn an_attached_or_loose_inline_file_is_still_imported() {
+    let inline_pdf = pdf_part("cv.pdf").replace("attachment", "inline");
+    for (entity, expected) in [
+        (related(&[image_part("attachment", true)]), 1),
+        (
+            related(&[inline_pdf.replace("\r\n\r\n", "\r\nContent-ID: <cv@x>\r\n\r\n")]),
+            1,
+        ),
+        (mixed("b", &[image_part("inline", true)]), 1),
+        (related(&[image_part("inline", false)]), 1),
+    ] {
+        let raw = message(plain_headers(), &entity);
+        assert_eq!(
+            read(&raw).map(|read| read.attachments.len()),
+            Ok(expected),
+            "{entity}"
+        );
+    }
+}
+
 proptest! {
     #[test]
     fn any_bytes_are_read_or_refused(raw in proptest::collection::vec(any::<u8>(), 0..2048)) {
