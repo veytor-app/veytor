@@ -479,12 +479,23 @@ fn pipeline_plans(
             None,
             UnitPermission::ReferralsCreate,
         ),
-        ("get", "/v1/business-units/{business_unit_id}/referral-links") => (
-            "GET",
-            "/referral-links".to_owned(),
-            None,
-            UnitPermission::ReferralsCreate,
-        ),
+        // The list names no other ID: only the foreign unit is a foreign request.
+        ("get", "/v1/business-units/{business_unit_id}/referral-links") => {
+            let mut requests = vec![Plan::foreign(
+                "GET",
+                format!("/v1/business-units/{foreign_unit}/referral-links"),
+                None,
+            )];
+            let permissions = Permissions::for_user(caller.role, &caller.memberships);
+            if permissions.has_in(unit, UnitPermission::ReferralsCreate) {
+                requests.push(Plan::own(
+                    "GET",
+                    format!("/v1/business-units/{unit}/referral-links"),
+                    None,
+                ));
+            }
+            return Some(requests);
+        }
         ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/intake-drops") => (
             "GET",
             format!("/jobs/{job}/intake-drops"),

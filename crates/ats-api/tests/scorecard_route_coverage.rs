@@ -103,6 +103,8 @@ fn only_reviewed_operations_can_return_evaluation_content() {
         "get /v1/files/{token}".to_owned(),
         // Pipeline events carry IDs and control frames, never evaluation content.
         "get /v1/business-units/{business_unit_id}/jobs/{job_id}/pipeline/events".to_owned(),
+        // The public XML job feed is built from published jobs alone.
+        "get /v1/public/organizations/{organization_slug}/feeds/jobs.xml".to_owned(),
     ]);
     let unreviewed: Vec<_> = other_media
         .difference(&reviewed_non_json)
