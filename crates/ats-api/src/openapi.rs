@@ -31,9 +31,9 @@ use crate::routes::{
     ai_audit_logs, api_keys, application_submissions, audit_logs, auth, business_units,
     candidate_exports, candidates, career_site, code_channel, compliance_exports, countries,
     erasure, fast_apply, files, inbound_email, invitations, job_workflow, jobs, license,
-    llm_credentials, mcp_keys, messaging_accounts, offer_page, offers, organization, password_reset,
-    phone_enrollment, pipeline, portal, portal_codes, privacy_requests, public_jobs,
-    recorded_requests, recovery_code, referral_links, resumes, roles, scorecards,
+    llm_credentials, mcp_keys, messaging_accounts, offer_page, offers, organization,
+    password_reset, phone_enrollment, pipeline, portal, portal_codes, privacy_requests,
+    public_jobs, recorded_requests, recovery_code, referral_links, resumes, roles, scorecards,
     screening_questions, screening_sessions, screening_webhooks, sso, staff_intake,
     submission_erasure, users, webhooks,
 };

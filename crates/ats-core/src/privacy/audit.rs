@@ -571,7 +571,7 @@ pub enum ReceivedVia {
 }
 
 impl ReceivedVia {
-    pub const ALL: [Self; 99] = [Self::InPerson, Self::PhoneCall, Self::Letter, Self::Other];
+    pub const ALL: [Self; 4] = [Self::InPerson, Self::PhoneCall, Self::Letter, Self::Other];
 
     pub fn as_str(self) -> &'static str {
         match self {
