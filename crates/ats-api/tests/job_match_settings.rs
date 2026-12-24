@@ -635,6 +635,52 @@ async fn one_live_task_of_a_run_absorbs_the_next_one() {
     assert_eq!(f.number(queued).await, 1);
 }
 
+#[tokio::test]
+async fn new_evidence_and_the_job_status_reopen_a_settled_run() {
+    let f = lost_children().await;
+    let due = f.due().await;
+    recover(&f.jobs, due[0]).await.expect("the pass");
+    f.evaluate_queued().await;
+    let due = f.due().await;
+    recover(&f.jobs, due[0]).await.expect("the pass");
+    let settled = f.run_row().await;
+    assert_eq!(settled["outstanding_count"], 0);
+
+    // A purge deletes an evaluation: the run is settled again.
+    execute(
+        &f.app.pool,
+        "DELETE FROM application_fit_evaluations WHERE application_id =
+             (SELECT application_id FROM application_fit_evaluations LIMIT 1)",
+    )
+    .await;
+    let reopened = f.run_row().await;
+    assert_eq!(reopened["outstanding_count"], Value::Null);
+    assert!(reopened["evidence_revision"].as_i64() > settled["evidence_revision"].as_i64());
+
+    // A closed job schedules no pass, and opening it brings the run back.
+    f.status("closed").await;
+    assert!(f.due().await.is_empty());
+    f.status("open").await;
+    let due = f.due().await;
+    recover(&f.jobs, due[0]).await.expect("the pass");
+    assert_eq!(f.queue.take_evaluations().len(), 1);
+}
+
+#[tokio::test]
+async fn a_pass_whose_evidence_changed_neither_settles_nor_charges_a_failure() {
+    let f = lost_children().await;
+    let due = f.due().await;
+    execute(
+        &f.app.pool,
+        "UPDATE job_rescore_runs SET pending_recovery_revision = evidence_revision",
+    )
+    .await;
+    f.status("closed").await;
+    f.status("open").await;
+    recover(&f.jobs, due[0]).await.expect("the pass");
+    assert_eq!(f.run_row().await["unsettled_recovery_passes"], 0);
+}
+
 /// An open job with two criteria and two applications, each with a consented, parsed resume.
 async fn seed(app: &AuthApp, org: OrganizationId, unit: BusinessUnitId, user: UserId) -> Uuid {
     let now = "2026-12-07T09:00:00Z".parse().unwrap();

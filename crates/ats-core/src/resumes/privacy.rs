@@ -38,10 +38,15 @@ pub(crate) struct ResumeMatching;
 
 /// In order: the applications stop referring to a document, which the providers after this one
 /// delete and no foreign key action releases; then the rows that refer to a parse, then the parses.
-const ERASE: [&str; 4] = [
+const ERASE: [&str; 5] = [
     "UPDATE applications SET resume_document_id = NULL
      WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
        AND resume_document_id IS NOT NULL",
+    // The applications stay, so no cascade removes their recovery attempts.
+    "DELETE FROM job_rescore_recovery_attempts t
+     WHERE /*tenant*/t.organization_id = $1 AND t.business_unit_id = $2
+       AND t.application_id IN (SELECT a.id FROM applications a
+         WHERE a.organization_id = $1 AND a.business_unit_id = $2 AND a.candidate_id = $3)",
     "DELETE FROM application_fit_evaluations
      WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3",
     "DELETE FROM candidate_skill_embeddings
@@ -318,6 +323,7 @@ impl CandidateDataProvider for ResumeMatching {
             "resume_parses",
             "candidate_skill_embeddings",
             "application_fit_evaluations",
+            "job_rescore_recovery_attempts",
             "inbound_email_receipts",
         ]
     }
