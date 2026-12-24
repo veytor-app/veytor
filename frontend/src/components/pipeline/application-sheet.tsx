@@ -7,6 +7,7 @@ import { useTranslation } from "react-i18next";
 import { USER_CONTENT } from "@/components/jobs/user-content";
 import { OfferSection } from "@/components/offers/offer-section";
 import { useFormatDateTime } from "@/components/privacy/portal-format";
+import { ResumeSection } from "@/components/resumes/resume-section";
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { hasUnitPermission, useMe } from "@/lib/access";
@@ -168,6 +169,15 @@ function ApplicationDetails({ unit, job, id }: { unit: string; job: string; id: 
           intake={application.data.intake}
           unit={unit}
           candidate={application.data.candidate.id}
+        />
+      )}
+      {/* The resume is the candidate's data: an erased candidate has none. */}
+      {!erased && hasUnitPermission(me, unit, "candidates.read") && (
+        <ResumeSection
+          unit={unit}
+          candidateId={application.data.candidate.id}
+          applicationId={id}
+          canManage={hasUnitPermission(me, unit, "candidates.manage")}
         />
       )}
       <div>

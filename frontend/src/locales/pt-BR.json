@@ -1261,6 +1261,105 @@
       "date": "Data da entrega",
       "save": "Salvar registro",
       "failed": "Não foi possível registrar a entrega. Confira a situação atual do aviso antes de tentar novamente."
+    },
+    "resume": {
+      "title": "Currículo",
+      "loading": "Carregando currículo",
+      "loadFailed": "Não foi possível carregar o currículo.",
+      "retry": "Tentar novamente",
+      "empty": "Nenhum currículo deste candidato foi lido.",
+      "view": "Ver currículo",
+      "parseAgain": "Analisar novamente",
+      "parseAgainFailed": "Não foi possível enviar o currículo para análise.",
+      "parseAgainIneligible": "Este documento não pode mais ser analisado.",
+      "upload": {
+        "action": "Enviar currículo",
+        "uploading": "Enviando…",
+        "failed": "Não foi possível enviar o currículo.",
+        "unsupported": "Envie um arquivo PDF, DOCX, JPEG ou PNG.",
+        "tooLarge": "O arquivo é maior que 10 MB.",
+        "anonymized": "Este candidato foi anonimizado, então nenhum arquivo pode ser adicionado."
+      },
+      "status": {
+        "pending": "Em análise",
+        "awaiting_consent": "Aguardando consentimento de IA",
+        "succeeded": "Analisado",
+        "failed": "Falha na análise"
+      },
+      "failures": {
+        "no_text_layer": "O arquivo não tem camada de texto.",
+        "unreadable": "Não foi possível ler o arquivo.",
+        "too_large": "O documento é longo demais para análise.",
+        "no_text": "Nenhum texto foi encontrado no arquivo.",
+        "invalid_profile": "Não foi possível montar um perfil válido a partir do texto.",
+        "ai_not_configured": "Nenhum provedor de IA está configurado.",
+        "capability_unsupported": "O provedor de IA configurado não lê este tipo de arquivo.",
+        "provider_error": "O provedor de IA retornou um erro."
+      },
+      "warnings": {
+        "title": "Alertas de autenticidade",
+        "review": "Avalie estes sinais pessoalmente. Eles nunca rejeitam nem movem uma candidatura.",
+        "count_one": "{{count}} alerta de autenticidade",
+        "count_other": "{{count}} alertas de autenticidade",
+        "hiddenRemoved": "Texto oculto removido",
+        "excerpt": "Trecho",
+        "removedCount_one": "{{count}} caractere oculto foi removido do texto.",
+        "removedCount_other": "{{count}} caracteres ocultos foram removidos do texto.",
+        "codes": {
+          "hidden_text": "Texto oculto",
+          "prompt_injection": "Instruções dirigidas à IA",
+          "hidden_text_unchecked": "Não foi possível verificar todo o texto oculto",
+          "delimiter_spoofing": "Imitação de delimitadores do sistema"
+        },
+        "limits": {
+          "multi_shape_cover": "Texto coberto por várias formas",
+          "composite_clip": "Áreas de recorte combinadas",
+          "non_uniform_background": "Fundo irregular",
+          "soft_mask": "Máscara suave",
+          "group_alpha": "Transparência de grupo",
+          "blend_mode": "Modo de mesclagem",
+          "annotation_over_text": "Anotação sobre o texto",
+          "empty_glyph": "Caracteres vazios",
+          "type3_no_paint": "Fonte que não desenha nada",
+          "unverified_encoding": "Codificação de caracteres não verificada",
+          "picture_background": "Imagem atrás do texto",
+          "vml_shape": "Forma de desenho legada",
+          "embedded_font": "Fonte incorporada",
+          "unplaced_line": "Linha sem posição",
+          "unread_construct": "Formatação que não foi possível verificar",
+          "photo": "Foto de um documento"
+        }
+      },
+      "viewer": {
+        "title": "Currículo",
+        "description": "Texto extraído, alertas e perfil.",
+        "close": "Fechar",
+        "page": "Página {{page}}",
+        "imageAlt": "Foto do currículo",
+        "imageFailed": "Não foi possível carregar a imagem.",
+        "noText": "Não há texto disponível para este currículo.",
+        "masked": "Seu perfil de acesso não permite ver o texto do currículo."
+      },
+      "profile": {
+        "title": "Perfil extraído",
+        "positions": "Cargos",
+        "skills": "Competências",
+        "languages": "Idiomas",
+        "present": "Atual",
+        "noConsent": {
+          "title": "Sem consentimento de IA",
+          "description": "O texto é exibido, mas nenhum perfil é montado ou mostrado sem o consentimento do candidato para a avaliação por IA."
+        },
+        "noProfile": {
+          "title": "Ainda sem perfil",
+          "description": "O perfil aparece quando a análise é concluída."
+        },
+        "masked": {
+          "title": "Perfil oculto",
+          "description": "Seu perfil de acesso não permite ver o perfil extraído."
+        },
+        "consent": "Consentimento de IA"
+      }
     }
   },
   "pipeline": {
@@ -1496,7 +1595,8 @@
         "remove": "Remover"
       }
     },
-    "underAnHour": "há menos de 1 hora"
+    "underAnHour": "há menos de 1 hora",
+    "authenticityWarning": "Alerta de autenticidade no currículo. Revise você mesmo."
   },
   "interviews": {
     "description": "As fichas que pedem para você preencher e as que você enviou.",
