@@ -182,7 +182,7 @@ macro_rules! search_filter_sql {
             "
              AND ",
             $a,
-            ".candidate_id IN (SELECT id FROM hits)"
+            ".candidate_id = ANY (ARRAY(SELECT id FROM hits))"
         )
     };
 }
@@ -203,9 +203,7 @@ macro_rules! found_cte {
         concat!(
             ",
      found AS MATERIALIZED (
-         SELECT ",
-            application_columns!(),
-            "
+         SELECT ap.id, ap.current_stage_id, ap.stage_entered_at
          FROM applications ap
          WHERE /*tenant*/ap.organization_id = $1 AND ap.business_unit_id = $2 AND ap.job_id = $3
            ",
@@ -331,8 +329,10 @@ const BOARD_SEARCHED: &str = board_filtered_sql!(
     concat!(hits_cte!("$8"), ",\n     "),
     found_cte!(),
     "LEFT JOIN matched ON matched.current_stage_id = s.id",
-    "FROM found ap
-                 WHERE ap.current_stage_id = s.id",
+    "FROM (SELECT f.id FROM found f WHERE f.current_stage_id = s.id
+                       ORDER BY f.stage_entered_at, f.id LIMIT $4) f
+                 JOIN applications ap ON /*tenant*/ap.organization_id = $1 AND ap.business_unit_id = $2
+                      AND ap.job_id = $3 AND ap.id = f.id",
     term_is_usable!("$8")
 );
 /// A board with time bounds or a scorecard status only: the matches are counted per stage.
@@ -388,11 +388,55 @@ macro_rules! column_filtered_sql {
     };
 }
 
-/// A column with a search term: the term is `$11`.
-const COLUMN_SEARCHED: &str = column_filtered_sql!(
-    concat!("WITH ", hits_cte!("$11"), "\n     "),
-    search_filter_sql!("ap", "$8", "$9", "$10"),
-    term_is_usable!("$11")
+/// PROTOTYPE: a bounded walk in column order first, the whole hit set only when it falls short.
+const COLUMN_SEARCHED: &str = concat!(
+    "WITH near AS MATERIALIZED (
+         SELECT w.* FROM (
+             SELECT ap.id, ap.organization_id, ap.business_unit_id, ap.job_id, ap.candidate_id, ap.current_stage_id, ap.automations_held, ap.revision, ap.stage_entered_at, ap.created_at, ap.scorecards_requested, ap.scorecards_submitted FROM applications ap
+             WHERE /*tenant*/ap.organization_id = $1 AND ap.business_unit_id = $2 AND ap.job_id = $3
+               AND ap.current_stage_id = $4
+               AND ($6::bigint IS NULL OR (ap.stage_entered_at, ap.id) > (",
+    micros_to_timestamp!("$6"), ", $7::uuid))
+               ", filter_sql!("ap", "$8", "$9", "$10"), "
+             ORDER BY ap.stage_entered_at, ap.id LIMIT 2000
+         ) w
+         CROSS JOIN LATERAL (
+             SELECT 1 FROM candidates c
+             WHERE /*tenant*/c.organization_id = $1 AND c.business_unit_id = $2 AND c.id = w.candidate_id
+               AND strpos(c.search_key, public.talvoro_search_fold($11::text)) > 0
+             OFFSET 0
+         ) m
+         ORDER BY w.stage_entered_at, w.id LIMIT $5
+     ), hits AS MATERIALIZED (
+         SELECT h AS id FROM public.talvoro_search_candidates($1, $2, $11::text) AS h
+         WHERE (SELECT count(*) FROM near) < $5
+     ), rows AS (
+         SELECT * FROM near WHERE (SELECT count(*) FROM near) >= $5
+         UNION ALL
+         SELECT * FROM (
+             SELECT ap.id, ap.organization_id, ap.business_unit_id, ap.job_id, ap.candidate_id, ap.current_stage_id, ap.automations_held, ap.revision, ap.stage_entered_at, ap.created_at, ap.scorecards_requested, ap.scorecards_submitted FROM applications ap
+             WHERE /*tenant*/ap.organization_id = $1 AND ap.business_unit_id = $2 AND ap.job_id = $3
+               AND ap.current_stage_id = $4
+               AND ($6::bigint IS NULL OR (ap.stage_entered_at, ap.id) > (",
+    micros_to_timestamp!("$6"), ", $7::uuid))
+               ", filter_sql!("ap", "$8", "$9", "$10"), "
+               AND (SELECT count(*) FROM near) < $5
+               AND ap.candidate_id IN (SELECT id FROM hits)
+             ORDER BY ap.stage_entered_at, ap.id LIMIT $5
+         ) f
+     )
+     SELECT ", term_is_usable!("$11"), " AS term_usable,
+            CASE WHEN card.id IS NOT NULL THEN to_jsonb(card) END AS card
+     FROM pipeline_stages s
+     LEFT JOIN LATERAL (
+         SELECT ", card_columns!(), "
+         FROM rows a
+         JOIN candidates c ON (c.organization_id, c.business_unit_id, c.id) =
+                              (a.organization_id, a.business_unit_id, a.candidate_id)
+         ORDER BY a.stage_entered_at, a.id
+     ) card ON true
+     WHERE /*tenant*/s.organization_id = $1 AND s.business_unit_id = $2
+       AND s.job_id = $3 AND s.id = $4 AND s.archived_at IS NULL"
 );
 /// A column with time bounds or a scorecard status only.
 const COLUMN_FILTERED: &str =
