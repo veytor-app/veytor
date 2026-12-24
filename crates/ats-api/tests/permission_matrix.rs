@@ -342,6 +342,25 @@ fn requirement(
             "/v1/business-units/{u}/offers/00000000-0000-4000-8000-000000000000/reject",
             Some(json!({ "revision": 1, "comment": "Not now." })),
         ),
+        ("post", "/v1/business-units/{business_unit_id}/offers/{offer_id}/send") => (
+            UnitTransition(UnitPermission::OffersManage),
+            "POST",
+            "/v1/business-units/{u}/offers/00000000-0000-4000-8000-000000000000/send",
+            Some(json!({})),
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/offers/{offer_id}/resend") => (
+            UnitTransition(UnitPermission::OffersManage),
+            "POST",
+            "/v1/business-units/{u}/offers/00000000-0000-4000-8000-000000000000/resend",
+            Some(json!({})),
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/offers/{offer_id}/share") => (
+            UnitTransition(UnitPermission::OffersManage),
+            "POST",
+            "/v1/business-units/{u}/offers/00000000-0000-4000-8000-000000000000/share",
+            Some(json!({})),
+        ),
+        ("get", "/v1/offers/current") => (Nothing, "GET", "/v1/offers/current", None),
         ("get", "/v1/me/offer-approvals") => (Nothing, "GET", "/v1/me/offer-approvals", None),
         // Career site spec §7.3 to §7.5: users with `career_site.manage` only.
         ("get", "/v1/business-units/{business_unit_id}/career-site") => (
@@ -1073,6 +1092,48 @@ fn requirement(
             "/v1/business-units/{u}/jobs/{pj}/intake-drops",
             None,
         ),
+        ("post", "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents") => (
+            Unit(UnitPermission::CandidatesManage),
+            "POST",
+            "/v1/business-units/{u}/candidates/{c}/documents",
+            None,
+        ),
+        (
+            "put",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/resume-document",
+        ) => (
+            Unit(UnitPermission::ApplicationsManage),
+            "PUT",
+            "/v1/business-units/{u}/applications/{pa}/resume-document",
+            Some(json!({"document_id": "00000000-0000-0000-0000-000000000000"})),
+        ),
+        (
+            "get",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/resume-parses",
+        ) => (
+            Unit(UnitPermission::CandidatesRead),
+            "GET",
+            "/v1/business-units/{u}/candidates/{c}/resume-parses",
+            None,
+        ),
+        (
+            "get",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/resume-parses/{parse_id}",
+        ) => (
+            Unit(UnitPermission::CandidatesRead),
+            "GET",
+            "/v1/business-units/{u}/candidates/{c}/resume-parses/00000000-0000-0000-0000-000000000000",
+            None,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/resume-parses",
+        ) => (
+            Unit(UnitPermission::CandidatesManage),
+            "POST",
+            "/v1/business-units/{u}/candidates/{c}/resume-parses",
+            Some(json!({"document_id": "00000000-0000-0000-0000-000000000000"})),
+        ),
         ("get", "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents") => (
             Unit(UnitPermission::CandidatesRead),
             "GET",
@@ -1714,6 +1775,23 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                             (
                                 "POST",
                                 "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents/{document_id}/download",
+                            ) => 404,
+                            // The matrix sends no file, and names no stored document or parse.
+                            (
+                                "POST",
+                                "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents",
+                            ) => 415,
+                            (
+                                "POST",
+                                "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/resume-parses",
+                            )
+                            | (
+                                "PUT",
+                                "/v1/business-units/{business_unit_id}/applications/{application_id}/resume-document",
+                            ) => 422,
+                            (
+                                "GET",
+                                "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/resume-parses/{parse_id}",
                             ) => 404,
                             ("POST", _) => 201,
                             _ => 200,

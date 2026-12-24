@@ -20,18 +20,9 @@ fn matching_operations_are_documented_without_being_served() {
     let application = format!("{unit}/applications/{{application_id}}");
     let job = format!("{unit}/jobs/{{job_id}}");
     for (path, method, status) in [
-        (format!("{candidate}/documents"), "post", "201"),
         (
             format!("{candidate}/documents/{{document_id}}/review"),
             "post",
-            "200",
-        ),
-        (format!("{application}/resume-document"), "put", "200"),
-        (format!("{candidate}/resume-parses"), "get", "200"),
-        (format!("{candidate}/resume-parses"), "post", "202"),
-        (
-            format!("{candidate}/resume-parses/{{parse_id}}"),
-            "get",
             "200",
         ),
         (format!("{unit}/inbound-email"), "post", "201"),

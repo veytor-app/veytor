@@ -103,7 +103,11 @@ export function DeliveryLog({ endpointId }: { endpointId: string }) {
 function DeliveryRow({ endpointId, delivery }: { endpointId: string; delivery: WebhookDelivery }) {
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
-  const redeliver = useMutation({ mutationFn: () => redeliverWebhook(queryClient, endpointId, delivery.id) });
+  const redeliver = useMutation({
+    mutationFn: () => redeliverWebhook(queryClient, endpointId, delivery.id),
+    // Offline, fail at once: a paused send would go out on reconnect, even after the page was left.
+    networkMode: "always",
+  });
   const status = known(DELIVERY_STATUSES, delivery.status);
   const failure = known(DELIVERY_ERRORS, delivery.last_error);
   const format = new Intl.DateTimeFormat(i18n.language, { dateStyle: "short", timeStyle: "medium" });

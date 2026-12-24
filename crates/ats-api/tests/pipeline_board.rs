@@ -940,6 +940,7 @@ fn live_board_write_inventory_tracks_the_openapi_contract() {
         if path.contains("/applications")
             || path.contains("/stages")
             || path.ends_with("/erasure")
+            || path.ends_with("/candidates/{candidate_id}/documents")
             || path.ends_with("/candidates/{candidate_id}")
         {
             for (method, operation) in methods.as_object().unwrap() {
@@ -966,6 +967,9 @@ fn live_board_write_inventory_tracks_the_openapi_contract() {
             "updatePipelineStage",
             "archivePipelineStage",
             "setScorecardPanel",
+            // The card's authenticity warning follows the resume document.
+            "selectResumeDocument",
+            "uploadCandidateDocument",
             "submitScorecard",
             "putScorecardTemplate",
             "updateCandidate",

@@ -341,7 +341,9 @@ function ApplicationCard({
       </div>
       <div className="flex items-center justify-between gap-1">
         <time dateTime={card.stage_entered_at} className="text-muted-foreground font-mono text-xs tabular-nums">
-          {relative.format(hours >= 24 ? -Math.floor(hours / 24) : -hours, hours >= 24 ? "day" : "hour")}
+          {hours === 0
+            ? t("pipeline.underAnHour")
+            : relative.format(hours >= 24 ? -Math.floor(hours / 24) : -hours, hours >= 24 ? "day" : "hour")}
         </time>
         {canMove && (
           <DropdownMenu>

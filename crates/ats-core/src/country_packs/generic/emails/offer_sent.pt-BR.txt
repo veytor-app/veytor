@@ -1,0 +1,7 @@
+Sua proposta de emprego da {organization_name}
+---
+{organization_name} enviou a você uma proposta para a vaga de {job_title}. Você pode lê-la até {expires}:
+
+{link}
+
+Qualquer pessoa com este link pode ler a proposta. Não encaminhe este e-mail.
