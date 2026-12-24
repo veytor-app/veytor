@@ -63,7 +63,7 @@ pub async fn start_settings_run(
     .bind(now.as_microsecond() as f64)
     .execute(tx.conn())
     .await?;
-    queue.rescore_job(tx.conn(), &input).await
+    queue.rescore_job(tx.conn(), &input, &run_key(&input)).await
 }
 
 /// `rescore_job_fit`: pages the run's cohort and enqueues one child per application. Each batch
@@ -181,9 +181,20 @@ async fn batch(jobs: &FitJobs, input: &RescoreJobInput) -> Result<bool, Retry> {
 }
 
 /// The live key of one application's child in a run.
-fn child_key(application: Uuid, input: &RescoreJobInput) -> String {
+pub(super) fn child_key(application: Uuid, input: &RescoreJobInput) -> String {
     format!(
         "{application}:{}:{}",
         input.match_settings_version, input.calibration_version
+    )
+}
+
+/// The live key of a run's fan-out and of its recovery pass.
+pub(super) fn run_key(input: &RescoreJobInput) -> String {
+    format!(
+        "{}:{}:{}:{}",
+        input.organization_id,
+        input.job_id,
+        input.calibration_version,
+        input.match_settings_version
     )
 }

@@ -57,6 +57,9 @@ pub const RESCORE_JOB_QUEUE: &str = "fit.rescore_job";
 /// Underway queue that scores one application again from its stored vectors.
 pub const RESCORE_APPLICATION_QUEUE: &str = "fit.rescore_application";
 
+/// Underway queue of one recovery pass of a re-score run.
+pub const RECOVER_RESCORE_QUEUE: &str = "fit.recover_rescore_run";
+
 /// One run of the re-score: a job and its pair of versions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RescoreJobInput {
@@ -69,6 +72,9 @@ pub struct RescoreJobInput {
 
 /// The result of an enqueue.
 pub type Enqueued<'a> = Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>>;
+
+/// The result of an enqueue that a live task can absorb: whether it wrote one.
+pub type EnqueuedIfAbsent<'a> = Pin<Box<dyn Future<Output = Result<bool, DbError>> + Send + 'a>>;
 
 /// Transactional producer of the resume jobs. The caller keeps its tenant transaction.
 pub trait ResumeQueue: Send + Sync {
@@ -100,7 +106,24 @@ pub trait ResumeQueue: Send + Sync {
         &'a self,
         connection: &'a mut PgConnection,
         input: &'a RescoreJobInput,
+        key: &'a str,
     ) -> Enqueued<'a>;
+
+    /// A live task with the same `key` absorbs it.
+    fn recover_rescore_run<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        input: &'a RescoreJobInput,
+        key: &'a str,
+    ) -> Enqueued<'a>;
+
+    /// Like [`Self::evaluate_fit`], unless a live task holds `key`. Answers whether it wrote one.
+    fn evaluate_fit_if_absent<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        input: &'a EvaluateFitInput,
+        key: &'a str,
+    ) -> EnqueuedIfAbsent<'a>;
 
     /// The child of a fan-out. A live task with the same `key` absorbs it.
     fn rescore_application<'a>(

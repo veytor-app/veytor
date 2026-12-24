@@ -7,8 +7,8 @@ use uuid::Uuid;
 
 use crate::candidates::identity::DigestKeys;
 use crate::queue::{
-    EVALUATE_FIT_QUEUE, Enqueued, EvaluateFitInput, PURGE_AI_DERIVED_QUEUE, ParseResumeInput,
-    PurgeAiDerivedInput, ReevaluateFitInput, RescoreJobInput, ResumeQueue,
+    EVALUATE_FIT_QUEUE, Enqueued, EnqueuedIfAbsent, EvaluateFitInput, PURGE_AI_DERIVED_QUEUE,
+    ParseResumeInput, PurgeAiDerivedInput, ReevaluateFitInput, RescoreJobInput, ResumeQueue,
 };
 use crate::resumes::hooks::Hooks;
 
@@ -30,6 +30,7 @@ pub struct RecordingResumeQueue {
     evaluations: Arc<Mutex<Vec<EvaluateFitInput>>>,
     reevaluations: Arc<Mutex<Vec<ReevaluateFitInput>>>,
     rescored_jobs: Arc<Mutex<Vec<RescoreJobInput>>>,
+    recoveries: Arc<Mutex<Vec<RescoreJobInput>>>,
     rescored_applications: Arc<Mutex<Vec<EvaluateFitInput>>>,
     rescores_left: Arc<Mutex<Option<usize>>>,
 }
@@ -55,7 +56,7 @@ impl RecordingResumeQueue {
         std::mem::take(&mut self.reevaluations.lock().expect("the re-evaluations"))
     }
 
-    /// Fails every application re-score after the next `count`, until `None`.
+    /// Fails every keyed enqueue of an application after the next `count`, until `None`.
     pub fn allow_rescores(&self, count: Option<usize>) {
         *self.rescores_left.lock().expect("the allowance") = count;
     }
@@ -63,6 +64,20 @@ impl RecordingResumeQueue {
     /// Takes the job re-scores enqueued since the last call.
     pub fn take_rescored_jobs(&self) -> Vec<RescoreJobInput> {
         std::mem::take(&mut self.rescored_jobs.lock().expect("the job re-scores"))
+    }
+
+    fn spend(&self) -> Result<(), crate::db::DbError> {
+        if let Some(left) = self.rescores_left.lock().expect("the allowance").as_mut() {
+            *left = left
+                .checked_sub(1)
+                .ok_or_else(|| crate::db::DbError::Query("the queue is away".into()))?;
+        }
+        Ok(())
+    }
+
+    /// Takes the recovery passes enqueued since the last call.
+    pub fn take_recoveries(&self) -> Vec<RescoreJobInput> {
+        std::mem::take(&mut self.recoveries.lock().expect("the recoveries"))
     }
 
     /// Takes the application re-scores enqueued since the last call.
@@ -126,6 +141,7 @@ impl ResumeQueue for RecordingResumeQueue {
         &'a self,
         _connection: &'a mut PgConnection,
         input: &'a RescoreJobInput,
+        _key: &'a str,
     ) -> Enqueued<'a> {
         Box::pin(async move {
             self.rescored_jobs
@@ -136,6 +152,34 @@ impl ResumeQueue for RecordingResumeQueue {
         })
     }
 
+    fn recover_rescore_run<'a>(
+        &'a self,
+        _connection: &'a mut PgConnection,
+        input: &'a RescoreJobInput,
+        _key: &'a str,
+    ) -> Enqueued<'a> {
+        Box::pin(async move {
+            self.recoveries.lock().expect("the recoveries").push(*input);
+            Ok(())
+        })
+    }
+
+    fn evaluate_fit_if_absent<'a>(
+        &'a self,
+        _connection: &'a mut PgConnection,
+        input: &'a EvaluateFitInput,
+        _key: &'a str,
+    ) -> EnqueuedIfAbsent<'a> {
+        Box::pin(async move {
+            self.spend()?;
+            self.evaluations
+                .lock()
+                .expect("the evaluations")
+                .push(*input);
+            Ok(true)
+        })
+    }
+
     fn rescore_application<'a>(
         &'a self,
         _connection: &'a mut PgConnection,
@@ -143,11 +187,7 @@ impl ResumeQueue for RecordingResumeQueue {
         _key: &'a str,
     ) -> Enqueued<'a> {
         Box::pin(async move {
-            if let Some(left) = self.rescores_left.lock().expect("the allowance").as_mut() {
-                *left = left
-                    .checked_sub(1)
-                    .ok_or_else(|| crate::db::DbError::Query("the queue is away".into()))?;
-            }
+            self.spend()?;
             self.rescored_applications
                 .lock()
                 .expect("the re-scores")

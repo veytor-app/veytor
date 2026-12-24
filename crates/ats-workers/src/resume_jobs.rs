@@ -7,16 +7,18 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use ats_core::ai::{BoxFuture, LlmGateway};
+use ats_core::ai::{BoxFuture, Clock, LlmGateway};
 use ats_core::db::DbError;
 use ats_core::fit::job::FitJobs;
 use ats_core::queue::{
-    EVALUATE_FIT_QUEUE, Enqueued, EvaluateFitInput, PARSE_RESUME_QUEUE, PURGE_AI_DERIVED_QUEUE,
-    ParseResumeInput, PurgeAiDerivedInput, REEVALUATE_FIT_QUEUE, RESCORE_APPLICATION_QUEUE,
-    RESCORE_JOB_QUEUE, ReevaluateFitInput, RescoreJobInput, ResumeQueue,
+    EVALUATE_FIT_QUEUE, Enqueued, EnqueuedIfAbsent, EvaluateFitInput, PARSE_RESUME_QUEUE,
+    PURGE_AI_DERIVED_QUEUE, ParseResumeInput, PurgeAiDerivedInput, RECOVER_RESCORE_QUEUE,
+    REEVALUATE_FIT_QUEUE, RESCORE_APPLICATION_QUEUE, RESCORE_JOB_QUEUE, ReevaluateFitInput,
+    RescoreJobInput, ResumeQueue,
 };
 use ats_core::resumes::job::{Extracted, ExtractionFailure, ResumeJobs, TextExtractor};
 use ats_core::resumes::{Extractor, ParseFailureCode};
+use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, PgPool};
 use underway::task::RetryPolicy;
 use underway::task::Task;
@@ -133,6 +135,7 @@ pub struct ResumeQueues {
     reevaluate: Job<ReevaluateFitInput, ()>,
     rescore_job: Job<RescoreJobInput, ()>,
     rescore_application: Job<EvaluateFitInput, ()>,
+    recover: Job<RescoreJobInput, ()>,
 }
 
 /// The queue never gives up on a parse: a host or storage outage lasts as long as it lasts, and
@@ -153,6 +156,11 @@ fn fit_retry_policy() -> RetryPolicy {
         .max_interval_ms(900_000)
         .backoff_coefficient(3.0)
         .build()
+}
+
+/// One attempt: each failed pass is counted, and the sweep spaces the next one.
+fn recover_retry_policy() -> RetryPolicy {
+    RetryPolicy::builder().max_attempts(1).build()
 }
 
 fn purge_retry_policy() -> RetryPolicy {
@@ -205,10 +213,18 @@ impl ResumeQueues {
             .step(|_, _: EvaluateFitInput| async move { To::done() })
             .retry_policy(fit_retry_policy())
             .name(RESCORE_APPLICATION_QUEUE)
+            .pool(pool.clone())
+            .build()
+            .await?;
+        let recover = Job::builder()
+            .step(|_, _: RescoreJobInput| async move { To::done() })
+            .retry_policy(recover_retry_policy())
+            .name(RECOVER_RESCORE_QUEUE)
             .pool(pool)
             .build()
             .await?;
         Ok(Self {
+            recover,
             parse,
             purge,
             evaluate,
@@ -284,13 +300,43 @@ impl ResumeQueue for ResumeQueues {
         &'a self,
         connection: &'a mut PgConnection,
         input: &'a RescoreJobInput,
+        key: &'a str,
     ) -> Enqueued<'a> {
         Box::pin(async move {
             self.rescore_job
-                .enqueue_using(connection, input)
+                .enqueue_if_absent_using(connection, input, key)
                 .await
                 .map_err(queue_error)?;
             Ok(())
+        })
+    }
+
+    fn recover_rescore_run<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        input: &'a RescoreJobInput,
+        key: &'a str,
+    ) -> Enqueued<'a> {
+        Box::pin(async move {
+            self.recover
+                .enqueue_if_absent_using(connection, input, key)
+                .await
+                .map_err(queue_error)?;
+            Ok(())
+        })
+    }
+
+    fn evaluate_fit_if_absent<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        input: &'a EvaluateFitInput,
+        key: &'a str,
+    ) -> EnqueuedIfAbsent<'a> {
+        Box::pin(async move {
+            self.evaluate
+                .enqueue_if_absent_using(connection, input, key)
+                .await
+                .map_err(queue_error)
         })
     }
 
@@ -342,6 +388,48 @@ impl CappedWorker {
     }
 }
 
+const RESCORE_SWEEP_JOB: &str = "fit.reconcile_rescore_runs";
+const RESCORE_SWEEP_SCHEDULE: &str = "* * * * *[UTC]";
+
+#[derive(Clone, Serialize, Deserialize)]
+struct ReconcileRescoreRuns {}
+
+/// Starts `reconcile_rescore_runs` on its schedule.
+pub(crate) async fn start_rescore_sweep(
+    pool: PgPool,
+    queues: ResumeQueues,
+    clock: Arc<dyn Clock>,
+) -> Result<underway::job::JobHandle, crate::WorkerError> {
+    let sweep_pool = pool.clone();
+    let job = Job::builder()
+        .step(move |_, ReconcileRescoreRuns {}| {
+            let pool = sweep_pool.clone();
+            let queues = queues.clone();
+            let clock = clock.clone();
+            async move {
+                ats_core::calibration::recovery::reconcile_rescore_runs(
+                    &pool,
+                    &queues,
+                    clock.as_ref(),
+                )
+                .await
+                .map_err(|_| {
+                    underway::task::Error::Retryable("the re-score sweep needs a retry".into())
+                })?;
+                To::done()
+            }
+        })
+        .name(RESCORE_SWEEP_JOB)
+        .pool(pool)
+        .build()
+        .await?;
+    let schedule = RESCORE_SWEEP_SCHEDULE
+        .parse()
+        .map_err(|_| crate::WorkerError::Schedule)?;
+    job.schedule(&schedule, &ReconcileRescoreRuns {}).await?;
+    Ok(job.start())
+}
+
 /// The running resume jobs.
 pub struct ResumeWorkers {
     queues: ResumeQueues,
@@ -351,6 +439,7 @@ pub struct ResumeWorkers {
     reevaluate: Job<ReevaluateFitInput, ()>,
     rescore_job: Job<RescoreJobInput, ()>,
     rescore_application: Job<EvaluateFitInput, ()>,
+    recover: Job<RescoreJobInput, ()>,
 }
 
 impl ResumeWorkers {
@@ -421,6 +510,22 @@ impl ResumeWorkers {
             .build()
             .await?;
         let step = fit.clone();
+        let recover = Job::builder()
+            .step(move |_, input: RescoreJobInput| {
+                let fit = step.clone();
+                async move {
+                    ats_core::calibration::recovery::recover(&fit, input)
+                        .await
+                        .map_err(|error| underway::task::Error::Retryable(error.to_string()))?;
+                    To::done()
+                }
+            })
+            .retry_policy(recover_retry_policy())
+            .name(RECOVER_RESCORE_QUEUE)
+            .pool(pool.clone())
+            .build()
+            .await?;
+        let step = fit.clone();
         let rescore_application = Job::builder()
             .step(move |_, input: EvaluateFitInput| {
                 let fit = step.clone();
@@ -453,6 +558,7 @@ impl ResumeWorkers {
             .await?;
         Ok(Self {
             queues,
+            recover,
             parse,
             purge,
             evaluate,
@@ -462,7 +568,7 @@ impl ResumeWorkers {
         })
     }
 
-    pub(crate) fn start(&self) -> [CappedWorker; 6] {
+    pub(crate) fn start(&self) -> [CappedWorker; 7] {
         [
             CappedWorker::start(self.parse.worker(), PARSE_CONCURRENCY),
             CappedWorker::start(self.purge.worker(), PURGE_CONCURRENCY),
@@ -470,6 +576,7 @@ impl ResumeWorkers {
             CappedWorker::start(self.reevaluate.worker(), REEVALUATION_CONCURRENCY),
             CappedWorker::start(self.rescore_job.worker(), REEVALUATION_CONCURRENCY),
             CappedWorker::start(self.rescore_application.worker(), EVALUATION_CONCURRENCY),
+            CappedWorker::start(self.recover.worker(), REEVALUATION_CONCURRENCY),
         ]
     }
 

@@ -469,6 +469,7 @@ impl Workers {
             .clone()
             .map(|store| (store, settings.clock.clone()));
         let resume_store = (settings.storage.clone(), settings.clock.clone());
+        let sweep_clock = settings.clock.clone();
         let delete_due_objects = privacy_jobs::delete_due_objects_job(
             pool.clone(),
             settings.storage,
@@ -566,6 +567,17 @@ impl Workers {
             }
             None => None,
         };
+        let rescore_sweep = match &resumes {
+            Some(resumes) => Some(
+                resume_jobs::start_rescore_sweep(
+                    workers_pool.clone(),
+                    resumes.queues().clone(),
+                    sweep_clock,
+                )
+                .await?,
+            ),
+            None => None,
+        };
         let upload_sweep = match upload_sweep {
             Some((store, clock)) => {
                 Some(fast_apply_jobs::start_upload_sweep(pool.clone(), store, clock).await?)
@@ -601,6 +613,7 @@ impl Workers {
             handles.push(job.start());
         }
         handles.extend(upload_sweep);
+        handles.extend(rescore_sweep);
         handles.extend(confirmation_email);
         let stage_entry = stage_entry.map(|(queue, recovery)| {
             handles.push(queue.start());

@@ -11,12 +11,13 @@ use ats_core::ai::{
     ProviderKind, StaticCredentialResolver,
 };
 use ats_core::auth::OrgRole;
+use ats_core::calibration::recovery::{reconcile_rescore_runs, recover};
 use ats_core::calibration::rescore::enqueue_fanout;
 use ats_core::country_packs::Purpose;
 use ats_core::fit::job::FitJobs;
 use ats_core::ids::{BusinessUnitId, OrganizationId, UserId};
 use ats_core::privacy::consents::ConsentAction;
-use ats_core::queue::{EvaluateFitInput, ReevaluateFitInput, RescoreJobInput};
+use ats_core::queue::{EvaluateFitInput, ReevaluateFitInput, RescoreJobInput, ResumeQueue};
 use ats_core::secret::Secret;
 use ats_core::testing;
 use ats_core::testing::ai_feature::append_consent;
@@ -257,11 +258,6 @@ impl Scored {
         )
         .await;
         serde_json::from_str(&tasks).expect("the task inputs")
-    }
-
-    async fn work(&self, task: ReevaluateFitInput) {
-        self.jobs.reevaluate(task).await.expect("the re-evaluation");
-        self.evaluate_queued().await;
     }
 
     async fn evaluate_queued(&self) {
@@ -532,6 +528,111 @@ async fn a_fan_out_goes_on_after_its_last_batch_and_stops_for_a_newer_save() {
     assert!(f.queue.take_rescored_applications().is_empty());
     let untouched = "SELECT count(*) FROM job_rescore_runs WHERE cursor IS NULL";
     assert_eq!(f.number(untouched).await, 1);
+}
+
+/// A saved job whose fan-out ran and whose children were all lost.
+async fn lost_children() -> Scored {
+    let f = Scored::new().await;
+    f.call(
+        "PUT",
+        "match-settings",
+        Some(settings(50, 50, 0, Value::Null)),
+    )
+    .await;
+    let task = f.rescores().await[0];
+    enqueue_fanout(&f.jobs, task).await.expect("the fan-out");
+    f.queue.take_rescored_applications();
+    f
+}
+
+impl Scored {
+    /// The passes the sweep asks for, 15 minutes later.
+    async fn due(&self) -> Vec<RescoreJobInput> {
+        self.app.clock.advance(Duration::from_secs(15 * 60));
+        reconcile_rescore_runs(&self.app.pool, &self.queue, self.app.clock.as_ref())
+            .await
+            .expect("the sweep");
+        self.queue.take_recoveries()
+    }
+
+    async fn run_row(&self) -> Value {
+        let row: String = scalar(
+            &self.app.pool,
+            "SELECT to_jsonb(r)::text FROM job_rescore_runs r",
+        )
+        .await;
+        serde_json::from_str(&row).expect("the run")
+    }
+}
+
+#[tokio::test]
+async fn a_recovery_enqueues_the_same_evidence_three_times_then_gives_up() {
+    let f = lost_children().await;
+    reconcile_rescore_runs(&f.app.pool, &f.queue, f.app.clock.as_ref())
+        .await
+        .expect("the sweep");
+    assert!(f.queue.take_recoveries().is_empty(), "due 15 minutes later");
+
+    for pass in 1..=3 {
+        let due = f.due().await;
+        assert_eq!(due.len(), 1, "pass {pass}");
+        recover(&f.jobs, due[0]).await.expect("the pass");
+        assert_eq!(f.queue.take_evaluations().len(), 2, "pass {pass}");
+        assert_eq!(f.run_row().await["outstanding_count"], 2);
+    }
+    // No task of the third attempt is live, so that pass gave the run up.
+    assert_eq!(f.run_row().await["incomplete_reason"], "attempts_exhausted");
+    assert!(f.due().await.is_empty());
+}
+
+#[tokio::test]
+async fn a_recovery_settles_the_run_once_every_application_is_scored() {
+    let f = lost_children().await;
+    let due = f.due().await;
+    recover(&f.jobs, due[0]).await.expect("the pass");
+    f.evaluate_queued().await;
+    assert_eq!(f.counts().await, (2, 0));
+
+    let due = f.due().await;
+    recover(&f.jobs, due[0]).await.expect("the pass");
+    assert!(f.queue.take_evaluations().is_empty());
+    let run = f.run_row().await;
+    assert_eq!(run["outstanding_count"], 0);
+    assert_eq!(run["incomplete_at"], Value::Null);
+    assert!(f.due().await.is_empty());
+}
+
+#[tokio::test]
+async fn three_passes_that_fail_to_settle_end_the_run() {
+    let f = lost_children().await;
+    f.queue.allow_rescores(Some(0));
+    for failed in 1..=3 {
+        let due = f.due().await;
+        assert!(recover(&f.jobs, due[0]).await.is_err());
+        assert_eq!(f.run_row().await["unsettled_recovery_passes"], failed);
+    }
+    let fourth = f.due().await;
+    recover(&f.jobs, fourth[0]).await.expect("the pass");
+    assert_eq!(f.run_row().await["incomplete_reason"], "settlement_failed");
+    assert!(f.due().await.is_empty());
+}
+
+#[tokio::test]
+async fn one_live_task_of_a_run_absorbs_the_next_one() {
+    let f = lost_children().await;
+    let queues = ats_workers::resume_jobs::ResumeQueues::build(f.app.pool.clone())
+        .await
+        .expect("the queues");
+    let task = f.rescores().await[0];
+    let mut connection = f.app.pool.acquire().await.unwrap();
+    for _ in 0..2 {
+        ResumeQueue::recover_rescore_run(&queues, &mut connection, &task, "run")
+            .await
+            .expect("the enqueue");
+    }
+    let queued = "SELECT count(*) FROM underway.task
+        WHERE task_queue_name = 'fit.recover_rescore_run'";
+    assert_eq!(f.number(queued).await, 1);
 }
 
 /// An open job with two criteria and two applications, each with a consented, parsed resume.
