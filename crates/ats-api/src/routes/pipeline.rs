@@ -1179,6 +1179,7 @@ pub async fn move_pipeline_application(
         moved_by: created_by(&scope.ctx),
         trace_id: TraceId::parse(trace_id(&request_id)),
         at: state.clock.now(),
+        candidate_message_provenance: None,
     };
     applications::move_stage(&mut tx, unit, input, queue)
         .await
@@ -1244,6 +1245,7 @@ pub async fn move_pipeline_applications(
         moved_by: created_by(&scope.ctx),
         trace_id: TraceId::parse(trace_id(&request_id)),
         at: state.clock.now(),
+        candidate_message_provenance: None,
     };
     let moved = applications::move_stage(&mut tx, unit, input, queue)
         .await

@@ -165,6 +165,7 @@ impl World {
                 moved_by: CreatedBy::User(self.user),
                 trace_id: None,
                 at: at(),
+                candidate_message_provenance: None,
             },
             &self.queue,
         )
@@ -328,6 +329,7 @@ async fn the_backfill_counts_a_move_committed_while_the_migration_waits() {
             moved_by: CreatedBy::User(user),
             trace_id: None,
             at: at(),
+            candidate_message_provenance: None,
         },
         &queue,
     )
