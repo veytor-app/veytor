@@ -4600,7 +4600,16 @@
       },
       "CriterionWeight": {
         "properties": {
+          "criterion_id": {
+            "description": "The criterion's ID on an entry that records it by ID; null on one that recorded only a\nname.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "name": {
+            "description": "The job's name for the criterion. The ID once the evaluation was erased.",
             "type": "string"
           },
           "weight": {
@@ -16334,7 +16343,16 @@
       "WeightedCriterionBody": {
         "description": "One criterion of an evaluation and its relative weight.",
         "properties": {
+          "criterion_id": {
+            "description": "The criterion's ID on an entry that records it by ID; null on one that recorded only a\nname.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "name": {
+            "description": "The job's name for the criterion. The ID once the evaluation was erased.",
             "type": "string"
           },
           "weight": {
