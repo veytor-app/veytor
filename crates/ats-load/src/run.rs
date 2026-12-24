@@ -14,6 +14,7 @@ use crate::budgets::Budgets;
 use crate::cpu::Snapshot;
 use crate::report::{Report, Runner, Tally, evaluate};
 use crate::scenario::{match_ranking, pipeline_board};
+use ats_core::candidates::identity::DigestKeys;
 
 /// The command line of a run.
 #[derive(Debug, Clone)]
@@ -144,7 +145,16 @@ async fn measure_ranking(
     let mut connection = PgConnection::connect_with(&connect_options)
         .await
         .map_err(|error| format!("cannot connect to the database: {error}"))?;
-    match_ranking::seed(&mut connection).await?;
+    // The API stored the check value of this run's key when it started.
+    let pool = sqlx::PgPool::connect_with(connect_options.clone())
+        .await
+        .map_err(|error| format!("cannot connect to the database: {error}"))?;
+    let keys = DigestKeys::load_with(&pool, |name| {
+        (name == "IDENTITY_DIGEST_KEY").then(|| settings.identity_digest_key.to_owned())
+    })
+    .await
+    .map_err(|error| error.to_string())?;
+    match_ranking::seed(&mut connection, &keys).await?;
     let key = ApiKeyToken::generate();
     pipeline_board::issue_key(&mut connection, &key).await?;
     let dataset = match_ranking::Dataset::load(&mut connection).await?;
@@ -189,6 +199,7 @@ async fn measure_ranking(
         failures.extend(failed);
         failures.extend(tally.samples.iter().map(|s| format!("error sample: {s}")));
     }
+    failures.extend(match_ranking::check_states(&pool, &keys, key.expose(), &dataset).await?);
     Ok(Report {
         scenario: options.scenario.clone(),
         runner,
