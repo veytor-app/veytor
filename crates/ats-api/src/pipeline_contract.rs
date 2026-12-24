@@ -283,6 +283,9 @@ pub struct PipelineApplicationCard {
     pub scorecards: PipelineScorecardCounts,
     pub unconfirmed: bool,
     pub confirmed_after_move: bool,
+    /// The resume document of the application has an authenticity warning.
+    #[serde(default)]
+    pub authenticity_warning: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
