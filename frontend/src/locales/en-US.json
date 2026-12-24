@@ -3182,11 +3182,13 @@
       },
       "send": {
         "title": "Send this offer?",
-        "description": "The candidate gets the offer. You cannot reopen it after this."
+        "description": "The candidate gets the offer. You cannot reopen it after this.",
+        "descriptionNoEmail": "This candidate has no email, so nothing is sent. Share the link next. You cannot reopen the offer after this."
       },
       "resend": {
         "title": "Resend this offer?",
-        "description": "A new link is emailed to the candidate. Every older link stops working."
+        "description": "A new link is emailed to the candidate. Every older link stops working.",
+        "descriptionNoEmail": "This candidate has no email, so nothing is emailed. Every older link stops working, including one you shared."
       },
       "share": {
         "title": "Create a link to share?",

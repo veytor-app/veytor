@@ -3181,16 +3181,18 @@
         "comment": "Comentário (obrigatório)"
       },
       "send": {
-        "title": "Enviar esta proposta?",
-        "description": "A pessoa candidata recebe a proposta. Depois disso, não é possível reabri-la."
+        "title": "Enviar esta oferta?",
+        "description": "A pessoa candidata recebe a oferta. Depois disso, não é possível reabri-la.",
+        "descriptionNoEmail": "Esta pessoa candidata não tem e-mail, então nada é enviado. Compartilhe o link em seguida. Depois disso, não é possível reabrir a oferta."
       },
       "resend": {
-        "title": "Reenviar esta proposta?",
-        "description": "Um novo link é enviado por e-mail à pessoa candidata. Todos os links anteriores param de funcionar."
+        "title": "Reenviar esta oferta?",
+        "description": "Um novo link é enviado por e-mail à pessoa candidata. Todos os links anteriores param de funcionar.",
+        "descriptionNoEmail": "Esta pessoa candidata não tem e-mail, então nada é enviado por e-mail. Todos os links anteriores param de funcionar, inclusive um que você tenha compartilhado."
       },
       "share": {
         "title": "Criar um link para compartilhar?",
-        "description": "Todos os links anteriores param de funcionar. Quem tiver o novo link pode assinar a proposta."
+        "description": "Todos os links anteriores param de funcionar. Quem tiver o novo link pode assinar a oferta."
       }
     },
     "recipient": {
@@ -3239,12 +3241,12 @@
       "validation": "Corrija os campos indicados.",
       "termMissing": "A carta não mostra este item: {{term}}. Adicione {{placeholder}} à carta.",
       "applicationRejected": "A candidatura está em uma etapa de reprovação. Mova-a para outra etapa antes.",
-      "recipientChangeNeedsUser": "O contato da pessoa candidata mudou depois da aprovação. Uma pessoa usuária conectada precisa enviar esta proposta."
+      "recipientChangeNeedsUser": "O contato da pessoa candidata mudou depois da aprovação. Uma pessoa usuária conectada precisa enviar esta oferta."
     },
     "share": {
-      "title": "Link da proposta",
-      "description": "Este link aparece uma única vez. Quem o tiver pode assinar a proposta, então entregue-o somente à pessoa candidata.",
-      "link": "Link da proposta",
+      "title": "Link da oferta",
+      "description": "Este link aparece uma única vez. Quem o tiver pode assinar a oferta, então entregue-o somente à pessoa candidata.",
+      "link": "Link da oferta",
       "copy": "Copiar link",
       "copied": "Link copiado.",
       "failed": "Não foi possível copiar o link. Selecione-o e copie.",
@@ -3254,11 +3256,11 @@
       "noEmail": "Não enviada: a pessoa candidata não tem e-mail. Compartilhe o link.",
       "shared": "Compartilhada por link. Quem o tiver pode assinar.",
       "email": {
-        "queued": "O e-mail da proposta está na fila.",
-        "sent": "A proposta foi enviada por e-mail à pessoa candidata.",
-        "failed": "Não foi possível enviar o e-mail da proposta.",
-        "recipientChanged": "Não enviada: o contato da pessoa candidata mudou. Reenvie a proposta.",
-        "skipped": "O e-mail da proposta não foi enviado."
+        "queued": "O e-mail da oferta está na fila.",
+        "sent": "A oferta foi enviada por e-mail à pessoa candidata.",
+        "failed": "Não foi possível enviar o e-mail da oferta.",
+        "recipientChanged": "Não enviada: o contato da pessoa candidata mudou. Reenvie a oferta.",
+        "skipped": "O e-mail da oferta não foi enviado."
       },
       "receipt": {
         "queued": "O e-mail do recibo está na fila.",
