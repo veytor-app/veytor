@@ -348,7 +348,7 @@ impl WorkerSettings {
 }
 
 /// The connections the started jobs hold while idle: two notification listeners per job's
-/// worker (up to 24 jobs)
+/// worker (up to 25 jobs), and an advisory lock and a listener per scheduler of a scheduled job (12).
 pub const IDLE_CONNECTIONS: u32 = 2 * 25 + 2 * 12;
 
 /// The size of the workers' own pool: the idle connections, and as many again as the API's
