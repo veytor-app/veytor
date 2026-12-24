@@ -414,6 +414,8 @@ pub struct AppState {
     /// `VEYTOR_DB_LOCK_TIMEOUT_MS`: how long a guarded write waits for each lock before it
     /// answers a retryable `503` (ADR 0007 §1).
     pub lock_timeout: std::time::Duration,
+    /// `ANALYTICS_STATEMENT_TIMEOUT_MS`: the ceiling on each analytics statement.
+    pub analytics_statement_timeout: std::time::Duration,
     /// The identity digest keys (ADR 0010 section 2), loaded and checked against the database
     /// at startup. Every digest the API computes (a tax ID, a portal credential's binding) comes
     /// from here.
@@ -495,6 +497,7 @@ impl AppState {
             screening_queues: Arc::new(OnceCell::new()),
             geocoder: Arc::new(TsvPostalGeocoder::default()),
             lock_timeout: DatabaseSettings::DEFAULT_LOCK_TIMEOUT,
+            analytics_statement_timeout: DatabaseSettings::DEFAULT_ANALYTICS_STATEMENT_TIMEOUT,
             email_send_deadline: DEFAULT_EMAIL_SEND_DEADLINE,
             llm_gateway: None,
             account_validators: ats_core::messaging::accounts::AccountValidators::default(),
@@ -1020,6 +1023,7 @@ impl PreparedApi {
             .with_email_send_deadline(config.email_send_deadline)
             .with_upload_limits(config.admission.upload)
             .with_erasure_limits(config.admission.erasure);
+        state.analytics_statement_timeout = config.database.analytics_statement_timeout;
         state.privacy_notice_trusted_origins = config.privacy_notice_trusted_origins.clone();
         state.privacy_notice_recovery_origin = config.privacy_notice_recovery_origin.clone();
         state.storage = storage;
