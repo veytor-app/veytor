@@ -4,6 +4,7 @@
 
 use std::{future::Future, pin::Pin, sync::Arc, time::Duration, time::Instant};
 
+use ats_core::candidates::identity::DigestKeys;
 use ats_core::db::DbError;
 use ats_core::messaging::MessagingChannel;
 use ats_core::messaging::delivery::{self, Outcome};
@@ -14,12 +15,15 @@ use ats_core::messaging::turns;
 use ats_core::queue::{
     MessageDeliveryInput, MessageDeliveryQueue, ScreeningTurnInput, ScreeningTurnQueue,
 };
+use ats_core::resumes::hooks::Hooks;
 use ats_core::secrets::SecretKeys;
 use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, PgPool};
 use underway::job::JobHandle;
 use underway::task::RetryPolicy;
 use underway::{Job, To};
+
+use crate::resume_jobs::ResumeQueues;
 
 /// Queue name of the job that sends one outbound message.
 pub const DELIVER_JOB: &str = "messaging.deliver";
@@ -165,6 +169,8 @@ struct Context {
     pool: PgPool,
     settings: ScreeningSettings,
     queues: ScreeningQueues,
+    keys: DigestKeys,
+    resumes: ResumeQueues,
 }
 
 impl Context {
@@ -174,6 +180,10 @@ impl Context {
             delivery: &self.queues,
             turns: &self.queues,
             page_key: &self.settings.page_key,
+            resumes: Hooks {
+                keys: &self.keys,
+                queue: &self.resumes,
+            },
         }
     }
 
@@ -234,12 +244,15 @@ impl ScreeningJobs {
     pub(crate) async fn build(
         pool: PgPool,
         settings: ScreeningSettings,
+        keys: DigestKeys,
     ) -> Result<Self, crate::WorkerError> {
         let queues = ScreeningQueues::build(pool.clone(), settings.turn_debounce).await?;
         let context = Arc::new(Context {
             pool: pool.clone(),
             settings,
             queues: queues.clone(),
+            keys,
+            resumes: ResumeQueues::build(pool.clone()).await?,
         });
         let step = context.clone();
         let delivery = Job::builder()

@@ -140,6 +140,7 @@ impl World {
             delivery: queues,
             turns: queues,
             page_key: &self.fixture.page_key,
+            resumes: ats_core::testing::resumes::unread_hooks(),
         };
         let now = Timestamp::now();
         let mut tx = tenant_tx(&self.fixture.pool, self.fixture.org).await;

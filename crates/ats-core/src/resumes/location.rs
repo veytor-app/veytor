@@ -5,10 +5,12 @@
 
 use jiff::Timestamp;
 use sqlx::Row;
+use sqlx::postgres::PgRow;
 use uuid::Uuid;
 
 use crate::candidates::identity::{DigestKeys, ProofKind};
 use crate::db::DbError;
+use crate::ids::OrganizationId;
 use crate::repo::candidates::Candidate;
 use crate::repo::tenant_sql;
 use crate::tenancy::TenantTx;
@@ -43,6 +45,33 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND document_id =
 ORDER BY created_at DESC, id DESC
 LIMIT 1";
 
+/// Whether the document of `row` came under an address the candidate still holds. `row` gives
+/// `channel`, `sender_key_digest`, `contact_key_kind` and `contact_key_digest`. A channel that
+/// proves its sender by a session stores no address, so it always passes.
+pub(super) fn under_current_key(
+    keys: &DigestKeys,
+    organization: OrganizationId,
+    candidate: &Candidate,
+    row: &PgRow,
+) -> Result<bool, sqlx::Error> {
+    let (kind, stored): (ProofKind, Vec<u8>) = match row.try_get::<&str, _>("channel")? {
+        "fast_apply" => {
+            let kind = match row.try_get::<&str, _>("contact_key_kind")? {
+                "phone" => ProofKind::Phone,
+                _ => ProofKind::Email,
+            };
+            (kind, row.try_get("contact_key_digest")?)
+        }
+        "inbound_email" => (ProofKind::Email, row.try_get("sender_key_digest")?),
+        _ => return Ok(true),
+    };
+    let key = match kind {
+        ProofKind::Phone => candidate.phone.as_deref(),
+        ProofKind::Email => candidate.email.as_deref(),
+    };
+    Ok(keys.proves_current_key(organization, kind, key, &stored))
+}
+
 /// The location in the scoring parse of `application`, or `None`: no eligible resume document, no
 /// succeeded parse, or a parse whose grant is not active at `now`. A document that came under an
 /// address the candidate no longer holds is not eligible.
@@ -64,26 +93,7 @@ pub async fn scoring_location(
         .await?;
     let mut resume = None;
     for row in documents {
-        // The address a document came under, for the channels that prove none by a session.
-        let proof: Option<(ProofKind, Vec<u8>)> = match row.try_get::<&str, _>("channel")? {
-            "fast_apply" => {
-                let kind = match row.try_get::<&str, _>("contact_key_kind")? {
-                    "phone" => ProofKind::Phone,
-                    _ => ProofKind::Email,
-                };
-                Some((kind, row.try_get("contact_key_digest")?))
-            }
-            "inbound_email" => Some((ProofKind::Email, row.try_get("sender_key_digest")?)),
-            _ => None,
-        };
-        let current = proof.is_none_or(|(kind, stored)| {
-            let key = match kind {
-                ProofKind::Phone => candidate.phone.as_deref(),
-                ProofKind::Email => candidate.email.as_deref(),
-            };
-            keys.proves_current_key(organization, kind, key, &stored)
-        });
-        if current {
+        if under_current_key(keys, organization, candidate, &row)? {
             resume = Some(row.try_get::<Uuid, _>("id")?);
             break;
         }

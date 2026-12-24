@@ -8,6 +8,7 @@ pub mod fake_channel;
 pub mod mailpit;
 pub mod notice_minimums;
 pub mod pipeline;
+pub mod resumes;
 pub mod s3;
 pub mod spec_matrix;
 mod tenancy;
