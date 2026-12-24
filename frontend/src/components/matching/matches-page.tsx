@@ -74,7 +74,8 @@ function UnitMatches({ unit, job, view, changeView }: Props & { unit: string }) 
   const { t } = useTranslation();
   const me = useMe();
   const [draft, setDraft] = useState<MatchWeights | null>(null);
-  const details = useQuery(jobQueryOptions(unit, job));
+  // The title's read carries no background mark, so it never runs by itself.
+  const details = useQuery({ ...jobQueryOptions(unit, job), refetchOnWindowFocus: false, refetchOnReconnect: false });
   const stages = useQuery(stagesQuery(unit, job));
   const settings = useQuery(matchSettingsQuery(unit, job));
   const settled = useDebounced(draft);

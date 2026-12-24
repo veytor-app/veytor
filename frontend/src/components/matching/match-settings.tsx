@@ -51,6 +51,8 @@ export function MatchSettingsPanel({
   const seniority = level === undefined ? stored.seniority_level : level;
   const changed = draft !== null || recency !== null || level !== undefined;
   const save = useMutation({
+    // Offline, a save fails and says so, instead of waiting and being sent later.
+    networkMode: "always",
     mutationFn: (body: MatchSettings) => saveMatchSettings(unit, job, body),
     onSuccess: async (saved) => {
       client.setQueryData<JobMatchSettings>(matchSettingsKey(unit, job), (previous) =>
