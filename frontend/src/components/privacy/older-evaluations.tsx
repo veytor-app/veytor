@@ -59,7 +59,8 @@ export function useOlderEvaluations(sessionReference: string, cursor: string | n
   return {
     items,
     load,
-    loaded,
+    // A list that started again holds no page, so nothing is announced as loaded.
+    loaded: query.data ? loaded : 0,
     hasMore: cursor !== null && (query.data === undefined || query.hasNextPage),
     isLoading: query.isFetching,
     isError: query.isError && !query.isFetching,
