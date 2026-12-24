@@ -124,5 +124,12 @@ async fn the_fake_provider_knows_the_sanitized_fixtures() {
             fixtures::PHOTO_DIGESTS[index],
             "{format:?}"
         );
+        // The parse job's test reads these bytes without the sandbox.
+        if format == ImageFormat::Png {
+            assert_eq!(
+                clean,
+                include_bytes!("../../ats-core/tests/fixtures/resumes/photo-sanitized.png")
+            );
+        }
     }
 }

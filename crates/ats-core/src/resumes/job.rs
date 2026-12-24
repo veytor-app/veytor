@@ -486,7 +486,7 @@ impl ResumeJobs {
     /// the parse ended or waits here; `true` when the profile step may look for a transcript.
     async fn transcribe(&self, claim: &Claim) -> Result<bool, Stopped> {
         let store = self.store.as_ref().ok_or(Stopped::BeforeDispatch)?;
-        let Some((mut tx, proof)) = self.guard(claim).await? else {
+        let Some((mut tx, proof)) = self.guard(claim, Step::Transcribe).await? else {
             return Ok(false);
         };
         let image = ai_inputs::resume_image(&mut tx, &proof, claim.document)
@@ -527,7 +527,11 @@ impl ResumeJobs {
 
     /// The guard before a candidate read: the locked transaction and the active grant, while the
     /// parse is still this attempt's. Without a grant the parse is left waiting for one.
-    async fn guard(&self, claim: &Claim) -> Result<Option<(TenantTx, ConsentProof)>, Retry> {
+    async fn guard(
+        &self,
+        claim: &Claim,
+        step: Step,
+    ) -> Result<Option<(TenantTx, ConsentProof)>, Retry> {
         let mut tx = self.begin(claim.organization).await?;
         let now = self.clock.now();
         let proof = active_grant(&mut tx, claim.unit, claim.candidate, now).await?;
@@ -541,11 +545,7 @@ impl ResumeJobs {
                 claim.unit,
                 claim.candidate,
                 Purpose::AiScoring,
-                if claim.extractor == Extractor::VisionOcr {
-                    PURPOSE_OCR
-                } else {
-                    FEATURE
-                },
+                step.feature(),
                 Actor::System,
                 None,
                 now,
@@ -695,7 +695,7 @@ impl ResumeJobs {
         &self,
         claim: &Claim,
     ) -> Result<Option<(ConsentTicket, ai_inputs::CandidateAiInput)>, Retry> {
-        let Some((mut tx, proof)) = self.guard(claim).await? else {
+        let Some((mut tx, proof)) = self.guard(claim, Step::Profile).await? else {
             return Ok(None);
         };
         let row = sqlx::query(&tenant_sql(

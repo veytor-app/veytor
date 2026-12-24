@@ -1370,6 +1370,60 @@ async fn a_photo_without_consent_is_not_read() {
     assert_eq!(f.count("ai.skipped_no_consent").await, 1);
 }
 
+#[tokio::test]
+async fn the_served_fake_transcribes_a_known_photo_and_no_other() {
+    const KNOWN: &[u8] = include_bytes!("fixtures/resumes/photo-sanitized.png");
+    for (bytes, kind, status) in [
+        (KNOWN, ContentKind::Png, "succeeded"),
+        (PHOTO, ContentKind::Jpeg, "failed"),
+    ] {
+        let f = fixture().await;
+        let input = f.photo().await;
+        let key =
+            ObjectKey::for_organization(f.org.as_uuid(), "resumes", &Uuid::new_v4().to_string())
+                .expect("a key");
+        f.sql::<Uuid>(&format!(
+            "UPDATE candidate_documents SET content_kind = '{}', object_key = '{key}'
+             RETURNING id",
+            if kind == ContentKind::Png {
+                "png"
+            } else {
+                "jpeg"
+            }
+        ))
+        .await;
+        f.store.put(&key, bytes, kind).await.expect("store");
+        // Nothing is scripted: the registered rules answer.
+        f.jobs.parse(input).await.expect("the job");
+        assert_eq!(f.status().await, status);
+        if status == "succeeded" {
+            let text: String = f.sql("SELECT source_text FROM resume_parses").await;
+            assert_eq!(text, fixtures::PHOTO_TEXT);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_skip_after_the_transcript_names_the_profile_step() {
+    let f = fixture().await;
+    let input = f.photo().await;
+    f.fake.script(transcript("Engineer"));
+    f.fake.script(FakeStep::Respond(PROFILE.to_owned()));
+    f.jobs.parse(input).await.expect("the job");
+    // The parse as it stands between the two steps: transcribed, not yet profiled.
+    f.sql::<Uuid>(
+        "UPDATE resume_parses SET status = 'pending', parsed_profile_json = NULL,
+             completed_at = NULL RETURNING id",
+    )
+    .await;
+    f.consent(ConsentAction::Withdrawn).await;
+    f.jobs.parse(input).await.expect("the job");
+    let skipped: String = f
+        .sql("SELECT details ->> 'feature' FROM audit_logs WHERE action = 'ai.skipped_no_consent'")
+        .await;
+    assert_eq!(skipped, "resume.parse");
+}
+
 /// Refuses every image the way the sandbox refuses a broken one.
 struct BrokenImage(ImageFailure);
 

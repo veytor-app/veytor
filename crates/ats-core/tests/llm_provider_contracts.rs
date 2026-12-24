@@ -501,6 +501,35 @@ fn openai_sends_an_image_as_a_data_url_content_part() {
     );
 }
 
+/// Spec §7.2: the OpenAI-compatible adapter declares vision, which the gateway requires before
+/// it sends an image, and the recorded OCR answer parses.
+#[tokio::test]
+async fn openai_accepts_an_image_and_its_ocr_fixture_parses() {
+    let case = CASES
+        .iter()
+        .find(|case| case.kind == ProviderKind::OpenAiCompatible)
+        .unwrap();
+    let mock = MockProvider::start(vec![Fixture::load(case, "ocr_success")]).await;
+    let http = ProviderHttp::direct(std::sync::Arc::new(SystemClock)).unwrap();
+    let adapter = ats_core::ai::adapter_for(case.kind, &http);
+    assert!(adapter.supports_images());
+    let config = ats_core::ai::ProviderConfig {
+        endpoint_source: ats_core::ai::EndpointSource::Operator,
+        provider: case.kind,
+        base_url: Some(mock.url("/v1")),
+        model: MODEL.into(),
+        api_key: ats_core::secret::Secret::new(TEST_KEY.into()),
+        embedding_model: None,
+    };
+    let answer = adapter.complete(&config, &image_request()).await.unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&answer.output).unwrap(),
+        serde_json::json!({"text": "Backend Engineer at Example Ltda", "pages": 1})
+    );
+    let body = String::from_utf8(mock.requests()[0].body.clone()).unwrap();
+    assert!(body.contains(r#""type":"image_url""#), "{body}");
+}
+
 /// Spec §7.2: the other adapters refuse an image without a network call. A call would answer
 /// `ProviderUnavailable` here, for nothing listens on the port.
 #[tokio::test]
