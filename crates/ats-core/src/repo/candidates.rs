@@ -26,6 +26,8 @@ use crate::tenancy::TenantTx;
 pub enum CreatedBy {
     User(UserId),
     ApiKey(ApiKeyId),
+    /// A candidate that a confirmation created is created by itself.
+    Candidate(CandidateId),
 }
 
 impl CreatedBy {
@@ -33,8 +35,15 @@ impl CreatedBy {
         match self {
             Self::User(id) => json!({ "kind": "user", "id": id }),
             Self::ApiKey(id) => json!({ "kind": "api_key", "id": id }),
+            Self::Candidate(id) => json!({ "kind": "candidate", "id": id }),
         }
         .to_string()
+    }
+
+    /// [`Self::from_json`] for a record that only staff write, such as a job: the database
+    /// refuses a candidate there.
+    pub(crate) fn staff_from_json(text: &str) -> Option<Self> {
+        Self::from_json(text).filter(|by| !matches!(by, Self::Candidate(_)))
     }
 
     pub(crate) fn from_json(text: &str) -> Option<Self> {
@@ -43,6 +52,7 @@ impl CreatedBy {
         match value.get("kind")?.as_str()? {
             "user" => Some(Self::User(UserId::from_uuid(id))),
             "api_key" => Some(Self::ApiKey(ApiKeyId::from_uuid(id))),
+            "candidate" => Some(Self::Candidate(CandidateId::from_uuid(id))),
             _ => None,
         }
     }
@@ -61,6 +71,7 @@ pub struct Candidate {
     /// The kind and keyed digest of the person tax ID; the value is never stored.
     pub tax_id: Option<StoredTaxId>,
     pub linkedin_url: Option<String>,
+    pub postal_code: Option<String>,
     pub country: Option<CountryCode>,
     pub locale: NoticeLocale,
     /// `None` for a candidate who was never owed a privacy notice.
@@ -94,6 +105,7 @@ impl Candidate {
             phone: self.phone.clone(),
             tax_id: self.tax_id.clone(),
             linkedin_url: self.linkedin_url.clone(),
+            postal_code: self.postal_code.clone(),
             country: self.country,
             locale: self.locale,
         })
@@ -120,6 +132,7 @@ impl fmt::Debug for Candidate {
             .field("phone", &redacted(&self.phone))
             .field("tax_id", &self.tax_id)
             .field("linkedin_url", &redacted(&self.linkedin_url))
+            .field("postal_code", &redacted(&self.postal_code))
             .field("country", &self.country)
             .field("locale", &self.locale)
             .field("privacy_notice", &self.privacy_notice)
@@ -201,7 +214,7 @@ impl<'a> From<&'a ValidCandidate> for KeySet<'a> {
 macro_rules! columns {
     () => {
         "id, business_unit_id, full_name, email, phone, tax_id_kind, tax_id_digest, linkedin_url,
-       country_code, locale, created_by::text AS created_by,
+       postal_code, country_code, locale, created_by::text AS created_by,
        privacy_notice_status, privacy_notice_outcome, phone_revision,
        (extract(epoch FROM phone_enrolled_at) * 1000000)::bigint AS phone_enrolled_at,
        (extract(epoch FROM privacy_notice_due_at) * 1000000)::bigint AS privacy_notice_due_at,
@@ -256,9 +269,9 @@ const INSERT: &str = "\
 INSERT INTO candidates (
     id, organization_id, business_unit_id, full_name, email, phone, country_code, locale,
     created_by, last_activity_at, retention_until, created_at, tax_id_kind, tax_id_digest,
-    linkedin_url, phone_digest
+    linkedin_url, phone_digest, postal_code
 ) VALUES ($3, $1, $2, $4, $5, $6, $7, $8, $9::jsonb, to_timestamp($10::float8 / 1000000),
-    to_timestamp($11::float8 / 1000000), to_timestamp($10::float8 / 1000000), $12, $13, $14, $15)";
+    to_timestamp($11::float8 / 1000000), to_timestamp($10::float8 / 1000000), $12, $13, $14, $15, $16)";
 
 const UPDATE: &str = "\
 WITH previous AS (
@@ -272,6 +285,7 @@ SET full_name = $4, email = $5, phone = $6, country_code = $7, locale = $8,
     last_activity_at = to_timestamp($9::float8 / 1000000),
     retention_until = to_timestamp($10::float8 / 1000000),
     tax_id_kind = $11, tax_id_digest = $12, linkedin_url = $13, phone_digest = $14,
+    postal_code = $15,
     -- A change of the phone ends its enrollment and counts as a new revision (ADR 0010 section 6).
     phone_revision = c.phone_revision + (previous.phone IS DISTINCT FROM $6)::int,
     phone_enrolled_at = CASE WHEN previous.phone IS DISTINCT FROM $6 THEN NULL
@@ -373,6 +387,7 @@ fn read(row: PgRow) -> Result<Candidate, DbError> {
         phone: row.try_get("phone")?,
         tax_id,
         linkedin_url: row.try_get("linkedin_url")?,
+        postal_code: row.try_get("postal_code")?,
         country: country
             .map(|code| CountryCode::parse(&code).ok_or_else(|| unknown("country_code")))
             .transpose()?,
@@ -493,6 +508,7 @@ pub async fn create(
         )
         .bind(candidate.linkedin_url.as_deref())
         .bind(phone_digest.as_ref().map(Digest::as_bytes))
+        .bind(candidate.postal_code.as_deref())
         .execute(tx.conn())
         .await?;
     if let Some(digest) = &phone_digest {
@@ -611,6 +627,7 @@ pub async fn update(
         )
         .bind(candidate.linkedin_url.as_deref())
         .bind(new_digest.as_ref().map(Digest::as_bytes))
+        .bind(candidate.postal_code.as_deref())
         .fetch_optional(tx.conn())
         .await?;
     let Some(changed) = changed else {
@@ -637,6 +654,17 @@ pub async fn update(
             super::portal::revoke_proof(tx, unit, id, kind).await?;
         }
     }
+    // Screening sessions that ran on the old contact, and the grants they made (screening
+    // spec §6.2). Here, so that no caller can change a contact and miss it.
+    crate::messaging::operations::contact_corrected(
+        tx,
+        unit,
+        id,
+        change,
+        candidate,
+        last_activity_at,
+    )
+    .await?;
     let updated = get(tx, unit, id).await?;
     Ok(updated.map(|candidate| (candidate, change)))
 }
@@ -688,3 +716,15 @@ fn unknown(column: &'static str) -> DbError {
 #[derive(Debug, thiserror::Error)]
 #[error("candidates.{0} holds a value this build does not know")]
 struct UnknownValue(&'static str);
+
+#[cfg(test)]
+mod created_by_tests {
+    use super::*;
+
+    #[test]
+    fn a_candidate_created_by_itself_reads_back_and_is_no_staff_principal() {
+        let by = CreatedBy::Candidate(CandidateId::new());
+        assert_eq!(CreatedBy::from_json(&by.to_json()), Some(by));
+        assert_eq!(CreatedBy::staff_from_json(&by.to_json()), None);
+    }
+}

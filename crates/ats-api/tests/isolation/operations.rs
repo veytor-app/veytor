@@ -473,6 +473,52 @@ fn pipeline_plans(
             None,
             UnitPermission::ApplicationsRead,
         ),
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/referral-links") => (
+            "POST",
+            format!("/jobs/{job}/referral-links"),
+            None,
+            UnitPermission::ReferralsCreate,
+        ),
+        // The list names no other ID: only the foreign unit is a foreign request.
+        ("get", "/v1/business-units/{business_unit_id}/referral-links") => {
+            let mut requests = vec![Plan::foreign(
+                "GET",
+                format!("/v1/business-units/{foreign_unit}/referral-links"),
+                None,
+            )];
+            let permissions = Permissions::for_user(caller.role, &caller.memberships);
+            if permissions.has_in(unit, UnitPermission::ReferralsCreate) {
+                requests.push(Plan::own(
+                    "GET",
+                    format!("/v1/business-units/{unit}/referral-links"),
+                    None,
+                ));
+            }
+            return Some(requests);
+        }
+        ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/intake-drops") => (
+            "GET",
+            format!("/jobs/{job}/intake-drops"),
+            None,
+            UnitPermission::ApplicationsRead,
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents") => (
+            "GET",
+            format!("/candidates/{candidate}/documents"),
+            None,
+            UnitPermission::CandidatesRead,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents/{document_id}/download",
+        ) => (
+            "POST",
+            format!(
+                "/candidates/{candidate}/documents/00000000-0000-0000-0000-000000000000/download"
+            ),
+            None,
+            UnitPermission::CandidatesRead,
+        ),
         ("get", "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/applications") => {
             (
                 "GET",
@@ -1021,6 +1067,20 @@ fn plans(
             "/v1/privacy/code-channel",
             Some(json!({ "daily_ceiling": 100 })),
         )],
+        // No path ID: an email of neither organization deletes nothing.
+        ("post", "/v1/privacy/application-submission-erasures") => vec![Plan::own(
+            "POST",
+            "/v1/privacy/application-submission-erasures",
+            Some(json!({ "email": "nobody@example.com", "identity_checked": true })),
+        )],
+        ("get", "/v1/privacy/confirmation-emails") => {
+            vec![Plan::own("GET", "/v1/privacy/confirmation-emails", None)]
+        }
+        ("put", "/v1/privacy/confirmation-emails") => vec![Plan::own(
+            "PUT",
+            "/v1/privacy/confirmation-emails",
+            Some(json!({ "daily_ceiling": 100 })),
+        )],
         ("put", "/v1/privacy/code-channel/today") => vec![Plan::own(
             "PUT",
             "/v1/privacy/code-channel/today",
@@ -1176,6 +1236,22 @@ fn plans(
             format!("/v1/public/organizations/{}/jobs", own.slug),
             None,
         )],
+        // Another organization's unit site under this slug is the same `404` as no site.
+        ("get", "/v1/public/organizations/{organization_slug}/feeds/jobs.xml") => vec![
+            Plan::foreign(
+                "GET",
+                format!(
+                    "/v1/public/organizations/{}/feeds/jobs.xml?career_site={}",
+                    own.slug, target.slug
+                ),
+                None,
+            ),
+            Plan::own(
+                "GET",
+                format!("/v1/public/organizations/{}/feeds/jobs.xml", own.slug),
+                None,
+            ),
+        ],
         ("get", "/v1/public/organizations/{organization_slug}/jobs/{job_id}") => vec![
             Plan::foreign(
                 "GET",
@@ -1210,6 +1286,27 @@ fn plans(
                 None,
             ),
         ],
+        ("get", "/v1/public/organizations/{organization_slug}/jobs/{job_id}/application-form") => [
+            (&own.slug, target.open_job.id),
+            (&target.slug, own.open_job.id),
+        ]
+        .into_iter()
+        .map(|(slug, job)| {
+            Plan::foreign(
+                "GET",
+                format!("/v1/public/organizations/{slug}/jobs/{job}/application-form"),
+                None,
+            )
+        })
+        .chain([Plan::own(
+            "GET",
+            format!(
+                "/v1/public/organizations/{}/jobs/{}/application-form",
+                own.slug, own.open_job.id
+            ),
+            None,
+        )])
+        .collect(),
         // A wrong current password: `401`; only the login throttle (no tenant table) changes.
         ("post", "/v1/me/password") => vec![Plan::own(
             "POST",
@@ -1377,6 +1474,27 @@ fn plans(
             "/v1/portal/links",
             Some(json!({ "organization_slug": target.slug, "email": email })),
         )],
+        ("post", "/v1/portal/application-confirmations") => vec![Plan::own(
+            "POST",
+            "/v1/portal/application-confirmations",
+            Some(json!({ "token": UNKNOWN_TOKEN })),
+        )],
+        // A staff session is not an applicant session: `401`, whatever the ID.
+        ("get", "/v1/portal/application-submissions") => {
+            vec![Plan::own("GET", "/v1/portal/application-submissions", None)]
+        }
+        ("post", "/v1/portal/application-submissions/{submission_id}/confirmation") => {
+            foreign_ids(target)
+                .into_iter()
+                .map(|id| {
+                    Plan::own(
+                        "POST",
+                        format!("/v1/portal/application-submissions/{id}/confirmation"),
+                        None,
+                    )
+                })
+                .collect()
+        }
         ("post", "/v1/portal/sessions") => vec![Plan::own(
             "POST",
             "/v1/portal/sessions",
@@ -1384,6 +1502,25 @@ fn plans(
         )],
         // The sign-in by code is public: a request for a number of the other organization
         // answers the same `202` and stores nothing there, and an unknown token or code is `422`.
+        // Multipart, which a plan cannot send: the fast_apply_apply tests cover another
+        // organization's job under this slug.
+        ("post", "/v1/public/organizations/{organization_slug}/jobs/{job_id}/applications") => {
+            vec![Plan::own(
+                "POST",
+                format!(
+                    "/v1/public/organizations/{}/jobs/{}/applications",
+                    target.slug, target.open_job.id
+                ),
+                None,
+            )]
+        }
+        ("post", "/v1/public/organizations/{organization_slug}/application-codes") => {
+            vec![Plan::own(
+                "POST",
+                format!("/v1/public/organizations/{}/application-codes", target.slug),
+                Some(json!({ "confirmation_token": UNKNOWN_TOKEN })),
+            )]
+        }
         ("post", "/v1/portal/codes") => vec![Plan::own(
             "POST",
             "/v1/portal/codes",
@@ -1484,6 +1621,22 @@ fn plans(
             ));
             plans
         }
+        // Screening sessions (spec §7.5): foreign units, and under a unit where the caller holds
+        // the permission, the other organization's application or session.
+        (
+            "get",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/screening/channels",
+        )
+        | (
+            "get" | "post",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/screening-sessions",
+        )
+        | ("get", "/v1/business-units/{business_unit_id}/screening-sessions/{session_id}")
+        | (
+            "post",
+            "/v1/business-units/{business_unit_id}/screening-sessions/{session_id}/cancel"
+            | "/v1/business-units/{business_unit_id}/screening-sessions/{session_id}/confirm-recipient",
+        ) => screening_plans(method, path, own, caller, target),
         // Messaging accounts (async screening spec §7.3): the list and the creation take no ID
         // of another organization (the creation also names the other organization's SMS account,
         // which is refused and changes nothing there); the others are called with every foreign
@@ -1583,6 +1736,48 @@ fn plans(
     Some(plans)
 }
 
+fn screening_plans(
+    method: &str,
+    path: &str,
+    own: &Tenant,
+    caller: &User,
+    target: &Tenant,
+) -> Vec<Plan> {
+    use ats_core::auth::permissions::{Permissions, UnitPermission};
+
+    let verb = if method == "get" { "GET" } else { "POST" };
+    let permission = if path.ends_with("/confirm-recipient") {
+        UnitPermission::ScreeningManage
+    } else if method == "get" && !path.ends_with("/channels") {
+        UnitPermission::ScreeningRead
+    } else {
+        UnitPermission::ApplicationsManage
+    };
+    let body = if path.ends_with("/confirm-recipient") {
+        Some(json!({ "confirmation": true }))
+    } else if method == "post" && path.ends_with("/screening-sessions") {
+        Some(json!({ "channel": "email" }))
+    } else {
+        None
+    };
+    let path = path
+        .replace(
+            "{application_id}",
+            &target.pipeline.application_id.to_string(),
+        )
+        .replace("{session_id}", &target.screening_session.to_string());
+    let under = |unit: &str| path.replace("{business_unit_id}", unit);
+    let mut plans: Vec<Plan> = foreign_ids(target)
+        .into_iter()
+        .map(|id| Plan::foreign(verb, under(&id), body.clone()))
+        .collect();
+    let unit = own.units[0].id;
+    if Permissions::for_user(caller.role, &caller.memberships).has_in(unit, permission) {
+        plans.push(Plan::foreign(verb, under(&unit.to_string()), body));
+    }
+    plans
+}
+
 /// The export and review operations with a staff session. A separate request property also
 /// addresses existing foreign review requests and evaluations.
 fn privacy_request_plans(
@@ -1680,6 +1875,26 @@ fn portal_plans(
             "/v1/portal/links",
             Some(json!({ "organization_slug": target.slug, "email": email })),
         )],
+        ("post", "/v1/portal/application-confirmations") => vec![Plan::own(
+            "POST",
+            "/v1/portal/application-confirmations",
+            Some(json!({ "token": UNKNOWN_TOKEN })),
+        )],
+        ("get", "/v1/portal/application-submissions") => {
+            vec![Plan::own("GET", "/v1/portal/application-submissions", None)]
+        }
+        ("post", "/v1/portal/application-submissions/{submission_id}/confirmation") => {
+            foreign_ids(target)
+                .into_iter()
+                .map(|id| {
+                    Plan::foreign(
+                        "POST",
+                        format!("/v1/portal/application-submissions/{id}/confirmation"),
+                        None,
+                    )
+                })
+                .collect()
+        }
         ("post", "/v1/portal/sessions") => vec![Plan::own(
             "POST",
             "/v1/portal/sessions",
@@ -2113,12 +2328,17 @@ fn key_open(method: &str, path: &str) -> bool {
             | ("get", "/v1/countries/{country_code}/privacy-profile")
             | ("get", "/v1/countries/{country_code}/job-profile")
             | ("get", "/v1/public/organizations/{organization_slug}/jobs")
+            | ("get", "/v1/public/organizations/{organization_slug}/feeds/jobs.xml")
+            // Referral links belong to a user: no key holds `referrals.create`.
+            | ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/referral-links")
+            | ("get", "/v1/business-units/{business_unit_id}/referral-links")
             | ("get", "/v1/public/organizations/{organization_slug}/career-sites")
             | ("get", "/v1/public/organizations/{organization_slug}/career-sites/{career_site_slug}")
             | (
                 "get",
                 "/v1/public/organizations/{organization_slug}/jobs/{job_id}"
             )
+            | ("get", "/v1/public/organizations/{organization_slug}/jobs/{job_id}/application-form")
             | ("post", "/v1/auth/sessions")
             | ("post", "/v1/auth/sso/start")
             | ("get", "/v1/auth/sso/callback")
@@ -2135,6 +2355,11 @@ fn key_open(method: &str, path: &str) -> bool {
             | ("get", "/v1/business-units/{business_unit_id}/scorecard-requests")
             | ("post", "/v1/portal/links")
             | ("post", "/v1/portal/sessions")
+            | ("post", "/v1/portal/application-confirmations")
+            | ("get", "/v1/portal/application-submissions")
+            | ("post", "/v1/portal/application-submissions/{submission_id}/confirmation")
+            | ("post", "/v1/public/organizations/{organization_slug}/jobs/{job_id}/applications")
+            | ("post", "/v1/public/organizations/{organization_slug}/application-codes")
             | ("post", "/v1/portal/codes")
             | ("post", "/v1/portal/codes/verify")
             | ("post", "/v1/portal/codes/recover")
@@ -2207,7 +2432,7 @@ async fn send_as_key(app: &AuthApp, presented: &str, plan: &Plan) -> common::Tes
 /// so every key answers `403 forbidden`
 /// before any scope resolution. No pair of these operations is counted; their `403`
 /// is asserted separately in the own phase.
-const KEY_FORBIDDEN_EVERY_KEY: [(&str, &str); 18] = [
+const KEY_FORBIDDEN_EVERY_KEY: [(&str, &str); 20] = [
     ("delete", "/v1/webhook-endpoints/{endpoint_id}"),
     ("get", "/v1/webhook-endpoints"),
     ("get", "/v1/webhook-endpoints/{endpoint_id}"),
@@ -2226,9 +2451,11 @@ const KEY_FORBIDDEN_EVERY_KEY: [(&str, &str); 18] = [
     ("get", "/v1/messaging/accounts"),
     ("post", "/v1/ai-audit-logs/verify"),
     ("post", "/v1/messaging/accounts"),
+    ("post", "/v1/privacy/application-submission-erasures"),
     ("put", "/v1/llm-credentials"),
     ("put", "/v1/privacy/code-channel"),
     ("put", "/v1/privacy/code-channel/today"),
+    ("put", "/v1/privacy/confirmation-emails"),
 ];
 
 /// Own-phase operations an organization-wide key passes but a business-unit key never
@@ -2236,12 +2463,13 @@ const KEY_FORBIDDEN_EVERY_KEY: [(&str, &str); 18] = [
 /// a unit key holds (`business_units.manage`, `organization.manage`, `roles.read`,
 /// `users.read`, `privacy.read`). The admin pair is counted on its `2xx`; the unit
 /// pairs are dropped from the expected set and their `403` is asserted separately.
-const KEY_ADMIN_ONLY: [(&str, &str); 17] = [
+const KEY_ADMIN_ONLY: [(&str, &str); 18] = [
     ("delete", "/v1/invitations/{invitation_id}"),
     ("get", "/v1/ai-audit-logs"),
     ("get", "/v1/audit-logs"),
     ("get", "/v1/privacy-requests"),
     ("get", "/v1/privacy/code-channel"),
+    ("get", "/v1/privacy/confirmation-emails"),
     ("get", "/v1/invitations"),
     ("get", "/v1/license"),
     ("get", "/v1/roles"),
@@ -2855,7 +3083,8 @@ fn check(seed: u64, cases: u32) {
     let result = runner.run(&case(), |case| {
         let n = counter.fetch_add(1, Ordering::SeqCst);
         runtime.block_on(async {
-            let app = AuthApp::with_email(email.clone()).await;
+            let mut app = AuthApp::with_email(email.clone()).await;
+            app.configure_screening();
             common::assert_rls_applies(&app.pool).await;
             run_case(&app, &digest, &email, case, n).await;
         });
@@ -2917,6 +3146,8 @@ fn every_documented_operation_has_a_request_builder() {
         mcp_key: ats_core::ids::ApiKeyId::new(),
         account: ats_core::ids::ChannelAccountId::new(),
         question_sets: vec![ats_core::ids::ScreeningQuestionSetId::new()],
+        screening_session: uuid::Uuid::new_v4(),
+        screening_message: uuid::Uuid::new_v4(),
         career_site_slug: format!("site-{slug}"),
         career_site_revision: ats_core::ids::CareerSiteRevisionId::new(),
     };

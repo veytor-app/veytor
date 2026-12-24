@@ -135,7 +135,14 @@ export function pipelineFixture(applicationCount = 1, screeningCount = 0) {
   const applications = new Map<string, Application>([
     [
       application.id,
-      { ...application, automation_runs: [], history: [transition(null, ids.applied, null, initialTime)] },
+      {
+        ...application,
+        automation_runs: [],
+        intake: null,
+        distance: null,
+        masked_fields: [],
+        history: [transition(null, ids.applied, null, initialTime)],
+      },
     ],
   ]);
   for (let index = 1; index < applicationCount + screeningCount; index++) {
@@ -145,6 +152,9 @@ export function pipelineFixture(applicationCount = 1, screeningCount = 0) {
     applications.set(item.id, {
       ...item,
       automation_runs: [],
+      intake: null,
+      distance: null,
+      masked_fields: [],
       history: [transition(null, destination, null, item.created_at)],
     });
   }
@@ -189,7 +199,16 @@ export function pipelineFixture(applicationCount = 1, screeningCount = 0) {
   function cardsIn(stageId: string): Card[] {
     return [...applications.values()]
       .filter((application) => application.stage_id === stageId)
-      .map(({ history: _, automation_runs: _runs, ...card }) => card)
+      .map(
+        ({
+          history: _,
+          automation_runs: _runs,
+          intake: _intake,
+          distance: _distance,
+          masked_fields: _masked,
+          ...card
+        }) => card,
+      )
       .sort((left, right) => comparePositions(position(left), position(right)));
   }
 
@@ -213,6 +232,12 @@ export function pipelineFixture(applicationCount = 1, screeningCount = 0) {
     const path = url.pathname.slice(scope.length);
     const method = request.method;
 
+    if (path === `${jobPath}/intake-drops`) {
+      return Response.json({
+        items: [],
+        confirmation_email_ceiling_reached_at: null,
+      } satisfies Schema["JobIntakeDrops"]);
+    }
     if (path === `${jobPath}/stages`) {
       if (method === "GET") {
         const includeArchived = url.searchParams.get("include_archived") === "true";
@@ -313,7 +338,14 @@ export function pipelineFixture(applicationCount = 1, screeningCount = 0) {
         if (!first) return problem(409, "pipeline-not-ready");
         const enteredAt = tick();
         const newCard = card(nextId(), body.candidate_id, first.id, enteredAt);
-        const created = { ...newCard, automation_runs: [], history: [transition(null, first.id, null, enteredAt)] };
+        const created = {
+          ...newCard,
+          automation_runs: [],
+          intake: null,
+          distance: null,
+          masked_fields: [],
+          history: [transition(null, first.id, null, enteredAt)],
+        };
         applications.set(created.id, created);
         return Response.json(created satisfies Application, { status: 201 });
       }
@@ -384,7 +416,16 @@ export function pipelineFixture(applicationCount = 1, screeningCount = 0) {
     if (candidateId && method === "GET") {
       const result = [...applications.values()]
         .filter((application) => application.candidate.id === candidateId)
-        .map(({ history: _, automation_runs: _runs, ...card }) => card);
+        .map(
+          ({
+            history: _,
+            automation_runs: _runs,
+            intake: _intake,
+            distance: _distance,
+            masked_fields: _masked,
+            ...card
+          }) => card,
+        );
       return Response.json({ items: result } satisfies Schema["CandidateApplications"]);
     }
 
@@ -395,7 +436,7 @@ export function pipelineFixture(applicationCount = 1, screeningCount = 0) {
 /** Intercept pipeline requests only, leaving every other fixture and real request alone. */
 export async function installPipelineFixture(page: Page, fetchPipeline = pipelineFixture()) {
   const matcher =
-    /^\/v1\/business-units\/[^/]+\/(?:jobs\/[^/]+\/(?:pipeline|stages|applications)(?:\/.*)?|applications\/[^/]+(?:\/move-stage|\/scorecards)?|candidates\/[^/]+\/applications)$/;
+    /^\/v1\/business-units\/[^/]+\/(?:jobs\/[^/]+\/(?:pipeline|stages|applications|intake-drops)(?:\/.*)?|applications\/[^/]+(?:\/move-stage|\/scorecards)?|candidates\/[^/]+\/applications)$/;
   await page.route(
     (url) => matcher.test(url.pathname),
     async (route) => {

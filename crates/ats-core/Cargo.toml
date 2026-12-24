@@ -47,10 +47,11 @@ sha2 = "0.10"
 subtle = "2"
 sqlx = { workspace = true, features = ["uuid"] }
 thiserror = { workspace = true }
-tokio = { workspace = true, features = ["fs", "sync"] }
+tokio = { workspace = true, features = ["fs", "sync", "time"] }
 tracing = { workspace = true }
 underway = { workspace = true }
 unicode-normalization = "0.1"
+unicode-properties = { version = "0.1.5", default-features = false, features = ["general-category"] }
 utoipa = { workspace = true }
 uuid = { workspace = true }
 
@@ -59,6 +60,8 @@ ats-core = { path = ".", version = "0.1.0", features = ["test-support"] }
 # The loopback mock provider server in the contract tests.
 axum = { workspace = true }
 proptest = { workspace = true }
+# A conforming parser for the XML job feed's round-trip property (ADR 0014 A8). Tests only.
+quick-xml = "0.43.0"
 # Parse the public authentication capability surface in the regression guard.
 syn = { version = "2", features = ["full", "visit"] }
 # Temporary directories for the local object store tests. Already in the tree through proptest.

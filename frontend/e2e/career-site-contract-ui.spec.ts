@@ -2,8 +2,9 @@ import { expect, type Page, test } from "@playwright/test";
 
 import type { components } from "../src/lib/api-types.gen";
 import type { AppOptions } from "./support/app-test";
-import { findContrastFailures } from "./support/audits";
+import { findContrastFailures, PageMonitor } from "./support/audits";
 import { careerSiteFixtureIds as ids, useCareerSiteFixture } from "./support/career-site";
+import { fastApplyFixture } from "./support/fast-apply";
 import { translate } from "./support/locale-bundles";
 
 const scenario = test.extend<AppOptions>({
@@ -14,7 +15,7 @@ const scenario = test.extend<AppOptions>({
 const publicPath = `/careers/${ids.organizationSlug}/${ids.careerSiteSlug}`;
 const board = "career-block-open_roles_board";
 
-async function prepare(page: Page, locale: string, theme: string, manage = true) {
+async function prepare(page: Page, locale: string, theme: string, manage = true, organization: string[] = []) {
   const me: components["schemas"]["Me"] = {
     edition: "community",
     enterprise_modules: [],
@@ -31,7 +32,7 @@ async function prepare(page: Page, locale: string, theme: string, manage = true)
       },
     ],
     permissions: {
-      organization: ["organization.read"],
+      organization: ["organization.read", ...organization],
       business_units: { [ids.businessUnit]: manage ? ["jobs.read", "career_site.manage"] : ["jobs.read"] },
     },
     user: { id: ids.author, org_role: "owner", display_name: "Example Recruiter", email: "recruiter@example.test" },
@@ -410,6 +411,108 @@ scenario("keeps the public page while it refetches on focus", async ({ page, app
   release();
 });
 
+const sitePath = `/career-sites/${ids.careerSiteSlug}`;
+const jobsPath = `/${ids.organizationSlug}/jobs`;
+
+/** Opens the published site under a fake clock, so a return to the tab finds stale data. */
+async function openPublished(page: Page, locale: string, theme: string) {
+  await page.clock.install();
+  await prepare(page, locale, theme);
+  // biome-ignore lint/correctness/useHookAtTopLevel: This is a Playwright HTTP fixture, not a React hook.
+  await useCareerSiteFixture(page, { published: true });
+  await page.goto(publicPath);
+  await expect(page.getByRole("link", { name: "Software Engineer" })).toBeVisible();
+}
+
+/** Answers the public reads whose path ends in `path` with a problem. Returns the attempts so far. */
+async function failReads(page: Page, path: string, status: number) {
+  const attempts = { count: 0 };
+  await page.route(
+    ({ pathname }) => pathname.endsWith(path),
+    (route) => {
+      attempts.count += 1;
+      return route.fulfill(problem(status, "failed"));
+    },
+  );
+  return attempts;
+}
+
+scenario("keeps the loaded page when a refetch fails", async ({ page, appLocale, appTheme }, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 600 });
+  await openPublished(page, appLocale, appTheme);
+  const question = page.getByTestId("career-block-faq_accordion").locator("details");
+  await question.locator("summary").click();
+  const scrolled = await page.evaluate(() => window.scrollY);
+  expect(scrolled).toBeGreaterThan(0);
+
+  // Each read fails on its three attempts. The next refetch is held: a query keeps its error while
+  // it is in flight, so the page is checked with both reads known to have failed.
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const attempts = new Map([
+    [sitePath, 0],
+    [jobsPath, 0],
+  ]);
+  for (const path of attempts.keys()) {
+    await page.route(
+      ({ pathname }) => pathname.endsWith(path),
+      async (route) => {
+        const attempt = (attempts.get(path) ?? 0) + 1;
+        attempts.set(path, attempt);
+        if (attempt <= 3) return route.fulfill(problem(503, "service-unavailable"));
+        await held;
+        return route.fallback();
+      },
+    );
+  }
+  await expect(async () => {
+    await returnToTab(page);
+    expect(Math.min(...attempts.values())).toBeGreaterThan(3);
+  }).toPass();
+  await expect(page.getByRole("link", { name: "Software Engineer" })).toBeVisible();
+  await expect(question).toHaveAttribute("open", "");
+  expect(await page.evaluate(() => window.scrollY)).toBe(scrolled);
+  await expect(page.getByTestId("careers-error")).toHaveCount(0);
+  await expect(page.getByTestId("careers-loading")).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath("refetch-failed.png") });
+  release();
+});
+
+scenario("replaces the page when a refetch finds no site", async ({ page, appLocale, appTheme }) => {
+  await openPublished(page, appLocale, appTheme);
+  await failReads(page, sitePath, 404);
+  await returnToTab(page);
+  await expect(page.getByTestId("careers-not-found")).toBeVisible();
+  await expect(page.getByTestId("career-site-renderer")).toHaveCount(0);
+
+  // A later transient failure does not bring the withdrawn page back.
+  await failReads(page, sitePath, 503);
+  await returnToTab(page);
+  await expect(page.getByTestId("careers-error")).toBeVisible();
+  await expect(page.getByTestId("career-site-renderer")).toHaveCount(0);
+});
+
+scenario("replaces the jobs list when a refetch finds no jobs", async ({ page, appLocale, appTheme }) => {
+  await openPublished(page, appLocale, appTheme);
+  await failReads(page, jobsPath, 404);
+  await returnToTab(page);
+  await expect(page.getByTestId("careers-not-found")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Software Engineer" })).toHaveCount(0);
+});
+
+scenario("shows the load error when the first read fails", async ({ page, appLocale, appTheme }) => {
+  await prepare(page, appLocale, appTheme);
+  // biome-ignore lint/correctness/useHookAtTopLevel: This is a Playwright HTTP fixture, not a React hook.
+  await useCareerSiteFixture(page, { published: true });
+  const attempts = await failReads(page, sitePath, 503);
+  await page.goto(publicPath);
+  await expect(page.getByTestId("careers-error")).toBeVisible();
+  await expect(page.getByTestId("career-site-renderer")).toHaveCount(0);
+  expect(attempts.count).toBe(3);
+});
+
 const publishConflicts = [
   { rule: "needsSlug", slug: null },
   { rule: "slugFixed", slug: "earlier-address" },
@@ -463,3 +566,66 @@ scenario("says that another business unit has the address slug", async ({ page, 
   await expect(page.getByTestId("career-slug")).toHaveValue("taken");
   await page.screenshot({ path: testInfo.outputPath("slug-taken.png") });
 });
+
+const jobPagePath = `/careers/${ids.organizationSlug}/jobs/20000000-0000-4000-8000-000000000021`;
+
+for (const mode of ["light", "dark"] as const) {
+  scenario(
+    `a job page takes the theme and header of its ${mode} site`,
+    async ({ page, appLocale, baseURL }, testInfo) => {
+      const monitor = new PageMonitor(page, new URL(baseURL ?? "").origin);
+      // The app theme is the opposite one, so only the site can decide the look.
+      await prepare(page, appLocale, mode === "light" ? "dark" : "light");
+      await useCareerSiteFixture(page, { published: true, themeMode: mode });
+      await page.goto(`${jobPagePath}?ref=abc&utm_source=board`);
+      const site = page.getByTestId("career-site-renderer");
+      await expect(site.locator("header")).toContainText("Northstar");
+      await expect(site).toHaveCSS("color-scheme", mode);
+      await expect(page.getByTestId("careers-job")).toBeVisible();
+      await expect(page.getByTestId("theme-toggle")).toHaveCount(0);
+      await expect(page.getByTestId("careers-apply")).toHaveAttribute("href", /apply\?ref=abc&utm_source=board$/);
+      expect(await findContrastFailures(page, "[data-testid=career-site-renderer]")).toEqual([]);
+      for (const width of [1440, 1024, 768, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+        await page.screenshot({ path: testInfo.outputPath(`job-${mode}-${width}.png`) });
+      }
+      await page.getByTestId("careers-back").click();
+      await expect(page).toHaveURL(new RegExp(`${publicPath}$`));
+      expect(monitor.consoleErrors).toEqual([]);
+    },
+  );
+}
+
+scenario("a job page keeps the app's look without a published site", async ({ page, appLocale, appTheme }) => {
+  await prepare(page, appLocale, appTheme);
+  await page.goto(jobPagePath);
+  await expect(page.getByTestId("careers-job")).toBeVisible();
+  await expect(page.getByTestId("career-site-renderer")).toHaveCount(0);
+  await expect(page.getByTestId("theme-toggle")).toBeVisible();
+});
+
+scenario(
+  "shows and changes the confirmation email ceiling in the builder",
+  async ({ page, appLocale, appTheme }, testInfo) => {
+    await prepare(page, appLocale, appTheme, true, ["privacy.read", "privacy.manage"]);
+    const fetchFastApply = fastApplyFixture();
+    await page.route("**/v1/privacy/confirmation-emails", async (route) => {
+      const request = route.request();
+      const response = await fetchFastApply(
+        new Request(request.url(), {
+          method: request.method(),
+          body: request.method() === "GET" ? undefined : request.postData(),
+        }),
+      );
+      await route.fulfill({ status: response.status, contentType: "application/json", body: await response.text() });
+    });
+    await page.goto("/settings/career-site");
+    await expect(page.getByTestId("confirmation-emails-sent")).toBeVisible();
+    await page.getByTestId("confirmation-emails-ceiling").fill("2500");
+    await page.getByTestId("confirmation-emails-save").click();
+    await expect(page.getByTestId("confirmation-emails-sent")).toContainText("2500");
+    await page.getByTestId("confirmation-emails").scrollIntoViewIfNeeded();
+    await page.screenshot({ path: testInfo.outputPath("ceiling-card.png") });
+  },
+);

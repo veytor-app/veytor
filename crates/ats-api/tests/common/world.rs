@@ -184,6 +184,9 @@ pub struct Tenant {
     /// An SMS channel account, whose provider account ID is `AC` and the organization's ID.
     pub account: ats_core::ids::ChannelAccountId,
     pub question_sets: Vec<ats_core::ids::ScreeningQuestionSetId>,
+    /// An open email screening session on the pipeline application, with its opening message.
+    pub screening_session: uuid::Uuid,
+    pub screening_message: uuid::Uuid,
     /// The published career site of the first unit.
     pub career_site_slug: String,
     pub career_site_revision: ats_core::ids::CareerSiteRevisionId,
@@ -199,6 +202,8 @@ impl Tenant {
             self.account.to_string(),
         ]);
         ids.extend(self.question_sets.iter().map(|set| set.to_string()));
+        ids.insert(self.screening_session.to_string());
+        ids.insert(self.screening_message.to_string());
         ids.extend(self.units.iter().map(|unit| unit.id.to_string()));
         ids.extend(self.users.iter().map(|user| user.id.to_string()));
         ids.extend(self.invitations.iter().map(|i| i.id.to_string()));
@@ -502,6 +507,8 @@ pub async fn create(pool: &PgPool, spec: &TenantSpec) -> Tenant {
     tx.commit()
         .await
         .expect("commit API key and screening fixtures");
+    let (screening_session, screening_message) =
+        screening_session(pool, id, first_unit, &pipeline, users[0].id).await;
     let (career_site_slug, career_site_revision) =
         published_career_site(pool, id, first_unit, users[0].id).await;
     Tenant {
@@ -528,12 +535,68 @@ pub async fn create(pool: &PgPool, spec: &TenantSpec) -> Tenant {
         mcp_key,
         account,
         question_sets,
+        screening_session,
+        screening_message,
         career_site_slug,
         career_site_revision,
     }
 }
 
 /// A published site of `unit`, under a slug no other organization uses.
+/// Stores the rows directly: a start needs a channel adapter, and this fixture must not depend
+/// on the operation the isolation property tests.
+async fn screening_session(
+    pool: &PgPool,
+    organization: OrganizationId,
+    unit: BusinessUnitId,
+    pipeline: &testing::pipeline::PipelineApplicationFixture,
+    started_by: UserId,
+) -> (uuid::Uuid, uuid::Uuid) {
+    let (session, message) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+        .bind(organization.as_uuid().to_string())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO messaging_sessions
+             (id, organization_id, business_unit_id, job_id, application_id, candidate_id,
+              channel, locale, status, ai_review, questions_snapshot, notice_snapshot,
+              started_by, started_at)
+         VALUES ($1, $2, $3, $4, $5, $6, 'email', 'en-US', 'initiated', 'pending', '[]', '[]',
+             jsonb_build_object('kind', 'user', 'id', $7::uuid), now())",
+    )
+    .bind(session)
+    .bind(organization.as_uuid())
+    .bind(unit.as_uuid())
+    .bind(pipeline.job_id)
+    .bind(pipeline.application_id)
+    .bind(pipeline.candidate_id.as_uuid())
+    .bind(started_by.as_uuid())
+    .execute(&mut *tx)
+    .await
+    .expect("seed screening session");
+    sqlx::query(
+        "INSERT INTO messaging_messages
+             (id, organization_id, business_unit_id, session_id, candidate_id, channel,
+              direction, role, turn, content_kind, body, delivery_status, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, 'email', 'outbound', 'opening', 0, 'text', $6, 'sent',
+             now(), now())",
+    )
+    .bind(message)
+    .bind(organization.as_uuid())
+    .bind(unit.as_uuid())
+    .bind(session)
+    .bind(pipeline.candidate_id.as_uuid())
+    .bind(organization.as_uuid().to_string())
+    .execute(&mut *tx)
+    .await
+    .expect("seed screening message");
+    tx.commit().await.unwrap();
+    (session, message)
+}
+
 async fn published_career_site(
     pool: &PgPool,
     organization: OrganizationId,

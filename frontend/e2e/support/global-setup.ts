@@ -14,6 +14,7 @@ import {
   noWhiteLabelAccountFor,
   otherAccountFor,
   phoneAccountsFor,
+  phoneApplyAccountFor,
   ssoAccountFor,
 } from "./accounts";
 import { enterpriseAppOrigin, identityProviderOrigin } from "./editions";
@@ -68,6 +69,7 @@ export default async function globalSetup(config: FullConfig): Promise<() => Pro
           ["ee", ssoAccountFor(name)],
           ["ee", expiredLicenseAccountFor(name)],
           ["ee", noWhiteLabelAccountFor(name)],
+          ["ce", phoneApplyAccountFor(name)],
         ] as const);
     for (const [edition, account] of accounts) {
       // A license names one organization ID, so every Enterprise organization has a fixed one.
@@ -93,7 +95,9 @@ export default async function globalSetup(config: FullConfig): Promise<() => Pro
         ],
         account.password,
       );
-      if (phone) writeFileSync(join(phoneDirectory(phone), id), "", { mode: 0o600, flag: "wx" });
+      // A marker in the phone server's directory gives that organization a recording code channel.
+      const channel = phone ?? (account.organizationSlug === phoneApplyAccountFor(name).organizationSlug ? "ce" : null);
+      if (channel) writeFileSync(join(phoneDirectory(channel), id), "", { mode: 0o600, flag: "wx" });
     }
   }
   if (process.env.VEYTOR_CHECK_PHONE_LIFECYCLE === "1") {

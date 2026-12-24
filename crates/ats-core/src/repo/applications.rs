@@ -6,6 +6,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::db::DbError;
+use crate::ids::ReferralLinkId;
 use crate::ids::{BusinessUnitId, CandidateId, JobId, StageTransitionId};
 use crate::repo::{micros, record_query, tenant_sql};
 use crate::tenancy::TenantTx;
@@ -55,11 +56,11 @@ ORDER BY position LIMIT 1 FOR SHARE";
 const INSERT_APPLICATION: &str = "
 INSERT INTO applications (
     id, organization_id, business_unit_id, job_id, candidate_id, current_stage_id, source,
-    stage_entered_at, created_at, updated_at, created_by, automations_held
+    stage_entered_at, created_at, updated_at, created_by, automations_held, referral_link_id
 )
-VALUES ($4, $1, $2, $3, $5, $6, 'staff', (to_timestamp($7::bigint / 1000000) + ($7 % 1000000) * interval '1 microsecond'),
+VALUES ($4, $1, $2, $3, $5, $6, $10, (to_timestamp($7::bigint / 1000000) + ($7 % 1000000) * interval '1 microsecond'),
         (to_timestamp($7::bigint / 1000000) + ($7 % 1000000) * interval '1 microsecond'),
-        (to_timestamp($7::bigint / 1000000) + ($7 % 1000000) * interval '1 microsecond'), $8, $9)
+        (to_timestamp($7::bigint / 1000000) + ($7 % 1000000) * interval '1 microsecond'), $8, $9, $11)
 ON CONFLICT (job_id, candidate_id) DO NOTHING RETURNING id";
 const EXISTING_APPLICATION: &str = "
 SELECT id FROM applications
@@ -126,6 +127,8 @@ pub(crate) struct NewApplication {
     pub at: Timestamp,
     pub creator: Value,
     pub held: bool,
+    pub source: &'static str,
+    pub referral_link: Option<ReferralLinkId>,
 }
 
 pub(crate) async fn insert(
@@ -145,6 +148,8 @@ pub(crate) async fn insert(
         .bind(micros(new.at))
         .bind(&new.creator)
         .bind(new.held)
+        .bind(new.source)
+        .bind(new.referral_link.map(ReferralLinkId::as_uuid))
         .fetch_optional(tx.conn())
         .await?;
     if let Some(id) = inserted {

@@ -63,6 +63,14 @@ typed_ids! {
     OnboardingDocumentId;
     /// One one-time code challenge.
     IdentityChallengeId;
+    /// The searchable profile of one candidate in the talent pool.
+    TalentProfileId;
+    /// One automatic rediscovery run of a job.
+    TalentRediscoveryRunId;
+    /// A candidate that a rediscovery run suggests for a job.
+    RediscoverySuggestionId;
+    /// A row of the registry of dedicated vector indexes.
+    TalentHnswIndexId;
     /// A webhook endpoint of one organization.
     WebhookEndpointId;
     /// One outbox event: the `id` of a webhook payload.
@@ -85,8 +93,18 @@ typed_ids! {
     CandidateId;
     /// A document of a candidate, such as a resume.
     CandidateDocumentId;
+    /// One parse of one candidate document.
+    ResumeParseId;
+    /// The current fit evaluation of one application.
+    FitEvaluationId;
+    /// One explanation of a fit evaluation.
+    FitExplanationId;
+    /// One message received by inbound email.
+    InboundEmailReceiptId;
     /// One submission of the public application form.
     ApplicationSubmissionId;
+    /// A referral link of one user to one job.
+    ReferralLinkId;
     /// One row of the consent ledger (`privacy_consents`): a grant, a withdrawal, or an expiry.
     ConsentId;
     /// One row of the compliance audit trail (`audit_logs`).

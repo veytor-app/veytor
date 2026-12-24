@@ -29,6 +29,7 @@ use ats_core::storage::{BackendFailure, StorageError};
 use crate::health::Check;
 use crate::request_id::RequestId;
 use crate::safe_cause::SafeCause;
+use crate::talent_pool_contract::TalentKeyKind;
 
 /// The media type of every error response.
 pub const PROBLEM_JSON: &str = "application/problem+json";
@@ -57,6 +58,24 @@ pub struct FieldError {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub code: Option<String>,
+    /// UTF-16 code unit offset in the submitted text where the refused part starts. Absent, as
+    /// are the members below, unless the error locates a part of a text. The text itself is
+    /// never returned.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub start: Option<u32>,
+    /// UTF-16 code unit offset just past the refused part.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub end: Option<u32>,
+    /// The kind of identity key that the part reads as.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub key_kind: Option<TalentKeyKind>,
+    /// The guardrail rule that the part breaks.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub rule_id: Option<String>,
 }
 
 impl FieldError {
@@ -65,6 +84,10 @@ impl FieldError {
             pointer: pointer.into(),
             message: message.into(),
             code: None,
+            start: None,
+            end: None,
+            key_kind: None,
+            rule_id: None,
         }
     }
 
@@ -78,6 +101,10 @@ impl FieldError {
             pointer: pointer.into(),
             message: message.into(),
             code: Some(code.into()),
+            start: None,
+            end: None,
+            key_kind: None,
+            rule_id: None,
         }
     }
 }
@@ -213,10 +240,30 @@ pub enum ApiError {
     /// §4).
     #[error("candidate anonymized")]
     CandidateAnonymized,
+    /// No channel of the job's Country Pack can reach the candidate: the reason per kind.
+    #[error("no messaging channel is available")]
+    MessagingChannelUnavailable {
+        channels: Vec<crate::screening_contract::ScreeningChannel>,
+    },
+    /// The application already has an open screening session.
+    #[error("a screening session is already open")]
+    ScreeningSessionActive { session_id: uuid::Uuid },
+    #[error("screening is not configured")]
+    ScreeningNotConfigured,
     /// A consent grant names a notice version or hash that is no longer current (consent and
     /// privacy spec §4).
     #[error("notice changed")]
     NoticeChanged,
+    /// The job's knockout questions changed after the applicant read the form
+    /// (career-site-and-fast-apply §7.6).
+    #[error("form changed")]
+    FormChanged,
+    /// A resume that is no PDF, DOCX, JPEG, or PNG by its magic bytes.
+    #[error("unsupported file")]
+    UnsupportedFile,
+    /// A resume over the size limit of one file, inside the body limit of its route.
+    #[error("resume too large")]
+    ResumeTooLarge,
     /// The displayed overview belongs to a different portal session.
     #[error("portal session changed")]
     PortalSessionChanged,
@@ -247,6 +294,9 @@ pub enum ApiError {
     /// is not a draft (job requisitions spec §4). `detail` names the status.
     #[error("job state conflict")]
     JobStateConflict { status: ats_core::jobs::JobStatus },
+    /// A confirmation that would add a sixth submission to an application.
+    #[error("submission cap")]
+    SubmissionCap,
     /// A workflow transition is not allowed in the job's current status, such as approving a job
     /// that is not pending, or the second of two racing approvals (spec §7.4). `detail` names
     /// the status.
@@ -375,7 +425,12 @@ impl ApiError {
             Self::StageConflict { .. } | Self::BulkStageConflict { .. } => &STAGE_CONFLICT,
             Self::CareerSiteConflict { .. } => &CAREER_SITE_CONFLICT,
             Self::CandidateAnonymized => &CANDIDATE_ANONYMIZED,
+            Self::MessagingChannelUnavailable { .. } => &MESSAGING_CHANNEL_UNAVAILABLE,
+            Self::ScreeningSessionActive { .. } => &SCREENING_SESSION_ACTIVE,
+            Self::ScreeningNotConfigured => &SCREENING_NOT_CONFIGURED,
             Self::NoticeChanged => &NOTICE_CHANGED,
+            Self::FormChanged => &FORM_CHANGED,
+            Self::UnsupportedFile | Self::ResumeTooLarge => &UNSUPPORTED_FILE,
             Self::PortalSessionChanged => &PORTAL_SESSION_CHANGED,
             Self::ErasureScheduled => &ERASURE_SCHEDULED,
             Self::PhoneChanged => &PHONE_CHANGED,
@@ -384,6 +439,7 @@ impl ApiError {
             Self::PhoneSharedNumber => &PHONE_SHARED_NUMBER,
             Self::IdentityCheckRequired => &IDENTITY_CHECK_REQUIRED,
             Self::RecentSignInRequired => &RECENT_SIGN_IN_REQUIRED,
+            Self::SubmissionCap => &SUBMISSION_CAP,
             Self::JobStateConflict { .. }
             | Self::JobTransitionConflict { .. }
             | Self::OpeningStateConflict { .. } => &JOB_STATE_CONFLICT,
@@ -425,6 +481,7 @@ impl ApiError {
             Self::OfferSelfApproval => "You submitted this offer, so another user must approve it.",
             Self::OfferHoldsOpening => "An offer holds the opening. Withdraw the offer first.",
             Self::JobStateConflict { status } => job_state_detail(*status),
+            Self::ResumeTooLarge => "A resume file can be at most 10 MiB.",
             Self::JobTransitionConflict { status } => job_transition_detail(*status),
             Self::OpeningStateConflict { status } => opening_state_detail(*status),
             Self::PasswordRequired => "Creating an MCP key needs a password on this account.",
@@ -672,6 +729,16 @@ kinds! {
         "The request conflicts with the current state of the career site.";
     CANDIDATE_ANONYMIZED: "candidate-anonymized", GONE, "Candidate Anonymized",
         "This candidate's personal data was erased; the record can no longer change.";
+    MESSAGING_CHANNEL_UNAVAILABLE: "messaging-channel-unavailable", CONFLICT, "Messaging Channel Unavailable",
+        "No messaging channel can reach this candidate now. See channels for the reason of each.";
+    SCREENING_SESSION_ACTIVE: "screening-session-active", CONFLICT, "Screening Session Active",
+        "This application already has an open screening session.";
+    SCREENING_NOT_CONFIGURED: "screening-not-configured", CONFLICT, "Screening Not Configured",
+        "This job has no screening questions, or the messaging account has no opening template.";
+    FORM_CHANGED: "form-changed", CONFLICT, "Form Changed",
+        "The application form changed. Load it again and answer it.";
+    UNSUPPORTED_FILE: "unsupported-file", UNPROCESSABLE_ENTITY, "Unsupported File",
+        "Send the resume as a PDF, DOCX, JPEG, or PNG file.";
     NOTICE_CHANGED: "notice-changed", CONFLICT, "Notice Changed",
         "The notice changed since it was shown. Read the current notice and decide again.";
     PORTAL_SESSION_CHANGED: "portal-session-changed", CONFLICT, "Portal Session Changed",
@@ -692,6 +759,8 @@ kinds! {
         "Erasing your data needs a sign-in from the last 15 minutes. Request a new link and try again.";
     JOB_STATE_CONFLICT: "job-state-conflict", CONFLICT, "Job State Conflict",
         "The operation is not allowed in the job's current status.";
+    SUBMISSION_CAP: "submission-cap", CONFLICT, "Submission Cap",
+        "This application already has the most submissions it can hold. What you sent was deleted.";
     SELF_APPROVAL_NOT_ALLOWED: "self-approval-not-allowed", FORBIDDEN, "Self Approval Not Allowed",
         "You submitted this job, so another user must approve it.";
     OFFER_STATE_CONFLICT: "offer-state-conflict", CONFLICT, "Offer State Conflict",
@@ -872,6 +941,20 @@ fn problem_bytes(error: &ApiError, instance: Option<&str>, trace_id: Option<&str
             serde_json::to_vec(&crate::career_site_contract::CareerSitePublishConflict {
                 problem: body,
                 current_published_revision_id: *current,
+            })
+        }
+        ApiError::MessagingChannelUnavailable { channels } => {
+            serde_json::to_vec(&crate::screening_contract::ScreeningStartConflict {
+                problem: body,
+                channels: Some(channels.clone()),
+                session_id: None,
+            })
+        }
+        ApiError::ScreeningSessionActive { session_id } => {
+            serde_json::to_vec(&crate::screening_contract::ScreeningStartConflict {
+                problem: body,
+                channels: None,
+                session_id: Some(*session_id),
             })
         }
         _ => serde_json::to_vec(&body),

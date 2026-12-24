@@ -4,8 +4,8 @@ import { Label } from "@/components/ui/label";
 
 export type FieldShellProps = {
   testId: string;
-  label: string;
-  hint?: string | undefined;
+  label: ReactNode;
+  hint?: ReactNode;
   error?: string | undefined;
   children: (props: { id: string; "aria-invalid"?: true; "aria-describedby"?: string }) => ReactNode;
 };

@@ -1,10 +1,24 @@
-//! Fast Apply storage types (career-site-and-fast-apply spec §§5.4–5.12). Types only: the intake,
-//! confirmation, erasure and purge that use them belong to the Fast Apply slice.
+//! Fast Apply (career-site-and-fast-apply spec §§5.4–5.12, 7.6): the storage types and the
+//! operations that use them.
 //!
 //! The JSON columns reject unknown members, and every optional member has a default, so a row
 //! written before a member existed still reads. Types that hold candidate PII have no `Debug`.
 
+pub mod apply;
+pub mod codes;
+pub mod confirmation;
+pub mod confirmation_queue;
+pub mod delivery;
+pub(crate) mod dispose;
+pub mod email;
+pub mod form;
+pub mod intake;
 pub(crate) mod privacy;
+pub mod purge;
+pub mod session;
+pub mod staff;
+pub mod staff_erasure;
+pub mod upload;
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -187,3 +201,30 @@ pub struct ApplicationSubmission {
     pub confirmation: Option<SubmissionConfirmation>,
     pub created_at: Timestamp,
 }
+
+/// Counts one dropped submission of `job`, with nothing that says whose it was (§5.10).
+pub(crate) async fn count_drop(
+    tx: &mut crate::tenancy::TenantTx,
+    unit: crate::ids::BusinessUnitId,
+    job: crate::ids::JobId,
+    reason: IntakeDropReason,
+    at: jiff::Timestamp,
+) -> Result<(), crate::db::DbError> {
+    crate::repo::record_query(COUNT_DROP);
+    sqlx::query(COUNT_DROP)
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(job.as_uuid())
+        .bind(reason.as_str())
+        .bind(crate::repo::micros(at))
+        .execute(tx.conn())
+        .await?;
+    Ok(())
+}
+
+const COUNT_DROP: &str = "INSERT INTO job_intake_drops AS d
+    (organization_id, business_unit_id, job_id, reason, dropped_count, last_dropped_at)
+VALUES ($1, $2, $3, $4, 1, to_timestamp($5::float8 / 1000000))
+ON CONFLICT (job_id, reason) DO UPDATE
+    SET dropped_count = d.dropped_count + 1, last_dropped_at = EXCLUDED.last_dropped_at
+    WHERE /*tenant*/d.organization_id = $1";

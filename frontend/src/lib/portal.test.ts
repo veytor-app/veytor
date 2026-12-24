@@ -183,7 +183,7 @@ it.each(["export", "erasure"] as const)("files %s only as a request for the disp
 describe("email-link confirmation", () => {
   const id = "c3e14506-00ad-49f9-83eb-8b531730a275";
   const date = "2026-12-20T18:00:00Z";
-  const receipt = { request_id: id, status: "scheduled", execute_after: date };
+  const receipt = { request_id: id, status: "scheduled", execute_after: date, notice: "Notice." };
   const data = {
     format: "talvoro.candidate-export",
     version: 1,
@@ -207,6 +207,10 @@ describe("email-link confirmation", () => {
     requests: [],
     offers: [],
     offers_status: "complete",
+    screenings: [],
+    application_submissions: [{ reference: "A1B2C3" }],
+    status: "partial",
+    omitted: [{ section: "application_submissions", count: 1, reason: "confirmed_under_previous_address" }],
   };
   it.each([
     { offers: [], offers_status: "complete" },
@@ -235,7 +239,7 @@ describe("email-link confirmation", () => {
     }
   });
   it("accepts a completed receipt for this request", async () => {
-    const completed = { request_id: id, status: "completed", erased_at: date };
+    const completed = { request_id: id, status: "completed", erased_at: date, notice: "Notice." };
     await expect(
       confirmPortalRequest(id, "erasure", "shown", new AbortController().signal, async () => Response.json(completed)),
     ).resolves.toEqual({ kind: "erasure", receipt: completed });

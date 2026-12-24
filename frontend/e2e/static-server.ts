@@ -12,7 +12,7 @@
  *   404 with no shell body, so the E2E page monitor sees it.
  * - A path that resolves outside `dist/client` (for example an encoded `..%2F`) gets 404.
  * - A path with malformed percent-encoding (for example `/%E0%A4%A`) gets 400.
- * - With `--api-origin`, an API path (`/v1` and below, `/healthz`, `/readyz`, `/openapi.json`; see
+ * - With `--api-origin`, an API path (`/v1` and below, `/healthz`, `/readyz`, `/openapi.json`, `/mcp`; see
  *   `scripts/api-proxy.ts`) is forwarded to the API there, as the reverse proxy in front of a
  *   deployment does when `VITE_API_BASE_URL` is unset. The app and the API then share one origin,
  *   so the browser needs no CORS. `Origin`, `Cookie`, and `Set-Cookie` pass through unchanged, so

@@ -79,6 +79,10 @@ async fn client_reviewer_cannot_read_candidate_contact_data_from_any_pipeline_su
         );
         assert!(!response.text.contains("casey@example.com"));
         assert!(!response.text.contains("Casey Pipeline"));
+        if path.starts_with("/applications/") {
+            assert_eq!(response.json["distance"], Value::Null);
+            assert_eq!(response.json["masked_fields"], json!(["distance"]));
+        }
     }
     let response = app
         .send(

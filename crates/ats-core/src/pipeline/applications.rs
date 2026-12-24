@@ -8,6 +8,7 @@ use uuid::Uuid;
 use crate::candidates;
 use crate::country_packs::CountryCode;
 use crate::db::DbError;
+use crate::ids::ReferralLinkId;
 use crate::ids::{ApplicationId, BusinessUnitId, CandidateId, JobId, JobOfferId, PipelineStageId};
 use crate::jobs::{JobStatus, accepts_applications};
 use crate::pipeline::automations::{self, StageEntryDispatch, StageEntryPurpose};
@@ -60,6 +61,10 @@ pub struct Intake {
     pub candidate: CandidateId,
     pub created_by: CreatedBy,
     pub dispatch: Dispatch,
+    /// Where the application came from: `staff`, or the source of the submission it confirms.
+    pub source: &'static str,
+    /// The link a `referral` source credits, and `None` for every other source.
+    pub referral_link: Option<ReferralLinkId>,
     pub trace_id: Option<TraceId>,
     pub at: Timestamp,
 }
@@ -97,6 +102,8 @@ pub async fn create(
             at: input.at,
             creator: creator.clone(),
             held: matches!(input.dispatch, Dispatch::Hold),
+            source: input.source,
+            referral_link: input.referral_link,
         },
     )
     .await?
@@ -136,6 +143,7 @@ pub async fn create(
             event: AuditEvent::ApplicationCreated {
                 application_id: id,
                 job_id: input.job,
+                source: input.source,
             },
             trace_id: input.trace_id,
             occurred_at: input.at,
@@ -436,6 +444,7 @@ fn audit_actor(actor: CreatedBy) -> Actor {
     match actor {
         CreatedBy::User(id) => Actor::User(id),
         CreatedBy::ApiKey(id) => Actor::ApiKey(id),
+        CreatedBy::Candidate(id) => Actor::Candidate(id),
     }
 }
 

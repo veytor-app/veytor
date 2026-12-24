@@ -101,7 +101,7 @@ async fn the_seed_builds_the_reference_dataset() {
         dataset
             .large_applications
             .iter()
-            .filter(|(_, s)| *s == stage)
+            .filter(|card| card.stage == stage)
             .count()
     };
     assert_eq!(per_stage(1), 100_000, "screening");
@@ -125,12 +125,15 @@ async fn the_seed_builds_the_reference_dataset() {
     for session in 0..50 {
         let owned = dataset.owned_by(session);
         assert!(!owned.is_empty());
-        for (application, stage) in owned {
+        for card in owned {
             assert!(
-                stage < 4,
+                card.stage < 4,
                 "a session moves only applications in an active stage"
             );
-            assert!(seen.insert(application), "two sessions own one application");
+            assert!(
+                seen.insert(card.application),
+                "two sessions own one application"
+            );
         }
     }
     assert_eq!(seen.len(), 100_000 + 3 * 4_000);

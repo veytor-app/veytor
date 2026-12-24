@@ -115,12 +115,15 @@ pub async fn prove(
     let mut tx = SystemTx::begin_read_committed(pool).await?;
     // A recovery handle that names no live challenge charges nothing (**Recovery lane**): the
     // lookup is one plain read, then the attempt is charged only for a live row.
+    // The row is locked first and updated once: a second update of a row in one transaction
+    // rechecks its foreign key to the submission, which a replacement code holds while it waits
+    // for this row.
     let attempted = sqlx::query(
-        "UPDATE identity_challenges SET attempts = attempts + 1
+        "SELECT id, organization_id, phone_digest, code_nonce, purpose FROM identity_challenges
          WHERE token_sha256 = $1 AND (purpose = 'recovery') = $2
            AND used_at IS NULL AND expires_at > to_timestamp($3::float8 / 1000000)
            AND attempts < 5
-         RETURNING id, organization_id, phone_digest, code_nonce, purpose",
+         FOR NO KEY UPDATE",
     )
     .bind(&token.hash()[..])
     .bind(recovery)
@@ -146,23 +149,24 @@ pub async fn prove(
     let allowed = take_guess_token(&mut tx, organization, &digest, lane, now).await?;
     let expected = keys.challenge_code(OrganizationId::from_uuid(organization), id, &nonce);
     let matched = code_matches(&expected, code) && allowed;
-    if matched {
-        sqlx::query(
-            "UPDATE identity_challenges SET verified_at = to_timestamp($2::float8 / 1000000)
-             WHERE id = $1 AND verified_at IS NULL",
-        )
-        .bind(id)
-        .bind(micros(now))
-        .execute(tx.conn())
-        .await?;
-    }
+    sqlx::query(
+        "UPDATE identity_challenges SET attempts = attempts + 1,
+             verified_at = COALESCE(verified_at,
+                 CASE WHEN $3 THEN to_timestamp($2::float8 / 1000000) END)
+         WHERE id = $1",
+    )
+    .bind(id)
+    .bind(micros(now))
+    .bind(matched)
+    .execute(tx.conn())
+    .await?;
     // A wrong code commits its attempt; the counter and the bucket are the limit.
     tx.commit().await?;
     Ok(matched.then_some(id))
 }
 
 /// A fresh evidence ID: 16 random bytes in hex at the reserved domain, holding no personal data.
-fn new_evidence_id() -> String {
+pub(crate) fn new_evidence_id() -> String {
     let mut bytes = [0u8; 16];
     OsRng.fill_bytes(&mut bytes);
     let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();

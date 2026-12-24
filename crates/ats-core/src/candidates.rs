@@ -77,6 +77,8 @@ pub struct CandidateDraft {
     pub phone_country_code: Option<String>,
     pub tax_id: Option<TaxIdInput>,
     pub linkedin_url: Option<String>,
+    /// Read in the pack of the country of residence, else of the unit's country.
+    pub postal_code: Option<String>,
     pub country_code: Option<String>,
     /// `en-US` when missing.
     pub locale: Option<String>,
@@ -92,6 +94,7 @@ impl fmt::Debug for CandidateDraft {
             .field("phone_country_code", &self.phone_country_code)
             .field("tax_id", &self.tax_id)
             .field("linkedin_url", &redacted(&self.linkedin_url))
+            .field("postal_code", &redacted(&self.postal_code))
             .field("country_code", &self.country_code)
             .field("locale", &self.locale)
             .finish()
@@ -110,6 +113,8 @@ pub struct ValidCandidate {
     pub tax_id: Option<StoredTaxId>,
     /// The canonical form `https://www.linkedin.com/in/<slug>`.
     pub linkedin_url: Option<String>,
+    /// Normalized by the pack of the country of residence, else of the unit's country.
+    pub postal_code: Option<String>,
     /// The country of residence.
     pub country: Option<CountryCode>,
     pub locale: NoticeLocale,
@@ -134,6 +139,7 @@ impl fmt::Debug for ValidCandidate {
             .field("phone", &redacted(&self.phone))
             .field("tax_id", &self.tax_id)
             .field("linkedin_url", &redacted(&self.linkedin_url))
+            .field("postal_code", &redacted(&self.postal_code))
             .field("country", &self.country)
             .field("locale", &self.locale)
             .finish()
@@ -152,7 +158,7 @@ pub fn is_e164(phone: &str) -> bool {
 }
 
 /// The full name trimmed, if it has 1 to 200 characters and no control character.
-fn valid_full_name(value: &str) -> Result<String, FieldIssue> {
+pub(crate) fn valid_full_name(value: &str) -> Result<String, FieldIssue> {
     let trimmed = value.trim();
     let chars = trimmed.chars().count();
     if !(1..=MAX_FULL_NAME_CHARS).contains(&chars) {
@@ -179,6 +185,15 @@ pub struct ValidationContext<'a> {
     pub organization: OrganizationId,
     pub unit_country: CountryCode,
     pub keys: &'a identity::DigestKeys,
+}
+
+/// The stored form of a candidate's postal code in `country`'s pack.
+pub fn normalize_postal_code(country: CountryCode, input: &str) -> Result<String, FieldIssue> {
+    CountryPackRegistry::normalize_postal_code(country, input).ok_or(FieldIssue {
+        pointer: "/postal_code",
+        code: "postal_code.invalid",
+        message: "Enter a postal code of the candidate's country.",
+    })
 }
 
 fn tax_id_issue(code: &'static str) -> FieldIssue {
@@ -269,6 +284,11 @@ pub fn validate(
             })
             .ok()
     });
+    let postal_code = draft.postal_code.as_deref().map(|code| {
+        normalize_postal_code(residence.unwrap_or(context.unit_country), code)
+            .map_err(|issue| issues.push(issue))
+            .ok()
+    });
     let tax_id = draft.tax_id.map(|input| match input {
         TaxIdInput::Stored(stored) => Some(stored),
         TaxIdInput::Value { kind, value } => {
@@ -304,6 +324,7 @@ pub fn validate(
             phone: phone.flatten(),
             tax_id: tax_id.flatten(),
             linkedin_url: linkedin_url.flatten(),
+            postal_code: postal_code.flatten(),
             country,
             locale,
         }),

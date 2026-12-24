@@ -165,6 +165,25 @@ fn issue(pointer: &'static str, code: &'static str, message: &'static str) -> Fi
     }
 }
 
+/// What refuses a change of `changed` while a session is open: the routing identity of the
+/// account stays (ADR 0018 A1).
+pub fn open_session_issues(changed: &BTreeSet<AccountField>) -> Vec<FieldIssue> {
+    [
+        (AccountField::SenderId, "/sender_id"),
+        (AccountField::ProviderAccountId, "/provider_account_id"),
+    ]
+    .into_iter()
+    .filter(|(field, _)| changed.contains(field))
+    .map(|(_, pointer)| {
+        issue(
+            pointer,
+            "session_open",
+            "Cannot change while a screening session is open on this account.",
+        )
+    })
+    .collect()
+}
+
 /// A bidi control (U+202A to U+202E, U+2066 to U+2069): a format character that makes text
 /// display in another order than it is stored.
 fn is_bidi_control(c: char) -> bool {

@@ -174,6 +174,7 @@ async fn record(
     let actor = match ctx.actor {
         CreatedBy::User(id) => crate::privacy::audit::Actor::User(id),
         CreatedBy::ApiKey(id) => crate::privacy::audit::Actor::ApiKey(id),
+        CreatedBy::Candidate(id) => crate::privacy::audit::Actor::Candidate(id),
     };
     repo::audit_logs::append(
         tx,
@@ -570,6 +571,8 @@ async fn submitter(tx: &mut TenantTx, ctx: &Context<'_>) -> Result<Submitter, Of
                 .ok_or(OfferError::NotFound)?
                 .created_by,
         },
+        // Only staff submit an offer: no operation of a candidate reaches this.
+        CreatedBy::Candidate(_) => return Err(OfferError::NotFound),
     })
 }
 
@@ -1074,7 +1077,9 @@ pub async fn send(tx: &mut TenantTx, ctx: &Context<'_>, id: JobOfferId) -> Resul
     } else {
         match ctx.actor {
             CreatedBy::User(user) => Some(user),
-            CreatedBy::ApiKey(_) => return Err(OfferError::RecipientChangeNeedsUser),
+            CreatedBy::ApiKey(_) | CreatedBy::Candidate(_) => {
+                return Err(OfferError::RecipientChangeNeedsUser);
+            }
         }
     };
     let dispatched = Dispatched {

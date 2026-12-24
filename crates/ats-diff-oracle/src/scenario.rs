@@ -1310,6 +1310,33 @@ pub async fn run(binary: &Binary) -> String {
     assert_eq!(approved.status, 200, "{}", approved.body);
     assert_eq!(approved.body["status"], "open");
 
+    // Referral links (ATS-005 S3): one per job and referrer, and the caller's own list.
+    for (title, status) in [
+        ("the owner creates a referral link to the open job", 201),
+        ("the same request answers with the same link", 200),
+    ] {
+        let link = run
+            .call(
+                title,
+                owner,
+                Method::POST,
+                &format!("{job}/referral-links"),
+                Request::default(),
+            )
+            .await;
+        assert_eq!(link.status, status, "{}", link.body);
+    }
+    let links = run
+        .call(
+            "the owner lists their referral links",
+            owner,
+            Method::GET,
+            &format!("/v1/business-units/{engineering}/referral-links"),
+            Request::default(),
+        )
+        .await;
+    assert_eq!(links.status, 200, "{}", links.body);
+
     let stages = run
         .call(
             "list the job's default pipeline stages",
@@ -1345,6 +1372,55 @@ pub async fn run(binary: &Binary) -> String {
         )
         .await;
     assert_eq!(application.status, 201, "{}", application.body);
+    // Screening sessions (ATS-008 S1b): neither edition's binary has a channel adapter yet, so
+    // both list the same unavailable channels, refuse the start, and hold no session.
+    let screening_application = format!(
+        "/v1/business-units/{engineering}/applications/{}",
+        id(&application.body["id"])
+    );
+    let saved = run
+        .call(
+            "the owner saves screening questions on the open job",
+            owner,
+            Method::PUT,
+            &format!("{job}/screening-questions"),
+            Request::json(json!({ "questions": [{
+                "text": "Which shifts can you work?",
+                "criteria": [{ "text": "Names at least one shift" }],
+            }] })),
+        )
+        .await;
+    assert_eq!(saved.status, 200, "{}", saved.body);
+    let channels = run
+        .call(
+            "the owner lists the screening channels of the application",
+            owner,
+            Method::GET,
+            &format!("{screening_application}/screening/channels"),
+            Request::default(),
+        )
+        .await;
+    assert_eq!(channels.status, 200, "{}", channels.body);
+    let refused = run
+        .call(
+            "a screening start without an available channel is refused",
+            owner,
+            Method::POST,
+            &format!("{screening_application}/screening-sessions"),
+            Request::json(json!({})),
+        )
+        .await;
+    assert_eq!(refused.status, 409, "{}", refused.body);
+    let sessions = run
+        .call(
+            "the owner lists the application's screening sessions",
+            owner,
+            Method::GET,
+            &format!("{screening_application}/screening-sessions"),
+            Request::default(),
+        )
+        .await;
+    assert_eq!(sessions.status, 200, "{}", sessions.body);
     let moved = run
         .call(
             "the organization-wide key moves the application",

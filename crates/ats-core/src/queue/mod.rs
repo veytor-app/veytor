@@ -50,6 +50,49 @@ pub trait StageEntryRecovery: Send + Sync {
     ) -> Pin<Box<dyn Future<Output = Result<bool, DbError>> + Send + 'a>>;
 }
 
+/// The identity of one outbound screening message to deliver (async screening spec §7.8). No
+/// recipient and no body are carried in the queue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MessageDeliveryInput {
+    pub organization_id: Uuid,
+    pub message_id: Uuid,
+}
+
+/// Transactional producer of `messaging.deliver`. The caller keeps its tenant transaction.
+pub trait MessageDeliveryQueue: Send + Sync {
+    fn enqueue<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        input: &'a MessageDeliveryInput,
+    ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>>;
+
+    /// Whether a `messaging.deliver` task of this message is pending, running, or retrying.
+    fn is_live<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        input: &'a MessageDeliveryInput,
+    ) -> Pin<Box<dyn Future<Output = Result<bool, DbError>> + Send + 'a>>;
+}
+
+/// The identity of one screening turn to handle (async screening spec §7.9). The job runs for
+/// the latest counted message of the turn only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScreeningTurnInput {
+    pub organization_id: Uuid,
+    pub session_id: Uuid,
+    pub turn: i32,
+    pub trigger_message_id: Uuid,
+}
+
+/// Transactional producer of `screening.turn`, which the implementation delays by the debounce.
+pub trait ScreeningTurnQueue: Send + Sync {
+    fn enqueue<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        input: &'a ScreeningTurnInput,
+    ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>>;
+}
+
 /// Execution and retry policy for an entire stage-entry task. Recipient deliveries keep their
 /// own independent attempt limit in the pipeline domain.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

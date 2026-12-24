@@ -1,6 +1,8 @@
-import { queryOptions } from "@tanstack/react-query";
+import { useState } from "react";
 
-import { createApiClient } from "../api-client";
+import { queryOptions, type UseQueryResult } from "@tanstack/react-query";
+
+import { createApiClient, isApiError } from "../api-client";
 import type { components } from "../api-types.gen";
 import { countriesQueryOptions } from "../business-units";
 
@@ -75,4 +77,20 @@ export function publicCareerSite(organizationSlug: string, site: string) {
         signal,
       }),
   });
+}
+
+/**
+ * The data a public page may show. What it has read stays through a refetch that fails for a
+ * transient reason, so the visitor keeps their place; a `404` withdraws it until a later read
+ * succeeds, also when another failure follows the `404`.
+ */
+export function usePublishedData<T>({
+  data,
+  error,
+  dataUpdatedAt,
+}: Pick<UseQueryResult<T>, "data" | "error" | "dataUpdatedAt">): T | undefined {
+  const notFound = isApiError(error) && error.status === 404;
+  const [withdrawnAt, setWithdrawnAt] = useState<number>();
+  if (notFound && data !== undefined && withdrawnAt !== dataUpdatedAt) setWithdrawnAt(dataUpdatedAt);
+  return notFound || withdrawnAt === dataUpdatedAt ? undefined : data;
 }

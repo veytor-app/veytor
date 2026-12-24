@@ -191,7 +191,11 @@ async fn run_case(harness: &Harness, plans: Vec<Plan>, case: usize) {
             Actor::User(world.owner),
             ats_core::privacy::registry::ExportFor::NewRequest,
             None,
-            &ats_core::testing::digest_keys(),
+            &registry::ExportContext {
+                keys: &ats_core::testing::digest_keys(),
+                store: None,
+                clock: &ats_core::ai::SystemClock,
+            },
         )
         .await
         .unwrap();

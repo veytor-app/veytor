@@ -1,0 +1,87 @@
+//! Talent pool storage types (talent-pool-search-and-rediscovery spec §§5.1–5.4; ADR 0012
+//! sections 1 and 2). Types only: the refresh, the search and the index executor belong to their
+//! slices.
+//!
+//! The row types leave out the `tsvector` and `vector` columns, which only SQL reads. Rows that
+//! hold candidate PII have no `Debug`.
+
+pub(crate) mod privacy;
+
+use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::fast_apply::stored_names;
+use crate::ids::{BusinessUnitId, CandidateId, OrganizationId, TalentHnswIndexId, TalentProfileId};
+
+stored_names! {
+    /// `talent_profiles.text_config`: the full-text configuration of the search document (§6.2).
+    TextConfig { English = "english", Portuguese = "portuguese", Simple = "simple", }
+    /// `talent_profiles.location_source`: where the coordinates come from (§5.1).
+    LocationSource { Candidate = "candidate", Resume = "resume", }
+    /// `talent_hnsw_indexes.state` (ADR 0012 section 2).
+    HnswIndexState { Building = "building", Ready = "ready", Dropping = "dropping", }
+}
+
+/// A `talent_profiles` row without its `search_document`. Candidate PII.
+#[derive(Clone, PartialEq)]
+pub struct TalentProfile {
+    pub id: TalentProfileId,
+    pub organization_id: OrganizationId,
+    pub business_unit_id: BusinessUnitId,
+    pub candidate_id: CandidateId,
+    pub resume_parse_id: Uuid,
+    pub ai_scoring_grant_id: Uuid,
+    pub talent_pool_grant_id: Uuid,
+    pub text_config: TextConfig,
+    pub skill_keys: Vec<String>,
+    pub experience_months: i32,
+    pub country_code: Option<String>,
+    pub latitude: Option<f64>,
+    pub longitude: Option<f64>,
+    pub location_source: Option<LocationSource>,
+    pub index_version: i16,
+    pub built_from_digest: [u8; 32],
+    pub refreshed_at: Timestamp,
+}
+
+/// A `talent_profile_embeddings` row without its vector.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TalentProfileEmbedding {
+    pub organization_id: OrganizationId,
+    pub business_unit_id: BusinessUnitId,
+    pub candidate_id: CandidateId,
+    pub talent_profile_id: TalentProfileId,
+    pub text_digest: [u8; 32],
+    pub model: String,
+    pub dimensions: i32,
+    pub config_digest: String,
+    pub ai_scoring_grant_id: Uuid,
+    pub talent_pool_grant_id: Uuid,
+}
+
+/// A `talent_query_embeddings` row without its vector (§5.4). It holds no query text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TalentQueryEmbedding {
+    pub organization_id: OrganizationId,
+    pub business_unit_id: BusinessUnitId,
+    pub config_digest: String,
+    pub text_digest: [u8; 32],
+    pub model: String,
+    pub dimensions: i32,
+    pub created_at: Timestamp,
+    pub last_used_at: Timestamp,
+}
+
+/// A `talent_hnsw_indexes` row: one dedicated index of one scope.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TalentHnswIndex {
+    pub id: TalentHnswIndexId,
+    pub organization_id: OrganizationId,
+    pub business_unit_id: BusinessUnitId,
+    pub config_digest: String,
+    pub dimensions: i32,
+    pub state: HnswIndexState,
+    pub created_at: Timestamp,
+    pub state_changed_at: Timestamp,
+}

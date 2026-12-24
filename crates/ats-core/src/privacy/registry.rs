@@ -1,19 +1,23 @@
 //! Registry for candidate data export and erasure (ADR 0004 §7). Candidate data stays in the
 //! Community core. Every provider uses the same tenant transaction and candidate reference.
 
+use std::time::Duration;
+
 use jiff::Timestamp;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
-use crate::candidates::identity::DigestKeys;
+use crate::ai::Clock;
+use crate::candidates::identity::{DigestKeys, ProofKind};
 use crate::db::DbError;
-use crate::ids::{BusinessUnitId, CandidateId};
+use crate::fast_apply::ExportCompleteness;
+use crate::ids::{BusinessUnitId, CandidateId, OrganizationId};
 use crate::privacy::ExportAudience;
 use crate::privacy::ai_audit::Weights;
 use crate::privacy::audit::{Actor, AuditEvent, TraceId};
 use crate::privacy::requests::{self, PrivacyRequest, RequestKind, RequestStatus, RequestedBy};
 use crate::repo;
-use crate::storage::{BoxFuture, ObjectKey};
+use crate::storage::{BoxFuture, ObjectKey, ObjectStore};
 use crate::tenancy::TenantTx;
 
 #[derive(Debug, Clone, Copy)]
@@ -37,6 +41,50 @@ pub enum PrivacyError {
     Database(#[from] DbError),
 }
 
+/// The proof-key digests of the keys the locked candidate holds now, read before any provider
+/// changes them.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct CurrentKeys {
+    pub email: Option<[u8; 32]>,
+    pub phone: Option<[u8; 32]>,
+}
+
+impl CurrentKeys {
+    pub(crate) fn of(
+        keys: &DigestKeys,
+        organization: OrganizationId,
+        email: Option<&str>,
+        phone: Option<&str>,
+    ) -> Self {
+        let digest =
+            |kind, value: &str| keys.proof_key_digest(organization, kind, value).to_array();
+        Self {
+            email: email.map(|email| digest(ProofKind::Email, email)),
+            phone: phone.map(|phone| digest(ProofKind::Phone, phone)),
+        }
+    }
+
+    pub(crate) fn of_kind(&self, kind: ProofKind) -> Option<[u8; 32]> {
+        match kind {
+            ProofKind::Email => self.email,
+            ProofKind::Phone => self.phone,
+        }
+    }
+}
+
+/// What an export needs beyond its transaction.
+pub struct ExportContext<'a> {
+    pub keys: &'a DigestKeys,
+    /// Signs the download URLs of the candidate's files. `None` when storage is not
+    /// configured, and then a candidate with a stored file cannot be exported.
+    pub store: Option<&'a dyn ObjectStore>,
+    /// Read again under the candidate lock to check a portal session's expiry.
+    pub clock: &'a dyn Clock,
+}
+
+/// How long a file link of an export works.
+const FILE_LINK: Duration = Duration::from_secs(60 * 60);
+
 /// The named fields a provider writes into the versioned document.
 pub type ExportSection = Map<String, Value>;
 
@@ -49,6 +97,7 @@ pub trait CandidateDataProvider: Send + Sync {
         tx: &'a mut TenantTx,
         candidate: &'a CandidateRef,
         audience: &'a ExportAudience,
+        current: &'a CurrentKeys,
     ) -> BoxFuture<'a, Result<ExportSection, PrivacyError>>;
 
     /// [`Self::export`] with the candidate's current contact binding (offers spec §7.16), for a
@@ -58,9 +107,10 @@ pub trait CandidateDataProvider: Send + Sync {
         tx: &'a mut TenantTx,
         candidate: &'a CandidateRef,
         audience: &'a ExportAudience,
+        current: &'a CurrentKeys,
         _binding: &'a str,
     ) -> BoxFuture<'a, Result<ExportSection, PrivacyError>> {
-        self.export(tx, candidate, audience)
+        self.export(tx, candidate, audience, current)
     }
 
     /// Removes personal data. The caller has already locked the candidate and opened the
@@ -69,6 +119,7 @@ pub trait CandidateDataProvider: Send + Sync {
         &'a self,
         tx: &'a mut TenantTx,
         candidate: &'a CandidateRef,
+        current: &'a CurrentKeys,
     ) -> BoxFuture<'a, Result<Vec<ObjectKey>, PrivacyError>>;
 }
 
@@ -78,6 +129,11 @@ pub const PROVIDERS: &[&dyn CandidateDataProvider] = &[
     &AiAudit,
     &PortalSignIn,
     &IdentityProofs,
+    // Before the resume parses its profiles are built from.
+    &crate::talent::privacy::PROVIDER,
+    // Before the documents and applications its rows refer to.
+    &crate::resumes::privacy::PROVIDER,
+    &crate::messaging::candidate_data::PROVIDER,
     &crate::offers::privacy::PROVIDER,
     // Before the applications its rows refer to.
     &crate::fast_apply::privacy::PROVIDER,
@@ -106,7 +162,7 @@ pub async fn export(
     actor: Actor,
     target: ExportFor,
     trace_id: Option<TraceId>,
-    keys: &DigestKeys,
+    context: &ExportContext<'_>,
 ) -> Result<Value, PrivacyError> {
     let matched = match audience {
         ExportAudience::Candidate(principal) => {
@@ -132,10 +188,35 @@ pub async fn export(
     if candidate.is_anonymized() {
         return Err(PrivacyError::Anonymized);
     }
+    let current = CurrentKeys::of(
+        context.keys,
+        tx.organization_id(),
+        candidate.email.as_deref(),
+        candidate.phone.as_deref(),
+    );
+    if let ExportAudience::Candidate(principal) = audience {
+        // The session was authenticated in an earlier transaction: under the candidate lock,
+        // it must still exist, be unexpired, and prove a key the candidate holds.
+        let proven = repo::portal::session_proof(
+            tx,
+            unit,
+            candidate.id,
+            principal.session_id,
+            context.clock.now(),
+        )
+        .await?;
+        if !proven.is_some_and(|(kind, digest)| {
+            current
+                .of_kind(kind)
+                .is_some_and(|current| current[..] == digest[..])
+        }) {
+            return Err(PrivacyError::NotFound);
+        }
+    }
     let country = repo::business_units::country_code(tx, unit)
         .await?
         .ok_or(PrivacyError::NotFound)?;
-    let binding = crate::offers::contact_binding(keys, tx.organization_id(), &candidate);
+    let binding = crate::offers::contact_binding(context.keys, tx.organization_id(), &candidate);
     let kind = RequestKind::Export;
     let now = reference.at;
     if let ExportFor::Request(id) = target {
@@ -162,7 +243,16 @@ pub async fn export(
                 now,
             )
             .await?;
-        return assemble(tx, reference, audience, &binding, now).await;
+        return complete(
+            tx,
+            reference,
+            audience,
+            &current,
+            &binding,
+            context,
+            completed.id,
+        )
+        .await;
     }
     let request = PrivacyRequest {
         id: Uuid::new_v4(),
@@ -181,6 +271,7 @@ pub async fn export(
         created_at: now,
         completed_at: Some(now),
         intake: crate::privacy::requests::Intake::default(),
+        completeness: None,
     };
     repo::privacy_requests::insert(tx, &request).await?;
     request
@@ -194,24 +285,92 @@ pub async fn export(
             now,
         )
         .await?;
-    assemble(tx, reference, audience, &binding, now).await
+    complete(
+        tx, reference, audience, &current, &binding, context, request.id,
+    )
+    .await
+}
+
+/// Assembles the document and records on its request whether it left anything out.
+async fn complete(
+    tx: &mut TenantTx,
+    reference: &CandidateRef,
+    audience: &ExportAudience,
+    current: &CurrentKeys,
+    binding: &str,
+    context: &ExportContext<'_>,
+    request_id: Uuid,
+) -> Result<Value, PrivacyError> {
+    let mut document = assemble(tx, reference, audience, current, binding).await?;
+    sign_files(&mut document, context).await?;
+    let omitted = document
+        .entry("omitted")
+        .or_insert_with(|| json!([]))
+        .as_array()
+        .is_some_and(|omitted| !omitted.is_empty());
+    // Withheld offers are not listed in `omitted`, which would disclose how many there are.
+    let withheld = document
+        .get("offers_status")
+        .is_some_and(|status| status == "partial");
+    let completeness = if omitted || withheld {
+        ExportCompleteness::Partial
+    } else {
+        ExportCompleteness::Complete
+    };
+    document.insert("status".into(), json!(completeness.as_str()));
+    repo::privacy_requests::set_completeness(
+        tx,
+        reference.business_unit_id,
+        request_id,
+        completeness,
+    )
+    .await?;
+    Ok(Value::Object(document))
+}
+
+/// Replaces the object key of each file with a signed URL.
+async fn sign_files(
+    document: &mut ExportSection,
+    context: &ExportContext<'_>,
+) -> Result<(), DbError> {
+    let files = document.entry("files").or_insert_with(|| json!([]));
+    for file in files.as_array_mut().into_iter().flatten() {
+        let Some(file) = file.as_object_mut() else {
+            continue;
+        };
+        let Some(Value::String(key)) = file.remove("object_key") else {
+            continue;
+        };
+        let key = ObjectKey::parse(&key)
+            .map_err(|_| DbError::Query("a stored file has an invalid object key".into()))?;
+        let store = context
+            .store
+            .ok_or_else(|| DbError::Query("no object store to sign an export's files".into()))?;
+        let signed = store
+            .signed_download_url(&key, FILE_LINK)
+            .await
+            .map_err(|error| DbError::Query(Box::new(error)))?;
+        file.insert("url".into(), json!(signed.url));
+        file.insert("expires_at".into(), json!(signed.expires_at.to_string()));
+    }
+    Ok(())
 }
 
 async fn assemble(
     tx: &mut TenantTx,
     reference: &CandidateRef,
     audience: &ExportAudience,
+    current: &CurrentKeys,
     binding: &str,
-    now: Timestamp,
-) -> Result<Value, PrivacyError> {
+) -> Result<ExportSection, PrivacyError> {
     let mut document = Map::from_iter([
         ("format".into(), json!("talvoro.candidate-export")),
         ("version".into(), json!(1)),
-        ("generated_at".into(), json!(now.to_string())),
+        ("generated_at".into(), json!(reference.at.to_string())),
     ]);
     for provider in PROVIDERS {
         for (name, section) in provider
-            .export_bound(tx, reference, audience, binding)
+            .export_bound(tx, reference, audience, current, binding)
             .await?
         {
             if document.insert(name, section).is_some() {
@@ -219,7 +378,7 @@ async fn assemble(
             }
         }
     }
-    Ok(Value::Object(document))
+    Ok(document)
 }
 
 struct Candidates;
@@ -236,6 +395,7 @@ impl CandidateDataProvider for Candidates {
         tx: &'a mut TenantTx,
         reference: &'a CandidateRef,
         _audience: &'a ExportAudience,
+        _current: &'a CurrentKeys,
     ) -> BoxFuture<'a, Result<ExportSection, PrivacyError>> {
         Box::pin(async move {
             let unit = reference.business_unit_id;
@@ -289,6 +449,7 @@ impl CandidateDataProvider for Candidates {
                         "email": candidate.email,
                         "phone": candidate.phone,
                         "linkedin_url": candidate.linkedin_url,
+                        "postal_code": candidate.postal_code,
                         // The tax ID itself is never stored: the export says only that one is
                         // on file, and of which kind.
                         "tax_id": candidate.tax_id.as_ref().map(|tax_id| json!({
@@ -303,8 +464,6 @@ impl CandidateDataProvider for Candidates {
                     }),
                 ),
                 ("consents".into(), json!(consents)),
-                // Candidate records have no stored objects yet.
-                ("files".into(), json!([])),
             ]))
         })
     }
@@ -313,6 +472,7 @@ impl CandidateDataProvider for Candidates {
         &'a self,
         tx: &'a mut TenantTx,
         reference: &'a CandidateRef,
+        _current: &'a CurrentKeys,
     ) -> BoxFuture<'a, Result<Vec<ObjectKey>, PrivacyError>> {
         Box::pin(async move {
             repo::candidate_data::anonymize(
@@ -339,6 +499,7 @@ impl CandidateDataProvider for Applications {
         tx: &'a mut TenantTx,
         reference: &'a CandidateRef,
         _audience: &'a ExportAudience,
+        _current: &'a CurrentKeys,
     ) -> BoxFuture<'a, Result<ExportSection, PrivacyError>> {
         Box::pin(async move {
             let rows = repo::candidate_data::application_history(
@@ -375,6 +536,7 @@ impl CandidateDataProvider for Applications {
         &'a self,
         tx: &'a mut TenantTx,
         reference: &'a CandidateRef,
+        _current: &'a CurrentKeys,
     ) -> BoxFuture<'a, Result<Vec<ObjectKey>, PrivacyError>> {
         Box::pin(async move {
             let runs = repo::stage_automation_runs::erase(
@@ -423,6 +585,7 @@ impl CandidateDataProvider for Requests {
         tx: &'a mut TenantTx,
         reference: &'a CandidateRef,
         _audience: &'a ExportAudience,
+        _current: &'a CurrentKeys,
     ) -> BoxFuture<'a, Result<ExportSection, PrivacyError>> {
         Box::pin(async move {
             let filter = repo::privacy_requests::Filter {
@@ -459,6 +622,7 @@ impl CandidateDataProvider for Requests {
         &'a self,
         tx: &'a mut TenantTx,
         reference: &'a CandidateRef,
+        _current: &'a CurrentKeys,
     ) -> BoxFuture<'a, Result<Vec<ObjectKey>, PrivacyError>> {
         Box::pin(async move {
             repo::privacy_requests::erase_text(
@@ -484,6 +648,7 @@ impl CandidateDataProvider for AiAudit {
         tx: &'a mut TenantTx,
         reference: &'a CandidateRef,
         _audience: &'a ExportAudience,
+        _current: &'a CurrentKeys,
     ) -> BoxFuture<'a, Result<ExportSection, PrivacyError>> {
         Box::pin(async move {
             let evaluations = repo::ai_audit::export_evaluations(
@@ -523,6 +688,7 @@ impl CandidateDataProvider for AiAudit {
         &'a self,
         tx: &'a mut TenantTx,
         reference: &'a CandidateRef,
+        _current: &'a CurrentKeys,
     ) -> BoxFuture<'a, Result<Vec<ObjectKey>, PrivacyError>> {
         Box::pin(async move {
             repo::ai_audit::erase_payloads(tx, reference.business_unit_id, reference.candidate_id)
@@ -544,6 +710,7 @@ impl CandidateDataProvider for PortalSignIn {
         _tx: &'a mut TenantTx,
         _candidate: &'a CandidateRef,
         _audience: &'a ExportAudience,
+        _current: &'a CurrentKeys,
     ) -> BoxFuture<'a, Result<ExportSection, PrivacyError>> {
         // Sign-in credentials and their hashes have no place in a candidate export.
         Box::pin(async { Ok(Map::new()) })
@@ -553,6 +720,7 @@ impl CandidateDataProvider for PortalSignIn {
         &'a self,
         tx: &'a mut TenantTx,
         reference: &'a CandidateRef,
+        _current: &'a CurrentKeys,
     ) -> BoxFuture<'a, Result<Vec<ObjectKey>, PrivacyError>> {
         Box::pin(async move {
             repo::portal::revoke_sign_in(tx, reference.business_unit_id, reference.candidate_id)
@@ -582,6 +750,7 @@ impl CandidateDataProvider for IdentityProofs {
         _tx: &'a mut TenantTx,
         _candidate: &'a CandidateRef,
         _audience: &'a ExportAudience,
+        _current: &'a CurrentKeys,
     ) -> BoxFuture<'a, Result<ExportSection, PrivacyError>> {
         Box::pin(async { Ok(Map::new()) })
     }
@@ -590,6 +759,7 @@ impl CandidateDataProvider for IdentityProofs {
         &'a self,
         tx: &'a mut TenantTx,
         reference: &'a CandidateRef,
+        _current: &'a CurrentKeys,
     ) -> BoxFuture<'a, Result<Vec<ObjectKey>, PrivacyError>> {
         Box::pin(async move {
             repo::portal::erase_identity_proofs(

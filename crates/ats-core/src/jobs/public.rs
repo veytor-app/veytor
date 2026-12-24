@@ -12,6 +12,7 @@
 
 use sqlx::PgPool;
 
+use crate::candidates::identity::DigestKeys;
 use crate::country_packs::CountryPackRegistry;
 use crate::db::DbError;
 use crate::ids::JobId;
@@ -105,7 +106,12 @@ pub struct PublicRequirement {
 /// A job's public page.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PublicJob {
+    /// The `form_revision` of the application form, so the page and the form agree.
+    pub form_revision: String,
     pub summary: PublicJobSummary,
+    pub organization_slug: String,
+    /// The logo of the unit's published career site.
+    pub logo_url: Option<String>,
     pub description: String,
     pub requirements: Vec<PublicRequirement>,
 }
@@ -217,16 +223,78 @@ pub async fn list_open(
     })
 }
 
+/// The most jobs one XML feed holds.
+pub const MAX_FEED_JOBS: u32 = 5_000;
+
+/// What the XML feed of an organization shows.
+pub struct Feed {
+    pub organization_name: String,
+    pub organization_slug: String,
+    /// Newest `opened_at` first. The feed shows no requirements and no form.
+    pub jobs: Vec<PublicJob>,
+}
+
+/// The open jobs of the organization with `slug`, or of the unit with the published career site
+/// `site`. `NotFound` for an unknown slug, for an organization with no open job, and for a `site`
+/// that names no published site of it.
+pub async fn feed(pool: &PgPool, slug: &str, site: Option<&str>) -> Result<Feed, PublicError> {
+    let organization_id = crate::organizations::public_id_by_slug(pool, slug)
+        .await?
+        .ok_or(PublicError::NotFound)?;
+    if site.is_some_and(|site| !crate::career_site::revisions::is_valid_slug(site)) {
+        return Err(PublicError::NotFound);
+    }
+    let mut tx = PublicReadTx::begin(pool, organization_id).await?;
+    let name = job_public::organization_with_open_jobs(&mut tx)
+        .await?
+        .ok_or(PublicError::NotFound)?;
+    if let Some(site) = site {
+        job_public::published_site_facets(&mut tx, site)
+            .await?
+            .ok_or(PublicError::NotFound)?;
+    }
+    let rows = job_public::feed(&mut tx, site, MAX_FEED_JOBS).await?;
+    tx.commit().await?;
+    Ok(Feed {
+        organization_name: name,
+        organization_slug: rows
+            .first()
+            .map_or_else(|| slug.to_owned(), |row| row.organization_slug.clone()),
+        jobs: rows
+            .into_iter()
+            .map(|row| PublicJob {
+                organization_slug: row.organization_slug,
+                summary: summary(row.summary),
+                description: row.description,
+                logo_url: None,
+                requirements: Vec::new(),
+                form_revision: String::new(),
+            })
+            .collect(),
+    })
+}
+
 /// The open job `id` of the organization with `slug`. `NotFound` for every other case.
-pub async fn get_open(pool: &PgPool, slug: &str, id: JobId) -> Result<PublicJob, PublicError> {
+pub async fn get_open(
+    pool: &PgPool,
+    keys: &DigestKeys,
+    slug: &str,
+    id: JobId,
+) -> Result<PublicJob, PublicError> {
     let organization_id = crate::organizations::public_id_by_slug(pool, slug)
         .await?
         .ok_or(PublicError::NotFound)?;
     let mut tx = PublicReadTx::begin(pool, organization_id).await?;
     let row: Option<PublicJobRow> = job_public::get_open(&mut tx, id).await?;
+    let form = job_public::get_form(&mut tx, id).await?;
     tx.commit().await?;
-    let row = row.ok_or(PublicError::NotFound)?;
+    let (Some(row), Some(form)) = (row, form) else {
+        return Err(PublicError::NotFound);
+    };
     Ok(PublicJob {
+        organization_slug: row.organization_slug,
+        logo_url: row.logo_url,
+        form_revision: keys.form_revision(organization_id, &form.knockout_questions),
         description: row.description,
         requirements: row
             .requirements

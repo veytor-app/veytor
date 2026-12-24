@@ -14,9 +14,11 @@ import {
   LogIn,
   PanelsTopLeft,
   Settings,
+  Share2,
   ShieldCheck,
   Users,
   UsersRound,
+  Webhook,
 } from "lucide-react";
 
 import type { PageAccess } from "@/lib/access";
@@ -30,12 +32,14 @@ type NavLabelKey = `nav.${
   | "interviews"
   | "inbox"
   | "documents"
+  | "referrals"
   | "settings"
   | "settingsTeam"
   | "settingsBusinessUnits"
   | "settingsRoles"
   | "settingsApiKeys"
   | "settingsCareerSite"
+  | "settingsMcp"
   | "settingsAi"
   | "settingsSso"
   | "settingsPrivacy"
@@ -84,6 +88,13 @@ export const WORKSPACE_NAV: readonly NavItem[] = [
   },
   { labelKey: "nav.inbox", to: "/inbox", testId: "nav-inbox", icon: Inbox },
   { labelKey: "nav.documents", to: "/documents", testId: "nav-documents", icon: FileText },
+  {
+    labelKey: "nav.referrals",
+    to: "/referrals",
+    testId: "nav-referrals",
+    icon: Share2,
+    access: { unit: "referrals.create" },
+  },
 ];
 
 /**
@@ -126,6 +137,13 @@ export const SETTINGS_SUB_NAV: readonly NavItem[] = [
     testId: "nav-settings-api-keys",
     icon: KeyRound,
     access: { org: "api_keys.manage" },
+  },
+  {
+    labelKey: "nav.settingsMcp",
+    to: "/settings/mcp-and-webhooks",
+    testId: "nav-settings-mcp",
+    icon: Webhook,
+    access: { anyOrg: ["mcp_keys.manage_own", "webhooks.manage"] },
   },
   {
     labelKey: "nav.settingsAi",

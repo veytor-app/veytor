@@ -333,7 +333,10 @@ async fn erasure_clears_what_dispatch_holds_about_the_candidate_and_nothing_else
             .iter()
             .any(|table| provider.tables().contains(table))
     }) {
-        provider.erase(&mut tx, &reference).await.unwrap();
+        provider
+            .erase(&mut tx, &reference, &Default::default())
+            .await
+            .unwrap();
     }
     tx.commit().await.unwrap();
 

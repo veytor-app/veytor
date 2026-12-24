@@ -18,14 +18,14 @@ use std::sync::{Arc, Mutex};
 use ats_api::app::{AppState, AuthConfig, LayerConfig};
 use ats_core::auth::{OrgRole, SessionSettings, UserStatus};
 use ats_core::business_units::FieldIssue;
-use ats_core::ids::{OrganizationId, UserId};
+use ats_core::ids::{BusinessUnitId, OrganizationId, UserId};
 use ats_core::messaging::ChannelKind;
 use ats_core::messaging::accounts::{
     ACCESS_COLUMN, AccountCheck, AccountValidator, AccountValidators, TemplateLanguages,
     TemplateSet, Templates, WEBHOOK_COLUMN, decrypt_secret,
 };
 use ats_core::secrets::DecryptError;
-use ats_core::testing;
+use ats_core::testing::{self, pipeline::insert_application};
 use axum::Router;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -779,6 +779,133 @@ async fn a_patch_keeps_omitted_secrets_and_bumps_the_revision_only_for_verificat
         );
     }
     assert_eq!(revision(&app.pool, id).await, 4);
+}
+
+/// An SMS session on `account` that waits for its candidate.
+async fn open_session_on(app: &AuthApp, org: &Org, account: &str) {
+    let unit: uuid::Uuid =
+        sqlx::query_scalar("SELECT id FROM business_units WHERE organization_id = $1")
+            .bind(org.id.as_uuid())
+            .fetch_one(&mut *scoped(&app.pool, org.id).await)
+            .await
+            .unwrap();
+    let unit = BusinessUnitId::from_uuid(unit);
+    let candidate = testing::insert_candidate(
+        &app.pool,
+        org.id,
+        unit,
+        org.owner,
+        "Candidate",
+        "candidate@example.com",
+        common::start_time(),
+    )
+    .await;
+    let application = insert_application(
+        &app.pool,
+        org.id,
+        unit,
+        candidate,
+        org.owner,
+        common::start_time(),
+    )
+    .await;
+    let mut tx = scoped(&app.pool, org.id).await;
+    sqlx::query(
+        "INSERT INTO messaging_sessions
+             (id, organization_id, business_unit_id, job_id, application_id, candidate_id,
+              channel, account_id, recipient_address, address_hash, contact_permission, locale,
+              status, ai_review, questions_snapshot, notice_snapshot, started_by, started_at)
+         VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, 'sms', $6::uuid, '+15550001111',
+             decode(repeat('ab', 32), 'hex'), '{}', 'en-US', 'initiated', 'pending', '[]', '[]',
+             '{}', now())",
+    )
+    .bind(org.id.as_uuid())
+    .bind(unit.as_uuid())
+    .bind(application.job_id)
+    .bind(application.application_id)
+    .bind(candidate.as_uuid())
+    .bind(account)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}
+
+async fn scoped(
+    pool: &PgPool,
+    organization: OrganizationId,
+) -> sqlx::Transaction<'static, sqlx::Postgres> {
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+        .bind(organization.as_uuid().to_string())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx
+}
+
+#[tokio::test]
+async fn the_routing_identity_cannot_change_while_a_session_is_open() {
+    let app = AuthApp::new().await;
+    let org = org(&app.pool, "sms-open").await;
+    let owner = session_for(&app.pool, org.id, org.owner).await;
+    let account = call(&app.router, "POST", PATH, &owner, Some(sms(SID)))
+        .await
+        .json();
+    let uri = account_uri(&account);
+    open_session_on(&app, &org, account["id"].as_str().unwrap()).await;
+    let before = rows(&app.pool).await;
+
+    let other_sid = concat!("AC", "fedcba9876543210fedcba9876543210");
+    for (body, pointers) in [
+        (json!({ "sender_id": "+15559990000" }), vec!["/sender_id"]),
+        (
+            json!({ "provider_account_id": other_sid, "display_name": "Moved" }),
+            vec!["/provider_account_id"],
+        ),
+        (
+            json!({ "sender_id": "+15559990000", "provider_account_id": other_sid }),
+            vec!["/sender_id", "/provider_account_id"],
+        ),
+    ] {
+        let refused = call(&app.router, "PATCH", &uri, &owner, Some(body)).await;
+        let found: Vec<String> = validation_pointers(&refused)
+            .into_iter()
+            .map(|(pointer, code)| {
+                assert_eq!(code, "session_open");
+                pointer
+            })
+            .collect();
+        assert_eq!(found, pointers);
+    }
+    assert_eq!(rows(&app.pool).await, before);
+
+    // The same routing identity and a new secret leave the sessions where they are.
+    let rotated = call(
+        &app.router,
+        "PATCH",
+        &uri,
+        &owner,
+        Some(json!({ "sender_id": "+15551230000", "access_secret": "CANARY-rotated" })),
+    )
+    .await;
+    assert_eq!(rotated.status, 200, "{}", rotated.text);
+
+    let mut tx = scoped(&app.pool, org.id).await;
+    sqlx::query("UPDATE messaging_sessions SET status = 'completed', ended_at = now()")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let moved = call(
+        &app.router,
+        "PATCH",
+        &uri,
+        &owner,
+        Some(json!({ "sender_id": "+15559990000" })),
+    )
+    .await;
+    assert_eq!(moved.status, 200, "{}", moved.text);
 }
 
 #[tokio::test]

@@ -6,6 +6,7 @@ import { Link } from "@tanstack/react-router";
 import { ArrowLeft } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import { JobReferral } from "@/components/referrals/job-referral";
 import { NotFoundContent } from "@/components/shell/not-found-page";
 import { PageHeader } from "@/components/shell/page-header";
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
@@ -120,6 +121,9 @@ function UnitJobPage({ unit, jobId }: { unit: MeBusinessUnit; jobId: string }) {
             {t("nav.pipeline")}
           </Link>
         </Button>
+      )}
+      {job.data.status === "open" && hasUnitPermission(me, unit.id, "referrals.create") && (
+        <JobReferral businessUnitId={unit.id} jobId={jobId} />
       )}
       {editable ? (
         <JobEditor
