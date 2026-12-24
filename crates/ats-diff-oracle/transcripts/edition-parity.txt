@@ -2638,6 +2638,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "files": [],
 <   "format": "talvoro.candidate-export",
 <   "generated_at": "<timestamp>",
+<   "inbound_email_receipts": [],
 <   "offers": [],
 <   "offers_status": "complete",
 <   "omitted": [],
@@ -2715,6 +2716,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "files": [],
 <   "format": "talvoro.candidate-export",
 <   "generated_at": "<timestamp>",
+<   "inbound_email_receipts": [],
 <   "offers": [],
 <   "offers_status": "complete",
 <   "omitted": [],
@@ -2984,6 +2986,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <       "role": "recruiter"
 <     },
 <     "id": "<id-53>",
+<     "inbound_email_relay": false,
 <     "last_used_at": null,
 <     "name": "Edition parity",
 <     "revoked_at": null
@@ -3013,6 +3016,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <       "role": "admin"
 <     },
 <     "id": "<id-54>",
+<     "inbound_email_relay": false,
 <     "last_used_at": null,
 <     "name": "Parity admin key",
 <     "revoked_at": null
