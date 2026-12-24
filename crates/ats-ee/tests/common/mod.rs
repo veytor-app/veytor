@@ -6,6 +6,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ats_ee::compliance::EnterpriseExporter;
+use ats_ee::license::PublicKey;
+use ats_ee::license::issue::{public_key_from_text, sign};
 
 use ats_api::app::{AppState, AuthConfig, LayerConfig, router};
 use ats_api::background::BackgroundTasks;
@@ -24,6 +26,40 @@ use tower::ServiceExt;
 
 pub const ORIGIN: &str = "https://ats.veytor.test";
 
+const PRIVATE: &[u8] = include_bytes!("../fixtures/test-license-private-key.pk8");
+const PUBLIC: &str = include_str!("../fixtures/test-license-key.pub");
+
+pub const ALL_MODULES: [&str; 5] = [
+    "sso_saml",
+    "white_label_rpo",
+    "outcome_ledger",
+    "enterprise_country_packs",
+    "advanced_compliance_exports",
+];
+
+/// A key signed with the test key pair for `organization`.
+pub fn license_key(organization: OrganizationId, modules: &[&str], expires_at: &str) -> String {
+    let payload = serde_json::json!({
+        "license_id": "0199c0de-0000-7000-8000-00000000a003",
+        "licensee": "Acme GmbH",
+        "org_id": organization.as_uuid(),
+        "tier": "enterprise",
+        "max_seats": 1000,
+        "enabled_modules": modules,
+        "issued_at": "2026-01-01T00:00:00Z",
+        "expires_at": expires_at,
+    });
+    sign(payload.to_string().as_bytes(), PRIVATE).expect("a signed key")
+}
+
+/// The Enterprise extensions of a server that trusts the test key and is configured with `keys`.
+pub fn licensed_extensions(keys: &str) -> ats_core::extensions::Extensions {
+    let trusted = [PublicKey::test(
+        public_key_from_text(PUBLIC).expect("the committed test public key"),
+    )];
+    ats_ee::extensions_with_keys(&trusted, keys).expect("the Enterprise extensions")
+}
+
 pub fn now() -> jiff::Timestamp {
     "2026-12-01T10:00:00Z".parse().unwrap()
 }
@@ -37,7 +73,8 @@ pub struct Response {
     pub json: Value,
 }
 
-/// The Enterprise app with organization `acme`: its first unit, and its owner signed in.
+/// The Enterprise app with organization `acme`: its first unit, its owner signed in, and a
+/// license with every module until 2099.
 pub struct EnterpriseApp {
     pub router: Router,
     pub pool: PgPool,
@@ -50,6 +87,8 @@ pub struct EnterpriseApp {
     pub owner_session: String,
     _db: TestDatabase,
     export_directory: tempfile::TempDir,
+    license_keys: String,
+    passwords: Option<Arc<dyn ats_core::auth::password::PasswordHasher>>,
 }
 
 impl EnterpriseApp {
@@ -80,9 +119,14 @@ impl EnterpriseApp {
         let email = Arc::new(RecordingEmailSender::new());
         let clock = Arc::new(ManualClock::new(now()));
         let export_directory = tempfile::tempdir().unwrap();
-        let extensions =
-            Self::export_extensions(&export_directory, 64 * 1024 * 1024, Duration::from_secs(60));
-        let (router, background) = Self::configured_router(&pool, &email, &clock, extensions);
+        let license_keys = license_key(organization, &ALL_MODULES, "2099-01-01T00:00:00Z");
+        let extensions = Self::export_extensions(
+            &license_keys,
+            &export_directory,
+            64 * 1024 * 1024,
+            Duration::from_secs(60),
+        );
+        let (router, background) = Self::configured_router(&pool, &email, &clock, extensions, None);
         Self {
             router,
             background,
@@ -95,6 +139,8 @@ impl EnterpriseApp {
             owner_session,
             _db: db,
             export_directory,
+            license_keys,
+            passwords: None,
         }
     }
 
@@ -108,19 +154,34 @@ impl EnterpriseApp {
 
     pub fn set_export_limits(&mut self, bytes: u64, deadline: Duration) {
         self.set_extensions(Self::export_extensions(
+            &self.license_keys,
             &self.export_directory,
             bytes,
             deadline,
         ));
     }
 
+    /// Restarts the server with `keys` as `VEYTOR_LICENSE_KEY`.
+    pub fn license(&mut self, keys: &str) {
+        self.license_keys = keys.to_owned();
+        self.set_export_limits(64 * 1024 * 1024, Duration::from_secs(60));
+    }
+
+    /// Hashes passwords with `passwords` from the next restart on.
+    pub fn set_password_hasher(
+        &mut self,
+        passwords: Arc<dyn ats_core::auth::password::PasswordHasher>,
+    ) {
+        self.passwords = Some(passwords);
+    }
+
     fn export_extensions(
+        keys: &str,
         directory: &tempfile::TempDir,
         bytes: u64,
         deadline: Duration,
     ) -> ats_core::extensions::Extensions {
-        let mut extensions = ats_ee::extensions(&ats_ee::license::keys::production())
-            .expect("the Enterprise extensions are configured");
+        let mut extensions = licensed_extensions(keys);
         extensions.compliance_exporter = Arc::new(EnterpriseExporter::new(
             directory.path().to_path_buf(),
             bytes,
@@ -130,8 +191,13 @@ impl EnterpriseApp {
     }
 
     pub fn set_extensions(&mut self, extensions: ats_core::extensions::Extensions) {
-        (self.router, self.background) =
-            Self::configured_router(&self.pool, &self.email, &self.clock, extensions);
+        (self.router, self.background) = Self::configured_router(
+            &self.pool,
+            &self.email,
+            &self.clock,
+            extensions,
+            self.passwords.clone(),
+        );
     }
 
     fn configured_router(
@@ -139,15 +205,26 @@ impl EnterpriseApp {
         email: &Arc<RecordingEmailSender>,
         clock: &Arc<ManualClock>,
         extensions: ats_core::extensions::Extensions,
+        passwords: Option<Arc<dyn ats_core::auth::password::PasswordHasher>>,
     ) -> (Router, BackgroundTasks) {
         let state = AppState::new(pool.clone(), testing::digest_keys())
             .with_extensions(extensions)
             .with_email(email.clone())
+            .with_secrets(Arc::new(
+                ats_core::secrets::SecretKeys::parse(&ats_core::secret::Secret::new(
+                    "1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=".to_owned(),
+                ))
+                .expect("a test key"),
+            ))
             .with_clock(clock.clone())
             .with_auth(AuthConfig {
                 public_origin: Some(ORIGIN.to_owned()),
                 ..AuthConfig::default()
             });
+        let state = match passwords {
+            Some(passwords) => state.with_passwords(passwords),
+            None => state,
+        };
         let background = state.background.clone();
         (router(state, LayerConfig::default()), background)
     }
