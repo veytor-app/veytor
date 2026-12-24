@@ -52,6 +52,21 @@ pub struct ReevaluateFitInput {
     pub job_id: Uuid,
 }
 
+/// Underway queue that fans a re-score of one job out to its applications.
+pub const RESCORE_JOB_QUEUE: &str = "fit.rescore_job";
+/// Underway queue that scores one application again from its stored vectors.
+pub const RESCORE_APPLICATION_QUEUE: &str = "fit.rescore_application";
+
+/// One run of the re-score: a job and its pair of versions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RescoreJobInput {
+    pub organization_id: Uuid,
+    pub business_unit_id: Uuid,
+    pub job_id: Uuid,
+    pub calibration_version: i32,
+    pub match_settings_version: i32,
+}
+
 /// The result of an enqueue.
 pub type Enqueued<'a> = Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>>;
 
@@ -79,5 +94,19 @@ pub trait ResumeQueue: Send + Sync {
         &'a self,
         connection: &'a mut PgConnection,
         input: &'a ReevaluateFitInput,
+    ) -> Enqueued<'a>;
+
+    fn rescore_job<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        input: &'a RescoreJobInput,
+    ) -> Enqueued<'a>;
+
+    /// The child of a fan-out. A live task with the same `key` absorbs it.
+    fn rescore_application<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        input: &'a EvaluateFitInput,
+        key: &'a str,
     ) -> Enqueued<'a>;
 }

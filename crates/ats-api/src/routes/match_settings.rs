@@ -2,6 +2,7 @@
 
 use ats_core::ai::EmbeddingSupport;
 use ats_core::auth::permissions::UnitPermission;
+use ats_core::calibration::rescore;
 use ats_core::extensions::pii::PiiField;
 use ats_core::fit::ranking::{
     self, RankCursor, RankedCandidate, Ranking, RankingQuery, UnscoredReason,
@@ -151,7 +152,7 @@ pub async fn update_match_settings(
         seniority_level: request.seniority_level.map(wire).transpose()?,
     };
     new.validate().map_err(refused)?;
-    let queue = fit::reevaluation_queue(&state, &scope, id).await?;
+    let queue = state.resume_queue().await?;
 
     let ctx = &scope.ctx;
     let caller = match ctx.session() {
@@ -191,8 +192,8 @@ pub async fn update_match_settings(
         .await?
         .ok_or(ApiError::NotFound)?;
     if old != new {
-        settings::save(&mut tx, unit, id, &new).await?;
-        fit::reevaluate(queue, &mut tx, unit, id).await?;
+        let version = settings::save(&mut tx, unit, id, &new).await?;
+        rescore::start_settings_run(queue, &mut tx, unit, id, version, checked.now).await?;
         repo::audit_logs::append(
             &mut tx,
             &NewAuditEntry {

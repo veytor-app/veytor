@@ -1,7 +1,5 @@
 //! The rules of a job's match settings and their save (resume matching spec §§6.6, 7.5).
 
-use uuid::Uuid;
-
 use super::MatchSettings;
 use crate::db::DbError;
 use crate::ids::{BusinessUnitId, JobId};
@@ -58,20 +56,20 @@ impl MatchSettings {
     }
 }
 
-/// Stores `settings` as the next version. The caller holds the job row and has validated them.
+/// Stores `settings` as the next version and returns it. The caller holds the job row and has validated them.
 pub async fn save(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     job: JobId,
     settings: &MatchSettings,
-) -> Result<(), DbError> {
+) -> Result<i32, DbError> {
     let json = serde_json::to_string(settings)
         .map_err(|_| DbError::Query("match settings do not serialize".into()))?;
-    let updated: Option<Uuid> = sqlx::query_scalar(&tenant_sql(
+    let version: Option<i32> = sqlx::query_scalar(&tenant_sql(
         "UPDATE jobs SET match_settings = $4::jsonb,
              match_settings_version = match_settings_version + 1
          WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
-         RETURNING id",
+         RETURNING match_settings_version",
     ))
     .bind(tx.organization_id().as_uuid())
     .bind(unit.as_uuid())
@@ -79,9 +77,7 @@ pub async fn save(
     .bind(json)
     .fetch_optional(tx.conn())
     .await?;
-    updated
-        .map(|_| ())
-        .ok_or_else(|| DbError::Query("the locked job is gone".into()))
+    version.ok_or_else(|| DbError::Query("the locked job is gone".into()))
 }
 
 /// The stored settings of the job, or `None` when the unit holds no such job.

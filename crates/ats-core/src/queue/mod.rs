@@ -21,7 +21,8 @@ pub use protected::{
 };
 pub use resumes::{
     EVALUATE_FIT_QUEUE, Enqueued, EvaluateFitInput, PARSE_RESUME_QUEUE, PURGE_AI_DERIVED_QUEUE,
-    ParseResumeInput, PurgeAiDerivedInput, REEVALUATE_FIT_QUEUE, ReevaluateFitInput, ResumeQueue,
+    ParseResumeInput, PurgeAiDerivedInput, REEVALUATE_FIT_QUEUE, RESCORE_APPLICATION_QUEUE,
+    RESCORE_JOB_QUEUE, ReevaluateFitInput, RescoreJobInput, ResumeQueue,
 };
 pub use stage_entry::{
     LegacyStageEntryRecovery, ProtectedStageEntryQueue, StageEntryProducer, StageEntryPurpose,

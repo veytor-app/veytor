@@ -11,11 +11,12 @@ use ats_core::ai::{
     ProviderKind, StaticCredentialResolver,
 };
 use ats_core::auth::OrgRole;
+use ats_core::calibration::rescore::enqueue_fanout;
 use ats_core::country_packs::Purpose;
 use ats_core::fit::job::FitJobs;
 use ats_core::ids::{BusinessUnitId, OrganizationId, UserId};
 use ats_core::privacy::consents::ConsentAction;
-use ats_core::queue::{EvaluateFitInput, ReevaluateFitInput};
+use ats_core::queue::{EvaluateFitInput, ReevaluateFitInput, RescoreJobInput};
 use ats_core::secret::Secret;
 use ats_core::testing;
 use ats_core::testing::ai_feature::append_consent;
@@ -260,9 +261,34 @@ impl Scored {
 
     async fn work(&self, task: ReevaluateFitInput) {
         self.jobs.reevaluate(task).await.expect("the re-evaluation");
+        self.evaluate_queued().await;
+    }
+
+    async fn evaluate_queued(&self) {
         for evaluation in self.queue.take_evaluations() {
             self.jobs.evaluate(evaluation).await.expect("the job");
         }
+    }
+
+    /// The fan-outs on the queue, oldest first.
+    async fn rescores(&self) -> Vec<RescoreJobInput> {
+        let tasks: String = scalar(
+            &self.app.pool,
+            "SELECT coalesce(jsonb_agg(input->'step_input' ORDER BY created_at), '[]')::text
+             FROM underway.task WHERE task_queue_name = 'fit.rescore_job'",
+        )
+        .await;
+        serde_json::from_str(&tasks).expect("the task inputs")
+    }
+
+    /// Runs the newest fan-out, its children, and the evaluations they hand off.
+    async fn rescore(&self) {
+        let task = *self.rescores().await.last().expect("a fan-out");
+        enqueue_fanout(&self.jobs, task).await.expect("the fan-out");
+        for child in self.queue.take_rescored_applications() {
+            self.jobs.rescore(child).await.expect("the re-score");
+        }
+        self.evaluate_queued().await;
     }
 
     async fn status(&self, status: &str) {
@@ -296,21 +322,39 @@ async fn a_save_scores_the_job_again_from_the_stored_vectors() {
     let body = settings(50, 30, 20, json!("senior"));
     f.call("PUT", "match-settings", Some(body.clone())).await;
     assert_eq!(f.number(version).await, before + 1);
-    let tasks = f.tasks().await;
-    assert_eq!(tasks.len(), 1);
+    assert_eq!(f.rescores().await.len(), 1);
+    assert_eq!(f.tasks().await.len(), 0);
     assert_eq!(f.counts().await, (0, 2));
     // A save that changes nothing keeps the version and asks for nothing.
     f.call("PUT", "match-settings", Some(body)).await;
     assert_eq!(f.number(version).await, before + 1);
-    assert_eq!(f.tasks().await.len(), 1);
+    assert_eq!(f.rescores().await.len(), 1);
 
-    f.work(tasks[0]).await;
+    f.rescore().await;
     assert_eq!(f.counts().await, (2, 0));
     assert_eq!(f.number(&at(before + 1)).await, 2);
     assert_eq!(f.number(audits).await, 4);
     assert_eq!(f.fake.embed_requests().len(), requests);
+    let finished = "SELECT count(*) FROM job_rescore_runs
+        WHERE reason = 'match_settings' AND completed_at IS NOT NULL";
+    assert_eq!(f.number(finished).await, 1);
 
-    // A closed job waits for its next opening.
+    // A current evaluation is not written again.
+    for application in testing::snapshot(&f.app.pool, "application_fit_evaluations").await {
+        let row: Value = serde_json::from_str(&application).unwrap();
+        let task = f.rescores().await[0];
+        f.jobs
+            .rescore(EvaluateFitInput {
+                organization_id: task.organization_id,
+                business_unit_id: task.business_unit_id,
+                application_id: row["application_id"].as_str().unwrap().parse().unwrap(),
+            })
+            .await
+            .expect("the re-score");
+    }
+    assert_eq!(f.number(audits).await, 4);
+
+    // Stored vectors score a closed job too.
     f.status("closed").await;
     f.call(
         "PUT",
@@ -318,13 +362,176 @@ async fn a_save_scores_the_job_again_from_the_stored_vectors() {
         Some(settings(60, 40, 0, Value::Null)),
     )
     .await;
-    f.work(tasks[0]).await;
-    assert_eq!(f.number(&at(before + 2)).await, 0);
-    f.status("open").await;
-    f.work(tasks[0]).await;
+    f.rescore().await;
     assert_eq!(f.number(&at(before + 2)).await, 2);
     assert_eq!(f.number(audits).await, 6);
     assert_eq!(f.fake.embed_requests().len(), requests);
+}
+
+#[tokio::test]
+async fn a_save_hands_superseded_evidence_and_missing_vectors_to_a_full_evaluation() {
+    let f = Scored::new().await;
+    let current =
+        "SELECT count(*) FROM application_fit_evaluations e JOIN jobs j ON j.id = e.job_id
+        WHERE e.settings_version = j.match_settings_version";
+    let requests = f.fake.embed_requests().len();
+
+    // One skill vector is gone: that application is evaluated again, with one request.
+    execute(
+        &f.app.pool,
+        "DELETE FROM candidate_skill_embeddings WHERE candidate_id =
+             (SELECT candidate_id FROM candidate_skill_embeddings ORDER BY candidate_id LIMIT 1)",
+    )
+    .await;
+    f.call(
+        "PUT",
+        "match-settings",
+        Some(settings(50, 50, 0, Value::Null)),
+    )
+    .await;
+    f.rescore().await;
+    assert_eq!(f.number(current).await, 2);
+    assert_eq!(f.fake.embed_requests().len(), requests + 1);
+
+    // A criterion changed since the score: no similarity of those rows is used again.
+    execute(
+        &f.app.pool,
+        "UPDATE jobs SET requirements_json =
+             jsonb_set(requirements_json, '{criteria,0,name}', '\"Python\"')",
+    )
+    .await;
+    f.call(
+        "PUT",
+        "match-settings",
+        Some(settings(70, 30, 0, Value::Null)),
+    )
+    .await;
+    f.rescore().await;
+    assert_eq!(f.number(current).await, 2);
+    assert!(f.fake.embed_requests().len() > requests + 1);
+    assert_eq!(f.counts().await, (2, 0));
+}
+
+/// Adds `count` evaluated applications to the job, each a copy of an evaluated one.
+async fn copy_evaluated(pool: &PgPool, count: u32) {
+    let mut inserts = Vec::new();
+    for (name, table, source, changes) in [
+        (
+            "c",
+            "candidates",
+            "candidates t ON t.id = (s.e).candidate_id",
+            "'id', n.candidate, 'email', n.i || '@copy.example', 'phone', NULL",
+        ),
+        (
+            "a",
+            "applications",
+            "applications t ON t.id = (s.e).application_id",
+            "'id', n.application, 'candidate_id', n.candidate, 'resume_document_id', NULL",
+        ),
+        (
+            "d",
+            "candidate_documents",
+            "resume_parses p ON p.id = (s.e).resume_parse_id
+             JOIN candidate_documents t ON t.id = p.document_id",
+            "'id', n.document, 'candidate_id', n.candidate, 'application_id', n.application,
+             'object_key', n.document::text",
+        ),
+        (
+            "p",
+            "resume_parses",
+            "resume_parses t ON t.id = (s.e).resume_parse_id",
+            "'id', n.parse, 'candidate_id', n.candidate, 'document_id', n.document",
+        ),
+    ] {
+        // A generated column takes no value.
+        let columns: String = scalar(
+            pool,
+            &format!(
+                "SELECT string_agg(column_name, ', ' ORDER BY ordinal_position)
+                 FROM information_schema.columns
+                 WHERE table_name = '{table}' AND is_generated = 'NEVER'"
+            ),
+        )
+        .await;
+        let selected: Vec<String> = columns.split(", ").map(|c| format!("r.{c}")).collect();
+        inserts.push(format!(
+            "{name} AS (
+                 INSERT INTO {table} ({columns})
+                 SELECT {} FROM n CROSS JOIN source s JOIN {source}
+                 CROSS JOIN LATERAL jsonb_populate_record(t, jsonb_build_object({changes})) r
+             )",
+            selected.join(", ")
+        ));
+    }
+    let _: i64 = scalar(
+        pool,
+        &format!(
+            "WITH source AS (
+                 SELECT e FROM application_fit_evaluations e LIMIT 1
+             ), n AS (
+                 SELECT i, gen_random_uuid() AS candidate, gen_random_uuid() AS document,
+                     gen_random_uuid() AS parse, gen_random_uuid() AS application
+                 FROM generate_series(1, {count}) i
+             ), {}, e AS (
+                 INSERT INTO application_fit_evaluations
+                 SELECT (jsonb_populate_record(s.e, jsonb_build_object(
+                     'id', gen_random_uuid(), 'candidate_id', n.candidate,
+                     'application_id', n.application, 'resume_parse_id', n.parse))).*
+                 FROM n, source s RETURNING 1
+             )
+             SELECT count(*) FROM e",
+            inserts.join(", ")
+        ),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_fan_out_goes_on_after_its_last_batch_and_stops_for_a_newer_save() {
+    let f = Scored::new().await;
+    copy_evaluated(&f.app.pool, 1198).await;
+    f.call(
+        "PUT",
+        "match-settings",
+        Some(settings(50, 50, 0, Value::Null)),
+    )
+    .await;
+    let task = f.rescores().await[0];
+
+    // Killed in its third batch, then replayed.
+    f.queue.allow_rescores(Some(1000));
+    assert!(enqueue_fanout(&f.jobs, task).await.is_err());
+    assert_eq!(f.queue.take_rescored_applications().len(), 1000);
+    f.queue.allow_rescores(None);
+    enqueue_fanout(&f.jobs, task).await.expect("the replay");
+    assert_eq!(f.queue.take_rescored_applications().len(), 200);
+    enqueue_fanout(&f.jobs, task)
+        .await
+        .expect("a second replay");
+    assert!(f.queue.take_rescored_applications().is_empty());
+
+    // A newer save ends the older run where it stands.
+    f.call(
+        "PUT",
+        "match-settings",
+        Some(settings(60, 40, 0, Value::Null)),
+    )
+    .await;
+    let older = f.rescores().await[1];
+    f.queue.allow_rescores(Some(500));
+    assert!(enqueue_fanout(&f.jobs, older).await.is_err());
+    f.queue.take_rescored_applications();
+    f.queue.allow_rescores(None);
+    f.call(
+        "PUT",
+        "match-settings",
+        Some(settings(70, 30, 0, Value::Null)),
+    )
+    .await;
+    enqueue_fanout(&f.jobs, older).await.expect("the old task");
+    assert!(f.queue.take_rescored_applications().is_empty());
+    let untouched = "SELECT count(*) FROM job_rescore_runs WHERE cursor IS NULL";
+    assert_eq!(f.number(untouched).await, 1);
 }
 
 /// An open job with two criteria and two applications, each with a consented, parsed resume.

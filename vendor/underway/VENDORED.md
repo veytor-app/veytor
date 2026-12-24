@@ -27,6 +27,8 @@ These annotations preserve the existing lifetime inference. The crate is exclude
 
 `src/worker.rs` exposes `current_task_id()` through a Tokio task-local scoped to the execution future. The scheduler reuses its serialized job ID across firings. Privacy sweeps need the queue row ID to persist one cutoff per firing across retries without changing payloads.
 
+`Queue::enqueue_if_absent` (in `src/queue.rs`) and `Job::enqueue_if_absent_using` (in `src/job.rs`) enqueue under a per-call concurrency key and write nothing when a pending or running task holds it (ADR 0011 section 5). The upstream enqueue takes the key from the task and fails on a duplicate, which aborts the caller's transaction.
+
 ## Why
 
 `runtime-tokio-rustls` turns on SQLx's `tls-rustls-ring`, which uses the bundled `webpki-roots` certificate store. Cargo features only add up, so our crates cannot turn it off. With both that store and our `tls-rustls-ring-native-roots` on, SQLx trusts the bundled store as well as the operating system's roots. Veytor trusts only the operating system's roots, so TLS must come only from the SQLx features in the root `Cargo.toml`. This change also keeps `webpki-roots` (`CDLA-Permissive-2.0`) out of the dependency tree.
