@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 
 import { TriangleAlert } from "lucide-react";
@@ -92,7 +92,8 @@ function DashboardView({
 }) {
   const { t } = useTranslation();
   const formatDateTime = useFormatDateTime();
-  const query = useQuery(dashboardQuery(user, dashboard, search));
+  // A filter change keeps the old widgets until the new ones arrive, so the focused control stays.
+  const query = useQuery({ ...dashboardQuery(user, dashboard, search), placeholderData: keepPreviousData });
   const [drilling, setDrilling] = useState<OpenDrilldown | null>(null);
   const { data, error } = query;
   // A permission or a job that is gone must not leave its numbers on the screen.
@@ -113,7 +114,11 @@ function DashboardView({
           <UnitFilter search={search} change={change} />
         )}
         {dashboard === "jobs_funnel" && jobs ? <JobFilter search={search} change={change} jobs={jobs.rows} /> : null}
-        {shown ? (
+        {query.isPlaceholderData ? (
+          <p role="status" className="text-muted-foreground ml-auto py-1 text-xs" data-testid="analytics-updating">
+            {t("analytics.loading")}
+          </p>
+        ) : shown ? (
           <p className="text-muted-foreground ml-auto py-1 text-xs" data-testid="analytics-updated">
             {t("analytics.updatedAt")}{" "}
             <time dateTime={shown.as_of} className={MONO_CLASSES} {...USER_CONTENT}>
@@ -158,14 +163,18 @@ function DashboardView({
         </div>
       ) : null}
       {shown ? (
-        <Widgets
-          dashboard={shown}
-          selectJob={(job) => change({ ...search, job })}
-          drill={(widget) =>
-            ({ opener, ...request }) =>
-              setDrilling({ dashboard, widget, ...request, period: shown.period, opener })
-            }
-        />
+        <div aria-busy={query.isPlaceholderData}>
+          <Widgets
+            dashboard={shown}
+            selectJob={(job) => change({ ...search, job })}
+            drill={(widget) =>
+              ({ opener, ...request }) => {
+                // The old numbers belong to the old filters, so they list nothing.
+                if (query.isPlaceholderData) return;
+                setDrilling({ dashboard, widget, ...request, period: shown.period, opener });
+              }}
+          />
+        </div>
       ) : null}
       {drilling ? (
         <DrilldownDialog

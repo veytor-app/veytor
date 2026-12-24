@@ -66,14 +66,8 @@ export function PeriodPicker({ search, change }: { search: AnalyticsSearch; chan
         </Button>
       </fieldset>
       {custom || editing ? (
-        <CustomRange
-          key={`${range.from}:${range.to}`}
-          range={range}
-          apply={(from, to) => {
-            setEditing(false);
-            change({ ...search, period: undefined, from, to });
-          }}
-        />
+        // `editing` stays set on Apply: the URL changes later, and the form must not unmount in between.
+        <CustomRange range={range} apply={(from, to) => change({ ...search, period: undefined, from, to })} />
       ) : null}
     </div>
   );
@@ -90,6 +84,14 @@ function CustomRange({
   const [from, setFrom] = useState(range.from);
   const [to, setTo] = useState(range.to);
   const [submitted, setSubmitted] = useState(false);
+  // A new range from the URL resets the fields. A remount would drop the focus.
+  const [shownRange, setShownRange] = useState(range);
+  if (range.from !== shownRange.from || range.to !== shownRange.to) {
+    setShownRange(range);
+    setFrom(range.from);
+    setTo(range.to);
+    setSubmitted(false);
+  }
   const problem = periodProblem(from, to);
   function submit(event: FormEvent) {
     event.preventDefault();

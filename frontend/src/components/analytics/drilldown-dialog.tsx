@@ -134,7 +134,8 @@ export function DrilldownDialog({
               testId="analytics-drilldown-error"
               message={t("analytics.listFailed")}
               retryLabel={t("analytics.retry")}
-              onRetry={() => void (items.length > 0 ? query.fetchNextPage() : query.refetch())}
+              // Only a failed next page is asked for again: after a failed re-read, the pages are all old.
+              onRetry={() => void (query.isFetchNextPageError ? query.fetchNextPage() : query.refetch())}
             />
           ) : null}
           {query.data && items.length === 0 ? (
