@@ -1,7 +1,7 @@
 //! ATS-002 S2 AC 5, consent and privacy spec §4 and §7.1, in the Enterprise build: on the
 //! candidate list and the candidate read, a `client_reviewer` of an external-client unit sees
 //! each candidate's full name shortened to the given name and the last name's initial, and
-//! `email`, `phone`, `tax_id` and `linkedin_url` as `null`, listed in `masked_fields`; owners, admins, recruiters, and
+//! `email`, `phone`, `tax_id`, `linkedin_url` and `postal_code` as `null`, listed in `masked_fields`; owners, admins, recruiters, and
 //! hiring managers of the same unit see every value with `masked_fields` empty. The unmasked
 //! values appear in no response body the reviewer receives and in no log line.
 //!
@@ -112,7 +112,10 @@ async fn a_client_reviewer_sees_shortened_names_and_no_contact_details() {
                 "POST",
                 &list,
                 Some(&recruiter),
-                json!({ "full_name": full_name, "email": email, "phone": phone }),
+                json!({
+                    "full_name": full_name, "email": email, "phone": phone,
+                    "postal_code": "PSTL 12",
+                }),
             )
             .await;
         assert_eq!(created.status, 201, "{}", created.text);
@@ -156,9 +159,10 @@ async fn a_client_reviewer_sees_shortened_names_and_no_contact_details() {
         assert_eq!(candidate["full_name"], shortened, "{candidate}");
         assert_eq!(candidate["email"], Value::Null, "{candidate}");
         assert_eq!(candidate["phone"], Value::Null, "{candidate}");
+        assert_eq!(candidate["postal_code"], Value::Null, "{candidate}");
         assert_eq!(
             candidate["masked_fields"],
-            json!(["email", "phone", "tax_id", "linkedin_url"]),
+            json!(["email", "phone", "tax_id", "linkedin_url", "postal_code"]),
             "{candidate}"
         );
     }
@@ -178,7 +182,7 @@ async fn a_client_reviewer_sees_shortened_names_and_no_contact_details() {
     assert_eq!(seen_by_reviewer.json["full_name"], Value::Null);
     assert_eq!(
         seen_by_reviewer.json["masked_fields"],
-        json!(["email", "phone", "tax_id", "linkedin_url"])
+        json!(["email", "phone", "tax_id", "linkedin_url", "postal_code"])
     );
     let seen_by_owner = app
         .send("GET", &anonymized, Some(&app.owner_session), Value::Null)
@@ -199,6 +203,7 @@ async fn a_client_reviewer_sees_shortened_names_and_no_contact_details() {
     reviewer_bodies.push(refused.text);
 
     for body in &reviewer_bodies {
+        assert!(!body.contains("PSTL 12"), "{body}");
         for (_, _, email, phone) in CANDIDATES {
             assert!(!body.contains(email), "{body}");
             if let Some(phone) = phone {

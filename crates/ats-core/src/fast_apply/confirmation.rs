@@ -688,6 +688,7 @@ impl Confirming<'_> {
             tax_id: None,
             linkedin_url: None,
             country,
+            postal_code: None,
             locale: submission.locale,
         };
         repo::candidates::create(

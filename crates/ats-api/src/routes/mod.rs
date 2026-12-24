@@ -12,6 +12,7 @@ pub mod career_site;
 pub mod code_channel;
 pub mod compliance_exports;
 pub mod countries;
+pub(crate) mod distance;
 pub mod erasure;
 pub mod fast_apply;
 pub mod files;

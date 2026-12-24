@@ -1008,6 +1008,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "phone": "+14155550123",
 <   "phone_enrolled_at": null,
 <   "phone_revision": 0,
+<   "postal_code": null,
 <   "privacy_notice": {
 <     "at": null,
 <     "due_at": "<timestamp>",
@@ -1084,6 +1085,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "phone": "+14155550188",
 <   "phone_enrolled_at": null,
 <   "phone_revision": 0,
+<   "postal_code": null,
 <   "privacy_notice": {
 <     "at": null,
 <     "due_at": "<timestamp>",
@@ -1243,6 +1245,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <       "phone": "+14155550188",
 <       "phone_enrolled_at": null,
 <       "phone_revision": 0,
+<       "postal_code": null,
 <       "privacy_notice": {
 <         "at": null,
 <         "due_at": "<timestamp>",
@@ -1285,6 +1288,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <       "phone": "+14155550123",
 <       "phone_enrolled_at": null,
 <       "phone_revision": 0,
+<       "postal_code": null,
 <       "privacy_notice": {
 <         "at": "<timestamp>",
 <         "due_at": "<timestamp>",
@@ -1336,6 +1340,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "phone": "+14155550123",
 <   "phone_enrolled_at": null,
 <   "phone_revision": 0,
+<   "postal_code": null,
 <   "privacy_notice": {
 <     "at": "<timestamp>",
 <     "due_at": "<timestamp>",
@@ -1389,6 +1394,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "phone": null,
 <   "phone_enrolled_at": null,
 <   "phone_revision": 1,
+<   "postal_code": null,
 <   "privacy_notice": {
 <     "at": "<timestamp>",
 <     "due_at": "<timestamp>",
@@ -1442,6 +1448,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "phone": "+5511987654321",
 <   "phone_enrolled_at": null,
 <   "phone_revision": 0,
+<   "postal_code": null,
 <   "privacy_notice": {
 <     "at": null,
 <     "due_at": "<timestamp>",
@@ -1492,6 +1499,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <       "phone": "+5511987654321",
 <       "phone_enrolled_at": null,
 <       "phone_revision": 0,
+<       "postal_code": null,
 <       "privacy_notice": {
 <         "at": "<timestamp>",
 <         "due_at": "<timestamp>",
@@ -2016,6 +2024,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "location": {
 <     "city": null,
 <     "country_code": "US",
+<     "postal_code": null,
 <     "subdivision_code": null
 <   },
 <   "opened_at": null,
@@ -2198,6 +2207,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "phone": null,
 <   "phone_enrolled_at": null,
 <   "phone_revision": 0,
+<   "postal_code": null,
 <   "privacy_notice": {
 <     "at": null,
 <     "due_at": "<timestamp>",
@@ -2550,6 +2560,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     "linkedin_url": null,
 <     "locale": "en-US",
 <     "phone": null,
+<     "postal_code": null,
 <     "retention_until": "<timestamp>",
 <     "tax_id": null
 <   },
@@ -2623,6 +2634,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     "linkedin_url": null,
 <     "locale": "en-US",
 <     "phone": null,
+<     "postal_code": null,
 <     "retention_until": "<timestamp>",
 <     "tax_id": null
 <   },
@@ -2798,6 +2810,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "phone": null,
 <   "phone_enrolled_at": null,
 <   "phone_revision": 0,
+<   "postal_code": null,
 <   "privacy_notice": {
 <     "at": null,
 <     "due_at": "<timestamp>",
@@ -3128,6 +3141,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "location": {
 <     "city": null,
 <     "country_code": "US",
+<     "postal_code": null,
 <     "subdivision_code": "US-TX"
 <   },
 <   "opened_at": null,
@@ -3197,6 +3211,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "location": {
 <     "city": null,
 <     "country_code": "US",
+<     "postal_code": null,
 <     "subdivision_code": "US-TX"
 <   },
 <   "opened_at": null,
@@ -3266,6 +3281,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "location": {
 <     "city": null,
 <     "country_code": "US",
+<     "postal_code": null,
 <     "subdivision_code": "US-TX"
 <   },
 <   "opened_at": null,
@@ -3345,6 +3361,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "location": {
 <     "city": null,
 <     "country_code": "US",
+<     "postal_code": null,
 <     "subdivision_code": "US-TX"
 <   },
 <   "opened_at": "<timestamp>",
@@ -3520,6 +3537,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   },
 <   "confirmed_after_move": false,
 <   "created_at": "<timestamp>",
+<   "distance": null,
 <   "history": [
 <     {
 <       "bulk_move_id": null,
@@ -3536,6 +3554,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "id": "<id-68>",
 <   "intake": null,
 <   "job_id": "<id-56>",
+<   "masked_fields": [],
 <   "scorecards": {
 <     "requested": 0,
 <     "submitted": 0
@@ -3672,6 +3691,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   },
 <   "confirmed_after_move": false,
 <   "created_at": "<timestamp>",
+<   "distance": null,
 <   "history": [
 <     {
 <       "bulk_move_id": null,
@@ -3699,6 +3719,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "id": "<id-68>",
 <   "intake": null,
 <   "job_id": "<id-56>",
+<   "masked_fields": [],
 <   "scorecards": {
 <     "requested": 0,
 <     "submitted": 0
@@ -4438,6 +4459,13 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <             },
 <             "location_country_code": {
 <               "description": "ISO 3166-1 alpha-2, uppercase. Default: the business unit's country.",
+<               "type": [
+<                 "string",
+<                 "null"
+<               ]
+<             },
+<             "location_postal_code": {
+<               "description": "A postal code of `location_country_code`, stored in its pack's form.",
 <               "type": [
 <                 "string",
 <                 "null"

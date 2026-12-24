@@ -1684,6 +1684,13 @@
             "format": "int32",
             "type": "integer"
           },
+          "postal_code": {
+            "description": "In the form of the pack of the country of residence. `null` when not given, once\nanonymized, or when masked for the caller (listed in `masked_fields`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "privacy_notice": {
             "oneOf": [
               {
@@ -3801,6 +3808,13 @@
               "null"
             ]
           },
+          "postal_code": {
+            "description": "A postal code of `country_code`, else of the unit's country, stored in that pack's form.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "tax_id": {
             "oneOf": [
               {
@@ -3916,6 +3930,13 @@
           },
           "location_country_code": {
             "description": "ISO 3166-1 alpha-2, uppercase. Default: the business unit's country.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "location_postal_code": {
+            "description": "A postal code of `location_country_code`, stored in its pack's form.",
             "type": [
               "string",
               "null"
@@ -4963,6 +4984,12 @@
             "type": "string"
           },
           "phone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "postal_code": {
             "type": [
               "string",
               "null"
@@ -6510,7 +6537,7 @@
             "$ref": "#/components/schemas/JobLanguageName"
           },
           "location": {
-            "$ref": "#/components/schemas/LocationBody"
+            "$ref": "#/components/schemas/JobLocationBody"
           },
           "opened_at": {
             "description": "The latest approval.",
@@ -6665,6 +6692,26 @@
           "items"
         ],
         "type": "object"
+      },
+      "JobLocationBody": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/LocationBody"
+          },
+          {
+            "properties": {
+              "postal_code": {
+                "description": "In the form of the country's pack; `null` when not given.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "type": "object"
+          }
+        ],
+        "description": "Where the person will work, as staff read it: with the postal code distances are measured to."
       },
       "JobMatchSettings": {
         "description": "The stored settings with what \"How this score works\" shows.",
@@ -8383,6 +8430,17 @@
                 },
                 "type": "array"
               },
+              "distance": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Distance",
+                    "description": "From the candidate to the job, in the business unit's distance unit. Null for a remote\njob, a missing or unknown postal code, or when masked for the caller (listed in\n`masked_fields`). It is shown, never scored."
+                  }
+                ]
+              },
               "history": {
                 "description": "Most recent transition first.",
                 "items": {
@@ -8400,12 +8458,20 @@
                     "description": "Null for an application without submissions."
                   }
                 ]
+              },
+              "masked_fields": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
               }
             },
             "required": [
               "history",
               "automation_runs",
-              "intake"
+              "intake",
+              "distance",
+              "masked_fields"
             ],
             "type": "object"
           }
@@ -13340,6 +13406,13 @@
             "description": "The country a national `phone` of this request is read in. Not stored.",
             "type": "string"
           },
+          "postal_code": {
+            "description": "`null` removes the postal code. A missing member keeps the one on file.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "tax_id": {
             "oneOf": [
               {
@@ -13433,6 +13506,13 @@
           "location_country_code": {
             "description": "A change keeps the contract type and the subdivision only if they belong to the new\ncountry, unless the same request changes them too.",
             "type": "string"
+          },
+          "location_postal_code": {
+            "description": "`null` clears the postal code.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "location_subdivision_code": {
             "type": [
@@ -20199,7 +20279,7 @@
                 }
               }
             },
-            "description": "Validation Failed. Codes: `title.invalid_length`, `title.control_characters`, `location_country_code.unknown`, `location_subdivision_code.unknown`, `location_subdivision_code.not_in_country`, `location_city.invalid_length`, `location_city.control_characters`, `department.invalid_length`, `department.control_characters`, `contract_type.not_in_pack`, `currency.unknown`, `salary.incomplete`, `salary.out_of_range`, `salary.min_above_max`, `salary_period.required`, `salary_period.without_salary`, `description.too_long`, `description.control_characters`, `requirements.too_many`, `requirements.weights_sum`, `criterion.duplicate_id`, `criterion.name_invalid_length`, `criterion.name_control_characters`, `criterion.description_too_long`, `criterion.description_control_characters`, `criterion.weight_out_of_range`, `knockout_questions.too_many`, `knockout_question.duplicate_id`, `knockout_question.invalid_length`, `knockout_question.control_characters`, `scorecard.too_many`, `scorecard_attribute.duplicate_id`, `scorecard_attribute.name_invalid_length`, `scorecard_attribute.name_control_characters`, `scorecard_attribute.description_too_long`, `scorecard_attribute.description_control_characters`, `scorecard_attribute.unknown_criterion`, `autopilot_mode.unavailable`, `openings.count`, `opening.target_start_date_invalid`, `opening.unknown_id`; or a field is missing, unknown, or of the wrong type."
+            "description": "Validation Failed. Codes: `title.invalid_length`, `title.control_characters`, `location_country_code.unknown`, `location_subdivision_code.unknown`, `location_subdivision_code.not_in_country`, `location_city.invalid_length`, `location_city.control_characters`, `postal_code.invalid`, `department.invalid_length`, `department.control_characters`, `contract_type.not_in_pack`, `currency.unknown`, `salary.incomplete`, `salary.out_of_range`, `salary.min_above_max`, `salary_period.required`, `salary_period.without_salary`, `description.too_long`, `description.control_characters`, `requirements.too_many`, `requirements.weights_sum`, `criterion.duplicate_id`, `criterion.name_invalid_length`, `criterion.name_control_characters`, `criterion.description_too_long`, `criterion.description_control_characters`, `criterion.weight_out_of_range`, `knockout_questions.too_many`, `knockout_question.duplicate_id`, `knockout_question.invalid_length`, `knockout_question.control_characters`, `scorecard.too_many`, `scorecard_attribute.duplicate_id`, `scorecard_attribute.name_invalid_length`, `scorecard_attribute.name_control_characters`, `scorecard_attribute.description_too_long`, `scorecard_attribute.description_control_characters`, `scorecard_attribute.unknown_criterion`, `autopilot_mode.unavailable`, `openings.count`, `opening.target_start_date_invalid`, `opening.unknown_id`; or a field is missing, unknown, or of the wrong type."
           },
           "500": {
             "content": {

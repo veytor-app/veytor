@@ -480,6 +480,7 @@ pub enum CandidateField {
     Locale,
     TaxId,
     LinkedinUrl,
+    PostalCode,
 }
 
 /// How the person was told, outside Veytor, that the privacy notice was given: the closed values
@@ -581,6 +582,7 @@ impl CandidateField {
             Self::Locale => "locale",
             Self::TaxId => "tax_id",
             Self::LinkedinUrl => "linkedin_url",
+            Self::PostalCode => "postal_code",
         }
     }
 }
