@@ -44,6 +44,15 @@ pub struct TalentSettings {
     pub repair_batch: u32,
 }
 
+impl std::fmt::Debug for TalentSettings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TalentSettings")
+            .field("embeds", &self.ai.is_some())
+            .field("repair_batch", &self.repair_batch)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Default for TalentSettings {
     fn default() -> Self {
         Self {
