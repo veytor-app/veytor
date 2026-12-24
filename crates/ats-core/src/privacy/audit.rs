@@ -166,6 +166,11 @@ pub enum AuditAction {
     CandidateDocumentDownloaded,
     CandidateDocumentUploaded,
     ApplicationResumeDocumentSelected,
+    /// A mailed-in message was stored for review (resume matching spec §7.4).
+    InboundEmailReceived,
+    InboundEmailRefused,
+    /// A person accepted or rejected a `pending_review` document.
+    CandidateDocumentReviewed,
     /// A user created an MCP key (MCP spec §7.3).
     McpKeyCreated,
     /// An MCP key was revoked: by its user, an administrator, or an account recovery.
@@ -182,7 +187,7 @@ pub enum AuditAction {
 }
 
 impl AuditAction {
-    pub const ALL: [Self; 96] = [
+    pub const ALL: [Self; 99] = [
         Self::ScreeningCancelled,
         Self::ScreeningRecipientConfirmed,
         Self::CandidateCreated,
@@ -271,6 +276,9 @@ impl AuditAction {
         Self::CandidateDocumentDownloaded,
         Self::CandidateDocumentUploaded,
         Self::ApplicationResumeDocumentSelected,
+        Self::InboundEmailReceived,
+        Self::InboundEmailRefused,
+        Self::CandidateDocumentReviewed,
         Self::McpKeyCreated,
         Self::McpKeyRevoked,
         Self::WebhookEndpointCreated,
@@ -372,6 +380,9 @@ impl AuditAction {
             Self::CandidateDocumentDownloaded => "candidate_document.downloaded",
             Self::CandidateDocumentUploaded => "candidate_document.uploaded",
             Self::ApplicationResumeDocumentSelected => "application.resume_document_selected",
+            Self::InboundEmailReceived => "inbound_email.received",
+            Self::InboundEmailRefused => "inbound_email.refused",
+            Self::CandidateDocumentReviewed => "candidate_document.reviewed",
             Self::McpKeyCreated => "mcp_key.created",
             Self::McpKeyRevoked => "mcp_key.revoked",
             Self::WebhookEndpointCreated => "webhook_endpoint.created",
@@ -560,7 +571,7 @@ pub enum ReceivedVia {
 }
 
 impl ReceivedVia {
-    pub const ALL: [Self; 4] = [Self::InPerson, Self::PhoneCall, Self::Letter, Self::Other];
+    pub const ALL: [Self; 99] = [Self::InPerson, Self::PhoneCall, Self::Letter, Self::Other];
 
     pub fn as_str(self) -> &'static str {
         match self {
@@ -1171,6 +1182,24 @@ pub enum AuditEvent {
     CandidateDocumentUploaded {
         document_id: Uuid,
     },
+    /// A mailed-in message was stored for review. IDs and the relay's result, never the sender.
+    InboundEmailReceived {
+        receipt_id: Uuid,
+        job_id: Option<JobId>,
+        document_ids: Vec<Uuid>,
+        /// The relay reported an aligned DMARC pass.
+        relay_verified: bool,
+    },
+    /// A mailed-in message was refused: the reason code and nothing else.
+    InboundEmailRefused {
+        reason: &'static str,
+    },
+    CandidateDocumentReviewed {
+        document_id: Uuid,
+        decision: &'static str,
+        /// The application an accept created or linked.
+        application_id: Option<Uuid>,
+    },
     /// Staff chose the resume document of an application.
     ApplicationResumeDocumentSelected {
         application_id: Uuid,
@@ -1331,6 +1360,9 @@ impl AuditEvent {
             Self::ApplicationResumeDocumentSelected { .. } => {
                 AuditAction::ApplicationResumeDocumentSelected
             }
+            Self::InboundEmailReceived { .. } => AuditAction::InboundEmailReceived,
+            Self::InboundEmailRefused { .. } => AuditAction::InboundEmailRefused,
+            Self::CandidateDocumentReviewed { .. } => AuditAction::CandidateDocumentReviewed,
             Self::McpKeyCreated { .. } => AuditAction::McpKeyCreated,
             Self::McpKeyRevoked { .. } => AuditAction::McpKeyRevoked,
         }
@@ -1836,6 +1868,28 @@ impl AuditEvent {
                 application_id,
                 document_id,
             } => json!({ "application_id": application_id, "document_id": document_id }),
+            Self::InboundEmailReceived {
+                receipt_id,
+                job_id,
+                document_ids,
+                relay_verified,
+            } => json!({
+                "receipt_id": receipt_id,
+                "job_id": job_id,
+                "document_ids": document_ids,
+                "review_status": "pending_review",
+                "dmarc": relay_verified.then_some("pass"),
+            }),
+            Self::InboundEmailRefused { reason } => json!({ "reason": reason }),
+            Self::CandidateDocumentReviewed {
+                document_id,
+                decision,
+                application_id,
+            } => json!({
+                "document_id": document_id,
+                "decision": decision,
+                "application_id": application_id,
+            }),
             Self::CodeChannelCeilingChanged { previous, ceiling } => {
                 json!({ "previous": previous, "ceiling": ceiling })
             }

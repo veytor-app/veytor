@@ -542,7 +542,12 @@ impl AuthContext {
                 api_key_id: key.api_key_id,
                 grant: key.grant,
             },
-            permissions: Permissions::for_api_key(&key.grant),
+            // Decided here, so no route can give a relay key a permission (ADR 0016 A7).
+            permissions: if key.inbound_email_relay {
+                Permissions::none()
+            } else {
+                Permissions::for_api_key(&key.grant)
+            },
             memberships,
             session_id: None,
             credential: Credential::ApiKey(key),
@@ -665,6 +670,45 @@ impl FromRequestParts<AppState> for AuthContext {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
+        let ctx = AuthContext::authenticate(parts, state).await?;
+        ctx.refuse_relay_key()?;
+        Ok(ctx)
+    }
+}
+
+impl AuthContext {
+    /// The unit whose inbound relay key authenticated the request.
+    pub(crate) fn relay_key_unit(&self) -> Option<BusinessUnitId> {
+        match (&self.credential, &self.principal) {
+            (
+                Credential::ApiKey(key),
+                Principal::ApiKey {
+                    grant:
+                        ApiKeyGrant::BusinessUnit {
+                            business_unit_id, ..
+                        },
+                    ..
+                },
+            ) if key.inbound_email_relay => Some(*business_unit_id),
+            _ => None,
+        }
+    }
+
+    /// `403 forbidden` for the inbound relay key, which reaches one operation only, also where
+    /// that operation asks for no permission.
+    fn refuse_relay_key(&self) -> Result<(), ApiError> {
+        match &self.credential {
+            Credential::ApiKey(key) if key.inbound_email_relay => Err(ApiError::Forbidden),
+            _ => Ok(()),
+        }
+    }
+
+    /// Authentication alone, the inbound relay key included. Only the inbound email route
+    /// takes this instead of the extractor.
+    pub(crate) async fn authenticate(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, ApiError> {
         if parts.headers.contains_key(AUTHORIZATION) {
             // Step 3 (§7.1): a Bearer header that does not authenticate a valid key — an
             // unknown, revoked, or expired key, a stored grant outside §5.5, a key with a
@@ -738,10 +782,12 @@ impl FromRequestParts<AppState> for DeferredSession {
             let key = presented_bearer(parts, state)
                 .await?
                 .ok_or(ApiError::Unauthenticated)?;
-            return Ok(Self({
+            let ctx = {
                 let license = state.license_status(key.organization_id());
                 AuthContext::for_api_key(key, state.pool.clone(), license)
-            }));
+            };
+            ctx.refuse_relay_key()?;
+            return Ok(Self(ctx));
         }
         let Some(token) = session_token(&parts.headers) else {
             return Err(ApiError::Unauthenticated);
@@ -908,6 +954,7 @@ mod tests {
             api_key_id: ApiKeyId::new(),
             grant: ApiKeyGrant::OrganizationAdmin,
             created_by: user,
+            inbound_email_relay: false,
         };
         let key_context = AuthContext::for_api_key(
             key,

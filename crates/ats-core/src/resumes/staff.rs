@@ -125,6 +125,8 @@ pub struct NewDocument<'a> {
     pub application: Option<Uuid>,
     pub channel: DocumentChannel,
     pub review_status: ReviewStatus,
+    /// The proof digest of the address a mailed-in document came under, and of no other.
+    pub sender_key_digest: Option<&'a [u8; 32]>,
     pub orphan_id: Uuid,
     pub object_key: &'a ObjectKey,
     pub content_kind: DocumentContentKind,
@@ -150,9 +152,10 @@ impl From<sqlx::Error> for UploadError {
 
 const INSERT_DOCUMENT: &str = "INSERT INTO candidate_documents
     (id, organization_id, business_unit_id, candidate_id, application_id, kind, object_key,
-     content_kind, size_bytes, sha256, file_name, channel, review_status, created_at)
+     content_kind, size_bytes, sha256, file_name, channel, review_status, created_at,
+     sender_key_digest)
 VALUES ($4, $1, $2, $3, $5, 'resume', $6, $7, $8, $9, $10, $11, $12,
-    to_timestamp($13::float8 / 1000000))";
+    to_timestamp($13::float8 / 1000000), $14)";
 
 /// Takes the staged object over from its orphan row, stores the document, and inserts its parse
 /// when it is eligible. The caller holds the candidate's row.
@@ -189,6 +192,7 @@ pub async fn add_document(
         .bind(new.channel.as_str())
         .bind(new.review_status.as_str())
         .bind(micros(now) as f64)
+        .bind(new.sender_key_digest.map(|digest| &digest[..]))
         .execute(tx.conn())
         .await?;
     sqlx::query(&tenant_sql(
