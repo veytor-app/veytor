@@ -3,6 +3,10 @@
 //! Every statement binds `$1` organization, `$2` units, `$3` the period start, `$4` the instant
 //! after the period, `$5` `as_of`, and, for the cohort and the fills, `$6` a job or `NULL`. No
 //! statement reads the database clock (ADR 0021 A1).
+//!
+//! The instants are bound as integer microseconds and written `to_timestamp($n::float8 /
+//! 1000000)`. That is immutable, so it is a constant of the plan; a text parameter cast to
+//! `timestamptz` is converted again for every row.
 
 /// The stages of the units (and of the job `$6`), each with the furthest default stage key at or
 /// before it as a rank (`applied` 1 to `offer` 4, `hired` 5). Opens a `WITH` list and ends
@@ -46,8 +50,8 @@ macro_rules! moves {
     CROSS JOIN LATERAL (
         SELECT application_id, from_stage_id, moved_at FROM stage_transitions
         WHERE /*tenant*/organization_id = $1 AND business_unit_id = s.business_unit_id
-          AND to_stage_id = s.id AND moved_at >= $3::text::timestamptz
-          AND moved_at <= $5::text::timestamptz
+          AND to_stage_id = s.id AND moved_at >= to_timestamp($3::float8 / 1000000)
+          AND moved_at <= to_timestamp($5::float8 / 1000000)
         OFFSET 0
     ) t
 )"
@@ -55,11 +59,29 @@ macro_rules! moves {
     };
 }
 
+/// The `reached` entry of a `WITH` list after `stages`: the furthest rank of the applications that
+/// got to rank 3 (interview) or above since the period began; join it with a `LEFT JOIN`.
+macro_rules! reached {
+    () => {
+        r"reached AS (
+    SELECT t.application_id, max(s.rank) AS rank
+    FROM stages s
+    CROSS JOIN LATERAL (
+        SELECT application_id FROM stage_transitions
+        WHERE /*tenant*/organization_id = $1 AND business_unit_id = s.business_unit_id
+          AND to_stage_id = s.id AND moved_at >= to_timestamp($3::float8 / 1000000)
+          AND moved_at <= to_timestamp($5::float8 / 1000000)
+        OFFSET 0
+    ) t
+    WHERE s.rank >= 3
+    GROUP BY t.application_id
+)"
+    };
+}
+
 /// The cohort of a statement that tests only interview or a hire: the `stages`, `created` and
 /// `reached` entries of a `WITH` list. `created` has one row per application, its creation
-/// transition (ADR 0021 A1), so nothing groups the whole cohort. `reached` has the furthest rank
-/// of the applications that got to rank 3 or above; join it with a `LEFT JOIN`. Ends after the
-/// `reached` entry.
+/// transition (ADR 0021 A1), so nothing groups the whole cohort. Ends after the `reached` entry.
 macro_rules! created_and_reached {
     () => {
         concat!(
@@ -70,24 +92,14 @@ macro_rules! created_and_reached {
     CROSS JOIN LATERAL (
         SELECT application_id FROM stage_transitions
         WHERE /*tenant*/organization_id = $1 AND business_unit_id = s.business_unit_id
-          AND to_stage_id = s.id AND moved_at >= $3::text::timestamptz
-          AND moved_at < $4::text::timestamptz AND moved_at <= $5::text::timestamptz
+          AND to_stage_id = s.id AND moved_at >= to_timestamp($3::float8 / 1000000)
+          AND moved_at < to_timestamp($4::float8 / 1000000)
+          AND moved_at <= to_timestamp($5::float8 / 1000000)
           AND from_stage_id IS NULL
         OFFSET 0
     ) t
-), reached AS (
-    SELECT t.application_id, max(s.rank) AS rank
-    FROM stages s
-    CROSS JOIN LATERAL (
-        SELECT application_id FROM stage_transitions
-        WHERE /*tenant*/organization_id = $1 AND business_unit_id = s.business_unit_id
-          AND to_stage_id = s.id AND moved_at >= $3::text::timestamptz
-          AND moved_at <= $5::text::timestamptz
-        OFFSET 0
-    ) t
-    WHERE s.rank >= 3
-    GROUP BY t.application_id
-)"
+), ",
+            crate::analytics::sql::reached!()
         )
     };
 }
@@ -110,7 +122,7 @@ macro_rules! cohort {
            max(rank) AS rank
     FROM moves
     GROUP BY application_id, business_unit_id, job_id
-    HAVING min(moved_at) FILTER (WHERE from_stage_id IS NULL) < $4::text::timestamptz
+    HAVING min(moved_at) FILTER (WHERE from_stage_id IS NULL) < to_timestamp($4::float8 / 1000000)
 )"
         )
     };
@@ -125,14 +137,14 @@ macro_rules! hires {
     CROSS JOIN LATERAL (
         SELECT application_id, moved_at FROM stage_transitions
         WHERE /*tenant*/organization_id = $1 AND business_unit_id = s.business_unit_id
-          AND to_stage_id = s.id AND moved_at < $4::text::timestamptz
-          AND moved_at <= $5::text::timestamptz
+          AND to_stage_id = s.id AND moved_at < to_timestamp($4::float8 / 1000000)
+          AND moved_at <= to_timestamp($5::float8 / 1000000)
         OFFSET 0
     ) t
     WHERE /*tenant*/s.organization_id = $1 AND s.business_unit_id = ANY($2)
       AND s.category = 'hired' AND ($6::uuid IS NULL OR s.job_id = $6)
     GROUP BY t.application_id, s.business_unit_id, s.job_id
-    HAVING min(t.moved_at) >= $3::text::timestamptz
+    HAVING min(t.moved_at) >= to_timestamp($3::float8 / 1000000)
 )"
     };
 }
@@ -154,8 +166,8 @@ macro_rules! fills {
     ) a ON true
     WHERE /*tenant*/o.organization_id = $1 AND o.business_unit_id = ANY($2)
       AND ($6::uuid IS NULL OR o.job_id = $6)
-      AND o.status = 'filled' AND o.filled_at >= $3::text::timestamptz
-      AND o.filled_at < $4::text::timestamptz AND o.filled_at <= $5::text::timestamptz
+      AND o.status = 'filled' AND o.filled_at >= to_timestamp($3::float8 / 1000000)
+      AND o.filled_at < to_timestamp($4::float8 / 1000000) AND o.filled_at <= to_timestamp($5::float8 / 1000000)
 )"
     };
 }
@@ -175,4 +187,6 @@ macro_rules! duration_in_days {
     };
 }
 
-pub(super) use {cohort, created_and_reached, duration_in_days, fills, hires, moves, stages};
+pub(super) use {
+    cohort, created_and_reached, duration_in_days, fills, hires, moves, reached, stages,
+};

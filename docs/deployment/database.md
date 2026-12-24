@@ -206,6 +206,15 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS stage_transitions_analytics_idx
     INCLUDE (application_id, from_stage_id);
 ```
 
+It also builds the partial index `candidates_anonymized_idx`, which holds the anonymized
+candidates only but blocks writes to `candidates` while it reads the table. The same applies:
+
+```sql
+CREATE INDEX CONCURRENTLY IF NOT EXISTS candidates_anonymized_idx
+    ON candidates (organization_id, business_unit_id, anonymized_at) INCLUDE (id)
+    WHERE anonymized_at IS NOT NULL;
+```
+
 The dashboards read the live tables. `ANALYTICS_STATEMENT_TIMEOUT_MS` (default `5000`, accepted
 `1000` to `30000`) is the ceiling on each of their statements; a statement that passes it
 answers a retryable `503` with `Retry-After: 5`.

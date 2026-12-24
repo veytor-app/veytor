@@ -331,8 +331,8 @@ fn moves_into(predicate: &str) -> String {
     CROSS JOIN LATERAL (
         SELECT application_id FROM stage_transitions
         WHERE /*tenant*/organization_id = $1 AND business_unit_id = s.business_unit_id
-          AND to_stage_id = s.id AND moved_at >= $3::text::timestamptz
-          AND moved_at <= $5::text::timestamptz
+          AND to_stage_id = s.id AND moved_at >= to_timestamp($3::float8 / 1000000)
+          AND moved_at <= to_timestamp($5::float8 / 1000000)
         OFFSET 0
     ) t
     WHERE {predicate}"
@@ -398,8 +398,8 @@ pub(super) fn statement(selection: &Selection, cursor: Option<Cursor>, limit: i6
         SELECT application_id, moved_at FROM stage_transitions
         WHERE /*tenant*/organization_id = $1 AND business_unit_id = s.business_unit_id
           AND to_stage_id = s.id AND from_stage_id IS NULL
-          AND moved_at >= $3::text::timestamptz AND moved_at < $4::text::timestamptz
-          AND moved_at <= $5::text::timestamptz
+          AND moved_at >= to_timestamp($3::float8 / 1000000) AND moved_at < to_timestamp($4::float8 / 1000000)
+          AND moved_at <= to_timestamp($5::float8 / 1000000)
         OFFSET 0
     ) t{filter}"
         )
@@ -419,8 +419,8 @@ pub(super) fn statement(selection: &Selection, cursor: Option<Cursor>, limit: i6
         CROSS JOIN LATERAL (
             SELECT application_id, moved_at FROM stage_transitions
             WHERE /*tenant*/organization_id = $1 AND business_unit_id = s.business_unit_id
-              AND to_stage_id = s.id AND moved_at >= $3::text::timestamptz
-              AND moved_at <= $5::text::timestamptz
+              AND to_stage_id = s.id AND moved_at >= to_timestamp($3::float8 / 1000000)
+              AND moved_at <= to_timestamp($5::float8 / 1000000)
             OFFSET 0
         ) t
         WHERE {HIRED}

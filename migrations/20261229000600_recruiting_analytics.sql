@@ -17,6 +17,11 @@ CREATE INDEX IF NOT EXISTS stage_transitions_analytics_idx
     ON stage_transitions (organization_id, business_unit_id, to_stage_id, moved_at)
     INCLUDE (application_id, from_stage_id);
 
+-- The consent counts and `anonymized` read the anonymized candidates alone, not every candidate.
+CREATE INDEX IF NOT EXISTS candidates_anonymized_idx
+    ON candidates (organization_id, business_unit_id, anonymized_at) INCLUDE (id)
+    WHERE anonymized_at IS NOT NULL;
+
 
 -- The set-based form of `talvoro_consent_active` (ADR 0012 section 5), for statements that count
 -- or list a whole organization: every (unit, candidate, purpose) whose latest ledger row

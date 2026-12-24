@@ -9,7 +9,9 @@ use sqlx::{Postgres, Row};
 use uuid::Uuid;
 
 use super::period::midnight;
-use super::sql::{cohort, created_and_reached, duration_in_days, fills, hires, moves};
+use super::sql::{
+    cohort, created_and_reached, duration_in_days, fills, hires, moves, reached, stages,
+};
 use super::{
     AnalyticsError, AnalyticsSnapshot, BreakdownRow, Decimal2, FunnelBar, MeasureUnit, MetricValue,
     Period, SeriesPoint, Widget,
@@ -65,9 +67,10 @@ pub struct DashboardRequest {
 pub(super) struct Scope {
     organization: Uuid,
     units: Vec<Uuid>,
-    from: String,
-    end: String,
-    as_of: String,
+    /// The instants in microseconds since the epoch, as the statements take them.
+    from: i64,
+    end: i64,
+    as_of: i64,
 }
 
 pub(super) type Query<'q, T> = QueryAs<'q, Postgres, T, PgArguments>;
@@ -81,9 +84,9 @@ impl Scope {
         Self {
             organization: snapshot.organization_id().as_uuid(),
             units: units.iter().map(|unit| unit.as_uuid()).collect(),
-            from: period.from_instant().to_string(),
-            end: period.end().to_string(),
-            as_of: snapshot.as_of().to_string(),
+            from: period.from_instant().as_microsecond(),
+            end: period.end().as_microsecond(),
+            as_of: snapshot.as_of().as_microsecond(),
         }
     }
 
@@ -95,14 +98,27 @@ impl Scope {
         self.units.clone()
     }
 
+    /// Binds `$1` to `$5` to a query read column by column.
+    fn bind_row<'q>(
+        &self,
+        query: sqlx::query::Query<'q, Postgres, PgArguments>,
+    ) -> sqlx::query::Query<'q, Postgres, PgArguments> {
+        query
+            .bind(self.organization)
+            .bind(self.units.clone())
+            .bind(self.from)
+            .bind(self.end)
+            .bind(self.as_of)
+    }
+
     /// Binds `$1` to `$5`.
     pub(super) fn bind<'q, T>(&self, query: Query<'q, T>) -> Query<'q, T> {
         query
             .bind(self.organization)
             .bind(self.units.clone())
-            .bind(self.from.clone())
-            .bind(self.end.clone())
-            .bind(self.as_of.clone())
+            .bind(self.from)
+            .bind(self.end)
+            .bind(self.as_of)
     }
 }
 
@@ -179,81 +195,82 @@ async fn duration(
     })
 }
 
-/// The organization funnel over the cohort: one row for the whole cohort, whose week is `NULL`,
-/// and one for every ISO week that has an application.
-pub(super) const COHORT: &str = concat!(
+/// The organization funnel over the cohort: one row.
+pub(super) const FUNNEL: &str = concat!(
     moves!(),
     r", progress AS (
-    SELECT application_id, min(moved_at) FILTER (WHERE from_stage_id IS NULL) AS created_at,
-           max(rank) AS rank
+    SELECT application_id, max(rank) AS rank
     FROM moves
     GROUP BY application_id
-    HAVING min(moved_at) FILTER (WHERE from_stage_id IS NULL) < $4::text::timestamptz
+    HAVING bool_or(from_stage_id IS NULL AND moved_at < to_timestamp($4::float8 / 1000000))
 )
-SELECT to_char(week, 'YYYY-MM-DD') AS week, r1, r2, r3, r4, r5,
+SELECT r1, r2, r3, r4, r5,
        veytor_round2(r2 * 100, r1) AS p1, veytor_round2(r3 * 100, r2) AS p2,
        veytor_round2(r4 * 100, r3) AS p3, veytor_round2(r5 * 100, r4) AS p4, received
-FROM (SELECT week, count(*) AS received,
+FROM (SELECT count(*) AS received,
              count(*) FILTER (WHERE rank >= 1) AS r1, count(*) FILTER (WHERE rank >= 2) AS r2,
              count(*) FILTER (WHERE rank >= 3) AS r3, count(*) FILTER (WHERE rank >= 4) AS r4,
              count(*) FILTER (WHERE rank >= 5) AS r5
-      FROM (SELECT rank, date_trunc('week', created_at AT TIME ZONE 'UTC') AS week
-            FROM progress) AS dated
-      GROUP BY GROUPING SETS ((week), ())) AS reached"
+      FROM progress) AS counted"
 );
 
-/// The cohort's funnel, its size, and its applications per week.
+/// The cohort by ISO week of creation. The weeks are 7-day bins from a Monday, so the text of a
+/// date is formatted once per week, not once per application.
+pub(super) const APPLICATIONS_PER_WEEK: &str = concat!(
+    stages!(),
+    r")
+SELECT to_char(week AT TIME ZONE 'UTC', 'YYYY-MM-DD'), count(*)
+FROM stages s
+CROSS JOIN LATERAL (
+    SELECT date_bin('7 days', moved_at, timestamptz '2001-01-01 00:00:00+00') AS week
+    FROM stage_transitions
+    WHERE /*tenant*/organization_id = $1 AND business_unit_id = s.business_unit_id
+      AND to_stage_id = s.id AND from_stage_id IS NULL
+      AND moved_at >= to_timestamp($3::float8 / 1000000)
+      AND moved_at < to_timestamp($4::float8 / 1000000)
+      AND moved_at <= to_timestamp($5::float8 / 1000000)
+    OFFSET 0
+) t
+GROUP BY week"
+);
+
+/// The cohort's funnel and its size.
 struct Cohort {
     funnel: Widget,
     received: i64,
-    weekly: BTreeMap<String, i64>,
 }
 
 async fn cohort_widgets(
     snapshot: &mut AnalyticsSnapshot,
     scope: &Scope,
 ) -> Result<Cohort, sqlx::Error> {
-    let rows = sqlx::query(COHORT)
-        .bind(scope.organization)
-        .bind(scope.units.clone())
-        .bind(scope.from.clone())
-        .bind(scope.end.clone())
-        .bind(scope.as_of.clone())
+    let row = scope
+        .bind_row(sqlx::query(FUNNEL))
         .bind(None::<Uuid>)
-        .fetch_all(snapshot.statement("funnel"))
+        .fetch_one(snapshot.statement("funnel"))
         .await?;
     let mut bars = Vec::with_capacity(ORGANIZATION_BARS.len());
-    let mut received = 0;
-    let mut weekly = BTreeMap::new();
-    for row in rows {
-        if let Some(week) = row.try_get::<Option<String>, _>("week")? {
-            weekly.insert(week, row.try_get("received")?);
-            continue;
-        }
-        received = row.try_get("received")?;
-        // The columns are the week, the five counts, then the four rates.
-        for (index, key) in ORGANIZATION_BARS.into_iter().enumerate() {
-            let passthrough_rate = if index + 1 < ORGANIZATION_BARS.len() {
-                decimal(row.try_get(1 + ORGANIZATION_BARS.len() + index)?)?
-            } else {
-                None
-            };
-            bars.push(FunnelBar {
-                key: key.to_owned(),
-                stage_id: None,
-                label: None,
-                reached: row.try_get(1 + index)?,
-                passthrough_rate,
-            });
-        }
+    // The columns are the five counts, the four rates, then the size of the cohort.
+    for (index, key) in ORGANIZATION_BARS.into_iter().enumerate() {
+        let passthrough_rate = if index + 1 < ORGANIZATION_BARS.len() {
+            decimal(row.try_get(ORGANIZATION_BARS.len() + index)?)?
+        } else {
+            None
+        };
+        bars.push(FunnelBar {
+            key: key.to_owned(),
+            stage_id: None,
+            label: None,
+            reached: row.try_get(index)?,
+            passthrough_rate,
+        });
     }
     Ok(Cohort {
         funnel: Widget::Funnel {
             key: "funnel".to_owned(),
             bars,
         },
-        received,
-        weekly,
+        received: row.try_get("received")?,
     })
 }
 
@@ -343,14 +360,17 @@ pub(super) const OPEN_JOBS: &str = "
 SELECT count(*) FROM jobs
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = ANY($2) AND status = 'open'";
 
-async fn hires_per_week(
+/// The counts of a statement that gives `(Monday, count)` rows.
+async fn counts_per_week(
     snapshot: &mut AnalyticsSnapshot,
     scope: &Scope,
+    key: &'static str,
+    sql: &'static str,
 ) -> Result<BTreeMap<String, i64>, sqlx::Error> {
     Ok(scope
-        .bind(sqlx::query_as::<_, (String, i64)>(HIRES_PER_WEEK))
+        .bind(sqlx::query_as::<_, (String, i64)>(sql))
         .bind(None::<Uuid>)
-        .fetch_all(snapshot.statement("hires_per_week"))
+        .fetch_all(snapshot.statement(key))
         .await?
         .into_iter()
         .collect())
@@ -403,7 +423,14 @@ async fn executive(
     let time_to_hire = duration(snapshot, scope, "time_to_hire", TIME_TO_HIRE).await?;
     let time_to_fill = duration(snapshot, scope, "time_to_fill", TIME_TO_FILL).await?;
     let cohort = cohort_widgets(snapshot, scope).await?;
-    let hired = hires_per_week(snapshot, scope).await?;
+    let applied = counts_per_week(
+        snapshot,
+        scope,
+        "applications_per_week",
+        APPLICATIONS_PER_WEEK,
+    )
+    .await?;
+    let hired = counts_per_week(snapshot, scope, "hires_per_week", HIRES_PER_WEEK).await?;
     Ok(vec![
         kpi("open_jobs", open_jobs),
         kpi("applications_received", cohort.received),
@@ -411,7 +438,7 @@ async fn executive(
         time_to_hire,
         time_to_fill,
         cohort.funnel,
-        weekly("applications_per_week", period, &cohort.weekly),
+        weekly("applications_per_week", period, &applied),
         weekly("hires_per_week", period, &hired),
     ])
 }
@@ -505,23 +532,35 @@ async fn jobs_funnel(
 }
 
 /// The cohort by source. A hired stage ranks 5 and no other stage does, so rank 5 is a hire.
+///
+/// The source is on the application, so the cohort is read there: `created_at` is the time of the
+/// creation transition (ADR 0021 A1).
 pub(super) const SOURCES: &str = concat!(
-    created_and_reached!(),
+    stages!(),
+    "), ",
+    reached!(),
     // `OFFSET 0` keeps the applications one read: the planner underestimates the cohort and would
     // look up every application by its key.
     r#"
-SELECT a.source COLLATE "C", count(*), count(*) FILTER (WHERE r.rank >= 3),
-       count(*) FILTER (WHERE r.rank = 5),
-       veytor_round2(count(*) FILTER (WHERE r.rank = 5) * 100, count(*)),
-       veytor_round2(count(*) FILTER (WHERE r.rank = 5) * 100,
-                     sum(count(*) FILTER (WHERE r.rank = 5)) OVER ())
-FROM created c
-JOIN (
-    SELECT id, source FROM applications
-    WHERE /*tenant*/organization_id = $1 AND business_unit_id = ANY($2)
-    OFFSET 0
-) a ON a.id = c.application_id
-LEFT JOIN reached r ON r.application_id = c.application_id
+SELECT a.source COLLATE "C", sum(n)::bigint,
+       coalesce(sum(n) FILTER (WHERE rank >= 3), 0)::bigint,
+       coalesce(sum(n) FILTER (WHERE rank = 5), 0)::bigint,
+       veytor_round2(coalesce(sum(n) FILTER (WHERE rank = 5), 0) * 100, sum(n)),
+       veytor_round2(coalesce(sum(n) FILTER (WHERE rank = 5), 0) * 100,
+                     sum(coalesce(sum(n) FILTER (WHERE rank = 5), 0)) OVER ())
+FROM (
+    SELECT a.source, r.rank, count(*) AS n
+    FROM (
+        SELECT id, source FROM applications
+        WHERE /*tenant*/organization_id = $1 AND business_unit_id = ANY($2)
+          AND created_at >= to_timestamp($3::float8 / 1000000)
+          AND created_at < to_timestamp($4::float8 / 1000000)
+          AND created_at <= to_timestamp($5::float8 / 1000000)
+        OFFSET 0
+    ) a
+    LEFT JOIN reached r ON r.application_id = a.id
+    GROUP BY a.source, r.rank
+) a
 GROUP BY a.source COLLATE "C"
 ORDER BY a.source COLLATE "C""#
 );
@@ -585,37 +624,39 @@ async fn sourcing(
 
 /// The active consents of `as_of` (`$3` the period start, `$4` its end, `$5` `as_of`), and what
 /// the ledger recorded in the period. The talent pool and the `active` counts come from one pass
-/// over `veytor_active_consents`, the set-based form of the consent predicate (ADR 0012 §5).
+/// over `veytor_active_consents`, the set-based form of the consent predicate (ADR 0012 §5),
+/// grouped once per candidate.
 pub(super) const CONSENTS: &str = "
 WITH purposes (purpose, ordinal) AS (
     VALUES ('ai_scoring', 1), ('interview_recording', 2), ('talent_pool', 3)
-), active AS MATERIALIZED (
-    SELECT candidate_id, purpose
-    FROM veytor_active_consents($1, $2, $5::text::timestamptz)
+), people AS (
+    SELECT bool_or(purpose = 'ai_scoring') AS ai,
+           bool_or(purpose = 'interview_recording') AS recording,
+           bool_or(purpose = 'talent_pool') AS pool
+    FROM veytor_active_consents($1, $2, to_timestamp($5::float8 / 1000000))
+    GROUP BY candidate_id
 ), counted AS (
-    SELECT purpose, count(*) AS n FROM active GROUP BY purpose
-), pool AS (
-    SELECT count(*) AS n FROM (
-        SELECT candidate_id FROM active
-        WHERE purpose IN ('talent_pool', 'ai_scoring')
-        GROUP BY candidate_id
-        HAVING count(*) = 2
-    ) AS both_purposes
+    SELECT count(*) FILTER (WHERE ai) AS ai, count(*) FILTER (WHERE recording) AS recording,
+           count(*) FILTER (WHERE pool) AS pool,
+           count(*) FILTER (WHERE ai AND pool) AS talent_pool_size
+    FROM people
 ), recorded AS (
     SELECT purpose, count(*) FILTER (WHERE action = 'granted') AS granted,
            count(*) FILTER (WHERE action = 'withdrawn') AS withdrawn,
            count(*) FILTER (WHERE action = 'expired') AS expired
     FROM privacy_consents
     WHERE /*tenant*/organization_id = $1 AND business_unit_id = ANY($2)
-      AND occurred_at >= $3::text::timestamptz AND occurred_at < $4::text::timestamptz
-      AND occurred_at <= $5::text::timestamptz
+      AND occurred_at >= to_timestamp($3::float8 / 1000000) AND occurred_at < to_timestamp($4::float8 / 1000000)
+      AND occurred_at <= to_timestamp($5::float8 / 1000000)
     GROUP BY purpose
 )
-SELECT p.purpose, coalesce(a.n, 0), coalesce(r.granted, 0), coalesce(r.withdrawn, 0),
-       coalesce(r.expired, 0), pool.n
+SELECT p.purpose,
+       CASE p.purpose WHEN 'ai_scoring' THEN c.ai WHEN 'talent_pool' THEN c.pool
+            ELSE c.recording END,
+       coalesce(r.granted, 0), coalesce(r.withdrawn, 0), coalesce(r.expired, 0),
+       c.talent_pool_size
 FROM purposes p
-CROSS JOIN pool
-LEFT JOIN counted a ON a.purpose = p.purpose
+CROSS JOIN counted c
 LEFT JOIN recorded r ON r.purpose = p.purpose
 ORDER BY p.ordinal";
 
@@ -624,11 +665,11 @@ WITH kinds (kind, ordinal) AS (
     VALUES ('export', 1), ('erasure', 2), ('human_review', 3), ('dispute', 4)
 ), requests AS (
     SELECT kind, status, due_at, completed_at,
-           created_at >= $3::text::timestamptz AND created_at < $4::text::timestamptz
-               AND created_at <= $5::text::timestamptz AS opened_in_period,
-           status = 'completed' AND completed_at >= $3::text::timestamptz
-               AND completed_at < $4::text::timestamptz
-               AND completed_at <= $5::text::timestamptz AS completed_in_period
+           created_at >= to_timestamp($3::float8 / 1000000) AND created_at < to_timestamp($4::float8 / 1000000)
+               AND created_at <= to_timestamp($5::float8 / 1000000) AS opened_in_period,
+           status = 'completed' AND completed_at >= to_timestamp($3::float8 / 1000000)
+               AND completed_at < to_timestamp($4::float8 / 1000000)
+               AND completed_at <= to_timestamp($5::float8 / 1000000) AS completed_in_period
     FROM privacy_requests
     WHERE /*tenant*/organization_id = $1 AND business_unit_id = ANY($2)
 ), counted AS (
@@ -636,7 +677,7 @@ WITH kinds (kind, ordinal) AS (
            count(*) FILTER (WHERE opened_in_period) AS opened,
            count(*) FILTER (WHERE completed_in_period) AS completed,
            count(*) FILTER (WHERE status = 'open') AS open,
-           count(*) FILTER (WHERE status = 'open' AND due_at < $5::text::timestamptz) AS overdue,
+           count(*) FILTER (WHERE status = 'open' AND due_at < to_timestamp($5::float8 / 1000000)) AS overdue,
            count(*) FILTER (WHERE completed_in_period AND completed_at <= due_at) AS on_time
     FROM requests GROUP BY kind
 )
@@ -653,22 +694,22 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = ANY($2)
 pub(super) const ANONYMIZED: &str = "
 SELECT count(*) FROM candidates
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = ANY($2)
-  AND anonymized_at >= $3::text::timestamptz AND anonymized_at < $4::text::timestamptz
-  AND anonymized_at <= $5::text::timestamptz";
+  AND anonymized_at >= to_timestamp($3::float8 / 1000000) AND anonymized_at < to_timestamp($4::float8 / 1000000)
+  AND anonymized_at <= to_timestamp($5::float8 / 1000000)";
 pub(super) const RETENTION_BACKLOG: &str = "
 SELECT count(*) FROM candidates
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = ANY($2)
-  AND anonymized_at IS NULL AND retention_until < $3::text::timestamptz";
+  AND anonymized_at IS NULL AND retention_until < to_timestamp($3::float8 / 1000000)";
 pub(super) const OBJECT_DELETION_BACKLOG: &str = "
 SELECT count(*) FROM object_deletions
-WHERE /*tenant*/organization_id = $1 AND due_at < $2::text::timestamptz";
+WHERE /*tenant*/organization_id = $1 AND due_at < to_timestamp($2::float8 / 1000000)";
 
 /// `talent_privacy` covers every unit of the organization; the caller passes them all.
 async fn talent_privacy(
     snapshot: &mut AnalyticsSnapshot,
     scope: &Scope,
 ) -> Result<Vec<Widget>, AnalyticsError> {
-    let day_ago = (snapshot.as_of() - 24.hours()).to_string();
+    let day_ago = (snapshot.as_of() - 24.hours()).as_microsecond();
 
     let consents: Vec<(String, i64, i64, i64, i64, i64)> = scope
         .bind(sqlx::query_as(CONSENTS))
@@ -724,7 +765,7 @@ async fn talent_privacy(
     let (retention,): (i64,) = sqlx::query_as(RETENTION_BACKLOG)
         .bind(scope.organization)
         .bind(scope.units.clone())
-        .bind(day_ago.clone())
+        .bind(day_ago)
         .fetch_one(snapshot.statement("retention_backlog"))
         .await?;
     let (deletions,): (i64,) = sqlx::query_as(OBJECT_DELETION_BACKLOG)

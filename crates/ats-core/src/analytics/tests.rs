@@ -222,7 +222,8 @@ async fn every_statement_reads_by_index() {
         .iter()
         .map(|unit| unit.as_uuid())
         .collect();
-    let as_of = "2026-03-01T00:00:00Z";
+    let micros = |text: &str| text.parse::<jiff::Timestamp>().unwrap().as_microsecond();
+    let as_of = micros("2026-03-01T00:00:00Z");
 
     // Each statement with the parameters it takes, and whether it reads the transitions.
     enum Binds {
@@ -233,7 +234,8 @@ async fn every_statement_reads_by_index() {
         Organization,
     }
     let statements = [
-        (dashboards::COHORT, Binds::Cohort, true),
+        (dashboards::FUNNEL, Binds::Cohort, true),
+        (dashboards::APPLICATIONS_PER_WEEK, Binds::Cohort, true),
         (dashboards::JOB_FUNNEL, Binds::Cohort, true),
         (dashboards::HIRES, Binds::Cohort, true),
         (dashboards::TIME_TO_HIRE, Binds::Cohort, true),
@@ -264,16 +266,18 @@ async fn every_statement_reads_by_index() {
         fn period<'q>(
             query: sqlx::query::Query<'q, sqlx::Postgres, sqlx::postgres::PgArguments>,
             units: &[Uuid],
+            from: i64,
+            as_of: i64,
         ) -> sqlx::query::Query<'q, sqlx::Postgres, sqlx::postgres::PgArguments> {
             query
                 .bind(units.to_vec())
-                .bind("2026-01-15T00:00:00Z")
-                .bind("2026-03-01T00:00:00Z")
-                .bind("2026-03-01T00:00:00Z")
+                .bind(from)
+                .bind(as_of)
+                .bind(as_of)
         }
         let query = match binds {
-            Binds::Cohort => period(query, &units).bind(job),
-            Binds::Period => period(query, &units),
+            Binds::Cohort => period(query, &units, micros("2026-01-15T00:00:00Z"), as_of).bind(job),
+            Binds::Period => period(query, &units, micros("2026-01-15T00:00:00Z"), as_of),
             Binds::Units => query.bind(units.clone()),
             Binds::AsOf => query.bind(units.clone()).bind(as_of),
             Binds::Organization => query.bind(as_of),
@@ -313,9 +317,9 @@ async fn every_statement_reads_by_index() {
         let mut query = sqlx::query(&explain)
             .bind(small)
             .bind(units.clone())
-            .bind("2026-01-15T00:00:00Z")
-            .bind("2026-03-01T00:00:00Z")
-            .bind("2026-03-01T00:00:00Z")
+            .bind(micros("2026-01-15T00:00:00Z"))
+            .bind(as_of)
+            .bind(as_of)
             .bind(None::<Uuid>);
         for value in built.values.clone() {
             query = match value {
