@@ -322,6 +322,28 @@ async fn fail(
     Ok(())
 }
 
+/// Counts this run against the parse, before anything is sent, so that a run which crashes, is
+/// cancelled, or cannot store its result still counts. A parse with no claim left is failed and
+/// sends nothing more: `false`.
+async fn count_provider_claim(tx: &mut TenantTx, claim: &Claim, at: i64) -> Result<bool, DbError> {
+    let counted = sqlx::query(&tenant_sql(
+        "UPDATE resume_parses SET provider_claims = provider_claims + 1
+         WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+           AND provider_claims < $4",
+    ))
+    .bind(claim.organization.as_uuid())
+    .bind(claim.unit.as_uuid())
+    .bind(claim.parse)
+    .bind(MAX_CLAIMS)
+    .execute(tx.conn())
+    .await?;
+    if counted.rows_affected() == 0 {
+        fail(tx, claim, ParseFailureCode::ProviderError, at).await?;
+        return Ok(false);
+    }
+    Ok(true)
+}
+
 async fn await_consent(tx: &mut TenantTx, claim: &Claim) -> Result<(), DbError> {
     sqlx::query(&tenant_sql(
         "UPDATE resume_parses SET status = 'awaiting_consent'
@@ -392,6 +414,8 @@ impl ResumeJobs {
             return Ok(());
         };
         let claim = claimed.claim;
+        // A photo read in this run is already counted when its profile is asked for.
+        let counted = !claimed.extracted && claim.extractor == Extractor::VisionOcr;
         if !claimed.extracted {
             let proceed = if claim.extractor == Extractor::VisionOcr {
                 self.transcribe(&claim).await
@@ -401,16 +425,12 @@ impl ResumeJobs {
             match proceed {
                 Ok(true) => {}
                 Ok(false) => return Ok(()),
-                // The host or the storage failed before anything was dispatched: the run takes
-                // no claim from the parse, however long the outage lasts.
-                Err(Stopped::BeforeDispatch) => {
-                    self.release(&claim).await?;
-                    return Err(Retry);
-                }
-                Err(Stopped::Retry) => return Err(Retry),
+                // A host or storage failure before anything was dispatched has counted nothing
+                // against the parse, however long the outage lasts.
+                Err(Stopped::BeforeDispatch | Stopped::Retry) => return Err(Retry),
             }
         }
-        let Some((ticket, input)) = self.authorize(&claim).await? else {
+        let Some((ticket, input)) = self.authorize(&claim, counted).await? else {
             return Ok(());
         };
         let request = CandidateRequest {
@@ -420,7 +440,10 @@ impl ResumeJobs {
             schema: JsonSchema::new(profile::schema()).map_err(|_| Retry)?,
             max_output_tokens: MAX_OUTPUT_TOKENS,
         };
-        let end = match self.call(&claim, &ticket, Step::Profile, request).await? {
+        let end = match self
+            .call(&claim, &ticket, Step::Profile, request, counted)
+            .await?
+        {
             Ok(completion) => End::Profile(Box::new(completion)),
             Err(end) => end,
         };
@@ -435,6 +458,7 @@ impl ResumeJobs {
         ticket: &ConsentTicket,
         step: Step,
         request: CandidateRequest,
+        reached_provider: bool,
     ) -> Result<Result<CandidateCompletion<T>, End>, Retry> {
         let ctx = AiCallContext {
             organization_id: claim.organization.as_uuid(),
@@ -449,13 +473,17 @@ impl ResumeJobs {
             .gateway
             .complete_for_candidate::<T>(&ctx, ticket, request, &check)
             .await;
+        // A run that sent nothing uses up nothing, unless the gateway or the provider refused it:
+        // that is counted, so that a refusal which keeps coming back ends.
         let unsent = match &result {
-            Err(CandidateCallError::Llm(_) | CandidateCallError::TicketMismatch) => true,
+            Err(
+                CandidateCallError::Llm(LlmError::Storage(_)) | CandidateCallError::TicketMismatch,
+            ) => true,
             Err(CandidateCallError::AttemptRefused { sent, .. }) => sent.is_empty(),
             _ => false,
         };
-        if unsent {
-            self.give_back_provider_claim(&claim).await?;
+        if unsent && !reached_provider {
+            self.give_back_provider_claim(claim).await?;
         }
         let end = match result {
             Ok(completion) => return Ok(Ok(completion)),
@@ -485,7 +513,7 @@ impl ResumeJobs {
                     LlmError::Unsupported { .. } => ParseFailureCode::CapabilityUnsupported,
                     LlmError::InputTooLarge { .. } => ParseFailureCode::TooLarge,
                     LlmError::Storage(_) => return Err(Retry),
-                    _ if claim.attempt < MAX_CLAIMS => return Err(Retry),
+                    _ if self.provider_claims(claim).await? < MAX_CLAIMS => return Err(Retry),
                     _ => ParseFailureCode::ProviderError,
                 };
                 End::Failed {
@@ -536,7 +564,13 @@ impl ResumeJobs {
             schema: JsonSchema::new(transcript_schema()).map_err(|_| Retry)?,
             max_output_tokens: MAX_OUTPUT_TOKENS,
         };
-        let end = match self.call(claim, &ticket, Step::Transcribe, request).await? {
+        if !self.count_photo_run(claim).await? {
+            return Ok(false);
+        }
+        let end = match self
+            .call(claim, &ticket, Step::Transcribe, request, false)
+            .await?
+        {
             Ok(completion) => End::Transcript(Box::new(completion)),
             Err(end) => end,
         };
@@ -644,22 +678,32 @@ impl ResumeJobs {
         }))
     }
 
-    /// Gives back the claim of a run that dispatched nothing.
-    async fn release(&self, claim: &Claim) -> Result<(), Retry> {
+    /// Counts the run of a photo before its OCR call. `false` when the parse ended here or is no
+    /// longer this attempt's.
+    async fn count_photo_run(&self, claim: &Claim) -> Result<bool, Retry> {
         let mut tx = self.begin(claim.organization).await?;
-        sqlx::query(&tenant_sql(
-            "UPDATE resume_parses SET attempt = attempt - 1
-             WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
-               AND attempt = $4 AND status = 'pending'",
+        repo::ai_audit::lock_candidate(&mut tx, claim.unit, claim.candidate).await?;
+        if !current(&mut tx, &self.keys, claim).await? {
+            return Ok(false);
+        }
+        let counted = count_provider_claim(&mut tx, claim, self.now()).await?;
+        tx.commit().await?;
+        Ok(counted)
+    }
+
+    /// The runs of the parse counted so far.
+    async fn provider_claims(&self, claim: &Claim) -> Result<i32, Retry> {
+        let mut tx = self.begin(claim.organization).await?;
+        let claims = sqlx::query_scalar(&tenant_sql(
+            "SELECT provider_claims FROM resume_parses
+             WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3",
         ))
         .bind(claim.organization.as_uuid())
         .bind(claim.unit.as_uuid())
         .bind(claim.parse)
-        .bind(claim.attempt)
-        .execute(tx.conn())
+        .fetch_one(tx.conn())
         .await?;
-        tx.commit().await?;
-        Ok(())
+        Ok(claims)
     }
 
     /// Uncounts a claim that sent the provider nothing.
@@ -734,6 +778,7 @@ impl ResumeJobs {
     async fn authorize(
         &self,
         claim: &Claim,
+        counted: bool,
     ) -> Result<Option<(ConsentTicket, ai_inputs::CandidateAiInput)>, Retry> {
         let Some((mut tx, proof)) = self.guard(claim, Step::Profile).await? else {
             return Ok(None);
@@ -764,28 +809,7 @@ impl ResumeJobs {
             tx.commit().await?;
             return Ok(None);
         }
-        let now = self.clock.now();
-        // Counted before anything is sent, so that a crash or a result that cannot be stored
-        // still counts. A parse with no claim left sends nothing more.
-        let counted = sqlx::query(&tenant_sql(
-            "UPDATE resume_parses SET provider_claims = provider_claims + 1
-             WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
-               AND provider_claims < $4",
-        ))
-        .bind(claim.organization.as_uuid())
-        .bind(claim.unit.as_uuid())
-        .bind(claim.parse)
-        .bind(MAX_CLAIMS)
-        .execute(tx.conn())
-        .await?;
-        if counted.rows_affected() == 0 {
-            fail(
-                &mut tx,
-                claim,
-                ParseFailureCode::ProviderError,
-                now.as_microsecond(),
-            )
-            .await?;
+        if !counted && !count_provider_claim(&mut tx, claim, self.now()).await? {
             tx.commit().await?;
             return Ok(None);
         }

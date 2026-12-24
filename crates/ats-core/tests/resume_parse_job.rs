@@ -824,6 +824,8 @@ struct HookedUsage {
     /// Runs when the first request's usage record is written: after it, before any other.
     after_send: Mutex<Option<Hook>>,
     refuse_record: AtomicBool,
+    /// The month's budget is spent: every reservation is refused.
+    exhausted: AtomicBool,
 }
 
 impl UsageStore for HookedUsage {
@@ -848,6 +850,9 @@ impl UsageStore for HookedUsage {
             let hook = self.before_send.lock().unwrap().take();
             if let Some(hook) = hook {
                 hook.await;
+            }
+            if self.exhausted.load(Ordering::SeqCst) {
+                return Ok(None);
             }
             self.inner
                 .reserve(organization_id, window_start, tokens, default_limit)
@@ -1012,11 +1017,89 @@ async fn a_host_outage_takes_no_claim_from_the_parse() {
         assert!(f.jobs.parse(input).await.is_err());
     }
     assert_eq!(f.status().await, "pending");
+    // The attempt only fences one run from the next: it never goes down.
     let attempts: i32 = f.sql("SELECT attempt FROM resume_parses").await;
-    assert_eq!(attempts, 0);
+    assert_eq!(attempts, 8);
+    assert_eq!(f.provider_claims().await, 0);
     f.jobs.parse(input).await.expect("the job");
     assert_eq!(f.status().await, "succeeded");
     assert_eq!(f.provider_claims().await, 1);
+}
+
+#[tokio::test]
+async fn a_refusal_that_keeps_coming_back_ends_the_parse() {
+    let (mut f, usage, input) = queued(None).await;
+    // Outages before it use up nothing, so they do not bring the end nearer.
+    let extractor = std::mem::replace(
+        &mut f.jobs.extractor,
+        Arc::new(Unavailable {
+            runs: Default::default(),
+        }),
+    );
+    for _ in 0..8 {
+        assert!(f.jobs.parse(input).await.is_err());
+    }
+    f.jobs.extractor = extractor;
+    usage.exhausted.store(true, Ordering::SeqCst);
+    for _ in 0..4 {
+        assert!(f.jobs.parse(input).await.is_err());
+        assert_eq!(f.status().await, "pending");
+    }
+    f.jobs.parse(input).await.expect("the job");
+    assert_eq!(f.status().await, "failed");
+    let code: String = f.sql("SELECT failure_code FROM resume_parses").await;
+    assert_eq!(code, "provider_error");
+    assert_eq!(f.provider_claims().await, 5);
+    assert!(f.fake.requests().is_empty());
+}
+
+/// A photo whose OCR answer can never be stored.
+async fn refuse_finalizations(f: &Fixture) {
+    for statement in [
+        "CREATE FUNCTION refuse_finalization() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN RAISE EXCEPTION 'refused'; END $$",
+        "CREATE TRIGGER refuse_finalization BEFORE INSERT ON ai_call_finalizations
+         FOR EACH ROW EXECUTE FUNCTION refuse_finalization()",
+    ] {
+        sqlx::query(statement).execute(&f.pool).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn the_ocr_call_of_a_photo_is_sent_a_limited_number_of_times() {
+    let f = fixture().await;
+    f.consent(ConsentAction::Granted).await;
+    let input = f.photo().await;
+    refuse_finalizations(&f).await;
+    for _ in 0..8 {
+        f.jobs.parse(input).await.expect("the job");
+    }
+    // Five runs, each with its request and the repair of an answer that is no transcript.
+    assert_eq!(f.fake.requests().len(), 10);
+    assert_eq!(f.provider_claims().await, 5);
+    assert_eq!(f.status().await, "failed");
+}
+
+#[tokio::test]
+async fn runs_cancelled_after_dispatch_count_against_the_limit() {
+    let f = fixture().await;
+    f.consent(ConsentAction::Granted).await;
+    let input = f.photo().await;
+    for _ in 0..5 {
+        let started = Arc::new(Notify::new());
+        f.fake.script(FakeStep::Gated {
+            output: "{}".to_owned(),
+            started: started.clone(),
+            release: Arc::new(Notify::new()),
+        });
+        tokio::select! {
+            _ = f.jobs.parse(input) => panic!("the provider never answers"),
+            () = started.notified() => {}
+        }
+    }
+    f.jobs.parse(input).await.expect("the job");
+    assert_eq!(f.fake.requests().len(), 5);
+    assert_eq!(f.status().await, "failed");
 }
 
 #[tokio::test]
@@ -1457,6 +1540,7 @@ async fn a_photo_without_consent_is_not_read() {
     assert_eq!(f.status().await, "awaiting_consent");
     assert!(f.fake.requests().is_empty());
     assert_eq!(f.count("ai.skipped_no_consent").await, 1);
+    assert_eq!(f.provider_claims().await, 0);
 }
 
 #[tokio::test]
@@ -1549,8 +1633,7 @@ async fn a_host_that_cannot_re_encode_takes_no_claim() {
     let input = f.photo().await;
     f.jobs.images = Arc::new(BrokenImage(ImageFailure::Operator));
     assert!(f.jobs.parse(input).await.is_err());
-    let attempts: i32 = f.sql("SELECT attempt FROM resume_parses").await;
-    assert_eq!(attempts, 0);
+    assert_eq!(f.provider_claims().await, 0);
     assert_eq!(f.status().await, "pending");
 }
 
