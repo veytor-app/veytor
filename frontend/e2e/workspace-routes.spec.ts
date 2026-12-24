@@ -213,9 +213,9 @@ test.describe("Command palette", () => {
 
     // Every route is listed before filtering.
     const items = palette.locator('[data-testid^="command-item-"]');
-    // Overview, the other workspace routes, Referrals (covered by `referrals-contract-ui.spec.ts`),
-    // and every settings page.
-    await expect(items).toHaveCount(WORKSPACE_ROUTES.length + 2 + SETTINGS_PAGES.length);
+    // Overview, the other workspace routes, Analytics (covered by `analytics-dashboards.spec.ts`),
+    // Referrals (covered by `referrals-contract-ui.spec.ts`), and every settings page.
+    await expect(items).toHaveCount(WORKSPACE_ROUTES.length + 3 + SETTINGS_PAGES.length);
     await app.expectGlobalCriteria("nav.jobs", { apiRequests: listRequests(app.monitor) });
     await page.screenshot({ path: testInfo.outputPath(`command-palette-${testInfo.project.name}.png`) });
 
