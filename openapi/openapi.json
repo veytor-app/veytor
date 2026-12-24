@@ -1965,6 +1965,12 @@
             },
             "type": "array"
           },
+          "resume_parses": {
+            "items": {
+              "$ref": "#/components/schemas/ExportResumeParse"
+            },
+            "type": "array"
+          },
           "scorecards": {
             "$ref": "#/components/schemas/ScorecardExport"
           },
@@ -1999,6 +2005,7 @@
           "offers",
           "offers_status",
           "screenings",
+          "resume_parses",
           "application_submissions",
           "status",
           "omitted"
@@ -5359,7 +5366,7 @@
             "type": "string"
           },
           "section": {
-            "description": "`application_submissions`.",
+            "description": "`application_submissions` or `resume_parses`.",
             "type": "string"
           }
         },
@@ -5463,6 +5470,49 @@
           "requested_by",
           "created_at",
           "due_at"
+        ],
+        "type": "object"
+      },
+      "ExportResumeParse": {
+        "description": "One reading of a resume the candidate's record holds.",
+        "properties": {
+          "hidden_text_removed": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "profile": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ParsedProfile",
+                "description": "Null without the active consent it was read under."
+              }
+            ]
+          },
+          "received_on": {
+            "format": "date",
+            "type": "string"
+          },
+          "status": {
+            "description": "`pending`, `awaiting_consent`, `succeeded`, or `failed`.",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "$ref": "#/components/schemas/ResumeWarning"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "status",
+          "received_on",
+          "profile",
+          "warnings",
+          "hidden_text_removed"
         ],
         "type": "object"
       },

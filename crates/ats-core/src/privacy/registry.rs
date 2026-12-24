@@ -373,6 +373,14 @@ async fn assemble(
             .export_bound(tx, reference, audience, current, binding)
             .await?
         {
+            // Each provider says what it left out; the document lists them together.
+            if name == "omitted"
+                && let (Some(Value::Array(listed)), Value::Array(more)) =
+                    (document.get_mut("omitted"), &section)
+            {
+                listed.extend(more.iter().cloned());
+                continue;
+            }
             if document.insert(name, section).is_some() {
                 return Err(DbError::Query("duplicate candidate export section".into()).into());
             }

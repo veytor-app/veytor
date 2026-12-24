@@ -23,6 +23,7 @@ use crate::auth::portal::PortalSession;
 use crate::auth::scope::BusinessUnitScope;
 use crate::error::{ApiError, ProblemDetails};
 use crate::request_id::RequestId;
+use crate::resume_matching_contract::{ParsedProfile, ResumeWarning};
 use crate::routes::ai_audit_logs::WeightsBody;
 use crate::routes::auth::trace_id;
 use crate::routes::portal::PortalController;
@@ -52,6 +53,7 @@ pub struct CandidateExport {
     #[schema(nullable = false)]
     pub offers_note: Option<String>,
     pub screenings: Vec<ExportScreening>,
+    pub resume_parses: Vec<ExportResumeParse>,
     pub application_submissions: Vec<ExportSubmission>,
     /// `complete`, or `partial` when `omitted` or `offers_status` says that something was left out.
     pub status: String,
@@ -75,6 +77,20 @@ pub struct ExportOffer {
 pub enum ExportOffersStatus {
     Complete,
     Partial,
+}
+
+/// One reading of a resume the candidate's record holds.
+#[derive(ToSchema)]
+pub struct ExportResumeParse {
+    /// `pending`, `awaiting_consent`, `succeeded`, or `failed`.
+    pub status: String,
+    #[schema(format = "date")]
+    pub received_on: String,
+    /// Null without the active consent it was read under.
+    #[schema(required = true)]
+    pub profile: Option<ParsedProfile>,
+    pub warnings: Vec<ResumeWarning>,
+    pub hidden_text_removed: u32,
 }
 
 /// One screening session. An unverified recipient's entry has no `ai_review`, `questions`, or
@@ -150,7 +166,7 @@ pub struct ExportAnswer {
 
 #[derive(ToSchema)]
 pub struct ExportOmission {
-    /// `application_submissions`.
+    /// `application_submissions` or `resume_parses`.
     pub section: String,
     pub count: u64,
     /// `confirmed_under_previous_address`.

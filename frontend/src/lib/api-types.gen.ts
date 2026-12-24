@@ -4185,6 +4185,7 @@ export interface components {
             offers_status: components["schemas"]["ExportOffersStatus"];
             omitted: components["schemas"]["ExportOmission"][];
             requests: components["schemas"]["ExportRequest"][];
+            resume_parses: components["schemas"]["ExportResumeParse"][];
             scorecards: components["schemas"]["ScorecardExport"];
             screenings: components["schemas"]["ExportScreening"][];
             /** @description `complete`, or `partial` when `omitted` or `offers_status` says that something was left out. */
@@ -5279,7 +5280,7 @@ export interface components {
             count: number;
             /** @description `confirmed_under_previous_address`. */
             reason: string;
-            /** @description `application_submissions`. */
+            /** @description `application_submissions` or `resume_parses`. */
             section: string;
         };
         ExportPeriod: {
@@ -5309,6 +5310,17 @@ export interface components {
             requested_by: string;
             resolution?: string | null;
             status: string;
+        };
+        /** @description One reading of a resume the candidate's record holds. */
+        ExportResumeParse: {
+            /** Format: int32 */
+            hidden_text_removed: number;
+            profile: null | components["schemas"]["ParsedProfile"];
+            /** Format: date */
+            received_on: string;
+            /** @description `pending`, `awaiting_consent`, `succeeded`, or `failed`. */
+            status: string;
+            warnings: components["schemas"]["ResumeWarning"][];
         };
         /**
          * @description One screening session. An unverified recipient's entry has no `ai_review`, `questions`, or
