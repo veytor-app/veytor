@@ -1179,6 +1179,8 @@
         "readOnly": "You can view these settings but not change them.",
         "total": "Total",
         "normalize": "Normalize to 100",
+        "noActiveComponent": "Give a skill weight above 0, or set a seniority level. Otherwise nothing can be scored.",
+        "previewNeedsSavedLevel": "Save to see the order with this seniority level.",
         "previewNormalized": "Weights must total 100 to save. Previewing as {{weights}}.",
         "recency": "Recency window (months)",
         "recencyRange": "Enter a whole number from {{min}} to {{max}}.",

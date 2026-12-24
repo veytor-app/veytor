@@ -146,6 +146,71 @@ scenario("keeps the stage filter and the page in the URL", async ({ page, appLoc
   await expect(page).toHaveURL(new RegExp(`stage=${ids.stage}`));
 });
 
+scenario("keeps the pages of a preview out of the URL", async ({ page, appLocale }) => {
+  await openMatches(page, appLocale);
+  const queries: URLSearchParams[] = [];
+  await page.route(
+    ({ pathname }) => pathname.endsWith(rankingPath),
+    (route) => {
+      queries.push(new URL(route.request().url()).searchParams);
+      return route.fulfill({ json: { ...rankingFixture, next_cursor: "next-page" } });
+    },
+  );
+  await page.getByTestId("match-weight-recent_skill").fill("70");
+  await expect.poll(() => queries.at(-1)?.get("weights")).toBe("31,54,15");
+  await page.getByTestId("matches-next-page").click();
+  await expect.poll(() => queries.at(-1)?.get("cursor")).toBe("next-page");
+  expect(queries.at(-1)?.get("weights")).toBe("31,54,15");
+  await expect(page.getByTestId("matches-first-page")).toBeVisible();
+  expect(page.url()).not.toContain("cursor=");
+
+  await page.getByTestId("matches-first-page").click();
+  await expect(page.getByTestId("matches-first-page")).toHaveCount(0);
+});
+
+scenario("says why weights with no active component cannot rank", async ({ page, appLocale }) => {
+  await openMatches(page, appLocale);
+  const previews: string[] = [];
+  page.on("request", (request) => {
+    const weights = new URL(request.url()).searchParams.get("weights");
+    if (weights) previews.push(weights);
+  });
+  await page.getByTestId("match-weight-overall_skill").fill("0");
+  await page.getByTestId("match-weight-recent_skill").fill("0");
+  await page.getByTestId("match-weight-seniority").fill("100");
+  await expect(page.getByTestId("match-no-active-component")).toHaveText(
+    translate(appLocale, "jobs.matching.settings.noActiveComponent"),
+  );
+  await expect(page.getByTestId("match-settings-save")).toBeDisabled();
+  await expect(page.getByTestId("matches-table")).toBeVisible();
+
+  await page.getByTestId("match-seniority").click();
+  await page.getByTestId("match-seniority-senior").click();
+  await expect(page.getByTestId("match-no-active-component")).toHaveCount(0);
+  await expect(page.getByTestId("match-preview-needs-level")).toBeVisible();
+  await expect(page.getByTestId("match-settings-save")).toBeEnabled();
+  expect(previews).not.toContain("0,0,100");
+});
+
+scenario("keeps the table when a background read fails", async ({ page, appLocale }) => {
+  let reads = 0;
+  await openMatches(page, appLocale);
+  await page.route(
+    ({ pathname }) => pathname.endsWith(rankingPath),
+    (route) => {
+      reads += 1;
+      return reads === 1
+        ? route.fulfill({ json: { ...rankingFixture, pending_count: 1 } })
+        : route.fulfill({ status: 400, json: {} });
+    },
+  );
+  await page.getByTestId("match-weight-recent_skill").fill("70");
+  // A third read starts only after the failure of the second one has been taken in.
+  await expect.poll(() => reads, { timeout: 15_000 }).toBeGreaterThanOrEqual(3);
+  await expect(page.getByTestId("matches-table")).toBeVisible();
+  await expect(page.getByTestId("matches-error")).toHaveCount(0);
+});
+
 scenario("shows the settings read only without jobs.manage", async ({ page, appLocale }) => {
   await openMatches(page, appLocale, false);
   await expect(page.getByTestId("match-settings-read-only")).toBeVisible();

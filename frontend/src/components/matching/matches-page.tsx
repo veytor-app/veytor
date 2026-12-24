@@ -21,6 +21,7 @@ import type { components } from "@/lib/api-types.gen";
 import { refreshActive } from "@/lib/background-reads";
 import { jobQueryOptions } from "@/lib/jobs/api";
 import {
+  hasActiveComponent,
   type MatchWeights,
   matchSettingsQuery,
   previewWeights,
@@ -79,13 +80,27 @@ function UnitMatches({ unit, job, view, changeView }: Props & { unit: string }) 
   const stages = useQuery(stagesQuery(unit, job));
   const settings = useQuery(matchSettingsQuery(unit, job));
   const settled = useDebounced(draft);
-  const preview = draft && settled ? previewWeights(settled) : undefined;
-  const ranking = useQuery({ ...rankingQuery(unit, job, view, preview), placeholderData: keepPreviousData });
+  const edited = draft && settled ? previewWeights(settled) : undefined;
+  // The API refuses a preview with no active component, and it reads the saved seniority level.
+  const preview = edited && hasActiveComponent(edited, settings.data?.seniority_level ?? null) ? edited : undefined;
+  // A preview's weights live only in this page, so its pages do too: the URL never holds their cursor.
+  const [previewPage, setPreviewPage] = useState<RankingView>({});
+  const previewed = previewPage.stage === view.stage ? previewPage : { stage: view.stage };
+  const shown = draft ? previewed : view;
+  const move = (next: RankingView) => {
+    if (draft && next.stage === view.stage) setPreviewPage(next);
+    else {
+      setPreviewPage({});
+      changeView(next);
+    }
+  };
+  const ranking = useQuery({ ...rankingQuery(unit, job, shown, preview), placeholderData: keepPreviousData });
   usePendingReads(unit, job, (ranking.data?.pending_count ?? 0) > 0);
 
   // A cursor belongs to the order it was read in, so new weights start at the first page.
   const changeDraft = (weights: MatchWeights | null) => {
     setDraft(weights);
+    setPreviewPage({});
     if (view.cursor || view.unscored) changeView({ stage: view.stage });
   };
 
@@ -108,7 +123,7 @@ function UnitMatches({ unit, job, view, changeView }: Props & { unit: string }) 
           <div className="flex flex-wrap items-center gap-3">
             <Select
               value={view.stage ?? ALL_STAGES}
-              onValueChange={(value) => changeView(value === ALL_STAGES ? {} : { stage: value })}
+              onValueChange={(value) => move(value === ALL_STAGES ? {} : { stage: value })}
             >
               <SelectTrigger aria-label={t("jobs.matching.stage")} className="w-52" data-testid="matches-stage">
                 <SelectValue />
@@ -135,17 +150,8 @@ function UnitMatches({ unit, job, view, changeView }: Props & { unit: string }) 
               </p>
             ) : null}
           </div>
-          {ranking.isPending ? (
-            <QueryLoading testId="matches-loading" label={t("jobs.matching.loading")} />
-          ) : ranking.isError ? (
-            <QueryError
-              error={ranking.error}
-              testId="matches-error"
-              message={t("jobs.matching.loadFailed")}
-              retryLabel={t("jobs.matching.retry")}
-              onRetry={() => void ranking.refetch()}
-            />
-          ) : (
+          {/* A failed background read keeps the table that is already on the screen. */}
+          {ranking.data ? (
             <Ranking
               data={ranking.data}
               stageOf={(id) =>
@@ -155,9 +161,19 @@ function UnitMatches({ unit, job, view, changeView }: Props & { unit: string }) 
                 )
               }
               job={job}
-              view={view}
-              changeView={changeView}
+              view={shown}
+              changeView={move}
             />
+          ) : ranking.isError ? (
+            <QueryError
+              error={ranking.error}
+              testId="matches-error"
+              message={t("jobs.matching.loadFailed")}
+              retryLabel={t("jobs.matching.retry")}
+              onRetry={() => void ranking.refetch()}
+            />
+          ) : (
+            <QueryLoading testId="matches-loading" label={t("jobs.matching.loading")} />
           )}
         </div>
         {settings.isPending ? (

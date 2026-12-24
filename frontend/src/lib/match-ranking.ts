@@ -34,6 +34,10 @@ export function normalizeMatchWeights(weights: MatchWeights): MatchWeights {
   return { overall_skill, recent_skill, seniority };
 }
 
+/** Seniority counts only with a level, so without one a skill weight must be above 0. */
+export const hasActiveComponent = (weights: MatchWeights, level: MatchSettings["seniority_level"]) =>
+  weights.overall_skill > 0 || weights.recent_skill > 0 || (weights.seniority > 0 && level !== null);
+
 /** The ranking previews only weights that total 100, so an unfinished edit is previewed normalized. */
 export const previewWeights = (weights: MatchWeights) =>
   weightsTotal(weights) === WEIGHT_TOTAL ? weights : normalizeMatchWeights(weights);

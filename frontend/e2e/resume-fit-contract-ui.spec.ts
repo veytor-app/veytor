@@ -109,6 +109,13 @@ scenario("shows the fit on cards and its breakdown in the drawer", async ({ page
     translate(appLocale, "jobs.matching.reasons.no_consent"),
   );
   await unscored.blur();
+  await expect(page.getByTestId(/^pipeline-fit-.*-reason-full$/)).toHaveCount(0);
+  // A press, as a tap makes, shows it too.
+  await unscored.click();
+  await expect(page.getByTestId(/^pipeline-fit-.*-reason-full$/)).toContainText(
+    translate(appLocale, "jobs.matching.reasons.no_consent"),
+  );
+  await page.keyboard.press("Escape");
   const cards = page.getByTestId(/^pipeline-card-/);
   await expect(cards).toHaveCount(boardOrder.length);
   for (const [index, id] of boardOrder.entries()) {
