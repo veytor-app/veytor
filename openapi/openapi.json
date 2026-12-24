@@ -3169,7 +3169,7 @@
             "type": "string"
           },
           "usage_record_id": {
-            "description": "Absent on a score computed from stored embeddings.",
+            "description": "Null on a score computed from stored embeddings.",
             "format": "uuid",
             "type": [
               "string",

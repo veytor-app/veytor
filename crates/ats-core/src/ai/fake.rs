@@ -112,13 +112,13 @@ impl FakeProvider {
         self
     }
 
-    /// A provider that has no embeddings: `embed` returns
-    /// `Unsupported { capability: "embeddings" }`.
     pub fn with_embed_batch_limit(mut self, limit: usize) -> Self {
         self.embed_batch_limit = limit;
         self
     }
 
+    /// A provider that has no embeddings: `embed` returns
+    /// `Unsupported { capability: "embeddings" }`.
     pub fn without_embeddings(mut self) -> Self {
         self.embeddings = false;
         self

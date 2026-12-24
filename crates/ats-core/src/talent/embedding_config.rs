@@ -54,7 +54,7 @@ pub fn embedding_config_digest(
     let dimensions = dimensions.to_string();
     let generation = account_generation.map_or_else(String::new, |id| id.to_string());
     let encoded = canonical_inputs([
-        ("version", "talvoro.embedding-config.v3"),
+        ("version", "veytor.embedding-config.v3"),
         ("provider", provider.as_str()),
         ("model", model),
         ("dimensions", dimensions.as_str()),
@@ -72,6 +72,23 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
+
+    /// Stored next to every vector, so the encoding and its tag (ADR 0012 section 2) are fixed.
+    /// The expected value was computed outside this function.
+    #[test]
+    fn the_digest_has_the_recorded_encoding() {
+        let digest = embedding_config_digest(
+            ProviderKind::OpenAiCompatible,
+            "model-a",
+            768,
+            Some("https://llm.test/v1"),
+            Some(Uuid::from_u128(1)),
+        );
+        assert_eq!(
+            digest,
+            "224f685b492bb2c2f608465a2bb408b04183a3330e13eece6bf7ca03182cb4f0"
+        );
+    }
 
     fn configuration() -> impl Strategy<Value = (EmbeddingConfiguration, usize)> {
         (
