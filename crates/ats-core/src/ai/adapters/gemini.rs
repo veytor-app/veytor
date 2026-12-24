@@ -172,6 +172,11 @@ impl LlmProvider for GeminiProvider {
         })
     }
 
+    /// `batchEmbedContents` takes at most 100 requests.
+    fn max_embed_inputs(&self) -> usize {
+        100
+    }
+
     fn embed<'a>(
         &'a self,
         config: &'a ProviderConfig,
