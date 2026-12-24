@@ -1,5 +1,6 @@
 //! Transactional stage-entry queue adapter and lost-job recovery.
 
+use crate::supervisor::Supervisor;
 use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 
 use ats_core::ai::Clock;
@@ -129,8 +130,8 @@ impl StageEntryJob {
         })
     }
 
-    pub(crate) fn start(&self) -> underway::job::JobHandle {
-        self.job.start()
+    pub(crate) fn supervise(&self, supervisor: &mut Supervisor) {
+        supervisor.add(STAGE_ENTRY_JOB, &self.job);
     }
 }
 
@@ -140,11 +141,12 @@ const RECOVER_SCHEDULE: &str = "0 */5 * * * *[UTC]";
 #[derive(Clone, Copy, Serialize, Deserialize)]
 struct Recover {}
 
-pub(crate) async fn start_recovery(
+pub(crate) async fn add_recovery(
+    supervisor: &mut Supervisor,
     pool: PgPool,
     queue: StageEntryJob,
     settings: StageEntrySettings,
-) -> Result<underway::job::JobHandle, crate::WorkerError> {
+) -> Result<(), crate::WorkerError> {
     let worker_pool = pool.clone();
     let job = Job::builder()
         .step(move |_, Recover {}| {
@@ -173,7 +175,8 @@ pub(crate) async fn start_recovery(
         .parse()
         .map_err(|_| crate::WorkerError::Schedule)?;
     job.schedule(&schedule, &Recover {}).await?;
-    Ok(job.start())
+    supervisor.add(RECOVER_JOB, &job);
+    Ok(())
 }
 
 /// The protected-layout producer: records the single-use permit for the trusted domain

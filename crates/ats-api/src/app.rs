@@ -1100,6 +1100,7 @@ impl PreparedApi {
             stage_entry: Some(self.state.stage_entry_settings()),
             screening: self.state.screening_settings(),
             confirmation_mail: self.state.confirmation_mail(),
+            restart: ats_workers::RestartPolicy::default(),
             webhooks: Some(WebhookWorkerSettings {
                 keys: self.state.secrets.clone(),
                 settings: self.state.webhooks.clone(),

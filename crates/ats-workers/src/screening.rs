@@ -2,6 +2,7 @@
 //! outbound message, one debounced turn, and the sweep every fifteen minutes. Every input holds
 //! IDs only.
 
+use crate::supervisor::Supervisor;
 use std::{future::Future, pin::Pin, sync::Arc, time::Duration, time::Instant};
 
 use ats_core::db::DbError;
@@ -17,7 +18,6 @@ use ats_core::queue::{
 use ats_core::secrets::SecretKeys;
 use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, PgPool};
-use underway::job::JobHandle;
 use underway::task::RetryPolicy;
 use underway::{Job, To};
 
@@ -293,12 +293,10 @@ impl ScreeningJobs {
         })
     }
 
-    pub(crate) fn start(&self) -> [JobHandle; 3] {
-        [
-            self.delivery.start(),
-            self.turns.start(),
-            self.sweep.start(),
-        ]
+    pub(crate) fn supervise(&self, supervisor: &mut Supervisor) {
+        supervisor.add(DELIVER_JOB, &self.delivery);
+        supervisor.add(TURN_JOB, &self.turns);
+        supervisor.add(EXPIRE_SWEEP_JOB, &self.sweep);
     }
 
     /// The producers, for the request handlers.
