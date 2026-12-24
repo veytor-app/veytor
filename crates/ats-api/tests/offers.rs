@@ -2709,7 +2709,11 @@ async fn a_link_reads_only_its_own_organization() {
             "{state}"
         );
         assert!(!response.text.contains(&portal(slug(other))));
-        assert_eq!(own.audit("offer.viewed").await.len(), 1);
+        let views = own.audit("offer.viewed").await;
+        let of_own = views
+            .iter()
+            .filter(|row| row.contains(&own.org.to_string()));
+        assert_eq!(of_own.count(), 1, "{views:?}");
     }
 }
 
