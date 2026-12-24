@@ -7,7 +7,7 @@ import { I18nextProvider, useTranslation } from "react-i18next";
 import { AuthCard, AuthNotice } from "@/components/auth/auth-card";
 import { AuthLayout } from "@/components/auth/auth-layout";
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
-import { useLinkToken } from "@/lib/link-token";
+import { isEmptyLinkToken, useLinkToken } from "@/lib/link-token";
 import { type OfferPageView, offerPageApi, offerToken } from "@/lib/offer-page";
 import { resolveLocale } from "@/lib/preferences";
 
@@ -27,7 +27,11 @@ function languageOf(view: OfferPageView | undefined): string | undefined {
  */
 export function CandidateOfferPage() {
   const fromLink = useLinkToken("/offer/open");
-  const [token] = useState(() => offerToken(fromLink));
+  // Read on the first render, before the fragment is removed.
+  const [token] = useState(() => {
+    const broken = typeof window !== "undefined" && isEmptyLinkToken(window.location.hash);
+    return offerToken(broken ? "" : fromLink);
+  });
   const api = useMemo(() => offerPageApi(token ?? ""), [token]);
   const queryClient = useQueryClient();
   const query = useQuery({
@@ -37,6 +41,8 @@ export function CandidateOfferPage() {
     staleTime: Number.POSITIVE_INFINITY,
     gcTime: 0,
     retry: false,
+    // Offline, fail at once: a paused read would leave a failed answer without its message.
+    networkMode: "always",
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   });
@@ -68,7 +74,9 @@ export function CandidateOfferPage() {
         onRetry={() => void query.refetch()}
         api={api}
         reload={async () => {
-          await query.refetch();
+          // `refetch` does not throw: a failed read is reported as no view.
+          const result = await query.refetch();
+          return result.isError ? null : (result.data ?? null);
         }}
         show={(next) => queryClient.setQueryData(QUERY_KEY, next)}
       />
@@ -89,7 +97,7 @@ function Content({
   error: Error | null;
   onRetry: () => void;
   api: ReturnType<typeof offerPageApi>;
-  reload: () => Promise<void>;
+  reload: () => Promise<OfferPageView | null>;
   show: (view: OfferPageView) => void;
 }) {
   const { t } = useTranslation();

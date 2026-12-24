@@ -40,10 +40,13 @@ function keptToken(): string | null {
   }
 }
 
-/** The tab's link token: the one of the link just opened, or the kept one. */
+/**
+ * The tab's link token: the one of the link just opened, or the kept one. An empty string is a
+ * broken link: it replaces the kept token, like every other link.
+ */
 export function offerToken(fromLink: string | null): string | null {
   if (typeof window === "undefined") return null;
-  if (!fromLink) return keptToken();
+  if (fromLink === null) return keptToken();
   memory = fromLink;
   try {
     window.sessionStorage.setItem(TOKEN_KEY, fromLink);
