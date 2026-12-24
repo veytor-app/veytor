@@ -32,6 +32,10 @@ env:
   S3_REGION: us-east-1
   AWS_ACCESS_KEY_ID: veytor-ci
   AWS_SECRET_ACCESS_KEY: veytor-ci-throwaway
+  # The test S3 server and PostgreSQL share the runner's disk with the build, and every
+  # integration test file is its own statically linked binary. Line tables keep file and line in
+  # panics and backtraces at a fraction of the size of full debug info.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
 jobs:
   # Classifies the change. `code` is `false` only for a PR whose every changed path is under docs/
