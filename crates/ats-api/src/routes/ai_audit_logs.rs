@@ -78,14 +78,14 @@ pub struct AiAuditLogEntry {
     pub input_digest: String,
     /// HMAC-SHA-256 of the evaluation under the entry's salt, 64 lowercase hex digits.
     pub payload_digest: String,
-    /// The LLM gateway usage record of the call.
-    #[schema(value_type = String, format = "uuid")]
-    pub usage_record_id: Uuid,
+    /// The LLM gateway usage record of the call. Null on a score computed from stored embeddings.
+    #[schema(required = true, value_type = Option<String>, format = "uuid")]
+    pub usage_record_id: Option<Uuid>,
     /// The request ID of the request or job that made the call, when Veytor generated it.
     pub request_id: Option<String>,
     #[schema(format = "date-time")]
     pub occurred_at: String,
-    /// The canonical encoding version (`1` = `talvoro.ai-audit.v1`).
+    /// The canonical encoding version (`1` = `talvoro.ai-audit.v1`, `2` = `talvoro.ai-audit.v2`).
     pub chain_version: i32,
     /// The entry's position in the organization's chain, from 1.
     pub chain_seq: i64,

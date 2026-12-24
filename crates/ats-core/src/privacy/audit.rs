@@ -164,6 +164,8 @@ pub enum AuditAction {
     /// A `privacy.manage` user changed that ceiling.
     ConfirmationEmailCeilingChanged,
     CandidateDocumentDownloaded,
+    CandidateDocumentUploaded,
+    ApplicationResumeDocumentSelected,
     /// A user created an MCP key (MCP spec §7.3).
     McpKeyCreated,
     /// An MCP key was revoked: by its user, an administrator, or an account recovery.
@@ -180,7 +182,7 @@ pub enum AuditAction {
 }
 
 impl AuditAction {
-    pub const ALL: [Self; 94] = [
+    pub const ALL: [Self; 96] = [
         Self::ScreeningCancelled,
         Self::ScreeningRecipientConfirmed,
         Self::CandidateCreated,
@@ -267,6 +269,8 @@ impl AuditAction {
         Self::ConfirmationEmailCeilingReached,
         Self::ConfirmationEmailCeilingChanged,
         Self::CandidateDocumentDownloaded,
+        Self::CandidateDocumentUploaded,
+        Self::ApplicationResumeDocumentSelected,
         Self::McpKeyCreated,
         Self::McpKeyRevoked,
         Self::WebhookEndpointCreated,
@@ -366,6 +370,8 @@ impl AuditAction {
             Self::ConfirmationEmailCeilingReached => "confirmation_email.ceiling_reached",
             Self::ConfirmationEmailCeilingChanged => "confirmation_email.ceiling_changed",
             Self::CandidateDocumentDownloaded => "candidate_document.downloaded",
+            Self::CandidateDocumentUploaded => "candidate_document.uploaded",
+            Self::ApplicationResumeDocumentSelected => "application.resume_document_selected",
             Self::McpKeyCreated => "mcp_key.created",
             Self::McpKeyRevoked => "mcp_key.revoked",
             Self::WebhookEndpointCreated => "webhook_endpoint.created",
@@ -1161,6 +1167,15 @@ pub enum AuditEvent {
     CandidateDocumentDownloaded {
         document_id: Uuid,
     },
+    /// Staff or an API key uploaded a resume. Only its ID, never its name.
+    CandidateDocumentUploaded {
+        document_id: Uuid,
+    },
+    /// Staff chose the resume document of an application.
+    ApplicationResumeDocumentSelected {
+        application_id: Uuid,
+        document_id: Uuid,
+    },
     /// The daily code send ceiling changed (consent spec §7.13): the old and the new value.
     CodeChannelCeilingChanged {
         previous: i64,
@@ -1312,6 +1327,10 @@ impl AuditEvent {
                 AuditAction::ConfirmationEmailCeilingChanged
             }
             Self::CandidateDocumentDownloaded { .. } => AuditAction::CandidateDocumentDownloaded,
+            Self::CandidateDocumentUploaded { .. } => AuditAction::CandidateDocumentUploaded,
+            Self::ApplicationResumeDocumentSelected { .. } => {
+                AuditAction::ApplicationResumeDocumentSelected
+            }
             Self::McpKeyCreated { .. } => AuditAction::McpKeyCreated,
             Self::McpKeyRevoked { .. } => AuditAction::McpKeyRevoked,
         }
@@ -1809,9 +1828,14 @@ impl AuditEvent {
             Self::ConfirmationEmailCeilingChanged { previous, ceiling } => {
                 json!({ "previous": previous, "ceiling": ceiling })
             }
-            Self::CandidateDocumentDownloaded { document_id } => {
+            Self::CandidateDocumentDownloaded { document_id }
+            | Self::CandidateDocumentUploaded { document_id } => {
                 json!({ "document_id": document_id })
             }
+            Self::ApplicationResumeDocumentSelected {
+                application_id,
+                document_id,
+            } => json!({ "application_id": application_id, "document_id": document_id }),
             Self::CodeChannelCeilingChanged { previous, ceiling } => {
                 json!({ "previous": previous, "ceiling": ceiling })
             }
@@ -2040,6 +2064,8 @@ mod tests {
                 AuditEvent::ConfirmationEmailCeilingReached,
                 AuditEvent::ConfirmationEmailCeilingChanged { previous: i64::from(version), ceiling: i64::from(version) },
                 AuditEvent::CandidateDocumentDownloaded { document_id: Uuid::new_v4() },
+                AuditEvent::CandidateDocumentUploaded { document_id: Uuid::new_v4() },
+                AuditEvent::ApplicationResumeDocumentSelected { application_id: Uuid::new_v4(), document_id: Uuid::new_v4() },
             ];
             let allowed = |text: &str| {
                 Uuid::try_parse(text).is_ok()

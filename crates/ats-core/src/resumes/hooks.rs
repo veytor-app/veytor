@@ -60,7 +60,7 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id 
 ORDER BY created_at, id";
 
 /// A document an AI call may read now.
-pub(crate) struct EligibleDocument {
+pub struct EligibleDocument {
     pub id: Uuid,
     pub content_kind: String,
     pub object_key: String,
@@ -69,7 +69,7 @@ pub(crate) struct EligibleDocument {
 
 /// The candidate's eligible documents under the keys `candidate` holds now. A document that came
 /// under an address the candidate no longer holds is left out.
-pub(crate) async fn eligible_documents(
+pub async fn eligible_documents(
     tx: &mut TenantTx,
     keys: &DigestKeys,
     candidate: &Candidate,
@@ -86,7 +86,13 @@ pub(crate) async fn eligible_documents(
         .await?;
     let mut eligible = Vec::new();
     for row in rows {
-        if under_current_key(keys, organization, candidate, &row)? {
+        if under_current_key(
+            keys,
+            organization,
+            candidate.email.as_deref(),
+            candidate.phone.as_deref(),
+            &row,
+        )? {
             eligible.push(EligibleDocument {
                 id: row.try_get("id")?,
                 content_kind: row.try_get("content_kind")?,
@@ -111,6 +117,17 @@ pub async fn has_resume_data(
         .bind(candidate.as_uuid())
         .fetch_one(tx.conn())
         .await?)
+}
+
+/// What a re-parse request did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reparse {
+    /// The new `pending` parse.
+    Created(Uuid),
+    /// A parse of the document is already `pending`.
+    Pending,
+    /// The document may not be read by an AI call now, or nothing can read it yet.
+    NotEligible,
 }
 
 /// What the hooks need besides the transaction.
@@ -147,9 +164,39 @@ impl Hooks<'_> {
         }
         let eligible = eligible_documents(tx, self.keys, &row).await?;
         match eligible.iter().find(|found| found.id == document) {
-            Some(found) => self.insert(tx, unit, candidate, found, now).await,
+            Some(found) => self.insert(tx, unit, candidate, found, now).await.map(drop),
             None => Ok(()),
         }
+    }
+
+    /// A staff member's request to parse a document again (§7.1): a new `pending` parse and its
+    /// job. The caller holds the candidate's row.
+    pub async fn reparse(
+        &self,
+        tx: &mut TenantTx,
+        unit: BusinessUnitId,
+        candidate: CandidateId,
+        document: Uuid,
+        now: Timestamp,
+    ) -> Result<Reparse, DbError> {
+        let Some(row) = repo::candidates::get(tx, unit, candidate).await? else {
+            return Ok(Reparse::NotEligible);
+        };
+        let eligible = eligible_documents(tx, self.keys, &row).await?;
+        let Some(found) = eligible.iter().find(|found| found.id == document) else {
+            return Ok(Reparse::NotEligible);
+        };
+        let pending = parses(tx, unit, candidate)
+            .await?
+            .iter()
+            .any(|parse| parse.document == document && parse.status == "pending");
+        if pending {
+            return Ok(Reparse::Pending);
+        }
+        Ok(self
+            .insert(tx, unit, candidate, found, now)
+            .await?
+            .map_or(Reparse::NotEligible, Reparse::Created))
     }
 
     /// The key-change hook (§7.11): called by every transaction that sets, changes or clears the
@@ -249,7 +296,7 @@ impl Hooks<'_> {
         candidate: CandidateId,
         document: &EligibleDocument,
         now: Timestamp,
-    ) -> Result<(), DbError> {
+    ) -> Result<Option<Uuid>, DbError> {
         let extractor = match document.content_kind.as_str() {
             "pdf" => Extractor::PdfText,
             "docx" => Extractor::DocxText,
@@ -257,7 +304,7 @@ impl Hooks<'_> {
         };
         // A photo is read by the OCR call, which is not built yet.
         if extractor == Extractor::VisionOcr {
-            return Ok(());
+            return Ok(None);
         }
         let id = Uuid::new_v4();
         sqlx::query(INSERT)
@@ -272,7 +319,8 @@ impl Hooks<'_> {
             .bind(now.as_microsecond() as f64)
             .execute(tx.conn())
             .await?;
-        self.enqueue(tx, unit, candidate, id).await
+        self.enqueue(tx, unit, candidate, id).await?;
+        Ok(Some(id))
     }
 }
 

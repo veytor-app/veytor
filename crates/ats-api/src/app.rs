@@ -1181,6 +1181,7 @@ impl PreparedApi {
             screening: self.state.screening_settings(),
             confirmation_mail: self.state.confirmation_mail(),
             offer_mail: self.state.offer_mail_settings(),
+            restart: ats_workers::RestartPolicy::default(),
             webhooks: Some(WebhookWorkerSettings {
                 keys: self.state.secrets.clone(),
                 settings: self.state.webhooks.clone(),
@@ -1280,6 +1281,7 @@ async fn served_fake_discards_prompts_and_embeddings() {
         model: "fake-model".into(),
         api_key: Default::default(),
         embedding_model: None,
+        account_generation: None,
     };
     let request = ProviderRequest {
         purpose: architect::PURPOSE,

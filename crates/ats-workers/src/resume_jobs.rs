@@ -16,10 +16,10 @@ use ats_core::resumes::job::{Extracted, ExtractionFailure, ResumeJobs, TextExtra
 use ats_core::resumes::{Extractor, ParseFailureCode};
 use sqlx::{PgConnection, PgPool};
 use underway::task::RetryPolicy;
-use underway::task::Task;
-use underway::{Job, To, Worker};
+use underway::{Job, To};
 
 use crate::extraction::{ChildError, ExtractError, Launcher};
+use crate::supervisor::Supervisor;
 
 /// The argument that makes the server binary an extraction child, followed by the format.
 pub const EXTRACT_COMMAND: &str = "extract";
@@ -200,33 +200,6 @@ fn retry(error: ats_core::resumes::job::Retry) -> underway::task::Error {
     underway::task::Error::Retryable(error.to_string())
 }
 
-/// A job's worker with a concurrency limit, which [`Job::start`] cannot set: its own limit is
-/// the number of CPUs. The resume jobs have no schedule, so they need no scheduler.
-pub(crate) struct CappedWorker {
-    stop: Box<dyn FnOnce() + Send + Sync>,
-    run: tokio::task::JoinHandle<Result<(), underway::job::Error>>,
-}
-
-impl CappedWorker {
-    fn start<T>(mut worker: Worker<T>, limit: usize) -> Self
-    where
-        T: Task + Sync + 'static,
-    {
-        worker.set_concurrency_limit(limit);
-        let stopping = worker.clone();
-        Self {
-            stop: Box::new(move || stopping.shutdown()),
-            run: tokio::spawn(async move { worker.run().await.map_err(Into::into) }),
-        }
-    }
-
-    /// Finishes the running tasks, then returns.
-    pub(crate) async fn shutdown(self) -> Result<(), underway::job::Error> {
-        (self.stop)();
-        self.run.await?
-    }
-}
-
 /// The running resume jobs.
 pub struct ResumeWorkers {
     queues: ResumeQueues,
@@ -275,11 +248,10 @@ impl ResumeWorkers {
         })
     }
 
-    pub(crate) fn start(&self) -> [CappedWorker; 2] {
-        [
-            CappedWorker::start(self.parse.worker(), PARSE_CONCURRENCY),
-            CappedWorker::start(self.purge.worker(), PURGE_CONCURRENCY),
-        ]
+    /// Hands both jobs to `supervisor`, each with its concurrency limit.
+    pub(crate) fn supervise(&self, supervisor: &mut Supervisor) {
+        supervisor.add_capped(PARSE_RESUME_QUEUE, &self.parse, PARSE_CONCURRENCY);
+        supervisor.add_capped(PURGE_AI_DERIVED_QUEUE, &self.purge, PURGE_CONCURRENCY);
     }
 
     /// The producers, for the request handlers.

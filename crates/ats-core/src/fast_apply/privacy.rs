@@ -44,6 +44,14 @@ LEFT JOIN candidate_documents d ON d.organization_id = s.organization_id AND d.i
 WHERE /*tenant*/s.organization_id = $1 AND s.business_unit_id = $2 AND s.candidate_id = $3
 ORDER BY s.created_at, s.id";
 
+/// The files no submission sent: a staff member or an API key uploaded them.
+const UPLOADS: &str = "\
+SELECT d.object_key, d.size_bytes, d.kind AS document_kind
+FROM candidate_documents d
+WHERE /*tenant*/d.organization_id = $1 AND d.business_unit_id = $2 AND d.candidate_id = $3
+  AND d.channel IN ('staff_upload', 'api_upload')
+ORDER BY d.created_at, d.id";
+
 const UNCONFIRMED_BY_EMAIL: &str = "SELECT id FROM application_submissions
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND confirmed_at IS NULL
   AND contact_key_kind = 'email' AND contact_key_digest = $3
@@ -134,6 +142,21 @@ async fn export(
                 "object_key": object_key,
             }));
         }
+    }
+    let uploads = sqlx::query(&tenant_sql(UPLOADS))
+        .bind(tx.organization_id().as_uuid())
+        .bind(candidate.business_unit_id.as_uuid())
+        .bind(candidate.candidate_id.as_uuid())
+        .fetch_all(tx.conn())
+        .await?;
+    for row in &uploads {
+        files.push(json!({
+            "kind": row.try_get::<String, _>("document_kind")?,
+            "size_bytes": row.try_get::<i64, _>("size_bytes")?,
+            "submission_confirmed_at": Value::Null,
+            // Replaced by a signed URL once every provider has answered.
+            "object_key": row.try_get::<String, _>("object_key")?,
+        }));
     }
     let omitted = if omitted == 0 {
         json!([])

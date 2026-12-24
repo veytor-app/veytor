@@ -555,6 +555,7 @@ scenario.describe("for staff", () => {
       created_at: "2026-01-01T09:00:00Z",
       last_activity_at: "2026-01-01T09:00:00Z",
       retention_until: "2028-01-01T09:00:00Z",
+      resume: null,
     };
     await page.route("**/v1/me", (route) => route.fulfill({ json: me }));
     await page.route("**/readyz", (route) => route.fulfill({ json: { status: "ready", checks: [] } }));

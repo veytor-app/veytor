@@ -1088,6 +1088,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <     "overdue": false,
 <     "status": "pending"
 <   },
+<   "resume": null,
 <   "retention_until": "<timestamp>",
 <   "tax_id": null
 < }
@@ -1165,6 +1166,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <     "overdue": false,
 <     "status": "undelivered"
 <   },
+<   "resume": null,
 <   "retention_until": "<timestamp>",
 <   "tax_id": null
 < }
@@ -1325,6 +1327,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <         "overdue": false,
 <         "status": "undelivered"
 <       },
+<       "resume": null,
 <       "retention_until": "<timestamp>",
 <       "tax_id": null
 <     },
@@ -1368,6 +1371,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <         "overdue": false,
 <         "status": "sent"
 <       },
+<       "resume": null,
 <       "retention_until": "<timestamp>",
 <       "tax_id": null
 <     }
@@ -1420,6 +1424,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <     "overdue": false,
 <     "status": "sent"
 <   },
+<   "resume": null,
 <   "retention_until": "<timestamp>",
 <   "tax_id": null
 < }
@@ -1474,6 +1479,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <     "overdue": false,
 <     "status": "sent"
 <   },
+<   "resume": null,
 <   "retention_until": "<timestamp>",
 <   "tax_id": null
 < }
@@ -1528,6 +1534,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <     "overdue": false,
 <     "status": "pending"
 <   },
+<   "resume": null,
 <   "retention_until": "<timestamp>",
 <   "tax_id": null
 < }
@@ -1579,6 +1586,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <         "overdue": false,
 <         "status": "sent"
 <       },
+<       "resume": null,
 <       "retention_until": "<timestamp>",
 <       "tax_id": null
 <     }
@@ -2291,6 +2299,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <     "overdue": false,
 <     "status": "pending"
 <   },
+<   "resume": null,
 <   "retention_until": "<timestamp>",
 <   "tax_id": null
 < }
@@ -2900,6 +2909,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     "overdue": false,
 <     "status": "pending"
 <   },
+<   "resume": null,
 <   "retention_until": "<timestamp>",
 <   "tax_id": null
 < }
@@ -3664,6 +3674,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 > }
 < 201 application/json
 < {
+<   "authenticity_warning": false,
 <   "automation_runs": [],
 <   "candidate": {
 <     "anonymized": false,
@@ -3810,6 +3821,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 > }
 < 200 application/json
 < {
+<   "authenticity_warning": false,
 <   "automation_runs": [
 <     {
 <       "automation_id": "<id-67>",
@@ -5689,6 +5701,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     "overdue": false,
 <     "status": "undelivered"
 <   },
+<   "resume": null,
 <   "retention_until": "<timestamp>",
 <   "tax_id": null
 < }
@@ -5702,6 +5715,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 > }
 < 201 application/json
 < {
+<   "authenticity_warning": false,
 <   "automation_runs": [],
 <   "candidate": {
 <     "anonymized": false,

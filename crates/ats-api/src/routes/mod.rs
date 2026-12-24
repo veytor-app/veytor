@@ -39,6 +39,7 @@ pub mod public_jobs;
 pub mod recorded_requests;
 pub mod recovery_code;
 pub mod referral_links;
+pub mod resumes;
 pub mod roles;
 pub mod scorecards;
 pub mod screening_questions;
