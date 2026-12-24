@@ -487,7 +487,9 @@ pub async fn ranking(
         let holds = match (full.get(&application), reason) {
             // The full rule has no answer about an anonymized candidate.
             (None, UnscoredReason::Standing(Reason::NoConsent)) => true,
-            (Some(Standing::NotScored(found)), UnscoredReason::Standing(stored)) => *found == stored,
+            (Some(Standing::NotScored(found)), UnscoredReason::Standing(stored)) => {
+                *found == stored
+            }
             (Some(Standing::Scored { .. }), UnscoredReason::NoActiveComponent) => true,
             _ => false,
         };

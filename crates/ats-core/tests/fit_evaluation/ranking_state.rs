@@ -4,7 +4,7 @@
 use ats_core::fit::ranking::{self, RankingQuery, UnscoredReason};
 use ats_core::ids::JobId;
 use ats_core::privacy::erasure::{Erasure, Requester};
-use ats_core::resumes::location::record_addresses;
+use ats_core::resumes::location::{record_addresses, record_unchecked_addresses};
 use proptest::prelude::*;
 
 use super::*;
@@ -29,16 +29,10 @@ impl Fixture {
             .await
             .expect("support");
         let job = JobId::from_uuid(self.job);
-        let different = ranking::differences(
-            &mut tx,
-            &self.jobs.keys,
-            &support,
-            self.unit,
-            job,
-            at,
-        )
-        .await
-        .expect("differences");
+        let different =
+            ranking::differences(&mut tx, &self.jobs.keys, &support, self.unit, job, at)
+                .await
+                .expect("differences");
         assert!(different.is_empty(), "stored rows differ {context}");
 
         let full = read::standings(
@@ -58,11 +52,19 @@ impl Fixture {
             not_scored_cursor: None,
             limit: 50,
         };
-        let listed = ranking::ranking(&mut tx, &self.jobs.keys, &support, self.unit, job, &query, at)
-            .await
-            .expect("ranking")
-            .expect("the job")
-            .expect("no preview");
+        let listed = ranking::ranking(
+            &mut tx,
+            &self.jobs.keys,
+            &support,
+            self.unit,
+            job,
+            &query,
+            at,
+        )
+        .await
+        .expect("ranking")
+        .expect("the job")
+        .expect("no preview");
         let scored: Vec<Uuid> = listed.items.iter().map(|item| item.application).collect();
         let unscored: Vec<(Uuid, Reason)> = listed
             .not_scored
@@ -80,7 +82,10 @@ impl Fixture {
         };
         assert_eq!(scored, want_scored, "items {context}");
         assert_eq!(unscored, want_unscored, "not_scored {context}");
-        assert_eq!(listed.pending_count, want_pending, "pending_count {context}");
+        assert_eq!(
+            listed.pending_count, want_pending,
+            "pending_count {context}"
+        );
     }
 
     async fn state(&self, columns: &str) -> String {
@@ -223,7 +228,11 @@ async fn apply(f: &Fixture, world: &mut World, step: Step) {
         Step::Purge => f.purge().await,
         Step::Upload => world.document = Some(f.document(f.application, None).await),
         Step::Email { current } => {
-            let sender = if current { "ana@acme.test" } else { "old@acme.test" };
+            let sender = if current {
+                "ana@acme.test"
+            } else {
+                "old@acme.test"
+            };
             world.document = Some(f.document(f.application, Some(sender)).await);
         }
         Step::Parse => {
@@ -252,7 +261,11 @@ async fn apply(f: &Fixture, world: &mut World, step: Step) {
             let _ = f.jobs.evaluate(f.input(f.application)).await;
         }
         Step::ChangeAddress(old) => {
-            let email = if old { "old@acme.test" } else { "ana@acme.test" };
+            let email = if old {
+                "old@acme.test"
+            } else {
+                "ana@acme.test"
+            };
             f.run(&format!(
                 "UPDATE candidates SET email = '{email}' WHERE id = '{}'",
                 f.candidate.as_uuid()
@@ -352,12 +365,18 @@ async fn an_expired_grant_stops_counting_as_scored_with_no_write() {
     let document = f.document(f.application, None).await;
     f.parse(document, grant, &["Rust"]).await;
     f.evaluate().await;
-    let written = f.state("application_id, (SELECT xmin::text FROM application_ranking_states) AS version").await;
+    let written = f
+        .state("application_id, (SELECT xmin::text FROM application_ranking_states) AS version")
+        .await;
     f.assert_stored_equals_full_rule(f.now, "before the expiry")
         .await;
     f.assert_stored_equals_full_rule(expires, "at the expiry")
         .await;
-    assert_eq!(f.state("application_id, (SELECT xmin::text FROM application_ranking_states) AS version").await, written);
+    assert_eq!(
+        f.state("application_id, (SELECT xmin::text FROM application_ranking_states) AS version")
+            .await,
+        written
+    );
 }
 
 #[tokio::test]
@@ -416,8 +435,7 @@ async fn two_writers_of_one_candidate_leave_the_state_of_both() {
     };
     tokio::join!(second, commit);
 
-    let row: Value =
-        serde_json::from_str(&f.state("parse_status, fit_raw").await).unwrap();
+    let row: Value = serde_json::from_str(&f.state("parse_status, fit_raw").await).unwrap();
     assert_eq!(row, json!({ "parse_status": "failed", "fit_raw": null }));
 }
 
@@ -444,6 +462,33 @@ async fn a_withdrawal_and_its_purge_and_an_erasure_leave_no_copied_value() {
     assert_no_copied_value(&f.state("grant_id, document_id, parse_id").await);
     f.assert_stored_equals_full_rule(f.now, "after the erasure")
         .await;
+}
+
+#[tokio::test]
+async fn an_address_that_nothing_checked_ranks_nothing_until_the_task_fills_it() {
+    let f = fixture().await;
+    let grant = f.grant(ConsentAction::Granted).await;
+    let document = f.document(f.application, Some("ana@acme.test")).await;
+    f.parse(document, grant, &["Rust"]).await;
+    f.evaluate().await;
+    // As a row from before the column, or one the rebuild cleared.
+    f.run("UPDATE candidate_documents SET under_previous_address = NULL")
+        .await;
+    assert!(f.state("document_id").await.contains("null"));
+
+    let filled = record_unchecked_addresses(&f.pool, &f.jobs.keys, 10)
+        .await
+        .expect("fill");
+
+    assert_eq!(filled, 1);
+    f.assert_stored_equals_full_rule(f.now, "after the task")
+        .await;
+    assert_eq!(
+        record_unchecked_addresses(&f.pool, &f.jobs.keys, 10)
+            .await
+            .expect("fill"),
+        0
+    );
 }
 
 #[tokio::test]

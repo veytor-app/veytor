@@ -236,6 +236,52 @@ pub async fn sweep_pipeline_events_job(
         .await?)
 }
 
+/// Queue name of the job that checks the address of resumes that nothing has checked yet (ADR
+/// 0016 A11).
+pub const RECORD_ADDRESSES_JOB: &str = "matching.record_addresses";
+
+/// When [`RECORD_ADDRESSES_JOB`] runs: every minute, in UTC.
+pub const RECORD_ADDRESSES_SCHEDULE: &str = "30 * * * * *[UTC]";
+
+/// The most candidates one run of [`RECORD_ADDRESSES_JOB`] checks.
+pub const RECORD_ADDRESSES_BATCH: u16 = 500;
+
+/// Input of [`RECORD_ADDRESSES_JOB`]. It carries no data.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecordAddresses {}
+
+/// The [`RECORD_ADDRESSES_JOB`] job: runs
+/// [`ats_core::resumes::location::record_unchecked_addresses`].
+pub type RecordAddressesJob = Job<RecordAddresses, ()>;
+
+/// Builds [`RECORD_ADDRESSES_JOB`] on `pool`.
+pub async fn record_addresses_job(
+    pool: PgPool,
+    keys: DigestKeys,
+) -> Result<RecordAddressesJob, WorkerError> {
+    let record_pool = pool.clone();
+    Ok(Job::builder()
+        .step(move |_cx, RecordAddresses {}| {
+            let (pool, keys) = (record_pool.clone(), keys.clone());
+            async move {
+                ats_core::resumes::location::record_unchecked_addresses(
+                    &pool,
+                    &keys,
+                    RECORD_ADDRESSES_BATCH,
+                )
+                .await
+                .map_err(|_| {
+                    underway::task::Error::Retryable("checking resume addresses failed".to_owned())
+                })?;
+                To::done()
+            }
+        })
+        .name(RECORD_ADDRESSES_JOB)
+        .pool(pool)
+        .build()
+        .await?)
+}
+
 /// Queue name of the job that folds the board's stored stage counts (ADR 0008 §6).
 pub const PIPELINE_COUNTS_FOLD_JOB: &str = "pipeline.counts_fold";
 
@@ -335,8 +381,8 @@ impl WorkerSettings {
 }
 
 /// The connections the started jobs hold while idle: two notification listeners per job's
-/// worker (up to 25 jobs), and an advisory lock and a listener per scheduler of a scheduled job (11).
-pub const IDLE_CONNECTIONS: u32 = 2 * 25 + 2 * 11;
+/// worker (up to 26 jobs), and an advisory lock and a listener per scheduler of a scheduled job (12).
+pub const IDLE_CONNECTIONS: u32 = 2 * 26 + 2 * 12;
 
 /// The size of the workers' own pool: the idle connections, and as many again as the API's
 /// default pool for the tasks that run.
@@ -361,6 +407,7 @@ pub struct Workers {
     enqueue_due_deletions: EnqueueDueDeletionsJob,
     pipeline_events_sweep: SweepPipelineEventsJob,
     pipeline_counts_fold: FoldPipelineCountsJob,
+    record_addresses: RecordAddressesJob,
     deliver_notice: Option<privacy_jobs::DeliverNoticeJob>,
     stage_entry: Option<stage_entry::StageEntryJob>,
     screening: Option<screening::ScreeningJobs>,
@@ -386,6 +433,7 @@ impl std::fmt::Debug for Workers {
                     ENQUEUE_DUE_DELETIONS_JOB,
                     PIPELINE_EVENTS_SWEEP_JOB,
                     PIPELINE_COUNTS_FOLD_JOB,
+                    RECORD_ADDRESSES_JOB,
                     fast_apply_jobs::UPLOAD_SWEEP_JOB,
                     fast_apply_jobs::CONFIRMATION_EMAIL_JOB,
                     ats_core::queue::PARSE_RESUME_QUEUE,
@@ -461,6 +509,14 @@ impl Workers {
             .map_err(|_| WorkerError::Schedule)?;
         pipeline_counts_fold
             .schedule(&fold_schedule, &FoldPipelineCounts {})
+            .await?;
+        let record_addresses =
+            record_addresses_job(pool.clone(), settings.digest_keys.clone()).await?;
+        let record_schedule: ZonedSchedule = RECORD_ADDRESSES_SCHEDULE
+            .parse()
+            .map_err(|_| WorkerError::Schedule)?;
+        record_addresses
+            .schedule(&record_schedule, &RecordAddresses {})
             .await?;
         let delete_objects =
             privacy_jobs::delete_objects_job(pool.clone(), settings.storage.clone()).await?;
@@ -596,6 +652,7 @@ impl Workers {
             enqueue_due_deletions.start(),
             pipeline_events_sweep.start(),
             pipeline_counts_fold.start(),
+            record_addresses.start(),
         ];
         if let Some(job) = &deliver_notice {
             handles.push(job.start());
@@ -626,6 +683,7 @@ impl Workers {
             enqueue_due_deletions,
             pipeline_events_sweep,
             pipeline_counts_fold,
+            record_addresses,
             deliver_notice,
             stage_entry,
             screening,
@@ -669,6 +727,11 @@ impl Workers {
     /// The [`PIPELINE_COUNTS_FOLD_JOB`] job, for enqueueing a run outside its schedule.
     pub fn pipeline_counts_fold(&self) -> &FoldPipelineCountsJob {
         &self.pipeline_counts_fold
+    }
+
+    /// The [`RECORD_ADDRESSES_JOB`] job, for enqueueing a run outside its schedule.
+    pub fn record_addresses(&self) -> &RecordAddressesJob {
+        &self.record_addresses
     }
 
     /// The [`DELETE_DUE_OBJECTS_JOB`] job.

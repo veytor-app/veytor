@@ -293,8 +293,13 @@ async fn a_save_scores_the_job_again_from_the_stored_vectors() {
     assert_eq!(f.counts().await, (2, 0));
     assert_eq!(f.number(audits).await, 2);
 
+    // A save writes no application row and no state row (ADR 0016 A11).
+    let rows = "SELECT string_agg(a.xmin::text || ':' || r.xmin::text, ',' ORDER BY a.id)
+        FROM applications a JOIN application_ranking_states r ON r.application_id = a.id";
+    let written: String = scalar(&f.app.pool, rows).await;
     let body = settings(50, 30, 20, json!("senior"));
     f.call("PUT", "match-settings", Some(body.clone())).await;
+    assert_eq!(scalar::<String>(&f.app.pool, rows).await, written);
     assert_eq!(f.number(version).await, before + 1);
     let tasks = f.tasks().await;
     assert_eq!(tasks.len(), 1);

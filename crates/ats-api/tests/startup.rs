@@ -128,7 +128,10 @@ async fn serving_runs_the_job_workers_and_stops_them_on_shutdown() {
     assert_eq!(
         queues,
         vec![
+            ats_core::queue::EVALUATE_FIT_QUEUE.to_owned(),
+            ats_core::queue::REEVALUATE_FIT_QUEUE.to_owned(),
             ats_workers::PURGE_RATE_WINDOWS_JOB.to_owned(),
+            ats_workers::RECORD_ADDRESSES_JOB.to_owned(),
             ats_workers::PIPELINE_COUNTS_FOLD_JOB.to_owned(),
             ats_workers::PIPELINE_EVENTS_SWEEP_JOB.to_owned(),
             ats_core::queue::STAGE_ENTRY_QUEUE.to_owned(),

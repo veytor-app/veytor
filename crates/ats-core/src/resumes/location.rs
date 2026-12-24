@@ -4,16 +4,16 @@
 //! shared predicate `talvoro_consent_active` (ADR 0012 §5).
 
 use jiff::Timestamp;
-use sqlx::Row;
 use sqlx::postgres::PgRow;
+use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
 use crate::candidates::identity::{DigestKeys, ProofKind};
 use crate::db::DbError;
 use crate::ids::{BusinessUnitId, CandidateId, OrganizationId};
 use crate::repo::candidates::Candidate;
-use crate::repo::tenant_sql;
-use crate::tenancy::TenantTx;
+use crate::repo::{self, tenant_sql};
+use crate::tenancy::{SystemTx, TenantScope, TenantTx};
 
 use super::ProfileLocation;
 
@@ -131,7 +131,9 @@ pub async fn record_addresses(
         let phone: Option<String> = row.try_get("phone")?;
         // A Fast Apply document without its submission proves no address.
         let held = !(row.try_get::<&str, _>("channel")? == "fast_apply"
-            && row.try_get::<Option<&str>, _>("contact_key_kind")?.is_none())
+            && row
+                .try_get::<Option<&str>, _>("contact_key_kind")?
+                .is_none())
             && under_keys(keys, organization, email.as_deref(), phone.as_deref(), &row)?;
         documents.push(row.try_get::<Uuid, _>("id")?);
         previous.push(!held);
@@ -148,6 +150,44 @@ pub async fn record_addresses(
         .execute(tx.conn())
         .await?;
     Ok(())
+}
+
+/// The candidates with a resume whose address nothing has checked yet: rows from before the
+/// column, and rows whose answer a key change or a rebuild removed.
+const UNCHECKED: &str = "\
+SELECT DISTINCT organization_id, business_unit_id, candidate_id FROM candidate_documents
+WHERE under_previous_address IS NULL AND channel IN ('fast_apply', 'inbound_email')
+ORDER BY organization_id, business_unit_id, candidate_id
+LIMIT $1";
+
+/// Fills [`record_addresses`] for up to `limit` candidates that miss it, each in its own
+/// transaction under the candidate lock, and returns how many it filled.
+pub async fn record_unchecked_addresses(
+    pool: &PgPool,
+    keys: &DigestKeys,
+    limit: u16,
+) -> Result<usize, DbError> {
+    let mut tx = SystemTx::begin_read_committed(pool).await?;
+    let candidates: Vec<(Uuid, Uuid, Uuid)> = sqlx::query_as(UNCHECKED)
+        .bind(i64::from(limit))
+        .fetch_all(tx.conn())
+        .await?;
+    tx.commit().await?;
+
+    for &(organization, unit, candidate) in &candidates {
+        let scope = TenantScope::new(OrganizationId::from_uuid(organization));
+        let mut tx = TenantTx::begin(pool, &scope).await?;
+        let unit = BusinessUnitId::from_uuid(unit);
+        let candidate = CandidateId::from_uuid(candidate);
+        if repo::candidates::get_for_update(&mut tx, unit, candidate)
+            .await?
+            .is_some()
+        {
+            record_addresses(&mut tx, keys, unit, candidate).await?;
+        }
+        tx.commit().await?;
+    }
+    Ok(candidates.len())
 }
 
 /// The location in the scoring parse of `application`, or `None`: no eligible resume document, no

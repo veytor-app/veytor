@@ -2292,3 +2292,27 @@ idempotency key for every attempt, so providers that honor it can suppress dupli
 SMTP recipients may receive duplicates. Erasure skips pending and claimed runs. An email
 that has already been handed to a provider cannot be recalled, and the audit trail records
 both successful sends and potentially incomplete delivery during erasure.
+
+## Rebuilding the ranking state
+
+`application_ranking_states` holds, per application, the facts the ranked list of a job reads
+(ADR 0016 A11). Database triggers keep it, and it holds only copies of data stored elsewhere.
+Compute it again after a data-only restore (which loads rows with triggers off or in any order),
+after an identity digest key is retired, or when a comparison finds a difference.
+
+Run this as the database owner, in one transaction:
+
+```sql
+BEGIN;
+SET LOCAL talvoro.system_access = 'on';
+-- Every address is checked again by the worker. Until then it counts as a previous address.
+UPDATE candidate_documents SET under_previous_address = NULL
+WHERE under_previous_address IS NOT NULL AND channel IN ('fast_apply', 'inbound_email');
+SELECT veytor_refresh_ranking_states(organization_id, array_agg(DISTINCT candidate_id))
+FROM applications
+GROUP BY organization_id;
+COMMIT;
+```
+
+The worker task `matching.record_addresses` then fills the addresses, 500 candidates a minute.
+Scores from Fast Apply and inbound email resumes are listed again as it reaches them.
