@@ -2,7 +2,6 @@
 //! worker, which carries both its channels.
 
 #[path = "../../ats-core/tests/screening_support/mod.rs"]
-#[allow(dead_code)]
 mod screening_support;
 
 use std::sync::Arc;
