@@ -277,7 +277,8 @@
     "settingsPrivacy": "Privacidade",
     "settingsLicense": "Licença",
     "settingsMcp": "MCP e webhooks",
-    "referrals": "Indicações"
+    "referrals": "Indicações",
+    "offers": "Ofertas"
   },
   "shell": {
     "home": "Início do Veytor",
@@ -2579,6 +2580,29 @@
         "required": "Adicione pelo menos um domínio de email.",
         "too_many": "Use no máximo 20 domínios de email.",
         "invalid": "Informe um domínio como example.com."
+      },
+      "offer": {
+        "additional_terms_too_long": "As condições adicionais são longas demais.",
+        "amount_out_of_range": "O valor está fora do intervalo permitido.",
+        "approver_not_eligible": "Uma destas pessoas não pode aprovar ofertas.",
+        "approvers_invalid": "Escolha de 1 a 3 pessoas diferentes.",
+        "approvers_required": "Escolha pelo menos um aprovador.",
+        "base_salary_required": "Informe o salário-base.",
+        "contract_type_required": "Escolha o tipo de contrato.",
+        "contract_type_unknown": "Este tipo de contrato não vale para o país da vaga.",
+        "control_characters": "Remova os caracteres de controle.",
+        "currency_unknown": "Escolha uma moeda válida.",
+        "expires_in_days_out_of_range": "Informe de 1 a 30 dias.",
+        "letter_too_long": "A carta é longa demais.",
+        "opening_required": "Escolha uma posição.",
+        "opening_unknown": "Esta posição não está disponível.",
+        "placeholder_without_value": "A carta usa um campo sem valor.",
+        "salary_period_unknown": "Escolha o período de pagamento.",
+        "self_approver_not_allowed": "Você não pode indicar a si mesmo como aprovador.",
+        "start_date_in_past": "A data de início está no passado.",
+        "start_date_required": "Informe a data de início.",
+        "term_missing_from_letter": "A carta não mostra uma das condições da oferta. Adicione o campo automático correspondente.",
+        "unknown_placeholder": "A carta tem um campo automático desconhecido."
       }
     }
   },
@@ -2977,6 +3001,136 @@
     "empty": {
       "title": "Nenhum link de indicação ainda",
       "description": "Abra uma vaga publicada e escolha Obter link de indicação."
+    }
+  },
+  "offers": {
+    "loading": "Carregando ofertas…",
+    "retry": "Tentar novamente",
+    "notSet": "Não definido",
+    "revision": "Revisão {{revision}}",
+    "days_one": "{{count}} dia",
+    "days_other": "{{count}} dias",
+    "history": "Decisões anteriores",
+    "selfApproved": "Autoaprovação",
+    "section": {
+      "title": "Oferta",
+      "empty": "Ainda não há oferta.",
+      "noOpening": "Esta vaga não tem posição aberta para uma nova oferta."
+    },
+    "opening": {
+      "numbered": "Posição {{number}}",
+      "dated": "Posição {{number}} · início {{date}}"
+    },
+    "statuses": {
+      "draft": "Rascunho",
+      "pending_approver": "Aguardando aprovação",
+      "approved": "Aprovada",
+      "sent_to_candidate": "Enviada à pessoa candidata",
+      "accepted": "Aceita",
+      "declined": "Recusada",
+      "withdrawn": "Retirada"
+    },
+    "decisions": {
+      "none": "Sem decisão",
+      "approved": "Aprovou",
+      "rejected": "Rejeitou",
+      "superseded": "Substituída",
+      "pending": "Sem decisão"
+    },
+    "fields": {
+      "job_opening_id": "Vaga aberta",
+      "contract_type": "Tipo de contrato",
+      "start_date": "Data de início",
+      "currency": "Moeda",
+      "base_salary_cents": "Salário-base",
+      "salary_period": "Período de pagamento",
+      "sign_on_bonus_cents": "Bônus de contratação",
+      "variable_pay_target_cents": "Meta de remuneração variável (por ano)",
+      "additional_terms": "Condições adicionais",
+      "letter_body": "Carta de oferta",
+      "approver_user_ids": "Aprovadores",
+      "expires_in_days": "Dias para responder"
+    },
+    "findings": {
+      "outside_job_range": "O salário-base está fora da faixa salarial da vaga.",
+      "currency_differs": "A moeda é diferente da moeda da vaga, por isso a remuneração não é comparada.",
+      "period_differs": "O período de pagamento é diferente do período da vaga.",
+      "job_has_no_range": "A vaga não tem faixa salarial para comparar."
+    },
+    "actions": {
+      "create": "Criar oferta",
+      "edit": "Editar oferta",
+      "save": "Salvar oferta",
+      "cancel": "Cancelar",
+      "submit": "Enviar para aprovação",
+      "approve": "Aprovar",
+      "reject": "Rejeitar",
+      "recall": "Recolher",
+      "reopen": "Reabrir",
+      "withdraw": "Retirar oferta"
+    },
+    "confirm": {
+      "recall": {
+        "title": "Recolher esta oferta?",
+        "description": "A oferta volta para rascunho. As aprovações pendentes são encerradas."
+      },
+      "reopen": {
+        "title": "Reabrir esta oferta?",
+        "description": "A oferta volta para rascunho e precisa ser aprovada novamente."
+      },
+      "withdraw": {
+        "title": "Retirar esta oferta?",
+        "description": "Esta ação é definitiva e não pode ser desfeita."
+      },
+      "reject": {
+        "title": "Rejeitar esta oferta?",
+        "description": "A oferta volta para rascunho. Diga o que precisa mudar.",
+        "comment": "Comentário (obrigatório)"
+      }
+    },
+    "recipient": {
+      "title": "Esta aprovação é para",
+      "share": "Esta pessoa candidata não tem e-mail. A equipe compartilhará o link.",
+      "changed": "O contato da pessoa candidata mudou. A oferta precisa ser recolhida e enviada novamente."
+    },
+    "editor": {
+      "title": "Editar oferta",
+      "description": "Toda alteração após o envio exige nova aprovação.",
+      "preview": "Pré-visualização",
+      "previewHint": "Uma aproximação. A carta final é gerada no envio para aprovação.",
+      "placeholders": "Campos automáticos: {{list}}",
+      "approversHint": "Escolha de 1 a 3 pessoas.",
+      "amount": {
+        "format": "Informe um valor sem separador de milhar.",
+        "too_many_decimals": "Esta moeda não permite tantas casas decimais."
+      },
+      "ineligible": "Não pode mais aprovar. Desmarque para remover."
+    },
+    "page": {
+      "description": "Ofertas da unidade ativa e as que aguardam sua decisão.",
+      "all": "Todas as ofertas",
+      "mine": "Minhas aprovações",
+      "anyStatus": "Qualquer status",
+      "empty": "Nenhuma oferta aqui.",
+      "candidate": "Pessoa candidata",
+      "job": "Vaga",
+      "status": "Situação",
+      "unnamed": "Pessoa candidata sem nome",
+      "more": "Carregar mais"
+    },
+    "errors": {
+      "generic": "A ação falhou. Tente novamente.",
+      "load": "Não foi possível carregar as ofertas.",
+      "stateConflict": "Esta oferta mudou. O status atual é: {{status}}.",
+      "recipientChanged": "O contato da pessoa candidata mudou. A oferta precisa ser enviada novamente.",
+      "exists": "Esta candidatura já tem uma oferta.",
+      "notReady": "A oferta não está pronta para envio.",
+      "notAnApprover": "Você não pode aprovar esta oferta.",
+      "selfApproval": "Você não pode aprovar uma oferta que você enviou.",
+      "jobState": "A vaga ou a posição não está mais aberta.",
+      "anonymized": "Os dados desta pessoa candidata foram apagados.",
+      "validation": "Corrija os campos indicados.",
+      "applicationRejected": "A candidatura está em uma etapa de reprovação. Mova-a para outra etapa antes."
     }
   }
 }

@@ -18,12 +18,13 @@ import {
   request,
 } from "@playwright/test";
 
-import type { Me } from "../src/lib/session";
 import { type AppDriver, expect, test } from "./support/app-test";
 import { candidatesListRequests } from "./support/candidates";
+import { createActiveUnit } from "./support/career-journey";
 import { jobsListRequests } from "./support/jobs-list";
 import { endSessionThroughApi } from "./support/session";
 import { REMOTE_TAG } from "./support/target";
+import { OwnerApi } from "./support/team-api";
 
 const SESSION_COOKIE = "__Host-talvoro_session";
 
@@ -104,6 +105,26 @@ function signInLocation(page: Page): { pathname: string; redirect: string | null
 }
 
 test.describe("Sign-in and sign-out", () => {
+  const ownUnits: { owner: OwnerApi; id: string }[] = [];
+
+  /**
+   * Gives the signed-in browser an active business unit of its own: another worker can archive any
+   * unit it did not create.
+   */
+  async function openOwnUnit(app: AppDriver): Promise<string> {
+    const owner = await OwnerApi.signIn(app.monitor.appOrigin, app.account);
+    const id = await createActiveUnit(app, owner);
+    ownUnits.push({ owner, id });
+    return id;
+  }
+
+  test.afterEach(async () => {
+    for (const { owner, id } of ownUnits.splice(0)) {
+      await owner.archiveUnit(id);
+      await owner.dispose();
+    }
+  });
+
   test(
     "signs in, shows the Overview and the user menu, signs out, and Back shows no signed-in content",
     {
@@ -343,17 +364,11 @@ test.describe("Sign-in and sign-out", () => {
         ? "an expired session sends the user to sign-in once from its session check 401, with a Candidates request, if one starts, held until sign-in"
         : `an expired session sends the user to sign-in once when the ${firstResponse} response arrives first`;
     test(title, async ({ app, page, monitor }, testInfo) => {
+      const unitId = await openOwnUnit(app);
       const sessionUrl = monitor.sessionUrl();
       const isSessionCheck = (request: Request) => request.url() === sessionUrl && request.method() === "GET";
-      const [initialSession] = await Promise.all([
-        page.waitForResponse((response) => isSessionCheck(response.request())),
-        app.open("/jobs"),
-      ]);
+      await app.open("/jobs");
       await expect(page.getByTestId("page-jobs")).toBeVisible();
-      const me = (await initialSession.json()) as Me;
-      // This fresh browser uses the first available unit.
-      const unitId = me.business_units.find((unit) => !unit.archived)?.id;
-      expect(unitId, "the signed-in account has an active business unit").toBeDefined();
       const listUrl = new URL(`v1/business-units/${unitId}/candidates?limit=100`, monitor.apiBase).href;
       await monitor.idle();
 
@@ -534,16 +549,9 @@ test.describe("Sign-in and sign-out", () => {
     // the missing-cookie branch. So the session ends through a separate API context carrying the
     // captured cookie, and the page's jar keeps holding it for the fetch below. The cookie value
     // itself is never asserted on or printed: only booleans derived from it are.
-    const sessionUrl = monitor.sessionUrl();
-    const [initialSession] = await Promise.all([
-      page.waitForResponse((response) => response.url() === sessionUrl && response.request().method() === "GET"),
-      app.open("/jobs"),
-    ]);
+    const unitId = await openOwnUnit(app);
+    await app.open("/jobs");
     await expect(page.getByTestId("page-jobs")).toBeVisible();
-    const me = (await initialSession.json()) as Me;
-    // This fresh browser uses the first available unit.
-    const unitId = me.business_units.find((unit) => !unit.archived)?.id;
-    expect(unitId, "the signed-in account has an active business unit").toBeDefined();
     const listUrl = new URL(`v1/business-units/${unitId}/candidates?limit=100`, monitor.apiBase).href;
     await monitor.idle();
 

@@ -19,7 +19,7 @@ export type JobLabels = {
    * A contract type's name in the UI locale, by pack and ID (spec §6.1); the API's `en-US` label
    * for a type the bundles do not name yet.
    */
-  contractType: (pack: string, id: string, apiLabel?: string) => string;
+  contractType: (pack: string, id: string, apiLabel?: string, locale?: string) => string;
   /** The job's pay with `Intl`, such as "R$ 8.000,00 – R$ 12.000,00 per month", or `null`. */
   salary: (
     salary: Pick<NonNullable<Job["salary"]>, "currency" | "period" | "min_cents" | "max_cents"> | null | undefined,
@@ -34,9 +34,9 @@ export function useJobLabels(locale?: JobLanguage): JobLabels {
     workplaceType: (type) => t(`jobs.workplaceTypes.${type}`),
     period: (period) => t(`jobs.salaryPeriods.${period}`),
     language: (language) => t(`jobs.languages.${language}`),
-    contractType: (pack, id, apiLabel) => {
+    contractType: (pack, id, apiLabel, locale) => {
       const key = `jobs.contractTypes.${pack}.${id}`;
-      return isTranslationKey(i18n, key) ? t(key) : (apiLabel ?? id);
+      return isTranslationKey(i18n, key) ? i18n.getFixedT(locale ?? i18n.language)(key) : (apiLabel ?? id);
     },
     salary: (salary) => {
       if (!salary) {

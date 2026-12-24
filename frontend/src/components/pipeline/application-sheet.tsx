@@ -5,6 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 
 import { USER_CONTENT } from "@/components/jobs/user-content";
+import { OfferSection } from "@/components/offers/offer-section";
 import { useFormatDateTime } from "@/components/privacy/portal-format";
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -187,6 +188,7 @@ function ApplicationDetails({ unit, job, id }: { unit: string; job: string; id: 
         </ol>
       </div>
       <AutomationRuns runs={application.data.automation_runs} history={application.data.history} stageName={name} />
+      <OfferSection unit={unit} job={job} applicationId={id} />
       <DrawerDraft.Provider value={draft}>
         <ApplicationScorecardsSection
           scorecards={scorecards.isSuccess ? scorecards.data : undefined}
