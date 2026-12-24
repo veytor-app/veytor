@@ -172,7 +172,7 @@ it("reads once more after a focus or reconnect that found an older read in fligh
   client.clear();
 });
 
-it("adds no read when a focus starts one itself or a newer read replaces the old one", async () => {
+it("adds no read after a focus of its own, or after a read that is replaced or cancelled", async () => {
   const client = new QueryClient();
   const releases: (() => void)[] = [];
   let reads = 0;
@@ -204,7 +204,27 @@ it("adds no read when a focus starts one itself or a newer read replaces the old
   const replaced = refreshActive(client, options.queryKey);
   releases.at(-1)?.();
   await replaced;
+  // A follow-up would start a few tasks after the read it joined has settled.
+  await new Promise((resolve) => setTimeout(resolve));
   expect(reads).toBe(3);
+  // A focus during a read that is then cancelled: the cancel stands.
+  query.onFocus();
+  await client.cancelQueries({ queryKey: options.queryKey });
+  await new Promise((resolve) => setTimeout(resolve));
+  expect(reads).toBe(4);
+  expect(query.state.fetchStatus).toBe("idle");
+  // A focus during a replacement is older than that focus too, so it still gets its follow-up.
+  query.onFocus();
+  await Promise.resolve();
+  query.onFocus();
+  const again = refreshActive(client, options.queryKey);
+  await Promise.resolve();
+  query.onFocus();
+  releases.at(-1)?.();
+  await again;
+  await vi.waitFor(() => expect(reads).toBe(7));
+  releases.at(-1)?.();
+  await query.promise;
   for (const stop of stops) stop();
   client.clear();
 });

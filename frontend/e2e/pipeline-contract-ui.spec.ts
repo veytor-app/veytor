@@ -356,6 +356,40 @@ scenario("reads the board again after a poll that found an older read in flight"
   }
 });
 
+scenario("lets a column slower than the poll finish, then reads it once more", async ({ page }) => {
+  const slow = latch();
+  const held = latch();
+  const fetch = pipelineFixture();
+  let reads = 0;
+  let cancelled = 0;
+  const appliedColumn = (url: string) =>
+    new URL(url).pathname.endsWith("/applications") && new URL(url).searchParams.get("stage_id") === ids.applied;
+  page.on("requestfailed", (request) => {
+    if (appliedColumn(request.url())) cancelled += 1;
+  });
+  await page.clock.install();
+  try {
+    await openFixture(page, async (request) => {
+      if (!appliedColumn(request.url)) return fetch(request);
+      reads += 1;
+      held.release();
+      await slow.wait;
+      return fetch(request);
+    });
+    await held.wait;
+    await expect(page.getByTestId("pipeline-live-status")).toHaveAttribute("data-live", "false");
+    // Two polls come due while the column is still unanswered.
+    await page.clock.fastForward(16_000);
+    await page.clock.fastForward(16_000);
+    slow.release();
+    // No more time is advanced, so only the waiting polls can bring the second read.
+    await expect.poll(() => reads).toBe(2);
+    expect(cancelled).toBe(0);
+  } finally {
+    slow.release();
+  }
+});
+
 scenario("keeps a pending move when an older board read completes", async ({ page }) => {
   const read = latch();
   const write = latch();

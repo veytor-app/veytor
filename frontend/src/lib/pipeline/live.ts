@@ -40,6 +40,9 @@ const EVENT_KINDS = [...Object.keys(DATA_EVENTS), "resync", "delayed", "live", "
 /** The fallback poll while the board is not live (spec §7.10): every 15 seconds. */
 export const POLL_INTERVAL_MS = 15_000;
 
+/** How many polls wait for a running refresh before one gives it up as hung and starts again. */
+const HUNG_REFRESH_POLLS = 8;
+
 /**
  * The stream's URL for a board, after the position the board read covered. The ids are opaque:
  * the client never orders them or reads anything from them.
@@ -99,6 +102,7 @@ export function useBoardLive({
   const [denied, setDenied] = useState<number>();
   const running = useRef<symbol | null>(null);
   const queued = useRef(false);
+  const waited = useRef(0);
   const refresh = useCallback(
     async (event?: LiveEvent) => {
       // Coalesce moves, but never wait for an old snapshot when an erasure
@@ -128,6 +132,7 @@ export function useBoardLive({
       try {
         do {
           queued.current = false;
+          waited.current = 0;
           const reads = [read("board", job)];
           const data = change?.data;
           // Panel and submission events can name an earlier stage. A filtered card
@@ -287,10 +292,18 @@ export function useBoardLive({
         held.current.push({ kind: "resync", id: "", data: null });
         return;
       }
-      const reading = client
-        .getQueryCache()
-        .findAll({ queryKey: [...pipelineKey(unit), "board", job], type: "active" })
-        .find((query) => query.state.fetchStatus !== "idle");
+      // Reading again now would restart a column slower than the poll, for ever. The running
+      // refresh reads once more when all of its reads have settled.
+      if (running.current && ++waited.current < HUNG_REFRESH_POLLS) {
+        queued.current = true;
+        return;
+      }
+      const reading = running.current
+        ? undefined
+        : client
+            .getQueryCache()
+            .findAll({ queryKey: [...pipelineKey(unit), "board", job], type: "active" })
+            .find((query) => query.state.fetchStatus !== "idle");
       // The read in flight can be older than what this poll came for.
       if (reading) readAfter(reading, poll);
       else void refresh();

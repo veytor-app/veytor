@@ -35,22 +35,25 @@ export function refreshActive(client: QueryClient, queryKey: QueryKey, clear = f
   );
 }
 
-const awaited = new WeakSet<object>();
+// Keyed by the fetch in flight, so a read that replaces it can still be followed up.
+const awaited = new WeakSet<Promise<unknown>>();
 
 // A read already in flight may have been answered before this refresh was asked for, so read
 // once more after it. Cancelling it instead would starve a board on a slow connection. A read
-// that is cancelled meanwhile was replaced by a newer one, which needs no follow-up.
+// that is replaced or cancelled meanwhile gets no follow-up.
 export function readAfter<T, E, D, K extends QueryKey>(query: Query<T, E, D, K>, read: () => void) {
-  if (awaited.has(query)) return;
-  awaited.add(query);
-  void query
-    .fetch(undefined, { cancelRefetch: false })
+  void query.fetch(undefined, { cancelRefetch: false }).catch(() => undefined);
+  // The fetch's own promise rejects as soon as it is cancelled or replaced. The one `fetch`
+  // returns then settles with the replacement, or with the data from before the cancel.
+  const flight = query.promise;
+  if (!flight || awaited.has(flight)) return;
+  awaited.add(flight);
+  void flight
     .then(
       () => true,
       (error: unknown) => !isCancelledError(error),
     )
     .then((settled) => {
-      awaited.delete(query);
       if (settled && query.isActive() && query.state.fetchStatus === "idle") read();
     });
 }
