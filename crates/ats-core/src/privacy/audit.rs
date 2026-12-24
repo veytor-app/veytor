@@ -16,9 +16,9 @@ use crate::country_packs::Purpose;
 use crate::extensions::compliance::Pack;
 use crate::ids::{
     AiAuditEntryId, ApiKeyId, AuditLogId, BusinessUnitId, CandidateId, CareerSiteRevisionId,
-    ChannelAccountId, ConsentId, JobApprovalId, JobId, JobOfferId, JobOpeningId, OrganizationId,
-    PortalLinkId, PortalSessionId, StageAutomationRunId, UserId, WebhookDeliveryId,
-    WebhookEndpointId,
+    ChannelAccountId, ConsentId, JobApprovalId, JobId, JobOfferId, JobOpeningId, LinkShareGrantId,
+    OfferEmailId, OrganizationId, PortalLinkId, PortalSessionId, StageAutomationRunId, UserId,
+    WebhookDeliveryId, WebhookEndpointId,
 };
 use crate::jobs::JobStatus;
 use crate::privacy::requests::{IdentityConfirmedVia, RequestKind};
@@ -147,6 +147,17 @@ pub enum AuditAction {
     OfferReopened,
     /// `offer.withdrawn` (offers spec §7.2): IDs, statuses and field names only.
     OfferWithdrawn,
+    /// `offer.sent` (offers spec §7.6): IDs, the link version, and whether the contact changed
+    /// since the approval. Never an address.
+    OfferSent,
+    /// `offer.resent` (offers spec §7.6): as `offer.sent`.
+    OfferResent,
+    /// `offer.shared` (offers spec §7.16): the offer and the share grant. Never the link.
+    OfferShared,
+    /// `offer.email_sent` (offers spec §7.8): IDs and the kind.
+    OfferEmailSent,
+    /// `offer.viewed` (offers spec §7.6): the candidate's first read of a link version.
+    OfferViewed,
     /// The first confirmation email of a day refused at the organization's ceiling
     /// (career-site spec §7.6).
     ConfirmationEmailCeilingReached,
@@ -169,7 +180,7 @@ pub enum AuditAction {
 }
 
 impl AuditAction {
-    pub const ALL: [Self; 89] = [
+    pub const ALL: [Self; 94] = [
         Self::ScreeningCancelled,
         Self::ScreeningRecipientConfirmed,
         Self::CandidateCreated,
@@ -248,6 +259,11 @@ impl AuditAction {
         Self::OfferRecalled,
         Self::OfferReopened,
         Self::OfferWithdrawn,
+        Self::OfferSent,
+        Self::OfferResent,
+        Self::OfferShared,
+        Self::OfferEmailSent,
+        Self::OfferViewed,
         Self::ConfirmationEmailCeilingReached,
         Self::ConfirmationEmailCeilingChanged,
         Self::CandidateDocumentDownloaded,
@@ -342,6 +358,11 @@ impl AuditAction {
             Self::OfferRecalled => "offer.recalled",
             Self::OfferReopened => "offer.reopened",
             Self::OfferWithdrawn => "offer.withdrawn",
+            Self::OfferSent => "offer.sent",
+            Self::OfferResent => "offer.resent",
+            Self::OfferShared => "offer.shared",
+            Self::OfferEmailSent => "offer.email_sent",
+            Self::OfferViewed => "offer.viewed",
             Self::ConfirmationEmailCeilingReached => "confirmation_email.ceiling_reached",
             Self::ConfirmationEmailCeilingChanged => "confirmation_email.ceiling_changed",
             Self::CandidateDocumentDownloaded => "candidate_document.downloaded",
@@ -908,6 +929,29 @@ pub enum AuditEvent {
         offer_id: JobOfferId,
         reason: &'static str,
     },
+    OfferSent {
+        offer_id: JobOfferId,
+        link_version: i32,
+        recipient_changed_since_approval: bool,
+    },
+    OfferResent {
+        offer_id: JobOfferId,
+        link_version: i32,
+        recipient_changed_since_approval: bool,
+    },
+    OfferShared {
+        offer_id: JobOfferId,
+        share_grant_id: LinkShareGrantId,
+    },
+    OfferEmailSent {
+        offer_id: JobOfferId,
+        email_id: OfferEmailId,
+        kind: &'static str,
+    },
+    OfferViewed {
+        offer_id: JobOfferId,
+        link_version: i32,
+    },
     /// The names of the fields that changed, never their values.
     CandidateUpdated {
         fields: Vec<CandidateField>,
@@ -1209,6 +1253,11 @@ impl AuditEvent {
             Self::OfferRecalled { .. } => AuditAction::OfferRecalled,
             Self::OfferReopened { .. } => AuditAction::OfferReopened,
             Self::OfferWithdrawn { .. } => AuditAction::OfferWithdrawn,
+            Self::OfferSent { .. } => AuditAction::OfferSent,
+            Self::OfferResent { .. } => AuditAction::OfferResent,
+            Self::OfferShared { .. } => AuditAction::OfferShared,
+            Self::OfferEmailSent { .. } => AuditAction::OfferEmailSent,
+            Self::OfferViewed { .. } => AuditAction::OfferViewed,
             Self::CandidateUpdated { .. } => AuditAction::CandidateUpdated,
             Self::CandidateContactKeyChanged { .. } => AuditAction::CandidateContactKeyChanged,
             Self::PrivacyNoticeSent { .. } => AuditAction::PrivacyNoticeSent,
@@ -1542,8 +1591,40 @@ impl AuditEvent {
             Self::OfferWithdrawn { offer_id, reason } => {
                 json!({ "offer_id": offer_id, "reason": reason })
             }
+            Self::OfferSent {
+                offer_id,
+                link_version,
+                recipient_changed_since_approval,
+            }
+            | Self::OfferResent {
+                offer_id,
+                link_version,
+                recipient_changed_since_approval,
+            } => json!({
+                "offer_id": offer_id, "link_version": link_version,
+                "recipient_changed_since_approval": recipient_changed_since_approval,
+            }),
+            Self::OfferShared {
+                offer_id,
+                share_grant_id,
+            } => json!({ "offer_id": offer_id, "share_grant_id": share_grant_id }),
+            Self::OfferEmailSent {
+                offer_id,
+                email_id,
+                kind,
+            } => json!({ "offer_id": offer_id, "email_id": email_id, "kind": kind }),
+            Self::OfferViewed {
+                offer_id,
+                link_version,
+            } => json!({ "offer_id": offer_id, "link_version": link_version }),
             Self::CandidateUpdated { fields } => {
-                json!({ "fields": fields.iter().map(|f| f.as_str()).collect::<Vec<_>>() })
+                let mut detail =
+                    json!({ "fields": fields.iter().map(|f| f.as_str()).collect::<Vec<_>>() });
+                // Who changed where the candidate's links go (offers spec §7.6, **Who signs**).
+                if fields.contains(&CandidateField::Email) {
+                    detail["email_changed"] = json!(true);
+                }
+                detail
             }
             Self::CandidateContactKeyChanged { key, change } => {
                 json!({ "key": key.as_str(), "change": change.as_str() })

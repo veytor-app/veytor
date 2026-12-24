@@ -109,6 +109,36 @@ REVOKE UPDATE, DELETE, TRUNCATE ON privacy_consents, audit_logs, ai_scoring_audi
 GRANT SELECT, INSERT ON privacy_consents, audit_logs, ai_scoring_audit_logs, stage_transitions TO talvoro_api;
 ```
 
+### Job queue grants (tenant-schema-only layout only)
+
+In the tenant-schema-only layout the API role runs the job workers, and the API and the workers
+read and write the job queue in the `underway` schema directly. Without these grants `serve` stops
+at startup with `permission denied for schema underway`. Queue inputs hold IDs only.
+
+**Never run these statements for the protected layout.** There the serving logins have no direct
+queue access, only the fixed queue operations (see
+[Assessment signing registry and maintenance gate](#assessment-signing-registry-and-maintenance-gate)),
+and startup refuses a login that has it.
+
+After the migrations, and again after any upgrade, run these statements as `talvoro_owner`, with
+the public schema's statements above. They are idempotent.
+
+```sql
+GRANT USAGE ON SCHEMA underway TO talvoro_api;
+GRANT SELECT, INSERT, UPDATE ON underway.task, underway.task_attempt, underway.task_schedule
+    TO talvoro_api;
+GRANT INSERT ON underway.task_queue TO talvoro_api;
+```
+
+The API role gets no `CREATE` on the schema, owns nothing in it, and gets nothing on the queue's
+migration ledger, `underway._sqlx_migrations`.
+
+**Upgrading an installation that already uses the two roles.** Run the statements above once as
+`talvoro_owner`, then restart the API. No migration or data change is needed. If you granted the
+API role more on `underway` to get it to start, revoke that first:
+`REVOKE ALL ON SCHEMA underway FROM talvoro_api` and
+`REVOKE ALL ON ALL TABLES IN SCHEMA underway FROM talvoro_api`.
+
 ## The talent index role
 
 Talent pool search builds dedicated vector indexes on `talent_profile_embeddings`, and PostgreSQL
