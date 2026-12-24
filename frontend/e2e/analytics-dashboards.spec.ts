@@ -119,16 +119,17 @@ test("dashboards show the exact numbers of a known history, list the application
     await expect(page.getByTestId("analytics-updated")).toBeVisible();
     await expectLocalizedStrings(page, appLocale);
 
-    // The only hire came the day of the application, and its opening was filled that day.
-    const days = (value: string) => (appLocale === "pt-BR" ? `${value.replace(".", ",")} dias` : `${value} days`);
+    // The only hire came the day of the application. It filled no opening, so time to fill has no number.
     await expectText(page, {
-      "analytics-median-time_to_hire": days("0.00"),
-      "analytics-mean-time_to_hire": days("0.00"),
+      "analytics-median-time_to_hire": appLocale === "pt-BR" ? "0,00 dia" : "0.00 days",
+      "analytics-mean-time_to_hire": appLocale === "pt-BR" ? "0,00 dia" : "0.00 days",
       "analytics-count-time_to_hire": "1",
-      "analytics-count-time_to_fill": "1",
-      "analytics-median-time_to_fill": days("0.00"),
-      "analytics-mean-time_to_fill": days("0.00"),
+      "analytics-count-time_to_fill": "0",
     });
+    const timeToFill = page.getByTestId("analytics-widget-time_to_fill");
+    await expect(page.getByTestId("analytics-median-time_to_fill")).toContainText("—");
+    await expect(page.getByTestId("analytics-mean-time_to_fill")).toContainText("—");
+    await expect(timeToFill.getByText(app.t("analytics.noValue"), { exact: true }).last()).toBeVisible();
     for (const [series, total] of [
       ["applications_per_week", "6"],
       ["hires_per_week", "1"],
