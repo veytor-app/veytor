@@ -148,6 +148,7 @@ async fn me_describes_the_owner_and_requires_a_session() {
                         "screening.read",
                         "screening.manage",
                         "career_site.manage",
+                        "referrals.create",
                     ],
                 },
             },

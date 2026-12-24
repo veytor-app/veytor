@@ -97,6 +97,7 @@ impl World {
                     "https://www.linkedin.com/in/ana-{}",
                     Uuid::new_v4().simple()
                 )),
+                postal_code: None,
                 country_code: None,
                 locale: None,
             },

@@ -33,6 +33,9 @@ use crate::repo::{self, messaging_sessions as sessions};
 use crate::secret::Secret;
 use crate::tenancy::TenantTx;
 
+/// The least time left on the reply deadline once the candidate has replied.
+const REPLY_GRACE: Duration = Duration::from_secs(24 * 60 * 60);
+
 /// The account a message arrived on, taken from a verified webhook.
 #[derive(Debug, Clone, Copy)]
 pub struct Account {
@@ -393,6 +396,14 @@ async fn apply(
     let status_changed = progress.status != held.status.as_str();
     let to = progress.status;
     sessions::advance(tx, held.unit, held.id, progress).await?;
+    // The candidate has replied in time: what remains is ours to do (the debounce, the turn, the
+    // next prompt's send), and the deadline must not end the session meanwhile.
+    if matches!(
+        decision,
+        Decision::Choose(_) | Decision::Answer | Decision::ResumeReply | Decision::Hold
+    ) {
+        sessions::extend_reply_deadline(tx, held.unit, held.id, now, REPLY_GRACE).await?;
+    }
     if status_changed {
         audit(
             tx,

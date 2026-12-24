@@ -12,6 +12,7 @@
 //! - **API keys**: a JSON string that is an API key (`tlv_…`) becomes `<api-key>`.
 //! - **Webhook secrets**: a JSON string that is a signing secret (`whsec_…`) becomes
 //!   `<webhook-secret>`.
+//! - **Referral codes**: the random code after `?ref=` of a link's URL becomes `<referral-code>`.
 //! - **The edition**: the `edition` field of `Me` and the public edition response becomes `<edition>`. The `edition` of
 //!   a role in `GET /v1/roles` is the same in both builds and stays.
 //! - **The license**: `build`, `state`, `license`, and `rejected_keys` of `GET /v1/license`.
@@ -98,6 +99,8 @@ impl Normalizer {
             "<api-key>".to_owned()
         } else if s.starts_with("whsec_") {
             "<webhook-secret>".to_owned()
+        } else if let Some((page, _)) = s.split_once("?ref=") {
+            format!("{}?ref=<referral-code>", self.text(page))
         } else {
             self.text(s)
         }
@@ -183,6 +186,7 @@ mod tests {
             "business_units": [{ "id": B, "created_at": "2026-12-01T10:00:00.123456Z" }],
             "key": "tlv_abc_def",
             "secret": "whsec_abc",
+            "url": "https://jobs.example.com/careers/acme/jobs/1?ref=aB3dE5",
             "count": 3,
         });
         assert_eq!(
@@ -194,6 +198,7 @@ mod tests {
                 "business_units": [{ "id": "<id-1>", "created_at": "<timestamp>" }],
                 "key": "<api-key>",
                 "secret": "<webhook-secret>",
+                "url": "https://jobs.example.com/careers/acme/jobs/1?ref=<referral-code>",
                 "count": 3,
             })
         );

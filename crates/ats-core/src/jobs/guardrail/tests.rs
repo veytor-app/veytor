@@ -29,6 +29,7 @@ fn job(code: &str, language: JobLanguage) -> JobContent {
             country: country(code),
             subdivision: None,
             city: None,
+            postal_code: None,
         },
         currency: Currency::parse("USD").unwrap(),
         salary: None,

@@ -54,6 +54,19 @@ ORDER BY j.opened_at DESC, j.id DESC
 LIMIT $4"
 );
 
+const FEED: &str = concat!(
+    "SELECT ",
+    summary_columns!(),
+    ", j.description, o.slug AS organization_slug
+FROM jobs j
+JOIN business_units b ON b.organization_id = j.organization_id AND b.id = j.business_unit_id
+JOIN organizations o ON o.id = j.organization_id
+WHERE /*tenant*/j.organization_id = $1 AND j.status = 'open'
+  AND ($2::text IS NULL OR b.career_site_slug = $2)
+ORDER BY j.opened_at DESC, j.id DESC
+LIMIT $3"
+);
+
 const ORGANIZATION_WITH_OPEN_JOBS: &str = "
 SELECT o.name
 FROM organizations o
@@ -64,7 +77,12 @@ WHERE o.id = $1 AND EXISTS (
 const GET_OPEN: &str = concat!(
     "SELECT ",
     summary_columns!(),
-    ", j.description,
+    ", j.description, o.slug AS organization_slug,
+       (SELECT r.career_site_schema_json -> 'theme' ->> 'logo_url'
+          FROM career_site_revisions r
+         WHERE r.organization_id = j.organization_id
+           AND r.business_unit_id = j.business_unit_id AND r.status = 'published'
+       ) AS logo_url,
        ARRAY(SELECT jsonb_build_object(
            'name', criterion -> 'name',
            'description', coalesce(criterion -> 'description', '\"\"'::jsonb),
@@ -99,7 +117,8 @@ WHERE /*tenant*/b.organization_id = $1 AND b.career_site_slug = $2
   )";
 
 /// The queries of this module, for the REL-01 test.
-pub const QUERIES: [&str; 5] = [
+pub const QUERIES: [&str; 6] = [
+    FEED,
     LIST_OPEN,
     GET_OPEN,
     ORGANIZATION_WITH_OPEN_JOBS,
@@ -226,6 +245,8 @@ pub struct PublicRequirementRow {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PublicJobRow {
     pub summary: PublicSummaryRow,
+    pub organization_slug: String,
+    pub logo_url: Option<String>,
     pub description: String,
     pub requirements: Vec<PublicRequirementRow>,
 }
@@ -297,6 +318,38 @@ pub async fn list_open(
     rows.iter().map(read_summary).collect()
 }
 
+/// A job of the XML feed.
+pub struct FeedRow {
+    pub summary: PublicSummaryRow,
+    pub organization_slug: String,
+    pub description: String,
+}
+
+/// Up to `limit` open jobs of the transaction's organization, or of the unit with the career
+/// site `site`, newest `opened_at` first.
+pub async fn feed(
+    tx: &mut PublicReadTx,
+    site: Option<&str>,
+    limit: u32,
+) -> Result<Vec<FeedRow>, DbError> {
+    let organization_id = tx.organization_id();
+    let rows = sqlx::query(&tenant_sql(FEED))
+        .bind(organization_id.as_uuid())
+        .bind(site)
+        .bind(i64::from(limit))
+        .fetch_all(tx.conn())
+        .await?;
+    rows.iter()
+        .map(|row| {
+            Ok(FeedRow {
+                summary: read_summary(row)?,
+                organization_slug: row.try_get("organization_slug")?,
+                description: row.try_get("description")?,
+            })
+        })
+        .collect()
+}
+
 /// The public name of this organization, provided it still has at least one open job.
 pub async fn organization_with_open_jobs(tx: &mut PublicReadTx) -> Result<Option<String>, DbError> {
     Ok(sqlx::query_scalar(&tenant_sql(ORGANIZATION_WITH_OPEN_JOBS))
@@ -343,6 +396,8 @@ pub async fn get_open(tx: &mut PublicReadTx, id: JobId) -> Result<Option<PublicJ
     };
     let requirements: Vec<sqlx::types::Json<PublicRequirementRow>> = row.try_get("requirements")?;
     Ok(Some(PublicJobRow {
+        organization_slug: row.try_get("organization_slug")?,
+        logo_url: row.try_get("logo_url")?,
         summary: read_summary(&row)?,
         description: row.try_get("description")?,
         requirements: requirements.into_iter().map(|item| item.0).collect(),

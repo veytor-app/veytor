@@ -777,7 +777,7 @@ pub async fn anonymize_candidate(
     let mut tx = SystemTx::begin(pool).await.expect("begin");
     sqlx::query(
         "UPDATE candidates
-         SET full_name = NULL, email = NULL, phone = NULL, phone_digest = NULL,
+         SET full_name = NULL, email = NULL, phone = NULL, phone_digest = NULL, postal_code = NULL,
              tax_id_kind = NULL, tax_id_digest = NULL, linkedin_url = NULL,
              privacy_notice_status = NULL, privacy_notice_outcome = NULL,
              privacy_notice_due_at = NULL, privacy_notice_at = NULL,

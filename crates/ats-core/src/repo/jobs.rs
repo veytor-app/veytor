@@ -95,7 +95,7 @@ impl Opening {
 macro_rules! columns {
     () => {
         "id, business_unit_id, status, title, language, contract_type, workplace_type,
-       location_country_code, location_subdivision_code, location_city,
+       location_country_code, location_subdivision_code, location_city, location_postal_code,
        salary_min_cents, salary_max_cents, currency, salary_period, description,
        requirements_json::text AS requirements_json,
        knockout_questions::text AS knockout_questions,
@@ -170,10 +170,10 @@ INSERT INTO jobs (
     location_country_code, location_subdivision_code, location_city, salary_min_cents,
     salary_max_cents, currency, salary_period, description, requirements_json,
     knockout_questions, scorecard_template, autopilot_mode, created_by, created_at, updated_at,
-    department
+    department, location_postal_code
 ) VALUES ($3, $1, $2, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::jsonb,
-    $17::jsonb, $18::jsonb, $19, $21::jsonb, to_timestamp($22::float8 / 1000000),
-    to_timestamp($22::float8 / 1000000), $20)
+    $17::jsonb, $18::jsonb, $19, $22::jsonb, to_timestamp($23::float8 / 1000000),
+    to_timestamp($23::float8 / 1000000), $20, $21)
 RETURNING id, organization_id, business_unit_id, created_at
 )
 INSERT INTO pipeline_stages (
@@ -201,7 +201,8 @@ SET title = $4, language = $5, contract_type = $6, workplace_type = $7,
     salary_min_cents = $11, salary_max_cents = $12, currency = $13, salary_period = $14,
     description = $15, requirements_json = $16::jsonb, knockout_questions = $17::jsonb,
     scorecard_template = $18::jsonb, autopilot_mode = $19,
-    updated_at = to_timestamp($21::float8 / 1000000), department = $20
+    updated_at = to_timestamp($22::float8 / 1000000), department = $20,
+    location_postal_code = $21
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3 AND status = 'draft'";
 
 /// Marks a draft as changed after its openings changed.
@@ -295,6 +296,7 @@ fn read(row: PgRow) -> Result<Job, DbError> {
                     .ok_or_else(|| unknown("jobs.location_country_code"))?,
                 subdivision: row.try_get("location_subdivision_code")?,
                 city: row.try_get("location_city")?,
+                postal_code: row.try_get("location_postal_code")?,
             },
             currency: Currency::parse(&text("currency")?)
                 .ok_or_else(|| unknown("jobs.currency"))?,
@@ -440,7 +442,7 @@ pub async fn openings(
     rows.into_iter().map(read_opening).collect()
 }
 
-/// The values every write of a job's content binds, as `$4` to `$20`.
+/// The values every write of a job's content binds, as `$4` to `$21`.
 fn bind_content<'q>(
     query: sqlx::query::Query<'q, sqlx::Postgres, sqlx::postgres::PgArguments>,
     content: &'q JobContent,
@@ -465,7 +467,8 @@ fn bind_content<'q>(
         .bind(to_json(serde_json::to_string(&content.knockout_questions))?)
         .bind(to_json(serde_json::to_string(&content.scorecard_template))?)
         .bind(content.autopilot_mode.as_str())
-        .bind(content.department.as_deref()))
+        .bind(content.department.as_deref())
+        .bind(content.location.postal_code.as_deref()))
 }
 
 /// Creates a draft job of `unit` with its default pipeline at `now`.

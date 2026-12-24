@@ -411,6 +411,7 @@ impl CandidateDataProvider for Candidates {
                         "email": candidate.email,
                         "phone": candidate.phone,
                         "linkedin_url": candidate.linkedin_url,
+                        "postal_code": candidate.postal_code,
                         // The tax ID itself is never stored: the export says only that one is
                         // on file, and of which kind.
                         "tax_id": candidate.tax_id.as_ref().map(|tax_id| json!({

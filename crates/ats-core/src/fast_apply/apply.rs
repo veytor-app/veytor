@@ -99,6 +99,7 @@ pub struct Application {
     pub notice_version: u32,
     pub notice_sha256: String,
     pub utm_source: Option<String>,
+    pub referral_code: Option<String>,
     /// The honeypot holds something.
     pub honeypot: bool,
 }
@@ -241,6 +242,7 @@ pub async fn submit(
                 sha256: form.privacy_notice.sha256.clone(),
             },
             utm_source: application.utm_source,
+            referral_code: application.referral_code,
             pending_consents,
         },
     };
@@ -270,6 +272,7 @@ struct Pending {
     answers: Vec<(Uuid, DisqualifyingAnswer)>,
     privacy_notice: ShownPrivacyNotice,
     utm_source: Option<String>,
+    referral_code: Option<String>,
     pending_consents: Vec<PendingConsent>,
 }
 
@@ -343,6 +346,7 @@ impl Stored {
             privacy_notice: submission.privacy_notice,
             source,
             source_detail,
+            referral_code: submission.referral_code,
             pending_consents: submission.pending_consents,
         };
         let outcome = intake::store(
@@ -610,7 +614,7 @@ pub fn clean_file_name(name: &str) -> Option<String> {
 }
 
 /// §7.7: a `utm_source` means a job board; its value is kept when it has the expected form.
-/// Referral codes join with slice S3.
+/// A referral code, resolved where the submission is stored, replaces it.
 fn attribution(utm_source: Option<&str>) -> (SubmissionSource, Option<String>) {
     match utm_source {
         Some(source) if !source.is_empty() => {
