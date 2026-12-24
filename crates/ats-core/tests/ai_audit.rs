@@ -1158,6 +1158,55 @@ async fn a_score_outcome_that_cannot_hold_the_resume_parse_is_refused() {
     assert!(w.entries().await.is_empty());
 }
 
+/// A criterion's name is recruiter text, which a score never puts on the chain (spec §4).
+#[tokio::test]
+async fn a_score_whose_weights_name_a_criterion_is_refused() {
+    let w = world().await;
+    w.consent(w.candidate, ConsentAction::Granted).await;
+    let weights = Weights {
+        criteria: vec![ai_audit::WeightedCriterion {
+            criterion_id: Some(PARSE_ID),
+            name: "Ten years of Rust".to_owned(),
+            weight: 5,
+        }],
+        components: None,
+    };
+    let mut tx = testing::tenant_tx(&w.pool, w.org).await;
+    let proof = require_active_consent(
+        &mut tx,
+        w.unit,
+        w.candidate,
+        Purpose::AiScoring,
+        w.clock.now(),
+    )
+    .await
+    .unwrap();
+    let result = ai_audit::append_score(
+        &mut tx,
+        &proof,
+        NewScoreEntry {
+            embeddings: ScoreEmbeddings::Stored {
+                provider: ProviderKind::Fake,
+                model: "fake-embed",
+                inputs: &[("criteria", "digests")],
+                request_id: "",
+            },
+            prompt_version: "1",
+            weights: &weights,
+            resume_parse_id: PARSE_ID,
+            outcome: &json!({ "score_100": 80 }),
+        },
+        w.clock.now(),
+    )
+    .await;
+    assert!(
+        matches!(result, Err(ai_audit::AppendError::NamedScoreCriterion)),
+        "{result:?}"
+    );
+    tx.commit().await.unwrap();
+    assert!(w.entries().await.is_empty());
+}
+
 #[tokio::test]
 async fn rows_of_version_1_keep_their_bytes_and_verify_in_a_mixed_chain() {
     let test_db = TestDatabase::create().await;
