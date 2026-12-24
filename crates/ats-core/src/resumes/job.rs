@@ -881,6 +881,7 @@ impl ResumeJobs {
             parse_id: claim.parse,
             attempt_key: claim.attempt_key(step),
             usage_record_ids: end.sent().to_vec(),
+            evaluation: None,
         };
         let superseded = || AuditEvent::AiDiscardedSuperseded {
             purpose: Purpose::AiScoring,
@@ -920,7 +921,12 @@ impl ResumeJobs {
                                 .await?
                         }
                         End::Profile(completion) => {
-                            Some(self.store(&mut tx, claim, proof, completion, now).await?)
+                            let entry = self.store(&mut tx, claim, proof, completion, now).await?;
+                            // The applications scored from this resume are scored again.
+                            self.hooks()
+                                .evaluate_applications(&mut tx, claim.unit, claim.candidate)
+                                .await?;
+                            Some(entry)
                         }
                         _ => None,
                     };
@@ -1112,6 +1118,26 @@ impl ResumeJobs {
             .bind(grant)
             .fetch_all(tx.conn())
             .await?;
+        sqlx::query(&tenant_sql(PURGE_SKILL_VECTORS))
+            .bind(organization.as_uuid())
+            .bind(unit.as_uuid())
+            .bind(candidate.as_uuid())
+            .bind(grant)
+            .execute(tx.conn())
+            .await?;
+        let unscored = sqlx::query(&tenant_sql(PURGE_EVALUATIONS))
+            .bind(organization.as_uuid())
+            .bind(unit.as_uuid())
+            .bind(candidate.as_uuid())
+            .bind(grant)
+            .execute(tx.conn())
+            .await?
+            .rows_affected();
+        if grant.is_some() && unscored > 0 {
+            self.hooks()
+                .evaluate_applications(&mut tx, unit, candidate)
+                .await?;
+        }
         if grant.is_some() && !reset.is_empty() {
             let eligible = eligible_documents(&mut tx, &self.keys, &holder).await?;
             for row in reset {
@@ -1127,6 +1153,16 @@ impl ResumeJobs {
         Ok(())
     }
 }
+
+const PURGE_SKILL_VECTORS: &str = "\
+DELETE FROM candidate_skill_embeddings
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
+  AND consent_grant_id IS DISTINCT FROM $4";
+
+const PURGE_EVALUATIONS: &str = "\
+DELETE FROM application_fit_evaluations
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
+  AND consent_grant_id IS DISTINCT FROM $4";
 
 /// What the purge does to a parse. The OCR text and its excerpts are AI-derived; text read from a
 /// PDF or DOCX is not.

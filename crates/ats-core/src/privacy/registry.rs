@@ -80,10 +80,22 @@ pub struct ExportContext<'a> {
     pub store: Option<&'a dyn ObjectStore>,
     /// Read again under the candidate lock to check a portal session's expiry.
     pub clock: &'a dyn Clock,
+    /// The share grant whose holder staff identified (offers spec §7.16). `None` lists no
+    /// record made through a shared link, and the portal export is always `None`.
+    pub share_grant: Option<Uuid>,
 }
 
 /// How long a file link of an export works.
 const FILE_LINK: Duration = Duration::from_secs(60 * 60);
+
+/// Whose records an export may list, for a provider that lists them by who made them.
+#[derive(Debug, Clone, Copy)]
+pub struct Recipient<'a> {
+    /// The candidate's current contact binding (offers spec §7.16).
+    pub binding: &'a str,
+    /// [`ExportContext::share_grant`].
+    pub share_grant: Option<Uuid>,
+}
 
 /// The named fields a provider writes into the versioned document.
 pub type ExportSection = Map<String, Value>;
@@ -100,15 +112,15 @@ pub trait CandidateDataProvider: Send + Sync {
         current: &'a CurrentKeys,
     ) -> BoxFuture<'a, Result<ExportSection, PrivacyError>>;
 
-    /// [`Self::export`] with the candidate's current contact binding (offers spec §7.16), for a
-    /// provider whose records are listed only under the address they were made under.
+    /// [`Self::export`] with the recipient (offers spec §7.16), for a provider whose records are
+    /// listed only under the address or the share they were made under.
     fn export_bound<'a>(
         &'a self,
         tx: &'a mut TenantTx,
         candidate: &'a CandidateRef,
         audience: &'a ExportAudience,
         current: &'a CurrentKeys,
-        _binding: &'a str,
+        _recipient: Recipient<'a>,
     ) -> BoxFuture<'a, Result<ExportSection, PrivacyError>> {
         self.export(tx, candidate, audience, current)
     }
@@ -301,7 +313,11 @@ async fn complete(
     context: &ExportContext<'_>,
     request_id: Uuid,
 ) -> Result<Value, PrivacyError> {
-    let mut document = assemble(tx, reference, audience, current, binding).await?;
+    let recipient = Recipient {
+        binding,
+        share_grant: context.share_grant,
+    };
+    let mut document = assemble(tx, reference, audience, current, recipient).await?;
     sign_files(&mut document, context).await?;
     let omitted = document
         .entry("omitted")
@@ -361,7 +377,7 @@ async fn assemble(
     reference: &CandidateRef,
     audience: &ExportAudience,
     current: &CurrentKeys,
-    binding: &str,
+    recipient: Recipient<'_>,
 ) -> Result<ExportSection, PrivacyError> {
     let mut document = Map::from_iter([
         ("format".into(), json!("talvoro.candidate-export")),
@@ -370,7 +386,7 @@ async fn assemble(
     ]);
     for provider in PROVIDERS {
         for (name, section) in provider
-            .export_bound(tx, reference, audience, current, binding)
+            .export_bound(tx, reference, audience, current, recipient)
             .await?
         {
             // Each provider says what it left out; the document lists them together.

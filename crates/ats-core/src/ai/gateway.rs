@@ -33,7 +33,7 @@ use crate::ai::candidate::{
     CandidateRequest, CanonicalInputs, RefusalReason,
 };
 use crate::ai::clock::{self, Clock};
-use crate::ai::credentials::{CredentialResolver, ProviderConfig};
+use crate::ai::credentials::{CredentialResolver, EmbeddingSupport, ProviderConfig};
 use crate::ai::provider::{
     LlmProvider, ProviderEmbedRequest, ProviderError, ProviderRequest, estimate_tokens,
 };
@@ -651,6 +651,15 @@ impl LlmGateway {
             ticket,
             check,
         })
+    }
+
+    /// [`CredentialResolver::embedding_support`] of the configuration this gateway calls.
+    pub async fn embedding_support(
+        &self,
+        tx: &mut TenantTx,
+        lock: bool,
+    ) -> Result<EmbeddingSupport, LlmError> {
+        self.credentials.embedding_support(tx, lock).await
     }
 
     /// Embeds each input. Sanitization, the rate limit, the budget, credentials, and usage

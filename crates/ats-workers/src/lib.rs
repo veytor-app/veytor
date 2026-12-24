@@ -348,15 +348,21 @@ impl WorkerSettings {
 }
 
 /// The connections the started jobs hold while idle: two notification listeners per job's
-/// worker (up to 24 jobs), and an advisory lock and a listener per scheduler of a scheduled job (11).
-pub const IDLE_CONNECTIONS: u32 = 2 * 24 + 2 * 11;
+/// worker (up to 26 jobs), and an advisory lock and a listener per scheduler of a scheduled job (11).
+pub const IDLE_CONNECTIONS: u32 = 2 * 26 + 2 * 11;
 
-/// The size of the workers' own pool: the idle connections, and as many again as the API's
-/// default pool for the tasks that run.
-pub const POOL_CONNECTIONS: u32 =
-    IDLE_CONNECTIONS + ats_core::config::DatabaseSettings::DEFAULT_MAX_CONNECTIONS;
+/// The connections the fit jobs hold while all their tasks run, two for each task.
+const FIT_CONNECTIONS: u32 =
+    2 * (resume_jobs::EVALUATION_CONCURRENCY + resume_jobs::REEVALUATION_CONCURRENCY) as u32;
 
-// A running resume task holds two connections of the workers' pool. Some stay for the other jobs.
+/// The size of the workers' own pool: the idle connections, as many again as the API's default
+/// pool for the tasks that run, and those of the fit jobs, so they take none from the others.
+pub const POOL_CONNECTIONS: u32 = IDLE_CONNECTIONS
+    + ats_core::config::DatabaseSettings::DEFAULT_MAX_CONNECTIONS
+    + FIT_CONNECTIONS;
+
+// A running resume task holds two connections of the workers' pool. Some of the spare ones stay
+// for the other jobs. The fit jobs have their own share above.
 const _: () = assert!(
     2 * (resume_jobs::PARSE_CONCURRENCY + resume_jobs::PURGE_CONCURRENCY)
         < ats_core::config::DatabaseSettings::DEFAULT_MAX_CONNECTIONS as usize
@@ -563,7 +569,15 @@ impl Workers {
                 let jobs_pool = workers_pool.clone();
                 Some(
                     resume_jobs::ResumeWorkers::build(workers_pool.clone(), move |queue| {
-                        ats_core::resumes::job::ResumeJobs {
+                        let fit = ats_core::fit::job::FitJobs {
+                            pool: jobs_pool.clone(),
+                            keys: keys.clone(),
+                            gateway: resumes.gateway.clone(),
+                            queue: queue.clone(),
+                            clock: clock.clone(),
+                            lock_timeout: resumes.lock_timeout,
+                        };
+                        let jobs = ats_core::resumes::job::ResumeJobs {
                             pool: jobs_pool,
                             keys,
                             gateway: resumes.gateway,
@@ -573,7 +587,8 @@ impl Workers {
                             queue,
                             clock,
                             lock_timeout: resumes.lock_timeout,
-                        }
+                        };
+                        (jobs, fit)
                     })
                     .await?,
                 )

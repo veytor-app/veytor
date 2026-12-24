@@ -2,6 +2,7 @@
 
 use ats_core::auth::permissions::OrgPermission;
 use ats_core::ids::CandidateId;
+use ats_core::offers;
 use ats_core::portal::PortalAccess;
 use ats_core::privacy::ExportAudience;
 use ats_core::privacy::audit::{Actor, TraceId};
@@ -21,8 +22,9 @@ use crate::app::AppState;
 use crate::auth::csrf::cross_site_read;
 use crate::auth::portal::PortalSession;
 use crate::auth::scope::BusinessUnitScope;
-use crate::error::{ApiError, ProblemDetails};
+use crate::error::{ApiError, FieldError, ProblemDetails};
 use crate::request_id::RequestId;
+use crate::resume_matching_contract::FitTierName;
 use crate::resume_matching_contract::{ParsedProfile, ResumeWarning};
 use crate::routes::ai_audit_logs::WeightsBody;
 use crate::routes::auth::trace_id;
@@ -54,6 +56,8 @@ pub struct CandidateExport {
     pub offers_note: Option<String>,
     pub screenings: Vec<ExportScreening>,
     pub resume_parses: Vec<ExportResumeParse>,
+    /// The match scores of the candidate's applications.
+    pub application_fit_evaluations: Vec<ExportFitEvaluation>,
     pub application_submissions: Vec<ExportSubmission>,
     /// `complete`, or `partial` when `omitted` or `offers_status` says that something was left out.
     pub status: String,
@@ -91,6 +95,42 @@ pub struct ExportResumeParse {
     pub profile: Option<ParsedProfile>,
     pub warnings: Vec<ResumeWarning>,
     pub hidden_text_removed: u32,
+}
+
+/// The stored match score of one application. Similarities and factors are per mille.
+#[derive(ToSchema)]
+pub struct ExportFitEvaluation {
+    #[schema(format = "uuid")]
+    pub application_id: String,
+    #[schema(format = "uuid")]
+    pub job_id: String,
+    pub score_100: u8,
+    pub tier: FitTierName,
+    pub overall_skill_sim: u16,
+    pub recent_skill_sim: u16,
+    /// Null when the job has no seniority level.
+    #[schema(required = true)]
+    pub seniority_fit: Option<u16>,
+    pub criteria: Vec<ExportFitCriterion>,
+    #[schema(format = "date-time")]
+    pub evaluated_at: String,
+}
+
+#[derive(ToSchema)]
+pub struct ExportFitCriterion {
+    #[schema(format = "uuid")]
+    pub criterion_id: String,
+    #[schema(required = true)]
+    pub name: Option<String>,
+    pub similarity: u16,
+    /// Null when the profile has no skill.
+    #[schema(required = true)]
+    pub best_skill: Option<String>,
+    #[schema(required = true)]
+    pub best_recent_skill: Option<String>,
+    #[schema(required = true)]
+    pub months_since_used: Option<u16>,
+    pub recency_factor: u16,
 }
 
 /// One screening session. An unverified recipient's entry has no `ai_review`, `questions`, or
@@ -166,7 +206,8 @@ pub struct ExportAnswer {
 
 #[derive(ToSchema)]
 pub struct ExportOmission {
-    /// `application_submissions`, `resume_parses` or `ai_audit_entries`.
+    /// `application_submissions`, `resume_parses`, `application_fit_evaluations` or
+    /// `ai_audit_entries`.
     pub section: String,
     pub count: u64,
     /// `confirmed_under_previous_address`.
@@ -388,6 +429,7 @@ pub async fn portal_export(
                 .map(ConfiguredStore::store)
                 .as_deref(),
             clock: state.clock.as_ref(),
+            share_grant: None,
         },
     )
     .await
@@ -402,14 +444,20 @@ pub async fn portal_export(
     Ok(attachment(document))
 }
 
-/// Names the open export request this export completes.
+/// Names the open export request this export completes, and the share whose holder staff
+/// identified.
 #[derive(serde::Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StaffExportRequest {
     /// A request of this candidate that is `open`: staff recorded it, or an identity check
     /// released it. Without it, the export is stored as a new completed request.
-    #[schema(value_type = String, format = "uuid")]
-    privacy_request_id: uuid::Uuid,
+    #[schema(value_type = Option<String>, format = "uuid", nullable = false)]
+    privacy_request_id: Option<uuid::Uuid>,
+    /// A share grant of this candidate, issued under the contact they have now. The export then
+    /// lists the answers and signature evidence given through that share; without it, none that
+    /// was given through any share.
+    #[schema(value_type = Option<String>, format = "uuid", nullable = false)]
+    share_grant_id: Option<uuid::Uuid>,
 }
 
 /// Generate the same candidate data export for authorized staff.
@@ -422,7 +470,7 @@ pub struct StaffExportRequest {
         ("business_unit_id" = String, Path, format = "uuid", description = "The business unit's ID."),
         ("candidate_id" = String, Path, format = "uuid", description = "The candidate's ID."),
     ),
-    request_body(content = Option<StaffExportRequest>, description = "Optional: the open request this export completes."),
+    request_body(content = Option<StaffExportRequest>, description = "Optional: the open request this export completes, and a share grant."),
     responses(
         (status = 200, description = "The JSON candidate export.", body = CandidateExport,
             headers(("Content-Disposition" = String, description = "An attachment."))),
@@ -431,6 +479,7 @@ pub struct StaffExportRequest {
         (status = 403, description = "Requires privacy.manage and the public Origin.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "The unit or candidate was not found.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 410, description = "The candidate's personal data has been erased.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Validation Failed: `share_grant_id` is not a share of this candidate under their current contact. Nothing was written.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn staff_export(
@@ -442,9 +491,10 @@ pub async fn staff_export(
 ) -> Result<impl IntoResponse, ApiError> {
     let candidate_id = CandidateId::from_uuid(path_id(&raw_id)?);
     let unit = scope.business_unit.id;
-    let target = body.map_or(ExportFor::NewRequest, |body| {
-        ExportFor::Request(body.0.privacy_request_id)
+    let (request, share_grant) = body.map_or((None, None), |body| {
+        (body.0.privacy_request_id, body.0.share_grant_id)
     });
+    let target = request.map_or(ExportFor::NewRequest, ExportFor::Request);
     let mut tx = scope.ctx.tenant_tx().await?;
     repo::candidates::get(&mut tx, unit, candidate_id)
         .await?
@@ -452,6 +502,23 @@ pub async fn staff_export(
     scope.ctx.require(OrgPermission::PrivacyManage)?;
     // `privacy.manage` is users-only, so a key never reaches this line.
     let user_id = scope.ctx.user_id().ok_or(ApiError::Forbidden)?;
+    if let Some(grant) = share_grant {
+        // Under the export's candidate lock, so the contact cannot change in between.
+        let candidate = repo::candidates::get_for_update(&mut tx, unit, candidate_id)
+            .await?
+            .ok_or(ApiError::NotFound)?;
+        // An erased candidate answers `410` from the export below.
+        if !candidate.is_anonymized()
+            && !offers::is_current_share_grant(&mut tx, &state.digest_keys, &candidate, grant)
+                .await?
+        {
+            return Err(ApiError::Validation(vec![FieldError::with_code(
+                "/share_grant_id",
+                "export.share_grant_not_current",
+                "Name a share of this candidate made under their current contact.",
+            )]));
+        }
+    }
     let document = registry::export(
         &mut tx,
         &CandidateRef {
@@ -478,6 +545,7 @@ pub async fn staff_export(
                 .map(ConfiguredStore::store)
                 .as_deref(),
             clock: state.clock.as_ref(),
+            share_grant,
         },
     )
     .await

@@ -22,7 +22,8 @@ use crate::country_packs::{NoticeLocale, Purpose};
 use crate::db::DbError;
 use crate::ids::{AiAuditEntryId, BusinessUnitId, CandidateId, ConsentId, OrganizationId};
 use crate::privacy::ai_audit::{
-    self, CommitError, Committed, NewAiAuditEntry, WeightedCriterion, Weights,
+    self, ChainRow, CommitError, Committed, NewAiAuditEntry, NewScoreEntry, ScoreEmbeddings,
+    WeightedCriterion, Weights,
 };
 use crate::privacy::ai_inputs;
 use crate::privacy::audit::Actor;
@@ -346,5 +347,110 @@ pub async fn tamper_with_ai_audit_log(pool: &PgPool, sql: &str) {
     .execute(tx.conn())
     .await
     .expect("enable the trigger");
+    tx.commit().await.expect("commit");
+}
+
+/// Appends a row as the version 1 writer did: its criterion `rust` is recorded by name.
+pub async fn append_version_1_row(
+    pool: &PgPool,
+    organization: OrganizationId,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+    consent: ConsentId,
+    now: Timestamp,
+) -> AiAuditEntryId {
+    let mut tx = super::tenant_tx(pool, organization).await;
+    let head = repo::ai_audit::lock_head(&mut tx).await.expect("head");
+    let id = AiAuditEntryId::new();
+    let (salt, outcome) = ([9; 32], r#"{"score":80}"#);
+    let mut row = ChainRow {
+        id: id.as_uuid(),
+        organization_id: organization.as_uuid(),
+        business_unit_id: unit.as_uuid(),
+        candidate_id: candidate.as_uuid(),
+        purpose: "ai_scoring".to_owned(),
+        consent_id: consent.as_uuid(),
+        feature: "resume.parse".to_owned(),
+        llm_purpose: "resume.extract".to_owned(),
+        provider: "fake".to_owned(),
+        model: FAKE_MODEL.to_owned(),
+        prompt_version: "1".to_owned(),
+        weights: r#"{"criteria":[{"name":"rust","weight":3}]}"#.to_owned(),
+        input_digest: [7; 32],
+        payload_digest: ai_audit::keyed_digest(&salt, outcome.as_bytes()),
+        usage_record_id: Some(uuid::Uuid::new_v4()),
+        request_id: String::new(),
+        occurred_at_micros: now.as_microsecond(),
+        chain_version: 1,
+        chain_seq: head.chain_seq + 1,
+        prev_hash: head.row_hash,
+        row_hash: [0; 32],
+    };
+    row.row_hash = row.compute_hash().expect("version 1 encodes");
+    repo::ai_audit::append(&mut tx, &row).await.expect("row");
+    repo::ai_audit::insert_payload(&mut tx, unit, candidate, id, outcome, &salt)
+        .await
+        .expect("payload");
+    tx.commit().await.expect("commit");
+    id
+}
+
+/// Appends a `fit.score` entry that records `criterion` by ID. Its erasable payload names it
+/// `name`. The candidate needs an active `ai_scoring` consent.
+pub async fn append_score_of_criterion(
+    pool: &PgPool,
+    organization: OrganizationId,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+    (criterion, name): (uuid::Uuid, &str),
+    now: Timestamp,
+) -> AiAuditEntryId {
+    let weights = Weights {
+        components: None,
+        criteria: vec![WeightedCriterion {
+            criterion_id: Some(criterion),
+            name: String::new(),
+            weight: 100,
+        }],
+    };
+    let mut names = serde_json::Map::new();
+    names.insert(criterion.to_string(), name.into());
+    let outcome = json!({ "criteria": names });
+    let mut tx = super::tenant_tx(pool, organization).await;
+    let proof = require_active_consent(&mut tx, unit, candidate, Purpose::AiScoring, now)
+        .await
+        .expect("consent");
+    let id = ai_audit::append_score(
+        &mut tx,
+        &proof,
+        NewScoreEntry {
+            embeddings: ScoreEmbeddings::Stored {
+                provider: ProviderKind::Fake,
+                model: "fake-embed",
+                inputs: &[("criteria", "digests")],
+                request_id: "",
+            },
+            prompt_version: "1",
+            weights: &weights,
+            resume_parse_id: uuid::Uuid::from_u128(2),
+            outcome: &outcome,
+        },
+        now,
+    )
+    .await
+    .expect("append");
+    tx.commit().await.expect("commit");
+    id
+}
+
+/// Removes the payload of `entry`, as erasing its candidate does.
+pub async fn erase_payload(pool: &PgPool, organization: OrganizationId, entry: AiAuditEntryId) {
+    let mut tx = super::tenant_tx(pool, organization).await;
+    sqlx::query("DELETE FROM ai_audit_payloads WHERE organization_id = $1 AND entry_id = $2")
+        .bind(organization.as_uuid())
+        .bind(entry.as_uuid())
+        .execute(tx.conn())
+        .await
+        .expect("erase");
     tx.commit().await.expect("commit");
 }

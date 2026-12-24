@@ -112,6 +112,7 @@ function card(applicationId: string, candidateId: string, stageId: string, enter
     stage_entered_at: enteredAt,
     created_at: enteredAt,
     scorecards: { requested: 0, submitted: 0 },
+    fit: { status: "not_scored", score: null, score_100: null, tier: null, reason: "no_consent" },
     unconfirmed: false,
     confirmed_after_move: false,
     authenticity_warning: false,

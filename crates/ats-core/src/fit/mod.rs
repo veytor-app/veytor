@@ -1,11 +1,15 @@
-//! Match settings and fit evaluation storage types (resume-parsing-matching-and-explainability
-//! spec §§5.5, 6.6, 6.7). Types only: scoring and the routes belong to their slice. No member
-//! holds candidate PII: skill names are read from the parse, never copied here.
+//! Match settings, the score and the evaluation of an application (resume-parsing-matching-and-
+//! explainability spec §§5.5, 6.6, 6.7, 7.6). No stored type here holds candidate PII: skill names
+//! are read from the parse, never copied.
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::fast_apply::stored_names;
+
+pub mod job;
+pub mod read;
+pub mod score;
 
 stored_names! {
     /// `application_fit_evaluations.tier` (§6.7).

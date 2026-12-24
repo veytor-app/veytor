@@ -7,7 +7,8 @@ use uuid::Uuid;
 
 use crate::candidates::identity::DigestKeys;
 use crate::queue::{
-    Enqueued, PURGE_AI_DERIVED_QUEUE, ParseResumeInput, PurgeAiDerivedInput, ResumeQueue,
+    EVALUATE_FIT_QUEUE, Enqueued, EvaluateFitInput, PURGE_AI_DERIVED_QUEUE, ParseResumeInput,
+    PurgeAiDerivedInput, ReevaluateFitInput, ResumeQueue,
 };
 use crate::resumes::hooks::Hooks;
 
@@ -26,6 +27,8 @@ pub fn unread_hooks() -> Hooks<'static> {
 pub struct RecordingResumeQueue {
     parses: Arc<Mutex<Vec<ParseResumeInput>>>,
     purges: Arc<Mutex<Vec<PurgeAiDerivedInput>>>,
+    evaluations: Arc<Mutex<Vec<EvaluateFitInput>>>,
+    reevaluations: Arc<Mutex<Vec<ReevaluateFitInput>>>,
 }
 
 impl RecordingResumeQueue {
@@ -37,6 +40,16 @@ impl RecordingResumeQueue {
     /// Takes the purges enqueued since the last call.
     pub fn take_purges(&self) -> Vec<PurgeAiDerivedInput> {
         std::mem::take(&mut self.purges.lock().expect("the purges"))
+    }
+
+    /// Takes the evaluations enqueued since the last call.
+    pub fn take_evaluations(&self) -> Vec<EvaluateFitInput> {
+        std::mem::take(&mut self.evaluations.lock().expect("the evaluations"))
+    }
+
+    /// Takes the re-evaluations enqueued since the last call.
+    pub fn take_reevaluations(&self) -> Vec<ReevaluateFitInput> {
+        std::mem::take(&mut self.reevaluations.lock().expect("the re-evaluations"))
     }
 }
 
@@ -62,6 +75,48 @@ impl ResumeQueue for RecordingResumeQueue {
             Ok(())
         })
     }
+
+    fn evaluate_fit<'a>(
+        &'a self,
+        _connection: &'a mut PgConnection,
+        input: &'a EvaluateFitInput,
+    ) -> Enqueued<'a> {
+        Box::pin(async move {
+            self.evaluations
+                .lock()
+                .expect("the evaluations")
+                .push(*input);
+            Ok(())
+        })
+    }
+
+    fn reevaluate_fit<'a>(
+        &'a self,
+        _connection: &'a mut PgConnection,
+        input: &'a ReevaluateFitInput,
+    ) -> Enqueued<'a> {
+        Box::pin(async move {
+            self.reevaluations
+                .lock()
+                .expect("the re-evaluations")
+                .push(*input);
+            Ok(())
+        })
+    }
+}
+
+/// The evaluation tasks of `application` on the real queue.
+pub async fn queued_evaluations(pool: &PgPool, application: Uuid) -> i64 {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM underway.task
+         WHERE task_queue_name = $1
+           AND input -> 'step_input' ->> 'application_id' = $2::uuid::text",
+    )
+    .bind(EVALUATE_FIT_QUEUE)
+    .bind(application)
+    .fetch_one(pool)
+    .await
+    .expect("read the queue")
 }
 
 /// The purge tasks of `candidate` on the real queue.

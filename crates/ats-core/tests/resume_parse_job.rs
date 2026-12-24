@@ -272,6 +272,7 @@ impl Fixture {
                 keys: &testing::digest_keys(),
                 store: Some(self.store.as_ref()),
                 clock: self.jobs.clock.as_ref(),
+                share_grant: None,
             },
         )
         .await
@@ -1358,6 +1359,7 @@ async fn the_export_leaves_out_what_a_parse_found_under_a_previous_address() {
                 keys: &testing::digest_keys(),
                 store: Some(f.store.as_ref()),
                 clock: f.jobs.clock.as_ref(),
+                share_grant: None,
             },
         )
         .await
