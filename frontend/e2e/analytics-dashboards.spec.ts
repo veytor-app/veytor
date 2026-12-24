@@ -307,7 +307,7 @@ test("dashboards show the exact numbers of a known history, list the application
     app.monitor.expectErrorResponse({ url: drilldown, status: 403 });
     await page.route(drilldown, (route) => route.fulfill({ status: 403 }));
     await referrals.click();
-    await expect(page.getByTestId("analytics-drilldown-error")).toBeVisible();
+    await expect(page.getByTestId("analytics-drilldown").getByTestId("forbidden-page")).toBeVisible();
     await expect(rows).toHaveCount(0);
     await expect(page.getByTestId("analytics-drilldown-total")).toHaveCount(0);
     await page.getByTestId("analytics-drilldown-close").click();
@@ -356,7 +356,7 @@ test("dashboards show the exact numbers of a known history, list the application
     await page.route(dashboards, (route) => route.fulfill({ status: 403 }));
     await expect(async () => {
       await page.clock.runFor(61_000);
-      await expect(page.getByTestId("analytics-error")).toBeVisible({ timeout: 1_000 });
+      await expect(page.getByTestId("forbidden-page")).toBeVisible({ timeout: 1_000 });
     }).toPass();
     await page.unroute(dashboards);
     let release = () => {};
