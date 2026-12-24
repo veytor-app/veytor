@@ -3870,6 +3870,11 @@ export interface components {
             /** Format: date-time */
             decided_at?: string | null;
             decided_by?: null | components["schemas"]["CreatedByBody"];
+            /**
+             * @description The name of the user or API key that decided; `null` while the approval is pending, and
+             *     when it is not found.
+             */
+            decided_by_name: string | null;
             decision?: null | components["schemas"]["ApprovalDecisionName"];
             /**
              * Format: int32
@@ -3886,6 +3891,8 @@ export interface components {
             /** Format: date-time */
             submitted_at: string;
             submitted_by: components["schemas"]["CreatedByBody"];
+            /** @description The name of the user or API key that submitted; `null` when it is not found. */
+            submitted_by_name: string | null;
             /** @description The `warn` findings the approver saw. */
             warning_rule_ids: string[];
         };

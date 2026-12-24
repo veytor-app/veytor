@@ -23,6 +23,7 @@ use ats_core::testing;
 use proptest::prelude::*;
 use proptest::test_runner::{Config, TestRunner};
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 use common::{AuthApp, TestResponse, call};
 
@@ -1508,4 +1509,161 @@ fn the_openings_state_machine_matches_its_reference_model() {
     if let Err(err) = result {
         panic!("{err}");
     }
+}
+
+/// Runs one two-ID statement in `organization`, so that a test can name its people and set up
+/// records the API never writes.
+async fn execute(org: &Org, organization: OrganizationId, sql: &str, first: Uuid, second: Uuid) {
+    let mut tx = testing::tenant_tx(&org.app.pool, organization).await;
+    let changed = testing::try_execute(&mut tx, sql, first, second)
+        .await
+        .expect("statement");
+    assert_eq!(changed, 1, "{sql}");
+    tx.commit().await.unwrap();
+}
+
+#[tokio::test]
+async fn the_history_names_who_submitted_and_who_decided() {
+    const RENAME_USER: &str =
+        "UPDATE users SET display_name = 'Robin Recruiter' WHERE id = $1 AND $2::uuid IS NOT NULL";
+    const DEACTIVATE_USER: &str =
+        "UPDATE users SET status = 'deactivated' WHERE id = $1 AND $2::uuid IS NOT NULL";
+    const REVOKE_KEY: &str =
+        "UPDATE api_keys SET revoked_at = now() WHERE name = 'Hiring integration'
+             AND organization_id = $1 AND $2::uuid IS NOT NULL";
+
+    let org = Org::new().await;
+    let recruiter_id = testing::insert_user(
+        &org.app.pool,
+        org.id,
+        "robin@example.com",
+        OrgRole::Member,
+        None,
+    )
+    .await;
+    testing::insert_membership(
+        &org.app.pool,
+        org.id,
+        recruiter_id,
+        org.unit,
+        BusinessUnitRole::Recruiter,
+    )
+    .await;
+    let recruiter = common::session_for(&org.app.pool, org.id, recruiter_id).await;
+    execute(
+        &org,
+        org.id,
+        RENAME_USER,
+        recruiter_id.as_uuid(),
+        recruiter_id.as_uuid(),
+    )
+    .await;
+    let reader = org
+        .member("reader@example.com", BusinessUnitRole::Recruiter)
+        .await;
+    let key = org
+        .key("Hiring integration", ApiKeyGrant::OrganizationAdmin)
+        .await;
+
+    let job = org.ready_job(&recruiter, "Analyst", 1).await;
+    let submit = format!("{}/submit", job_uri(org.unit, &job));
+    let withdraw = format!("{}/withdraw", job_uri(org.unit, &job));
+    assert_eq!(
+        org.call_key(&key, "POST", &submit, None).await.status,
+        200,
+        "the key submits"
+    );
+    assert_eq!(
+        org.call_key(&key, "POST", &withdraw, None).await.status,
+        200
+    );
+    assert_eq!(org.op(&recruiter, &job, "submit", None).await.status, 200);
+
+    execute(
+        &org,
+        org.id,
+        DEACTIVATE_USER,
+        recruiter_id.as_uuid(),
+        recruiter_id.as_uuid(),
+    )
+    .await;
+    execute(&org, org.id, REVOKE_KEY, org.id.as_uuid(), org.id.as_uuid()).await;
+
+    // A reader of the job who may not list users reads the names, and no email address.
+    let response = org
+        .call(
+            &reader,
+            "GET",
+            &format!("{}/approvals", job_uri(org.unit, &job)),
+            None,
+        )
+        .await;
+    assert_eq!(response.status, 200, "{}", response.text);
+    assert!(!response.text.contains('@'), "{}", response.text);
+    let items = response.json()["items"].clone();
+    assert_eq!(items[0]["submitted_by_name"], "Robin Recruiter");
+    assert!(items[0]["decided_by"].is_null());
+    assert!(
+        items[0]
+            .as_object()
+            .unwrap()
+            .contains_key("decided_by_name")
+    );
+    assert!(items[0]["decided_by_name"].is_null());
+    assert_eq!(items[1]["submitted_by_name"], "Hiring integration");
+    assert_eq!(items[1]["decided_by_name"], "Hiring integration");
+
+    // IDs of another organization's user and key, which the API never writes, give no name.
+    let (other, _) = testing::create_organization(&org.app.pool, "globex").await;
+    let other_user = testing::insert_user(
+        &org.app.pool,
+        other,
+        "other@example.com",
+        OrgRole::Owner,
+        None,
+    )
+    .await;
+    let other_key = ApiKeyId::new();
+    let token = ats_core::auth::api_keys::ApiKeyToken::generate();
+    let mut tx = testing::tenant_tx(&org.app.pool, other).await;
+    ats_core::repo::api_keys::create(
+        &mut tx,
+        &ats_core::repo::api_keys::NewApiKey {
+            id: other_key,
+            token: &token,
+            name: "Globex key",
+            grant: ApiKeyGrant::OrganizationAdmin,
+            created_by: other_user,
+            now: common::start_time(),
+            expires_at: None,
+        },
+    )
+    .await
+    .expect("create key");
+    tx.commit().await.unwrap();
+
+    let approval = |index: usize| Uuid::parse_str(items[index]["id"].as_str().unwrap()).unwrap();
+    execute(
+        &org,
+        org.id,
+        "UPDATE job_approvals SET submitted_by = jsonb_build_object('kind', 'user', 'id', $2)
+         WHERE id = $1",
+        approval(0),
+        other_user.as_uuid(),
+    )
+    .await;
+    execute(
+        &org,
+        org.id,
+        "UPDATE job_approvals SET submitted_by = jsonb_build_object('kind', 'api_key', 'id', $2),
+             decided_by = jsonb_build_object('kind', 'api_key', 'id', $2)
+         WHERE id = $1",
+        approval(1),
+        other_key.as_uuid(),
+    )
+    .await;
+    let approvals = org.approvals(&job).await;
+    assert!(approvals[0]["submitted_by_name"].is_null());
+    assert!(approvals[1]["submitted_by_name"].is_null());
+    assert!(approvals[1]["decided_by_name"].is_null());
 }

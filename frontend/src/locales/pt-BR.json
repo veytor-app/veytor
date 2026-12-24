@@ -478,6 +478,15 @@
         "withdrawn": "Retirado"
       },
       "selfApproved": "Autoaprovação pelo proprietário",
+      "submittedBy": "Enviado por {{name}}",
+      "decidedBy": {
+        "approved": "Aprovado por {{name}}",
+        "rejected": "Rejeitado por {{name}}",
+        "withdrawn": "Retirado por {{name}}"
+      },
+      "apiKeyName": "{{name}} (chave de API)",
+      "unknownUser": "um usuário desconhecido",
+      "unknownApiKey": "uma chave de API desconhecida",
       "submittedHeadcount": "Número de posições enviado",
       "submittedPay": "Remuneração enviada",
       "saveFirst": "Salve as alterações antes de enviar ou encerrar esta vaga.",

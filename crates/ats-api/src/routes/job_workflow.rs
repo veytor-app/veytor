@@ -21,6 +21,7 @@ use ats_core::jobs::workflow::{self, Approver, Context, Transition, WorkflowErro
 use ats_core::jobs::{JobStatus, openings};
 use ats_core::privacy::audit::TraceId;
 use ats_core::repo;
+use ats_core::repo::candidates::CreatedBy;
 use ats_core::repo::job_workflow::JobApproval;
 use ats_core::tenancy::TenantTx;
 use axum::extract::{Path, State};
@@ -130,6 +131,9 @@ pub struct ApprovalBody {
     #[schema(value_type = String, format = "uuid")]
     pub id: Uuid,
     pub submitted_by: CreatedByBody,
+    /// The name of the user or API key that submitted; `null` when it is not found.
+    #[schema(required)]
+    pub submitted_by_name: Option<String>,
     #[schema(format = "date-time")]
     pub submitted_at: String,
     /// The openings that were not cancelled at submission.
@@ -143,6 +147,10 @@ pub struct ApprovalBody {
     pub decision: Option<ApprovalDecisionName>,
     /// A `withdrawn` decision may name an API key; an approval or rejection names a user.
     pub decided_by: Option<CreatedByBody>,
+    /// The name of the user or API key that decided; `null` while the approval is pending, and
+    /// when it is not found.
+    #[schema(required)]
+    pub decided_by_name: Option<String>,
     #[schema(format = "date-time")]
     pub decided_at: Option<String>,
     /// The approver's reason; required to reject.
@@ -167,8 +175,16 @@ pub struct ApprovalList {
     pub items: Vec<ApprovalBody>,
 }
 
-fn approval_body(approval: JobApproval) -> ApprovalBody {
+fn approval_body(approval: JobApproval, names: &[(CreatedBy, String)]) -> ApprovalBody {
+    let name_of = |principal: CreatedBy| {
+        names
+            .iter()
+            .find(|(of, _)| *of == principal)
+            .map(|(_, name)| name.clone())
+    };
     ApprovalBody {
+        submitted_by_name: name_of(approval.submitted_by),
+        decided_by_name: approval.decided_by.and_then(name_of),
         id: approval.id.as_uuid(),
         submitted_by: created_by_body(approval.submitted_by),
         submitted_at: approval.submitted_at.to_string(),
@@ -594,9 +610,18 @@ pub async fn list_job_approvals(
         .ok_or(ApiError::NotFound)?;
     scope.ctx.require_in(unit, UnitPermission::JobsRead)?;
     let approvals = repo::job_workflow::list(&mut tx, unit, id).await?;
+    let principals: Vec<_> = approvals
+        .iter()
+        .flat_map(|approval| [Some(approval.submitted_by), approval.decided_by])
+        .flatten()
+        .collect();
+    let names = repo::job_workflow::principal_names(&mut tx, &principals).await?;
     tx.commit().await?;
     Ok(Json(ApprovalList {
-        items: approvals.into_iter().map(approval_body).collect(),
+        items: approvals
+            .into_iter()
+            .map(|approval| approval_body(approval, &names))
+            .collect(),
     }))
 }
 

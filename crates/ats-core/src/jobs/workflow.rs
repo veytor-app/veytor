@@ -37,7 +37,7 @@ pub mod openings;
 mod repository;
 
 use repository::NewApproval;
-pub use repository::{JobApproval, UNIT_QUERIES, list, pending_of};
+pub use repository::{JobApproval, UNIT_QUERIES, list, pending_of, principal_names};
 
 /// Test support for simulating a rule set change between submission and decision.
 #[cfg(feature = "test-support")]

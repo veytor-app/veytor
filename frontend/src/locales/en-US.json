@@ -478,6 +478,15 @@
         "withdrawn": "Withdrawn"
       },
       "selfApproved": "Owner self-approval",
+      "submittedBy": "Submitted by {{name}}",
+      "decidedBy": {
+        "approved": "Approved by {{name}}",
+        "rejected": "Rejected by {{name}}",
+        "withdrawn": "Withdrawn by {{name}}"
+      },
+      "apiKeyName": "{{name}} (API key)",
+      "unknownUser": "an unknown user",
+      "unknownApiKey": "an unknown API key",
       "submittedHeadcount": "Submitted headcount",
       "submittedPay": "Submitted pay",
       "saveFirst": "Save your changes before submitting or closing this job.",
