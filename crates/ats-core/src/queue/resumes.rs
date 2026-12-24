@@ -60,6 +60,17 @@ pub const RESCORE_APPLICATION_QUEUE: &str = "fit.rescore_application";
 /// Underway queue of one recovery pass of a re-score run.
 pub const RECOVER_RESCORE_QUEUE: &str = "fit.recover_rescore_run";
 
+/// Underway queue that looks for one organization's scores of another embedding configuration.
+pub const RESCORE_ORGANIZATION_QUEUE: &str = "fit.rescore_organization";
+
+/// The organization to look through.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RescoreOrganizationInput {
+    pub organization_id: Uuid,
+    /// A stored configuration change asks, not the sweep.
+    pub changed: bool,
+}
+
 /// One run of the re-score: a job and its pair of versions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RescoreJobInput {
@@ -115,6 +126,14 @@ pub trait ResumeQueue: Send + Sync {
         connection: &'a mut PgConnection,
         input: &'a RescoreJobInput,
         key: &'a str,
+    ) -> Enqueued<'a>;
+
+    /// With a `key`, a live task of the same key absorbs it.
+    fn rescore_organization<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        input: &'a RescoreOrganizationInput,
+        key: Option<&'a str>,
     ) -> Enqueued<'a>;
 
     /// Like [`Self::evaluate_fit`], unless a live task holds `key`. Answers whether it wrote one.

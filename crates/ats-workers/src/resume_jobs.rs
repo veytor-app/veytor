@@ -13,8 +13,8 @@ use ats_core::fit::job::FitJobs;
 use ats_core::queue::{
     EVALUATE_FIT_QUEUE, Enqueued, EnqueuedIfAbsent, EvaluateFitInput, PARSE_RESUME_QUEUE,
     PURGE_AI_DERIVED_QUEUE, ParseResumeInput, PurgeAiDerivedInput, RECOVER_RESCORE_QUEUE,
-    REEVALUATE_FIT_QUEUE, RESCORE_APPLICATION_QUEUE, RESCORE_JOB_QUEUE, ReevaluateFitInput,
-    RescoreJobInput, ResumeQueue,
+    REEVALUATE_FIT_QUEUE, RESCORE_APPLICATION_QUEUE, RESCORE_JOB_QUEUE, RESCORE_ORGANIZATION_QUEUE,
+    ReevaluateFitInput, RescoreJobInput, RescoreOrganizationInput, ResumeQueue,
 };
 use ats_core::resumes::job::{Extracted, ExtractionFailure, ResumeJobs, TextExtractor};
 use ats_core::resumes::{Extractor, ParseFailureCode};
@@ -136,6 +136,7 @@ pub struct ResumeQueues {
     rescore_job: Job<RescoreJobInput, ()>,
     rescore_application: Job<EvaluateFitInput, ()>,
     recover: Job<RescoreJobInput, ()>,
+    organization: Job<RescoreOrganizationInput, ()>,
 }
 
 /// The queue never gives up on a parse: a host or storage outage lasts as long as it lasts, and
@@ -220,10 +221,18 @@ impl ResumeQueues {
             .step(|_, _: RescoreJobInput| async move { To::done() })
             .retry_policy(recover_retry_policy())
             .name(RECOVER_RESCORE_QUEUE)
+            .pool(pool.clone())
+            .build()
+            .await?;
+        let organization = Job::builder()
+            .step(|_, _: RescoreOrganizationInput| async move { To::done() })
+            .retry_policy(fit_retry_policy())
+            .name(RESCORE_ORGANIZATION_QUEUE)
             .pool(pool)
             .build()
             .await?;
         Ok(Self {
+            organization,
             recover,
             parse,
             purge,
@@ -326,6 +335,31 @@ impl ResumeQueue for ResumeQueues {
         })
     }
 
+    fn rescore_organization<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        input: &'a RescoreOrganizationInput,
+        key: Option<&'a str>,
+    ) -> Enqueued<'a> {
+        Box::pin(async move {
+            match key {
+                Some(key) => {
+                    self.organization
+                        .enqueue_if_absent_using(connection, input, key)
+                        .await
+                        .map_err(queue_error)?;
+                }
+                None => {
+                    self.organization
+                        .enqueue_using(connection, input)
+                        .await
+                        .map_err(queue_error)?;
+                }
+            }
+            Ok(())
+        })
+    }
+
     fn evaluate_fit_if_absent<'a>(
         &'a self,
         connection: &'a mut PgConnection,
@@ -394,6 +428,43 @@ const RESCORE_SWEEP_SCHEDULE: &str = "* * * * *[UTC]";
 #[derive(Clone, Serialize, Deserialize)]
 struct ReconcileRescoreRuns {}
 
+const DIGEST_SWEEP_JOB: &str = "fit.reconcile_embedding_digests";
+const DIGEST_SWEEP_SCHEDULE: &str = "17 * * * *[UTC]";
+
+#[derive(Clone, Serialize, Deserialize)]
+struct ReconcileEmbeddingDigests {}
+
+/// Starts the hourly look for scores of another embedding configuration.
+pub(crate) async fn start_digest_sweep(
+    pool: PgPool,
+    queues: ResumeQueues,
+) -> Result<underway::job::JobHandle, crate::WorkerError> {
+    let sweep_pool = pool.clone();
+    let job = Job::builder()
+        .step(move |_, ReconcileEmbeddingDigests {}| {
+            let pool = sweep_pool.clone();
+            let queues = queues.clone();
+            async move {
+                ats_core::calibration::configuration::reconcile_embedding_digests(&pool, &queues)
+                    .await
+                    .map_err(|_| {
+                        underway::task::Error::Retryable("the digest sweep needs a retry".into())
+                    })?;
+                To::done()
+            }
+        })
+        .name(DIGEST_SWEEP_JOB)
+        .pool(pool)
+        .build()
+        .await?;
+    let schedule = DIGEST_SWEEP_SCHEDULE
+        .parse()
+        .map_err(|_| crate::WorkerError::Schedule)?;
+    job.schedule(&schedule, &ReconcileEmbeddingDigests {})
+        .await?;
+    Ok(job.start())
+}
+
 /// Starts `reconcile_rescore_runs` on its schedule.
 pub(crate) async fn start_rescore_sweep(
     pool: PgPool,
@@ -440,6 +511,7 @@ pub struct ResumeWorkers {
     rescore_job: Job<RescoreJobInput, ()>,
     rescore_application: Job<EvaluateFitInput, ()>,
     recover: Job<RescoreJobInput, ()>,
+    organization: Job<RescoreOrganizationInput, ()>,
 }
 
 impl ResumeWorkers {
@@ -510,6 +582,22 @@ impl ResumeWorkers {
             .build()
             .await?;
         let step = fit.clone();
+        let organization = Job::builder()
+            .step(move |_, input: RescoreOrganizationInput| {
+                let fit = step.clone();
+                async move {
+                    ats_core::calibration::configuration::rescore_organization(&fit, input)
+                        .await
+                        .map_err(|error| underway::task::Error::Retryable(error.to_string()))?;
+                    To::done()
+                }
+            })
+            .retry_policy(fit_retry_policy())
+            .name(RESCORE_ORGANIZATION_QUEUE)
+            .pool(pool.clone())
+            .build()
+            .await?;
+        let step = fit.clone();
         let recover = Job::builder()
             .step(move |_, input: RescoreJobInput| {
                 let fit = step.clone();
@@ -558,6 +646,7 @@ impl ResumeWorkers {
             .await?;
         Ok(Self {
             queues,
+            organization,
             recover,
             parse,
             purge,
@@ -568,7 +657,7 @@ impl ResumeWorkers {
         })
     }
 
-    pub(crate) fn start(&self) -> [CappedWorker; 7] {
+    pub(crate) fn start(&self) -> [CappedWorker; 8] {
         [
             CappedWorker::start(self.parse.worker(), PARSE_CONCURRENCY),
             CappedWorker::start(self.purge.worker(), PURGE_CONCURRENCY),
@@ -577,6 +666,7 @@ impl ResumeWorkers {
             CappedWorker::start(self.rescore_job.worker(), REEVALUATION_CONCURRENCY),
             CappedWorker::start(self.rescore_application.worker(), EVALUATION_CONCURRENCY),
             CappedWorker::start(self.recover.worker(), REEVALUATION_CONCURRENCY),
+            CappedWorker::start(self.organization.worker(), REEVALUATION_CONCURRENCY),
         ]
     }
 

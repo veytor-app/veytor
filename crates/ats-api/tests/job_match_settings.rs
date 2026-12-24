@@ -11,12 +11,14 @@ use ats_core::ai::{
     ProviderKind, StaticCredentialResolver,
 };
 use ats_core::auth::OrgRole;
+use ats_core::calibration::configuration::{reconcile_embedding_digests, rescore_organization};
 use ats_core::calibration::recovery::{reconcile_rescore_runs, recover};
 use ats_core::calibration::rescore::enqueue_fanout;
 use ats_core::country_packs::Purpose;
 use ats_core::fit::job::FitJobs;
 use ats_core::ids::{BusinessUnitId, OrganizationId, UserId};
 use ats_core::privacy::consents::ConsentAction;
+use ats_core::queue::RescoreOrganizationInput;
 use ats_core::queue::{EvaluateFitInput, ReevaluateFitInput, RescoreJobInput, ResumeQueue};
 use ats_core::secret::Secret;
 use ats_core::testing;
@@ -679,6 +681,37 @@ async fn a_pass_whose_evidence_changed_neither_settles_nor_charges_a_failure() {
     f.status("open").await;
     recover(&f.jobs, due[0]).await.expect("the pass");
     assert_eq!(f.run_row().await["unsettled_recovery_passes"], 0);
+}
+
+#[tokio::test]
+async fn another_embedding_configuration_evaluates_the_scores_of_the_organization_again() {
+    let f = Scored::new().await;
+    let organization: Uuid = scalar(&f.app.pool, "SELECT organization_id FROM jobs").await;
+    let scan = |changed| RescoreOrganizationInput {
+        organization_id: organization,
+        changed,
+    };
+    // Under the configuration that scored them, neither scan asks.
+    for changed in [false, true] {
+        rescore_organization(&f.jobs, scan(changed))
+            .await
+            .expect("the scan");
+    }
+    assert!(f.queue.take_evaluations().is_empty());
+
+    execute(
+        &f.app.pool,
+        "UPDATE application_fit_evaluations SET config_digest = repeat('0', 64)",
+    )
+    .await;
+    reconcile_embedding_digests(&f.app.pool, &f.queue)
+        .await
+        .expect("the sweep");
+    assert_eq!(f.queue.take_organization_scans(), [scan(false)]);
+    rescore_organization(&f.jobs, scan(false))
+        .await
+        .expect("the scan");
+    assert_eq!(f.queue.take_evaluations().len(), 2);
 }
 
 /// An open job with two criteria and two applications, each with a consented, parsed resume.

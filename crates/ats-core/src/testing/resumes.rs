@@ -8,7 +8,8 @@ use uuid::Uuid;
 use crate::candidates::identity::DigestKeys;
 use crate::queue::{
     EVALUATE_FIT_QUEUE, Enqueued, EnqueuedIfAbsent, EvaluateFitInput, PURGE_AI_DERIVED_QUEUE,
-    ParseResumeInput, PurgeAiDerivedInput, ReevaluateFitInput, RescoreJobInput, ResumeQueue,
+    ParseResumeInput, PurgeAiDerivedInput, ReevaluateFitInput, RescoreJobInput,
+    RescoreOrganizationInput, ResumeQueue,
 };
 use crate::resumes::hooks::Hooks;
 
@@ -31,6 +32,7 @@ pub struct RecordingResumeQueue {
     reevaluations: Arc<Mutex<Vec<ReevaluateFitInput>>>,
     rescored_jobs: Arc<Mutex<Vec<RescoreJobInput>>>,
     recoveries: Arc<Mutex<Vec<RescoreJobInput>>>,
+    organizations: Arc<Mutex<Vec<RescoreOrganizationInput>>>,
     rescored_applications: Arc<Mutex<Vec<EvaluateFitInput>>>,
     rescores_left: Arc<Mutex<Option<usize>>>,
 }
@@ -73,6 +75,11 @@ impl RecordingResumeQueue {
                 .ok_or_else(|| crate::db::DbError::Query("the queue is away".into()))?;
         }
         Ok(())
+    }
+
+    /// Takes the organization scans enqueued since the last call.
+    pub fn take_organization_scans(&self) -> Vec<RescoreOrganizationInput> {
+        std::mem::take(&mut self.organizations.lock().expect("the organizations"))
     }
 
     /// Takes the recovery passes enqueued since the last call.
@@ -160,6 +167,21 @@ impl ResumeQueue for RecordingResumeQueue {
     ) -> Enqueued<'a> {
         Box::pin(async move {
             self.recoveries.lock().expect("the recoveries").push(*input);
+            Ok(())
+        })
+    }
+
+    fn rescore_organization<'a>(
+        &'a self,
+        _connection: &'a mut PgConnection,
+        input: &'a RescoreOrganizationInput,
+        _key: Option<&'a str>,
+    ) -> Enqueued<'a> {
+        Box::pin(async move {
+            self.organizations
+                .lock()
+                .expect("the organizations")
+                .push(*input);
             Ok(())
         })
     }

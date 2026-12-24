@@ -578,6 +578,13 @@ impl Workers {
             ),
             None => None,
         };
+        let digest_sweep = match &resumes {
+            Some(resumes) => Some(
+                resume_jobs::start_digest_sweep(workers_pool.clone(), resumes.queues().clone())
+                    .await?,
+            ),
+            None => None,
+        };
         let upload_sweep = match upload_sweep {
             Some((store, clock)) => {
                 Some(fast_apply_jobs::start_upload_sweep(pool.clone(), store, clock).await?)
@@ -614,6 +621,7 @@ impl Workers {
         }
         handles.extend(upload_sweep);
         handles.extend(rescore_sweep);
+        handles.extend(digest_sweep);
         handles.extend(confirmation_email);
         let stage_entry = stage_entry.map(|(queue, recovery)| {
             handles.push(queue.start());

@@ -4,12 +4,16 @@
 //! §6), and no response or log line ever carries it. Every operation needs
 //! `llm_credentials.manage`, which only owners and admins hold.
 
+use ats_core::ai::EmbeddingSupport;
 use ats_core::ai::ProviderKind;
 use ats_core::auth::permissions::OrgPermission;
+use ats_core::calibration::configuration::request_rescore;
 use ats_core::llm_credentials::{self, CredentialsInput, SaveError};
 use ats_core::repo;
 use ats_core::repo::llm_credentials::StoredLlmCredentials;
 use ats_core::secret::Secret;
+use ats_core::talent::EmbeddingConfiguration;
+use ats_core::tenancy::TenantTx;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::{Extension, Json};
@@ -183,6 +187,7 @@ pub async fn put_llm_credentials(
     // The permission above is users-only, so a key never reaches this line.
     let user_id = ctx.user_id().ok_or(ApiError::Forbidden)?;
     let mut tx = ctx.tenant_tx().await?;
+    let before = embedding_configuration(&state, &mut tx).await?;
     let saved = llm_credentials::save(
         &mut tx,
         state.secrets.as_deref(),
@@ -199,6 +204,7 @@ pub async fn put_llm_credentials(
         SaveError::Encrypt(err) => ApiError::internal(err),
         SaveError::Db(err) => err.into(),
     })?;
+    rescore_on_change(&state, &mut tx, before).await?;
     tx.commit().await?;
     tracing::info!(
         event = "llm_credentials.saved",
@@ -211,6 +217,42 @@ pub async fn put_llm_credentials(
         "security event"
     );
     Ok(Json(body(saved)?))
+}
+
+/// The configuration that vectors are stored under now, read under the organization lock so a
+/// concurrent save cannot move it.
+async fn embedding_configuration(
+    state: &AppState,
+    tx: &mut TenantTx,
+) -> Result<Option<EmbeddingConfiguration>, ApiError> {
+    let Some(gateway) = &state.llm_gateway else {
+        return Ok(None);
+    };
+    repo::organizations::lock(tx).await?;
+    Ok(
+        match gateway
+            .embedding_support(tx, false)
+            .await
+            .map_err(ApiError::internal)?
+        {
+            EmbeddingSupport::Configured(configuration) => Some(configuration),
+            EmbeddingSupport::Unsupported | EmbeddingSupport::NotConfigured => None,
+        },
+    )
+}
+
+/// Enqueues the organization's one scan in the transaction that changed the configuration
+/// (ADR 0016 A4).
+async fn rescore_on_change(
+    state: &AppState,
+    tx: &mut TenantTx,
+    before: Option<EmbeddingConfiguration>,
+) -> Result<(), ApiError> {
+    let after = embedding_configuration(state, tx).await?;
+    if after.is_none() || after == before {
+        return Ok(());
+    }
+    Ok(request_rescore(state.resume_queue().await?, tx).await?)
 }
 
 /// Remove the LLM provider configuration.
@@ -229,6 +271,7 @@ pub async fn put_llm_credentials(
     ),
 )]
 pub async fn delete_llm_credentials(
+    State(state): State<AppState>,
     request_id: Option<Extension<RequestId>>,
     ctx: AuthContext,
 ) -> Result<StatusCode, ApiError> {
@@ -236,7 +279,9 @@ pub async fn delete_llm_credentials(
     // The permission above is users-only, so a key never reaches this line.
     let user_id = ctx.user_id().ok_or(ApiError::Forbidden)?;
     let mut tx = ctx.tenant_tx().await?;
+    let before = embedding_configuration(&state, &mut tx).await?;
     let removed = repo::llm_credentials::delete(&mut tx).await?;
+    rescore_on_change(&state, &mut tx, before).await?;
     tx.commit().await?;
     if removed {
         tracing::info!(
