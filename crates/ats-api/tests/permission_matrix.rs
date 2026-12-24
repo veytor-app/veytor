@@ -361,6 +361,21 @@ fn requirement(
             Some(json!({})),
         ),
         ("get", "/v1/offers/current") => (Nothing, "GET", "/v1/offers/current", None),
+        ("post", "/v1/offers/current/accept") => (
+            Nothing,
+            "POST",
+            "/v1/offers/current/accept",
+            Some(json!({
+                "signature_name": "Nobody", "letter_sha256": "x", "disclosure_version": 1,
+                "disclosure_sha256": "x", "agree_to_electronic_signature": true,
+            })),
+        ),
+        ("post", "/v1/offers/current/decline") => (
+            Nothing,
+            "POST",
+            "/v1/offers/current/decline",
+            Some(json!({ "reason": "other" })),
+        ),
         ("get", "/v1/me/offer-approvals") => (Nothing, "GET", "/v1/me/offer-approvals", None),
         // Career site spec §7.3 to §7.5: users with `career_site.manage` only.
         ("get", "/v1/business-units/{business_unit_id}/career-site") => (

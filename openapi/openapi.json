@@ -31777,7 +31777,7 @@
     },
     "/v1/offers/current/accept": {
       "post": {
-        "description": "Candidate offer page contract preview. Public, with the link's token. Requires Origin. An identical retry of an accepted offer answers 200.",
+        "description": "Accepts the offer of the link's token. Public. Requires Origin. An identical retry of an accepted offer answers 200.",
         "operationId": "acceptCurrentOffer",
         "parameters": [
           {
@@ -31821,7 +31821,15 @@
                 }
               }
             },
-            "description": "Accepted."
+            "description": "Accepted.",
+            "headers": {
+              "Cache-Control": {
+                "description": "no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "400": {
             "content": {
@@ -31902,15 +31910,17 @@
             "description": "Retryable: service unavailable."
           }
         },
+        "security": [
+          {}
+        ],
         "tags": [
           "offers"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/offers/current/decline": {
       "post": {
-        "description": "Candidate offer page contract preview. Public, with the link's token. Requires Origin.",
+        "description": "Declines the offer of the link's token. Public. Requires Origin.",
         "operationId": "declineCurrentOffer",
         "parameters": [
           {
@@ -31954,7 +31964,15 @@
                 }
               }
             },
-            "description": "Declined."
+            "description": "Declined.",
+            "headers": {
+              "Cache-Control": {
+                "description": "no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "400": {
             "content": {
@@ -32035,10 +32053,12 @@
             "description": "Retryable: service unavailable."
           }
         },
+        "security": [
+          {}
+        ],
         "tags": [
           "offers"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/offers/current/proof": {

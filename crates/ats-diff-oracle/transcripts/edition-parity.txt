@@ -5787,3 +5787,54 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     }
 <   ]
 < }
+
+## 128. the candidate accepts the offer
+
+> POST /v1/offers/current/accept
+> authorization: Offer <offer-token>
+> {
+>   "agree_to_electronic_signature": true,
+>   "disclosure_sha256": "44cc19c593728fd481d6501f002389f3a80e4bec1e7fcf4247c51670f4b0f1b8",
+>   "disclosure_version": 1,
+>   "letter_sha256": "93e3727b5f698d11bfb24e492c9a7acbad92c6fe639e8f0160cebb9ebb062595",
+>   "signature_name": "Carla Souza"
+> }
+< 200 application/json
+< {
+<   "answer": {
+<     "answered_at": "<timestamp>",
+<     "signature_name": "Carla Souza",
+<     "status": "accepted"
+<   },
+<   "business_unit_name": "Acme Recruiting",
+<   "disclosure": {
+<     "locale": "pt-BR",
+<     "sha256": "44cc19c593728fd481d6501f002389f3a80e4bec1e7fcf4247c51670f4b0f1b8",
+<     "text": "Consentimento para assinar eletronicamente\n\nLeia este texto antes de responder à oferta.\n\nEste aviso é fornecido nos termos da lei dos Estados Unidos sobre assinaturas eletrônicas (Electronic Signatures in Global and National Commerce Act, ESIGN, 15 U.S.C. 7001 e seguintes). Ao concordar, você consente em receber esta oferta e os seus registros em formato eletrônico e em assiná-la eletronicamente, e confirma que consegue abri-los e guardá-los nesse formato.\n\nO que isto abrange. A sua concordância vale apenas para esta oferta: a carta e as condições exibidas com ela, a sua resposta e este aviso.\n\nComo você assina. Você assina digitando o seu nome completo, confirmando que concorda em assinar eletronicamente e aceitando a oferta. Registramos o seu nome, a data e a hora, o seu endereço IP, o navegador usado e uma impressão digital (hash) da carta e das condições que você viu.\n\nA sua escolha. Você não é obrigado a assinar eletronicamente. Antes de aceitar, pode pedir à organização que enviou a oferta uma cópia em papel e uma forma de assinar em papel, sem custo. Para retirar a concordância com a assinatura eletrônica antes de assinar, não aceite aqui e avise a organização. Depois de assinar, retirar a concordância não cancela a assinatura já feita.\n\nA sua cópia. Durante 30 dias após a sua resposta, o mesmo link mostra o que você respondeu. Imprima ou salve nesse período. Depois disso, peça uma cópia à organização.\n\nO que você precisa. Um dispositivo com acesso à internet, um navegador atualizado com JavaScript ativado e um meio de salvar ou imprimir uma página.\n\nOs seus dados de contato. Se o seu e-mail ou telefone mudar, avise a organização que enviou a oferta, para que ela consiga falar com você.\n",
+<     "version": 1
+<   },
+<   "expired": false,
+<   "expires_at": "<timestamp>",
+<   "job_title": "Platform Engineer",
+<   "language": "en-US",
+<   "letter": {
+<     "sha256": "93e3727b5f698d11bfb24e492c9a7acbad92c6fe639e8f0160cebb9ebb062595",
+<     "text": "Dear Carla Candidate,\n\nAcme Recruiting is pleased to offer you the position of Platform Engineer at Acme Recruiting.\n\n- Position type: Full-time employee\n- Work location: US-TX, US (On-site)\n- Start date: January 5, 2099\n- Base pay: USD 120,000.00 per year\n\nUnless a written agreement signed by both parties says otherwise, employment is at will.\n\nSincerely,\nAcme Recruiting\n"
+<   },
+<   "notice": {
+<     "privacy_portal_url": "https://ats.veytor.test/privacy/acme"
+<   },
+<   "notified_by_email": true,
+<   "organization_name": "Acme Recruiting",
+<   "status": "accepted",
+<   "terms": {
+<     "additional_terms": "",
+<     "base_salary_cents": 12000000,
+<     "contract_type_label": "Full-time employee",
+<     "currency": "USD",
+<     "salary_period": "year",
+<     "sign_on_bonus_cents": null,
+<     "start_date": "2099-01-05",
+<     "variable_pay_target_cents": null
+<   }
+< }
