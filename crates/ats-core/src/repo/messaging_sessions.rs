@@ -799,6 +799,25 @@ WHERE /*tenant*/m.organization_id = $1 AND m.channel = $2 AND m.direction = 'out
         .await?)
 }
 
+/// Whether the account has an outbound message whose send has no recorded result.
+pub(crate) async fn has_send_in_flight(
+    tx: &mut TenantTx,
+    account: ChannelAccountId,
+) -> Result<bool, DbError> {
+    const IN_FLIGHT: &str = "SELECT 1
+FROM messaging_messages m
+JOIN messaging_sessions s ON (s.organization_id, s.id) = (m.organization_id, m.session_id)
+WHERE /*tenant*/m.organization_id = $1 AND s.account_id = $2 AND m.direction = 'outbound'
+    AND m.delivery_status = 'sending'
+LIMIT 1";
+    let found: Option<i32> = sqlx::query_scalar(&tenant_sql(IN_FLIGHT))
+        .bind(tx.organization_id().as_uuid())
+        .bind(account.as_uuid())
+        .fetch_optional(tx.conn())
+        .await?;
+    Ok(found.is_some())
+}
+
 /// Moves an accepted message forward to `status` when it is in one of the states `from`; returns
 /// whether it did.
 pub(crate) async fn advance_delivery(
