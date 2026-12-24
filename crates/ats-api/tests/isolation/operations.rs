@@ -473,6 +473,29 @@ fn pipeline_plans(
             None,
             UnitPermission::ApplicationsRead,
         ),
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/referral-links") => (
+            "POST",
+            format!("/jobs/{job}/referral-links"),
+            None,
+            UnitPermission::ReferralsCreate,
+        ),
+        // The list names no other ID: only the foreign unit is a foreign request.
+        ("get", "/v1/business-units/{business_unit_id}/referral-links") => {
+            let mut requests = vec![Plan::foreign(
+                "GET",
+                format!("/v1/business-units/{foreign_unit}/referral-links"),
+                None,
+            )];
+            let permissions = Permissions::for_user(caller.role, &caller.memberships);
+            if permissions.has_in(unit, UnitPermission::ReferralsCreate) {
+                requests.push(Plan::own(
+                    "GET",
+                    format!("/v1/business-units/{unit}/referral-links"),
+                    None,
+                ));
+            }
+            return Some(requests);
+        }
         ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/intake-drops") => (
             "GET",
             format!("/jobs/{job}/intake-drops"),
@@ -1142,6 +1165,22 @@ fn plans(
             format!("/v1/public/organizations/{}/jobs", own.slug),
             None,
         )],
+        // Another organization's unit site under this slug is the same `404` as no site.
+        ("get", "/v1/public/organizations/{organization_slug}/feeds/jobs.xml") => vec![
+            Plan::foreign(
+                "GET",
+                format!(
+                    "/v1/public/organizations/{}/feeds/jobs.xml?career_site={}",
+                    own.slug, target.slug
+                ),
+                None,
+            ),
+            Plan::own(
+                "GET",
+                format!("/v1/public/organizations/{}/feeds/jobs.xml", own.slug),
+                None,
+            ),
+        ],
         ("get", "/v1/public/organizations/{organization_slug}/jobs/{job_id}") => vec![
             Plan::foreign(
                 "GET",
@@ -2212,6 +2251,10 @@ fn key_open(method: &str, path: &str) -> bool {
             | ("get", "/v1/countries/{country_code}/privacy-profile")
             | ("get", "/v1/countries/{country_code}/job-profile")
             | ("get", "/v1/public/organizations/{organization_slug}/jobs")
+            | ("get", "/v1/public/organizations/{organization_slug}/feeds/jobs.xml")
+            // Referral links belong to a user: no key holds `referrals.create`.
+            | ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/referral-links")
+            | ("get", "/v1/business-units/{business_unit_id}/referral-links")
             | ("get", "/v1/public/organizations/{organization_slug}/career-sites")
             | ("get", "/v1/public/organizations/{organization_slug}/career-sites/{career_site_slug}")
             | (

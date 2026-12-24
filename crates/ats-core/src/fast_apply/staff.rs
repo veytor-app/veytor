@@ -11,6 +11,7 @@ use uuid::Uuid;
 use super::{DocumentContentKind, DocumentKind, IntakeDropReason};
 use crate::db::DbError;
 use crate::ids::{ApplicationId, BusinessUnitId, CandidateDocumentId, CandidateId, JobId};
+use crate::referrals::{self, Referrer};
 use crate::repo::{from_micros, micros, tenant_sql};
 use crate::storage::ObjectKey;
 use crate::tenancy::TenantTx;
@@ -232,6 +233,8 @@ pub struct ApplicationIntake {
     pub candidate_id: CandidateId,
     pub source: String,
     pub source_detail: Option<String>,
+    /// Who referred the application, when its source is `referral`.
+    pub referrer: Option<Referrer>,
     pub knockout_flagged: bool,
     /// Oldest first.
     pub submissions: Vec<Submission>,
@@ -264,6 +267,7 @@ pub async fn application_intake(
         candidate_id: CandidateId::from_uuid(row.try_get("candidate_id")?),
         source: row.try_get("source")?,
         source_detail: row.try_get("source_detail")?,
+        referrer: referrals::referrer(tx, unit, application).await?,
         knockout_flagged: row.try_get("knockout_flagged")?,
         submissions,
     }))

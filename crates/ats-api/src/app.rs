@@ -1,7 +1,9 @@
 //! Configuration, router, and startup.
 
+use ats_core::geo::{PostalGeocoder, TsvPostalGeocoder};
 use std::future::Future;
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -109,6 +111,9 @@ pub struct ApiConfig {
     /// The upload and erasure admission limits of this replica (ADR 0014 A5). Checked against
     /// the pool size at startup when storage is configured.
     pub admission: AdmissionSettings,
+    /// `POSTAL_CODES_PATH`: a postal code file in the GeoNames format, loaded once at startup
+    /// (ADR 0016 A8). `None` when unset: every distance is then unknown.
+    pub postal_codes_path: Option<PathBuf>,
     /// Sign-in, sessions, and the CSRF check.
     pub auth: AuthConfig,
     /// `DATABASE_ALLOW_RLS_BYPASS` (`true` or `false`), default `false`. When `true`, the API
@@ -240,6 +245,7 @@ impl ApiConfig {
             screening_hash_key: HashKey::from_lookup(&lookup)?,
             screening: ScreeningConfig::from_lookup(&lookup)?,
             whatsapp: crate::screening::whatsapp(&lookup)?,
+            postal_codes_path: lookup_var(&lookup, "POSTAL_CODES_PATH").map(PathBuf::from),
             email: EmailSettings::from_lookup(&lookup)?,
             email_send_deadline: {
                 let secs: u64 = parse_var(
@@ -400,6 +406,8 @@ pub struct AppState {
     /// What screening sends with; `None` while screening messaging is not configured.
     pub screening: Option<ScreeningConfig>,
     screening_queues: Arc<OnceCell<ScreeningQueues>>,
+    /// Where postal codes are (resume matching spec §6.5). Empty without `POSTAL_CODES_PATH`.
+    pub geocoder: Arc<dyn PostalGeocoder>,
     /// Erases candidates (consent and privacy spec §7.6) and enqueues the deletion of their
     /// stored objects on the job queue of `pool`.
     pub erasure: Erasure,
@@ -485,6 +493,7 @@ impl AppState {
             screening_hash_key: None,
             screening: None,
             screening_queues: Arc::new(OnceCell::new()),
+            geocoder: Arc::new(TsvPostalGeocoder::default()),
             lock_timeout: DatabaseSettings::DEFAULT_LOCK_TIMEOUT,
             email_send_deadline: DEFAULT_EMAIL_SEND_DEADLINE,
             llm_gateway: None,
@@ -990,6 +999,21 @@ impl PreparedApi {
         // The consent predicate reads these rows (ADR 0012 section 5): a process installs its
         // Country Pack before it serves, and the merge only ever raises a minimum.
         ats_core::privacy::notice_minimums::install_country_pack_minimums(&pool).await?;
+        let geocoder = match config.postal_codes_path.clone() {
+            None => TsvPostalGeocoder::default(),
+            Some(path) => {
+                match tokio::task::spawn_blocking(move || TsvPostalGeocoder::load(&path)).await {
+                    Ok(Ok(geocoder)) => geocoder,
+                    _ => {
+                        pool.close().await;
+                        return Err(ConfigError::Invalid {
+                            name: "POSTAL_CODES_PATH",
+                        }
+                        .into());
+                    }
+                }
+            }
+        };
         let mut state = AppState::new(pool, digest_keys)
             .with_auth(config.auth.clone())
             .with_lock_timeout(config.database.lock_timeout)
@@ -1008,6 +1032,7 @@ impl PreparedApi {
             ats_core::messaging::accounts::AccountValidators::default()
                 .with(ChannelKind::Whatsapp, Arc::new(config.whatsapp.clone())),
         );
+        state.geocoder = Arc::new(geocoder);
         // The live board: its cursor key, its limits, and a one-connection pool for the
         // poller so streams and refetches cannot starve it (ADR 0009 §2).
         let cursor_keys = Arc::new(CursorKeys::parse(

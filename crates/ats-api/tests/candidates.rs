@@ -1107,6 +1107,7 @@ async fn a_unit_country_change_after_a_candidate_update_recomputes_its_date() {
             phone_country_code: None,
             tax_id: None,
             linkedin_url: None,
+            postal_code: None,
             country_code: Some("DE".to_owned()),
             locale: None,
         },
@@ -1583,7 +1584,7 @@ async fn a_masked_caller_gets_the_same_409_with_no_conflicts_on_both_paths() {
     assert_eq!(seen["phone"], Value::Null);
     assert_eq!(
         seen["masked_fields"],
-        json!(["email", "phone", "tax_id", "linkedin_url"])
+        json!(["email", "phone", "tax_id", "linkedin_url", "postal_code"])
     );
 
     // The unique-index backstop: another transaction holds the same email uncommitted, so the
@@ -1597,6 +1598,7 @@ async fn a_masked_caller_gets_the_same_409_with_no_conflicts_on_both_paths() {
             phone_country_code: None,
             tax_id: None,
             linkedin_url: None,
+            postal_code: None,
             country_code: None,
             locale: None,
         },
@@ -1672,6 +1674,7 @@ impl ValidCandidateAlias {
                 phone_country_code: None,
                 tax_id: None,
                 linkedin_url: None,
+                postal_code: None,
                 country_code: None,
                 locale: None,
             },

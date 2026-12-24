@@ -32,9 +32,9 @@ use crate::routes::{
     candidate_exports, candidates, career_site, code_channel, compliance_exports, countries,
     erasure, fast_apply, files, invitations, job_workflow, jobs, license, llm_credentials,
     mcp_keys, messaging_accounts, organization, password_reset, phone_enrollment, pipeline, portal,
-    portal_codes, privacy_requests, public_jobs, recorded_requests, recovery_code, roles,
-    scorecards, screening_questions, screening_sessions, screening_webhooks, sso, staff_intake,
-    submission_erasure, users, webhooks,
+    portal_codes, privacy_requests, public_jobs, recorded_requests, recovery_code, referral_links,
+    roles, scorecards, screening_questions, screening_sessions, screening_webhooks, sso,
+    staff_intake, submission_erasure, users, webhooks,
 };
 
 /// The fixed parts of the document. The version is the API contract's version, written here by
@@ -163,6 +163,9 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(career_site::get_public_career_site))
         .routes(routes!(public_jobs::list_public_jobs))
         .routes(routes!(public_jobs::get_public_job))
+        .routes(routes!(public_jobs::get_job_feed))
+        .routes(routes!(referral_links::create_referral_link))
+        .routes(routes!(referral_links::list_referral_links))
         .routes(routes!(fast_apply::get_application_form))
         .routes(
             routes!(fast_apply::submit_application).layer(DefaultBodyLimit::max(
@@ -319,7 +322,6 @@ pub fn document() -> utoipa::openapi::OpenApi {
     );
     document.merge(crate::pipeline_contract::document());
     crate::pipeline_contract::enforce_automation_input_schema(&mut document);
-    crate::referral_contract::add_to(&mut document);
     crate::resume_matching_contract::add_to(&mut document);
     for item in document.paths.paths.values_mut() {
         for operation in [

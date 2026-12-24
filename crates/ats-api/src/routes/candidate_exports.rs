@@ -181,6 +181,7 @@ pub struct ExportCandidate {
     pub phone: Option<String>,
     /// The canonical profile URL, or `null`.
     pub linkedin_url: Option<String>,
+    pub postal_code: Option<String>,
     /// Which kind of person tax ID is on file, never its value; `null` when none is.
     pub tax_id: Option<ExportTaxId>,
     pub country_code: Option<String>,
