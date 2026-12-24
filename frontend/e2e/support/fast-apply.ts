@@ -27,6 +27,7 @@ export const fastApplyFixtureIds = {
 const ids = fastApplyFixtureIds;
 const jobPath = `/v1/public/organizations/${ids.organizationSlug}/jobs/${ids.job}`;
 const codesPath = `/v1/public/organizations/${ids.organizationSlug}/application-codes`;
+const parsesPath = `/v1/business-units/${ids.businessUnit}/candidates/${ids.candidate}/resume-parses`;
 const documentsPath = `/v1/business-units/${ids.businessUnit}/candidates/${ids.candidate}/documents`;
 const dropsPath = `/v1/business-units/${ids.businessUnit}/jobs/${ids.job}/intake-drops`;
 const emailsPath = "/v1/privacy/confirmation-emails";
@@ -234,6 +235,8 @@ export function fastApplyFixture({
           url: "https://example.test/fixture-resume.pdf",
           expires_at: "2026-01-01T09:05:00Z",
         } satisfies Schema["CandidateDocumentDownload"]);
+      case `GET ${parsesPath}`:
+        return Response.json({ latest_parse_id: null, items: [] } satisfies Schema["ResumeParseList"]);
       case `GET ${dropsPath}`:
         return Response.json({
           items: [{ reason: "expired", dropped_count: 2, last_dropped_at: at }],
@@ -272,6 +275,7 @@ export async function installFastApplyFixture(page: Page, options?: FastApplyFix
     `${submissionsPath}/${ids.submission}/confirmation`,
     "/v1/portal/sessions/current",
     documentsPath,
+    parsesPath,
     `${documentsPath}/${ids.document}/download`,
     dropsPath,
     emailsPath,
