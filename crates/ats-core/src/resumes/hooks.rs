@@ -126,6 +126,8 @@ pub enum Reparse {
     Created(Uuid),
     /// A parse of the document is already `pending`.
     Pending,
+    /// The newest parse of the document already waits for consent: nothing was inserted.
+    Waiting(Uuid),
     /// The document may not be read by an AI call now, or nothing can read it yet.
     NotEligible,
 }
@@ -170,7 +172,8 @@ impl Hooks<'_> {
     }
 
     /// A staff member's request to parse a document again (§7.1): a new `pending` parse and its
-    /// job. The caller holds the candidate's row.
+    /// job. A newest parse that waits for consent is returned instead, without a job: a grant
+    /// or a key change runs it. The caller holds the candidate's row.
     pub async fn reparse(
         &self,
         tx: &mut TenantTx,
@@ -186,12 +189,15 @@ impl Hooks<'_> {
         let Some(found) = eligible.iter().find(|found| found.id == document) else {
             return Ok(Reparse::NotEligible);
         };
-        let pending = parses(tx, unit, candidate)
-            .await?
-            .iter()
-            .any(|parse| parse.document == document && parse.status == "pending");
-        if pending {
+        let parses = parses(tx, unit, candidate).await?;
+        let of_document = || parses.iter().filter(|parse| parse.document == document);
+        if of_document().any(|parse| parse.status == "pending") {
             return Ok(Reparse::Pending);
+        }
+        if let Some(newest) = of_document().next_back()
+            && newest.status == "awaiting_consent"
+        {
+            return Ok(Reparse::Waiting(newest.id));
         }
         Ok(self
             .insert(tx, unit, candidate, found, now)
@@ -201,7 +207,7 @@ impl Hooks<'_> {
 
     /// The key-change hook (§7.11): called by every transaction that sets, changes or clears the
     /// candidate's email or phone, under the candidate lock. Inserts the missing parses of the
-    /// documents eligible after the change and re-runs their unfinished ones. A correction can
+    /// documents eligible after the change and re-runs their unfinished ones, one per document. A correction can
     /// withdraw a screening grant in the same transaction, so the purge is enqueued too; it is
     /// bound to grants and changes nothing while the grant stands.
     pub async fn key_changed(
@@ -216,29 +222,18 @@ impl Hooks<'_> {
         };
         let parses = parses(tx, unit, candidate).await?;
         for document in eligible_documents(tx, self.keys, &row).await? {
-            let mut parsed = false;
-            let mut unfinished = Vec::new();
-            for parse in &parses {
-                if parse.document != document.id {
-                    continue;
-                }
-                parsed = true;
-                if matches!(parse.status.as_str(), "pending" | "awaiting_consent") {
-                    unfinished.push(parse.id);
-                }
-            }
-            if !parsed {
+            if !parses.iter().any(|parse| parse.document == document.id) {
                 self.insert(tx, unit, candidate, &document, now).await?;
-            }
-            for parse in unfinished {
-                self.enqueue(tx, unit, candidate, parse).await?;
+            } else if let Some(parse) = run_of(&parses, document.id)
+                && matches!(parse.status.as_str(), "pending" | "awaiting_consent")
+            {
+                self.enqueue(tx, unit, candidate, parse.id).await?;
             }
         }
         self.consent_withdrawn(tx, unit, candidate).await
     }
 
-    /// A grant of `ai_scoring` (§7.11): runs every `awaiting_consent` parse of an eligible
-    /// document, and purges what an earlier grant stored.
+    /// A grant of `ai_scoring` (§7.11): runs the waiting parse of each eligible document, and purges what an earlier grant stored.
     pub async fn consent_granted(
         &self,
         tx: &mut TenantTx,
@@ -250,11 +245,8 @@ impl Hooks<'_> {
         };
         let parses = parses(tx, unit, candidate).await?;
         let eligible = eligible_documents(tx, self.keys, &row).await?;
-        for parse in parses.iter().filter(|p| p.status == "awaiting_consent") {
-            if eligible.iter().any(|d| d.id == parse.document) {
-                self.enqueue(tx, unit, candidate, parse.id).await?;
-            }
-        }
+        self.run_waiting(tx, unit, candidate, &parses, eligible.iter().map(|d| d.id))
+            .await?;
         self.consent_withdrawn(tx, unit, candidate).await
     }
 
@@ -271,6 +263,41 @@ impl Hooks<'_> {
             candidate_id: candidate.as_uuid(),
         };
         self.queue.purge(tx.conn(), &input).await
+    }
+
+    /// Enqueues at most one `awaiting_consent` parse of each of `documents`, so a document is
+    /// paid for once however many of its parses wait.
+    async fn run_waiting(
+        &self,
+        tx: &mut TenantTx,
+        unit: BusinessUnitId,
+        candidate: CandidateId,
+        parses: &[Stored],
+        documents: impl Iterator<Item = Uuid>,
+    ) -> Result<(), DbError> {
+        for document in documents {
+            if let Some(parse) = run_of(parses, document)
+                && parse.status == "awaiting_consent"
+            {
+                self.enqueue(tx, unit, candidate, parse.id).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Runs again what the purge reset, `reset` being the documents of the reset parses.
+    pub(crate) async fn purged(
+        &self,
+        tx: &mut TenantTx,
+        holder: &Candidate,
+        reset: &[Uuid],
+    ) -> Result<(), DbError> {
+        let (unit, candidate) = (holder.business_unit_id, holder.id);
+        let parses = parses(tx, unit, candidate).await?;
+        let eligible = eligible_documents(tx, self.keys, holder).await?;
+        let documents = eligible.iter().map(|d| d.id).filter(|d| reset.contains(d));
+        self.run_waiting(tx, unit, candidate, &parses, documents)
+            .await
     }
 
     pub(crate) async fn enqueue(
@@ -322,6 +349,14 @@ impl Hooks<'_> {
         self.enqueue(tx, unit, candidate, id).await?;
         Ok(Some(id))
     }
+}
+
+/// The one parse of `document` that a grant, a key change or a purge may run: the newest that
+/// has not failed. `parses` is ordered oldest first.
+fn run_of(parses: &[Stored], document: Uuid) -> Option<&Stored> {
+    parses
+        .iter()
+        .rfind(|parse| parse.document == document && parse.status != "failed")
 }
 
 async fn parses(

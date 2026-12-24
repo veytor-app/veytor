@@ -24,7 +24,7 @@ use ats_core::privacy::registry::{self, CandidateRef};
 use ats_core::privacy::requests::RequestedBy;
 use ats_core::privacy::{ExportAudience, audit::Actor};
 use ats_core::queue::{ParseResumeInput, PurgeAiDerivedInput};
-use ats_core::resumes::hooks::{Hooks, digest_known};
+use ats_core::resumes::hooks::{Hooks, Reparse, digest_known};
 use ats_core::resumes::job::{Extracted, ExtractionFailure, ResumeJobs, TextExtractor};
 use ats_core::resumes::{Extractor, PageSpan, fixtures};
 use ats_core::secret::Secret;
@@ -1200,5 +1200,155 @@ async fn the_export_leaves_out_what_a_parse_found_under_a_previous_address() {
         export().await["ai_evaluations"]
             .to_string()
             .contains("Zyxwvu")
+    );
+}
+
+impl Fixture {
+    async fn reparse(&self, document: Uuid, after: Duration) -> Reparse {
+        let keys = testing::digest_keys();
+        let hooks = Hooks {
+            keys: &keys,
+            queue: &self.queue,
+        };
+        let mut tx = testing::tenant_tx(&self.pool, self.org).await;
+        let done = hooks
+            .reparse(
+                &mut tx,
+                self.unit,
+                self.candidate,
+                document,
+                self.now + after,
+            )
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        done
+    }
+
+    /// A second, newer parse of the same document, as stored before one run per document.
+    async fn duplicate(&self, parse: Uuid) -> Uuid {
+        self.sql(&format!(
+            "INSERT INTO resume_parses
+             SELECT (jsonb_populate_record(p, jsonb_build_object('id', gen_random_uuid(),
+                 'created_at', p.created_at + interval '1 second'))).*
+             FROM resume_parses p WHERE p.id = '{parse}'
+             RETURNING id"
+        ))
+        .await
+    }
+
+    async fn run(&self, queued: Vec<ParseResumeInput>) {
+        for input in queued {
+            self.jobs.parse(input).await.expect("the job");
+        }
+    }
+}
+
+/// A parse that waits for consent, of one document.
+async fn waiting() -> (Fixture, Uuid, Uuid) {
+    let f = fixture().await;
+    let document = f.document(RESUME, None).await;
+    let queued = f.eligible(document).await;
+    let parse = queued[0].parse_id;
+    f.run(queued).await;
+    assert_eq!(f.status().await, "awaiting_consent");
+    (f, document, parse)
+}
+
+#[tokio::test]
+async fn parse_again_without_consent_keeps_one_waiting_parse_and_one_paid_call() {
+    let (f, document, parse) = waiting().await;
+
+    for seconds in 1..=3 {
+        let done = f.reparse(document, Duration::from_secs(seconds)).await;
+        assert_eq!(done, Reparse::Waiting(parse));
+    }
+    assert!(f.queue.take_parses().is_empty());
+
+    let queued = f.granted().await;
+    f.run(queued).await;
+    assert_eq!(f.fake.requests().len(), 1);
+}
+
+#[tokio::test]
+async fn stored_duplicates_that_wait_run_once_for_the_newest() {
+    let (f, _, older) = waiting().await;
+    let newest = f.duplicate(older).await;
+
+    let queued = f.granted().await;
+    assert_eq!(
+        queued.iter().map(|q| q.parse_id).collect::<Vec<_>>(),
+        [newest]
+    );
+    f.run(queued).await;
+
+    // A renewed notice leaves the older duplicate waiting and runs the newest again.
+    f.consent(ConsentAction::Withdrawn).await;
+    assert!(f.granted().await.is_empty());
+    f.jobs.purge(f.purge_input()).await.expect("the purge");
+    let queued = f.queue.take_parses();
+    assert_eq!(
+        queued.iter().map(|q| q.parse_id).collect::<Vec<_>>(),
+        [newest]
+    );
+    f.run(queued).await;
+    assert_eq!(f.fake.requests().len(), 2);
+}
+
+#[tokio::test]
+async fn a_renewal_that_resets_two_parses_of_a_document_runs_the_newest_only() {
+    let (f, _, older) = waiting().await;
+    let queued = f.granted().await;
+    f.run(queued).await;
+    let newest = f.duplicate(older).await;
+    f.consent(ConsentAction::Withdrawn).await;
+    f.consent(ConsentAction::Granted).await;
+
+    f.jobs.purge(f.purge_input()).await.expect("the purge");
+
+    let queued = f.queue.take_parses();
+    assert_eq!(
+        queued.iter().map(|q| q.parse_id).collect::<Vec<_>>(),
+        [newest]
+    );
+    f.run(queued).await;
+    assert_eq!(f.fake.requests().len(), 2);
+}
+
+#[tokio::test]
+async fn a_newer_failed_parse_does_not_keep_the_profile_from_coming_back() {
+    let (f, _, older) = waiting().await;
+    let queued = f.granted().await;
+    f.run(queued).await;
+    let newer = f.duplicate(older).await;
+    let _: Uuid = f
+        .sql(&format!(
+            "UPDATE resume_parses SET status = 'failed', failure_code = 'provider_error',
+                 parsed_profile_json = NULL, consent_grant_id = NULL
+             WHERE id = '{newer}' RETURNING id"
+        ))
+        .await;
+    f.consent(ConsentAction::Withdrawn).await;
+    f.consent(ConsentAction::Granted).await;
+
+    f.jobs.purge(f.purge_input()).await.expect("the purge");
+
+    let queued = f.queue.take_parses();
+    assert_eq!(
+        queued.iter().map(|q| q.parse_id).collect::<Vec<_>>(),
+        [older]
+    );
+}
+
+#[tokio::test]
+async fn a_key_change_runs_one_waiting_parse_per_document() {
+    let (f, _, older) = waiting().await;
+    let newest = f.duplicate(older).await;
+
+    let queued = f.change_email("new@acme.test").await;
+
+    assert_eq!(
+        queued.iter().map(|q| q.parse_id).collect::<Vec<_>>(),
+        [newest]
     );
 }

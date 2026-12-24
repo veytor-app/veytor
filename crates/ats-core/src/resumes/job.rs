@@ -785,15 +785,11 @@ impl ResumeJobs {
             .fetch_all(tx.conn())
             .await?;
         if grant.is_some() && !reset.is_empty() {
-            let eligible = eligible_documents(&mut tx, &self.keys, &holder).await?;
-            for row in reset {
-                let document: Uuid = row.try_get("document_id")?;
-                if eligible.iter().any(|found| found.id == document) {
-                    self.hooks()
-                        .enqueue(&mut tx, unit, candidate, row.try_get("id")?)
-                        .await?;
-                }
-            }
+            let documents = reset
+                .iter()
+                .map(|row| row.try_get("document_id"))
+                .collect::<Result<Vec<Uuid>, _>>()?;
+            self.hooks().purged(&mut tx, &holder, &documents).await?;
         }
         tx.commit().await?;
         Ok(())
@@ -824,7 +820,7 @@ const RESET_ONE: &str =
 const RESET_STALE: &str = reset_sql!(
     "WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
        AND consent_grant_id IS NOT NULL AND consent_grant_id IS DISTINCT FROM $4
-     RETURNING id, document_id"
+     RETURNING document_id"
 );
 
 async fn reset(tx: &mut TenantTx, claim: &Claim) -> Result<(), DbError> {

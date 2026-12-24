@@ -12860,7 +12860,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description A new pending parse. */
+            /** @description A new pending parse, or the newest one when it already waits for consent. */
             202: {
                 headers: {
                     [name: string]: unknown;

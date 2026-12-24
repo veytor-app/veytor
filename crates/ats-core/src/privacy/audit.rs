@@ -166,6 +166,7 @@ pub enum AuditAction {
     CandidateDocumentDownloaded,
     CandidateDocumentUploaded,
     ApplicationResumeDocumentSelected,
+    ResumeParseRequested,
     /// A user created an MCP key (MCP spec §7.3).
     McpKeyCreated,
     /// An MCP key was revoked: by its user, an administrator, or an account recovery.
@@ -182,7 +183,7 @@ pub enum AuditAction {
 }
 
 impl AuditAction {
-    pub const ALL: [Self; 96] = [
+    pub const ALL: [Self; 97] = [
         Self::ScreeningCancelled,
         Self::ScreeningRecipientConfirmed,
         Self::CandidateCreated,
@@ -271,6 +272,7 @@ impl AuditAction {
         Self::CandidateDocumentDownloaded,
         Self::CandidateDocumentUploaded,
         Self::ApplicationResumeDocumentSelected,
+        Self::ResumeParseRequested,
         Self::McpKeyCreated,
         Self::McpKeyRevoked,
         Self::WebhookEndpointCreated,
@@ -372,6 +374,7 @@ impl AuditAction {
             Self::CandidateDocumentDownloaded => "candidate_document.downloaded",
             Self::CandidateDocumentUploaded => "candidate_document.uploaded",
             Self::ApplicationResumeDocumentSelected => "application.resume_document_selected",
+            Self::ResumeParseRequested => "resume_parse.requested",
             Self::McpKeyCreated => "mcp_key.created",
             Self::McpKeyRevoked => "mcp_key.revoked",
             Self::WebhookEndpointCreated => "webhook_endpoint.created",
@@ -1176,6 +1179,12 @@ pub enum AuditEvent {
         application_id: Uuid,
         document_id: Uuid,
     },
+    /// Staff or an API key asked to parse a resume again: a new parse, or the one that already
+    /// waits for consent.
+    ResumeParseRequested {
+        document_id: Uuid,
+        parse_id: Uuid,
+    },
     /// The daily code send ceiling changed (consent spec §7.13): the old and the new value.
     CodeChannelCeilingChanged {
         previous: i64,
@@ -1331,6 +1340,7 @@ impl AuditEvent {
             Self::ApplicationResumeDocumentSelected { .. } => {
                 AuditAction::ApplicationResumeDocumentSelected
             }
+            Self::ResumeParseRequested { .. } => AuditAction::ResumeParseRequested,
             Self::McpKeyCreated { .. } => AuditAction::McpKeyCreated,
             Self::McpKeyRevoked { .. } => AuditAction::McpKeyRevoked,
         }
@@ -1836,6 +1846,10 @@ impl AuditEvent {
                 application_id,
                 document_id,
             } => json!({ "application_id": application_id, "document_id": document_id }),
+            Self::ResumeParseRequested {
+                document_id,
+                parse_id,
+            } => json!({ "document_id": document_id, "parse_id": parse_id }),
             Self::CodeChannelCeilingChanged { previous, ceiling } => {
                 json!({ "previous": previous, "ceiling": ceiling })
             }
@@ -2066,6 +2080,7 @@ mod tests {
                 AuditEvent::CandidateDocumentDownloaded { document_id: Uuid::new_v4() },
                 AuditEvent::CandidateDocumentUploaded { document_id: Uuid::new_v4() },
                 AuditEvent::ApplicationResumeDocumentSelected { application_id: Uuid::new_v4(), document_id: Uuid::new_v4() },
+                AuditEvent::ResumeParseRequested { document_id: Uuid::new_v4(), parse_id: Uuid::new_v4() },
             ];
             let allowed = |text: &str| {
                 Uuid::try_parse(text).is_ok()

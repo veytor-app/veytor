@@ -580,7 +580,7 @@ pub async fn get_resume_parse(
     params(("business_unit_id" = String, Path, format = "uuid"), ("candidate_id" = String, Path, format = "uuid")),
     request_body = CreateResumeParse,
     responses(
-        (status = 202, description = "A new pending parse.", body = ResumeParseSummary),
+        (status = 202, description = "A new pending parse, or the newest one when it already waits for consent.", body = ResumeParseSummary),
         (status = 400, description = "Malformed request.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
@@ -595,6 +595,7 @@ pub async fn create_resume_parse(
     State(state): State<AppState>,
     scope: BusinessUnitScope,
     Path((_, raw_candidate)): Path<(String, String)>,
+    request_id: Option<Extension<RequestId>>,
     ApiJson(body): ApiJson<CreateResumeParse>,
 ) -> Result<impl IntoResponse, ApiError> {
     let unit = scope.business_unit.id;
@@ -618,7 +619,7 @@ pub async fn create_resume_parse(
         .reparse(&mut tx, unit, candidate.id, body.document_id, now)
         .await?
     {
-        Reparse::Created(parse) => parse,
+        Reparse::Created(parse) | Reparse::Waiting(parse) => parse,
         Reparse::Pending => {
             return Err(ApiError::Conflict {
                 detail: "A parse of this document is pending.",
@@ -626,6 +627,21 @@ pub async fn create_resume_parse(
         }
         Reparse::NotEligible => return Err(not_eligible()),
     };
+    repo::audit_logs::append(
+        &mut tx,
+        &NewAuditEntry {
+            business_unit_id: Some(unit),
+            actor: scope.ctx.actor(),
+            subject: Subject::Candidate(candidate.id),
+            event: AuditEvent::ResumeParseRequested {
+                document_id: body.document_id,
+                parse_id: parse,
+            },
+            trace_id: TraceId::parse(trace_id(&request_id)),
+            occurred_at: now,
+        },
+    )
+    .await?;
     let parse = staff::parses(&mut tx, unit, candidate.id, Some(parse), now)
         .await?
         .pop()
