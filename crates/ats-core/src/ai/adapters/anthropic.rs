@@ -12,8 +12,7 @@ use crate::ai::BoxFuture;
 use crate::ai::LlmError;
 use crate::ai::adapters::openai::reported_model;
 use crate::ai::adapters::{
-    refuse_image, 
-    ErrorHint, ProviderHttp, Reply, base_url, key_header, status_error, usage_at,
+    ErrorHint, ProviderHttp, Reply, base_url, key_header, refuse_image, status_error, usage_at,
 };
 use crate::ai::credentials::ProviderConfig;
 use crate::ai::provider::{

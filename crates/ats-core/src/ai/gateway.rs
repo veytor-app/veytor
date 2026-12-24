@@ -40,9 +40,8 @@ use crate::ai::provider::{
 use crate::ai::sanitize::{self, Nonce};
 use crate::ai::usage::{self, Operation, UsageOutcome, UsageRecord, UsageStore};
 use crate::ai::{
-    IMAGE_TOKEN_ESTIMATE, ImagePayload, Label,
-    AiCallContext, EmbedRequest, Embeddings, JsonSchema, LlmError, StructuredRequest,
-    StructuredResponse, TokenUsage, UntrustedInput,
+    AiCallContext, EmbedRequest, Embeddings, IMAGE_TOKEN_ESTIMATE, ImagePayload, JsonSchema, Label,
+    LlmError, StructuredRequest, StructuredResponse, TokenUsage, UntrustedInput,
 };
 use crate::config::{ConfigError, env_lookup, parse_var};
 use crate::db::DbError;
@@ -524,11 +523,7 @@ impl LlmGateway {
                 .inputs
                 .iter()
                 .map(|input| (input.label().as_str(), input.text()))
-                .chain(
-                    image_digest
-                        .as_deref()
-                        .map(|digest| (IMAGE_LABEL, digest)),
-                ),
+                .chain(image_digest.as_deref().map(|digest| (IMAGE_LABEL, digest))),
         ));
         let mut untrusted: Vec<UntrustedInput> = request
             .inputs

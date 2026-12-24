@@ -68,10 +68,9 @@ fn reencode(format: ImageFormat, document: &[u8]) -> Result<Vec<u8>, ImageFailur
 
     let mut clean = Vec::new();
     match format {
-        ImageFormat::Jpeg => pixels.write_with_encoder(JpegEncoder::new_with_quality(
-            &mut clean,
-            JPEG_QUALITY,
-        )),
+        ImageFormat::Jpeg => {
+            pixels.write_with_encoder(JpegEncoder::new_with_quality(&mut clean, JPEG_QUALITY))
+        }
         ImageFormat::Png => pixels.write_with_encoder(PngEncoder::new(&mut clean)),
     }
     .map_err(unreadable)?;

@@ -31,8 +31,7 @@ use uuid::Uuid;
 pub use adapters::{HttpClientError, ProviderHttp, adapter_for};
 pub use candidate::{
     AttemptCheck, AttemptRefusal, CandidateCallError, CandidateCompletion, CandidateImage,
-    CandidateRequest,
-    NoFurtherCheck, RefusalReason,
+    CandidateRequest, NoFurtherCheck, RefusalReason,
 };
 pub use clock::{Clock, ManualClock, SystemClock};
 pub use credentials::{

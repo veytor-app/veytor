@@ -4,9 +4,11 @@
 #![cfg(target_os = "linux")]
 
 use ats_core::ai::{ImageFailure, ImageFormat, ImageSanitizer, MAX_IMAGE_BYTES};
+use ats_core::resumes::fixtures;
 use ats_workers::extraction::{Launcher, MAX_PIXELS};
 use ats_workers::resume_jobs::SandboxExtractor;
 use image::{DynamicImage, ImageBuffer, ImageDecoder, ImageReader, Luma, Rgb};
+use sha2::{Digest, Sha256};
 
 /// Every committed fixture carries it in its EXIF, XMP, comment, and text chunks.
 const CANARY: &[u8] = b"VEYTOR-CANARY";
@@ -107,4 +109,20 @@ async fn a_host_that_cannot_start_the_child_is_no_fault_of_the_photo() {
     let extractor = SandboxExtractor::with(Launcher::new("/nonexistent/veytor-extract"));
     let failure = extractor.sanitize(ImageFormat::Jpeg, JPEG).await;
     assert_eq!(failure, Err(ImageFailure::Operator));
+}
+
+/// The fake provider's `resume.ocr` rule knows exactly these bytes (ADR 0016 A9).
+#[tokio::test]
+async fn the_fake_provider_knows_the_sanitized_fixtures() {
+    for (index, (format, photo)) in [(ImageFormat::Jpeg, JPEG), (ImageFormat::Png, PNG)]
+        .into_iter()
+        .enumerate()
+    {
+        let clean = sanitizer().sanitize(format, photo).await.unwrap();
+        assert_eq!(
+            hex::encode(Sha256::digest(&clean)),
+            fixtures::PHOTO_DIGESTS[index],
+            "{format:?}"
+        );
+    }
 }
