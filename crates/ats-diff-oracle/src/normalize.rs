@@ -66,6 +66,10 @@ impl Normalizer {
         {
             *edition = Value::String("<edition>".to_owned());
         }
+        // The webhook verify token is random and shown once.
+        if let Some(token) = normalized.get_mut("verify_token") {
+            *token = Value::String("<verify-token>".to_owned());
+        }
         // The license status names the build and its license (enterprise license spec §10).
         if let Value::Object(object) = &mut normalized
             && object.contains_key("build")

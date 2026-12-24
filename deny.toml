@@ -24,6 +24,7 @@ exceptions = [
   { allow = ["AGPL-3.0-only"], crate = "ats-workers" },
   { allow = ["AGPL-3.0-only"], crate = "ats-diff-oracle" },
   { allow = ["AGPL-3.0-only"], crate = "ats-load" },
+  { allow = ["AGPL-3.0-only"], crate = "ats-channel-inspector" },
   { allow = ["LicenseRef-Veytor-Enterprise"], crate = "ats-ee" },
 ]
 

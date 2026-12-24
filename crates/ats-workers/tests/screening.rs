@@ -91,15 +91,22 @@ impl World {
         workers
     }
 
+    /// Waits for the next delivery or turn to succeed, or for `queue`, and asserts it is
+    /// `queue`. The scheduled jobs of the workers finish whenever their minute comes, so their
+    /// notifications are passed over.
     async fn succeeded(&mut self, queue: &str) {
-        let notification = tokio::time::timeout(
-            Duration::from_secs(60),
-            self.listener.as_mut().unwrap().recv(),
-        )
+        let listener = self.listener.as_mut().unwrap();
+        let done = tokio::time::timeout(Duration::from_secs(60), async {
+            loop {
+                let done = listener.recv().await.unwrap().payload().to_owned();
+                if [queue, DELIVER_JOB, TURN_JOB].contains(&done.as_str()) {
+                    break done;
+                }
+            }
+        })
         .await
-        .expect("a screening task succeeds")
-        .unwrap();
-        assert_eq!(notification.payload(), queue);
+        .expect("a screening task succeeds");
+        assert_eq!(done, queue);
     }
 
     async fn status(&self) -> String {
