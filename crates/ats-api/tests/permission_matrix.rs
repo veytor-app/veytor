@@ -1884,7 +1884,8 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                             // The matrix names no stored document.
                             (
                                 "POST",
-                                "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents/{document_id}/download",
+                                "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents/{document_id}/download"
+                                | "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents/{document_id}/review",
                             ) => 404,
                             // The matrix sends no file, and names no stored document or parse.
                             (
@@ -1899,6 +1900,8 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                                 "PUT",
                                 "/v1/business-units/{business_unit_id}/applications/{application_id}/resume-document",
                             ) => 422,
+                            // The matrix sends no message.
+                            ("POST", "/v1/business-units/{business_unit_id}/inbound-email") => 422,
                             (
                                 "GET",
                                 "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/resume-parses/{parse_id}",

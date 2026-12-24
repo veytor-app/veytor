@@ -544,12 +544,6 @@ fn pipeline_plans(
             Some(json!({"document_id": "00000000-0000-0000-0000-000000000000"})),
             UnitPermission::CandidatesManage,
         ),
-        ("post", "/v1/business-units/{business_unit_id}/inbound-email") => (
-            "POST",
-            "/inbound-email".to_owned(),
-            None,
-            UnitPermission::CandidatesManage,
-        ),
         (
             "post",
             "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents/{document_id}/review",

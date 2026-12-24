@@ -298,6 +298,30 @@ async fn the_database_refuses_a_relay_flag_outside_a_units_organization_key() {
 }
 
 #[tokio::test]
+async fn another_organizations_unit_is_not_found_whatever_the_message_says() {
+    let f = fixture().await;
+    let (other, _) = testing::create_organization(&f.app.pool, "globex").await;
+    let theirs = testing::create_business_unit(&f.app.pool, other, "theirs")
+        .await
+        .to_string();
+    for body in [verified("ana@example.com", "1@x"), "{}".to_owned()] {
+        let response = f.post_to(&theirs, Who::Session(&f.owner), None, body).await;
+        assert_eq!(response.status, 404, "{}", response.text);
+    }
+    // Their job under our own unit is not there either.
+    let unit = testing::create_business_unit(&f.app.pool, other, "jobs").await;
+    let job = testing::pipeline::insert_job(&f.app.pool, other, unit)
+        .await
+        .to_string();
+    let message = verified("ana@example.com", "2@x");
+    let response = f
+        .post_to(&f.unit, Who::Session(&f.owner), Some(&job), message)
+        .await;
+    assert_eq!(response.status, 404, "{}", response.text);
+    f.nothing_stored().await;
+}
+
+#[tokio::test]
 async fn another_units_relay_key_finds_nothing_here() {
     let f = fixture().await;
     // The same organization, so that row-level security alone would let the key through.
