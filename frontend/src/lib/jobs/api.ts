@@ -182,6 +182,7 @@ const DIRECT_FIELDS = new Set([
   "location_country_code",
   "location_subdivision_code",
   "location_city",
+  "location_postal_code",
   "currency",
   "salary_period",
   "description",

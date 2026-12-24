@@ -254,6 +254,19 @@ function DetailsCard({ candidate, canManage }: { candidate: Candidate; canManage
             </span>
           )}
         </Detail>
+        {candidate.masked_fields.includes("postal_code") ? null : (
+          <Detail label={t("candidates.detail.fields.postalCode")}>
+            {candidate.postal_code ? (
+              <span className={MONO_CLASSES} data-testid="candidate-postal-code" {...USER_CONTENT}>
+                {candidate.postal_code}
+              </span>
+            ) : (
+              <span className="text-muted-foreground" data-testid="candidate-postal-code">
+                {t("candidates.notGiven")}
+              </span>
+            )}
+          </Detail>
+        )}
         <Detail label={t("candidates.detail.fields.added")}>
           <span className={MONO_CLASSES} data-testid="candidate-added" {...USER_CONTENT}>
             {formatDate(candidate.created_at)}

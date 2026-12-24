@@ -41,6 +41,7 @@ export type JobFormValues = {
   location_country_code: string;
   location_subdivision_code: string;
   location_city: string;
+  location_postal_code: string;
   salary_min: string;
   salary_max: string;
   currency: string;
@@ -87,6 +88,7 @@ export const jobFormSchema = z
     location_city: z
       .string()
       .refine((value) => characterCount(value.trim()) <= 120, { error: key(`${V}.cityTooLong`) }),
+    location_postal_code: z.string(),
     salary_min: z.string(),
     salary_max: z.string(),
     currency: z.string().min(1, { error: key(`${V}.currencyRequired`) }),
@@ -197,6 +199,7 @@ export function jobFormValues(job: Job, unitCurrency: string): JobFormValues {
     location_country_code: job.location.country_code,
     location_subdivision_code: job.location.subdivision_code ?? "",
     location_city: job.location.city ?? "",
+    location_postal_code: job.location.postal_code ?? "",
     salary_min: job.salary ? amount(job.salary.min_cents) : "",
     salary_max: job.salary ? amount(job.salary.max_cents) : "",
     currency: job.salary?.currency ?? unitCurrency,
@@ -245,6 +248,7 @@ export function updateJobBody(values: JobFormValues, original?: Job): UpdateJob 
     location_country_code: values.location_country_code,
     location_subdivision_code: orNull(values.location_subdivision_code),
     location_city: orNull(values.location_city),
+    location_postal_code: orNull(values.location_postal_code),
     // The currency belongs to the salary: without one the job keeps the currency it has.
     ...(hasSalary ? { currency: values.currency } : {}),
     salary_min_cents: hasSalary ? amount(values.salary_min) : null,
