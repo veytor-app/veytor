@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { ApiError } from "@/lib/api-client";
 import ptBR from "@/locales/pt-BR.json";
 
-import { offerErrorKey } from "./errors";
+import { offerErrorKey, offerErrorWait } from "./errors";
 import { type OfferForm, offerBody, offerPatch } from "./form";
 import { letterBlocks, missingTerms, previewLetter } from "./letter";
 
@@ -110,6 +110,23 @@ describe("offerPatch", () => {
 });
 
 describe("offerErrorKey", () => {
+  it("names the wait after a rate limit or a busy server", () => {
+    const refusal = (status: number, retryAfterSeconds?: number) =>
+      new ApiError(
+        { type: "about:blank", title: "Refused", status },
+        retryAfterSeconds === undefined ? undefined : { retryAfterSeconds },
+      );
+    expect(offerErrorKey(refusal(429))).toBe("offers.errors.rateLimited");
+    expect(offerErrorKey(refusal(503))).toBe("offers.errors.busy");
+    expect(offerErrorWait(refusal(503, 5))).toEqual({ count: 5 });
+    expect(offerErrorWait(refusal(429))).toEqual({ count: 60 });
+  });
+
+  it("does not call a lost commit a busy server", () => {
+    const lost = new ApiError({ type: "urn:talvoro:problem:outcome-unknown", title: "Unknown", status: 503 });
+    expect(offerErrorKey(lost)).toBe("offers.errors.outcomeUnknown");
+  });
+
   const conflict = new ApiError({ type: "urn:talvoro:problem:offer-state-conflict", title: "Conflict", status: 409 });
 
   it("names the rejected stage only where nothing else can conflict", () => {

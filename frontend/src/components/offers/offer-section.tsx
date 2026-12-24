@@ -13,10 +13,9 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { hasUnitPermission, useMe } from "@/lib/access";
-import { isApiError } from "@/lib/api-client";
 import { jobProfileQueryOptions, jobQueryOptions } from "@/lib/jobs/api";
 import { applicationOffersQuery, createOffer, isLive, type Offer, refreshOffers } from "@/lib/offers/api";
-import { offerErrorKey } from "@/lib/offers/errors";
+import { offerErrorKey, offerErrorWait } from "@/lib/offers/errors";
 
 import { OfferActions } from "./offer-actions";
 import { OfferDeliveries } from "./offer-delivery";
@@ -37,7 +36,6 @@ function Offers({ unit, job, applicationId }: { unit: string; job: string; appli
   const items = offers.data?.items ?? [];
   const live = items.find((offer) => isLive(offer.status));
   const shown = live ?? items[0];
-  const refused = isApiError(offers.error) && [401, 403, 404].includes(offers.error.status);
   return (
     <section aria-labelledby="offer-section-heading" data-testid="offer-section" className="space-y-3">
       <h3 id="offer-section-heading" className="font-display text-sm font-semibold">
@@ -54,8 +52,8 @@ function Offers({ unit, job, applicationId }: { unit: string; job: string; appli
         />
       ) : null}
       {/* A network or server failure keeps the summary: unmounting it would drop a share link that is shown
-          only once. A refusal removes it, with its actions and any open link. */}
-      {offers.data && !refused ? (
+          only once. A refusal empties the query, which removes it with its actions and any open link. */}
+      {offers.data ? (
         <>
           {shown ? (
             <OfferSummary key={shown.id} unit={unit} job={job} offer={shown} />
@@ -128,7 +126,7 @@ function CreateOffer({ unit, job, applicationId }: { unit: string; job: string; 
       </div>
       {create.isError ? (
         <p role="alert" data-testid="offer-create-error" className="text-destructive text-sm font-medium">
-          {t(offerErrorKey(create.error, { rejectedStage: true }))}
+          {t(offerErrorKey(create.error, { rejectedStage: true }), offerErrorWait(create.error))}
         </p>
       ) : null}
     </div>
