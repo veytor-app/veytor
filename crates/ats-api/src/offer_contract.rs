@@ -237,42 +237,6 @@ pub struct OfferProofGrant {
 }
 
 #[utoipa::path(
-    post, path = "/v1/offers/current/accept", tag = "offers", operation_id = "acceptCurrentOffer",
-    description = "Candidate offer page contract preview. Public, with the link's token. Requires Origin. An identical retry of an accepted offer answers 200.",
-    params(("Authorization" = String, Header, description = "`Offer <token>`, from the link."), ("Offer-Proof" = Option<String>, Header, description = "The proof grant of a phone-bound offer.")),
-    request_body = AcceptOfferRequest,
-    responses(
-        (status = 200, description = "Accepted.", body = OfferState),
-        (status = 400, description = "Invalid-token.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Csrf-rejected.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "Offer-expired or offer-state-conflict.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "A digest or version that is not current, no agreement, or the name's length.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 429, description = "Rate limited.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = String, description = "When the client may retry."))),
-        (status = 503, description = "Retryable: service unavailable.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn accept_current_offer() {}
-
-#[utoipa::path(
-    post, path = "/v1/offers/current/decline", tag = "offers", operation_id = "declineCurrentOffer",
-    description = "Candidate offer page contract preview. Public, with the link's token. Requires Origin.",
-    params(("Authorization" = String, Header, description = "`Offer <token>`, from the link."), ("Offer-Proof" = Option<String>, Header, description = "The proof grant of a phone-bound offer.")),
-    request_body = DeclineOfferRequest,
-    responses(
-        (status = 200, description = "Declined.", body = OfferState),
-        (status = 400, description = "Invalid-token.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Csrf-rejected.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "Offer-expired or offer-state-conflict.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Validation failed.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 429, description = "Rate limited.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = String, description = "When the client may retry."))),
-        (status = 503, description = "Retryable: service unavailable.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn decline_current_offer() {}
-
-#[utoipa::path(
     get, path = "/v1/offers/current/proof", tag = "offers", operation_id = "getOfferProofPrompt",
     description = "Candidate offer page contract preview. Public, with the entry token of a phone-bound offer. It answers 200 only for an entry credential of the current link version, with phone delivery, a current contact binding and a candidate who is not anonymized; a plain offer link token is refused. Sent, expired, withdrawn and answered offers, a lapsed phone enrollment and a number that is now shared all answer the same 200, byte for byte, so the response does not tell them apart.",
     params(("Authorization" = String, Header, description = "`Offer <token>`, the entry credential.")),
@@ -321,13 +285,7 @@ fn verify_offer_proof() {}
 
 #[derive(OpenApi)]
 #[openapi(
-    paths(
-        accept_current_offer,
-        decline_current_offer,
-        get_offer_proof_prompt,
-        request_offer_proof,
-        verify_offer_proof,
-    ),
+    paths(get_offer_proof_prompt, request_offer_proof, verify_offer_proof,),
     components(schemas(OfferDelivery, OfferLinkDelivery, OfferCodeRequestOutcome))
 )]
 struct OfferContract;

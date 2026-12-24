@@ -195,6 +195,7 @@ async fn run_case(harness: &Harness, plans: Vec<Plan>, case: usize) {
                 keys: &ats_core::testing::digest_keys(),
                 store: None,
                 clock: &ats_core::ai::SystemClock,
+                share_grant: None,
             },
         )
         .await
