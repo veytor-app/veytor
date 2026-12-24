@@ -256,6 +256,7 @@ const USER_CONTENT_FILES = [
   "src/components/privacy/erasure-receipt.tsx",
   "src/components/privacy/notice-text.tsx",
   "src/components/privacy/phone-requests.tsx",
+  "src/components/privacy/portal-applications.tsx",
   "src/components/privacy/portal-evaluations.tsx",
   "src/components/privacy/portal-format.ts",
   "src/components/privacy/portal-home.tsx",
