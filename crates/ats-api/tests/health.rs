@@ -120,13 +120,14 @@ async fn readyz_requires_the_approval_migration_when_upgrading_from_the_previous
 async fn readyz_fails_on_a_database_with_a_gap_below_its_newest_migration() {
     let test_db = TestDatabase::create().await;
     let pool = db::connect(&test_db.settings()).await.expect("connect");
-    const OFFERS_VERSION: i64 = 20261229000300;
-    assert!(OFFERS_VERSION < db::latest_embedded_version());
+    // No later migration builds on this one, so every other migration applies without it.
+    const SKIPPED_VERSION: i64 = 20261230000200;
+    assert!(SKIPPED_VERSION < db::latest_embedded_version());
     let gapped = sqlx::migrate::Migrator {
         migrations: Cow::Owned(
             db::MIGRATOR
                 .iter()
-                .filter(|migration| migration.version != OFFERS_VERSION)
+                .filter(|migration| migration.version != SKIPPED_VERSION)
                 .cloned()
                 .collect(),
         ),

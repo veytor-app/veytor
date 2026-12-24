@@ -557,7 +557,11 @@ async fn a_dpo_export_returns_every_event_beyond_ten_thousand_with_a_shared_time
 struct ExportWithConcurrentWrite(sqlx::PgPool, EnterpriseExporter);
 
 impl ComplianceExporter for ExportWithConcurrentWrite {
-    fn available(&self) -> bool {
+    fn available(
+        &self,
+        _organization: ats_core::ids::OrganizationId,
+        _now: jiff::Timestamp,
+    ) -> bool {
         true
     }
 
@@ -778,7 +782,11 @@ struct PausingExport {
 }
 
 impl ComplianceExporter for PausingExport {
-    fn available(&self) -> bool {
+    fn available(
+        &self,
+        _organization: ats_core::ids::OrganizationId,
+        _now: jiff::Timestamp,
+    ) -> bool {
         true
     }
 

@@ -84,6 +84,12 @@ impl EnterpriseLicenseGate {
 }
 
 impl LicenseGate for EnterpriseLicenseGate {
+    fn any_valid(&self, now: Timestamp) -> bool {
+        self.applying
+            .values()
+            .any(|applying| now < applying.license.details.expires_at)
+    }
+
     fn status(&self, organization: OrganizationId, now: Timestamp) -> LicenseStatus {
         let applying = self.applying.get(&organization);
         let status = LicenseStatus::enterprise(

@@ -25,6 +25,7 @@ use ats_core::auth::team::{self, Standing};
 use ats_core::auth::validate;
 use ats_core::country_packs::NoticeLocale;
 use ats_core::email::{EmailError, EmailSender, OutboundEmail};
+use ats_core::extensions::license::EnterpriseModule;
 use ats_core::ids::{BusinessUnitId, InvitationId};
 use ats_core::repo;
 use ats_core::repo::invitations::{Invitation, NewInvitation};
@@ -303,17 +304,22 @@ async fn guarded(state: &AppState, ctx: &AuthContext) -> Result<(TenantTx, Stand
     Ok((tx, standing))
 }
 
+/// Whether the caller's organization may grant `client_reviewer`.
+fn white_label(ctx: &AuthContext) -> bool {
+    ctx.enterprise_module(EnterpriseModule::WhiteLabelRpo)
+}
+
 /// Every guard of a creation or a replacement. In the first transaction (`observed` is `None`)
 /// the units come before the permissions, as everywhere (`routes/team.rs`); in the second, the
 /// checks that depend only on the caller come first, then the comparison with the observed state,
 /// so a caller who lost a permission never learns that someone else changed the address
 /// (ADR 0007 §2 step 3).
 async fn create_guards(
-    state: &AppState,
     tx: &mut TenantTx,
     standing: &Standing,
     request: &CreateInvitation,
     observed: Option<Observed>,
+    white_label_rpo: bool,
 ) -> Result<
     (
         String,
@@ -353,7 +359,7 @@ async fn create_guards(
         Some(resolved) => resolved,
         None => resolve_memberships(tx, &request.memberships).await?,
     };
-    resolved.check_edition(state.extensions.edition)?;
+    resolved.check_license(white_label_rpo, &BTreeMap::new())?;
     let mut errors = Vec::new();
     let email = email
         .map_err(|reason| {
@@ -366,7 +372,7 @@ async fn create_guards(
         })
         .ok();
     let memberships = resolved
-        .validate(role, state.extensions.edition, "/memberships")
+        .validate(role, "/memberships")
         .map_err(|issues| errors.extend(issues))
         .ok();
     let (Some(email), Some(memberships)) = (email, memberships) else {
@@ -402,7 +408,7 @@ async fn create(
     let prepared = {
         let (mut tx, standing) = guarded(state, ctx).await?;
         let (email, _memberships, newest) =
-            create_guards(state, &mut tx, &standing, &request, None).await?;
+            create_guards(&mut tx, &standing, &request, None, white_label(ctx)).await?;
         mail_setup(state)?;
         let organization = repo::organizations::current(&mut tx)
             .await?
@@ -431,8 +437,14 @@ async fn create(
 
     // Step 3: write, after the caller and every guard are checked again.
     let (mut tx, standing) = guarded(state, ctx).await?;
-    let (email, memberships, newest) =
-        create_guards(state, &mut tx, &standing, &request, Some(prepared.observed)).await?;
+    let (email, memberships, newest) = create_guards(
+        &mut tx,
+        &standing,
+        &request,
+        Some(prepared.observed),
+        white_label(ctx),
+    )
+    .await?;
     let replaced = match newest.as_ref().filter(|invitation| invitation.is_pending()) {
         Some(pending) => {
             if !repo::invitations::revoke_observed(
@@ -845,7 +857,7 @@ pub async fn accept_invitation(
         &state.pool,
         state.passwords.clone(),
         &state.auth.sessions,
-        state.extensions.edition,
+        state.extensions.license.as_ref(),
         Acceptance {
             token,
             display_name: request.display_name,
@@ -902,17 +914,15 @@ pub async fn accept_invitation(
         trace_id,
         "security event"
     );
-    let ctx = {
-        let license = state.license_status(principal.organization_id());
-        AuthContext::for_session(
-            principal,
-            accepted.staff_principal,
-            state.pool.clone(),
-            license,
-        )
-        .await?
-    };
-    let me = load_me(&ctx, state.extensions.edition).await?;
+    // The status the grant was decided under: one instant for the commit and its `Me`.
+    let ctx = AuthContext::for_session(
+        principal,
+        accepted.staff_principal,
+        state.pool.clone(),
+        accepted.license,
+    )
+    .await?;
+    let me = load_me(&ctx).await?;
     let mut response = Json(me).into_response();
     let headers = response.headers_mut();
     headers.insert(SET_COOKIE, session_cookie(&accepted.token));

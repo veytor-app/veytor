@@ -229,6 +229,8 @@ const USER_CONTENT_FILES = [
   "src/components/mcp/webhook-deliveries.tsx",
   "src/components/mcp/webhook-dialog.tsx",
   "src/components/mcp/webhooks-section.tsx",
+  "src/components/offer-page/offer-document.tsx",
+  "src/components/offer-page/parts.tsx",
   "src/components/offers/offer-actions.tsx",
   "src/components/offers/offer-display.tsx",
   "src/components/offers/offer-editor.tsx",

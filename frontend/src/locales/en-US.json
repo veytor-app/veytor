@@ -478,6 +478,15 @@
         "withdrawn": "Withdrawn"
       },
       "selfApproved": "Owner self-approval",
+      "submittedBy": "Submitted by {{name}}",
+      "decidedBy": {
+        "approved": "Approved by {{name}}",
+        "rejected": "Rejected by {{name}}",
+        "withdrawn": "Withdrawn by {{name}}"
+      },
+      "apiKeyName": "{{name}} (API key)",
+      "unknownUser": "an unknown user",
+      "unknownApiKey": "an unknown API key",
       "submittedHeadcount": "Submitted headcount",
       "submittedPay": "Submitted pay",
       "saveFirst": "Save your changes before submitting or closing this job.",
@@ -1449,6 +1458,7 @@
         "candidate_erased": "The candidate's data was erased.",
         "no_email": "The candidate has no email address.",
         "no_recipient": "The recipient can no longer read this application.",
+        "shared_record": "Not sent: the offer was signed through a shared link.",
         "send_failed": "The email could not be sent."
       }
     },
@@ -3204,6 +3214,8 @@
         "format": "Enter an amount without thousands separators.",
         "too_many_decimals": "This currency does not allow that many decimals."
       },
+      "approversLoading": "Loading the people who can approve",
+      "approversError": "The list of approvers could not be loaded.",
       "ineligible": "No longer allowed to approve. Uncheck to remove."
     },
     "page": {
@@ -3230,7 +3242,86 @@
       "jobState": "The job or the opening is no longer open.",
       "anonymized": "This candidate's data was erased.",
       "validation": "Correct the marked fields.",
+      "termMissing": "The letter does not show this term: {{term}}. Add {{placeholder}} to the letter.",
       "applicationRejected": "The application is in a rejected stage. Move it to another stage first."
+    }
+  },
+  "offerPage": {
+    "title": "Your offer",
+    "loading": "Opening your offer…",
+    "loadFailed": "We could not load this page.",
+    "retry": "Try again",
+    "privacy": "Privacy portal",
+    "invalid": {
+      "title": "This link is not valid",
+      "body": "Ask the hiring team for a new link."
+    },
+    "expired": {
+      "title": "This offer has expired",
+      "body": "Contact the hiring team at {{organization}} if you still want to talk about it."
+    },
+    "heading": "Offer from {{organization}}",
+    "terms": "Terms",
+    "letter": "Offer letter",
+    "fields": {
+      "contractType": "Contract type",
+      "startDate": "Start date",
+      "baseSalary": "Base salary",
+      "signOnBonus": "Sign-on bonus",
+      "variablePay": "Variable pay target",
+      "additionalTerms": "Additional terms",
+      "expires": "Answer by"
+    },
+    "periods": {
+      "year": "per year",
+      "month": "per month",
+      "week": "per week",
+      "day": "per day",
+      "hour": "per hour"
+    },
+    "sign": {
+      "title": "Sign and accept",
+      "disclosure": "Electronic signature disclosure",
+      "name": "Type your full name",
+      "nameError": "Type your full name, from 2 to 200 characters.",
+      "agree": "I agree to sign electronically",
+      "accept": "Accept offer",
+      "declineInstead": "Decline this offer",
+      "agreeError": "Tick the box to sign electronically."
+    },
+    "decline": {
+      "title": "Decline this offer",
+      "reason": "Reason",
+      "choose": "Choose a reason",
+      "note": "Note (optional)",
+      "confirm": "Decline offer",
+      "back": "Back to the offer",
+      "reasonError": "Choose a reason."
+    },
+    "reasons": {
+      "compensation": "Compensation",
+      "accepted_other_offer": "I accepted another offer",
+      "role_or_scope": "Role or scope",
+      "location_or_remote": "Location or remote work",
+      "start_date": "Start date",
+      "personal": "Personal reasons",
+      "other": "Other"
+    },
+    "changed": "This offer changed. Read it again before you answer.",
+    "errors": {
+      "send": "Your answer did not reach us. Send it again.",
+      "rateLimited": "Too many attempts. Wait a moment and try again."
+    },
+    "accepted": {
+      "title": "You accepted this offer",
+      "signedBy": "Signed by",
+      "signedAt": "Signed on",
+      "noReceipt": "No receipt will be emailed. Print or save this page.",
+      "print": "Print or save"
+    },
+    "declined": {
+      "title": "You declined this offer",
+      "at": "Declined on"
     }
   }
 }
