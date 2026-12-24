@@ -27,7 +27,7 @@ encoding_rs = "0.8"
 # programs are read for their glyph outlines only. Both are MIT OR Apache-2.0 or MIT.
 lopdf = { version = "0.48", default-features = false }
 ttf-parser = "0.25"
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 # The webhook transport (ADR 0020 B4): one connection per attempt, to a checked address, with no
 # pool, proxy, or redirect. Every crate here is already in the tree.
 http-body-util = { workspace = true }
