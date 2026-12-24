@@ -50,7 +50,7 @@ function EnterpriseBadge({ active, roleId }: { active: boolean; roleId: string }
 
   return (
     <span className="flex flex-col items-center gap-1" data-testid={`role-enterprise-badge-${roleId}`}>
-      <Badge variant="outline" className="text-muted-foreground font-normal">
+      <Badge variant="outline" className="text-muted-foreground text-center font-normal whitespace-normal">
         {t("settings.roles.enterprise")}
       </Badge>
       {active ? null : (
@@ -105,7 +105,8 @@ function RoleMatrixTable({ matrix, whiteLabel }: { matrix: RoleMatrix; whiteLabe
                   scope="col"
                   data-testid={`role-column-${column.id}`}
                   className={cn(
-                    "h-auto py-2 text-center align-bottom",
+                    // Long role names wrap, so the pt-BR matrix fits at 1280 px.
+                    "h-auto px-1.5 py-2 text-center align-bottom whitespace-normal",
                     (index === 0 || index === orgCount) && "border-l",
                   )}
                 >

@@ -29,6 +29,7 @@ import {
   toArguments,
   toFormValues,
   toolVariants,
+  unheldMembers,
 } from "@/lib/mcp";
 
 import { ConfirmAction, type ConfirmRequest } from "./confirm-action";
@@ -124,6 +125,8 @@ function ToolRunner({ tool }: { tool: McpTool }) {
   // `null` while the form is shown; the text of the raw editor otherwise.
   const [raw, setRaw] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
+  // Set when the form was asked for and could not hold the raw arguments.
+  const [refused, setRefused] = useState(false);
 
   const variant = variants.find((candidate) => candidate.id === variantId) ?? variants[0];
   const args = raw === null ? (variant ? toArguments(variant, values) : {}) : parseArguments(raw);
@@ -154,13 +157,18 @@ function ToolRunner({ tool }: { tool: McpTool }) {
   const pending = call?.status === "pending";
   const outcome = call?.data as Run | undefined;
 
+  const unheld = refused && raw !== null && variant && args ? unheldMembers(variant, args) : [];
+
   const toggleRaw = () => {
     if (!variant) {
       return;
     }
     if (raw === null) {
       setRaw(JSON.stringify(toArguments(variant, values), null, 2));
+    } else if (args && unheldMembers(variant, args).length > 0) {
+      setRefused(true);
     } else if (args) {
+      setRefused(false);
       setValues(toFormValues(variant, args));
       setRaw(null);
     }
@@ -199,6 +207,7 @@ function ToolRunner({ tool }: { tool: McpTool }) {
               onValueChange={(next) => {
                 setVariantId(next);
                 setRaw(null);
+                setRefused(false);
               }}
             >
               <SelectTrigger {...control} className="w-full" data-testid="mcp-variant">
@@ -253,6 +262,16 @@ function ToolRunner({ tool }: { tool: McpTool }) {
           )}
         </FieldShell>
       )}
+      {unheld.length > 0 ? (
+        <ErrorText testId="mcp-raw-unheld">
+          <span>
+            {t("settings.mcp.playground.unheldMembers")}{" "}
+            <span className="font-mono break-all" {...USER_CONTENT}>
+              {unheld.join(", ")}
+            </span>
+          </span>
+        </ErrorText>
+      ) : null}
       <div>
         <Button type="button" onClick={run} disabled={!args || pending} data-testid="mcp-run">
           <Play size={16} strokeWidth={1.75} aria-hidden="true" />
