@@ -404,9 +404,9 @@ The shared vocabulary for code, specs, ADRs, and UI copy. Terms are listed alpha
 - **Offer snapshot**: the rendered offer letter and every displayed term of an offer (pay and its period, bonus, variable pay, start date, contract type, additional terms), frozen at submission; its canonical digest is what approvers approve and the candidate signs.
 - **Pay finding**: a non-blocking note on an offer's pay against the job's salary range, shown to approvers.
 - **Offer link**: the private link that lets a candidate read and answer one offer; derived from a key, never stored.
-- **Phone-bound offer**: an offer dispatched to the enrolled, solely held phone of a candidate without an email: a staff user hands over the entry credential and the candidate proves the number with a fresh code before any read or answer.
-- **Entry credential**: the offer link a staff user hands to the candidate of a phone-bound offer; alone it opens the code prompt and no offer content.
-- **Offer proof grant**: the derived, never stored credential a redeemed offer code mints for one offer version and contact binding; the entry credential reads and answers only with it.
+- **Phone-bound offer** (after v1; the server refuses it until then): an offer dispatched to the enrolled, solely held phone of a candidate without an email: a staff user hands over the entry credential and the candidate proves the number with a fresh code before any read or answer.
+- **Entry credential** (after v1): the offer link a staff user hands to the candidate of a phone-bound offer; alone it opens the code prompt and no offer content.
+- **Offer proof grant** (after v1): the derived, never stored credential a redeemed offer code mints for one offer version and contact binding; the entry credential reads and answers only with it.
 - **Contact binding**: what an offer or onboarding link and the records made through it are bound to: the digest of the candidate's email, or, for a candidate without an email, a keyed digest of their other identity keys; a change of it ends the links.
 - **Active provenance set**: the provenances a checklist's current link holder sees (the contact binding for an emailed link, the share grant and the grants it carries for a shared one); only records in it count for applicability, staff review, and completion.
 - **Scheduled deletion intent**: an `object_deletions` row with a due time and a reason, with or without an erasure request, which the deletion worker consumes once due.
