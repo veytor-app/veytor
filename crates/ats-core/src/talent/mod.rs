@@ -1,14 +1,19 @@
-//! Talent pool storage types (talent-pool-search-and-rediscovery spec §§5.1–5.4; ADR 0012
-//! sections 1 and 2). Types only: the refresh, the search and the index executor belong to their
-//! slices.
+//! The talent pool index (talent-pool-search-and-rediscovery spec §§5 and 6; ADR 0012 sections 1
+//! and 2): its storage types, and what is indexed and embedded. The search and the index executor
+//! belong to their slices.
 //!
 //! The row types leave out the `tsvector` and `vector` columns, which only SQL reads. Rows that
 //! hold candidate PII have no `Debug`.
 
 mod embedding_config;
 pub(crate) mod privacy;
+pub mod sanitize;
+mod skills;
+mod text;
 
 pub use embedding_config::{EmbeddingConfiguration, embedding_config_digest};
+pub use skills::{MAX_PROFILE_SKILL_KEYS, skill_key, skill_keys_of};
+pub use text::{canonical_text, number_runs};
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
