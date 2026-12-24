@@ -15,6 +15,7 @@ import { Input } from "@/components/ui/input";
 import { isApiError } from "@/lib/api-client";
 import { CONFLICT_TYPE } from "@/lib/business-units";
 import { isTranslationKey } from "@/lib/i18n";
+import { resolveLocale } from "@/lib/preferences";
 import { fieldErrorKey, serverFieldErrors } from "@/lib/server-errors";
 import {
   type Invitation,
@@ -95,6 +96,7 @@ function InviteForm({
         email: values.email,
         org_role: role,
         memberships: membershipsFor(role, memberships, units),
+        locale: resolveLocale(i18n.resolvedLanguage ?? null),
       }),
     onSuccess: (invitation) => onDone(invitation),
     onError: (error) => {

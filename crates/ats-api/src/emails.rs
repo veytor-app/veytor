@@ -3,6 +3,8 @@
 //! Each link carries its token in the URL fragment, which browsers never send to a server, so it
 //! cannot land in an access log. The idempotency key holds IDs only, because senders log it.
 
+use ats_core::auth::account_emails::AccountEmail;
+use ats_core::country_packs::NoticeLocale;
 use ats_core::email::{EmailError, EmailTag, IdempotencyKey, Mailbox, OutboundEmail};
 use ats_core::ids::{ApiKeyId, InvitationId, UserId};
 use jiff::Timestamp;
@@ -25,6 +27,8 @@ pub struct Invitation<'a> {
     /// A random ID chosen for this issuance before the send. Never stored, and not derived from
     /// the token.
     pub issuance_id: Uuid,
+    /// The language of the interface that sends the invitation.
+    pub locale: NoticeLocale,
 }
 
 /// The invitation email. Each issuance (a creation, a replacement, a resend) is its own message
@@ -32,33 +36,19 @@ pub struct Invitation<'a> {
 /// (spec §7.5, ADR 0007 §2). A retry of the provider call of one send reuses the key; nothing
 /// else does, also when the clock does not move.
 pub fn invitation(invitation: &Invitation<'_>) -> Result<OutboundEmail, EmailError> {
-    let (subject, greeting) = match invitation.inviter_name {
-        Some(inviter) => (
-            format!("Join {} on Veytor", invitation.organization_name),
-            format!(
-                "{inviter} invited you to join {} on Veytor.",
-                invitation.organization_name
-            ),
-        ),
-        None => (
-            format!(
-                "You are invited to join {} on Veytor",
-                invitation.organization_name
-            ),
-            format!(
-                "You are invited to join {} on Veytor.",
-                invitation.organization_name
-            ),
-        ),
+    let kind = match invitation.inviter_name {
+        Some(_) => AccountEmail::Invitation,
+        None => AccountEmail::InvitationByKey,
     };
-    let text = format!(
-        "Hello,\n\n\
-         {greeting}\n\n\
-         Accept the invitation and choose your password here:\n{link}\n\n\
-         This link works once and expires on {expires} (UTC). If you did not expect this \
-         invitation, you can ignore this email.\n",
-        link = invitation.link,
-        expires = invitation.expires_at.strftime("%Y-%m-%d %H:%M"),
+    let expires = invitation.expires_at.strftime("%Y-%m-%d %H:%M").to_string();
+    let (subject, text) = kind.render(
+        invitation.locale,
+        &[
+            ("organization_name", invitation.organization_name),
+            ("inviter_name", invitation.inviter_name.unwrap_or_default()),
+            ("expires", &expires),
+            ("link", invitation.link),
+        ],
     );
     OutboundEmail::new(
         vec![Mailbox::new(invitation.to)?],
@@ -89,24 +79,23 @@ pub struct PasswordReset<'a> {
     pub sent_at: Timestamp,
     /// A random ID chosen for this issuance, so two links of one user never share a key.
     pub issuance_id: Uuid,
+    /// The language of the interface that asked for the link.
+    pub locale: NoticeLocale,
 }
 
 /// The password reset email.
 pub fn password_reset(reset: &PasswordReset<'_>) -> Result<OutboundEmail, EmailError> {
-    let text = format!(
-        "Hello {name},\n\n\
-         Someone asked to reset the password of your Veytor account in {organization}.\n\n\
-         Choose a new password here:\n{link}\n\n\
-         This link works once and expires in one hour. Setting a new password signs you out \
-         everywhere. If you did not ask for this, you can ignore this email; your password \
-         stays the same.\n",
-        name = reset.display_name,
-        organization = reset.organization_name,
-        link = reset.link,
+    let (subject, text) = AccountEmail::PasswordReset.render(
+        reset.locale,
+        &[
+            ("name", reset.display_name),
+            ("organization_name", reset.organization_name),
+            ("link", reset.link),
+        ],
     );
     OutboundEmail::new(
         vec![Mailbox::new(reset.to)?],
-        "Reset your Veytor password",
+        subject,
         text,
         IdempotencyKey::new(&format!(
             "password-reset.{}.{}.{}",
@@ -189,6 +178,7 @@ mod tests {
             sent_at,
             expires_at: "2026-12-08T10:00:00Z".parse().unwrap(),
             issuance_id,
+            locale: NoticeLocale::EnUs,
         })
         .unwrap();
         assert_eq!(email.subject(), "Join Acme on Veytor");
@@ -221,6 +211,7 @@ mod tests {
                 sent_at: "2026-12-01T10:00:00Z".parse().unwrap(),
                 expires_at: "2026-12-08T10:00:00Z".parse().unwrap(),
                 issuance_id,
+                locale: NoticeLocale::EnUs,
             })
             .unwrap()
         };
@@ -252,6 +243,7 @@ mod tests {
                 sent_at,
                 expires_at: "2026-12-08T10:00:00Z".parse().unwrap(),
                 issuance_id,
+                locale: NoticeLocale::EnUs,
             })
             .unwrap()
         };
@@ -272,6 +264,7 @@ mod tests {
             link: "https://ats.example.com/auth/reset-password#token=SECRET",
             sent_at: "2026-12-01T10:00:00Z".parse().unwrap(),
             issuance_id: Uuid::new_v4(),
+            locale: NoticeLocale::EnUs,
         })
         .unwrap();
         assert!(email.text_body().contains("#token=SECRET"));

@@ -13,6 +13,7 @@ import { hasOrgPermission } from "./access";
 import { type ApiClient, apiClient } from "./api-client";
 import type { components } from "./api-types.gen";
 import { hasEnterpriseModule } from "./license";
+import type { Locale } from "./preferences";
 import { type Me, SESSION_QUERY_KEY } from "./session";
 
 export type TeamUser = components["schemas"]["UserBody"];
@@ -170,9 +171,15 @@ export async function invite(queryClient: QueryClient, body: CreateInvitation, c
 }
 
 /** `POST /v1/invitations/{id}/resend`: a new link; the previous one stops working. */
-export async function resendInvitation(queryClient: QueryClient, invitationId: string, client: ApiClient = apiClient) {
+export async function resendInvitation(
+  queryClient: QueryClient,
+  invitationId: string,
+  locale: Locale,
+  client: ApiClient = apiClient,
+) {
   const invitation = await client.POST("/v1/invitations/{invitation_id}/resend", {
     params: { path: { invitation_id: invitationId } },
+    body: { locale },
   });
   await refresh(queryClient, [INVITATIONS_QUERY_KEY]);
   return invitation;

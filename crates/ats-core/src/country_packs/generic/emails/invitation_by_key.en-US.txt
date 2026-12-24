@@ -1,0 +1,10 @@
+You are invited to join {organization_name} on Veytor
+---
+Hello,
+
+You are invited to join {organization_name} on Veytor.
+
+Accept the invitation and choose your password here:
+{link}
+
+This link works once and expires on {expires} (UTC). If you did not expect this invitation, you can ignore this email.
