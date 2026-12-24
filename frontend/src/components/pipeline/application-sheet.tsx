@@ -233,8 +233,10 @@ function ApplicationDetails({ unit, job, id }: { unit: string; job: string; id: 
           <AutomationRuns runs={ready.automation_runs} history={ready.history} stageName={name} />
         </>
       )}
+      {/* Hidden, not unmounted, while the application is not shown: the candidate may have been
+          erased since the last read. */}
       {offers && (
-        <div className={ready ? "empty:hidden" : "px-4 empty:hidden"}>
+        <div hidden={Boolean(status)} className="empty:hidden">
           <OfferSection unit={unit} job={job} applicationId={id} />
         </div>
       )}

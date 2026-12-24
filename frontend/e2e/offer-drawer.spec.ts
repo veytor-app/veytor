@@ -171,6 +171,21 @@ test("a reload of the application keeps the share link", async ({ page }) => {
   await drawer.surviveReload(() => expect(page.getByTestId("offer-share-url")).toHaveValue(link));
 });
 
+test("the offer is not shown while the application cannot be read again", async ({ page }) => {
+  const drawer = await openDrawer(page, "sent_to_candidate");
+  // The candidate may have been erased since the last read, so the letter must not stay up.
+  await drawer.poll("failing");
+  await expect
+    .poll(async () => {
+      await page.clock.fastForward(5_000);
+      return page.getByTestId("pipeline-application-error").count();
+    })
+    .toBe(1);
+  await expect(page.getByTestId("offer-summary")).toBeHidden();
+  await drawer.poll("current");
+  await expect(page.getByTestId("offer-summary")).toBeVisible();
+});
+
 for (const reload of ["erased", "gone"] as const) {
   test(`a reload that finds the candidate ${reload} closes the share link and drops the offer`, async ({ page }) => {
     const drawer = await openDrawer(page, "sent_to_candidate");

@@ -3382,11 +3382,11 @@
       "contactChanged": "O contato da pessoa candidata mudou depois da aprovação. Um link criado antes dessa mudança não funciona mais. Se você não reenviou nem compartilhou a oferta desde a mudança, faça isso agora."
     },
     "answer": {
-      "signedBy": "Assinado por",
-      "signedAt": "Assinado em",
+      "signedBy": "Assinada por",
+      "signedAt": "Assinada em",
       "declinedAt": "Recusada em",
       "reason": "Motivo",
-      "note": "Observação do candidato"
+      "note": "Observação da pessoa candidata"
     }
   },
   "offerPage": {
@@ -3458,8 +3458,8 @@
     },
     "accepted": {
       "title": "Você aceitou esta proposta",
-      "signedBy": "Assinado por",
-      "signedAt": "Assinado em",
+      "signedBy": "Assinada por",
+      "signedAt": "Assinada em",
       "noReceipt": "Nenhum comprovante será enviado por e-mail. Imprima ou salve esta página.",
       "print": "Imprimir ou salvar"
     },
