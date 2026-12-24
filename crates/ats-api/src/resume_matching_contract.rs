@@ -1,5 +1,6 @@
 //! Resume parsing and match scoring contracts (resume-parsing-matching-and-explainability spec
-//! §§7.1, 7.4–7.6), published for clients before the handlers ship. No operation here is served.
+//! §§7.1, 7.4–7.6). The operations listed in `ResumeMatchingContract` are published for clients
+//! before their handlers ship and are not served; the types of the served ones live here too.
 //! The fit explanation types are the final shape of §§7.7–7.9, attached to `GET …/fit` now and
 //! null until explanations are served.
 
@@ -8,7 +9,8 @@ use utoipa::{OpenApi, ToSchema};
 use uuid::Uuid;
 
 use crate::error::ProblemDetails;
-use crate::pipeline_contract::{PipelineApplication, PipelineCandidate};
+use crate::fast_apply_contract::CandidateDocumentItem;
+use crate::pipeline_contract::PipelineCandidate;
 
 macro_rules! names {
     ($($(#[$meta:meta])* $name:ident { $($variant:ident,)* })*) => {$(
@@ -101,33 +103,6 @@ pub struct PostingPrincipal {
     pub kind: PostingPrincipalKind,
     #[schema(value_type = String, format = "uuid")]
     pub id: Uuid,
-}
-
-#[derive(Clone, Deserialize, Serialize, ToSchema)]
-pub struct StaffCandidateDocument {
-    #[schema(value_type = String, format = "uuid")]
-    pub id: Uuid,
-    pub kind: ResumeDocumentKind,
-    pub content_kind: ResumeContentKind,
-    pub size_bytes: u64,
-    /// Masked for a viewer who does not see candidate PII.
-    #[schema(required = true)]
-    pub file_name: Option<String>,
-    #[schema(required = true, value_type = Option<String>, format = "uuid")]
-    pub application_id: Option<Uuid>,
-    /// Null unless Fast Apply sent the document.
-    #[schema(required = true, value_type = Option<String>, format = "uuid")]
-    pub submission_id: Option<Uuid>,
-    pub channel: ResumeDocumentChannel,
-    pub review_status: ResumeDocumentReviewStatus,
-    /// Set only for an email the relay key posted.
-    #[schema(required = true)]
-    pub sender_authentication: Option<SenderAuthentication>,
-    /// Set for an inbound email document only.
-    #[schema(required = true)]
-    pub posted_by: Option<PostingPrincipal>,
-    #[schema(format = DateTime)]
-    pub created_at: String,
 }
 
 #[derive(Clone, Deserialize, Serialize, ToSchema)]
@@ -516,33 +491,13 @@ pub struct JobRanking {
 }
 
 #[utoipa::path(
-    post, path = "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents", tag = "candidates",
-    operation_id = "uploadCandidateDocument",
-    description = "Resume matching contract preview. Requires candidates.manage. A user session upload is accepted; an API key upload waits for a review.",
-    params(("business_unit_id" = String, Path, format = "uuid"), ("candidate_id" = String, Path, format = "uuid")),
-    request_body(content = ResumeUpload, content_type = "multipart/form-data"),
-    responses(
-        (status = 201, description = "Stored.", body = StaffCandidateDocument),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "Not found.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 410, description = "Candidate anonymized.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 413, description = "Payload too large.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Unsupported-file, or an application of another candidate.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 503, description = "Retryable: service unavailable.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn upload_resume() {}
-
-#[utoipa::path(
     post, path = "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents/{document_id}/review", tag = "candidates",
     operation_id = "reviewCandidateDocument",
     description = "Resume matching contract preview. User session only. Requires candidates.manage, and applications.manage when the accept creates an application.",
     params(("business_unit_id" = String, Path, format = "uuid"), ("candidate_id" = String, Path, format = "uuid"), ("document_id" = String, Path, format = "uuid")),
     request_body = ReviewResumeDocument,
     responses(
-        (status = 200, description = "Accepted.", body = StaffCandidateDocument),
+        (status = 200, description = "Accepted.", body = CandidateDocumentItem),
         (status = 204, description = "Rejected."),
         (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
@@ -555,75 +510,6 @@ fn upload_resume() {}
 )]
 #[allow(dead_code)] // OpenAPI declaration only.
 fn review_document() {}
-
-#[utoipa::path(
-    put, path = "/v1/business-units/{business_unit_id}/applications/{application_id}/resume-document", tag = "pipeline",
-    operation_id = "selectResumeDocument",
-    description = "Resume matching contract preview. User session only. Requires applications.manage.",
-    params(("business_unit_id" = String, Path, format = "uuid"), ("application_id" = String, Path, format = "uuid")),
-    request_body = SelectResumeDocument,
-    responses(
-        (status = 200, description = "Success.", body = PipelineApplication),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "Not found.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 410, description = "Candidate anonymized.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Not an eligible resume of the candidate.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 503, description = "Retryable: service unavailable.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn select_resume_document() {}
-
-#[utoipa::path(
-    get, path = "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/resume-parses", tag = "candidates",
-    operation_id = "listResumeParses",
-    description = "Resume matching contract preview. Requires candidates.read.",
-    params(("business_unit_id" = String, Path, format = "uuid"), ("candidate_id" = String, Path, format = "uuid")),
-    responses(
-        (status = 200, description = "Success.", body = ResumeParseList),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "Not found.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn list_resume_parses() {}
-
-#[utoipa::path(
-    post, path = "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/resume-parses", tag = "candidates",
-    operation_id = "createResumeParse",
-    description = "Resume matching contract preview. Requires candidates.manage.",
-    params(("business_unit_id" = String, Path, format = "uuid"), ("candidate_id" = String, Path, format = "uuid")),
-    request_body = CreateResumeParse,
-    responses(
-        (status = 202, description = "A new pending parse.", body = ResumeParseSummary),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "Not found.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "A parse of the document is pending.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 410, description = "Candidate anonymized.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "The document is not eligible.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 503, description = "Retryable: service unavailable.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn create_resume_parse() {}
-
-#[utoipa::path(
-    get, path = "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/resume-parses/{parse_id}", tag = "candidates",
-    operation_id = "getResumeParse",
-    description = "Resume matching contract preview. Requires candidates.read.",
-    params(("business_unit_id" = String, Path, format = "uuid"), ("candidate_id" = String, Path, format = "uuid"), ("parse_id" = String, Path, format = "uuid")),
-    responses(
-        (status = 200, description = "Success.", body = ResumeParse),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "Not found.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn get_resume_parse() {}
 
 #[utoipa::path(
     post, path = "/v1/business-units/{business_unit_id}/inbound-email", tag = "candidates",
@@ -682,18 +568,13 @@ fn evaluate_application_fit() {}
 #[derive(OpenApi)]
 #[openapi(
     paths(
-        upload_resume,
         review_document,
-        select_resume_document,
-        list_resume_parses,
-        create_resume_parse,
-        get_resume_parse,
         receive_inbound_email,
         get_application_fit,
         evaluate_application_fit,
     ),
     components(schemas(
-        StaffCandidateDocument,
+        CandidateDocumentItem,
         ParsedProfile,
         CandidateResumeSummary,
         MatchSettings,

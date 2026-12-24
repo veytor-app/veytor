@@ -1068,6 +1068,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <     "overdue": false,
 <     "status": "pending"
 <   },
+<   "resume": null,
 <   "retention_until": "<timestamp>",
 <   "tax_id": null
 < }
@@ -1145,6 +1146,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <     "overdue": false,
 <     "status": "undelivered"
 <   },
+<   "resume": null,
 <   "retention_until": "<timestamp>",
 <   "tax_id": null
 < }
@@ -1305,6 +1307,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <         "overdue": false,
 <         "status": "undelivered"
 <       },
+<       "resume": null,
 <       "retention_until": "<timestamp>",
 <       "tax_id": null
 <     },
@@ -1348,6 +1351,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <         "overdue": false,
 <         "status": "sent"
 <       },
+<       "resume": null,
 <       "retention_until": "<timestamp>",
 <       "tax_id": null
 <     }
@@ -1400,6 +1404,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <     "overdue": false,
 <     "status": "sent"
 <   },
+<   "resume": null,
 <   "retention_until": "<timestamp>",
 <   "tax_id": null
 < }
@@ -1454,6 +1459,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <     "overdue": false,
 <     "status": "sent"
 <   },
+<   "resume": null,
 <   "retention_until": "<timestamp>",
 <   "tax_id": null
 < }
@@ -1508,6 +1514,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <     "overdue": false,
 <     "status": "pending"
 <   },
+<   "resume": null,
 <   "retention_until": "<timestamp>",
 <   "tax_id": null
 < }
@@ -1559,6 +1566,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <         "overdue": false,
 <         "status": "sent"
 <       },
+<       "resume": null,
 <       "retention_until": "<timestamp>",
 <       "tax_id": null
 <     }
@@ -2270,6 +2278,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <     "overdue": false,
 <     "status": "pending"
 <   },
+<   "resume": null,
 <   "retention_until": "<timestamp>",
 <   "tax_id": null
 < }
@@ -2602,6 +2611,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 < 200 application/json
 < {
 <   "ai_evaluations": [],
+<   "application_fit_evaluations": [],
 <   "application_submissions": [],
 <   "applications": [],
 <   "candidate": {
@@ -2679,6 +2689,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 < 200 application/json
 < {
 <   "ai_evaluations": [],
+<   "application_fit_evaluations": [],
 <   "application_submissions": [],
 <   "applications": [],
 <   "candidate": {
@@ -2879,6 +2890,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     "overdue": false,
 <     "status": "pending"
 <   },
+<   "resume": null,
 <   "retention_until": "<timestamp>",
 <   "tax_id": null
 < }
@@ -3640,6 +3652,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 > }
 < 201 application/json
 < {
+<   "authenticity_warning": false,
 <   "automation_runs": [],
 <   "candidate": {
 <     "anonymized": false,
@@ -3650,6 +3663,13 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "confirmed_after_move": false,
 <   "created_at": "<timestamp>",
 <   "distance": null,
+<   "fit": {
+<     "reason": "no_consent",
+<     "score": null,
+<     "score_100": null,
+<     "status": "not_scored",
+<     "tier": null
+<   },
 <   "history": [
 <     {
 <       "bulk_move_id": null,
@@ -3786,6 +3806,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 > }
 < 200 application/json
 < {
+<   "authenticity_warning": false,
 <   "automation_runs": [
 <     {
 <       "automation_id": "<id-67>",
@@ -3806,6 +3827,13 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "confirmed_after_move": false,
 <   "created_at": "<timestamp>",
 <   "distance": null,
+<   "fit": {
+<     "reason": "no_consent",
+<     "score": null,
+<     "score_100": null,
+<     "status": "not_scored",
+<     "tier": null
+<   },
 <   "history": [
 <     {
 <       "bulk_move_id": null,
@@ -3890,6 +3918,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     "kind": "user"
 <   },
 <   "currency": "USD",
+<   "deliveries": [],
 <   "expires_at": null,
 <   "expires_in_days": 7,
 <   "id": "<id-76>",
@@ -3897,6 +3926,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "job_opening_id": "<id-57>",
 <   "letter_body": "Dear {candidate_name},\n\n{organization_name} is pleased to offer you the position of {job_title} at {business_unit_name}.\n\n- Position type: {contract_type}\n- Work location: {work_location}\n- Start date: {start_date}\n- Base pay: {base_salary}\n\nUnless a written agreement signed by both parties says otherwise, employment is at will.\n\nSincerely,\n{organization_name}\n",
 <   "letter_sha256": null,
+<   "link_delivery": null,
 <   "pay_findings": [
 <     {
 <       "code": "offer.pay.job_has_no_range",
@@ -3959,6 +3989,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     "kind": "user"
 <   },
 <   "currency": "USD",
+<   "deliveries": [],
 <   "expires_at": null,
 <   "expires_in_days": 7,
 <   "id": "<id-76>",
@@ -3966,6 +3997,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "job_opening_id": "<id-57>",
 <   "letter_body": "Dear {candidate_name},\n\n{organization_name} is pleased to offer you the position of {job_title} at {business_unit_name}.\n\n- Position type: {contract_type}\n- Work location: {work_location}\n- Start date: {start_date}\n- Base pay: {base_salary}\n\nUnless a written agreement signed by both parties says otherwise, employment is at will.\n\nSincerely,\n{organization_name}\n",
 <   "letter_sha256": "93e3727b5f698d11bfb24e492c9a7acbad92c6fe639e8f0160cebb9ebb062595",
+<   "link_delivery": null,
 <   "pay_findings": [
 <     {
 <       "code": "offer.pay.job_has_no_range",
@@ -4035,6 +4067,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     "kind": "user"
 <   },
 <   "currency": "USD",
+<   "deliveries": [],
 <   "expires_at": null,
 <   "expires_in_days": 7,
 <   "id": "<id-76>",
@@ -4042,6 +4075,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "job_opening_id": "<id-57>",
 <   "letter_body": "Dear {candidate_name},\n\n{organization_name} is pleased to offer you the position of {job_title} at {business_unit_name}.\n\n- Position type: {contract_type}\n- Work location: {work_location}\n- Start date: {start_date}\n- Base pay: {base_salary}\n\nUnless a written agreement signed by both parties says otherwise, employment is at will.\n\nSincerely,\n{organization_name}\n",
 <   "letter_sha256": "93e3727b5f698d11bfb24e492c9a7acbad92c6fe639e8f0160cebb9ebb062595",
+<   "link_delivery": null,
 <   "pay_findings": [
 <     {
 <       "code": "offer.pay.job_has_no_range",
@@ -4070,7 +4104,129 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "variable_pay_target_cents": null
 < }
 
-## 100. give the former recruiter interview access in engineering
+## 100. the owner sends the offer
+
+> POST /v1/business-units/<id-9>/offers/<id-76>/send
+> cookie: session
+> {}
+< 200 application/json
+< {
+<   "additional_terms": "",
+<   "answer": null,
+<   "application_id": "<id-69>",
+<   "approvals_history": [],
+<   "approved_at": "<timestamp>",
+<   "approvers": [
+<     {
+<       "comment": null,
+<       "decided_at": "<timestamp>",
+<       "decision": "approved",
+<       "display_name": "Olivia Owner",
+<       "revision": 1,
+<       "self_approved": true,
+<       "user_id": "<id-7>"
+<     }
+<   ],
+<   "base_salary_cents": 12000000,
+<   "candidate": {
+<     "full_name": "Carla Candidate",
+<     "id": "<id-12>"
+<   },
+<   "contract_type": {
+<     "id": "full_time",
+<     "label": "Full-time employee"
+<   },
+<   "created_at": "<timestamp>",
+<   "created_by": {
+<     "id": "<id-7>",
+<     "kind": "user"
+<   },
+<   "currency": "USD",
+<   "deliveries": [
+<     {
+<       "at": "<timestamp>",
+<       "kind": "offer_sent",
+<       "skip_reason": null,
+<       "status": "pending"
+<     }
+<   ],
+<   "expires_at": "<timestamp>",
+<   "expires_in_days": 7,
+<   "id": "<id-76>",
+<   "job_id": "<id-56>",
+<   "job_opening_id": "<id-57>",
+<   "letter_body": "Dear {candidate_name},\n\n{organization_name} is pleased to offer you the position of {job_title} at {business_unit_name}.\n\n- Position type: {contract_type}\n- Work location: {work_location}\n- Start date: {start_date}\n- Base pay: {base_salary}\n\nUnless a written agreement signed by both parties says otherwise, employment is at will.\n\nSincerely,\n{organization_name}\n",
+<   "letter_sha256": "93e3727b5f698d11bfb24e492c9a7acbad92c6fe639e8f0160cebb9ebb062595",
+<   "link_delivery": "email",
+<   "pay_findings": [
+<     {
+<       "code": "offer.pay.job_has_no_range",
+<       "severity": "info"
+<     }
+<   ],
+<   "recipient": {
+<     "changed_since_submission": false,
+<     "email": "carla@candidates.example",
+<     "has_email": true,
+<     "tag": "<recipient-tag>"
+<   },
+<   "rendered_letter": "Dear Carla Candidate,\n\nAcme Recruiting is pleased to offer you the position of Platform Engineer at Acme Recruiting.\n\n- Position type: Full-time employee\n- Work location: US-TX, US (On-site)\n- Start date: January 5, 2099\n- Base pay: USD 120,000.00 per year\n\nUnless a written agreement signed by both parties says otherwise, employment is at will.\n\nSincerely,\nAcme Recruiting\n",
+<   "revision": 1,
+<   "salary_period": "year",
+<   "sent_at": "<timestamp>",
+<   "sign_on_bonus_cents": null,
+<   "start_date": "2099-01-05",
+<   "status": "sent_to_candidate",
+<   "submitted_at": "<timestamp>",
+<   "submitted_by": {
+<     "id": "<id-7>",
+<     "kind": "user"
+<   },
+<   "updated_at": "<timestamp>",
+<   "variable_pay_target_cents": null
+< }
+
+## 101. the candidate reads the offer with the link
+
+> GET /v1/offers/current
+> authorization: Offer <offer-token>
+< 200 application/json
+< {
+<   "answer": null,
+<   "business_unit_name": "Acme Recruiting",
+<   "disclosure": {
+<     "locale": "pt-BR",
+<     "sha256": "19621baf36657ce6f7b621ee8abb4d7992fa2a0508013a396d032e5852e4c9db",
+<     "text": "Consentimento para assinar eletronicamente\n\nLeia este texto antes de responder à proposta.\n\nEste aviso é fornecido nos termos da lei dos Estados Unidos sobre assinaturas eletrônicas (Electronic Signatures in Global and National Commerce Act, ESIGN, 15 U.S.C. 7001 e seguintes). Ao concordar, você consente em receber esta proposta e os seus registros em formato eletrônico e em assiná-la eletronicamente, e confirma que consegue abri-los e guardá-los nesse formato.\n\nO que isto abrange. A sua concordância vale apenas para esta proposta: a carta e as condições exibidas com ela, a sua resposta e este aviso.\n\nComo você assina. Você assina digitando o seu nome completo, confirmando que concorda em assinar eletronicamente e aceitando a proposta. Registramos o seu nome, a data e a hora, o seu endereço IP, o navegador usado e uma impressão digital (hash) da carta e das condições que você viu.\n\nA sua escolha. Você não é obrigado a assinar eletronicamente. Antes de aceitar, pode pedir à organização que enviou a proposta uma cópia em papel e uma forma de assinar em papel, sem custo. Para retirar a concordância com a assinatura eletrônica antes de assinar, não aceite aqui e avise a organização. Depois de assinar, retirar a concordância não cancela a assinatura já feita.\n\nA sua cópia. Durante 30 dias após a sua resposta, o mesmo link mostra o que você respondeu. Imprima ou salve nesse período. Depois disso, peça uma cópia à organização.\n\nO que você precisa. Um dispositivo com acesso à internet, um navegador atualizado com JavaScript ativado e um meio de salvar ou imprimir uma página.\n\nOs seus dados de contato. Se o seu e-mail ou telefone mudar, avise a organização que enviou a proposta, para que ela consiga falar com você.\n",
+<     "version": 1
+<   },
+<   "expired": false,
+<   "expires_at": "<timestamp>",
+<   "job_title": "Platform Engineer",
+<   "language": "en-US",
+<   "letter": {
+<     "sha256": "93e3727b5f698d11bfb24e492c9a7acbad92c6fe639e8f0160cebb9ebb062595",
+<     "text": "Dear Carla Candidate,\n\nAcme Recruiting is pleased to offer you the position of Platform Engineer at Acme Recruiting.\n\n- Position type: Full-time employee\n- Work location: US-TX, US (On-site)\n- Start date: January 5, 2099\n- Base pay: USD 120,000.00 per year\n\nUnless a written agreement signed by both parties says otherwise, employment is at will.\n\nSincerely,\nAcme Recruiting\n"
+<   },
+<   "notice": {
+<     "privacy_portal_url": "https://ats.veytor.test/privacy/acme"
+<   },
+<   "notified_by_email": true,
+<   "organization_name": "Acme Recruiting",
+<   "status": "sent_to_candidate",
+<   "terms": {
+<     "additional_terms": "",
+<     "base_salary_cents": 12000000,
+<     "contract_type_label": "Full-time employee",
+<     "currency": "USD",
+<     "salary_period": "year",
+<     "sign_on_bonus_cents": null,
+<     "start_date": "2099-01-05",
+<     "variable_pay_target_cents": null
+<   }
+< }
+
+## 102. give the former recruiter interview access in engineering
 
 > PUT /v1/users/<id-11>/memberships
 > cookie: session
@@ -4097,7 +4253,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "status": "active"
 < }
 
-## 101. sign-in as the interviewer
+## 103. sign-in as the interviewer
 
 > POST /v1/auth/sessions
 > {
@@ -4150,7 +4306,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   }
 < }
 
-## 102. the owner sets a scorecard template
+## 104. the owner sets a scorecard template
 
 > PUT /v1/business-units/<id-9>/jobs/<id-56>/stages/<id-62>/scorecard-template
 > cookie: session
@@ -4177,7 +4333,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "updated_at": "<timestamp>"
 < }
 
-## 103. the owner sets the panel
+## 105. the owner sets the panel
 
 > PUT /v1/business-units/<id-9>/applications/<id-69>/stages/<id-62>/panel
 > cookie: session
@@ -4211,7 +4367,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   ]
 < }
 
-## 104. the interviewer submits a final scorecard
+## 106. the interviewer submits a final scorecard
 
 > POST /v1/business-units/<id-9>/applications/<id-69>/stages/<id-62>/scorecard
 > cookie: session
@@ -4307,7 +4463,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   ]
 < }
 
-## 105. the owner on the panel sees only status before submitting
+## 107. the owner on the panel sees only status before submitting
 
 > GET /v1/business-units/<id-9>/applications/<id-69>/scorecards
 > cookie: session
@@ -4365,7 +4521,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   ]
 < }
 
-## 106. the organization-wide key cannot read evaluation content
+## 108. the organization-wide key cannot read evaluation content
 
 > GET /v1/business-units/<id-9>/applications/<id-69>/scorecards
 > authorization: Bearer <api-key>
@@ -4379,7 +4535,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "type": "urn:talvoro:problem:forbidden"
 < }
 
-## 107. the owner's final submission unlocks the panel
+## 109. the owner's final submission unlocks the panel
 
 > POST /v1/business-units/<id-9>/applications/<id-69>/stages/<id-62>/scorecard
 > cookie: session
@@ -4501,7 +4657,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   ]
 < }
 
-## 108. the interviewer lists their own submitted scorecard
+## 110. the interviewer lists their own submitted scorecard
 
 > GET /v1/business-units/<id-9>/scorecard-requests?status=submitted
 > cookie: session
@@ -4532,7 +4688,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "next_cursor": null
 < }
 
-## 109. the owner asks for the fcra pack
+## 111. the owner asks for the fcra pack
 
 > POST /v1/compliance-exports
 > cookie: session
@@ -4558,7 +4714,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "type": "urn:talvoro:problem:validation-failed"
 < }
 
-## 110. the owner creates an MCP key
+## 112. the owner creates an MCP key
 
 > POST /v1/me/mcp-keys
 > cookie: session
@@ -4577,7 +4733,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "name": "Parity agent"
 < }
 
-## 111. the MCP client initializes
+## 113. the MCP client initializes
 
 > POST /mcp
 > authorization: Bearer <api-key>
@@ -4609,7 +4765,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   }
 < }
 
-## 112. the MCP client pings
+## 114. the MCP client pings
 
 > POST /mcp
 > authorization: Bearer <api-key>
@@ -4627,7 +4783,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "result": {}
 < }
 
-## 113. the MCP client lists the tools
+## 115. the MCP client lists the tools
 
 > POST /mcp
 > authorization: Bearer <api-key>
@@ -5017,7 +5173,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   }
 < }
 
-## 114. the MCP client asks for more jobs than a page holds
+## 116. the MCP client asks for more jobs than a page holds
 
 > POST /mcp
 > authorization: Bearer <api-key>
@@ -5062,7 +5218,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   }
 < }
 
-## 115. the MCP client calls an unknown tool
+## 117. the MCP client calls an unknown tool
 
 > POST /mcp
 > authorization: Bearer <api-key>
@@ -5088,13 +5244,13 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "jsonrpc": "2.0"
 < }
 
-## 116. the owner revokes the MCP key
+## 118. the owner revokes the MCP key
 
 > DELETE /v1/me/mcp-keys/<id-83>
 > cookie: session
 < 204 -
 
-## 117. the owner creates a webhook endpoint
+## 119. the owner creates a webhook endpoint
 
 > POST /v1/webhook-endpoints
 > cookie: session
@@ -5120,7 +5276,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "url": "https://hooks.example.com/veytor"
 < }
 
-## 118. create a job draft in Brazil
+## 120. create a job draft in Brazil
 
 > POST /v1/business-units/<id-9>/jobs
 > cookie: session
@@ -5216,7 +5372,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "workplace_type": "onsite"
 < }
 
-## 119. submit the Brazilian job for approval
+## 121. submit the Brazilian job for approval
 
 > POST /v1/business-units/<id-9>/jobs/<id-86>/submit
 > cookie: session
@@ -5302,7 +5458,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "workplace_type": "onsite"
 < }
 
-## 120. the owner approves the Brazilian job
+## 122. the owner approves the Brazilian job
 
 > POST /v1/business-units/<id-9>/jobs/<id-86>/approve
 > cookie: session
@@ -5384,7 +5540,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "workplace_type": "onsite"
 < }
 
-## 121. the owner saves screening questions on the Brazilian job
+## 123. the owner saves screening questions on the Brazilian job
 
 > PUT /v1/business-units/<id-9>/jobs/<id-86>/screening-questions
 > cookie: session
@@ -5426,7 +5582,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "updated_at": "<timestamp>"
 < }
 
-## 122. the owner adds the WhatsApp account
+## 124. the owner adds the WhatsApp account
 
 > POST /v1/messaging/accounts
 > cookie: session
@@ -5487,7 +5643,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "webhook_url": "https://ats.veytor.test/v1/webhooks/messaging/whatsapp_cloud/<id-93>"
 < }
 
-## 123. the owner creates a candidate with a Brazilian phone
+## 125. the owner creates a candidate with a Brazilian phone
 
 > POST /v1/business-units/<id-9>/candidates
 > cookie: session
@@ -5537,11 +5693,12 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     "overdue": false,
 <     "status": "undelivered"
 <   },
+<   "resume": null,
 <   "retention_until": "<timestamp>",
 <   "tax_id": null
 < }
 
-## 124. the owner adds the candidate to the Brazilian job
+## 126. the owner adds the candidate to the Brazilian job
 
 > POST /v1/business-units/<id-9>/jobs/<id-86>/applications
 > cookie: session
@@ -5550,6 +5707,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 > }
 < 201 application/json
 < {
+<   "authenticity_warning": false,
 <   "automation_runs": [],
 <   "candidate": {
 <     "anonymized": false,
@@ -5560,6 +5718,13 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "confirmed_after_move": false,
 <   "created_at": "<timestamp>",
 <   "distance": null,
+<   "fit": {
+<     "reason": "no_consent",
+<     "score": null,
+<     "score_100": null,
+<     "status": "not_scored",
+<     "tier": null
+<   },
 <   "history": [
 <     {
 <       "bulk_move_id": null,
@@ -5587,7 +5752,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "unconfirmed": false
 < }
 
-## 125. the owner starts a screening on WhatsApp
+## 127. the owner starts a screening on WhatsApp
 
 > POST /v1/business-units/<id-9>/applications/<id-97>/screening-sessions
 > cookie: session
@@ -5658,4 +5823,55 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <       "turn": 1
 <     }
 <   ]
+< }
+
+## 128. the candidate accepts the offer
+
+> POST /v1/offers/current/accept
+> authorization: Offer <offer-token>
+> {
+>   "agree_to_electronic_signature": true,
+>   "disclosure_sha256": "19621baf36657ce6f7b621ee8abb4d7992fa2a0508013a396d032e5852e4c9db",
+>   "disclosure_version": 1,
+>   "letter_sha256": "93e3727b5f698d11bfb24e492c9a7acbad92c6fe639e8f0160cebb9ebb062595",
+>   "signature_name": "Carla Souza"
+> }
+< 200 application/json
+< {
+<   "answer": {
+<     "answered_at": "<timestamp>",
+<     "signature_name": "Carla Souza",
+<     "status": "accepted"
+<   },
+<   "business_unit_name": "Acme Recruiting",
+<   "disclosure": {
+<     "locale": "pt-BR",
+<     "sha256": "19621baf36657ce6f7b621ee8abb4d7992fa2a0508013a396d032e5852e4c9db",
+<     "text": "Consentimento para assinar eletronicamente\n\nLeia este texto antes de responder à proposta.\n\nEste aviso é fornecido nos termos da lei dos Estados Unidos sobre assinaturas eletrônicas (Electronic Signatures in Global and National Commerce Act, ESIGN, 15 U.S.C. 7001 e seguintes). Ao concordar, você consente em receber esta proposta e os seus registros em formato eletrônico e em assiná-la eletronicamente, e confirma que consegue abri-los e guardá-los nesse formato.\n\nO que isto abrange. A sua concordância vale apenas para esta proposta: a carta e as condições exibidas com ela, a sua resposta e este aviso.\n\nComo você assina. Você assina digitando o seu nome completo, confirmando que concorda em assinar eletronicamente e aceitando a proposta. Registramos o seu nome, a data e a hora, o seu endereço IP, o navegador usado e uma impressão digital (hash) da carta e das condições que você viu.\n\nA sua escolha. Você não é obrigado a assinar eletronicamente. Antes de aceitar, pode pedir à organização que enviou a proposta uma cópia em papel e uma forma de assinar em papel, sem custo. Para retirar a concordância com a assinatura eletrônica antes de assinar, não aceite aqui e avise a organização. Depois de assinar, retirar a concordância não cancela a assinatura já feita.\n\nA sua cópia. Durante 30 dias após a sua resposta, o mesmo link mostra o que você respondeu. Imprima ou salve nesse período. Depois disso, peça uma cópia à organização.\n\nO que você precisa. Um dispositivo com acesso à internet, um navegador atualizado com JavaScript ativado e um meio de salvar ou imprimir uma página.\n\nOs seus dados de contato. Se o seu e-mail ou telefone mudar, avise a organização que enviou a proposta, para que ela consiga falar com você.\n",
+<     "version": 1
+<   },
+<   "expired": false,
+<   "expires_at": "<timestamp>",
+<   "job_title": "Platform Engineer",
+<   "language": "en-US",
+<   "letter": {
+<     "sha256": "93e3727b5f698d11bfb24e492c9a7acbad92c6fe639e8f0160cebb9ebb062595",
+<     "text": "Dear Carla Candidate,\n\nAcme Recruiting is pleased to offer you the position of Platform Engineer at Acme Recruiting.\n\n- Position type: Full-time employee\n- Work location: US-TX, US (On-site)\n- Start date: January 5, 2099\n- Base pay: USD 120,000.00 per year\n\nUnless a written agreement signed by both parties says otherwise, employment is at will.\n\nSincerely,\nAcme Recruiting\n"
+<   },
+<   "notice": {
+<     "privacy_portal_url": "https://ats.veytor.test/privacy/acme"
+<   },
+<   "notified_by_email": true,
+<   "organization_name": "Acme Recruiting",
+<   "status": "accepted",
+<   "terms": {
+<     "additional_terms": "",
+<     "base_salary_cents": 12000000,
+<     "contract_type_label": "Full-time employee",
+<     "currency": "USD",
+<     "salary_period": "year",
+<     "sign_on_bonus_cents": null,
+<     "start_date": "2099-01-05",
+<     "variable_pay_target_cents": null
+<   }
 < }

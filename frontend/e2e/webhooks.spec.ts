@@ -130,6 +130,38 @@ test("an admin receives signed webhook events and reads the delivery log", async
       await refreshUntil(() => expect(deliveries.first()).toHaveAttribute("data-status", "succeeded"));
     });
 
+    await test.step("starting one row action clears the error of the other", async () => {
+      const rowError = endpoint.getByTestId("webhook-action-error");
+      const toggle = endpoint.getByTestId("webhook-enabled");
+      const refuse = async (path: RegExp, method: string, act: () => Promise<void>) => {
+        await page.route(path, async (route) => {
+          if (route.request().method() !== method) {
+            await route.fallback();
+            return;
+          }
+          app.monitor.expectFailedRequest(route.request().url());
+          await route.abort();
+        });
+        await act();
+        await expect(rowError).toBeVisible();
+        await page.unroute(path);
+      };
+
+      await refuse(/\/v1\/webhook-endpoints\/[0-9a-f-]{36}$/, "PATCH", () => toggle.click());
+      await sendTest();
+      await expect(rowError).toHaveCount(0);
+      await endpoint.screenshot({ path: test.info().outputPath("webhook-row.png"), animations: "disabled" });
+
+      await refuse(/\/v1\/webhook-endpoints\/[0-9a-f-]{36}\/test$/, "POST", () =>
+        endpoint.getByTestId("webhook-test").click(),
+      );
+      await toggle.click();
+      await expect(toggle).not.toBeChecked();
+      await expect(rowError).toHaveCount(0);
+      await toggle.click();
+      await expect(toggle).toBeChecked();
+    });
+
     await test.step("a submitted job sends its approval request", async () => {
       const job = await openJob(app, unit, recruiter, manager);
       const forJob = () => receiver.received.find((item) => item.event.data.job_id === job.id);

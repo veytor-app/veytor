@@ -136,30 +136,6 @@ impl StageEntryProducer {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    // Pinned vector of the `veytor.queue.stage-entry.v1` encoding, produced independently by
-    // the documented field order and 4-byte big-endian length prefixes over HMAC-SHA256.
-    #[test]
-    fn proof_matches_the_pinned_encoding_vector() {
-        let producer = StageEntryProducer::new(
-            Uuid::parse_str("11111111-1111-4111-8111-111111111111").unwrap(),
-            Uuid::parse_str("22222222-2222-4222-8222-222222222222").unwrap(),
-            std::array::from_fn(|index| index as u8),
-        );
-        let input = StageEntryInput {
-            organization_id: Uuid::parse_str("33333333-3333-4333-8333-333333333333").unwrap(),
-            transition_id: Uuid::parse_str("44444444-4444-4444-8444-444444444444").unwrap(),
-        };
-        assert_eq!(
-            hex::encode(producer.proof("queue_producer", input, StageEntryPurpose::Move, "987654")),
-            "d4b98ec5da86408c3ef79bfdd76d85826d26aebfdc10a19d17bb70274d1ff43b"
-        );
-    }
-}
-
 /// Protected producers must have obtained the appropriate typed permit from their trusted
 /// tenant operation before enqueue. The adapter does not mint authorization.
 #[derive(Debug, Clone, Copy, Default)]
@@ -248,5 +224,29 @@ impl StageEntryRecovery for LegacyStageEntryRecovery {
             .fetch_one(connection)
             .await?)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Pinned vector of the `veytor.queue.stage-entry.v1` encoding, produced independently by
+    // the documented field order and 4-byte big-endian length prefixes over HMAC-SHA256.
+    #[test]
+    fn proof_matches_the_pinned_encoding_vector() {
+        let producer = StageEntryProducer::new(
+            Uuid::parse_str("11111111-1111-4111-8111-111111111111").unwrap(),
+            Uuid::parse_str("22222222-2222-4222-8222-222222222222").unwrap(),
+            std::array::from_fn(|index| index as u8),
+        );
+        let input = StageEntryInput {
+            organization_id: Uuid::parse_str("33333333-3333-4333-8333-333333333333").unwrap(),
+            transition_id: Uuid::parse_str("44444444-4444-4444-8444-444444444444").unwrap(),
+        };
+        assert_eq!(
+            hex::encode(producer.proof("queue_producer", input, StageEntryPurpose::Move, "987654")),
+            "d4b98ec5da86408c3ef79bfdd76d85826d26aebfdc10a19d17bb70274d1ff43b"
+        );
     }
 }

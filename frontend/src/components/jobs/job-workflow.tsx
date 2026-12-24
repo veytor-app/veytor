@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -198,16 +198,39 @@ function ApprovalSnapshot({ approval }: { approval: Approval }) {
   );
 }
 
+/** Renders app copy around a name, so that only the name is marked as user content. */
+function withName(copy: (slot: string) => string, name: ReactNode): ReactNode {
+  const slot = "\u0000";
+  const [before, after] = copy(slot).split(slot);
+  return (
+    <>
+      {before}
+      {name}
+      {after}
+    </>
+  );
+}
+
 function ApprovalHistory({ items }: { items: Approval[] }) {
   const { t, i18n } = useTranslation();
   const dateFormat = new Intl.DateTimeFormat(i18n.language, { dateStyle: "medium", timeStyle: "short" });
   if (items.length === 0) {
     return <p className="text-muted-foreground text-sm">{t("jobs.workflow.emptyHistory")}</p>;
   }
+  // A principal with no name is described, never shown by its ID.
+  const principalName = (principal: Approval["submitted_by"], name: string | null) => {
+    const isKey = principal.kind === "api_key";
+    if (name === null) {
+      return t(isKey ? "jobs.workflow.unknownApiKey" : "jobs.workflow.unknownUser");
+    }
+    const userName = <bdi {...USER_CONTENT}>{name}</bdi>;
+    return isKey ? withName((slot) => t("jobs.workflow.apiKeyName", { name: slot }), userName) : userName;
+  };
   return (
     <ol className="divide-y">
       {items.map((item, index) => {
         const date = item.decided_at ?? item.submitted_at;
+        const { decision } = item;
         return (
           <li key={item.id} className="space-y-1 py-2 text-sm" data-testid={`job-approval-history-${index}`}>
             <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
@@ -219,6 +242,20 @@ function ApprovalHistory({ items }: { items: Approval[] }) {
                 {dateFormat.format(new Date(date))}
               </time>
             </div>
+            <p className="text-muted-foreground break-words">
+              {withName(
+                (slot) => t("jobs.workflow.submittedBy", { name: slot }),
+                principalName(item.submitted_by, item.submitted_by_name),
+              )}
+            </p>
+            {decision && item.decided_by ? (
+              <p className="text-muted-foreground break-words">
+                {withName(
+                  (slot) => t(`jobs.workflow.decidedBy.${decision}`, { name: slot }),
+                  principalName(item.decided_by, item.decided_by_name),
+                )}
+              </p>
+            ) : null}
             {item.comment ? (
               <p className="break-words whitespace-pre-wrap" {...USER_CONTENT}>
                 {item.comment}

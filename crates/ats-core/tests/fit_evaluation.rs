@@ -871,6 +871,7 @@ impl Fixture {
             registry::ExportFor::NewRequest,
             None,
             &registry::ExportContext {
+                share_grant: None,
                 keys: &testing::digest_keys(),
                 store: Some(&store as &dyn ObjectStore),
                 clock: self.jobs.clock.as_ref(),

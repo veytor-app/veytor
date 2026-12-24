@@ -670,14 +670,22 @@ pub struct AiAuditEntry {
 }
 
 impl AiAuditEntry {
-    pub(crate) fn from_row(row: ChainRow, has_payload: bool) -> Self {
+    /// The entry as a reader sees it. `criterion_names` is what the read selected with
+    /// `criterion_names!`.
+    pub(crate) fn from_row(
+        row: ChainRow,
+        has_payload: bool,
+        criterion_names: Option<&str>,
+    ) -> Self {
+        let mut weights = Weights::from_stored(&row.weights);
+        name_criteria(&mut weights, criterion_names);
         Self {
             id: AiAuditEntryId::from_uuid(row.id),
             business_unit_id: BusinessUnitId::from_uuid(row.business_unit_id),
             candidate_id: CandidateId::from_uuid(row.candidate_id),
             purpose: Purpose::parse(&row.purpose),
             consent_id: ConsentId::from_uuid(row.consent_id),
-            weights: Weights::from_stored(&row.weights),
+            weights,
             feature: row.feature,
             llm_purpose: row.llm_purpose,
             provider: row.provider,
@@ -763,9 +771,11 @@ pub async fn list(
     Ok(rows
         .into_iter()
         .map(|listed| {
-            let mut entry = AiAuditEntry::from_row(listed.row, listed.has_payload);
-            name_criteria(&mut entry.weights, listed.criterion_names.as_deref());
-            entry
+            AiAuditEntry::from_row(
+                listed.row,
+                listed.has_payload,
+                listed.criterion_names.as_deref(),
+            )
         })
         .collect())
 }

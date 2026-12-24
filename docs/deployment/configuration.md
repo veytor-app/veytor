@@ -13,6 +13,7 @@ on [database.md](database.md).
 | `DATABASE_URL` | A PostgreSQL connection URL that starts with `postgres://` or `postgresql://` | [Database URL](#database-url) |
 | `IDENTITY_DIGEST_KEY` | 32 random bytes in standard base64, with padding | [Identity digest key](#identity-digest-key) |
 | `PIPELINE_CURSOR_KEY` | 32 random bytes in base64url, without padding | [Pipeline cursor key](#pipeline-cursor-key) |
+| `OFFER_LINK_KEY` | 32 random bytes in base64url, without padding | [Offer link key](#offer-link-key) |
 
 `PUBLIC_ORIGIN` does not stop the startup when it is unset, but a deployment needs it: set it to
 the origin that serves the app and the API, such as `https://ats.example.com`. Without it, the API
@@ -41,6 +42,17 @@ standard base64 **with** padding. A value made for one can be refused by the oth
 command of each key and do not reuse one value for both.
 
 To replace this key, follow the rotation steps in [Live pipeline boards](#live-pipeline-boards).
+
+## Offer link key
+
+`OFFER_LINK_KEY` derives the links that candidates open to read and answer an offer. It is
+required, even if nobody sends an offer. It holds 32 random bytes encoded as base64url **without
+padding** (43 characters). Set the same value on every API instance. Generate it as the pipeline
+cursor key above, and keep it in the secret store of the deployment. Do not reuse another key's
+value.
+
+Rotating this key ends every open offer link and onboarding link. There is no previous-key
+setting: after a rotation, staff send or share each open offer again.
 
 ## Required by a feature
 
@@ -178,9 +190,9 @@ started with another one for the reasons above.
 
 ## Upgrading an installation
 
-Before you start a version that requires them, set [`IDENTITY_DIGEST_KEY`](#identity-digest-key)
-and [`PIPELINE_CURSOR_KEY`](#pipeline-cursor-key). An installation that lacks either one does not
-start. See also the upgrade notes in [database.md](database.md).
+Before you start a version that requires them, set [`IDENTITY_DIGEST_KEY`](#identity-digest-key),
+[`PIPELINE_CURSOR_KEY`](#pipeline-cursor-key), and [`OFFER_LINK_KEY`](#offer-link-key). An
+installation that lacks one of them does not start. See also the upgrade notes in [database.md](database.md).
 
 The migration `20261225000000_candidate_identity_keys.sql`:
 
@@ -336,13 +348,15 @@ Veytor knows where the codes are. No postal code data ships with Veytor: you sup
 
 - **Source.** Download the postal code files from
   <https://download.geonames.org/export/zip/>: one country (`US.zip`, `BR.zip`, and so on) or
-  `allCountries.zip`. Unpack it and point `POSTAL_CODES_PATH` at the `.txt` file. To cover several
+  `allCountries.zip`. For Canada, the United Kingdom, and the Netherlands those archives hold only
+  the first part of each code, which no full code matches: download `CA_full.csv.zip`,
+  `GB_full.csv.zip`, and `NL_full.csv.zip` instead. Unpack it and point `POSTAL_CODES_PATH` at the `.txt` file. To cover several
   countries, concatenate their files.
 - **License.** GeoNames data is licensed under
   [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Credit GeoNames
   (<https://www.geonames.org/>) where your installation credits third-party data.
 - **Loading.** The API reads the file once, at startup, and keeps only the country, the postal code
-  and the coordinates in memory. A configured file that cannot be read stops the startup. Restart
+  and the coordinates in memory. A configured file that cannot be read, or that holds no usable row, stops the startup. Restart
   the API to load a new file.
 - **Matching.** A code is matched in the form its country stores it: the first five digits of a US
   ZIP code, a Brazilian CEP as `NNNNN-NNN`, and uppercase with single spaces elsewhere. When a
@@ -359,4 +373,4 @@ Only the Enterprise build (`veytor-ee`) reads a license.
 | :--- | :--- |
 | `VEYTOR_LICENSE_KEY` | One or more license keys, separated by commas. Unset or empty: no organization has a license. |
 
-Set it in the server's environment and restart the server. **Settings > License** shows what each organization's license allows and which keys were rejected. A rejected key never stops the server from starting.
+Set it in the server's environment and restart the server. **Settings > License** shows what each organization's license allows and which keys were rejected. A rejected key never stops the server from starting. Renewal, expiry, and what the check does not stop are in the [Enterprise license guide](enterprise-license.md).

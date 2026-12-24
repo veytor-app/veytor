@@ -38,6 +38,7 @@ pub struct SsoAuthorization {
 #[utoipa::path(
     post,
     path = "/v1/auth/sso/start",
+    extensions(("x-enterprise-module" = json!("sso_saml"))),
     tag = "auth",
     operation_id = "startSso",
     request_body = StartSso,
@@ -59,6 +60,8 @@ pub async fn start_sign_in(
     request: Request,
 ) -> Result<Response, ApiError> {
     let provider = provider(&state)?;
+    // One instant for the license decision (ADR 0003 §5, A3).
+    let started_at = state.clock.now();
     let ApiJson(input) = ApiJson::<StartSso>::from_request(request, &state).await?;
     let slug = validate::normalize_slug(&input.organization_slug);
     let slug = validate::slug(&slug).map_err(|err| {
@@ -96,6 +99,11 @@ pub async fn start_sign_in(
         let configured = start_configuration(&state.pool, &slug)
             .await?
             .ok_or(ApiError::SsoNotAvailable)?;
+        // A public route reveals no license: without the module the organization answers as
+        // one with no enabled configuration.
+        if !provider.available(configured.organization_id(), started_at) {
+            return Err(ApiError::SsoNotAvailable);
+        }
         let configuration = configured.provider();
         if !configuration
             .allowed_email_domains

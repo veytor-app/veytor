@@ -16,6 +16,7 @@ mod tests;
 
 mod privacy;
 
+use super::{Disclosure, disclosure_version};
 use std::sync::LazyLock;
 
 use super::job_rules::{
@@ -301,6 +302,15 @@ impl CountryPack for EuPack {
     fn screening_channels(&self, _country: CountryCode) -> &'static [ChannelKind] {
         static CHANNELS: [ChannelKind; 2] = [ChannelKind::Whatsapp, ChannelKind::Email];
         &CHANNELS
+    }
+
+    fn offer_disclosures(&self) -> &'static [Disclosure] {
+        static TEXTS: [Disclosure; 2] = disclosure_version!(
+            1,
+            "offers/esign_disclosure.1.en-US.txt",
+            "offers/esign_disclosure.1.pt-BR.txt"
+        );
+        &TEXTS
     }
 
     fn messaging_files(&self) -> &'static MessageFiles {

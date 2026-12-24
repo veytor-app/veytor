@@ -1,0 +1,7 @@
+Você aceitou sua proposta da {organization_name}
+---
+Seu aceite da proposta para a vaga de {job_title} foi registrado. Você pode ver e imprimir a via assinada por 30 dias:
+
+{link}
+
+Qualquer pessoa com este link pode ler a proposta. Não encaminhe este e-mail.
