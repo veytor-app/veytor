@@ -22,10 +22,10 @@ use crate::candidates::{self, ValidCandidate};
 use crate::country_packs::CountryCode;
 use crate::country_packs::privacy::NoticeLocale;
 use crate::db::DbError;
-use crate::fast_apply::confirmation::lock_key;
-use crate::fast_apply::upload::Staged;
 use crate::fast_apply::DocumentContentKind;
 use crate::fast_apply::apply::clean_file_name;
+use crate::fast_apply::confirmation::lock_key;
+use crate::fast_apply::upload::Staged;
 use crate::ids::{BusinessUnitId, CandidateId, InboundEmailReceiptId, JobId};
 use crate::jobs::accepts_applications;
 use crate::privacy::audit::{AuditEvent, NewAuditEntry, Subject, TraceId};
@@ -40,7 +40,8 @@ const HOLDER: &str = "SELECT id FROM candidates
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND email = $3
   AND anonymized_at IS NULL";
 
-const RECEIPT: &str = "SELECT candidate_id, candidate_created, document_ids FROM inbound_email_receipts
+const RECEIPT: &str =
+    "SELECT candidate_id, candidate_created, document_ids FROM inbound_email_receipts
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND message_digest = $3
   AND job_id IS NOT DISTINCT FROM $4";
 
@@ -95,7 +96,7 @@ pub enum IntakeError {
     #[error("no such unit or job")]
     NotFound,
     #[error("the job does not accept applications")]
-    JobState,
+    JobState(crate::jobs::JobStatus),
     #[error("the job has no active pipeline stage")]
     PipelineNotReady,
     /// The unit's new candidates of the last hour are used up.
@@ -167,11 +168,10 @@ async fn replay(
         .bind(&received.documents)
         .fetch_all(tx.conn())
         .await?;
-    let sender = hooks.keys.proof_key_digest(
-        organization,
-        ProofKind::Email,
-        &delivery.message.email,
-    );
+    let sender =
+        hooks
+            .keys
+            .proof_key_digest(organization, ProofKind::Email, &delivery.message.email);
     let mut files: Vec<String> = delivery
         .message
         .attachments
@@ -203,7 +203,7 @@ async fn check_job(tx: &mut TenantTx, delivery: &Delivery<'_>) -> Result<(), Int
         .await?
         .ok_or(IntakeError::NotFound)?;
     if !accepts_applications(&found) {
-        return Err(IntakeError::JobState);
+        return Err(IntakeError::JobState(found.status));
     }
     repo::applications::first_active_stage(tx, delivery.unit, job)
         .await?
@@ -287,11 +287,11 @@ pub async fn receive(
     }
     let organization = tx.organization_id();
     let unit = delivery.unit;
-    let email_digest = intake.hooks.keys.proof_key_digest(
-        organization,
-        ProofKind::Email,
-        &delivery.message.email,
-    );
+    let email_digest =
+        intake
+            .hooks
+            .keys
+            .proof_key_digest(organization, ProofKind::Email, &delivery.message.email);
     lock_key(tx, &email_digest.to_array()).await?;
     let holder: Option<Uuid> = sqlx::query_scalar(&tenant_sql(HOLDER))
         .bind(organization.as_uuid())
@@ -302,14 +302,13 @@ pub async fn receive(
     // The candidate's row before the job's (ADR 0008 §3).
     let existing = match holder {
         Some(id) => {
-            let candidate =
-                repo::candidates::get_for_update(tx, unit, CandidateId::from_uuid(id))
-                    .await?
-                    .filter(|candidate| {
-                        candidate.anonymized_at.is_none()
-                            && candidate.email.as_deref() == Some(&delivery.message.email)
-                    })
-                    .ok_or(IntakeError::Retry)?;
+            let candidate = repo::candidates::get_for_update(tx, unit, CandidateId::from_uuid(id))
+                .await?
+                .filter(|candidate| {
+                    candidate.anonymized_at.is_none()
+                        && candidate.email.as_deref() == Some(&delivery.message.email)
+                })
+                .ok_or(IntakeError::Retry)?;
             Some(candidate)
         }
         None => None,
@@ -328,10 +327,7 @@ pub async fn receive(
     for (attachment, staged) in delivery.message.attachments.iter().zip(staged) {
         let content_kind = DocumentContentKind::parse(attachment.kind.as_str())
             .ok_or_else(|| DbError::Query("an unknown content kind".into()))?;
-        let file_name = attachment
-            .file_name
-            .as_deref()
-            .and_then(clean_file_name);
+        let file_name = attachment.file_name.as_deref().and_then(clean_file_name);
         let document = staff::add_document(
             tx,
             intake.hooks,

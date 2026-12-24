@@ -211,11 +211,7 @@ pub async fn create_relay(tx: &mut TenantTx, new: &NewApiKey<'_>) -> Result<ApiK
     insert(tx, new, true).await
 }
 
-async fn insert(
-    tx: &mut TenantTx,
-    new: &NewApiKey<'_>,
-    relay: bool,
-) -> Result<ApiKey, DbError> {
+async fn insert(tx: &mut TenantTx, new: &NewApiKey<'_>, relay: bool) -> Result<ApiKey, DbError> {
     let organization_id = tx.organization_id();
     let grant = StoredGrant::from(new.grant);
     sqlx::query(INSERT)

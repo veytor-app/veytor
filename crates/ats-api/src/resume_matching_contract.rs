@@ -490,49 +490,6 @@ pub struct JobRanking {
 }
 
 #[utoipa::path(
-    post, path = "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents/{document_id}/review", tag = "candidates",
-    operation_id = "reviewCandidateDocument",
-    description = "Resume matching contract preview. User session only. Requires candidates.manage, and applications.manage when the accept creates an application.",
-    params(("business_unit_id" = String, Path, format = "uuid"), ("candidate_id" = String, Path, format = "uuid"), ("document_id" = String, Path, format = "uuid")),
-    request_body = ReviewResumeDocument,
-    responses(
-        (status = 200, description = "Accepted.", body = CandidateDocumentItem),
-        (status = 204, description = "Rejected."),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "Not found.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "Conflict, job-state-conflict, or pipeline-not-ready.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 410, description = "Candidate anonymized.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Validation failed.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 503, description = "Retryable: service unavailable.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn review_document() {}
-
-#[utoipa::path(
-    post, path = "/v1/business-units/{business_unit_id}/inbound-email", tag = "candidates",
-    operation_id = "receiveInboundEmail",
-    description = "Resume matching contract preview. Requires candidates.manage, or the unit's inbound relay key.",
-    params(("business_unit_id" = String, Path, format = "uuid"), ("job_id" = Option<String>, Query, format = "uuid", description = "The job the address is for.")),
-    request_body(content = String, content_type = "message/rfc822", description = "The message, at most 25 MiB."),
-    responses(
-        (status = 201, description = "Stored for review.", body = InboundEmailResult),
-        (status = 200, description = "The earlier result of the same receipt key.", body = InboundEmailResult),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "Not found.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "Job-state-conflict or pipeline-not-ready.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 413, description = "Payload too large.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Unsupported-file or validation-failed.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 429, description = "Rate limited.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = String, description = "When the client may retry."))),
-        (status = 503, description = "Retryable: service unavailable.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn receive_inbound_email() {}
-
-#[utoipa::path(
     get, path = "/v1/business-units/{business_unit_id}/jobs/{job_id}/match-settings", tag = "jobs",
     operation_id = "getMatchSettings",
     description = "Resume matching contract preview. Requires jobs.read.",
@@ -616,8 +573,6 @@ fn evaluate_application_fit() {}
 #[derive(OpenApi)]
 #[openapi(
     paths(
-        review_document,
-        receive_inbound_email,
         get_match_settings,
         update_match_settings,
         get_job_ranking,

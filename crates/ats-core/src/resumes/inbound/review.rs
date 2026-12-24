@@ -123,9 +123,8 @@ pub async fn review(
     match decision {
         Decision::Accept => {
             if let Some(job) = row.try_get::<Option<Uuid>, _>("job_id")? {
-                application = Some(
-                    application_for(tx, stages, unit, candidate, job, reviewer, now).await?,
-                );
+                application =
+                    Some(application_for(tx, stages, unit, candidate, job, reviewer, now).await?);
             }
             sqlx::query(&tenant_sql(ACCEPT))
                 .bind(organization)

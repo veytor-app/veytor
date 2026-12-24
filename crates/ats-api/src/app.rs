@@ -115,6 +115,8 @@ pub struct ApiConfig {
     /// `POSTAL_CODES_PATH`: a postal code file in the GeoNames format, loaded once at startup
     /// (ADR 0016 A8). `None` when unset: every distance is then unknown.
     pub postal_codes_path: Option<PathBuf>,
+    /// `INBOUND_EMAIL_AUTHSERV_ID` and `INBOUND_EMAIL_NEW_CANDIDATES_PER_HOUR`.
+    pub inbound_email: InboundEmailSettings,
     /// Sign-in, sessions, and the CSRF check.
     pub auth: AuthConfig,
     /// `DATABASE_ALLOW_RLS_BYPASS` (`true` or `false`), default `false`. When `true`, the API
@@ -139,6 +141,26 @@ pub struct ApiConfig {
     pub pipeline_cursor_previous_key: Option<Secret<String>>,
     /// The live board's intervals and limits (ADR 0009 §2, §4, §6).
     pub live: LiveSettings,
+}
+
+/// Settings of inbound email (resume matching spec §7.4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InboundEmailSettings {
+    /// `INBOUND_EMAIL_AUTHSERV_ID`: the `authserv-id` the relay writes its report under. When
+    /// unset, every message of a relay key is refused.
+    pub authserv_id: Option<String>,
+    /// `INBOUND_EMAIL_NEW_CANDIDATES_PER_HOUR`, default 100: candidates one business unit may
+    /// get from inbound email in a rolling hour.
+    pub new_candidates_per_hour: u32,
+}
+
+impl Default for InboundEmailSettings {
+    fn default() -> Self {
+        Self {
+            authserv_id: None,
+            new_candidates_per_hour: 100,
+        }
+    }
 }
 
 /// Settings of authentication and its HTTP checks (spec §7.1, §7.3).
@@ -247,6 +269,14 @@ impl ApiConfig {
             screening: ScreeningConfig::from_lookup(&lookup)?,
             whatsapp: crate::screening::whatsapp(&lookup)?,
             postal_codes_path: lookup_var(&lookup, "POSTAL_CODES_PATH").map(PathBuf::from),
+            inbound_email: InboundEmailSettings {
+                authserv_id: lookup_var(&lookup, "INBOUND_EMAIL_AUTHSERV_ID"),
+                new_candidates_per_hour: parse_var(
+                    &lookup,
+                    "INBOUND_EMAIL_NEW_CANDIDATES_PER_HOUR",
+                    InboundEmailSettings::default().new_candidates_per_hour,
+                )?,
+            },
             email: EmailSettings::from_lookup(&lookup)?,
             email_send_deadline: {
                 let secs: u64 = parse_var(
@@ -374,6 +404,7 @@ pub struct AppState {
     pub(crate) compliance_export_admission: Arc<Semaphore>,
     /// Public resume uploads (ADR 0014 A5).
     pub(crate) upload_admission: Arc<Admission>,
+    pub(crate) inbound_email: Arc<InboundEmailSettings>,
     /// Staff erasures of submissions (ADR 0014 A5).
     pub(crate) erasure_admission: Arc<Admission>,
     pub readiness: ReadinessConfig,
@@ -475,6 +506,7 @@ impl AppState {
                 (pool.options().get_max_connections() as usize / 2).clamp(1, 2),
             )),
             upload_admission: Arc::new(Admission::new(DEFAULT_ADMISSION.upload)),
+            inbound_email: Arc::default(),
             erasure_admission: Arc::new(Admission::new(DEFAULT_ADMISSION.erasure)),
             pool,
             readiness: ReadinessConfig::default(),
@@ -660,6 +692,11 @@ impl AppState {
 
     pub fn with_lock_timeout(mut self, lock_timeout: std::time::Duration) -> Self {
         self.lock_timeout = lock_timeout;
+        self
+    }
+
+    pub fn with_inbound_email(mut self, settings: InboundEmailSettings) -> Self {
+        self.inbound_email = Arc::new(settings);
         self
     }
 
@@ -1032,6 +1069,7 @@ impl PreparedApi {
             .with_lock_timeout(config.database.lock_timeout)
             .with_email_send_deadline(config.email_send_deadline)
             .with_upload_limits(config.admission.upload)
+            .with_inbound_email(config.inbound_email.clone())
             .with_erasure_limits(config.admission.erasure);
         state.privacy_notice_trusted_origins = config.privacy_notice_trusted_origins.clone();
         state.privacy_notice_recovery_origin = config.privacy_notice_recovery_origin.clone();
