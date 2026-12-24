@@ -49,6 +49,14 @@ impl From<Uuid> for StageAutomationRunId {
 }
 
 typed_ids! {
+    /// The searchable profile of one candidate in the talent pool.
+    TalentProfileId;
+    /// One automatic rediscovery run of a job.
+    TalentRediscoveryRunId;
+    /// A candidate that a rediscovery run suggests for a job.
+    RediscoverySuggestionId;
+    /// A row of the registry of dedicated vector indexes.
+    TalentHnswIndexId;
     /// A webhook endpoint of one organization.
     WebhookEndpointId;
     /// One outbox event: the `id` of a webhook payload.
