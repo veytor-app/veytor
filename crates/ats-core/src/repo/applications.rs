@@ -277,6 +277,22 @@ pub async fn get_card(
         .await?)
 }
 
+pub async fn source(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    application: Uuid,
+) -> Result<Option<String>, DbError> {
+    Ok(sqlx::query_scalar(&tenant_sql(
+        "SELECT source FROM applications
+         WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3",
+    ))
+    .bind(tx.organization_id().as_uuid())
+    .bind(unit.as_uuid())
+    .bind(application)
+    .fetch_optional(tx.conn())
+    .await?)
+}
+
 pub async fn history(
     tx: &mut TenantTx,
     unit: BusinessUnitId,

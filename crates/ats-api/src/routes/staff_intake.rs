@@ -28,7 +28,7 @@ use crate::fast_apply_contract::{
     ApplicationDuplicateHint, ApplicationIntake, ApplicationIntakeSubmission, ApplicationReferral,
     ApplicationReferrer, CandidateDocumentDownload, CandidateDocumentItem, CandidateDocumentList,
     ConfirmationEmailUsage, IntakeKnockout, IntakeSubmittedContact, JobIntakeDrop, JobIntakeDrops,
-    UpdateConfirmationEmails,
+    RequestedJobReference, UpdateConfirmationEmails,
 };
 use crate::request_id::RequestId;
 use crate::routes::auth::trace_id;
@@ -225,10 +225,19 @@ async fn candidate(
     Ok(candidate)
 }
 
+/// Whether the caller may read the job a mailed-in document asks for.
+pub(crate) fn reads_jobs(scope: &BusinessUnitScope) -> bool {
+    scope
+        .ctx
+        .require_in(scope.business_unit.id, UnitPermission::JobsRead)
+        .is_ok()
+}
+
 /// A document as the viewer sees it. `can_download` answers as the download route does.
 pub(crate) fn document_item(
     document: resumes::Document,
     named: bool,
+    reads_jobs: bool,
 ) -> Result<CandidateDocumentItem, ApiError> {
     Ok(CandidateDocumentItem {
         id: document.id.as_uuid(),
@@ -248,6 +257,12 @@ pub(crate) fn document_item(
             .map(json_column)
             .transpose()?,
         posted_by: document.posted_by.as_deref().map(json_column).transpose()?,
+        requested_job: document.requested_job.filter(|_| reads_jobs).map(|job| {
+            RequestedJobReference {
+                id: job.id,
+                title: job.title,
+            }
+        }),
         created_at: document.created_at.to_string(),
     })
 }
@@ -278,7 +293,7 @@ pub async fn list_candidate_documents(
     let named = sees_documents(&masker(&state, &scope));
     let items = documents
         .into_iter()
-        .map(|document| document_item(document, named))
+        .map(|document| document_item(document, named, reads_jobs(&scope)))
         .collect::<Result<_, ApiError>>()?;
     Ok(no_store(CandidateDocumentList { items }))
 }
@@ -509,4 +524,38 @@ pub(crate) async fn application_intake(
         knockout_flagged: intake.knockout_flagged,
         submissions,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ats_core::fast_apply::{DocumentContentKind, DocumentKind};
+    use ats_core::ids::CandidateDocumentId;
+    use ats_core::resumes::{DocumentChannel, ReviewStatus};
+
+    #[test]
+    fn the_requested_job_needs_the_permission_to_read_jobs() {
+        let document = || resumes::Document {
+            id: CandidateDocumentId::from_uuid(Uuid::nil()),
+            kind: DocumentKind::Resume,
+            content_kind: DocumentContentKind::Pdf,
+            size_bytes: 1,
+            file_name: None,
+            application_id: None,
+            submission_id: None,
+            channel: DocumentChannel::InboundEmail,
+            review_status: ReviewStatus::PendingReview,
+            sender_authentication: None,
+            posted_by: None,
+            requested_job: Some(resumes::RequestedJob {
+                id: Uuid::nil(),
+                title: "Engineer".into(),
+            }),
+            created_at: jiff::Timestamp::UNIX_EPOCH,
+        };
+        let readable = document_item(document(), true, true).unwrap();
+        assert!(readable.requested_job.is_some());
+        let unreadable = document_item(document(), true, false).unwrap();
+        assert!(unreadable.requested_job.is_none());
+    }
 }
