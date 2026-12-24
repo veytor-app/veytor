@@ -1749,3 +1749,49 @@ fn an_ordinary_header_and_footer_give_no_warning() {
     assert_eq!(codes(&extraction), vec![]);
     assert!(extraction.warnings().is_empty());
 }
+
+#[test]
+fn a_shape_of_the_header_or_footer_is_a_background_of_the_other() {
+    let white = |text: &str| paragraph(&run(r#"<w:color w:val="FFFFFF"/>"#, text));
+    let body = line("Body")
+        + &section(&(reference("header", "default", "h") + &reference("footer", "default", "f")));
+    let read = |header: String, footer: String| {
+        let parts = [
+            Part("h", "header", "header1.xml", header),
+            Part("f", "footer", "footer1.xml", footer),
+        ];
+        read_parts(&body, &parts)
+    };
+    let band = page_band(1, "101010", 15_840);
+    for extraction in [
+        read(band.clone(), white("ada@example.com")),
+        read(white("ada@example.com"), band),
+    ] {
+        assert!(extraction.source_text.contains("ada@example.com"));
+        assert_eq!(extraction.hidden_text_removed, 0);
+    }
+    // Which of the two lies in front is not certain.
+    let front = read(page_band(0, "101010", 15_840), line("ada@example.com"));
+    assert!(front.source_text.contains("ada@example.com"));
+    assert!(codes(&front).contains(&HiddenTextLimit::UnplacedLine));
+}
+
+#[test]
+fn a_header_line_covered_before_a_section_break_is_kept() {
+    let references = reference("header", "default", "h");
+    let cover = page_band(0, "101010", 1400);
+    let parts = [Part("h", "header", "header1.xml", line("Ada Lovelace"))];
+    let read = |next: &str| {
+        let body = cover.clone()
+            + &section_end(&references)
+            + &line("Two")
+            + &format!("<w:sectPr>{next}</w:sectPr>");
+        read_parts(&body, &parts)
+    };
+    let extraction = read("");
+    assert!(extraction.source_text.contains("Ada Lovelace"));
+    assert!(codes(&extraction).contains(&HiddenTextLimit::UnplacedLine));
+    // A continuous section adds no page, so the cover is the one page there is.
+    let continuous = read(r#"<w:type w:val="continuous"/>"#);
+    assert!(!continuous.source_text.contains("Ada Lovelace"));
+}
