@@ -1336,3 +1336,205 @@ async fn changed_criteria_and_a_parse_in_draft_are_scored_after_the_approval() {
         .await;
     assert_eq!(of, parsed);
 }
+
+/// The ranked list of §§6.8 and 7.6.
+mod ranking {
+    use ats_core::fit::MatchWeights;
+    use ats_core::fit::ranking::{self, RankCursor, Ranking, RankingQuery, UnscoredReason};
+    use ats_core::fit::settings::SettingsIssue;
+    use ats_core::ids::JobId;
+
+    use super::*;
+
+    const FIRST: RankingQuery = RankingQuery {
+        weights: None,
+        stage: None,
+        cursor: None,
+        not_scored_cursor: None,
+        limit: 50,
+    };
+
+    async fn page(f: &Fixture, query: RankingQuery) -> Result<Ranking, SettingsIssue> {
+        let mut tx = testing::tenant_tx(&f.pool, f.org).await;
+        let support = f
+            .jobs
+            .gateway
+            .embedding_support(&mut tx, false)
+            .await
+            .expect("support");
+        ranking::ranking(
+            &mut tx,
+            &f.jobs.keys,
+            &support,
+            f.unit,
+            JobId::from_uuid(f.job),
+            &query,
+            f.now,
+        )
+        .await
+        .expect("the ranking")
+        .expect("the job")
+    }
+
+    async fn reasons(f: &Fixture) -> (usize, Vec<UnscoredReason>, u64) {
+        let ranked = page(f, FIRST).await.unwrap();
+        let reasons = ranked.not_scored.iter().map(|row| row.reason).collect();
+        (ranked.items.len(), reasons, ranked.pending_count)
+    }
+
+    /// The list says of an application what its card says, at each step.
+    #[tokio::test]
+    async fn each_standing_is_listed_as_the_card_reports_it() {
+        let f = fixture().await;
+        let none = |reason| (0, vec![UnscoredReason::Standing(reason)], 0);
+        assert_eq!(reasons(&f).await, none(Reason::NoConsent));
+        let grant = f.grant(ConsentAction::Granted).await;
+        assert_eq!(reasons(&f).await, none(Reason::NoResume));
+        let document = f.document(f.application, None).await;
+        assert_eq!(reasons(&f).await, (0, vec![], 1));
+        f.parse(document, grant, &["Rust"]).await;
+        assert_eq!(reasons(&f).await, (0, vec![], 1));
+        f.evaluate().await;
+        assert_eq!(reasons(&f).await, (1, vec![], 0));
+        let card = scored(f.standing().await);
+        assert_eq!(page(&f, FIRST).await.unwrap().items[0].score_halves, card);
+        // A criteria change makes the stored score stale: nothing of it is listed.
+        f.criteria(&[("Go", 100)]).await;
+        assert_eq!(reasons(&f).await, (0, vec![], 1));
+        f.criteria(&[]).await;
+        assert_eq!(reasons(&f).await, none(Reason::NoCriteria));
+        f.grant(ConsentAction::Withdrawn).await;
+        assert_eq!(reasons(&f).await, none(Reason::NoConsent));
+    }
+
+    #[tokio::test]
+    async fn a_failed_call_is_listed_as_failed() {
+        let f = fixture().await;
+        f.ready(&["Rust"]).await;
+        f.fake.script_embed(EmbedStep::Answer);
+        for _ in 0..3 {
+            f.fake.script_embed_failure(LlmError::ProviderUnavailable);
+        }
+        f.evaluate().await;
+        let failed = Standing::NotScored(Reason::EvaluationFailed);
+        assert_eq!(f.standing().await, failed);
+        let listed = vec![UnscoredReason::Standing(Reason::EvaluationFailed)];
+        assert_eq!(reasons(&f).await, (0, listed, 0));
+    }
+
+    #[tokio::test]
+    async fn a_document_under_a_previous_address_ranks_nothing() {
+        let f = fixture().await;
+        let grant = f.grant(ConsentAction::Granted).await;
+        let document = f.document(f.application, Some("ana@acme.test")).await;
+        f.parse(document, grant, &["Rust"]).await;
+        f.evaluate().await;
+        assert_eq!(reasons(&f).await, (1, vec![], 0));
+        f.run(&format!(
+            "UPDATE candidates SET email = 'new@acme.test' WHERE id = '{}'",
+            f.candidate.as_uuid()
+        ))
+        .await;
+        let listed = vec![UnscoredReason::Standing(Reason::NoResume)];
+        assert_eq!(reasons(&f).await, (0, listed, 0));
+    }
+
+    /// Three applications of the job, scored: one matches fully, two tie below it.
+    async fn three(f: &mut Fixture) -> [Uuid; 3] {
+        let (grant, ..) = f.ready(&["Cobol"]).await;
+        f.evaluate().await;
+        let mut applications = vec![f.application];
+        for (index, skills) in [["Rust"], ["Cobol"]].into_iter().enumerate() {
+            let email = format!("p{index}@acme.test");
+            let candidate = testing::insert_candidate(
+                &f.pool, f.org, f.unit, f.owner, "Bia", &email, f.now,
+            )
+            .await;
+            let other = Uuid::new_v4();
+            f.run(&format!(
+                "INSERT INTO applications
+                 SELECT (jsonb_populate_record(a, jsonb_build_object('id', '{other}',
+                     'candidate_id', '{}', 'created_at', a.created_at + interval '{} second'))).*
+                 FROM applications a WHERE a.id = '{}'",
+                candidate.as_uuid(),
+                index + 1,
+                f.application
+            ))
+            .await;
+            let grant_of = append_consent(
+                &f.pool,
+                f.org,
+                f.unit,
+                candidate,
+                Purpose::AiScoring,
+                ConsentAction::Granted,
+                1,
+                None,
+                f.now,
+            )
+            .await
+            .id
+            .as_uuid();
+            assert_ne!(grant_of, grant);
+            let first = std::mem::replace(&mut f.candidate, candidate);
+            let document = f.document(other, None).await;
+            f.parse(document, grant_of, &skills).await;
+            f.candidate = first;
+            f.jobs.evaluate(f.input(other)).await.expect("the job");
+            applications.push(other);
+        }
+        applications.try_into().unwrap()
+    }
+
+    #[tokio::test]
+    async fn pages_follow_the_score_then_age_and_a_preview_stores_nothing() {
+        let mut f = fixture().await;
+        let [first, strong, last] = three(&mut f).await;
+        let order = async |query| -> (Vec<Uuid>, Option<RankCursor>) {
+            let ranked = page(&f, query).await.unwrap();
+            let ids = ranked.items.iter().map(|row| row.application).collect();
+            (ids, ranked.next_cursor)
+        };
+        assert_eq!(order(FIRST).await.0, [strong, first, last]);
+        let (one, cursor) = order(RankingQuery { limit: 2, ..FIRST }).await;
+        assert_eq!(one, [strong, first]);
+        let rest = RankingQuery {
+            limit: 2,
+            cursor,
+            ..FIRST
+        };
+        assert_eq!(order(rest).await, (vec![last], None));
+
+        let preview = |overall_skill, recent_skill, seniority| RankingQuery {
+            weights: Some(MatchWeights {
+                overall_skill,
+                recent_skill,
+                seniority,
+            }),
+            ..FIRST
+        };
+        let stored: String = f
+            .sql("SELECT string_agg(e::text, ',' ORDER BY id) FROM application_fit_evaluations e")
+            .await;
+        assert_eq!(order(preview(100, 0, 0)).await.0, [strong, first, last]);
+        for refused in [preview(50, 49, 0), preview(0, 0, 100)] {
+            assert!(page(&f, refused).await.is_err());
+        }
+        let after: String = f
+            .sql("SELECT string_agg(e::text, ',' ORDER BY id) FROM application_fit_evaluations e")
+            .await;
+        assert_eq!(stored, after);
+
+        // A row none of the previewed weights is used by is listed apart, not divided by zero.
+        f.run(&format!(
+            "UPDATE jobs SET match_settings = jsonb_set(match_settings, '{{seniority_level}}',
+                 '\"mid\"') WHERE id = '{}'",
+            f.job
+        ))
+        .await;
+        let ranked = page(&f, preview(0, 0, 100)).await.unwrap();
+        assert!(ranked.items.is_empty());
+        let reasons: Vec<_> = ranked.not_scored.iter().map(|row| row.reason).collect();
+        assert_eq!(reasons, [UnscoredReason::NoActiveComponent; 3]);
+    }
+}

@@ -8,8 +8,10 @@ use uuid::Uuid;
 use crate::fast_apply::stored_names;
 
 pub mod job;
+pub mod ranking;
 pub mod read;
 pub mod score;
+pub mod settings;
 
 stored_names! {
     /// `application_fit_evaluations.tier` (§6.7).
