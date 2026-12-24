@@ -495,6 +495,9 @@ impl ResumeJobs {
         .bind(i32::try_from(extracted.hidden_text_removed).unwrap_or(i32::MAX))
         .execute(tx.conn())
         .await?;
+        // The card's warning may change. The candidate row is held, as the event requires.
+        crate::pipeline::events::record_candidates_changed(&mut tx, claim.unit, claim.candidate)
+            .await?;
         tx.commit().await?;
         Ok(true)
     }

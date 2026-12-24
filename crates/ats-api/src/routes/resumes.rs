@@ -296,6 +296,11 @@ pub async fn upload_candidate_document(
         staff::UploadError::Lost => ApiError::service_unavailable("the upload was swept"),
         staff::UploadError::Db(error) => error.into(),
     })?;
+    // An accepted upload for an application becomes its resume document, so the card's
+    // warning may change. The candidate row is held, as the event requires.
+    if review_status == ReviewStatus::Accepted && application.is_some() {
+        ats_core::pipeline::events::record_candidates_changed(&mut tx, unit, candidate.id).await?;
+    }
     repo::audit_logs::append(
         &mut tx,
         &NewAuditEntry {
