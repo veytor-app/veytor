@@ -18,6 +18,8 @@ use std::fmt;
 use ats_core::auth::permissions::UnitPermission;
 use ats_core::country_packs::{CountryCode, Currency};
 use ats_core::country_packs::{RuleCategory, Severity};
+use ats_core::fit::job::request_reevaluation;
+use ats_core::fit::score::criteria_digest;
 use ats_core::ids::{JobId, JobOpeningId};
 use ats_core::jobs::drafts::{
     self, AttributeInput, ContentInput, CriterionInput, JobIssue, KnockoutQuestionInput,
@@ -1277,6 +1279,7 @@ pub async fn update_job(
 ) -> Result<Json<JobBody>, ApiError> {
     let id = job_id(&raw_id)?;
     let unit = scope.business_unit.id;
+    let queue = state.resume_queue().await?;
     let mut tx = scope.ctx.tenant_tx().await?;
     require_manage(&mut tx, &scope, id).await?;
     // Every change to a job locks its row first (ADR 0005 §1).
@@ -1348,6 +1351,11 @@ pub async fn update_job(
     let job = repo::jobs::update_content(&mut tx, unit, id, &content, state.clock.now())
         .await?
         .ok_or(ApiError::NotFound)?;
+    if criteria_digest(&job.content.requirements.criteria)
+        != criteria_digest(&current.content.requirements.criteria)
+    {
+        request_reevaluation(queue, &mut tx, unit, id).await?;
+    }
     let body = with_openings(&mut tx, &scope, job).await?;
     tx.commit().await?;
     tracing::info!(job_id = %id, business_unit_id = %unit, "job updated");
