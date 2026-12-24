@@ -40,9 +40,6 @@ use super::{
 const FEATURE: &str = "resume.parse";
 /// The most characters of a transcript.
 const MAX_TRANSCRIPT_CHARACTERS: u32 = 200_000;
-/// Text with no control character but tab, line feed and carriage return: PostgreSQL stores no
-/// NUL, and a refused answer is repaired or fails the parse instead.
-const TRANSCRIPT_PATTERN: &str = "^[^\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F-\\x9F]*$";
 /// The claims a parse gets before a refusal that keeps coming back is its final failure, and the
 /// claims of it that may reach the provider.
 const MAX_CLAIMS: i32 = 5;
@@ -64,7 +61,22 @@ only with JSON that satisfies the schema.";
 /// The answer of the OCR call. Candidate PII.
 #[derive(Clone, Deserialize)]
 struct Transcript {
+    #[serde(deserialize_with = "printable")]
     text: String,
+}
+
+/// Text with no control character but tab, line feed and carriage return: PostgreSQL stores no
+/// NUL, and a refused answer is repaired or fails the parse instead. Checked as the answer is
+/// read, so that no regular expression is sent to a provider.
+fn printable<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    let text = String::deserialize(deserializer)?;
+    if text
+        .chars()
+        .any(|c| c.is_control() && !matches!(c, '\t' | '\n' | '\r'))
+    {
+        return Err(serde::de::Error::custom("a control character"));
+    }
+    Ok(text)
 }
 
 fn transcript_schema() -> serde_json::Value {
@@ -73,11 +85,7 @@ fn transcript_schema() -> serde_json::Value {
         "additionalProperties": false,
         "required": ["text", "pages"],
         "properties": {
-            "text": {
-                "type": "string",
-                "maxLength": MAX_TRANSCRIPT_CHARACTERS,
-                "pattern": TRANSCRIPT_PATTERN,
-            },
+            "text": { "type": "string", "maxLength": MAX_TRANSCRIPT_CHARACTERS },
             "pages": { "type": "integer", "minimum": 1, "maximum": 1 },
         },
     })
