@@ -632,6 +632,75 @@ async fn a_split_batch_is_one_call_with_one_outcome() {
     assert_eq!(listed, 1);
 }
 
+impl Fixture {
+    /// Runs the queued evaluations until none is left, with a bound that a loop would pass.
+    async fn drain(&self) {
+        let mut runs = 0;
+        loop {
+            let queued = self.queue.take_evaluations();
+            if queued.is_empty() {
+                return;
+            }
+            for input in queued {
+                runs += 1;
+                assert!(runs <= 5, "the evaluation enqueues itself without end");
+                self.jobs.evaluate(input).await.expect("the job");
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_changed_vector_size_is_embedded_again_once() {
+    let mut f = fixture().await;
+    f.ready(&["Rust"]).await;
+    f.evaluate().await;
+    // The model behind the same provider, endpoint and name now answers in another size.
+    let fake = Arc::new(FakeProvider::new().with_dimensions(8));
+    f.jobs.gateway = gateway(
+        &f.pool,
+        fake.clone(),
+        Arc::new(ManualClock::new(f.now)),
+        StaticCredentialResolver::new(config(Some("fake-embed"))),
+    );
+    f.fake = fake;
+    f.criteria(&[("Rust", 60), ("Go", 40)]).await;
+    f.evaluate().await;
+    f.drain().await;
+
+    // One run finds the old space; the next one embeds the criteria and the skills in the new.
+    assert_eq!(f.fake.embed_requests().len(), 3);
+    assert_eq!(f.scores().await, 1);
+    scored(f.standing().await);
+    assert_eq!(
+        f.count("candidate_skill_embeddings WHERE dimensions <> 8")
+            .await,
+        0
+    );
+    assert_eq!(
+        f.count("job_criterion_embeddings WHERE dimensions <> 8")
+            .await,
+        0
+    );
+}
+
+#[tokio::test]
+async fn replies_of_two_sizes_in_one_run_end_it_as_failed() {
+    let f = fixture().await;
+    f.ready(&["Rust"]).await;
+    f.fake.script_embed(EmbedStep::Answer);
+    f.fake.script_embed(EmbedStep::Resized(8));
+    f.evaluate().await;
+
+    assert!(f.queue.take_evaluations().is_empty());
+    assert_eq!(f.scores().await, 0);
+    assert_eq!(f.events("ai.failed_after_call").await, 1);
+    assert_eq!(
+        f.standing().await,
+        Standing::NotScored(Reason::EvaluationFailed)
+    );
+}
+
 /// Reads a resume's bytes as nothing: the purge reads no document.
 struct NoText;
 

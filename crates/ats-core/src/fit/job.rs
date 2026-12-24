@@ -6,7 +6,7 @@
 //! skills and take the ticket for the one candidate call. The committing transaction checks every
 //! input again, so a score of superseded inputs is never stored.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -83,6 +83,17 @@ ON CONFLICT (resume_parse_id, skill_index, model) DO UPDATE SET
     text_digest = EXCLUDED.text_digest, provider = EXCLUDED.provider,
     dimensions = EXCLUDED.dimensions, config_digest = EXCLUDED.config_digest,
     embedding = EXCLUDED.embedding, consent_grant_id = EXCLUDED.consent_grant_id";
+
+/// The cached vectors of another configuration digest than `$n`; all of them without one.
+const DROP_CRITERION_VECTORS: &str = "\
+DELETE FROM job_criterion_embeddings
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND job_id = $3
+  AND ($4::text IS NULL OR config_digest <> $4)";
+
+const DROP_SKILL_VECTORS: &str = "\
+DELETE FROM candidate_skill_embeddings
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
+  AND resume_parse_id = $4 AND ($5::text IS NULL OR config_digest <> $5)";
 
 /// The cosine of each criterion vector with each skill vector (ADR 0016 A5). Vectors of one
 /// configuration digest have one number of dimensions.
@@ -254,6 +265,18 @@ impl End {
             Self::Superseded { sent } | Self::ConsentChanged { sent } => !sent.is_empty(),
         }
     }
+}
+
+/// What [`FitJobs::store`] did.
+enum Stored {
+    Score,
+    /// An input is no longer what was read.
+    Superseded,
+    /// A cached vector is of another space than what the provider answers in now, which holds the
+    /// digest of this run's replies, or `None` when the run got no reply.
+    StaleCache(Option<String>),
+    /// The replies of this run are of different spaces.
+    Disagreement,
 }
 
 /// Everything the committing transaction needs.
@@ -711,12 +734,31 @@ impl FitJobs {
                 let stored = self
                     .store(&mut tx, call, proof, embeddings.as_deref(), &support, now)
                     .await?;
-                if !stored {
+                if !matches!(stored, Stored::Score) {
                     sqlx::query("ROLLBACK TO SAVEPOINT fit_score")
                         .execute(tx.conn())
                         .await?;
-                    self.discard(&mut tx, call, end, None, now).await?;
-                    self.enqueue(&mut tx, target).await?;
+                }
+                match stored {
+                    Stored::Score => {}
+                    Stored::Superseded => {
+                        self.discard(&mut tx, call, end, None, now).await?;
+                        self.enqueue(&mut tx, target).await?;
+                    }
+                    // Outside the savepoint: the next run finds no vector of the old space and
+                    // embeds everything in one, so it cannot end here again.
+                    Stored::StaleCache(current) => {
+                        drop_vectors(&mut tx, call, current.as_deref()).await?;
+                        self.discard(&mut tx, call, end, None, now).await?;
+                        self.enqueue(&mut tx, target).await?;
+                    }
+                    // Asking again would pay again for a provider that does not settle.
+                    Stored::Disagreement => {
+                        let failed = End::Failed {
+                            sent: end.sent().to_vec(),
+                        };
+                        self.discard(&mut tx, call, &failed, None, now).await?;
+                    }
                 }
             }
         }
@@ -797,8 +839,8 @@ impl FitJobs {
         Ok(())
     }
 
-    /// Stores the vectors, the score and its audit row. `false` when an input is no longer what
-    /// was read, and the caller takes back what this wrote.
+    /// Stores the vectors, the score and its audit row. Unless it answers [`Stored::Score`], the
+    /// caller takes back what this wrote.
     async fn store(
         &self,
         tx: &mut TenantTx,
@@ -807,7 +849,7 @@ impl FitJobs {
         embeddings: Option<&CandidateEmbeddings>,
         support: &EmbeddingSupport,
         now: Timestamp,
-    ) -> Result<bool, DbError> {
+    ) -> Result<Stored, DbError> {
         let Call {
             target,
             plan,
@@ -815,7 +857,7 @@ impl FitJobs {
             ..
         } = call;
         let EmbeddingSupport::Configured(configuration) = support else {
-            return Ok(false);
+            return Ok(Stored::Superseded);
         };
         let grant = proof.consent_id().as_uuid();
         let parse = subject(tx, &self.keys, target, now)
@@ -824,33 +866,38 @@ impl FitJobs {
         let job = read::jobs(tx, target.unit, &[plan.job_id])
             .await?
             .remove(&plan.job_id);
-        let Some(job) = job else { return Ok(false) };
+        let Some(job) = job else {
+            return Ok(Stored::Superseded);
+        };
         if parse != Some((scoring.parse, grant))
             || job.settings_version != plan.job.settings_version
             || job.criteria_digest != plan.job.criteria_digest
             || *configuration != plan.configuration
         {
-            return Ok(false);
+            return Ok(Stored::Superseded);
         }
 
         // Every vector of one score is of one configuration.
-        let mut digests: Vec<&str> = plan
+        let replies: BTreeSet<&str> = call
+            .criterion_vectors
+            .iter()
+            .map(|e| e.config_digest.as_str())
+            .chain(embeddings.map(|e| e.embeddings.config_digest.as_str()))
+            .collect();
+        if replies.len() > 1 {
+            return Ok(Stored::Disagreement);
+        }
+        let digests: BTreeSet<&str> = plan
             .reused
             .values()
             .chain(scoring.reused.values())
             .map(|held| held.config_digest.as_str())
-            .chain(
-                call.criterion_vectors
-                    .iter()
-                    .map(|e| e.config_digest.as_str()),
-            )
-            .chain(embeddings.map(|e| e.embeddings.config_digest.as_str()))
+            .chain(replies.iter().copied())
             .collect();
-        digests.dedup();
-        digests.sort_unstable();
-        digests.dedup();
-        let [digest] = digests[..] else {
-            return Ok(false);
+        let mut digests = digests.into_iter();
+        let (Some(digest), None) = (digests.next(), digests.next()) else {
+            let current = replies.first().map(|digest| (*digest).to_owned());
+            return Ok(Stored::StaleCache(current));
         };
         let digest = digest.to_owned();
 
@@ -921,7 +968,7 @@ impl FitJobs {
             .ok_or_else(|| DbError::Query("the match settings use no component".into()))?;
 
         if !write(tx, call, &job, grant, &digest, &score, now).await? {
-            return Ok(false);
+            return Ok(Stored::Superseded);
         }
         let entry = self.audit(tx, call, proof, embeddings, &score, now).await?;
         sqlx::query(&tenant_sql(
@@ -946,7 +993,7 @@ impl FitJobs {
             .execute(tx.conn())
             .await?;
         }
-        Ok(true)
+        Ok(Stored::Score)
     }
 
     /// The chain holds criterion IDs, weights and settings; the names are erasable (A6).
@@ -1110,6 +1157,36 @@ impl FitJobs {
             tx.commit().await?;
         }
     }
+}
+
+/// Deletes the cached vectors of the job and of the parse that are not of `current`.
+async fn drop_vectors(
+    tx: &mut TenantTx,
+    call: &Call,
+    current: Option<&str>,
+) -> Result<(), DbError> {
+    let Call {
+        target,
+        plan,
+        scoring,
+        ..
+    } = call;
+    sqlx::query(&tenant_sql(DROP_CRITERION_VECTORS))
+        .bind(target.organization.as_uuid())
+        .bind(target.unit.as_uuid())
+        .bind(plan.job_id)
+        .bind(current)
+        .execute(tx.conn())
+        .await?;
+    sqlx::query(&tenant_sql(DROP_SKILL_VECTORS))
+        .bind(target.organization.as_uuid())
+        .bind(target.unit.as_uuid())
+        .bind(plan.candidate.as_uuid())
+        .bind(scoring.parse)
+        .bind(current)
+        .execute(tx.conn())
+        .await?;
+    Ok(())
 }
 
 fn skill_index(skill: &SkillInput) -> u16 {
