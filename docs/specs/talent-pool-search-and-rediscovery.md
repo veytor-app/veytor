@@ -99,7 +99,7 @@ Candidate PII: masked for `client_reviewer`, nulled on anonymization, exported (
 
 ### 5.4 `talent_query_embeddings` (CE, S1)
 
-A cache, so a search re-run or a removed chip never asks the provider again and returns the same ranking. `organization_id`, `business_unit_id` (forced row-level security by organization **and** business unit, so a transaction of one unit cannot read another unit's rows; each unit may be a separate controller, P8, so a recruiter's query text is never shared across units, even as an embedding), `text_digest` (SHA-256 of the semantic text as it is embedded: canonical, with every number run removed (§6.2), then the ATS-006 §6.6 normalization; revision 2), `model`, `dimensions`, `embedding`, `created_at`, `last_used_at`. Primary key `(organization_id, business_unit_id, text_digest, model)`. **No text is stored.** Rows unused for 30 days are deleted by the sweeper (C2).
+A cache, so a search re-run or a removed chip never asks the provider again and returns the same ranking. `organization_id`, `business_unit_id` (forced row-level security by organization, the standard tenant policy, with the unit in the primary key and in every query; each unit may be a separate controller, P8, so a recruiter's query text is never shared across units, even as an embedding), `text_digest` (SHA-256 of the semantic text as it is embedded: canonical, with every number run removed (§6.2), then the ATS-006 §6.6 normalization; revision 2), `model`, `dimensions`, `embedding`, `created_at`, `last_used_at`. Primary key `(organization_id, business_unit_id, text_digest, model)`. **No text is stored.** Rows unused for 30 days are deleted by the sweeper (C2).
 
 ### 5.5 `talent_rediscovery_runs` (CE, S3)
 

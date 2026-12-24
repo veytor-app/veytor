@@ -1,7 +1,7 @@
 /**
  * Edge cases of the MCP and webhook settings page, against the real API: offline creates, two
- * rotations at once, raw arguments the form cannot hold, an account switch, and an MCP key refused
- * for a missing password.
+ * rotations at once, raw arguments the form cannot hold or that meet another variant, an offline
+ * confirm, an account switch, and an MCP key refused for a missing password.
  *
  * Videos are uploaded as evidence, so the page never receives a key or a secret.
  */
@@ -159,7 +159,8 @@ test("two rotations in flight keep both secrets, and an account switch drops the
       await page.setViewportSize({ width: 390, height: 844 });
       await page.screenshot({ path: testInfo.outputPath("rotated-secret-390.png") });
       await page.setViewportSize({ width: 1440, height: 900 });
-      await page.getByTestId("webhook-secret-done").click();
+      // The second click of a double click lands on the next secret's Done.
+      await page.getByTestId("webhook-secret-done").dblclick();
       await expect(secretUrl).toHaveText(first);
       await expect(secret).toHaveValue("redacted-first");
       await page.getByTestId("webhook-secret-done").click();
@@ -240,6 +241,112 @@ test("raw arguments the form cannot hold keep the editor open, and a password-le
       await expect(page.getByTestId("mcp-key-form-error")).toHaveText(
         app.t("settings.mcp.keys.errors.passwordRequired"),
       );
+    });
+  } finally {
+    await owner.dispose();
+  }
+});
+
+/** A tool with two shapes by `gate`: no tool of the server has one yet. */
+const GATED_TOOL = {
+  name: "ats_e2e_gated",
+  description: "Two shapes of arguments.",
+  annotations: { readOnlyHint: true },
+  inputSchema: {
+    type: "object",
+    oneOf: ["offer", "stage"].map((gate) => ({
+      type: "object",
+      properties: { gate: { const: gate }, [`${gate}_note`]: { type: "string" } },
+    })),
+  },
+};
+
+test("a variant change keeps the raw arguments", async ({ app, page }) => {
+  await page.route("**/mcp", async (route) => {
+    const body = route.request().postDataJSON() as { id: number; method: string };
+    if (body.method !== "tools/list") {
+      await route.fallback();
+      return;
+    }
+    await route.fulfill({ json: { jsonrpc: "2.0", id: body.id, result: { tools: [GATED_TOOL] } } });
+  });
+  await app.open("/settings/mcp-and-webhooks");
+  const editor = page.getByTestId("mcp-raw").and(page.locator("textarea"));
+  const variant = page.getByTestId("mcp-variant").and(page.getByRole("combobox"));
+  const choose = async (gate: string) => {
+    await variant.click();
+    await page.getByRole("option", { name: gate }).click();
+  };
+  await page.getByTestId("mcp-raw-toggle").click();
+
+  await test.step("the gate changes and every other member stays", async () => {
+    await editor.fill('{"gate": "offer", "offer_note": "kept", "unknown_member": 1}');
+    await choose("stage");
+    await expect(variant).toHaveText("stage");
+    expect(JSON.parse(await editor.inputValue())).toEqual({ gate: "stage", offer_note: "kept", unknown_member: 1 });
+  });
+
+  await test.step("text that is not JSON keeps its variant", async () => {
+    await editor.fill('{"stage_note": "half');
+    await choose("offer");
+    await expect(variant).toHaveText("stage");
+    await expect(editor).toHaveValue('{"stage_note": "half');
+  });
+});
+
+test("an action confirmed while offline fails at once and is not sent later", async ({
+  account,
+  app,
+  page,
+  context,
+}, testInfo) => {
+  const owner = await OwnerApi.signIn(app.monitor.appOrigin, account);
+  try {
+    await openAsNewAdmin(app, owner);
+    await redact(page, /\/v1\/webhook-endpoints(\/[0-9a-f-]{36}\/rotate-secret)?$/, "secret");
+    const url = `http://127.0.0.1:9/offline-rotate-${randomUUID()}`;
+    const created = page.waitForResponse(
+      (response) => response.request().method() === "POST" && response.url().endsWith("/v1/webhook-endpoints"),
+    );
+    await createEndpoint(page, url);
+    const stored = (await (await created).json()) as { id: string };
+    const rotations: string[] = [];
+    page.on("request", (request) => {
+      if (request.url().endsWith("/rotate-secret")) {
+        rotations.push(request.url());
+      }
+    });
+    const endpoint = page.getByTestId("webhook-endpoint").filter({ hasText: url });
+
+    await test.step("a key rotation", async () => {
+      await endpoint.getByTestId("webhook-rotate").click();
+      app.monitor.expectFailedRequest(
+        new URL(`v1/webhook-endpoints/${stored.id}/rotate-secret`, app.monitor.apiBase).toString(),
+      );
+      // The redacting route sends from the test runner, which is never offline.
+      await page.unrouteAll();
+      await context.setOffline(true);
+      await page.getByTestId("webhook-rotate-dialog-confirm").click();
+      await expect(page.getByTestId("webhook-rotate-dialog-error")).toHaveText(
+        app.t("settings.webhooks.errors.failed"),
+      );
+      await page.getByTestId("webhook-rotate-dialog").screenshot({ path: testInfo.outputPath("offline-rotate.png") });
+      await page.getByTestId("webhook-rotate-dialog-cancel").click();
+      await redact(page, /\/rotate-secret$/, "secret");
+      await context.setOffline(false);
+      // A later write is answered, so a paused rotation would have been sent by now.
+      await deleteEndpoint(page, url);
+      expect(rotations).toHaveLength(1);
+    });
+
+    await test.step("a playground call that writes", async () => {
+      await page.getByTestId("mcp-tool-ats_create_job_draft").click();
+      await page.getByTestId("mcp-run").click();
+      app.monitor.expectFailedRequest(new URL("mcp", app.monitor.apiBase).toString());
+      await context.setOffline(true);
+      await page.getByTestId("mcp-run-dialog-confirm").click();
+      await expect(page.getByTestId("mcp-run-error")).toBeVisible();
+      await context.setOffline(false);
     });
   } finally {
     await owner.dispose();

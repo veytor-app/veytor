@@ -38,7 +38,12 @@ export function ConfirmAction({ request, onClose }: { request: ConfirmRequest | 
 
 function Content({ request, onClose }: { request: ConfirmRequest; onClose: () => void }) {
   const { t } = useTranslation();
-  const mutation = useMutation({ mutationFn: request.run, onSuccess: onClose });
+  const mutation = useMutation({
+    mutationFn: request.run,
+    onSuccess: onClose,
+    // Offline, fail at once: a paused rotation would be sent later, and its one-time secret lost.
+    networkMode: "always",
+  });
 
   return (
     <AlertDialogContent data-testid={request.testId}>
