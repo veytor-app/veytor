@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 
 import type { ComplianceFinding, Job } from "../src/lib/jobs/api";
+import type { Approval } from "../src/lib/jobs/workflow";
 import { STORAGE_KEYS } from "../src/lib/preferences";
 import type { Me } from "../src/lib/session";
 import { expect, test } from "./support/app-test";
@@ -159,6 +160,7 @@ test("a compliant Colorado job goes live only after approval and disappears when
       await expect(page.getByTestId("job-withdraw")).toHaveCount(0);
       await expect(page.getByTestId("job-approval-headcount")).toHaveText("1");
       await expect(page.getByTestId("job-findings-warn")).toContainText("younger than 10");
+      await expect(page.getByTestId("job-findings-warn")).toContainText(app.t("jobs.workflow.rules.generic.age.range"));
       await captureLayouts(page, "approval");
       const approveUrl = `${jobUrl}/approve`;
       const missingRule = { pointer: "/description", code: "compliance.new_description_rule" };
@@ -292,6 +294,9 @@ test("a compliant Colorado job goes live only after approval and disappears when
       expect(freshRejection.request().postDataJSON().approval_id).toBe(replacementApproval);
       await expect(page.getByTestId("job-status")).toHaveText(app.t("jobs.statuses.draft"));
       await expect(page.getByTestId("job-approval-history")).toContainText(rejection);
+      const rejected = page.getByTestId("job-approval-history-0");
+      await expect(rejected).toContainText(app.t("jobs.workflow.submittedBy", { name: recruiter.displayName }));
+      await expect(rejected).toContainText(app.t("jobs.workflow.decidedBy.rejected", { name: manager.displayName }));
 
       await signInAs(page, origin, recruiter);
       await app.open(jobPath);
@@ -348,6 +353,47 @@ test("a compliant Colorado job goes live only after approval and disappears when
       await page.getByTestId("job-approve").click();
       await expect(page.getByTestId("job-status")).toHaveText(app.t("jobs.statuses.open"));
       await expect(page.getByTestId("job-approval-history")).toContainText(app.t("jobs.workflow.decisions.approved"));
+      await expect(page.getByTestId("job-approval-history-0")).toContainText(
+        app.t("jobs.workflow.decidedBy.approved", { name: manager.displayName }),
+      );
+    });
+
+    await test.step("the history says when a principal is an API key or has no name", async () => {
+      const approvalsUrl = `${jobUrl}/approvals`;
+      await page.route(
+        approvalsUrl,
+        async (route) => {
+          const response = await route.fetch();
+          const list: { items: Approval[] } = await response.json();
+          const [latest, previous] = list.items;
+          if (!latest?.decided_by || !previous) throw new Error("expected two approvals");
+          latest.submitted_by.kind = "api_key";
+          latest.submitted_by_name = "Hiring integration";
+          latest.decided_by_name = null;
+          previous.submitted_by.kind = "api_key";
+          previous.submitted_by_name = null;
+          await route.fulfill({ response, json: list });
+        },
+        { times: 1 },
+      );
+      await app.open(jobPath);
+      const latest = page.getByTestId("job-approval-history-0");
+      await expect(latest).toContainText(
+        app.t("jobs.workflow.submittedBy", {
+          name: app.t("jobs.workflow.apiKeyName", { name: "Hiring integration" }),
+        }),
+      );
+      await expect(latest).toContainText(
+        app.t("jobs.workflow.decidedBy.approved", { name: app.t("jobs.workflow.unknownUser") }),
+      );
+      await expect(page.getByTestId("job-approval-history-1")).toContainText(
+        app.t("jobs.workflow.submittedBy", { name: app.t("jobs.workflow.unknownApiKey") }),
+      );
+      // Only the principal's name is user content: the app copy around it stays translatable.
+      await expect(latest.locator("[data-user-content]").filter({ hasText: "Hiring integration" })).toHaveText(
+        "Hiring integration",
+      );
+      await captureLayouts(page, "approval-history");
     });
 
     await test.step("the public list and detail show pay and plain text", async () => {

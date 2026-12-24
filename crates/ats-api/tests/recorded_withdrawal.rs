@@ -9,6 +9,7 @@ use ats_core::country_packs::Purpose;
 use ats_core::privacy::consents::ConsentAction;
 use ats_core::testing;
 use ats_core::testing::ai_feature::append_consent;
+use ats_core::testing::resumes::queued_purges;
 use common::team::{Org, assert_problem, org};
 use common::{AuthApp, TestResponse, call};
 use serde_json::{Value, json};
@@ -65,6 +66,11 @@ impl Fixture {
         .await
     }
 
+    async fn purges(&self) -> i64 {
+        let candidate = uuid::Uuid::parse_str(&self.candidate).unwrap();
+        queued_purges(&self.app.pool, candidate).await
+    }
+
     fn body(identity_checked: bool) -> Value {
         json!({
             "received_via": "in_person",
@@ -96,6 +102,8 @@ async fn a_staff_withdrawal_writes_staff_recorded_once_and_needs_the_statement()
     let rows = f.rows("withdrawn").await;
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert!(rows[0].contains("staff_recorded"), "{}", rows[0]);
+
+    assert_eq!(f.purges().await, 1);
 
     // Idempotent: the purpose is no longer active.
     let again = f.withdraw(Fixture::body(true)).await;
@@ -138,6 +146,55 @@ async fn a_staff_withdrawal_writes_staff_recorded_once_and_needs_the_statement()
         410,
         "candidate-anonymized",
     );
+}
+
+/// A corrected contact changes which resumes may be read, and can withdraw a screening grant.
+#[tokio::test]
+async fn a_contact_correction_runs_the_resume_hooks() {
+    let f = fixture().await;
+    let update = async |body: Value| {
+        let path = format!(
+            "/v1/business-units/{}/candidates/{}",
+            f.org.unit, f.candidate
+        );
+        let response = call(
+            &f.app.router,
+            "PATCH",
+            &path,
+            &f.org.owner_token,
+            Some(body),
+        )
+        .await;
+        assert_eq!(response.status, 200, "{}", response.text);
+    };
+    update(json!({ "full_name": "Ana Maria Souza" })).await;
+    assert_eq!(f.purges().await, 0);
+    // Without a resume there is nothing to purge, and the queue is not touched.
+    update(json!({ "email": "other@example.com" })).await;
+    assert_eq!(f.purges().await, 0);
+
+    let mut tx = f.app.pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+        .bind(f.org.id.to_string())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO candidate_documents (id, organization_id, business_unit_id, candidate_id,
+             kind, object_key, content_kind, size_bytes, sha256, created_at, channel,
+             review_status)
+         VALUES (gen_random_uuid(), $1, $2, $3, 'resume', 'resumes/correction', 'pdf', 10,
+             encode(sha256('resume'), 'hex'), now(), 'staff_upload', 'accepted')",
+    )
+    .bind(f.org.id.as_uuid())
+    .bind(f.org.unit.as_uuid())
+    .bind(uuid::Uuid::parse_str(&f.candidate).unwrap())
+    .execute(&mut *tx)
+    .await
+    .expect("store a resume");
+    tx.commit().await.unwrap();
+    update(json!({ "email": "new@example.com" })).await;
+    assert_eq!(f.purges().await, 1);
 }
 
 #[tokio::test]

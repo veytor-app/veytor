@@ -166,6 +166,10 @@ async fn the_shipped_binary_rejects_a_test_signed_key() {
             "ERERERERERERERERERERERERERERERERERERERERERE",
         )
         .env(
+            "OFFER_LINK_KEY",
+            "IiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiI",
+        )
+        .env(
             "IDENTITY_DIGEST_KEY",
             "dGFsdm9yby10ZXN0LWlkZW50aXR5LWRpZ2VzdC1rZXk=",
         )

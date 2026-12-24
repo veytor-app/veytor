@@ -15,6 +15,7 @@ use ats_core::privacy::requests::{
 };
 use ats_core::repo::privacy_requests::{self as store, Release};
 use ats_core::repo::{self};
+use ats_core::resumes::hooks::Hooks;
 use ats_core::storage::ConfiguredStore;
 use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Response};
@@ -482,6 +483,8 @@ pub async fn record_withdrawal(
     let unit = scope.business_unit.id;
     let candidate_id = CandidateId::from_uuid(path_id(&raw_candidate)?);
     let purpose = Purpose::parse(&raw_purpose).ok_or(ApiError::NotFound)?;
+    // Built on first use from the pool, so before the transaction holds a connection.
+    let resumes = state.resume_queue().await?;
     let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
     let write_error = |error| database_error(error, state.lock_timeout);
     repo::candidates::get(&mut tx, unit, candidate_id)
@@ -508,7 +511,7 @@ pub async fn record_withdrawal(
     require_identity_statement(body.identity_checked)?;
     let now = state.clock.now();
     received_on(&body.received_on, candidate.created_at, now)?;
-    let state = ats_core::privacy::consents::withdraw_recorded(
+    let consent = ats_core::privacy::consents::withdraw_recorded(
         &mut tx,
         unit,
         candidate_id,
@@ -520,6 +523,15 @@ pub async fn record_withdrawal(
     )
     .await
     .map_err(write_error)?;
+    if purpose == Purpose::AiScoring {
+        Hooks {
+            keys: &state.digest_keys,
+            queue: resumes,
+        }
+        .consent_withdrawn(&mut tx, unit, candidate_id)
+        .await
+        .map_err(write_error)?;
+    }
     tx.commit().await.map_err(ApiError::commit_failed)?;
     tracing::info!(
         event = "privacy.consent.withdrawn_by_staff",
@@ -528,7 +540,7 @@ pub async fn record_withdrawal(
         trace_id = trace_id(&request_id),
         "consent recorded"
     );
-    Ok(Json((&state).into()))
+    Ok(Json((&consent).into()))
 }
 
 /// The candidate confirms a request that waits for an identity check, after signing in with an

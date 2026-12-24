@@ -345,6 +345,25 @@ fn requirement(
             "/v1/business-units/{u}/offers/00000000-0000-4000-8000-000000000000/reject",
             Some(json!({ "revision": 1, "comment": "Not now." })),
         ),
+        ("post", "/v1/business-units/{business_unit_id}/offers/{offer_id}/send") => (
+            UnitTransition(UnitPermission::OffersManage),
+            "POST",
+            "/v1/business-units/{u}/offers/00000000-0000-4000-8000-000000000000/send",
+            Some(json!({})),
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/offers/{offer_id}/resend") => (
+            UnitTransition(UnitPermission::OffersManage),
+            "POST",
+            "/v1/business-units/{u}/offers/00000000-0000-4000-8000-000000000000/resend",
+            Some(json!({})),
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/offers/{offer_id}/share") => (
+            UnitTransition(UnitPermission::OffersManage),
+            "POST",
+            "/v1/business-units/{u}/offers/00000000-0000-4000-8000-000000000000/share",
+            Some(json!({})),
+        ),
+        ("get", "/v1/offers/current") => (Nothing, "GET", "/v1/offers/current", None),
         ("get", "/v1/me/offer-approvals") => (Nothing, "GET", "/v1/me/offer-approvals", None),
         // Career site spec §7.3 to §7.5: users with `career_site.manage` only.
         ("get", "/v1/business-units/{business_unit_id}/career-site") => (

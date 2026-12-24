@@ -74,6 +74,7 @@ impl Race {
             delivery: &self.queue,
             turns: &self.turns,
             page_key: &self.fixture.page_key,
+            resumes: ats_core::testing::resumes::unread_hooks(),
         };
         let now = Timestamp::now();
         let event = InboundEvent {
