@@ -411,6 +411,7 @@ async fn an_unreachable_provider_is_unavailable() {
         model: MODEL.into(),
         api_key: ats_core::secret::Secret::new(TEST_KEY.into()),
         embedding_model: None,
+        account_generation: None,
     };
     let request = ats_core::ai::provider::ProviderRequest {
         purpose: PURPOSE,

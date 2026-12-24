@@ -39,12 +39,6 @@ impl Login {
         )
         .await
         .unwrap();
-        // Dropping a test database ends the sessions of the roles the test role inherits. A
-        // session of this login, such as a foreign data wrapper connection that is still
-        // closing, would otherwise block the drop.
-        conn.execute(format!(r#"GRANT "{name}" TO CURRENT_USER WITH INHERIT TRUE"#).as_str())
-            .await
-            .unwrap();
         Self {
             admin,
             name,
