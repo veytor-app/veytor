@@ -2980,6 +2980,22 @@ async fn a_forged_token_writes_no_counter() {
     let forged = link.token(&OfferLinkKey::new([7; 32]));
     let before = testing::snapshot(&world.app.pool, "password_reset_windows").await;
     assert_problem(&world.read_offer(&forged).await, 400, "invalid-token");
+    for (operation, body) in [
+        (
+            "accept",
+            json!({
+                "signature_name": "Ada Lovelace",
+                "letter_sha256": "00",
+                "disclosure_version": 1,
+                "disclosure_sha256": "00",
+                "agree_to_electronic_signature": true,
+            }),
+        ),
+        ("decline", refusal()),
+    ] {
+        let response = world.answer(&forged, operation, &body).await;
+        assert_problem(&response, 400, "invalid-token");
+    }
     let after = testing::snapshot(&world.app.pool, "password_reset_windows").await;
     assert_eq!(after, before);
 }
@@ -3779,7 +3795,10 @@ async fn erasure_clears_the_answer_and_its_evidence() {
             .await;
         assert_status(&response, 200);
     }
-    // The Country Pack's hold ends first.
+    // The Country Pack's legal hold keeps the evidence until it ends.
+    for column in ["signature_name", "signature_ip", "answered_email_sha256"] {
+        assert!(world.column(&signed, column).await.is_some(), "{column}");
+    }
     world.sweep_after_the_hold().await;
     for offer in [&signed, &refused] {
         for column in [
@@ -3870,4 +3889,135 @@ async fn of_an_accept_and_a_move_to_rejected_exactly_one_commits() {
             world.stage("hired").await
         );
     }
+}
+
+/// Spec §9 S2, criterion 4: the signature covers the terms as last approved.
+#[tokio::test]
+async fn an_accept_of_the_digest_before_a_changed_term_is_refused() {
+    let world = World::new().await;
+    let applied = world.apply().await;
+    let mut body = world.draft_body(0, &[world.manager.id]);
+    body["sign_on_bonus_cents"] = json!(1_000);
+    let recruiter = &world.recruiter.token;
+    let uri = world.offers_of(&applied);
+    let draft = assert_status(&world.call(recruiter, "POST", &uri, Some(body)).await, 201);
+    let first = world.submit(&draft).await;
+    assert_status(&world.approve(&world.manager.token, &first).await, 200);
+    assert_status(&world.op(recruiter, &first, "reopen", None).await, 200);
+    let change = json!({ "sign_on_bonus_cents": 2_000 });
+    let uri = world.offer_uri(&draft);
+    assert_status(
+        &world.call(recruiter, "PATCH", &uri, Some(change)).await,
+        200,
+    );
+    let second = world.submit(&draft).await;
+    let approved = assert_status(&world.approve(&world.manager.token, &second).await, 200);
+    let sent = assert_status(&world.dispatch(recruiter, &approved, "send").await, 200);
+    let token = link_of(&sent, 1).token(&OfferLinkKey::new(LINK_KEY));
+    let state = world.state(&token).await;
+    assert_eq!(state["terms"]["sign_on_bonus_cents"], 2_000);
+
+    let letter = state["letter"]["text"].as_str().unwrap();
+    let of_the_letter_alone = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(letter));
+    for stale in [text(&first["letter_sha256"]), of_the_letter_alone] {
+        let mut body = signature(&state);
+        body["letter_sha256"] = json!(stale);
+        let response = world.answer(&token, "accept", &body).await;
+        assert_problem(&response, 422, "validation-failed");
+    }
+    assert_status(
+        &world.answer(&token, "accept", &signature(&state)).await,
+        200,
+    );
+    assert_eq!(
+        world.column(&sent, "signed_letter_sha256").await.unwrap(),
+        format!("\\x{}", text(&second["letter_sha256"]))
+    );
+}
+
+/// Spec §9 S2, criterion 4: a receipt handed to the sender before a correction or an erasure
+/// opens nothing after it.
+#[tokio::test]
+async fn a_delivered_receipt_link_ends_with_a_correction_or_an_erasure() {
+    let mail = Mail::new().await;
+    let world = &mail.world;
+    let mut bodies = Vec::new();
+    for (opening, erase) in [(0, false), (1, true)] {
+        let applied = world.apply().await;
+        let (offer, token, state) = world.open_offer(&applied, opening).await;
+        assert_status(
+            &world.answer(&token, "accept", &signature(&state)).await,
+            200,
+        );
+        let receipt = world.email(&offer, "offer_accepted_receipt").await;
+        assert_eq!(
+            world.deliver_with(mail.sender.clone(), &receipt).await,
+            Outcome::Sent
+        );
+        let sent = mail.sender.sent();
+        let link = link_token(sent.last().unwrap().email.text_body()).to_owned();
+        if erase {
+            // A committed erasure: a request made under the legal hold is only scheduled.
+            testing::anonymize_candidate(
+                &world.app.pool,
+                ats_core::ids::CandidateId::from_uuid(applied.candidate.parse().unwrap()),
+                common::start_time(),
+            )
+            .await;
+        } else {
+            let change = json!({ "email": "corrected@example.com" });
+            world
+                .change_contact(&world.owner.token, &applied, change)
+                .await;
+        }
+        let response = world.read_offer(&link).await;
+        let mut body = assert_problem(&response, 400, "invalid-token");
+        body.as_object_mut().unwrap().remove("trace_id");
+        bodies.push(body);
+    }
+    assert_eq!(bodies[0], bodies[1]);
+}
+
+/// Spec §9 S2, criterion 9: no phone-bound dispatch in v1, also for an enrolled, solely held
+/// phone with a code channel that could deliver.
+#[tokio::test]
+async fn an_enrolled_phone_is_refused_a_phone_share_and_signs_a_plain_one() {
+    let world = World::new().await;
+    let applied = world.apply_with(json!({ "phone": "+15125550100" })).await;
+    let offer = world.sent(&applied, 0).await;
+    testing::system_execute(
+        &world.app.pool,
+        &format!(
+            "UPDATE candidates SET phone_enrolled_at = now(), \
+             phone_enrollment_seq = nextval('identity_order_seq') WHERE id = '{}'",
+            applied.candidate
+        ),
+    )
+    .await;
+    let channel = std::sync::Arc::new(ats_core::identity::RecordingCodeChannel::new());
+    let router = world.app.router_with_code_channel(channel.clone());
+    let before = world.dispatch_state().await;
+    let counters = testing::snapshot(&world.app.pool, "password_reset_windows").await;
+
+    let uri = format!("{}/share", world.offer_uri(&offer));
+    let body = json!({ "contact": "phone" });
+    let response = call(&router, "POST", &uri, &world.recruiter.token, Some(body)).await;
+    assert_problem(&response, 409, "offer-contact-unavailable");
+    assert_eq!(world.dispatch_state().await, before);
+    assert_eq!(
+        testing::snapshot(&world.app.pool, "password_reset_windows").await,
+        counters
+    );
+    assert!(channel.sent().is_empty());
+
+    let token = world.share_token(&offer).await;
+    let state = world.state(&token).await;
+    assert_status(
+        &world.answer(&token, "accept", &signature(&state)).await,
+        200,
+    );
+    assert_eq!(
+        world.column(&offer, "answer_proof").await.unwrap(),
+        "staff_statement"
+    );
 }
