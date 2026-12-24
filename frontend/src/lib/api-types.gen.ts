@@ -4391,6 +4391,8 @@ export interface components {
         /** @description The schema of the document assembled by the registered candidate data providers. */
         CandidateExport: {
             ai_evaluations: components["schemas"]["ExportEvaluation"][];
+            /** @description The match scores of the candidate's applications. */
+            application_fit_evaluations: components["schemas"]["ExportFitEvaluation"][];
             application_submissions: components["schemas"]["ExportSubmission"][];
             applications: components["schemas"]["ExportApplication"][];
             candidate: components["schemas"]["ExportCandidate"];
@@ -5500,6 +5502,42 @@ export interface components {
             /** @description Signed URL valid for one hour. */
             url: string;
         };
+        ExportFitCriterion: {
+            best_recent_skill: string | null;
+            /** @description Null when the profile has no skill. */
+            best_skill: string | null;
+            /** Format: uuid */
+            criterion_id: string;
+            /** Format: int32 */
+            months_since_used: number | null;
+            name: string | null;
+            /** Format: int32 */
+            recency_factor: number;
+            /** Format: int32 */
+            similarity: number;
+        };
+        /** @description The stored match score of one application. Similarities and factors are per mille. */
+        ExportFitEvaluation: {
+            /** Format: uuid */
+            application_id: string;
+            criteria: components["schemas"]["ExportFitCriterion"][];
+            /** Format: date-time */
+            evaluated_at: string;
+            /** Format: uuid */
+            job_id: string;
+            /** Format: int32 */
+            overall_skill_sim: number;
+            /** Format: int32 */
+            recent_skill_sim: number;
+            /** Format: int32 */
+            score_100: number;
+            /**
+             * Format: int32
+             * @description Null when the job has no seniority level.
+             */
+            seniority_fit: number | null;
+            tier: components["schemas"]["FitTierName"];
+        };
         ExportMetadata: {
             /** Format: int32 */
             format_version: number;
@@ -5532,7 +5570,10 @@ export interface components {
             count: number;
             /** @description `confirmed_under_previous_address`. */
             reason: string;
-            /** @description `application_submissions`, `resume_parses` or `ai_audit_entries`. */
+            /**
+             * @description `application_submissions`, `resume_parses`, `application_fit_evaluations` or
+             *     `ai_audit_entries`.
+             */
             section: string;
         };
         ExportPeriod: {

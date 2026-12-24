@@ -678,4 +678,10 @@ async fn an_export_holds_the_file_staff_uploaded() {
     let files = export["files"].as_array().unwrap();
     assert_eq!(files.len(), 1, "{export}");
     assert_eq!(files[0]["submission_confirmed_at"], Value::Null);
+    // The portal refuses a document with a section the contract does not declare.
+    let contract: Value = serde_json::from_str(&ats_api::openapi::to_json()).unwrap();
+    let declared = &contract["components"]["schemas"]["CandidateExport"]["properties"];
+    for section in export.as_object().unwrap().keys() {
+        assert!(!declared[section].is_null(), "undeclared section {section}");
+    }
 }
