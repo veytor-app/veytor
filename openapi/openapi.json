@@ -1036,7 +1036,8 @@
           "talent_rediscovery",
           "career_site",
           "job_board",
-          "referral"
+          "referral",
+          "email"
         ],
         "type": "string"
       },
