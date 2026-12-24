@@ -3,12 +3,14 @@
 //! extraction child.
 #![cfg(target_os = "linux")]
 
+use std::io::{Read as _, Write as _};
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixListener;
 use std::os::unix::process::ExitStatusExt;
+use std::process::Stdio;
 use std::time::Duration;
 
-use ats_workers::extraction::{ChildError, Launcher, MAX_INPUT_BYTES, sandbox};
+use ats_workers::extraction::{ChildError, Launcher, MAX_INPUT_BYTES, TIME_LIMIT, sandbox};
 
 fn probe() -> Launcher {
     Launcher::new(env!("CARGO_BIN_EXE_ats-sandbox-probe"))
@@ -75,7 +77,7 @@ async fn the_child_inherits_no_environment_and_no_descriptor() {
 async fn a_child_past_a_limit_gives_nothing() {
     let allocated = ask(format!("allocate {}", 600 * 1024 * 1024)).await;
     assert!(
-        matches!(allocated, Err(ChildError::OutOfMemory)),
+        matches!(allocated, Err(ChildError::Aborted)),
         "{allocated:?}"
     );
     let spun = probe()
@@ -97,6 +99,48 @@ async fn a_child_past_a_limit_gives_nothing() {
     );
     // The launcher still works after every failure.
     assert_eq!(ask("echo again".to_owned()).await.unwrap(), "again");
+}
+
+/// A probe started without the launcher, so that nothing but its own limits can end it.
+fn orphan(argument: &str, request: &str) -> std::process::Child {
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_ats-sandbox-probe"))
+        .arg(argument)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(request.as_bytes())
+        .unwrap();
+    child
+}
+
+#[test]
+fn an_isolated_child_has_a_processor_time_limit_above_the_wall_clock_limit() {
+    let mut child = orphan("none", "announce-and-spin");
+    let mut ready = [0; 5];
+    child.stdout.take().unwrap().read_exact(&mut ready).unwrap();
+    let limits = std::fs::read_to_string(format!("/proc/{}/limits", child.id())).unwrap();
+    child.kill().unwrap();
+    child.wait().unwrap();
+
+    let cpu = limits
+        .lines()
+        .find(|line| line.starts_with("Max cpu time"))
+        .unwrap();
+    let values: Vec<&str> = cpu.split_whitespace().skip(3).take(2).collect();
+    let expected = sandbox::CPU_SECONDS.to_string();
+    assert_eq!(values, [expected.as_str(), expected.as_str()]);
+    assert!(sandbox::CPU_SECONDS > TIME_LIMIT.as_secs());
+}
+
+#[test]
+fn a_looping_child_ends_without_its_parent() {
+    let status = orphan("short-cpu", "spin").wait().unwrap();
+    assert_eq!(status.signal(), Some(libc::SIGKILL), "{status:?}");
 }
 
 #[test]

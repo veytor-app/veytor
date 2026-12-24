@@ -81,22 +81,26 @@ impl TextExtractor for SandboxExtractor {
                 Ok(Err(ExtractError::TooLarge)) => ParseFailureCode::TooLarge,
                 Ok(Err(ExtractError::NoTextLayer)) => ParseFailureCode::NoTextLayer,
                 Ok(Err(ExtractError::NoText)) => ParseFailureCode::NoText,
-                Err(
-                    ChildError::TimedOut
-                    | ChildError::OutOfMemory
-                    | ChildError::InputTooLarge
-                    | ChildError::OutputTooLarge,
-                ) => ParseFailureCode::TooLarge,
-                Err(ChildError::Failed(_) | ChildError::InvalidAnswer) => {
-                    ParseFailureCode::Unreadable
-                }
-                Err(ChildError::NotIsolated | ChildError::Start(_)) => {
-                    tracing::error!("the extraction process cannot run on this host");
-                    return Err(ExtractionFailure::Operator);
-                }
+                Err(error) => child_failure(&error)?,
             };
             Err(ExtractionFailure::Document(code))
         })
+    }
+}
+
+/// What a child that gave no result means: a code when the document is the cause, and a job
+/// error, which is retried, when the host is. No log line carries document content.
+fn child_failure(error: &ChildError) -> Result<ParseFailureCode, ExtractionFailure> {
+    match error {
+        ChildError::TimedOut
+        | ChildError::Aborted
+        | ChildError::InputTooLarge
+        | ChildError::OutputTooLarge => Ok(ParseFailureCode::TooLarge),
+        ChildError::Failed(_) | ChildError::InvalidAnswer => Ok(ParseFailureCode::Unreadable),
+        ChildError::NotIsolated | ChildError::Start(_) => {
+            tracing::error!(%error, "the extraction process cannot run on this host");
+            Err(ExtractionFailure::Operator)
+        }
     }
 }
 
@@ -232,5 +236,32 @@ impl ResumeWorkers {
     /// The producers, for the request handlers.
     pub fn queues(&self) -> &ResumeQueues {
         &self.queues
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_child_error_has_an_outcome() {
+        let too_large = Ok(ParseFailureCode::TooLarge);
+        let unreadable = Ok(ParseFailureCode::Unreadable);
+        let host = Err(ExtractionFailure::Operator);
+        for (error, outcome) in [
+            (ChildError::TimedOut, too_large),
+            (ChildError::Aborted, too_large),
+            (ChildError::InputTooLarge, too_large),
+            (ChildError::OutputTooLarge, too_large),
+            (
+                ChildError::Failed(std::process::ExitStatus::default()),
+                unreadable,
+            ),
+            (ChildError::InvalidAnswer, unreadable),
+            (ChildError::NotIsolated, host),
+            (ChildError::Start(std::io::Error::other("test")), host),
+        ] {
+            assert_eq!(child_failure(&error), outcome, "{error}");
+        }
     }
 }
