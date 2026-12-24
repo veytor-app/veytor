@@ -30,6 +30,8 @@ pub(super) struct GlyphShape {
     pub(super) disagrees: bool,
     /// Its paint is not the page's and is not read, so contrast is not judged.
     pub(super) unread: bool,
+    /// Its advance is not known, so neither is where it and what follows it lie.
+    pub(super) unplaced: bool,
     pub(super) limits: Vec<HiddenTextLimit>,
 }
 
@@ -44,6 +46,8 @@ enum Program {
 pub(super) struct Font {
     /// A composite font: two bytes a code.
     composite: bool,
+    /// Whether a code of the font may differ from the CID it stands for.
+    coded: bool,
     to_unicode: HashMap<u32, String>,
     /// For a simple font, the glyph name of each code and its characters.
     names: HashMap<u32, (Option<Vec<u8>>, Option<String>)>,
@@ -115,6 +119,7 @@ impl Font {
         let composite = subtype == Some(b"Type0");
         let mut font = Self {
             composite,
+            coded: false,
             to_unicode: HashMap::new(),
             names: HashMap::new(),
             widths: HashMap::new(),
@@ -148,6 +153,13 @@ impl Font {
         }
 
         if composite {
+            // Only under the identity maps is a code its CID.
+            font.coded = !matches!(
+                get(dictionary, b"Encoding")
+                    .as_ref()
+                    .and_then(|encoding| encoding.as_name().ok()),
+                Some(b"Identity-H" | b"Identity-V")
+            );
             font.read_composite(document, budget, described)?;
         } else {
             let embedded = descriptor
@@ -183,6 +195,7 @@ impl Font {
         }
         // `c [w1 w2 ...]` or `first last w`.
         let widths = get(b"W")
+            .filter(|_| !self.coded)
             .and_then(|w| w.as_array().ok())
             .map_or(&[][..], Vec::as_slice);
         let mut rest = widths.iter().filter_map(|w| resolve(document, w));
@@ -426,7 +439,9 @@ impl Font {
     }
 
     fn composite_glyph(&self, code: u32) -> GlyphShape {
+        // A code that is not a CID names no glyph here, so nothing is judged against one.
         let gid = match &self.cid_to_gid {
+            _ if self.coded => None,
             Some(map) => map.get(code as usize).copied(),
             None => u16::try_from(code).ok(),
         };
@@ -453,8 +468,12 @@ impl Font {
         let shown = own
             .and_then(|own| own.first().copied())
             .or_else(|| text.chars().next());
-        let outline = shown.and_then(|character| self.outline(Some((code, gid)), None, character));
-        self.shape(code, &text, disagrees, limits, outline)
+        let outline = shown
+            .filter(|_| !self.coded)
+            .and_then(|character| self.outline(Some((code, gid)), None, character));
+        let mut shape = self.shape(code, &text, disagrees, limits, outline);
+        shape.unplaced = self.coded;
+        shape
     }
 
     fn shape(
@@ -476,6 +495,7 @@ impl Font {
             outline_height: outline.flatten().filter(|_| text.chars().all(has_x_height)),
             disagrees,
             unread: false,
+            unplaced: false,
             limits,
         }
     }
