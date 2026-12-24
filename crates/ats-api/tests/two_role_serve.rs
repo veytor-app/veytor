@@ -13,8 +13,8 @@ use ats_core::auth::bootstrap::{BootstrapInput, bootstrap};
 use ats_core::auth::password::Argon2Passwords;
 use ats_core::privacy::jobs as privacy;
 use ats_core::queue::{
-    MessageDeliveryInput, PARSE_RESUME_QUEUE, PURGE_AI_DERIVED_QUEUE, ParseResumeInput,
-    PurgeAiDerivedInput, ScreeningTurnInput, StageEntryInput,
+    MessageDeliveryInput, OfferEmailInput, PARSE_RESUME_QUEUE, PURGE_AI_DERIVED_QUEUE,
+    ParseResumeInput, PurgeAiDerivedInput, ScreeningTurnInput, StageEntryInput,
 };
 use ats_core::secret::Secret;
 use ats_core::testing::{self, TestDatabase};
@@ -73,6 +73,13 @@ fn queue_inputs() -> BTreeMap<&'static str, Value> {
                 session_id: id,
                 turn: 1,
                 trigger_message_id: id,
+            })),
+        ),
+        (
+            ats_workers::offers::EMAIL_JOB,
+            value(serde_json::to_value(OfferEmailInput {
+                organization_id: org,
+                email_id: id,
             })),
         ),
         (
@@ -226,6 +233,7 @@ async fn serve_runs_the_job_workers_with_the_documented_two_role_grants() {
         "DATABASE_URL" => Some(api.url(&test_db)),
         "IDENTITY_DIGEST_KEY" => Some(testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
         "PIPELINE_CURSOR_KEY" => Some(testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
+        "OFFER_LINK_KEY" => Some(testing::TEST_OFFER_LINK_KEY.to_owned()),
         "VEYTOR_MIGRATE_ON_START" => Some("false".to_owned()),
         "PUBLIC_ORIGIN" => Some(ORIGIN.to_owned()),
         "EMAIL_BACKEND" => Some("smtp".to_owned()),
