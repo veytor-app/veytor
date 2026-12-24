@@ -107,12 +107,15 @@ function EndpointRow({
   const queryClient = useQueryClient();
   const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
   const [showLog, setShowLog] = useState(false);
+  // Offline, fail at once: a paused write would be sent on reconnect, even after the page was left.
   const toggle = useMutation({
     mutationFn: (enabled: boolean) => updateWebhookEndpoint(queryClient, endpoint.id, { enabled }),
+    networkMode: "always",
   });
   const test = useMutation({
     mutationFn: () => sendWebhookTest(queryClient, endpoint.id),
     onSuccess: () => setShowLog(true),
+    networkMode: "always",
   });
   const failed = toggle.error ?? test.error;
   const rotate = () => {

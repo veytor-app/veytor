@@ -24,6 +24,7 @@ pub mod llm_credentials;
 pub(crate) mod masking;
 pub mod mcp_keys;
 pub mod messaging_accounts;
+pub mod offer_page;
 pub mod offers;
 pub mod organization;
 pub mod password_reset;

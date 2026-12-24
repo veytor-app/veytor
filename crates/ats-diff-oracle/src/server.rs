@@ -46,6 +46,10 @@ impl Binary {
                 "PIPELINE_CURSOR_KEY",
                 "ERERERERERERERERERERERERERERERERERERERERERE",
             )
+            .env(
+                "OFFER_LINK_KEY",
+                "IiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiI",
+            )
             // 32 bytes, base64: the key of ADR 0010 section 2, the same for both editions.
             .env(
                 "IDENTITY_DIGEST_KEY",

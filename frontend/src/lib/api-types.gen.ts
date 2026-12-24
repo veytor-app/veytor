@@ -1753,7 +1753,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Offer sending contract preview. Requires offers.manage. */
+        /** @description Issue a new link and email it; every older link stops. Requires offers.manage. */
         post: operations["resendOffer"];
         delete?: never;
         options?: never;
@@ -1770,7 +1770,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Offer sending contract preview. Requires offers.manage. */
+        /** @description Send an approved offer to the candidate. Requires offers.manage. */
         post: operations["sendOffer"];
         delete?: never;
         options?: never;
@@ -1787,7 +1787,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Offer sending contract preview. Requires offers.manage and a signed-in user: an API key is refused. */
+        /** @description Get a link to hand to the candidate; every older link stops. Requires offers.manage and a signed-in user: an API key is refused. */
         post: operations["shareOffer"];
         delete?: never;
         options?: never;
@@ -2604,7 +2604,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Candidate offer page contract preview. Public, with the link's token. A phone-bound offer also needs the proof grant. */
+        /** @description The offer of the link's token. Public. A phone-bound offer also needs the proof grant. */
         get: operations["getCurrentOffer"];
         put?: never;
         post?: never;
@@ -6505,6 +6505,8 @@ export interface components {
             created_at: string;
             created_by: components["schemas"]["CreatedByBody"];
             currency: string | null;
+            /** @description The candidate's emails about the offer. */
+            deliveries: components["schemas"]["OfferDelivery"][];
             /** Format: date-time */
             expires_at: string | null;
             /** Format: int32 */
@@ -6517,6 +6519,7 @@ export interface components {
             job_opening_id: string;
             letter_body: string | null;
             letter_sha256: string | null;
+            link_delivery: null | components["schemas"]["OfferLinkDelivery"];
             pay_findings: components["schemas"]["OfferPayFinding"][];
             recipient: components["schemas"]["OfferRecipient"];
             rendered_letter: string | null;
@@ -17224,13 +17227,22 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Success. Every older link has stopped. */
+            /** @description The offer, in sent_to_candidate. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["Offer"];
+                };
+            };
+            /** @description Malformed request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
             /** @description Unauthenticated. */
@@ -17251,7 +17263,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Not found. */
+            /** @description Outside the caller's scope. */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -17260,7 +17272,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Offer-state-conflict. */
+            /** @description offer-state-conflict or job-state-conflict. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -17278,7 +17290,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Validation failed. */
+            /** @description Invalid fields. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -17296,7 +17308,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Retryable: service unavailable. */
+            /** @description Retryable lock timeout. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -17332,6 +17344,15 @@ export interface operations {
                     "application/json": components["schemas"]["Offer"];
                 };
             };
+            /** @description Malformed request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
             /** @description Unauthenticated. */
             401: {
                 headers: {
@@ -17350,7 +17371,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Not found. */
+            /** @description Outside the caller's scope. */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -17359,7 +17380,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Offer-state-conflict or job-state-conflict. */
+            /** @description offer-state-conflict or job-state-conflict. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -17377,7 +17398,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Validation failed. */
+            /** @description Invalid fields. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -17395,7 +17416,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Retryable: service unavailable. */
+            /** @description Retryable lock timeout. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -17433,6 +17454,15 @@ export interface operations {
                     "application/json": components["schemas"]["SharedOffer"];
                 };
             };
+            /** @description Malformed request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
             /** @description Unauthenticated. */
             401: {
                 headers: {
@@ -17451,7 +17481,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Not found. */
+            /** @description Outside the caller's scope. */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -17460,7 +17490,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Offer-state-conflict or offer-contact-unavailable. */
+            /** @description offer-state-conflict or offer-contact-unavailable. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -17478,7 +17508,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Validation failed. */
+            /** @description Invalid fields. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -17496,7 +17526,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Retryable: service unavailable. */
+            /** @description Retryable lock timeout. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -20477,6 +20507,8 @@ export interface operations {
             /** @description The offer, or its expired state. */
             200: {
                 headers: {
+                    /** @description no-store */
+                    "Cache-Control"?: string;
                     [name: string]: unknown;
                 };
                 content: {

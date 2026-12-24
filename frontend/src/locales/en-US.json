@@ -432,16 +432,95 @@
           },
           "location": {
             "subdivision_required": "Choose a state for the work location."
+          },
+          "age": {
+            "preference": "Remove the preference about age."
+          },
+          "sex": {
+            "preference": "Remove the preference about sex or gender."
+          },
+          "citizenship": {
+            "requirement": "Check the citizenship requirement."
+          },
+          "knockout": {
+            "disability": "Do not ask about disability before an offer."
           }
         },
         "eu": {
           "pay": {
             "range_required": "Add a salary range."
+          },
+          "age": {
+            "preference": "Remove the preference about age."
+          },
+          "origin": {
+            "nationality": "Check the nationality requirement."
           }
         },
         "br": {
           "pay": {
             "range_recommended": "Consider including a salary range."
+          },
+          "appearance": {
+            "good_appearance": "Remove the requirement about appearance."
+          },
+          "sex": {
+            "military_certificate": "Check the military service certificate requirement, which can exclude by sex."
+          },
+          "origin": {
+            "nationality": "Check the nationality requirement."
+          }
+        },
+        "generic": {
+          "sex": {
+            "preference": "Remove the preference for one sex or gender."
+          },
+          "age": {
+            "limit": "Remove the age limit.",
+            "range": "Check whether this age range is needed.",
+            "youth_preference": "Check wording that favors younger people.",
+            "digital_native": "Describe the digital skills, not “digital native”.",
+            "recent_graduate": "Check whether only recent graduates can apply."
+          },
+          "pregnancy": {
+            "exclusion": "Remove the condition about pregnancy.",
+            "test": "Remove the pregnancy test requirement."
+          },
+          "family": {
+            "children": "Remove the condition about children."
+          },
+          "marital": {
+            "status": "Remove the condition about marital status."
+          },
+          "religion": {
+            "preference": "Remove the preference about religion."
+          },
+          "race": {
+            "preference": "Remove the preference about race or color."
+          },
+          "origin": {
+            "exclusion": "Remove the exclusion by national origin.",
+            "native_speaker": "State the language level needed, not “native speaker”."
+          },
+          "disability": {
+            "exclusion": "Remove the exclusion of people with disabilities."
+          },
+          "orientation": {
+            "preference": "Remove the preference about sexual orientation."
+          },
+          "knockout": {
+            "pregnancy": "Do not ask about pregnancy.",
+            "children": "Do not ask about children.",
+            "marital_status": "Do not ask about marital status.",
+            "sex": "Do not ask about sex or gender.",
+            "age": "Do not ask about age.",
+            "age_bound": "Check whether this minimum or maximum age question is allowed.",
+            "religion": "Do not ask about religion.",
+            "race": "Do not ask about race or color.",
+            "origin": "Do not ask about national origin.",
+            "nationality": "Check whether this nationality question is allowed.",
+            "sexual_orientation": "Do not ask about sexual orientation.",
+            "disability": "Check whether this disability question is allowed."
           }
         }
       },
@@ -1516,7 +1595,8 @@
         "remove": "Remove"
       }
     },
-    "authenticityWarning": "Resume authenticity warning. Review it yourself."
+    "authenticityWarning": "Resume authenticity warning. Review it yourself.",
+    "underAnHour": "less than an hour ago"
   },
   "interviews": {
     "description": "The scorecards you are asked to fill in, and the ones you submitted.",
