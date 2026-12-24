@@ -544,6 +544,23 @@ fn pipeline_plans(
             Some(json!({"document_id": "00000000-0000-0000-0000-000000000000"})),
             UnitPermission::CandidatesManage,
         ),
+        ("post", "/v1/business-units/{business_unit_id}/inbound-email") => (
+            "POST",
+            "/inbound-email".to_owned(),
+            None,
+            UnitPermission::CandidatesManage,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents/{document_id}/review",
+        ) => (
+            "POST",
+            format!(
+                "/candidates/{candidate}/documents/00000000-0000-0000-0000-000000000000/review"
+            ),
+            Some(json!({"decision": "reject"})),
+            UnitPermission::CandidatesManage,
+        ),
         ("get", "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents") => (
             "GET",
             format!("/candidates/{candidate}/documents"),
@@ -1066,6 +1083,17 @@ fn plans(
         ("get", "/v1/business-units/{business_unit_id}/members") => {
             per_foreign("GET", "/members", None)
         }
+        ("post", "/v1/business-units/{business_unit_id}/inbound-email") => {
+            per_foreign("POST", "/inbound-email", None)
+        }
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents/{document_id}/review",
+        ) => per_candidate(
+            "POST",
+            "/documents/00000000-0000-0000-0000-000000000000/review",
+            Some(json!({ "decision": "reject" })),
+        ),
         ("get", "/v1/business-units/{business_unit_id}/candidates") => {
             let mut plans = per_foreign("GET", "/candidates", None);
             plans.push(Plan::foreign(

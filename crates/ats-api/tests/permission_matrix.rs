@@ -1115,6 +1115,21 @@ fn requirement(
             "/v1/business-units/{u}/candidates/{c}/resume-parses",
             Some(json!({"document_id": "00000000-0000-0000-0000-000000000000"})),
         ),
+        ("post", "/v1/business-units/{business_unit_id}/inbound-email") => (
+            Unit(UnitPermission::CandidatesManage),
+            "POST",
+            "/v1/business-units/{u}/inbound-email",
+            None,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents/{document_id}/review",
+        ) => (
+            Unit(UnitPermission::CandidatesManage),
+            "POST",
+            "/v1/business-units/{u}/candidates/{c}/documents/00000000-0000-0000-0000-000000000000/review",
+            Some(json!({"decision": "reject"})),
+        ),
         ("get", "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents") => (
             Unit(UnitPermission::CandidatesRead),
             "GET",

@@ -745,7 +745,12 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Resume matching contract preview. User session only. Requires candidates.manage, and applications.manage when the accept creates an application. */
+        /**
+         * Accept or reject a resume that waits for review.
+         * @description Requires `candidates.manage` and a signed-in user: an API key gets `403`. Accepting a mailed-in
+         *     document whose message named a job also creates the application, which requires
+         *     `applications.manage`, or links the one the candidate has.
+         */
         post: operations["reviewCandidateDocument"];
         delete?: never;
         options?: never;
@@ -1047,7 +1052,12 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Resume matching contract preview. Requires candidates.manage, or the unit's inbound relay key. */
+        /**
+         * Receive a mailed-in message.
+         * @description For the unit's inbound relay key, or a caller with `candidates.manage`. Every attached resume
+         *     waits for a person's review, and no application is created. The relay key's message must carry
+         *     its server's `Authentication-Results` as the first header field, with an aligned DMARC pass.
+         */
         post: operations["receiveInboundEmail"];
         delete?: never;
         options?: never;
@@ -3662,6 +3672,8 @@ export interface components {
             grant: components["schemas"]["ApiKeyGrantBody"];
             /** Format: uuid */
             id: string;
+            /** @description The unit's inbound relay key: it can post mailed-in messages and nothing else. */
+            inbound_email_relay: boolean;
             /**
              * Format: date-time
              * @description Recorded at most once per minute; `null` until the key is first used.
@@ -4226,6 +4238,7 @@ export interface components {
             format: string;
             /** Format: date-time */
             generated_at: string;
+            inbound_email_receipts: components["schemas"]["ExportInboundEmail"][];
             /** @description The offers sent to the candidate's current contact. */
             offers: components["schemas"]["ExportOffer"][];
             /** @description Present only when `offers_status` is `partial`. */
@@ -4773,6 +4786,12 @@ export interface components {
             expires_at?: string | null;
             grant: components["schemas"]["CreateApiKeyGrant"];
             /**
+             * @description Makes this the unit's inbound relay key, which holds no permission and reaches only
+             *     `POST …/inbound-email`. Needs a business unit grant; one unit has at most one that is not
+             *     revoked.
+             */
+            inbound_email_relay?: boolean;
+            /**
              * @description 1 to 80 characters after trimming, unique among the organization's keys that are not
              *     revoked.
              */
@@ -5300,6 +5319,22 @@ export interface components {
             /** @description Signed URL valid for one hour. */
             url: string;
         };
+        /** @description One mailed-in message stored for the candidate. */
+        ExportInboundEmail: {
+            /** @description Whether this message created the candidate. */
+            candidate_created: boolean;
+            /** Format: date-time */
+            created_at: string;
+            document_ids: string[];
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: uuid
+             * @description The job the message's address was for.
+             */
+            job_id: string | null;
+            sender_authentication: null | components["schemas"]["SenderAuthentication"];
+        };
         ExportMetadata: {
             /** Format: int32 */
             format_version: number;
@@ -5332,7 +5367,7 @@ export interface components {
             count: number;
             /** @description `confirmed_under_previous_address`. */
             reason: string;
-            /** @description `application_submissions`, `resume_parses` or `ai_audit_entries`. */
+            /** @description `application_submissions`, `candidate_documents`, `resume_parses` or `ai_audit_entries`. */
             section: string;
         };
         ExportPeriod: {
@@ -11803,6 +11838,15 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description Malformed request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
             /** @description Unauthenticated. */
             401: {
                 headers: {
@@ -13321,7 +13365,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Job-state-conflict or pipeline-not-ready. */
+            /** @description Job-state-conflict, pipeline-not-ready, or a different message under this Message-ID. */
             409: {
                 headers: {
                     [name: string]: unknown;
