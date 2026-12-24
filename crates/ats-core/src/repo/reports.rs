@@ -19,7 +19,8 @@ use crate::repo::ai_audit::read_row;
 use crate::repo::{from_micros, micros, tenant_sql};
 use crate::tenancy::TenantTx;
 
-/// The privacy requests created in the period, oldest first.
+/// The privacy requests created in the period, oldest first. A portal download that has not
+/// finished is not one the organization has to act on, so neither report counts it.
 const REQUEST_REGISTER: &str = "\
 SELECT id, business_unit_id, candidate_id, kind, status, resolution, requested_by,
        ai_audit_entry_id,
@@ -31,6 +32,7 @@ WHERE /*tenant*/organization_id = $1
   AND ($2::uuid IS NULL OR business_unit_id = $2)
   AND created_at >= to_timestamp($3::float8 / 1000000)
   AND created_at < to_timestamp($4::float8 / 1000000)
+  AND (status <> 'open' OR origin IS DISTINCT FROM 'portal_export')
 ORDER BY privacy_requests.created_at, id";
 
 /// How the requests created in the period met their deadline, per kind. A request is on time
@@ -54,6 +56,7 @@ WHERE /*tenant*/organization_id = $1
   AND ($2::uuid IS NULL OR business_unit_id = $2)
   AND created_at >= to_timestamp($3::float8 / 1000000)
   AND created_at < to_timestamp($4::float8 / 1000000)
+  AND (status <> 'open' OR origin IS DISTINCT FROM 'portal_export')
 GROUP BY kind
 ORDER BY kind";
 

@@ -324,7 +324,7 @@ async fn both_exports_include_every_section_and_record_a_completed_request() {
     let path = format!("/v1/business-units/{}/candidates/{id}/export", org.unit);
     let staff = call(&app.router, "POST", &path, &org.owner_token, None).await;
     assert_eq!(staff.status, 200, "{}", staff.text);
-    for response in [portal, staff] {
+    for (response, lists_itself) in [(portal, false), (staff, true)] {
         let exported = response.json();
         assert_eq!(exported["format"], "talvoro.candidate-export");
         assert_eq!(exported["version"], 1);
@@ -354,11 +354,13 @@ async fn both_exports_include_every_section_and_record_a_completed_request() {
                 .iter()
                 .any(|request| request["id"] == review.json()["id"])
         );
-        // The document is sent before its own request completes.
-        assert!(
+        // The document is sent before its own request completes. A staff export lists it as
+        // open; the candidate's own unfinished download is not listed.
+        assert_eq!(
             requests
                 .iter()
-                .any(|request| request["kind"] == "export" && request["status"] == "open")
+                .any(|request| request["kind"] == "export" && request["status"] == "open"),
+            lists_itself
         );
         assert_eq!(exported["files"], json!([]));
         assert!(!response.text.contains("other-candidate@example.com"));

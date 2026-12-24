@@ -11,6 +11,7 @@ use ats_core::auth::sessions::{self, StaffPrincipal};
 use ats_core::country_packs::Purpose;
 use ats_core::email::RecordingEmailSender;
 use ats_core::ids::{CandidateId, UserId};
+use ats_core::portal::PortalPrincipal;
 use ats_core::privacy::ExportAudience;
 use ats_core::privacy::audit::Actor;
 use ats_core::privacy::consents::ConsentAction;
@@ -18,6 +19,7 @@ use ats_core::privacy::erasure::{Erasure, Requester};
 use ats_core::privacy::export::{self, Caller, Export, ExportError, ExportFor};
 use ats_core::privacy::registry::{CandidateRef, ExportContext, PrivacyError};
 use ats_core::repo;
+use ats_core::repo::reports;
 use ats_core::tenancy::TenantTx;
 use ats_core::testing;
 use ats_core::testing::ai_feature::{self, ScoreOutcome, ScoringFeature, append_consent};
@@ -26,6 +28,7 @@ use axum::http::Request;
 use common::portal::{create_candidate, insert_portal_session, portal_call, portal_request};
 use common::team::{Org, org, public_post, recorded_token};
 use common::{AuthApp, PEER, TestResponse, call, session_request};
+use futures_util::TryStreamExt as _;
 use http_body_util::BodyExt as _;
 use serde_json::{Value, json};
 use tower::ServiceExt as _;
@@ -42,7 +45,10 @@ struct World {
     admin_principal: StaffPrincipal,
     id: CandidateId,
     cookie: String,
+    portal_principal: PortalPrincipal,
 }
+
+const PHONE: &str = "+14155550100";
 
 const ADMIN_EMAIL: &str = "admin@example.com";
 
@@ -64,7 +70,8 @@ async fn world(entries: usize) -> World {
         &app,
         &org.owner_token,
         org.unit,
-        json!({ "full_name": "Ana Example", "email": "ana@example.com", "country_code": "BR" }),
+        json!({ "full_name": "Ana Example", "email": "ana@example.com", "phone": PHONE,
+                "country_code": "BR" }),
     )
     .await;
     assert_eq!(created.status, 201, "{}", created.text);
@@ -78,7 +85,17 @@ async fn world(entries: usize) -> World {
         app.clock.now(),
     )
     .await;
+    let portal_principal = ats_core::portal::sessions::authenticate(
+        &app.pool,
+        &testing::digest_keys(),
+        &portal,
+        app.clock.as_ref(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
     let world = World {
+        portal_principal,
         admin_token: token.cookie_value().to_owned(),
         cookie: portal.cookie_value().to_owned(),
         app,
@@ -594,15 +611,40 @@ impl World {
         (export, audience)
     }
 
+    async fn begin_portal(&self) -> (Export, ExportAudience) {
+        let audience = ExportAudience::Candidate(self.portal_principal.clone());
+        let keys = testing::digest_keys();
+        let mut tx = testing::tenant_tx(&self.app.pool, self.org.id).await;
+        let (export, _) = export::begin(
+            &mut tx,
+            &self.reference(),
+            &self.caller(&audience),
+            ExportFor::NewRequest,
+            &ExportContext {
+                keys: &keys,
+                store: None,
+                clock: self.app.clock.as_ref(),
+                white_label_rpo: false,
+            },
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        (export, audience)
+    }
+
     fn caller<'a>(&self, audience: &'a ExportAudience) -> Caller<'a> {
         Caller {
             audience,
-            actor: Actor::User(self.admin),
+            actor: match audience {
+                ExportAudience::Candidate(_) => Actor::Candidate(self.id),
+                ExportAudience::Staff(_) => Actor::User(self.admin),
+            },
             trace_id: None,
         }
     }
 
-    /// One later transaction of a staff export, left open with its locks.
+    /// One later transaction of an export, left open with its locks.
     async fn step(
         &self,
         boundary: Boundary,
@@ -856,5 +898,235 @@ async fn paused_downloads_leave_the_portal_open() {
     assert_eq!(me.status, 200, "{}", me.text);
     for download in paused {
         download.finish().await;
+    }
+}
+
+/// A portal sign-out and a portal export wait for each other at a page and at the finalization.
+#[tokio::test]
+async fn a_portal_sign_out_and_a_portal_export_wait_for_each_other() {
+    for boundary in [Boundary::Page, Boundary::Finalization] {
+        let w = world(1).await;
+        let (export, audience) = w.begin_portal().await;
+        let (tx, pid, result) = w.step(boundary, &export, &audience).await;
+        result.unwrap();
+        let mut sign_out = std::pin::pin!(ats_core::portal::sessions::end(
+            &w.app.pool,
+            &w.portal_principal
+        ));
+        tokio::select! {
+            _ = &mut sign_out => panic!("the sign-out did not wait at {boundary:?}"),
+            () = testing::until_someone_waits_on(&w.app.pool, pid) => {}
+        }
+        tx.commit().await.unwrap();
+        assert!(sign_out.await.unwrap());
+
+        let w = world(1).await;
+        let (export, audience) = w.begin_portal().await;
+        let mut held = testing::tenant_tx(&w.app.pool, w.org.id).await;
+        let pid = testing::backend_pid(&mut held).await;
+        let ended = repo::portal::delete_session(
+            &mut held,
+            w.org.unit,
+            w.id,
+            w.portal_principal.session_id,
+        )
+        .await
+        .unwrap();
+        assert!(ended);
+        let mut step = std::pin::pin!(w.step(boundary, &export, &audience));
+        tokio::select! {
+            _ = &mut step => panic!("{boundary:?} did not wait for the sign-out"),
+            () = testing::until_someone_waits_on(&w.app.pool, pid) => {}
+        }
+        held.commit().await.unwrap();
+        let (tx, _, result) = step.await;
+        drop(tx);
+        assert!(
+            matches!(result, Err(ExportError::SessionEnded)),
+            "{result:?}"
+        );
+        assert_eq!(w.audited("export.generated").await, 0);
+    }
+}
+
+impl World {
+    /// A second portal session of the same candidate.
+    async fn other_session(&self) -> String {
+        let (_, token) = insert_portal_session(
+            &self.app.pool,
+            self.org.id,
+            self.org.unit,
+            self.id,
+            "second-session@example.com",
+            self.app.clock.now(),
+        )
+        .await;
+        token.cookie_value().to_owned()
+    }
+
+    async fn confirm(&self, cookie: &str, request: &str) -> TestResponse {
+        portal_call(
+            &self.app.router,
+            "POST",
+            &format!("/v1/portal/requests/{request}/confirm"),
+            cookie,
+            Some(json!({ "confirm": true })),
+        )
+        .await
+    }
+
+    async fn export_waiting_for_confirmation(&self) -> String {
+        let id = uuid::Uuid::new_v4().to_string();
+        let now = self.app.clock.now();
+        self.sql(&format!(
+            "INSERT INTO privacy_requests
+                 (id, organization_id, business_unit_id, candidate_id, kind, status,
+                  requested_by, created_at, due_at)
+             VALUES ('{id}', '{}', '{}', '{}', 'export', 'awaiting_identity_check',
+                     'candidate', '{now}', '{now}')",
+            self.org.id, self.org.unit, self.id
+        ))
+        .await;
+        id
+    }
+
+    /// Files an export in a new phone session.
+    async fn file_by_phone(&self) -> TestResponse {
+        let (session, token) = testing::insert_phone_portal_session(
+            &self.app.pool,
+            self.org.id,
+            self.org.unit,
+            self.id,
+            "phone-session@example.com",
+            self.app.clock.now(),
+        )
+        .await;
+        self.sql(&format!(
+            "UPDATE portal_sessions SET proof_method = 'phone_code', proof_issue_seq = 1
+             WHERE id = '{session}'"
+        ))
+        .await;
+        portal_call(
+            &self.app.router,
+            "POST",
+            "/v1/portal/requests",
+            token.cookie_value(),
+            Some(json!({ "kind": "export", "session_reference": session.to_string() })),
+        )
+        .await
+    }
+
+    /// The export requests of the register, and of the adherence report.
+    async fn reported(&self) -> (usize, u64) {
+        let window = reports::Window {
+            from: "2000-01-01T00:00:00Z".parse().unwrap(),
+            to: "2100-01-01T00:00:00Z".parse().unwrap(),
+            unit: None,
+        };
+        let mut tx = testing::tenant_tx(&self.app.pool, self.org.id).await;
+        let register: Vec<_> = reports::request_register(window)
+            .fetch(&mut tx)
+            .try_collect()
+            .await
+            .unwrap();
+        let adherence: Vec<_> = reports::request_adherence(window, self.app.clock.now())
+            .fetch(&mut tx)
+            .try_collect()
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        (
+            register.iter().filter(|row| row.kind == "export").count(),
+            adherence
+                .iter()
+                .filter(|row| row.kind == "export")
+                .map(|row| row.total)
+                .sum(),
+        )
+    }
+}
+
+#[tokio::test]
+async fn a_second_session_never_reaches_the_first_sessions_export() {
+    let w = world(1).await;
+    let confirmed = w.export_waiting_for_confirmation().await;
+    w.portal_download().await.next().await;
+    w.confirm_download(&confirmed).await.next().await;
+    let other = w.other_session().await;
+    let download = || portal_request("GET", "/v1/portal/export", Some(&other), None, PEER);
+
+    w.open(download()).await.finish().await;
+    assert_eq!(w.requests().await.len(), 3);
+    let refused = w.confirm(&other, &confirmed).await;
+    assert_eq!(refused.status, 409, "{}", refused.text);
+
+    w.portal_download().await.finish().await;
+    w.confirm_download(&confirmed).await.finish().await;
+    let third = w.other_session().await;
+    let third_download = portal_request("GET", "/v1/portal/export", Some(&third), None, PEER);
+    w.open(third_download).await.finish().await;
+    assert_eq!(w.requests().await.len(), 4);
+    let refused = w.confirm(&third, &confirmed).await;
+    assert_eq!(refused.status, 409, "{}", refused.text);
+    assert_eq!(w.audited("export.redelivered").await, 0);
+}
+
+#[tokio::test]
+async fn an_unfinished_portal_download_is_in_no_list_or_report_and_swallows_no_filing() {
+    let w = world(1).await;
+    w.portal_download().await.next().await;
+    assert_eq!(w.reported().await, (0, 0));
+    let me = portal_call(&w.app.router, "GET", "/v1/portal/me", &w.cookie, None).await;
+    assert_eq!(me.json()["requests"], json!([]));
+
+    let filed = w.file_by_phone().await;
+    assert_eq!(filed.status, 201, "{}", filed.text);
+    assert_eq!(filed.json()["status"], "awaiting_identity_check");
+
+    w.portal_download().await.finish().await;
+    assert_eq!(w.reported().await, (2, 2));
+}
+
+#[tokio::test]
+async fn a_phone_filing_does_not_reuse_an_unfinished_staff_export() {
+    let w = world(1).await;
+    w.staff_download(None).await.next().await;
+    let filed = w.file_by_phone().await;
+    assert_eq!(filed.status, 201, "{}", filed.text);
+    assert_eq!(filed.json()["status"], "awaiting_identity_check");
+
+    // One that staff recorded waits for the organization, so it answers the next filing.
+    w.sql("DELETE FROM privacy_requests WHERE status = 'awaiting_identity_check'")
+        .await;
+    w.sql("UPDATE privacy_requests SET received_via = 'letter'")
+        .await;
+    let again = w.file_by_phone().await;
+    assert_eq!(again.status, 200, "{}", again.text);
+    assert_eq!(again.json()["status"], "open");
+}
+
+#[tokio::test]
+async fn an_export_is_completed_and_audited_at_the_time_it_ends() {
+    let w = world(1).await;
+    for action in ["export.generated", "export.redelivered"] {
+        let mut download = w.portal_download().await;
+        download.next().await;
+        w.app.clock.advance(std::time::Duration::from_secs(600));
+        let ended = w.app.clock.now();
+        download.finish().await;
+        let stored = &w.requests().await[0];
+        if action == "export.generated" {
+            let completed: jiff::Timestamp =
+                stored["completed_at"].as_str().unwrap().parse().unwrap();
+            assert_eq!(completed.as_microsecond(), ended.as_microsecond());
+        }
+        let audited = testing::snapshot(&w.app.pool, "audit_logs")
+            .await
+            .iter()
+            .map(|row| serde_json::from_str::<Value>(row).unwrap())
+            .find(|row| row["action"] == action)
+            .unwrap();
+        let at: jiff::Timestamp = audited["occurred_at"].as_str().unwrap().parse().unwrap();
+        assert_eq!(at.as_microsecond(), ended.as_microsecond(), "{action}");
     }
 }
