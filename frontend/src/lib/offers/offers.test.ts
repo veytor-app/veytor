@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import { ApiError } from "@/lib/api-client";
+import ptBR from "@/locales/pt-BR.json";
 
 import { offerErrorKey } from "./errors";
 import { type OfferForm, offerBody, offerPatch } from "./form";
-import { letterBlocks, previewLetter } from "./letter";
+import { letterBlocks, missingTerms, previewLetter } from "./letter";
 
 const form: OfferForm = {
   job_opening_id: "opening",
@@ -20,6 +21,25 @@ const form: OfferForm = {
   approver_user_ids: [],
   expires_in_days: "7",
 };
+
+describe("missingTerms", () => {
+  const offer = {
+    letter_body: "{{base_salary} and {additional_terms}",
+    sign_on_bonus_cents: 0,
+    variable_pay_target_cents: null,
+    additional_terms: "Laptop",
+  };
+
+  it("names each required or set term the letter does not show; escaped braces show nothing", () => {
+    expect(missingTerms(offer)).toEqual(["base_salary", "start_date", "sign_on_bonus"]);
+  });
+});
+
+describe("the opening field's name", () => {
+  it("is the word the options and errors use", () => {
+    expect(ptBR.offers.opening.numbered).toContain(ptBR.offers.fields.job_opening_id);
+  });
+});
 
 describe("offerBody", () => {
   it("converts major units exactly and clears empty values", () => {

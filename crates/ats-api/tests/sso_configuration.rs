@@ -125,6 +125,13 @@ async fn community_configuration_routes_authenticate_without_writing() {
 struct TestProvider;
 
 impl SsoProvider for TestProvider {
+    fn available(
+        &self,
+        _organization: ats_core::ids::OrganizationId,
+        _now: jiff::Timestamp,
+    ) -> bool {
+        true
+    }
     fn discover<'a>(
         &'a self,
         issuer: &'a str,
@@ -1008,6 +1015,13 @@ async fn invalid_configuration_reports_its_field_without_storing_a_row() {
 struct TwoTenantProvider;
 
 impl SsoProvider for TwoTenantProvider {
+    fn available(
+        &self,
+        _organization: ats_core::ids::OrganizationId,
+        _now: jiff::Timestamp,
+    ) -> bool {
+        true
+    }
     fn discover<'a>(
         &'a self,
         _issuer: &'a str,

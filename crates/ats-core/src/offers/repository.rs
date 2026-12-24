@@ -749,6 +749,30 @@ WHERE /*tenant*/organization_id = $1 AND erased_at IS NULL AND offer_id IN
     (SELECT o.id FROM job_offers o
      WHERE o.organization_id = $1 AND o.business_unit_id = $2 AND o.candidate_id = $3)";
 
+// The existence of an alert says that a document check failed, so no row of it stays.
+const DELETE_ALERT_EMAILS: &str = "\
+DELETE FROM offer_emails
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2
+  AND kind = 'onboarding_document_alert' AND offer_id IN
+    (SELECT o.id FROM job_offers o
+     WHERE o.organization_id = $1 AND o.business_unit_id = $2 AND o.candidate_id = $3)";
+
+// A delivery in flight keeps its status and claim: its fenced result write never sets a digest.
+const ERASE_EMAILS: &str = "\
+UPDATE offer_emails
+SET recipient_email_sha256 = NULL,
+    skip_reason = CASE WHEN status = 'pending' THEN 'candidate_erased' ELSE skip_reason END,
+    completed_at = CASE WHEN status = 'pending'
+        THEN timestamptz 'epoch' + $4 * interval '1 microsecond' ELSE completed_at END,
+    status = CASE WHEN status = 'pending' THEN 'skipped' ELSE status END
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND offer_id IN
+    (SELECT o.id FROM job_offers o
+     WHERE o.organization_id = $1 AND o.business_unit_id = $2 AND o.candidate_id = $3)";
+
+const ERASE_GRANTS: &str = "\
+UPDATE link_share_grants SET binding_sha256 = NULL
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3";
+
 pub(super) async fn erase(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
@@ -756,7 +780,13 @@ pub(super) async fn erase(
     at: Timestamp,
 ) -> Result<(), DbError> {
     let organization_id = tx.organization_id();
-    for query in [ERASE_OFFERS, ERASE_APPROVALS] {
+    for query in [
+        ERASE_OFFERS,
+        ERASE_APPROVALS,
+        DELETE_ALERT_EMAILS,
+        ERASE_EMAILS,
+        ERASE_GRANTS,
+    ] {
         sqlx::query(&tenant_sql(query))
             .bind(organization_id.as_uuid())
             .bind(unit.as_uuid())

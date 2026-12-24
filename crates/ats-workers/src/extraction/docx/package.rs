@@ -47,6 +47,10 @@ pub(super) fn target<'a>(relationships: &'a [Relationship], kind: &str) -> Optio
 impl<'a> Package<'a> {
     pub(super) fn open(bytes: &'a [u8]) -> Result<Self, ExtractError> {
         let archive = ZipArchive::new(Cursor::new(bytes)).map_err(|_| ExtractError::Unreadable)?;
+        // The crate lists one entry of each exact name, so `part` could not see the other.
+        if archive.has_duplicate_names() {
+            return Err(ExtractError::Unreadable);
+        }
         Ok(Self {
             archive,
             budget: MAX_EXPANDED_BYTES,
@@ -57,21 +61,20 @@ impl<'a> Package<'a> {
     /// trusted: the budget bounds what is actually expanded.
     pub(super) fn part(&mut self, name: &str) -> Result<Option<String>, ExtractError> {
         let key = part_key(name);
-        let mut found = self
-            .archive
-            .file_names()
-            .filter(|entry| part_key(entry) == key);
-        let Some(entry) = found.next().map(str::to_owned) else {
+        let mut found = None;
+        for (index, entry) in self.archive.file_names().enumerate() {
+            let entry = entry.map_err(|_| ExtractError::Unreadable)?;
+            // Two entries for one part name: which one is shown cannot be told.
+            if part_key(&entry) == key && found.replace(index).is_some() {
+                return Err(ExtractError::Unreadable);
+            }
+        }
+        let Some(index) = found else {
             return Ok(None);
         };
-        // Two entries for one part name: which one is shown cannot be told.
-        if found.next().is_some() {
-            return Err(ExtractError::Unreadable);
-        }
-        drop(found);
         let file = self
             .archive
-            .by_name(&entry)
+            .by_index(index)
             .map_err(|_| ExtractError::Unreadable)?;
         let mut content = Vec::new();
         file.take(self.budget as u64 + 1)

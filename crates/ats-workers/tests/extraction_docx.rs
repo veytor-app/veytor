@@ -949,7 +949,7 @@ fn without_part(bytes: &[u8], name: &str) -> Vec<u8> {
     let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     for index in 0..archive.len() {
         let file = archive.by_index(index).unwrap();
-        if file.name() != name {
+        if file.name().unwrap() != name {
             writer.raw_copy_file(file).unwrap();
         }
     }
@@ -1217,4 +1217,71 @@ fn an_ordinary_document_has_no_limit() {
         "{:?}",
         extraction.unchecked
     );
+}
+
+/// A package with the main part and a second one, `word/documenX.xml`, that says other text.
+/// The names are of one length, so either can be rewritten in a header.
+fn package_with_decoy() -> Vec<u8> {
+    package(&[
+        (
+            "word/document.xml",
+            &document(&paragraph(&run("", "Listed"))),
+        ),
+        (
+            "word/documenX.xml",
+            &document(&paragraph(&run("", "Decoy"))),
+        ),
+    ])
+}
+
+/// The headers that carry `name`: the local one first, then the central directory's.
+fn headers_naming(bytes: &[u8], name: &str) -> [usize; 2] {
+    let at: Vec<usize> = (0..=bytes.len() - name.len())
+        .filter(|&at| bytes[at..].starts_with(name.as_bytes()))
+        .collect();
+    at.try_into().unwrap()
+}
+
+fn rename(bytes: &mut [u8], at: usize, name: &str) {
+    bytes[at..at + name.len()].copy_from_slice(name.as_bytes());
+}
+
+#[test]
+fn two_entries_for_one_part_name_are_refused() {
+    let bytes = package(&[
+        ("word/document.xml", &document("")),
+        ("word/Document.xml", &document("")),
+    ]);
+    assert_eq!(docx::extract(&bytes).err(), Some(ExtractError::Unreadable));
+}
+
+#[test]
+fn two_entries_of_exactly_one_name_are_refused() {
+    let mut bytes = package_with_decoy();
+    for at in headers_naming(&bytes, "word/documenX.xml") {
+        rename(&mut bytes, at, "word/document.xml");
+    }
+    assert_eq!(docx::extract(&bytes).err(), Some(ExtractError::Unreadable));
+}
+
+/// Only the name in the central directory counts; the one in a local header is ignored.
+#[test]
+fn an_entry_is_named_by_the_central_directory_alone() {
+    // The local header of the main part names another part: it is still the main part.
+    let mut bytes = package_with_decoy();
+    let [local, _] = headers_naming(&bytes, "word/document.xml");
+    rename(&mut bytes, local, "word/documenY.xml");
+    assert_eq!(docx::extract(&bytes).unwrap().source_text, "Listed");
+
+    // The local header of another part names the main part: it is not read as that.
+    let mut bytes = package_with_decoy();
+    let [local, _] = headers_naming(&bytes, "word/documenX.xml");
+    rename(&mut bytes, local, "word/document.xml");
+    assert_eq!(docx::extract(&bytes).unwrap().source_text, "Listed");
+
+    // Only a local header names the main part: the package has none.
+    let mut bytes = package_with_decoy();
+    let [_, central] = headers_naming(&bytes, "word/document.xml");
+    rename(&mut bytes, central, "word/documenY.xml");
+    assert_eq!(docx::extract(&bytes).err(), Some(ExtractError::Unreadable));
 }

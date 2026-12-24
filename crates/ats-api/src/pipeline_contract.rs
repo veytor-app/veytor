@@ -380,6 +380,8 @@ pub enum PipelineAutomationOutcome {
     CandidateErased,
     NoEmail,
     NoRecipient,
+    /// The offer was signed through a shared link.
+    SharedRecord,
     SendFailed,
 }
 
