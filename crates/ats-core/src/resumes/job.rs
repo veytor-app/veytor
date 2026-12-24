@@ -744,12 +744,12 @@ async fn reset(tx: &mut TenantTx, claim: &Claim) -> Result<(), DbError> {
 
 /// Claims the call's key. `false`: its one outcome is already written.
 async fn claim_call(tx: &mut TenantTx, claim: &Claim, at: i64) -> Result<bool, DbError> {
-    let inserted = sqlx::query(&tenant_sql(
+    let inserted = sqlx::query(
         "INSERT INTO ai_call_finalizations (organization_id, subject_kind, subject_id,
              call_attempt_key, created_at)
          VALUES ($1, 'resume_parse', $2, $3, to_timestamp($4::float8 / 1000000))
          ON CONFLICT DO NOTHING",
-    ))
+    )
     .bind(claim.organization.as_uuid())
     .bind(claim.parse)
     .bind(claim.attempt_key())

@@ -250,7 +250,7 @@ impl Hooks<'_> {
             return Ok(());
         }
         let id = Uuid::new_v4();
-        sqlx::query(&tenant_sql(INSERT))
+        sqlx::query(INSERT)
             .bind(tx.organization_id().as_uuid())
             .bind(unit.as_uuid())
             .bind(candidate.as_uuid())
