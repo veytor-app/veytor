@@ -8,7 +8,10 @@
 
 use std::fmt;
 
+use uuid::Uuid;
+
 use crate::ai::Label;
+use crate::db::DbError;
 use crate::ids::{CandidateId, OrganizationId};
 use crate::privacy::guard::{ConsentError, ConsentProof};
 use crate::repo;
@@ -77,5 +80,34 @@ pub async fn profile(
             "Name: {}\nCountry of residence: {country}",
             fields.full_name
         ),
+    })
+}
+
+/// The visible text of one of the candidate's parses, as the `untrusted_candidate_data` input.
+/// Hidden text is not in it.
+pub async fn resume_text(
+    tx: &mut TenantTx,
+    proof: &ConsentProof,
+    parse: Uuid,
+) -> Result<CandidateAiInput, ConsentError> {
+    proof.check(tx)?;
+    let text: Option<String> = sqlx::query_scalar(&repo::tenant_sql(
+        "SELECT source_text FROM resume_parses
+         WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
+           AND id = $4",
+    ))
+    .bind(proof.organization_id().as_uuid())
+    .bind(proof.business_unit_id().as_uuid())
+    .bind(proof.candidate_id().as_uuid())
+    .bind(parse)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(DbError::from)?
+    .flatten();
+    Ok(CandidateAiInput {
+        organization_id: proof.organization_id(),
+        candidate_id: proof.candidate_id(),
+        label: Label::new("untrusted_candidate_data").expect("a valid label"),
+        text: text.ok_or(ConsentError::NotFound)?,
     })
 }

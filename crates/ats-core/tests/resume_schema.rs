@@ -439,7 +439,9 @@ async fn an_export_or_erasure_fails_closed_while_nothing_handles_a_parsing_recor
         let section = provider
             .export(&mut tx, &reference, &audience, &current)
             .await;
-        assert!(section.unwrap().is_empty(), "{table}");
+        let section = section.unwrap();
+        assert_eq!(section["resume_parses"], serde_json::json!([]), "{table}");
+        assert_eq!(section["omitted"], serde_json::json!([]), "{table}");
         let keys = provider.erase(&mut tx, &reference, &current).await;
         assert!(keys.unwrap().is_empty(), "{table}");
         tx.commit().await.unwrap();
@@ -453,14 +455,73 @@ async fn an_export_or_erasure_fails_closed_while_nothing_handles_a_parsing_recor
         let export = provider
             .export(&mut tx, &reference, &audience, &current)
             .await;
-        assert!(
+        // Parses have an export; the other records do not yet.
+        assert_eq!(
             matches!(export, Err(registry::PrivacyError::Database(_))),
+            *table != "resume_parses",
             "{table}"
         );
+        // Only the receipts of inbound email have no erasure yet.
         let erase = provider.erase(&mut tx, &reference, &current).await;
-        assert!(
+        assert_eq!(
             matches!(erase, Err(registry::PrivacyError::Database(_))),
+            *table == "inbound_email_receipts",
             "{table}"
         );
     }
+}
+
+#[tokio::test]
+async fn erasure_releases_a_selected_resume_document_and_deletes_the_parsing_records() {
+    let (_database, pool) = database().await;
+    let t = tenant(&pool, "erased").await;
+    let mut tx = scoped(&pool, t.org).await;
+    for (table, sql) in ROWS {
+        if table != "inbound_email_receipts" {
+            assert_eq!(run(&mut tx, sql, t.ids).await.unwrap(), 1, "{table}");
+        }
+    }
+    let selected = sqlx::query(
+        "UPDATE applications SET resume_document_id = (SELECT id FROM candidate_documents)",
+    )
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    assert_eq!(selected.rows_affected(), 1);
+    tx.commit().await.unwrap();
+
+    let provider = PROVIDERS
+        .iter()
+        .find(|provider| provider.tables().contains(&"resume_parses"))
+        .unwrap();
+    let reference = CandidateRef {
+        business_unit_id: BusinessUnitId::from_uuid(t.ids[1]),
+        candidate_id: CandidateId::from_uuid(t.ids[2]),
+        at: AT.parse().unwrap(),
+    };
+    let mut tx = tenant_tx(&pool, t.org).await;
+    provider
+        .erase(&mut tx, &reference, &CurrentKeys::default())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let mut tx = scoped(&pool, t.org).await;
+    for table in [
+        "resume_parses",
+        "candidate_skill_embeddings",
+        "application_fit_evaluations",
+    ] {
+        let left: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM {table}"))
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+        assert_eq!(left, 0, "{table}");
+    }
+    // The later providers delete the documents: nothing of this epic refers to them any more.
+    let deleted = sqlx::query("DELETE FROM candidate_documents")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(deleted.rows_affected(), 1);
 }

@@ -9,6 +9,7 @@
 
 pub mod extraction;
 pub mod fast_apply_jobs;
+pub mod resume_jobs;
 pub mod screening;
 pub mod stage_entry;
 pub mod webhook_transport;
@@ -297,6 +298,8 @@ pub struct WorkerSettings {
     /// and a public origin: then they stay queued until their links expire.
     pub confirmation_mail: Option<ConfirmationMail>,
     pub webhooks: Option<webhooks::WebhookWorkerSettings>,
+    /// The resume parse and purge jobs. `None` without an LLM gateway: their tasks stay queued.
+    pub resumes: Option<resume_jobs::ResumeSettings>,
 }
 
 impl std::fmt::Debug for WorkerSettings {
@@ -324,6 +327,7 @@ impl WorkerSettings {
             screening: None,
             confirmation_mail: None,
             webhooks: None,
+            resumes: None,
             retention_sweep: retention_sweep_schedule(DEFAULT_RETENTION_SWEEP_SCHEDULE)
                 .expect("the default retention sweep schedule parses"),
         }
@@ -331,13 +335,19 @@ impl WorkerSettings {
 }
 
 /// The connections the started jobs hold while idle: two notification listeners per job's
-/// worker (up to 21 jobs), and an advisory lock and a listener per scheduler of a scheduled job (11).
-pub const IDLE_CONNECTIONS: u32 = 2 * 21 + 2 * 11;
+/// worker (up to 23 jobs), and an advisory lock and a listener per scheduler of a scheduled job (11).
+pub const IDLE_CONNECTIONS: u32 = 2 * 23 + 2 * 11;
 
 /// The size of the workers' own pool: the idle connections, and as many again as the API's
 /// default pool for the tasks that run.
 pub const POOL_CONNECTIONS: u32 =
     IDLE_CONNECTIONS + ats_core::config::DatabaseSettings::DEFAULT_MAX_CONNECTIONS;
+
+// A running resume task holds two connections of the workers' pool. Some stay for the other jobs.
+const _: () = assert!(
+    2 * (resume_jobs::PARSE_CONCURRENCY + resume_jobs::PURGE_CONCURRENCY)
+        < ats_core::config::DatabaseSettings::DEFAULT_MAX_CONNECTIONS as usize
+);
 
 /// The running workers, one per job.
 pub struct Workers {
@@ -355,7 +365,9 @@ pub struct Workers {
     stage_entry: Option<stage_entry::StageEntryJob>,
     screening: Option<screening::ScreeningJobs>,
     webhook_queue: webhooks::DispatchQueue,
+    resumes: Option<resume_jobs::ResumeWorkers>,
     handles: Vec<JobHandle>,
+    capped: Vec<resume_jobs::CappedWorker>,
 }
 
 impl std::fmt::Debug for Workers {
@@ -376,9 +388,11 @@ impl std::fmt::Debug for Workers {
                     PIPELINE_COUNTS_FOLD_JOB,
                     fast_apply_jobs::UPLOAD_SWEEP_JOB,
                     fast_apply_jobs::CONFIRMATION_EMAIL_JOB,
+                    ats_core::queue::PARSE_RESUME_QUEUE,
+                    ats_core::queue::PURGE_AI_DERIVED_QUEUE,
                 ],
             )
-            .field("running", &self.handles.len())
+            .field("running", &(self.handles.len() + self.capped.len()))
             .finish()
     }
 }
@@ -454,6 +468,7 @@ impl Workers {
             .storage
             .clone()
             .map(|store| (store, settings.clock.clone()));
+        let resume_store = (settings.storage.clone(), settings.clock.clone());
         let delete_due_objects = privacy_jobs::delete_due_objects_job(
             pool.clone(),
             settings.storage,
@@ -511,9 +526,34 @@ impl Workers {
             }
             None => None,
         };
+        let digest_keys = settings.digest_keys.clone();
         let screening = match settings.screening {
-            Some(settings) => {
-                Some(screening::ScreeningJobs::build(workers_pool.clone(), settings).await?)
+            Some(settings) => Some(
+                screening::ScreeningJobs::build(workers_pool.clone(), settings, digest_keys)
+                    .await?,
+            ),
+            None => None,
+        };
+        let resumes = match settings.resumes {
+            Some(resumes) => {
+                let keys = settings.digest_keys.clone();
+                let (store, clock) = resume_store;
+                let jobs_pool = workers_pool.clone();
+                Some(
+                    resume_jobs::ResumeWorkers::build(workers_pool.clone(), move |queue| {
+                        ats_core::resumes::job::ResumeJobs {
+                            pool: jobs_pool,
+                            keys,
+                            gateway: resumes.gateway,
+                            store,
+                            extractor: resumes.extractor,
+                            queue,
+                            clock,
+                            lock_timeout: resumes.lock_timeout,
+                        }
+                    })
+                    .await?,
+                )
             }
             None => None,
         };
@@ -562,6 +602,10 @@ impl Workers {
             handles.extend(jobs.start());
         }
         handles.extend(webhook_handles.into_iter().flatten());
+        let capped = resumes
+            .iter()
+            .flat_map(resume_jobs::ResumeWorkers::start)
+            .collect();
         Ok(Self {
             pool: workers_pool,
             noop,
@@ -577,7 +621,9 @@ impl Workers {
             stage_entry,
             screening,
             webhook_queue,
+            resumes,
             handles,
+            capped,
         })
     }
 
@@ -639,6 +685,10 @@ impl Workers {
         self.screening.as_ref()
     }
 
+    pub fn resumes(&self) -> Option<&resume_jobs::ResumeWorkers> {
+        self.resumes.as_ref()
+    }
+
     /// The producer of delivery attempts.
     pub fn webhook_queue(&self) -> &webhooks::DispatchQueue {
         &self.webhook_queue
@@ -650,6 +700,11 @@ impl Workers {
         let mut first_error = None;
         for handle in self.handles {
             if let Err(err) = handle.shutdown().await {
+                first_error.get_or_insert(err);
+            }
+        }
+        for worker in self.capped {
+            if let Err(err) = worker.shutdown().await {
                 first_error.get_or_insert(err);
             }
         }
