@@ -136,6 +136,8 @@ async fn serving_runs_the_job_workers_and_stops_them_on_shutdown() {
             ats_core::privacy::jobs::RECOVER_KEY_NOTICES_JOB.to_owned(),
             ats_core::privacy::jobs::RETENTION_SWEEP_JOB.to_owned(),
             ats_core::privacy::jobs::SWEEP_ORGANIZATION_JOB.to_owned(),
+            ats_core::queue::PARSE_RESUME_QUEUE.to_owned(),
+            ats_core::queue::PURGE_AI_DERIVED_QUEUE.to_owned(),
             ats_core::privacy::jobs::DELETE_DUE_OBJECTS_JOB.to_owned(),
             ats_core::privacy::jobs::ENQUEUE_DUE_DELETIONS_JOB.to_owned(),
             ats_workers::NOOP_JOB.to_owned(),
