@@ -124,6 +124,9 @@ test.describe("Privacy portal overview and erasure", () => {
     const latest = evaluation("2026-11-30T14:03:00Z");
     const older = evaluation("2026-10-30T14:03:00Z");
     const oldest = evaluation("2026-09-30T14:03:00Z");
+    // The real overview of a new candidate holds nothing older, so there is no control.
+    await expect(page.getByTestId("privacy-evaluations-empty")).toBeVisible();
+    await expect(page.getByTestId("privacy-evaluations-older")).toHaveCount(0);
     await page.route(meUrl, async (route: Route) => {
       const response = await route.fetch();
       const body = (await response.json()) as PortalMe;
@@ -134,6 +137,9 @@ test.describe("Privacy portal overview and erasure", () => {
     });
     app.monitor.expectErrorResponse({ url: /\/v1\/portal\/ai-evaluations\?/, status: 503 });
     let failNext = true;
+    // The first page that arrives waits for the test, so the loading state can be read.
+    const held = latch();
+    const cursors: (string | null)[] = [];
     await page.route(
       (url) => url.pathname.endsWith("/v1/portal/ai-evaluations"),
       async (route: Route) => {
@@ -142,7 +148,10 @@ test.describe("Privacy portal overview and erasure", () => {
           await route.fulfill({ status: 503, json: {} });
           return;
         }
-        const first = new URL(route.request().url()).searchParams.get("cursor") === "first";
+        const cursor = new URL(route.request().url()).searchParams.get("cursor");
+        cursors.push(cursor);
+        const first = cursor === "first";
+        if (first) await held.opened;
         await route.fulfill({
           json: first ? { items: [older], next_cursor: "second" } : { items: [oldest], next_cursor: null },
         });
@@ -161,7 +170,13 @@ test.describe("Privacy portal overview and erasure", () => {
     await screenshot(page, "privacy-evaluations-older-error");
 
     await button.press("Enter");
+    await expect(button).toHaveText(app.t("privacy.evaluations.older.loading"));
+    await expect(button).toHaveAttribute("aria-disabled", "true");
+    await expect(button).toBeFocused();
+    await button.press("Enter");
+    held.open();
     await expect(page.getByTestId(`privacy-evaluation-${older.id}`)).toBeFocused();
+    expect(cursors, "a press while loading reads nothing").toEqual(["first"]);
     await expect(failure).toHaveCount(0);
     await expect(status).toHaveText(loaded);
     await button.press("Enter");
