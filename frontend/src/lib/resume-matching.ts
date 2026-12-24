@@ -170,3 +170,39 @@ export function uploadErrorKey(error: unknown) {
   if (error.status === 410) return "candidates.resume.upload.anonymized";
   return "candidates.resume.upload.failed";
 }
+
+export type ReviewDecision = components["schemas"]["DocumentReviewDecision"];
+
+/** A staff member's decision on a document that waits for review (spec §7.1). */
+export function reviewDocumentMutation(unit: string, candidate: string, document: string) {
+  return mutationOptions({
+    networkMode: "always",
+    mutationFn: async (decision: ReviewDecision) => {
+      await apiClient.POST(
+        "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents/{document_id}/review",
+        { params: { path: { ...candidatePath(unit, candidate), document_id: document } }, body: { decision } },
+      );
+      return decision;
+    },
+  });
+}
+
+export function selectResumeDocumentMutation(unit: string, application: string) {
+  return mutationOptions({
+    networkMode: "always",
+    mutationFn: (document: string) =>
+      apiClient.PUT("/v1/business-units/{business_unit_id}/applications/{application_id}/resume-document", {
+        params: { path: { business_unit_id: unit, application_id: application } },
+        body: { document_id: document },
+      }),
+  });
+}
+
+export function reviewErrorKey(error: unknown) {
+  if (!isApiError(error)) return "candidates.documentReview.failed";
+  if (error.type.endsWith(":job-state-conflict")) return "candidates.documentReview.jobClosed";
+  if (error.type.endsWith(":pipeline-not-ready")) return "candidates.documentReview.pipelineNotReady";
+  if (error.status === 409 || error.status === 404) return "candidates.documentReview.alreadyReviewed";
+  if (error.status === 403) return "candidates.documentReview.forbidden";
+  return "candidates.documentReview.failed";
+}

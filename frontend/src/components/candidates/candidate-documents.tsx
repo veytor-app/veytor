@@ -9,6 +9,8 @@ import { Button } from "@/components/ui/button";
 import { hasUnitPermission, useMe } from "@/lib/access";
 import { candidateDocumentsQueryOptions, documentDownloadMutation } from "@/lib/fast-apply";
 
+import { DocumentReview } from "./document-review";
+
 export function DocumentDownload({
   unit,
   candidate,
@@ -70,6 +72,9 @@ export function CandidateDocumentsSection({ unit, candidate }: { unit: string; c
 function CandidateDocuments({ unit, candidate }: { unit: string; candidate: string }) {
   const { t } = useTranslation();
   const format = useFormatDate();
+  const me = useMe();
+  const canReview = hasUnitPermission(me, unit, "candidates.manage");
+  const canCreateApplications = hasUnitPermission(me, unit, "applications.manage");
   const documents = useQuery(candidateDocumentsQueryOptions(unit, candidate));
   return (
     <section className="bg-card grid gap-3 rounded-md border p-4" data-testid="candidate-documents">
@@ -104,6 +109,15 @@ function CandidateDocuments({ unit, candidate }: { unit: string; candidate: stri
                   </time>
                 </span>
                 {item.can_download && <DocumentDownload unit={unit} candidate={candidate} document={item.id} />}
+                {item.review_status === "pending_review" && (
+                  <DocumentReview
+                    unit={unit}
+                    candidate={candidate}
+                    document={item}
+                    canReview={canReview}
+                    canCreateApplications={canCreateApplications}
+                  />
+                )}
               </li>
             ))}
           </ul>
