@@ -286,7 +286,7 @@ pub async fn accept(
 
     let name = signature.signature_name.trim();
     let mut issues = Vec::new();
-    if !SIGNATURE_NAME_CHARS.contains(&name.chars().count()) {
+    if !SIGNATURE_NAME_CHARS.contains(&name.chars().count()) || name.chars().any(char::is_control) {
         issues.push(issue(
             "/signature_name",
             "offer.signature_name_length",
@@ -471,7 +471,8 @@ pub async fn decline(
         .as_deref()
         .map(str::trim)
         .filter(|note| !note.is_empty());
-    if note.is_some_and(|note| note.chars().count() > MAX_NOTE_CHARS) {
+    // PostgreSQL stores no NUL.
+    if note.is_some_and(|note| note.chars().count() > MAX_NOTE_CHARS || note.contains('\0')) {
         return Err(AnswerError::Invalid(vec![issue(
             "/note",
             "offer.decline_note_length",
