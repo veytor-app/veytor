@@ -4696,7 +4696,7 @@ export interface components {
             row_hash: string;
             /**
              * Format: uuid
-             * @description Absent on a score computed from stored embeddings.
+             * @description Null on a score computed from stored embeddings.
              */
             usage_record_id: string | null;
             weights: components["schemas"]["CriterionWeight"][];

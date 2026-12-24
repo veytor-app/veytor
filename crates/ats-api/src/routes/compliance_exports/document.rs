@@ -204,7 +204,7 @@ pub struct ComplianceAiAuditEntry {
     /// A keyed digest for comparison only. The verifier cannot recompute it from stored data.
     pub input_digest_comparison_only: String,
     pub payload_digest: String,
-    /// Absent on a score computed from stored embeddings.
+    /// Null on a score computed from stored embeddings.
     #[schema(required = true, value_type = Option<String>, format = "uuid")]
     pub usage_record_id: Option<Uuid>,
     #[schema(required = true)]
