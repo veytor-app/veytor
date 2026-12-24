@@ -1116,7 +1116,8 @@
         "distance": "Distance",
         "none": "None"
       },
-      "consent": "AI consent"
+      "consent": "AI consent",
+      "consentShort": "AI consent"
     }
   },
   "candidates": {
