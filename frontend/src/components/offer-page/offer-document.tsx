@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { useTranslation } from "react-i18next";
 
@@ -27,6 +27,14 @@ export function OfferDocument({
   const { t, i18n } = useTranslation();
   const [changed, setChanged] = useState(false);
   const { terms, answer } = offer;
+  // An answer that arrives while the page is open takes the focus, which also scrolls to it: the
+  // form is at the bottom, the confirmation at the top. An offer opened already answered does not.
+  const confirmation = useRef<HTMLHeadingElement>(null);
+  const [openedAnswered] = useState(() => Boolean(answer));
+  const answeredHere = Boolean(answer) && !openedAnswered;
+  useEffect(() => {
+    if (answeredHere) confirmation.current?.focus();
+  }, [answeredHere]);
   const moment = (value: string) =>
     new Intl.DateTimeFormat(i18n.language, { dateStyle: "long", timeStyle: "short" }).format(new Date(value));
   const day = new Intl.DateTimeFormat(i18n.language, { dateStyle: "long", timeZone: "UTC" }).format(
@@ -54,7 +62,7 @@ export function OfferDocument({
           data-testid={`offer-${answer.status}`}
           className="bg-card space-y-3 rounded-md border p-4"
         >
-          <h2 className="font-heading text-lg font-semibold">
+          <h2 ref={confirmation} tabIndex={-1} className="font-heading text-lg font-semibold">
             {t(answer.status === "accepted" ? "offerPage.accepted.title" : "offerPage.declined.title")}
           </h2>
           <Ledger>

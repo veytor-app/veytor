@@ -26,6 +26,13 @@ async function audit(app: AppDriver, page: Page, locale: AppLocale) {
   expect(await findContrastFailures(page)).toEqual([]);
 }
 
+/** The candidate is at the form, far below: the answer brings them to its confirmation. */
+async function expectConfirmationFocused(page: Page, answer: "accepted" | "declined") {
+  const heading = page.getByTestId(`offer-${answer}`).getByRole("heading");
+  await expect(heading).toBeFocused();
+  await expect(heading).toBeInViewport();
+}
+
 async function sign(page: Page) {
   await page.getByTestId("offer-signature").fill("Alex Example");
   await page.getByTestId("offer-agree").click();
@@ -42,6 +49,7 @@ function acceptRequests(page: Page): string[] {
 test("a candidate reads the offer and signs it with a double click", async ({ app, appLocale, page }) => {
   await useOfferPageFixture(page, { language: appLocale });
   const accepts = acceptRequests(page);
+  await page.setViewportSize({ width: 390, height: 640 });
   await openLink(app, offerPageTokens.open);
   await expect(page.getByTestId("offer-job-title")).toHaveText(offerStateFixture.job_title);
   await expect(page.getByTestId("offer-letter")).toContainText("Alex Example");
@@ -61,11 +69,13 @@ test("a candidate reads the offer and signs it with a double click", async ({ ap
   await expect(page.getByTestId("offer-no-receipt")).toHaveCount(0);
   await expect(page.getByTestId("offer-answer-error")).toHaveCount(0);
   expect(accepts).toHaveLength(1);
+  await expectConfirmationFocused(page, "accepted");
   await audit(app, page, appLocale);
 
   // The tab keeps the token, so a reload reads the answered offer.
   await page.reload();
   await expect(page.getByTestId("offer-accepted")).toBeVisible();
+  await expect(page.getByTestId("offer-accepted").getByRole("heading")).not.toBeFocused();
 });
 
 test("an accept whose response is lost is sent again and ends accepted", async ({ app, appLocale, page }) => {
@@ -93,6 +103,28 @@ test("a candidate declines with a reason", async ({ app, appLocale, page }) => {
   await page.getByTestId("offer-decline-confirm").click();
   await expect(page.getByTestId("offer-declined")).toBeVisible();
   await expect(page.getByTestId("offer-answer")).toHaveCount(0);
+  await expectConfirmationFocused(page, "declined");
+});
+
+test("an offer answered elsewhere shows what was recorded and moves to it", async ({ app, appLocale, page }) => {
+  await useOfferPageFixture(page, { language: appLocale });
+  await page.setViewportSize({ width: 390, height: 640 });
+  await openLink(app, offerPageTokens.open);
+  await sign(page);
+  // Another tab declines before this one accepts.
+  await page.evaluate(
+    async ({ url, token }) => {
+      await fetch(url, {
+        method: "POST",
+        headers: { Authorization: `Offer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ reason: "compensation", note: null }),
+      });
+    },
+    { url: api(app, "/decline"), token: offerPageTokens.open },
+  );
+  app.monitor.expectErrorResponse({ url: api(app, "/accept"), status: 409 });
+  await page.getByTestId("offer-accept").click();
+  await expectConfirmationFocused(page, "declined");
 });
 
 test("an answered offer without an emailed receipt says so", async ({ app, appLocale, page }) => {
