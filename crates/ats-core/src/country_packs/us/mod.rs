@@ -266,6 +266,20 @@ static MESSAGES: MessageFiles = MessageFiles {
 };
 
 impl CountryPack for UsPack {
+    /// The first five digits of a ZIP or ZIP+4.
+    fn normalize_postal_code(&self, _country: CountryCode, input: &str) -> Option<String> {
+        let input = input.trim();
+        let (zip, plus) = match input.split_once('-') {
+            Some((zip, plus)) => (zip, Some(plus)),
+            None if input.len() == 9 => input.split_at_checked(5).map(|(z, p)| (z, Some(p)))?,
+            None => (input, None),
+        };
+        let digits = |part: &str, length| {
+            part.len() == length && part.bytes().all(|byte| byte.is_ascii_digit())
+        };
+        (digits(zip, 5) && plus.is_none_or(|plus| digits(plus, 4))).then(|| zip.to_owned())
+    }
+
     fn job_rule_files(&self) -> &'static JobRuleFiles {
         &JOB_RULE_FILES
     }

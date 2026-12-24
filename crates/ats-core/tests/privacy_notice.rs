@@ -88,6 +88,7 @@ fn candidate(w: &World, email: Option<&str>, phone: Option<&str>) -> ValidCandid
             )),
             country_code: None,
             locale: None,
+            postal_code: None,
         },
         &ValidationContext {
             organization: w.org,

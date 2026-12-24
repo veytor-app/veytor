@@ -104,7 +104,7 @@ impl Fixture {
         result
     }
 
-    async fn erase(&self, candidate: CandidateId) {
+    pub(super) async fn erase(&self, candidate: CandidateId) {
         // Past any legal hold.
         let at = "2040-01-01T00:00:00Z".parse().unwrap();
         let mut tx = testing::tenant_tx(&self.pool, self.org).await;

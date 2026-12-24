@@ -24,8 +24,8 @@ use crate::app::AppState;
 use crate::auth::{AuthContext, BusinessUnitScope};
 use crate::error::{ApiError, ApiJson, FieldError, ProblemDetails};
 use crate::fast_apply_contract::{
-    ApplicationDuplicateHint, ApplicationIntake, ApplicationIntakeSubmission,
-    CandidateDocumentDownload, CandidateDocumentItem, CandidateDocumentList,
+    ApplicationDuplicateHint, ApplicationIntake, ApplicationIntakeSubmission, ApplicationReferral,
+    ApplicationReferrer, CandidateDocumentDownload, CandidateDocumentItem, CandidateDocumentList,
     ConfirmationEmailUsage, IntakeKnockout, IntakeSubmittedContact, JobIntakeDrop, JobIntakeDrops,
     UpdateConfirmationEmails,
 };
@@ -484,7 +484,12 @@ pub(crate) async fn application_intake(
     Ok(Some(ApplicationIntake {
         source: decode(json!(intake.source))?,
         source_detail: intake.source_detail,
-        referral: None,
+        referral: intake.referrer.map(|referrer| ApplicationReferral {
+            referrer: ApplicationReferrer {
+                id: referrer.id.as_uuid(),
+                display_name: referrer.display_name,
+            },
+        }),
         knockout_flagged: intake.knockout_flagged,
         submissions,
     }))

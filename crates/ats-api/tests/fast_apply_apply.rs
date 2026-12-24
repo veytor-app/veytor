@@ -94,6 +94,41 @@ async fn a_honeypot_gets_the_same_answer_and_stores_nothing() {
 }
 
 #[tokio::test]
+async fn the_page_url_attribution_reaches_the_submission() {
+    let f = fixture().await;
+    let create = format!(
+        "/v1/business-units/{}/jobs/{}/referral-links",
+        f.unit, f.job
+    );
+    let link = call(&f.router, "POST", &create, &f.owner, None)
+        .await
+        .json();
+    let (_, code) = link["url"].as_str().unwrap().split_once("?ref=").unwrap();
+    let mut input = f.input().await;
+    input["referral_code"] = json!(code);
+    input["utm_source"] = json!("job_feed");
+
+    let response = f.apply(&input).await;
+
+    assert_eq!(response.status, 202, "{}", response.text);
+    let mut tx = f.app.pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let stored: (String, Option<uuid::Uuid>) =
+        sqlx::query_as("SELECT source, referral_link_id FROM application_submissions")
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+    assert_eq!(stored.0, "referral");
+    assert_eq!(
+        stored.1.map(|id| id.to_string()).as_deref(),
+        link["id"].as_str()
+    );
+}
+
+#[tokio::test]
 async fn a_refused_application_stores_nothing() {
     let f = fixture().await;
     let good = f.input().await;
@@ -1363,6 +1398,7 @@ impl TwoUnits {
                 phone_country_code: None,
                 tax_id: None,
                 linkedin_url: None,
+                postal_code: None,
                 country_code: None,
                 locale: None,
             },

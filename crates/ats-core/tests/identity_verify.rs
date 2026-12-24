@@ -72,6 +72,7 @@ fn candidate(org: OrganizationId, keys: &DigestKeys, name: &str, phone: &str) ->
             phone_country_code: None,
             tax_id: None,
             linkedin_url: None,
+            postal_code: None,
             country_code: None,
             locale: None,
         },
