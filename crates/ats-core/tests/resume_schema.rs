@@ -439,7 +439,9 @@ async fn an_export_or_erasure_fails_closed_while_nothing_handles_a_parsing_recor
         let section = provider
             .export(&mut tx, &reference, &audience, &current)
             .await;
-        assert!(section.unwrap().is_empty(), "{table}");
+        let section = section.unwrap();
+        assert_eq!(section["resume_parses"], serde_json::json!([]), "{table}");
+        assert_eq!(section["omitted"], serde_json::json!([]), "{table}");
         let keys = provider.erase(&mut tx, &reference, &current).await;
         assert!(keys.unwrap().is_empty(), "{table}");
         tx.commit().await.unwrap();
@@ -453,8 +455,10 @@ async fn an_export_or_erasure_fails_closed_while_nothing_handles_a_parsing_recor
         let export = provider
             .export(&mut tx, &reference, &audience, &current)
             .await;
-        assert!(
+        // Parses have an export; the other records do not yet.
+        assert_eq!(
             matches!(export, Err(registry::PrivacyError::Database(_))),
+            *table != "resume_parses",
             "{table}"
         );
         // Only the receipts of inbound email have no erasure yet.
