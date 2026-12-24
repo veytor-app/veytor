@@ -6,7 +6,7 @@ use jiff::Timestamp;
 use sqlx::Row;
 use uuid::Uuid;
 
-use crate::candidates::identity::{DigestKeys, ProofKind};
+use crate::candidates::identity::DigestKeys;
 use crate::db::DbError;
 use crate::ids::{BusinessUnitId, CandidateId};
 use crate::queue::{ParseResumeInput, PurgeAiDerivedInput, ResumeQueue};
@@ -16,6 +16,7 @@ use crate::repo::tenant_sql;
 use crate::tenancy::TenantTx;
 
 use super::Extractor;
+use super::location::under_current_key;
 
 /// The version of the extraction rules and of the extraction prompt (§5.1).
 pub const PARSER_VERSION: &str = "rp1";
@@ -74,26 +75,7 @@ pub(crate) async fn eligible_documents(
         .await?;
     let mut eligible = Vec::new();
     for row in rows {
-        // The address a document came under, for the channels that prove none by a session.
-        let proof: Option<(ProofKind, Vec<u8>)> = match row.try_get::<&str, _>("channel")? {
-            "fast_apply" => {
-                let kind = match row.try_get::<&str, _>("contact_key_kind")? {
-                    "phone" => ProofKind::Phone,
-                    _ => ProofKind::Email,
-                };
-                Some((kind, row.try_get("contact_key_digest")?))
-            }
-            "inbound_email" => Some((ProofKind::Email, row.try_get("sender_key_digest")?)),
-            _ => None,
-        };
-        let current = proof.is_none_or(|(kind, stored)| {
-            let key = match kind {
-                ProofKind::Phone => candidate.phone.as_deref(),
-                ProofKind::Email => candidate.email.as_deref(),
-            };
-            keys.proves_current_key(organization, kind, key, &stored)
-        });
-        if current {
+        if under_current_key(keys, organization, candidate, &row)? {
             eligible.push(EligibleDocument {
                 id: row.try_get("id")?,
                 content_kind: row.try_get("content_kind")?,
