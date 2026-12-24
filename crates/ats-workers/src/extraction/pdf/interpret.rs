@@ -48,6 +48,8 @@ pub(super) struct Glyph {
     pub(super) disagrees: bool,
     /// Its paint is not read, so contrast is not judged.
     pub(super) unread: bool,
+    /// Its place is not known, so no rule that needs one hides it.
+    pub(super) unplaced: bool,
     pub(super) limits: Vec<HiddenTextLimit>,
 }
 
@@ -173,17 +175,21 @@ struct State {
 struct TextMatrices {
     text: Matrix,
     line: Matrix,
+    /// Text was placed with an unknown advance since the line matrix was last set.
+    adrift: bool,
 }
 
 impl TextMatrices {
     const IDENTITY: Self = Self {
         text: Matrix::IDENTITY,
         line: Matrix::IDENTITY,
+        adrift: false,
     };
 
     fn next_line(&mut self, x: f64, y: f64) {
         self.line = Matrix::translation(x, y).then(self.line);
         self.text = self.line;
+        self.adrift = false;
     }
 }
 
@@ -1028,6 +1034,7 @@ impl<'a> Reader<'a> {
                     if let Ok(matrix) = <[f64; 6]>::try_from(values) {
                         matrices.line = Matrix(matrix);
                         matrices.text = matrices.line;
+                        matrices.adrift = false;
                     }
                 }
                 "T*" => matrices.next_line(0.0, -state.leading),
@@ -1091,6 +1098,8 @@ impl<'a> Reader<'a> {
             };
             let advance = width + (state.character_spacing + word) * scale;
             matrices.text = Matrix::translation(advance, 0.0).then(matrices.text);
+            let unplaced = shape.unplaced || matrices.adrift;
+            matrices.adrift |= shape.unplaced;
 
             let count = shape.text.chars().count();
             if count == 0 {
@@ -1159,7 +1168,7 @@ impl<'a> Reader<'a> {
                     clipped = true;
                 }
             }
-            if composite || relevant > 1 {
+            if !unplaced && (composite || relevant > 1) {
                 note(&mut limits, HiddenTextLimit::CompositeClip);
             }
             let unpainted = paints.iter().all(|paint| paint.alpha < MIN_OPACITY);
@@ -1168,8 +1177,7 @@ impl<'a> Reader<'a> {
                 || unpainted
                 || small
                 || narrow
-                || clipped
-                || self.crop.coverage(&quad) == Coverage::Outside;
+                || (!unplaced && (clipped || self.crop.coverage(&quad) == Coverage::Outside));
             let origin = base.apply(0.0, state.rise);
             let end = base.apply(advance, state.rise);
             let direction = if along > 0.0 {
@@ -1190,6 +1198,7 @@ impl<'a> Reader<'a> {
                 hidden,
                 disagrees: shape.disagrees,
                 unread: shape.unread,
+                unplaced,
                 limits,
             });
         }

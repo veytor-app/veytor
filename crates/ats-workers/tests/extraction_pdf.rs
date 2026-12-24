@@ -1356,3 +1356,42 @@ fn a_resume_with_a_hidden_line_reads_as_its_visible_twin() {
     assert_eq!(read(&hidden), read(visible));
     assert!(read(visible).contains("Skill: Rust"));
 }
+
+/// `text` at 12 pt in a font under a map that is not the identity, whose codes read as their
+/// characters and whose widths cannot be looked up, after `before`.
+fn coded(before: &str, text: &str) -> ats_workers::extraction::Extraction {
+    let resources = |document: &mut Document| {
+        let pairs = (0x20..0x7F).fold(String::new(), |pairs, code| {
+            format!("{pairs} <{code:04X}> <{code:04X}>")
+        });
+        let map = to_unicode_of(document, &pairs);
+        let descendant = document.add_object(dictionary! {
+            "Type" => "Font", "Subtype" => "CIDFontType0", "BaseFont" => "Test",
+            "W" => vec![0.into(), 200.into(), 500.into()],
+        });
+        let font = document.add_object(dictionary! {
+            "Type" => "Font", "Subtype" => "Type0", "BaseFont" => "Test",
+            "Encoding" => "UniGB-UCS2-H", "DescendantFonts" => vec![descendant.into()],
+            "ToUnicode" => map,
+        });
+        dictionary! { "Font" => dictionary! { "Coded" => font } }
+    };
+    let codes = text
+        .bytes()
+        .fold(String::new(), |codes, byte| format!("{codes}{byte:04X}"));
+    let content = format!("{SEEN}{before} BT /Coded 12 Tf 72 600 Td <{codes}> Tj ET");
+    pdf::extract(&document(&[&content], resources)).unwrap()
+}
+
+#[test]
+fn a_glyph_whose_place_is_not_known_is_not_hidden_by_its_place() {
+    let line = "a".repeat(80);
+    let extraction = coded("", &line);
+    assert_eq!(extraction.source_text, format!("Seen\n{line}"));
+    assert_eq!(extraction.hidden_text_removed, 0);
+
+    // White on a page that paints nothing is still not seen.
+    let white = coded("1 g", "Secret");
+    assert_eq!(white.source_text, "Seen");
+    assert_eq!(white.hidden_text, "Secret");
+}

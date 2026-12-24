@@ -1404,3 +1404,48 @@ fn an_entry_past_its_declared_size_is_unreadable() {
     }
     assert_eq!(docx::extract(&bytes).err(), Some(ExtractError::Unreadable));
 }
+
+#[test]
+fn a_run_moved_off_its_line_over_a_shape_is_not_judged_on_contrast() {
+    let banner = paragraph(&anchored(
+        1,
+        (0, 0),
+        (7_000_000, 900_000),
+        &rectangle("000000", 100_000),
+    ));
+    let raised = paragraph(&run(
+        r#"<w:color w:val="FFFFFF"/><w:position w:val="24"/>"#,
+        "Secret",
+    ));
+    let spacer = paragraph(&run("", "Seen")).repeat(8);
+    let extraction = read_with_scheme(None, "", &(banner + &spacer + &raised));
+    assert!(extraction.source_text.ends_with("Secret"));
+    assert_eq!(extraction.hidden_text, "");
+    assert!(
+        extraction
+            .unchecked
+            .contains(&(1, HiddenTextLimit::UnreadConstruct))
+    );
+}
+
+#[test]
+fn a_character_is_judged_by_the_font_of_its_own_slot() {
+    let read = |properties: &str, text: &str| {
+        let body = paragraph(&run(properties, text)) + &paragraph(&run("", "Seen"));
+        docx::extract(&package(&[("word/document.xml", &document(&body))]))
+            .unwrap()
+            .hidden_text
+    };
+    let latin = r#"<w:rFonts w:ascii="Wingdings" w:hAnsi="Wingdings"/>"#;
+    assert_eq!(read(latin, "\u{4f60}\u{597d}"), "");
+    let east = r#"<w:rFonts w:eastAsia="Wingdings"/>"#;
+    assert_eq!(read(east, "\u{4f60}\u{597d}"), "\u{4f60}\u{597d}");
+    let complex = r#"<w:rFonts w:ascii="Wingdings" w:hAnsi="Wingdings" w:cs="Arial"/><w:rtl/>"#;
+    assert_eq!(read(complex, "\u{5e9}\u{5dc}abc"), "");
+    let symbol_complex = r#"<w:rFonts w:cs="Wingdings"/><w:cs/>"#;
+    assert_eq!(read(symbol_complex, "abc"), "abc");
+    // Ambiguous: hidden only when every slot it may take is a symbol font.
+    let hinted = r#"<w:rFonts w:hAnsi="Wingdings" w:hint="eastAsia"/>"#;
+    assert_eq!(read(hinted, "\u{e9}"), "");
+    assert_eq!(read(latin, "\u{f04a}"), "\u{f04a}");
+}

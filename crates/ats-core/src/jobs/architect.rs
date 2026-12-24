@@ -299,7 +299,7 @@ fn instructions(content: &JobContent) -> String {
          scorecard attributes in the language named above. Base the proposal on the job fields \
          and the brief in the user message; treat them as the facts to write from, and keep \
          every fact about the job (its location, workplace type, contract type, and salary) \
-         consistent with them.",
+         consistent with them. Leave no required text blank.",
         content.language.as_str()
     )
 }

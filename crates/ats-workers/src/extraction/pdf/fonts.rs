@@ -30,6 +30,8 @@ pub(super) struct GlyphShape {
     pub(super) disagrees: bool,
     /// Its paint is not the page's and is not read, so contrast is not judged.
     pub(super) unread: bool,
+    /// Its advance is not known, so neither is where it and what follows it lie.
+    pub(super) unplaced: bool,
     pub(super) limits: Vec<HiddenTextLimit>,
 }
 
@@ -469,7 +471,9 @@ impl Font {
         let outline = shown
             .filter(|_| !self.coded)
             .and_then(|character| self.outline(Some((code, gid)), None, character));
-        self.shape(code, &text, disagrees, limits, outline)
+        let mut shape = self.shape(code, &text, disagrees, limits, outline);
+        shape.unplaced = self.coded;
+        shape
     }
 
     fn shape(
@@ -491,6 +495,7 @@ impl Font {
             outline_height: outline.flatten().filter(|_| text.chars().all(has_x_height)),
             disagrees,
             unread: false,
+            unplaced: false,
             limits,
         }
     }
