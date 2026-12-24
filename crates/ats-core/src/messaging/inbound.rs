@@ -400,7 +400,11 @@ async fn apply(
     // next prompt's send), and the deadline must not end the session meanwhile.
     if matches!(
         decision,
-        Decision::Choose(_) | Decision::Answer | Decision::ResumeReply | Decision::Hold
+        Decision::Choose(_)
+            | Decision::Answer
+            | Decision::ResumeReply
+            | Decision::Hold
+            | Decision::Ignore { reprompt: true }
     ) {
         sessions::extend_reply_deadline(tx, held.unit, held.id, now, REPLY_GRACE).await?;
     }
