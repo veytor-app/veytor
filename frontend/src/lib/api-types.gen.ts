@@ -1938,7 +1938,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Report the build's edition without requiring credentials. */
+        /**
+         * Report the edition of the install without requiring credentials: `enterprise` when the build
+         *     is Enterprise and at least one license is valid. It names no organization and no license.
+         */
         get: operations["getEdition"];
         put?: never;
         post?: never;
@@ -2199,7 +2202,7 @@ export interface paths {
         /**
          * The signed-in user.
          * @description The user, their organization, the business units they can read, their permissions, and the
-         *     build's edition.
+         *     organization's effective edition.
          */
         get: operations["getMe"];
         put?: never;
@@ -16798,7 +16801,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The build's edition. */
+            /** @description The effective edition of the install. */
             200: {
                 headers: {
                     [name: string]: unknown;

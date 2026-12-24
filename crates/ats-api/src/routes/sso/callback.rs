@@ -64,6 +64,7 @@ const INTERNAL_FAILURE: Failure = Failure::Failed("internal_error");
 #[utoipa::path(
     get,
     path = "/v1/auth/sso/callback",
+    extensions(("x-enterprise-module" = json!("sso_saml"))),
     tag = "auth",
     operation_id = "finishSso",
     params(CallbackQuery),
@@ -135,6 +136,8 @@ async fn finish(
     query: CallbackQuery,
     ip: IpAddr,
 ) -> (Option<OrganizationId>, Completion) {
+    // One instant for the license decision (ADR 0003 §5, A3).
+    let started_at = state.clock.now();
     let (Some(cookie), Some(browser_state)) = (flow_cookie(headers), query.state.as_deref()) else {
         return (None, Err(Failure::Expired));
     };
@@ -146,6 +149,11 @@ async fn finish(
         Err(_) => return (None, Err(INTERNAL_FAILURE)),
     };
     let organization_id = Some(flow.organization_id());
+    // Before the provider is contacted or a session is issued: the module may have lapsed since
+    // the flow started.
+    if !provider.available(flow.organization_id(), started_at) {
+        return (organization_id, Err(Failure::Expired));
+    }
     if query.error.as_deref() == Some("access_denied") && query.code.is_none() {
         return (organization_id, Err(Failure::Cancelled));
     }

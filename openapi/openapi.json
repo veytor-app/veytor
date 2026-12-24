@@ -16181,7 +16181,8 @@
         "summary": "Complete a browser OIDC flow and redirect to the application.",
         "tags": [
           "auth"
-        ]
+        ],
+        "x-enterprise-module": "sso_saml"
       }
     },
     "/v1/auth/sso/start": {
@@ -16290,7 +16291,8 @@
         "summary": "Begin an OIDC sign-in for an organization and allowed email domain.",
         "tags": [
           "auth"
-        ]
+        ],
+        "x-enterprise-module": "sso_saml"
       }
     },
     "/v1/business-units": {
@@ -26453,7 +26455,8 @@
         "summary": "Export a compliance pack.",
         "tags": [
           "privacy"
-        ]
+        ],
+        "x-enterprise-module": "advanced_compliance_exports"
       }
     },
     "/v1/countries": {
@@ -26606,7 +26609,7 @@
                 }
               }
             },
-            "description": "The build's edition."
+            "description": "The effective edition of the install."
           },
           "500": {
             "content": {
@@ -26619,7 +26622,7 @@
             "description": "Internal Error: the server could not complete the request."
           }
         },
-        "summary": "Report the build's edition without requiring credentials.",
+        "summary": "Report the edition of the install without requiring credentials: `enterprise` when the build\nis Enterprise and at least one license is valid. It names no organization and no license.",
         "tags": [
           "meta"
         ]
@@ -27640,7 +27643,7 @@
     },
     "/v1/me": {
       "get": {
-        "description": "The user, their organization, the business units they can read, their permissions, and the\nbuild's edition.",
+        "description": "The user, their organization, the business units they can read, their permissions, and the\norganization's effective edition.",
         "operationId": "getMe",
         "responses": {
           "200": {
@@ -31520,7 +31523,8 @@
         "summary": "Remove the organization's OIDC configuration. Requires the Enterprise edition and an owner.",
         "tags": [
           "auth"
-        ]
+        ],
+        "x-enterprise-module": "sso_saml"
       },
       "get": {
         "operationId": "getSsoConfiguration",
@@ -31579,7 +31583,8 @@
         "summary": "Read the organization's OIDC configuration. Requires the Enterprise edition and an owner.",
         "tags": [
           "auth"
-        ]
+        ],
+        "x-enterprise-module": "sso_saml"
       },
       "put": {
         "operationId": "putSsoConfiguration",
@@ -31658,7 +31663,8 @@
         "summary": "Save the organization's OIDC configuration. A new issuer or client ID requires a client\nsecret, even when a secret is already stored for the previous provider identity.",
         "tags": [
           "auth"
-        ]
+        ],
+        "x-enterprise-module": "sso_saml"
       }
     },
     "/v1/users": {

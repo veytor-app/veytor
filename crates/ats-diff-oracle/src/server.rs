@@ -30,6 +30,8 @@ const STARTUP: Duration = Duration::from_secs(120);
 pub struct Binary {
     pub path: PathBuf,
     pub database_url: String,
+    /// `VEYTOR_LICENSE_KEY` of the server, when the run configures one.
+    pub license_key: Option<String>,
 }
 
 impl Binary {
@@ -62,6 +64,9 @@ impl Binary {
                 .env("EMAIL_FROM", "Veytor <no-reply@veytor.test>")
                 .env("RESEND_API_KEY", "parity-test-key")
                 .env("RESEND_BASE_URL", base_url);
+        }
+        if let Some(keys) = &self.license_key {
+            command.env("VEYTOR_LICENSE_KEY", keys);
         }
         if let Some(path) = std::env::var_os("PATH") {
             command.env("PATH", path);

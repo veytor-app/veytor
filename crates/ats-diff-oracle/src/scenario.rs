@@ -19,7 +19,7 @@ use reqwest::Method;
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, COOKIE, ORIGIN, SET_COOKIE};
 use serde_json::{Value, json};
 
-use crate::normalize::Normalizer;
+use crate::normalize::{Editions, Normalizer};
 use crate::server::{self, Binary, EmailApi, Server};
 
 const OWNER_PASSWORD: &str = "parity owner long password";
@@ -68,6 +68,9 @@ struct Answer {
     portal_cookie: Option<String>,
     body: Value,
 }
+
+/// The ID of the scenario's first organization, which a license names.
+pub const ORGANIZATION_ID: &str = "0199c0de-0000-7000-8000-000000000001";
 
 /// Runs the scenario and writes the transcript.
 struct Run {
@@ -248,10 +251,11 @@ impl Run {
         answer.session_cookie.expect("a session cookie")
     }
 
-    fn bootstrap(&mut self, binary: &Binary, args: &[&str], password: &str) {
+    /// `hidden` arguments fix what a run needs without appearing in the transcript.
+    fn bootstrap(&mut self, binary: &Binary, args: &[&str], hidden: &[&str], password: &str) {
         self.heading("bootstrap");
         let _ = writeln!(self.out, "$ <binary> bootstrap {}", args.join(" "));
-        let output = binary.bootstrap(args, password);
+        let output = binary.bootstrap(&[args, hidden].concat(), password);
         let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
         assert!(
             output.status.success(),
@@ -327,7 +331,7 @@ async fn candidate_email(email: &EmailApi, to: &str, kind: &str) -> Value {
 
 /// Runs the scenario against `binary` on a fresh database and returns the normalized
 /// transcript.
-pub async fn run(binary: &Binary) -> String {
+pub async fn run(binary: &Binary, editions: Editions) -> String {
     let email = EmailApi::start().await;
     let mut run = Run {
         client: reqwest::Client::builder()
@@ -339,7 +343,7 @@ pub async fn run(binary: &Binary) -> String {
             .build()
             .expect("an HTTP client"),
         server: None,
-        normalizer: Normalizer::new(),
+        normalizer: Normalizer::with_editions(editions),
         out: String::from(
             "# Edition parity transcript (spec §9.3)\n\
              #\n\
@@ -366,6 +370,7 @@ pub async fn run(binary: &Binary) -> String {
             "--owner-name",
             "Olivia Owner",
         ],
+        &["--org-id", ORGANIZATION_ID],
         OWNER_PASSWORD,
     );
     run.bootstrap(
@@ -382,6 +387,7 @@ pub async fn run(binary: &Binary) -> String {
             "--owner-name",
             "Gabriel Globex",
         ],
+        &[],
         OTHER_PASSWORD,
     );
 
@@ -1253,7 +1259,15 @@ pub async fn run(binary: &Binary) -> String {
         )
         .await;
     assert_eq!(edition.status, 200, "{}", edition.body);
-    assert_eq!(edition.body["edition"], me.body["edition"]);
+    // The public edition is install-wide: another organization's license changes it alone.
+    if editions == Editions::Normalize
+        || editions
+            == (Editions::Keep {
+                public_as_community: false,
+            })
+    {
+        assert_eq!(edition.body["edition"], me.body["edition"]);
+    }
     let jobs = format!("/v1/business-units/{engineering}/jobs");
     let created = run
         .call(
