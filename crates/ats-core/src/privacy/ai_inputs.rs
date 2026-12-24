@@ -115,6 +115,22 @@ pub async fn resume_text(
     })
 }
 
+/// The sanitized profile text of the candidate's latest parse ([`crate::talent::sanitize`]), as
+/// the input of its talent pool embedding. The caller read that parse in `proof`'s transaction.
+pub(crate) fn talent_profile(
+    tx: &mut TenantTx,
+    proof: &ConsentProof,
+    text: &str,
+) -> Result<CandidateAiInput, ConsentError> {
+    proof.check(tx)?;
+    Ok(CandidateAiInput {
+        organization_id: proof.organization_id(),
+        candidate_id: proof.candidate_id(),
+        label: Label::new("untrusted_candidate_data").expect("a valid label"),
+        text: text.to_owned(),
+    })
+}
+
 /// One skill of a parse, ready to embed.
 #[derive(Debug, Clone)]
 pub struct SkillInput {

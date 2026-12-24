@@ -12,6 +12,7 @@ pub mod fast_apply_jobs;
 pub mod resume_jobs;
 pub mod screening;
 pub mod stage_entry;
+pub mod talent_jobs;
 pub mod webhook_transport;
 pub mod webhooks;
 
@@ -300,6 +301,8 @@ pub struct WorkerSettings {
     pub webhooks: Option<webhooks::WebhookWorkerSettings>,
     /// The resume parse and purge jobs. `None` without an LLM gateway: their tasks stay queued.
     pub resumes: Option<resume_jobs::ResumeSettings>,
+    /// The talent index jobs.
+    pub talent: talent_jobs::TalentSettings,
 }
 
 impl std::fmt::Debug for WorkerSettings {
@@ -328,6 +331,7 @@ impl WorkerSettings {
             confirmation_mail: None,
             webhooks: None,
             resumes: None,
+            talent: talent_jobs::TalentSettings::default(),
             retention_sweep: retention_sweep_schedule(DEFAULT_RETENTION_SWEEP_SCHEDULE)
                 .expect("the default retention sweep schedule parses"),
         }
@@ -335,8 +339,9 @@ impl WorkerSettings {
 }
 
 /// The connections the started jobs hold while idle: two notification listeners per job's
-/// worker (up to 23 jobs), and an advisory lock and a listener per scheduler of a scheduled job (11).
-pub const IDLE_CONNECTIONS: u32 = 2 * 23 + 2 * 11;
+/// worker (up to 28 jobs), and an advisory lock and a listener per scheduler of a scheduled job (12).
+/// And the connection each running talent refresh holds, idle, while the provider answers.
+pub const IDLE_CONNECTIONS: u32 = 2 * 28 + 2 * 12 + talent_jobs::REFRESH_CONCURRENCY as u32;
 
 /// The size of the workers' own pool: the idle connections, and as many again as the API's
 /// default pool for the tasks that run.
@@ -557,6 +562,14 @@ impl Workers {
             }
             None => None,
         };
+        let talent = talent_jobs::TalentWorkers::build(
+            workers_pool.clone(),
+            settings.digest_keys.clone(),
+            settings.clock.clone(),
+            settings.talent,
+        )
+        .await?;
+        talent.start_backfills().await;
         let upload_sweep = match upload_sweep {
             Some((store, clock)) => {
                 Some(fast_apply_jobs::start_upload_sweep(pool.clone(), store, clock).await?)
@@ -602,9 +615,12 @@ impl Workers {
             handles.extend(jobs.start());
         }
         handles.extend(webhook_handles.into_iter().flatten());
+        let (talent_workers, talent_sweep) = talent.start();
+        handles.push(talent_sweep);
         let capped = resumes
             .iter()
             .flat_map(resume_jobs::ResumeWorkers::start)
+            .chain(talent_workers)
             .collect();
         Ok(Self {
             pool: workers_pool,

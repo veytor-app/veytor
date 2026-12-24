@@ -201,14 +201,14 @@ fn retry(error: ats_core::resumes::job::Retry) -> underway::task::Error {
 }
 
 /// A job's worker with a concurrency limit, which [`Job::start`] cannot set: its own limit is
-/// the number of CPUs. The resume jobs have no schedule, so they need no scheduler.
+/// the number of CPUs. The jobs it runs have no schedule, so they need no scheduler.
 pub(crate) struct CappedWorker {
     stop: Box<dyn FnOnce() + Send + Sync>,
     run: tokio::task::JoinHandle<Result<(), underway::job::Error>>,
 }
 
 impl CappedWorker {
-    fn start<T>(mut worker: Worker<T>, limit: usize) -> Self
+    pub(crate) fn start<T>(mut worker: Worker<T>, limit: usize) -> Self
     where
         T: Task + Sync + 'static,
     {

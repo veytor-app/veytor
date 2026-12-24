@@ -332,6 +332,7 @@ Veytor knows where the codes are. No postal code data ships with Veytor: you sup
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
+| `TALENT_REPAIR_BATCH` | `2000` | The talent pool profiles one daily repair of an organization refreshes, and the ones it purges. |
 | `POSTAL_CODES_PATH` | unset | A postal code file in the GeoNames format. Unset: every distance is unknown, and nothing else changes. |
 
 - **Source.** Download the postal code files from
