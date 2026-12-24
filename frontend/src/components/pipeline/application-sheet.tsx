@@ -5,6 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 
 import { USER_CONTENT } from "@/components/jobs/user-content";
+import { FitBreakdown } from "@/components/matching/fit-breakdown";
 import { OfferSection } from "@/components/offers/offer-section";
 import { useFormatDateTime } from "@/components/privacy/portal-format";
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
@@ -163,6 +164,10 @@ function ApplicationDetails({ unit, job, id }: { unit: string; job: string; id: 
           {t("pipeline.currentStage", { stage: name(application.data.stage_id) })}
         </p>
       </div>
+      {/* The fit is derived from the candidate's data: an anonymized candidate has none. */}
+      {!application.data.candidate.anonymized && (
+        <FitBreakdown unit={unit} applicationId={id} canManage={hasUnitPermission(me, unit, "applications.manage")} />
+      )}
       {application.data.intake && (
         <ApplicationIntakeSection
           intake={application.data.intake}

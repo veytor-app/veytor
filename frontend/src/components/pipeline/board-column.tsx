@@ -8,6 +8,7 @@ import { ArrowRightLeft, GripVertical } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { USER_CONTENT } from "@/components/jobs/user-content";
+import { CardFit } from "@/components/matching/card-fit";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -24,7 +25,7 @@ import { cardName, stageName } from "./labels";
 
 export type CardPlacement = { card: Card; stage: string; enteredAt: string };
 export type ColumnSnapshot = { pages: Pick<Column, "items" | "next_cursor">[]; count: number };
-const CARD_HEIGHT = 88;
+const CARD_HEIGHT = 112;
 
 export function BoardColumn({
   unit,
@@ -339,6 +340,7 @@ function ApplicationCard({
           </Button>
         )}
       </div>
+      <CardFit fit={card.fit} id={card.id} />
       <div className="flex items-center justify-between gap-1">
         <time dateTime={card.stage_entered_at} className="text-muted-foreground font-mono text-xs tabular-nums">
           {relative.format(hours >= 24 ? -Math.floor(hours / 24) : -hours, hours >= 24 ? "day" : "hour")}

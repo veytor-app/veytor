@@ -185,7 +185,9 @@ scenario("pages through 2,000 applications while bounding the mounted cards", as
 
   for (let pageIndex = 1; pageIndex <= 40; pageIndex++) {
     if (pageIndex > 1)
-      await expect.poll(() => scroll.evaluate((node) => node.scrollHeight)).toBeGreaterThanOrEqual(pageIndex * 50 * 88);
+      await expect
+        .poll(() => scroll.evaluate((node) => node.scrollHeight))
+        .toBeGreaterThanOrEqual(pageIndex * 50 * 112);
     await scroll.evaluate((node) => {
       node.scrollTop = node.scrollHeight;
     });

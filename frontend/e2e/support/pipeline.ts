@@ -434,10 +434,32 @@ export function pipelineFixture(applicationCount = 1, screeningCount = 0) {
   };
 }
 
+const unscoredFit: Schema["FitEvaluation"] = {
+  status: "not_scored",
+  reason: "no_resume",
+  score: null,
+  score_100: null,
+  tier: null,
+  subscores: null,
+  fit_raw: null,
+  settings: null,
+  criteria: [],
+  resume_parse_id: null,
+  ai_audit_entry_id: null,
+  evaluated_at: null,
+  distance: null,
+  explanation: null,
+};
+
 /** Intercept pipeline requests only, leaving every other fixture and real request alone. */
 export async function installPipelineFixture(page: Page, fetchPipeline = pipelineFixture()) {
   const matcher =
     /^\/v1\/business-units\/[^/]+\/(?:jobs\/[^/]+\/(?:pipeline|stages|applications|intake-drops)(?:\/.*)?|applications\/[^/]+(?:\/move-stage|\/scorecards)?|candidates\/[^/]+\/applications)$/;
+  // The application drawer also reads the fit: answer that there is none.
+  await page.route(
+    (url) => /^\/v1\/business-units\/[^/]+\/applications\/[^/]+\/fit$/.test(url.pathname),
+    (route) => route.fulfill({ json: unscoredFit }),
+  );
   await page.route(
     (url) => matcher.test(url.pathname),
     async (route) => {
