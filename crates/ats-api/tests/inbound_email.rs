@@ -2,172 +2,21 @@
 //! 2, 3 and 5; ADR 0016 A7).
 
 mod common;
+#[path = "common/inbound_email.rs"]
+mod mail;
 #[path = "common/fast_apply.rs"]
 mod support;
 
-use ats_api::app::InboundEmailSettings;
+use std::time::Duration;
+
+use ats_core::testing;
 use axum::body::Body;
 use axum::http::Request;
 use serde_json::{Value, json};
 
-use common::{ORIGIN, PEER, TestResponse, call, from_peer, send};
-use support::{Fixture, fixture_built, open_job};
-
-const AUTHSERV: &str = "mx.example.test";
-
-async fn fixture_with_limit(per_hour: u32) -> Fixture {
-    fixture_built(
-        ats_core::extensions::Extensions::community(),
-        move |state| {
-            state.with_inbound_email(InboundEmailSettings {
-                authserv_id: Some(AUTHSERV.into()),
-                new_candidates_per_hour: per_hour,
-            })
-        },
-    )
-    .await
-}
-
-async fn fixture() -> Fixture {
-    fixture_with_limit(100).await
-}
-
-enum Who<'a> {
-    Session(&'a str),
-    Key(&'a str),
-}
-
-/// A message from `from` with one PDF holding `marker`.
-fn message(headers: &str, from: &str, id: &str, marker: &str) -> String {
-    format!(
-        "{headers}From: Ana Souza <{from}>\r\nMessage-ID: <{id}>\r\n\
-         Subject: SUBJECT-canary\r\nMIME-Version: 1.0\r\n\
-         Content-Type: multipart/mixed; boundary=b\r\n\r\n\
-         --b\r\nContent-Type: text/plain\r\n\r\nHello\r\n\
-         --b\r\nContent-Type: application/pdf\r\n\
-         Content-Disposition: attachment; filename=\"cv.pdf\"\r\n\r\n\
-         %PDF-1.7\n% {marker}\n\r\n--b--\r\n"
-    )
-}
-
-fn pass(domain: &str) -> String {
-    format!("Authentication-Results: {AUTHSERV}; dmarc=pass header.from={domain}\r\n")
-}
-
-fn verified(from: &str, id: &str) -> String {
-    let domain = from.rsplit('@').next().unwrap();
-    message(&pass(domain), from, id, "resume")
-}
-
-fn ok(response: &TestResponse) -> Value {
-    assert!(response.status.is_success(), "{}", response.text);
-    response.json()
-}
-
-impl Fixture {
-    fn unit_path(&self) -> String {
-        format!("/v1/business-units/{}", self.unit)
-    }
-
-    async fn post_to(
-        &self,
-        unit: &str,
-        who: Who<'_>,
-        job: Option<&str>,
-        body: String,
-    ) -> TestResponse {
-        let query = job.map_or_else(String::new, |job| format!("?job_id={job}"));
-        let builder = Request::builder()
-            .method("POST")
-            .uri(format!("/v1/business-units/{unit}/inbound-email{query}"))
-            .header("content-type", "message/rfc822");
-        let builder = match who {
-            Who::Session(token) => builder
-                .header("cookie", format!("__Host-talvoro_session={token}"))
-                .header("origin", ORIGIN),
-            Who::Key(key) => builder.header("authorization", format!("Bearer {key}")),
-        };
-        send(
-            &self.router,
-            from_peer(builder.body(Body::from(body)).unwrap(), PEER),
-        )
-        .await
-    }
-
-    async fn deliver(&self, key: &str, job: Option<&str>, body: String) -> TestResponse {
-        self.post_to(&self.unit, Who::Key(key), job, body).await
-    }
-
-    async fn new_key(&self, name: &str, relay: bool) -> TestResponse {
-        let body = json!({
-            "name": name,
-            "grant": { "role": "recruiter", "business_unit_id": self.unit },
-            "inbound_email_relay": relay,
-        });
-        call(
-            &self.router,
-            "POST",
-            "/v1/api-keys",
-            &self.owner,
-            Some(body),
-        )
-        .await
-    }
-
-    async fn key(&self, name: &str, relay: bool) -> String {
-        ok(&self.new_key(name, relay).await)["key"]
-            .as_str()
-            .unwrap()
-            .to_owned()
-    }
-
-    async fn documents(&self, candidate: &Value) -> Vec<Value> {
-        let uri = format!(
-            "{}/candidates/{}/documents",
-            self.unit_path(),
-            candidate.as_str().unwrap()
-        );
-        let list = ok(&call(&self.router, "GET", &uri, &self.owner, None).await);
-        list["items"].as_array().unwrap().clone()
-    }
-
-    fn review_path(&self, candidate: &Value, document: &Value) -> String {
-        format!(
-            "{}/candidates/{}/documents/{}/review",
-            self.unit_path(),
-            candidate.as_str().unwrap(),
-            document.as_str().unwrap()
-        )
-    }
-
-    async fn review(&self, result: &Value, decision: &str) -> TestResponse {
-        let uri = self.review_path(&result["candidate_id"], &result["document_ids"][0]);
-        let body = json!({ "decision": decision });
-        call(&self.router, "POST", &uri, &self.owner, Some(body)).await
-    }
-
-    async fn scalar(&self, sql: &str) -> i64 {
-        let mut tx = self.app.pool.begin().await.unwrap();
-        sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
-            .execute(&mut *tx)
-            .await
-            .unwrap();
-        let value = sqlx::query_scalar(sql).fetch_one(&mut *tx).await.unwrap();
-        tx.commit().await.unwrap();
-        value
-    }
-
-    async fn nothing_stored(&self) {
-        for table in [
-            "candidates",
-            "candidate_documents",
-            "inbound_email_receipts",
-            "applications",
-        ] {
-            assert_eq!(self.count(table).await, 0, "{table}");
-        }
-    }
-}
+use common::{PEER, call, from_peer, send};
+use mail::{AUTHSERV, Who, fixture, fixture_with_limit, message, ok, pass, verified};
+use support::{Fixture, assert_field, open_job};
 
 #[tokio::test]
 async fn a_relayed_message_waits_for_review_and_a_retry_changes_nothing() {
@@ -250,8 +99,6 @@ async fn an_unverified_sender_stores_nothing() {
         .await;
     assert_eq!(refused, 7);
 }
-
-use support::assert_field;
 
 #[tokio::test]
 async fn a_person_or_another_key_is_never_read_as_authenticated() {
@@ -526,4 +373,131 @@ async fn a_mailed_file_leaves_the_export_with_its_address() {
     let restored = ok(&call(&f.router, "POST", &export, &f.owner, None).await);
     assert_eq!(restored["files"].as_array().unwrap().len(), 1, "{restored}");
     assert_eq!(restored["omitted"], json!([]));
+}
+
+#[tokio::test]
+async fn erasure_removes_the_receipts_and_no_trail_row_names_the_sender() {
+    let f = fixture().await;
+    let relay = f.key("relay", true).await;
+    let received = ok(&f
+        .deliver(
+            &relay,
+            Some(&f.job),
+            verified("ana@domain-canary.test", "1@x"),
+        )
+        .await);
+    ok(&f.review(&received, "accept").await);
+    let candidate = received["candidate_id"].as_str().unwrap();
+    let erase = format!("{}/candidates/{candidate}/erasure", f.unit_path());
+    // Outside the United States no record hold delays the erasure.
+    f.scalar(
+        "WITH moved AS (UPDATE business_units SET country_code = 'BR' RETURNING 1)
+         SELECT count(*) FROM moved",
+    )
+    .await;
+    let body = json!({ "confirm": true });
+    let receipt = ok(&call(&f.router, "POST", &erase, &f.owner, Some(body)).await);
+    assert_eq!(receipt["status"], "completed", "{receipt}");
+
+    assert_eq!(f.count("inbound_email_receipts").await, 0);
+    assert_eq!(f.count("candidate_documents").await, 0);
+    assert!(
+        f.scalar("SELECT count(*) FROM audit_logs WHERE action = 'inbound_email.received'")
+            .await
+            > 0
+    );
+    let leaks = f
+        .scalar(
+            "SELECT (SELECT count(*) FROM audit_logs a WHERE a::text ~* 'domain-canary')
+                  + (SELECT count(*) FROM ai_scoring_audit_logs a WHERE a::text ~* 'domain-canary')",
+        )
+        .await;
+    assert_eq!(leaks, 0);
+}
+
+/// Holds the lock `hold` takes, starts `first`, then `second` behind it, and releases.
+async fn in_order<A, B>(
+    f: &Fixture,
+    hold: &str,
+    first: impl Future<Output = A>,
+    second: impl Future<Output = B>,
+) -> (A, B) {
+    let mut holder = testing::tenant_tx(&f.app.pool, f.organization).await;
+    testing::execute_plain(&mut holder, hold).await;
+    let holder_pid = testing::backend_pid(&mut holder).await;
+    tokio::pin!(first);
+    tokio::select! {
+        _ = &mut first => panic!("the first request did not wait"),
+        () = testing::until_someone_waits_on(&f.app.pool, holder_pid) => {}
+    }
+    let first_pid: i32 = sqlx::query_scalar(
+        "SELECT pid FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)) LIMIT 1",
+    )
+    .bind(holder_pid)
+    .fetch_one(&f.app.pool)
+    .await
+    .unwrap();
+    tokio::pin!(second);
+    tokio::select! {
+        _ = &mut second => panic!("the second request did not wait"),
+        () = testing::until_someone_waits_on(&f.app.pool, first_pid) => {}
+    }
+    holder.commit().await.unwrap();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(first, second)
+    })
+    .await
+    .expect("both finish once the lock is released")
+}
+
+/// Holds a delivery inside its transaction, after it was admitted.
+const HOLD_DELIVERY: &str = "LOCK TABLE inbound_email_receipts IN SHARE MODE";
+
+#[tokio::test]
+async fn a_revocation_and_a_delivery_take_turns() {
+    for revocation_first in [true, false] {
+        let f = fixture().await;
+        let created = ok(&f.new_key("relay", true).await);
+        let relay = created["key"].as_str().unwrap();
+        let uri = format!(
+            "/v1/api-keys/{}",
+            created["api_key"]["id"].as_str().unwrap()
+        );
+        let revoke = call(&f.router, "DELETE", &uri, &f.owner, None);
+        let delivery = f.deliver(relay, None, verified("ana@example.com", "1@x"));
+        if revocation_first {
+            let hold = "SELECT 1 FROM api_keys WHERE inbound_email_relay FOR SHARE";
+            let (revoked, delivered) = in_order(&f, hold, revoke, delivery).await;
+            assert!(revoked.status.is_success(), "{}", revoked.text);
+            assert_eq!(delivered.status, 401, "{}", delivered.text);
+            f.nothing_stored().await;
+        } else {
+            let (delivered, revoked) = in_order(&f, HOLD_DELIVERY, delivery, revoke).await;
+            assert_eq!(delivered.status, 201, "{}", delivered.text);
+            assert!(revoked.status.is_success(), "{}", revoked.text);
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_archival_and_a_delivery_take_turns() {
+    for archival_first in [true, false] {
+        let f = fixture().await;
+        testing::create_business_unit(&f.app.pool, f.organization, "second").await;
+        let relay = f.key("relay", true).await;
+        let uri = format!("{}/archive", f.unit_path());
+        let archive = call(&f.router, "POST", &uri, &f.owner, None);
+        let delivery = f.deliver(&relay, None, verified("ana@example.com", "1@x"));
+        if archival_first {
+            let hold = "SELECT 1 FROM business_units FOR SHARE";
+            let (archived, delivered) = in_order(&f, hold, archive, delivery).await;
+            assert_eq!(archived.status, 200, "{}", archived.text);
+            assert_eq!(delivered.status, 404, "{}", delivered.text);
+            f.nothing_stored().await;
+        } else {
+            let (delivered, archived) = in_order(&f, HOLD_DELIVERY, delivery, archive).await;
+            assert_eq!(delivered.status, 201, "{}", delivered.text);
+            assert_eq!(archived.status, 200, "{}", archived.text);
+        }
+    }
 }
