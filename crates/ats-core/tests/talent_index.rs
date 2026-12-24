@@ -722,3 +722,33 @@ async fn erasure_keeps_the_ai_audit_chain_whole_and_without_payloads() {
     assert!(report.verified);
     assert_eq!((report.entries, report.erased_entries), (1, 1));
 }
+
+#[tokio::test]
+async fn a_task_of_another_organization_reads_and_changes_nothing() {
+    let w = world().await;
+    w.join_pool().await;
+    let (other, _) = testing::create_organization(&w.pool, "globex").await;
+    let foreign = RefreshInput {
+        organization_id: other.as_uuid(),
+        business_unit_id: w.unit.as_uuid(),
+        candidate_id: w.candidate.as_uuid(),
+        attempt: 0,
+    };
+
+    w.jobs.refresh(foreign).await.expect("refresh");
+    assert_eq!(w.profiles().await, 0);
+    assert!(w.fake.embed_requests().is_empty());
+
+    w.refresh().await;
+    w.consent(Purpose::TalentPool, ConsentAction::Withdrawn)
+        .await;
+    w.jobs
+        .purge(PurgeTalentInput {
+            organization_id: other.as_uuid(),
+            business_unit_id: w.unit.as_uuid(),
+            candidate_id: w.candidate.as_uuid(),
+        })
+        .await
+        .expect("purge");
+    assert_eq!(w.profiles().await, 1);
+}
