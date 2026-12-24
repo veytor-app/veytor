@@ -29,7 +29,7 @@ use crate::jobs::{JobStatus, OpeningStatus, drafts::JobIssue};
 use crate::repo::candidates::Candidate;
 use crate::tenancy::TenantTx;
 
-pub use sending::{Shared, correct_links, resend, send, share};
+pub use sending::{Shared, correct_links, ensure_shareable_candidate, resend, send, share};
 pub use transitions::{
     Decision, approve, create, recall, reject, reopen, submit, update, withdraw,
 };

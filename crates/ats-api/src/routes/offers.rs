@@ -512,7 +512,7 @@ pub async fn share_offer(
     if request.contact.is_some() {
         // No phone can carry an offer until the proof operations exist. Another unit's offer is
         // still not found.
-        offers::view(&mut tx, &state.digest_keys, unit, id)
+        offers::ensure_shareable_candidate(&mut tx, &ctx, id)
             .await
             .map_err(|error| offer_error(error, state.lock_timeout))?;
         return Err(ApiError::OfferContactUnavailable);

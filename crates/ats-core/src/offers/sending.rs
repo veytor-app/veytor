@@ -247,6 +247,19 @@ pub struct Shared {
     pub link_version: i32,
 }
 
+/// The offer of the unit, whose candidate is still there: the check of a share that no phone can
+/// carry yet, so that it answers for a missing offer and an anonymized candidate as a share does.
+pub async fn ensure_shareable_candidate(
+    tx: &mut TenantTx,
+    ctx: &Context<'_>,
+    id: JobOfferId,
+) -> Result<(), OfferError> {
+    let row = locate(tx, ctx, id).await?;
+    let candidate = CandidateId::from_uuid(row.candidate_id);
+    lock_candidate(tx, ctx, candidate, Lock::Share).await?;
+    Ok(())
+}
+
 /// A named user's statement that the person they hand the link to is the candidate (§7.16).
 /// Only a user may share; the caller refuses every other principal first.
 pub async fn share(

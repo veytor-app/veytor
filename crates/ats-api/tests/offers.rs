@@ -2620,6 +2620,35 @@ async fn an_expired_offer_shows_no_content_until_it_is_dispatched_again() {
     }
 }
 
+/// Spec §7.6: a share that names a contact answers for an anonymized candidate as every share
+/// does, before it says that no contact can carry an offer.
+#[tokio::test]
+async fn a_share_to_a_contact_of_an_anonymized_candidate_is_gone() {
+    let mail = Mail::new().await;
+    let world = &mail.world;
+    let applied = world.apply().await;
+    let approved = world.approved(&applied, 0).await;
+    let recruiter = &world.recruiter.token;
+    assert_status(&world.dispatch(recruiter, &approved, "send").await, 200);
+    let candidate = applied.candidate.parse().expect("a candidate ID");
+    let now = ats_core::ai::Clock::now(world.app.clock.as_ref());
+    testing::anonymize_candidate(
+        &world.app.pool,
+        ats_core::ids::CandidateId::from_uuid(candidate),
+        now,
+    )
+    .await;
+
+    let before = world.dispatch_state().await;
+    let phone = json!({ "contact": "phone" });
+    assert_problem(
+        &world.op(recruiter, &approved, "share", Some(phone)).await,
+        410,
+        "candidate-anonymized",
+    );
+    assert_eq!(world.dispatch_state().await, before);
+}
+
 /// Spec §9 S2, criterion 2: unknown, tampered, older, withdrawn, corrected, and anonymized
 /// links are told apart by nothing.
 #[tokio::test]
