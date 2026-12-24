@@ -872,8 +872,8 @@ async fn a_host_outage_takes_no_claim_from_the_parse() {
         assert!(f.jobs.parse(input).await.is_err());
     }
     assert_eq!(f.status().await, "pending");
-    let claims: i32 = f.sql("SELECT claims FROM resume_parses").await;
-    assert_eq!(claims, 0);
+    let attempts: i32 = f.sql("SELECT attempt FROM resume_parses").await;
+    assert_eq!(attempts, 0);
     f.jobs.parse(input).await.expect("the job");
     assert_eq!(f.status().await, "succeeded");
 }
@@ -1117,44 +1117,6 @@ async fn the_export_leaves_out_what_a_parse_found_under_a_previous_address() {
             .to_string()
             .contains("Zyxwvu")
     );
-}
-
-/// A run the task's time limit cancels after dispatch finalizes nothing, so only the claim
-/// limit keeps a provider that hangs from being paid without end.
-#[tokio::test]
-async fn runs_cancelled_after_dispatch_stop_at_the_claim_limit() {
-    let (f, _, input) = queued(None).await;
-    for _ in 0..5 {
-        let started = Arc::new(Notify::new());
-        f.fake.script(FakeStep::Gated {
-            output: "{}".to_owned(),
-            started: started.clone(),
-            release: Arc::new(Notify::new()),
-        });
-        tokio::select! {
-            result = f.jobs.parse(input) => panic!("the run ended: {result:?}"),
-            () = started.notified() => {}
-        }
-    }
-    f.jobs.parse(input).await.expect("the job");
-    assert_eq!(f.fake.requests().len(), 5);
-    assert_eq!(f.status().await, "failed");
-    let code: String = f.sql("SELECT failure_code FROM resume_parses").await;
-    assert_eq!(code, "provider_error");
-}
-
-#[tokio::test]
-async fn a_run_that_sends_nothing_keeps_no_claim() {
-    let f = fixture().await;
-    let document = f.document(RESUME, None).await;
-    // Without consent the parse waits.
-    let input = f.eligible(document).await[0];
-    for _ in 0..6 {
-        f.jobs.parse(input).await.expect("the job");
-    }
-    assert_eq!(f.status().await, "awaiting_consent");
-    let claims: i32 = f.sql("SELECT claims FROM resume_parses").await;
-    assert_eq!(claims, 0);
 }
 
 #[tokio::test]

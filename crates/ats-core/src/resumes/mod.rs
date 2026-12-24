@@ -116,7 +116,6 @@ pub struct AuthenticityWarning {
     pub limits: Vec<HiddenTextLimit>,
 }
 
-/// `resume_parses.parsed_profile_json` (§6.4). Candidate PII.
 /// A text of a profile holds no control character: PostgreSQL refuses a NUL in `jsonb`, and no
 /// member needs the rest. An answer with one does not decode, so the repair attempt applies.
 fn printable<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
@@ -135,6 +134,7 @@ fn printable_or_none<'de, D: serde::Deserializer<'de>>(
     Ok(Option::<Printable>::deserialize(deserializer)?.map(|text| text.0))
 }
 
+/// `resume_parses.parsed_profile_json` (§6.4). Candidate PII.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ParsedProfile {

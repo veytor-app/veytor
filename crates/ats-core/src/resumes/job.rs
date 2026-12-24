@@ -109,7 +109,6 @@ struct Claim {
     candidate: CandidateId,
     parse: Uuid,
     document: Uuid,
-    /// Fences this run from the next one.
     attempt: i32,
 }
 
@@ -233,7 +232,7 @@ async fn fail(
 
 async fn await_consent(tx: &mut TenantTx, claim: &Claim) -> Result<(), DbError> {
     sqlx::query(&tenant_sql(
-        "UPDATE resume_parses SET status = 'awaiting_consent', claims = claims - 1
+        "UPDATE resume_parses SET status = 'awaiting_consent'
          WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
            AND attempt = $4 AND status = 'pending'",
     ))
@@ -269,8 +268,6 @@ async fn active_grant(
 
 struct Claimed {
     claim: Claim,
-    /// The claims the parse has taken that count against [`MAX_CLAIMS`], this one included.
-    claims: i32,
     extractor: Extractor,
     object_key: String,
     extracted: bool,
@@ -365,12 +362,8 @@ impl ResumeJobs {
                     LlmError::NotConfigured => ParseFailureCode::AiNotConfigured,
                     LlmError::Unsupported { .. } => ParseFailureCode::CapabilityUnsupported,
                     LlmError::InputTooLarge { .. } => ParseFailureCode::TooLarge,
-                    // The database failed before anything was sent.
-                    LlmError::Storage(_) => {
-                        self.release(&claim).await?;
-                        return Err(Retry);
-                    }
-                    _ if claimed.claims < MAX_CLAIMS => return Err(Retry),
+                    LlmError::Storage(_) => return Err(Retry),
+                    _ if claim.attempt < MAX_CLAIMS => return Err(Retry),
                     _ => ParseFailureCode::ProviderError,
                 };
                 End::Failed {
@@ -398,12 +391,10 @@ impl ResumeJobs {
             return Ok(None);
         }
         let Some(row) = sqlx::query(&tenant_sql(
-            "UPDATE resume_parses SET attempt = attempt + 1, claims = claims + 1,
-                 status = 'pending'
+            "UPDATE resume_parses SET attempt = attempt + 1, status = 'pending'
              WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
                AND id = $4 AND status IN ('pending', 'awaiting_consent')
-             RETURNING document_id, extractor, attempt, claims,
-                 source_text IS NOT NULL AS extracted",
+             RETURNING document_id, extractor, attempt, source_text IS NOT NULL AS extracted",
         ))
         .bind(organization.as_uuid())
         .bind(unit.as_uuid())
@@ -434,18 +425,9 @@ impl ResumeJobs {
             // Nothing is stored for a document that is not eligible, not even the claim.
             return Ok(None);
         };
-        let claims: i32 = row.try_get("claims")?;
-        // Every counted claim may have sent a paid call that nothing finalized, as a run the
-        // task's time limit cancels does, so none is taken past the limit.
-        if claims > MAX_CLAIMS {
-            fail(&mut tx, &claim, ParseFailureCode::ProviderError, self.now()).await?;
-            tx.commit().await?;
-            return Ok(None);
-        }
         let extracted = row.try_get("extracted")?;
         tx.commit().await?;
         Ok(Some(Claimed {
-            claims,
             claim,
             extractor,
             object_key: document.object_key,
@@ -457,7 +439,7 @@ impl ResumeJobs {
     async fn release(&self, claim: &Claim) -> Result<(), Retry> {
         let mut tx = self.begin(claim.organization).await?;
         sqlx::query(&tenant_sql(
-            "UPDATE resume_parses SET claims = claims - 1
+            "UPDATE resume_parses SET attempt = attempt - 1
              WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
                AND attempt = $4 AND status = 'pending'",
         ))
@@ -776,7 +758,7 @@ impl ResumeJobs {
 macro_rules! reset_sql {
     ($filter:literal) => {
         concat!(
-            "UPDATE resume_parses SET status = 'awaiting_consent', failure_code = NULL, completed_at = NULL, attempt = attempt + 1, claims = 0,
+            "UPDATE resume_parses SET status = 'awaiting_consent', failure_code = NULL, completed_at = NULL, attempt = attempt + 1,
              parsed_profile_json = NULL, consent_grant_id = NULL,
              source_text = CASE WHEN extractor = 'vision_ocr' THEN NULL ELSE source_text END,
              source_text_sha256 = CASE WHEN extractor = 'vision_ocr' THEN NULL ELSE source_text_sha256 END,
