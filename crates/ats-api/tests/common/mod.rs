@@ -4,6 +4,7 @@
 pub mod held;
 pub mod mcp;
 pub mod portal;
+pub mod roles;
 pub mod team;
 pub mod world;
 

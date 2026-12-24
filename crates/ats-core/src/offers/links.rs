@@ -20,6 +20,13 @@ const MAC_BYTES: usize = 32;
 /// Longer than any credential of an offer, so a longer value is refused before it is decoded.
 const MAX_TOKEN_CHARS: usize = 256;
 
+pub const KEY_VARIABLE: &str = "OFFER_LINK_KEY";
+
+/// The error names the variable and never its value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("OFFER_LINK_KEY must be 32 bytes in base64url, without padding")]
+pub struct OfferLinkKeyError;
+
 /// `OFFER_LINK_KEY`: 32 bytes. Rotating it ends every open link.
 #[derive(Clone)]
 pub struct OfferLinkKey([u8; 32]);
@@ -27,6 +34,16 @@ pub struct OfferLinkKey([u8; 32]);
 impl OfferLinkKey {
     pub fn new(bytes: [u8; 32]) -> Self {
         Self(bytes)
+    }
+
+    /// Parses the value of [`KEY_VARIABLE`]: 32 bytes in base64url, without padding.
+    pub fn parse(value: &str) -> Result<Self, OfferLinkKeyError> {
+        URL_SAFE_NO_PAD
+            .decode(value.trim())
+            .ok()
+            .and_then(|bytes| bytes.try_into().ok())
+            .map(Self)
+            .ok_or(OfferLinkKeyError)
     }
 
     fn mac(&self, label: &str, ids: &[u8]) -> Hmac<Sha256> {

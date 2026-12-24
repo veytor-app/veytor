@@ -9,6 +9,7 @@
 
 pub mod extraction;
 pub mod fast_apply_jobs;
+pub mod offers;
 pub mod resume_jobs;
 pub mod screening;
 pub mod stage_entry;
@@ -297,6 +298,9 @@ pub struct WorkerSettings {
     /// Sends the queued confirmation emails of applications. `None` without an email provider
     /// and a public origin: then they stay queued until their links expire.
     pub confirmation_mail: Option<ConfirmationMail>,
+    /// Sends the queued emails of offers. `None` without an email provider and a public origin:
+    /// then they stay queued.
+    pub offer_mail: Option<ats_core::offers::delivery::Settings>,
     pub webhooks: Option<webhooks::WebhookWorkerSettings>,
     /// The resume parse and purge jobs. `None` without an LLM gateway: their tasks stay queued.
     pub resumes: Option<resume_jobs::ResumeSettings>,
@@ -326,6 +330,7 @@ impl WorkerSettings {
             stage_entry: None,
             screening: None,
             confirmation_mail: None,
+            offer_mail: None,
             webhooks: None,
             resumes: None,
             retention_sweep: retention_sweep_schedule(DEFAULT_RETENTION_SWEEP_SCHEDULE)
@@ -335,8 +340,8 @@ impl WorkerSettings {
 }
 
 /// The connections the started jobs hold while idle: two notification listeners per job's
-/// worker (up to 23 jobs), and an advisory lock and a listener per scheduler of a scheduled job (11).
-pub const IDLE_CONNECTIONS: u32 = 2 * 23 + 2 * 11;
+/// worker (up to 24 jobs), and an advisory lock and a listener per scheduler of a scheduled job (11).
+pub const IDLE_CONNECTIONS: u32 = 2 * 24 + 2 * 11;
 
 /// The size of the workers' own pool: the idle connections, and as many again as the API's
 /// default pool for the tasks that run.
@@ -569,6 +574,10 @@ impl Workers {
             }
             None => None,
         };
+        let offer_email = match settings.offer_mail {
+            Some(mail) => Some(offers::start(pool.clone(), mail).await?),
+            None => None,
+        };
         let webhook_queue = webhooks::DispatchQueue::build(pool.clone()).await?;
         let webhook_handles = match settings.webhooks {
             Some(webhooks) => {
@@ -593,6 +602,7 @@ impl Workers {
         }
         handles.extend(upload_sweep);
         handles.extend(confirmation_email);
+        handles.extend(offer_email);
         let stage_entry = stage_entry.map(|(queue, recovery)| {
             handles.push(queue.start());
             handles.push(recovery);

@@ -19,7 +19,7 @@ export function CodeHelp({
   controller?: components["schemas"]["PortalController"];
   /** False where no code has been asked for, so the heading must not speak of a missing one. */
   codeRequested?: boolean;
-  /** A recovery code travels by the same channel as the other codes: without one it can never arrive. */
+  /** Recovery-code advice: false without a channel to carry the code, or for someone already signed in. */
   canSendCodes?: boolean;
 }) {
   const contact = controller?.privacy_contact_email?.trim();

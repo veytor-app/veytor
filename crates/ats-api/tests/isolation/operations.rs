@@ -502,6 +502,48 @@ fn pipeline_plans(
             None,
             UnitPermission::ApplicationsRead,
         ),
+        ("post", "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents") => (
+            "POST",
+            format!("/candidates/{candidate}/documents"),
+            None,
+            UnitPermission::CandidatesManage,
+        ),
+        (
+            "put",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/resume-document",
+        ) => (
+            "PUT",
+            format!("/applications/{application}/resume-document"),
+            Some(json!({"document_id": "00000000-0000-0000-0000-000000000000"})),
+            UnitPermission::ApplicationsManage,
+        ),
+        (
+            "get",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/resume-parses",
+        ) => (
+            "GET",
+            format!("/candidates/{candidate}/resume-parses"),
+            None,
+            UnitPermission::CandidatesRead,
+        ),
+        (
+            "get",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/resume-parses/{parse_id}",
+        ) => (
+            "GET",
+            format!("/candidates/{candidate}/resume-parses/00000000-0000-0000-0000-000000000000"),
+            None,
+            UnitPermission::CandidatesRead,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/resume-parses",
+        ) => (
+            "POST",
+            format!("/candidates/{candidate}/resume-parses"),
+            Some(json!({"document_id": "00000000-0000-0000-0000-000000000000"})),
+            UnitPermission::CandidatesManage,
+        ),
         ("get", "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents") => (
             "GET",
             format!("/candidates/{candidate}/documents"),
@@ -625,6 +667,24 @@ fn pipeline_plans(
             format!("/offers/{application}/reject"),
             Some(json!({"revision": 1, "comment": "No."})),
             UnitPermission::OffersApprove,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/offers/{offer_id}/send") => (
+            "POST",
+            format!("/offers/{application}/send"),
+            Some(json!({})),
+            UnitPermission::OffersManage,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/offers/{offer_id}/resend") => (
+            "POST",
+            format!("/offers/{application}/resend"),
+            Some(json!({})),
+            UnitPermission::OffersManage,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/offers/{offer_id}/share") => (
+            "POST",
+            format!("/offers/{application}/share"),
+            Some(json!({})),
+            UnitPermission::OffersManage,
         ),
         ("get", "/v1/me/offer-approvals") => {
             return Some(vec![Plan::own("GET", "/v1/me/offer-approvals", None)]);
@@ -1560,6 +1620,10 @@ fn plans(
         ("delete", "/v1/portal/sessions/current") => {
             vec![Plan::own("DELETE", "/v1/portal/sessions/current", None)]
         }
+        // A staff session is not a link token: `400`, whatever the offer.
+        ("get", "/v1/offers/current") => {
+            vec![Plan::own("GET", "/v1/offers/current", None)]
+        }
         // A staff session is not a portal session: `401`, whatever the IDs.
         ("get", "/v1/portal/me") => vec![Plan::own("GET", "/v1/portal/me", None)],
         ("put", "/v1/portal/consents/{purpose}") => vec![Plan::own(
@@ -2389,6 +2453,8 @@ fn key_open(method: &str, path: &str) -> bool {
             // Enterprise only: the Community build refuses before any scope resolution, so no
             // pair could be counted. The Enterprise tests cover keys and foreign IDs.
             | ("post", "/v1/compliance-exports")
+            // Its link token names the only offer it reads: the offer tests cover a foreign one.
+            | ("get", "/v1/offers/current")
     )
 }
 
