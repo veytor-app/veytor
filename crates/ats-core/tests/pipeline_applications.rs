@@ -2205,6 +2205,7 @@ async fn statements_of_a_bulk_move(count: usize) -> usize {
                 created_by: CreatedBy::User(world.user),
                 dispatch: Dispatch::Enqueue,
                 source: "staff",
+                referral_link: None,
                 trace_id: None,
                 at: before(),
             },

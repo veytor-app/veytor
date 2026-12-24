@@ -558,6 +558,7 @@ async fn a_restricted_serving_login_enqueues_delivers_and_recovers_stage_entry_w
                 created_by: CreatedBy::User(user),
                 dispatch: applications::Dispatch::Enqueue,
                 source: "staff",
+                referral_link: None,
                 trace_id: None,
                 at: now,
             },
