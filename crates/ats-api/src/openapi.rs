@@ -30,8 +30,8 @@ use crate::health;
 use crate::routes::{
     ai_audit_logs, api_keys, application_submissions, audit_logs, auth, business_units,
     candidate_exports, candidates, career_site, code_channel, compliance_exports, countries,
-    erasure, fast_apply, files, invitations, job_workflow, jobs, license, llm_credentials,
-    mcp_keys, messaging_accounts, offer_page, offers, organization, password_reset,
+    erasure, fast_apply, files, inbound_email, invitations, job_workflow, jobs, license,
+    llm_credentials, mcp_keys, messaging_accounts, offer_page, offers, organization, password_reset,
     phone_enrollment, pipeline, portal, portal_codes, privacy_requests, public_jobs,
     recorded_requests, recovery_code, referral_links, resumes, roles, scorecards,
     screening_questions, screening_sessions, screening_webhooks, sso, staff_intake,
@@ -282,6 +282,11 @@ fn documented_routes() -> OpenApiRouter<AppState> {
                 .layer(DefaultBodyLimit::max(resumes::MAX_UPLOAD_BODY_BYTES)),
         )
         .routes(routes!(resumes::select_resume_document))
+        .routes(routes!(inbound_email::review_candidate_document))
+        .routes(
+            routes!(inbound_email::receive_inbound_email)
+                .layer(DefaultBodyLimit::max(inbound_email::MAX_MESSAGE_BYTES)),
+        )
         .routes(routes!(
             resumes::list_resume_parses,
             resumes::create_resume_parse

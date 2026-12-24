@@ -2,9 +2,7 @@
 //! receipt's `Message-ID` digest, the attachments, the structural limits, and the relay's
 //! `Authentication-Results`.
 
-use ats_core::resumes::inbound::message::{
-    MessageError, Unverified, read, verify_sender,
-};
+use ats_core::resumes::inbound::message::{MessageError, Unverified, read, verify_sender};
 use proptest::prelude::*;
 
 const PDF: &str = "JVBERi0xLjQKJSVFT0YK";
@@ -104,15 +102,34 @@ fn refuses_a_missing_or_doubled_sender_or_message_id() {
     let part = pdf_part("cv.pdf");
     let cases = [
         ("Message-ID: <1@x>\r\n", MessageError::From),
-        ("From: a@x.org, b@x.org\r\nMessage-ID: <1@x>\r\n", MessageError::From),
-        ("From: a@x.org\r\nFrom: b@x.org\r\nMessage-ID: <1@x>\r\n", MessageError::From),
-        ("From: team: a@x.org;\r\nMessage-ID: <1@x>\r\n", MessageError::From),
+        (
+            "From: a@x.org, b@x.org\r\nMessage-ID: <1@x>\r\n",
+            MessageError::From,
+        ),
+        (
+            "From: a@x.org\r\nFrom: b@x.org\r\nMessage-ID: <1@x>\r\n",
+            MessageError::From,
+        ),
+        (
+            "From: team: a@x.org;\r\nMessage-ID: <1@x>\r\n",
+            MessageError::From,
+        ),
         ("From: a@x.org\r\n", MessageError::MessageId),
-        ("From: a@x.org\r\nMessage-ID: <>\r\n", MessageError::MessageId),
-        ("From: a@x.org\r\nMessage-ID: <1@x>\r\nMessage-ID: <2@x>\r\n", MessageError::MessageId),
+        (
+            "From: a@x.org\r\nMessage-ID: <>\r\n",
+            MessageError::MessageId,
+        ),
+        (
+            "From: a@x.org\r\nMessage-ID: <1@x>\r\nMessage-ID: <2@x>\r\n",
+            MessageError::MessageId,
+        ),
     ];
     for (headers, expected) in cases {
-        assert_eq!(read(&message(headers, &part)).err(), Some(expected), "{headers}");
+        assert_eq!(
+            read(&message(headers, &part)).err(),
+            Some(expected),
+            "{headers}"
+        );
     }
 }
 
@@ -139,7 +156,11 @@ fn refuses_more_than_fifty_parts_ten_levels_or_64_kib_of_headers() {
     let raw = message(plain_headers(), &deep);
     assert_eq!(read(&raw).err(), Some(MessageError::Structure));
 
-    let long = format!("X-Long: {}\r\n{}", "a".repeat(65 * 1024), pdf_part("cv.pdf"));
+    let long = format!(
+        "X-Long: {}\r\n{}",
+        "a".repeat(65 * 1024),
+        pdf_part("cv.pdf")
+    );
     let raw = message(plain_headers(), &mixed("b", &[long]));
     assert_eq!(read(&raw).err(), Some(MessageError::Structure));
 }
