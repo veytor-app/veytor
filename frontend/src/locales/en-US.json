@@ -3209,7 +3209,8 @@
     },
     "changed": "This offer changed. Read it again before you answer.",
     "errors": {
-      "send": "Your answer did not reach us. Send it again.",
+      "unconfirmed": "We could not confirm your answer. It may already be recorded. You can send it again.",
+      "offline": "You are offline, so your answer was not sent. Send it again when you are back online.",
       "rateLimited": "Too many attempts. Wait a moment and try again."
     },
     "accepted": {
