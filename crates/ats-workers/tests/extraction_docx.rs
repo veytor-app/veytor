@@ -500,6 +500,66 @@ fn a_see_through_shape_of_an_unread_colour_keeps_the_text_under_it() {
     assert_eq!(source_text(&over_first(&red(""))), "Second");
 }
 
+/// A fill that may be see-through through a modifier or a value that is not read deletes
+/// nothing; a fully opaque one still does.
+#[test]
+fn a_fill_of_an_unread_alpha_keeps_the_text_under_it() {
+    let below = paragraph(&run("", "First")) + &paragraph(&run("", "Second"));
+    let over_first = |fill: &str| {
+        let shape = format!("<wps:wsp><wps:spPr>{fill}</wps:spPr><wps:bodyPr/></wps:wsp>");
+        below.clone() + &paragraph(&band(0, 260, &shape))
+    };
+    let color = |modifier: &str| format!(r#"<a:srgbClr val="101010">{modifier}</a:srgbClr>"#);
+    let gradient = |modifier: &str| {
+        let color = color(modifier);
+        format!(
+            r#"<a:gradFill><a:gsLst><a:gs pos="0">{color}</a:gs><a:gs pos="100000">{color}</a:gs></a:gsLst></a:gradFill>"#
+        )
+    };
+    let pattern = |modifier: &str| {
+        let color = color(modifier);
+        format!(r#"<a:pattFill><a:fgClr>{color}</a:fgClr><a:bgClr>{color}</a:bgClr></a:pattFill>"#)
+    };
+    let picture = |effect: &str| format!(r#"<a:blipFill><a:blip>{effect}</a:blip></a:blipFill>"#);
+    let solid = |modifier: &str| format!("<a:solidFill>{}</a:solidFill>", color(modifier));
+    let mut see_through = Vec::new();
+    for modifier in [
+        r#"<a:alphaMod val="20000"/>"#,
+        r#"<a:alphaOff val="-80000"/>"#,
+        r#"<a:alpha val="20%"/>"#,
+        r#"<a:alpha val="NaN"/>"#,
+        r#"<a:alphaMod val="x"/>"#,
+        "<a:alphaOff/>",
+    ] {
+        see_through.extend([gradient(modifier), pattern(modifier), solid(modifier)]);
+        see_through.push(picture(&format!(
+            "<a:clrChange><a:clrTo>{}</a:clrTo></a:clrChange>",
+            color(modifier)
+        )));
+    }
+    see_through.extend([
+        picture(r#"<a:alphaModFix amt="20%"/>"#),
+        picture(r#"<a:alphaRepl a="20000"/>"#),
+        picture("<a:alphaInv/>"),
+    ]);
+    for fill in see_through {
+        assert_eq!(source_text(&over_first(&fill)), "First\nSecond", "{fill}");
+        assert_eq!(
+            limits(&[], &over_first(&fill)),
+            [HiddenTextLimit::PictureBackground],
+            "{fill}"
+        );
+    }
+    for fill in [
+        gradient(""),
+        gradient(r#"<a:alphaMod val="100000"/><a:alphaOff val="0"/>"#),
+        pattern(""),
+        picture("<a:alphaModFix/>"),
+    ] {
+        assert_eq!(source_text(&over_first(&fill)), "Second", "{fill}");
+    }
+}
+
 /// A colour with a modifier that is not handled is not judged against.
 #[test]
 fn a_shape_colour_with_an_unhandled_modifier_is_not_read() {
