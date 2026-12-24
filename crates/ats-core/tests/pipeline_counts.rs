@@ -145,6 +145,15 @@ impl World {
 
     /// A single or bulk move, the production function.
     async fn move_applications(&self, items: &[(Uuid, PipelineStageId)], to: PipelineStageId) {
+        let mut moves = Vec::with_capacity(items.len());
+        for &(application, from_stage) in items {
+            let revision = format!("SELECT revision FROM applications WHERE id = '{application}'");
+            moves.push(MoveItem {
+                application: ApplicationId::from_uuid(application),
+                from_stage,
+                expected_revision: number(&self.pool, &revision).await,
+            });
+        }
         let mut tx = testing::tenant_tx(&self.pool, self.org).await;
         applications::move_stage(
             &mut tx,
@@ -152,13 +161,7 @@ impl World {
             Move {
                 job: Some(self.job),
                 to_stage: to,
-                items: items
-                    .iter()
-                    .map(|&(application, from_stage)| MoveItem {
-                        application: ApplicationId::from_uuid(application),
-                        from_stage,
-                    })
-                    .collect(),
+                items: moves,
                 moved_by: CreatedBy::User(self.user),
                 trace_id: None,
                 at: at(),
@@ -320,6 +323,7 @@ async fn the_backfill_counts_a_move_committed_while_the_migration_waits() {
             items: vec![MoveItem {
                 application: ApplicationId::from_uuid(fixture.application_id),
                 from_stage: PipelineStageId::from_uuid(fixture.applied_stage_id),
+                expected_revision: 0,
             }],
             moved_by: CreatedBy::User(user),
             trace_id: None,
