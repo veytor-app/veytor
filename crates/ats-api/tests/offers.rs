@@ -1744,6 +1744,9 @@ enum Step {
     Reopen,
     Withdraw,
     Send,
+    /// Through the emailed link.
+    Accept,
+    Decline,
 }
 
 fn step() -> impl Strategy<Value = Step> {
@@ -1756,6 +1759,8 @@ fn step() -> impl Strategy<Value = Step> {
         1 => Just(Step::Reopen),
         1 => Just(Step::Withdraw),
         3 => Just(Step::Send),
+        2 => Just(Step::Accept),
+        1 => Just(Step::Decline),
     ]
 }
 
@@ -1836,6 +1841,27 @@ fn no_interleaving_sends_an_offer_its_approvers_did_not_approve() {
                         Step::Withdraw => {
                             world.op(recruiter, &offer, "withdraw", None).await;
                         }
+                        Step::Accept | Step::Decline => {
+                            let version = world.column(&offer, "link_version").await.unwrap();
+                            let link = link_of(&offer, version.parse().unwrap());
+                            let token = link.token(&OfferLinkKey::new(LINK_KEY));
+                            let read = world.read_offer(&token).await;
+                            let response = if matches!(step, Step::Accept) {
+                                let state = read.json();
+                                world.answer(&token, "accept", &signature(&state)).await
+                            } else {
+                                world.answer(&token, "decline", &refusal()).await
+                            };
+                            // A retried accept also answers 200 and changes nothing.
+                            let retried =
+                                matches!(step, Step::Accept) && current["status"] == "accepted";
+                            prop_assert_eq!(
+                                response.status == 200,
+                                current["status"] == "sent_to_candidate" || retried,
+                                "{}",
+                                response.text
+                            );
+                        }
                         Step::Send => {
                             let sent = world
                                 .send(&offer, CreatedBy::User(world.recruiter.id))
@@ -1845,7 +1871,7 @@ fn no_interleaving_sends_an_offer_its_approvers_did_not_approve() {
                         }
                     }
                     let after = world.get(&offer).await;
-                    if ["approved", "sent_to_candidate"]
+                    if ["approved", "sent_to_candidate", "accepted", "declined"]
                         .contains(&after["status"].as_str().unwrap())
                     {
                         let approvers = after["approvers"].as_array().unwrap();
@@ -1869,6 +1895,11 @@ fn no_interleaving_sends_an_offer_its_approvers_did_not_approve() {
                     }
                 }
                 // Free the opening for the next case.
+                testing::system_execute(
+                    &world.app.pool,
+                    "UPDATE job_openings SET status = 'open' WHERE status = 'filled'",
+                )
+                .await;
                 world
                     .op(&world.recruiter.token, &offer, "withdraw", None)
                     .await;
@@ -2451,9 +2482,18 @@ async fn both_kinds_of_offer_email_arrive_in_mailpit() {
     let recruiter = &world.recruiter.token;
     let sent = assert_status(&world.dispatch(recruiter, &approved, "send").await, 200);
 
+    let token = link_of(&sent, 1).token(&OfferLinkKey::new(LINK_KEY));
+    let state = world.state(&token).await;
+    assert_status(
+        &world.answer(&token, "accept", &signature(&state)).await,
+        200,
+    );
+
     for (kind, to) in [
         ("approval_request", "manager@example.com"),
         ("offer_sent", "c0@example.com"),
+        ("offer_accepted_receipt", "c0@example.com"),
+        ("offer_answered", ""),
     ] {
         let email = world.email(&sent, kind).await;
         assert_eq!(
@@ -2469,7 +2509,10 @@ async fn both_kinds_of_offer_email_arrive_in_mailpit() {
         let message = mailpit
             .find_by_message_id(&message_id, std::time::Duration::from_secs(10))
             .await;
-        assert_eq!(message.to[0].address, to, "{kind}");
+        // The submitter or the approver, whichever row is newest.
+        if !to.is_empty() {
+            assert_eq!(message.to[0].address, to, "{kind}");
+        }
         assert!(
             message.text.contains("Backend Engineer"),
             "{}",
@@ -3279,6 +3322,7 @@ async fn an_answer_that_may_not_be_given_changes_nothing() {
     for (field, value) in [
         ("signature_name", json!(" A ")),
         ("signature_name", json!("a".repeat(201))),
+        ("signature_name", json!("Ada\u{0}Lovelace")),
         ("letter_sha256", json!("00")),
         ("disclosure_version", json!(2)),
         ("disclosure_sha256", json!("00")),
@@ -3291,6 +3335,8 @@ async fn an_answer_that_may_not_be_given_changes_nothing() {
     }
     let long = json!({ "reason": "other", "note": "n".repeat(1_001) });
     assert_status(&world.answer(&token, "decline", &long).await, 422);
+    let nul = json!({ "reason": "other", "note": "a\u{0}b" });
+    assert_status(&world.answer(&token, "decline", &nul).await, 422);
 
     // Expiry is checked on the request: no worker or sweep runs.
     world
@@ -3757,4 +3803,71 @@ async fn erasure_clears_the_answer_and_its_evidence() {
     assert!(world.column(&signed, "base_salary_cents").await.is_some());
     assert_eq!(world.column(&refused, "decline_reason").await, None);
     assert_problem(&world.read_offer(&token).await, 400, "invalid-token");
+}
+
+#[tokio::test]
+async fn an_answer_in_one_organization_leaves_another_unchanged() {
+    let world = World::new().await;
+    let other = World::organization(world.app.clone(), "other").await;
+    let applied = world.apply().await;
+    let (_, token, state) = world.open_offer(&applied, 0).await;
+    let theirs = other.apply().await;
+    let (offer, _, _) = other.open_offer(&theirs, 0).await;
+    let org = other.org.as_uuid();
+    let rows = |world: &World| {
+        let pool = world.app.pool.clone();
+        async move {
+            let mut rows = Vec::new();
+            for table in ["job_offers", "offer_emails", "applications", "audit_logs"] {
+                rows.extend(testing::snapshot(&pool, table).await);
+            }
+            rows.retain(|row| row.contains(&org.to_string()));
+            rows
+        }
+    };
+    let before = rows(&other).await;
+    assert!(!before.is_empty());
+    assert_status(
+        &world.answer(&token, "accept", &signature(&state)).await,
+        200,
+    );
+    assert_eq!(rows(&other).await, before);
+    assert_eq!(
+        other.column(&offer, "status").await.unwrap(),
+        "sent_to_candidate"
+    );
+}
+
+/// Spec §7.15, test (b): the two serialize on the application row.
+#[tokio::test]
+async fn of_an_accept_and_a_move_to_rejected_exactly_one_commits() {
+    let world = World::new().await;
+    for opening in 0..3 {
+        let applied = world.apply().await;
+        let (offer, token, state) = world.open_offer(&applied, opening).await;
+        let body = signature(&state);
+        // Prepared before either runs, as a staff page would hold it.
+        let read = world.application(&applied).await;
+        let rejection = json!({
+            "from_stage_id": read["stage_id"],
+            "to_stage_id": world.stage("rejected").await,
+            "expected_revision": read["revision"],
+        });
+        let uri = format!(
+            "{}/applications/{}/move-stage",
+            world.base(),
+            applied.application
+        );
+        let (accept, moved) = tokio::join!(
+            world.answer(&token, "accept", &body),
+            world.call(&world.owner.token, "POST", &uri, Some(rejection))
+        );
+        assert_status(&accept, 200);
+        assert_eq!(moved.status.as_u16(), 409, "{}", moved.text);
+        assert_eq!(world.column(&offer, "status").await.unwrap(), "accepted");
+        assert_eq!(
+            world.application(&applied).await["stage_id"],
+            world.stage("hired").await
+        );
+    }
 }
