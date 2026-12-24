@@ -97,7 +97,7 @@ function SubmissionCard({ submission, unit, candidate }: { submission: Submissio
         {/* A masked or absent value arrives as null and is left out. */}
         {(["email", "phone", "linkedin_url"] as const).map((field) =>
           contact[field] ? (
-            <Row key={field} label={t(`jobs.fastApply.intake.fields.${field}`)}>
+            <Row key={field} testId={`intake-contact-${field}`} label={t(`jobs.fastApply.intake.fields.${field}`)}>
               <bdi {...USER_CONTENT}>{contact[field]}</bdi>
             </Row>
           ) : null,

@@ -1,6 +1,6 @@
 import { type ReactNode, useState } from "react";
 
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { useTranslation } from "react-i18next";
 
@@ -14,6 +14,7 @@ import {
   type UnconfirmedSubmission,
   unconfirmedSubmissionsQueryOptions,
 } from "@/lib/fast-apply";
+import { PORTAL_ME_QUERY_KEY } from "@/lib/portal";
 
 import { MONO_CLASSES, useFormatDateTime } from "./portal-format";
 import { PortalRow } from "./portal-section";
@@ -41,6 +42,7 @@ export function ApplicationsToConfirm({
   children?: ReactNode;
 }) {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
   const [results, setResults] = useState<Result[]>([]);
   const list = useQuery(unconfirmedSubmissionsQueryOptions(sessionKey));
 
@@ -98,6 +100,8 @@ export function ApplicationsToConfirm({
               onSettled={(result) => {
                 if (result) setResults((current) => [...current, result]);
                 void list.refetch();
+                // In the portal, the consent cards below show what this confirmation changed.
+                void queryClient.invalidateQueries({ queryKey: PORTAL_ME_QUERY_KEY });
               }}
             />
           ))}

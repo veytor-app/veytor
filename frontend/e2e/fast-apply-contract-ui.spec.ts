@@ -87,6 +87,71 @@ scenario("applies by phone and confirms with the code", async ({ page, appLocale
   await expectLocalizedStrings(page, appLocale);
 });
 
+scenario("keeps the referral and the job board on the way back to the job", async ({ page }) => {
+  await installFastApplyFixture(page);
+  await page.goto(`${applyPath}?ref=fixture-ref&utm_source=fixture-board`);
+  const back = page.getByTestId("apply-back");
+  await expect(back).toHaveAttribute("href", /[?&]ref=fixture-ref(&|$)/);
+  await expect(back).toHaveAttribute("href", /[?&]utm_source=fixture-board(&|$)/);
+});
+
+for (const codeConsent of ["not_recorded", "portal_only"] as const) {
+  scenario(`says what happened to the consent: ${codeConsent}`, async ({ page, appLocale }) => {
+    await openForm(page, appLocale, { contact: "phone", codeConsent });
+    await page.getByTestId("apply-contact-toggle").click();
+    await fill(page);
+    await page.getByTestId("apply-phone").fill("+1 202 555 0100");
+    await page.getByTestId("apply-submit").click();
+    await page.getByTestId("apply-code").fill(fastApplyFixtureCode);
+    await page.getByTestId("apply-code-confirm").click();
+    await expect(page.getByTestId(`confirmation-consent-${codeConsent}`)).toHaveText(
+      translate(appLocale, `jobs.fastApply.outcome.${codeConsent}`).replace("{{organization}}", "Northstar"),
+    );
+  });
+}
+
+scenario("shows the new consent state in the portal after a confirmation", async ({ page, appLocale }) => {
+  let confirmed = false;
+  const notice = { version: 1, sha256: "a".repeat(64), text: "Fixture notice." };
+  const none = { status: "none" } as const;
+  const overview = (): components["schemas"]["PortalMe"] => ({
+    session_reference: "fixture-session",
+    signed_in_with: "email_link",
+    can_grant_consent: true,
+    candidate: { full_name: "Example Candidate", email: "candidate@example.test", locale: "en-US" },
+    consents: {
+      ai_scoring: confirmed ? { status: "active", since: "2026-01-01T09:00:00Z" } : none,
+      interview_recording: none,
+      talent_pool: none,
+    },
+    controller: { organization_name: "Northstar", business_unit_name: "Engineering", country_code: "US" },
+    notices: { privacy: notice, ai_scoring: notice, interview_recording: notice, talent_pool: notice },
+    profile: { response_days: { export: 15, erasure: 15, review: 15 }, retention_until: "2028-01-01T09:00:00Z" },
+    requests: [],
+  });
+  await openForm(page, appLocale);
+  await page.route(
+    ({ pathname }) => pathname === "/v1/portal/me",
+    (route) => route.fulfill({ json: overview() }),
+  );
+  await page.route(
+    ({ pathname }) => pathname.endsWith(`/application-submissions/${ids.submission}/confirmation`),
+    async (route) => {
+      confirmed = true;
+      await route.fallback();
+    },
+  );
+  // Redeeming the link opens the fixture's session, which the portal home then reads.
+  await page.goto(`/privacy/${ids.organizationSlug}/confirm#token=fixture-link`);
+  await expect(page.getByTestId(`submission-${ids.submission}`)).toBeVisible();
+  await page.goto(`/privacy/${ids.organizationSlug}`);
+  const card = page.getByTestId("consent-card-ai_scoring");
+  await expect(card).toHaveAttribute("data-status", "none");
+  await page.getByTestId(`submission-confirm-${ids.submission}`).click();
+  await expect(page.getByTestId("confirmation-consent-granted")).toBeVisible();
+  await expect(card).toHaveAttribute("data-status", "active");
+});
+
 scenario("keeps the fields and the file when the questions changed", async ({ page, appLocale }) => {
   await openForm(page, appLocale, { submitProblem: { status: 409, type: "form-changed" } });
   await fill(page);
@@ -165,10 +230,24 @@ scenario.describe("for staff", () => {
     await page.route("**/readyz", (route) => route.fulfill({ json: { status: "ready", checks: [] } }));
     await installPipelineFixture(page, async (request) => {
       const { pathname } = new URL(request.url);
-      if (pathname.endsWith("/intake-drops")) return Response.json(await staff(fastApplyStaffPaths.drops));
+      if (pathname.endsWith("/intake-drops")) {
+        const drops: components["schemas"]["JobIntakeDrops"] = await staff(fastApplyStaffPaths.drops);
+        return Response.json({ ...drops, confirmation_email_ceiling_reached_at: "2026-01-01T09:00:00Z" });
+      }
       const response = await fetchPipeline(request);
       if (!pathname.endsWith(`/applications/${pipeline.application}`)) return response;
-      return Response.json({ ...(await response.json()), intake: { ...fastApplyIntake, knockout_flagged: true } });
+      const intake: components["schemas"]["ApplicationIntake"] = {
+        ...fastApplyIntake,
+        knockout_flagged: true,
+        submissions: fastApplyIntake.submissions.map((submission) => ({
+          ...submission,
+          // A masked contact field arrives as null.
+          submitted_contact: { ...submission.submitted_contact, email: null, phone: "+12025550100" },
+          identity_mismatch: ["full_name"],
+          duplicate_hints: [{ candidate_id: ids.candidate, keys: ["phone"] }],
+        })),
+      };
+      return Response.json({ ...(await response.json()), intake });
     });
     await page.route("**/candidates/*/documents", async (route) =>
       route.fulfill({ json: await staff(fastApplyStaffPaths.documents) }),
@@ -183,12 +262,24 @@ scenario.describe("for staff", () => {
     await expect(page.getByTestId("intake-drop-expired")).toHaveText(
       translate(appLocale, "jobs.fastApply.drops.reasons.expired_other").replace("{{count}}", "2"),
     );
+    await expect(page.getByTestId("intake-ceiling")).toContainText(
+      translate(appLocale, "jobs.fastApply.drops.ceiling"),
+    );
     await page.goto(`/jobs/${pipeline.job}/pipeline?application=${pipeline.application}`);
     await expect(page.getByTestId("application-intake")).toBeVisible();
     await expect(page.getByTestId("intake-knockout-flag")).toBeVisible();
     await expect(page.getByTestId("intake-source")).toContainText(
       translate(appLocale, "jobs.fastApply.intake.sources.career_site"),
     );
+    await expect(page.getByTestId("intake-mismatch")).toContainText(
+      translate(appLocale, "jobs.fastApply.intake.fields.full_name"),
+    );
+    await expect(page.getByTestId(`intake-duplicate-${ids.candidate}`)).toHaveAttribute(
+      "href",
+      `/candidates/${ids.candidate}`,
+    );
+    await expect(page.getByTestId("intake-contact-phone")).toBeVisible();
+    await expect(page.getByTestId("intake-contact-email")).toHaveCount(0);
     await expect(page.getByTestId(`document-download-${ids.document}`)).toBeVisible();
     await page.screenshot({ path: testInfo.outputPath("intake-drawer.png") });
   });

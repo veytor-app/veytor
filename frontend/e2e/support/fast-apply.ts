@@ -98,6 +98,8 @@ export type FastApplyFixtureOptions = {
   phoneForm?: boolean;
   /** Confirming a submission answers that its job closed, which deletes it. */
   jobClosed?: boolean;
+  /** The `consent` outcome the phone code answers with. */
+  codeConsent?: Schema["ApplicationConsentOutcome"];
   /** The first submission answers with this problem; later ones are accepted. */
   submitProblem?: { status: number; type: "form-changed" | "notice-changed" | "rate-limited" | "service-unavailable" };
 };
@@ -114,6 +116,7 @@ export function fastApplyFixture({
   phoneForm = contact === "phone",
   submitProblem,
   jobClosed = false,
+  codeConsent = "none_ticked",
 }: FastApplyFixtureOptions = {}) {
   let refusal = submitProblem;
   let confirmed: Schema["ApplicationConfirmation"] | undefined;
@@ -174,7 +177,7 @@ export function fastApplyFixture({
       case "POST /v1/portal/codes/verify": {
         const { code }: Schema["PortalCodeVerifyRequest"] = await request.json();
         if (code !== fastApplyFixtureCode) return problem(422, "code.invalid");
-        confirmed ??= { confirmed_at: at, consent: "none_ticked", granted: [] };
+        confirmed ??= { confirmed_at: at, consent: codeConsent, granted: [] };
         return Response.json(confirmed);
       }
       case `POST ${codesPath}`:

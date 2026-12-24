@@ -185,6 +185,7 @@ function ApplyFormView({
           <Link
             to="/careers/$organizationSlug/jobs/$jobId"
             params={{ organizationSlug, jobId }}
+            search={attribution}
             data-testid="apply-back"
           >
             <ArrowLeft aria-hidden="true" size={16} strokeWidth={1.75} />
