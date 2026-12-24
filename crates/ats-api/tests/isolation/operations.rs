@@ -2963,15 +2963,19 @@ pub const CASES: u32 = 64;
 /// The fixed, distinct seeds of the shards the [`CASES`] run in, one test per shard, so that the
 /// test runner runs the shards in parallel. Each shard runs `CASES / SHARD_SEEDS.len()` cases.
 ///
-/// Four consecutive seeds whose cases call every operation as every organization role and as
+/// Eight consecutive seeds whose cases call every operation as every organization role and as
 /// members with each business unit role alone (in an active unit they read, against an
 /// organization with candidates), with none, and with several
 /// ([`the_shards_call_as_every_role`]).
-pub const SHARD_SEEDS: [u64; 4] = [
-    0x5eed_7a1e_0000_004c,
-    0x5eed_7a1e_0000_004d,
-    0x5eed_7a1e_0000_004e,
-    0x5eed_7a1e_0000_004f,
+pub const SHARD_SEEDS: [u64; 8] = [
+    0x5eed_7a1e_0000_0051,
+    0x5eed_7a1e_0000_0052,
+    0x5eed_7a1e_0000_0053,
+    0x5eed_7a1e_0000_0054,
+    0x5eed_7a1e_0000_0055,
+    0x5eed_7a1e_0000_0056,
+    0x5eed_7a1e_0000_0057,
+    0x5eed_7a1e_0000_0058,
 ];
 
 const CASES_PER_SHARD: u32 = CASES / SHARD_SEEDS.len() as u32;

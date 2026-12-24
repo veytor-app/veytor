@@ -1,6 +1,6 @@
 //! ATS-001 S1 AC 11 and S4 AC 5: the same properties with every repository's explicit
 //! `organization_id` filter removed (a test-only build switch), so row-level security alone
-//! separates tenants. The S4 property runs in four shards of its generated cases, in parallel.
+//! separates tenants. The S4 property runs in eight shards of its generated cases, in parallel.
 //!
 //! In a binary of its own: removing the filter affects the whole process, and every test here
 //! that touches the database removes it first.
@@ -22,30 +22,54 @@ fn row_level_security_alone_keeps_tenants_apart() {
 }
 
 // One test per shard below.
-const _: () = assert!(SHARD_SEEDS.len() == 4);
+const _: () = assert!(SHARD_SEEDS.len() == 8);
 
 #[test]
-fn no_operation_reaches_another_organization_1_of_4() {
+fn no_operation_reaches_another_organization_1_of_8() {
     remove_explicit_tenant_filter();
     check_shard(0);
 }
 
 #[test]
-fn no_operation_reaches_another_organization_2_of_4() {
+fn no_operation_reaches_another_organization_2_of_8() {
     remove_explicit_tenant_filter();
     check_shard(1);
 }
 
 #[test]
-fn no_operation_reaches_another_organization_3_of_4() {
+fn no_operation_reaches_another_organization_3_of_8() {
     remove_explicit_tenant_filter();
     check_shard(2);
 }
 
 #[test]
-fn no_operation_reaches_another_organization_4_of_4() {
+fn no_operation_reaches_another_organization_4_of_8() {
     remove_explicit_tenant_filter();
     check_shard(3);
+}
+
+#[test]
+fn no_operation_reaches_another_organization_5_of_8() {
+    remove_explicit_tenant_filter();
+    check_shard(4);
+}
+
+#[test]
+fn no_operation_reaches_another_organization_6_of_8() {
+    remove_explicit_tenant_filter();
+    check_shard(5);
+}
+
+#[test]
+fn no_operation_reaches_another_organization_7_of_8() {
+    remove_explicit_tenant_filter();
+    check_shard(6);
+}
+
+#[test]
+fn no_operation_reaches_another_organization_8_of_8() {
+    remove_explicit_tenant_filter();
+    check_shard(7);
 }
 
 /// The fresh-seed shard: cases from a seed taken afresh per run (or from
