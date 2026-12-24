@@ -1598,7 +1598,13 @@ mod ranking {
                 f.job
             ))
             .await;
-        let stage_of = |n: usize| if n % 4 == 0 { interview } else { applied };
+        let stage_of = |n: usize| {
+            if n.is_multiple_of(4) {
+                interview
+            } else {
+                applied
+            }
+        };
         let first = f.candidate;
         let mut scored = vec![(f.application, applied)];
         let mut unscored = Vec::new();

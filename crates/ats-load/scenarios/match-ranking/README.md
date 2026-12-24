@@ -1,0 +1,25 @@
+# match-ranking
+
+The read and save budgets of the resume matching spec §6.8.
+
+## Dataset
+
+One open job of 120,000 applications in one organization: 100,000 with a current evaluation, 10,000
+pending (consented, with a resume and no parse) and 10,000 not scored (no consent). Candidates hold
+one staff-uploaded resume each. The fake provider is configured, so the API has an embedding model;
+no request reaches a provider during the read phases.
+
+## Load
+
+Each operation runs on its own, one after the other, with 50 concurrent sessions and no think time:
+the API logs the same route for the four kinds of ranking read, so a mixed run could not tell them
+apart. Each phase restarts the API and reads its own log. `--operations` is shared equally among the
+five operations. `match_settings_save` runs last, because every save that changes the settings makes
+the stored scores stale; its sessions alternate between two sets of weights.
+
+## Run
+
+```sh
+cargo build --release -p ats-api -p ats-load
+DATABASE_URL=postgres://… target/release/ats-load run match-ranking --api-bin target/release/ats-api
+```
