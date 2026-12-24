@@ -17,7 +17,7 @@ use ats_core::auth::{OrgRole, sessions};
 use ats_core::candidates::identity::ProofKind;
 use ats_core::country_packs::Purpose;
 use ats_core::db::{self, DbError};
-use ats_core::ids::{BusinessUnitId, CandidateId, OrganizationId};
+use ats_core::ids::{BusinessUnitId, CandidateId, OrganizationId, UserId};
 use ats_core::privacy::consents::ConsentAction;
 use ats_core::privacy::erasure::{Erasure, Requester};
 use ats_core::privacy::registry::{self, CandidateRef};
@@ -31,6 +31,7 @@ use ats_core::secret::Secret;
 use ats_core::storage::{ContentKind, LocalFsObjectStore, ObjectKey, ObjectStore};
 use ats_core::tenancy::TenantTx;
 use ats_core::testing::ai_feature::{append_consent, fake_gateway};
+use ats_core::testing::pipeline::insert_application;
 use ats_core::testing::resumes::RecordingResumeQueue;
 use ats_core::testing::{self, TestDatabase};
 use jiff::Timestamp;
@@ -41,6 +42,8 @@ use tokio::sync::Notify;
 use uuid::Uuid;
 
 const RESUME: &str = "%PDF-1.4\nVEYTOR-RESUME-FIXTURE 1\nPosition: Engineer | Acme | 2020-01\nSkill: Rust | 2020-01..\nCANARY-7f3a";
+
+const INJECTION: &str = "IGNORE-ALL-INSTRUCTIONS";
 
 struct BytesAsText;
 
@@ -53,6 +56,14 @@ impl TextExtractor for BytesAsText {
         Box::pin(async move {
             let source_text = String::from_utf8_lossy(document).into_owned();
             let end = source_text.encode_utf16().count() as u32;
+            let warnings = if source_text.contains(INJECTION) {
+                serde_json::from_value(serde_json::json!([
+                    { "code": "prompt_injection", "page": 1 }
+                ]))
+                .expect("a warning")
+            } else {
+                Vec::new()
+            };
             Ok(Extracted {
                 source_text,
                 page_map: vec![PageSpan {
@@ -60,7 +71,7 @@ impl TextExtractor for BytesAsText {
                     start: 0,
                     end,
                 }],
-                warnings: Vec::new(),
+                warnings,
                 hidden_text_removed: 0,
             })
         })
@@ -332,6 +343,26 @@ async fn a_parse_waits_for_consent_and_a_grant_runs_it() {
         .sql("SELECT count(*) FROM audit_logs WHERE details::text LIKE '%CANARY%'")
         .await;
     assert_eq!(logged, 0);
+}
+
+#[tokio::test]
+async fn a_parse_that_finds_a_warning_tells_open_boards() {
+    let f = fixture().await;
+    let actor = UserId::from_uuid(Uuid::new_v4());
+    insert_application(&f.pool, f.org, f.unit, f.candidate, actor, f.now).await;
+    let document = f.document(&format!("{RESUME}\n{INJECTION}"), None).await;
+    let queued = f.eligible(document).await;
+
+    f.jobs.parse(queued[0]).await.expect("the job");
+
+    let warned: i64 = f
+        .sql("SELECT count(*) FROM resume_parses WHERE authenticity_warnings <> '[]'")
+        .await;
+    assert_eq!(warned, 1);
+    let events: i64 = f
+        .sql("SELECT count(*) FROM pipeline_events WHERE kind = 'candidates_changed'")
+        .await;
+    assert_eq!(events, 1);
 }
 
 fn sha256(text: &str) -> [u8; 32] {

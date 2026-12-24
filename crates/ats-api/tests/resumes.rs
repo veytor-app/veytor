@@ -244,6 +244,11 @@ impl Fixture {
         .await
     }
 
+    async fn card_events(&self) -> String {
+        self.scalar("SELECT count(*)::text FROM pipeline_events WHERE kind = 'candidates_changed'")
+            .await
+    }
+
     async fn warned(&self, application: &str) -> bool {
         let uri = format!("{}/applications/{application}", self.unit_path());
         self.get(&uri).await["authenticity_warning"]
@@ -289,6 +294,24 @@ async fn a_staff_upload_is_accepted_parsed_and_listed() {
         .await,
         "1"
     );
+}
+
+#[tokio::test]
+async fn an_upload_tells_open_boards_only_when_it_becomes_the_resume_of_an_application() {
+    let f = fixture().await;
+    let person = f.person("ana@example.com").await;
+    let application = f.application(&f.job, &person).await;
+
+    f.upload(&person, None).await;
+    let key = f.api_key().await;
+    let uri = format!("{}/documents", person.base);
+    let request = multipart(&uri, Who::Key(&key), "cv.pdf", PDF, Some(&application));
+    let pending = send(&f.router, request).await;
+    assert_eq!(pending.status, 201, "{}", pending.text);
+    assert_eq!(f.card_events().await, "0");
+
+    f.upload(&person, Some(&application)).await;
+    assert_eq!(f.card_events().await, "1");
 }
 
 #[tokio::test]
@@ -401,12 +424,12 @@ async fn only_staff_selection_changes_which_resume_an_application_has() {
     assert!(f.warned(&b).await);
 
     let events = "SELECT count(*)::text FROM pipeline_events WHERE kind = 'candidates_changed'";
-    assert_eq!(f.scalar(events).await, "0");
+    let before: u32 = f.scalar(events).await.parse().unwrap();
     let selected = f.select(&a, &second["id"]).await;
     assert_eq!(selected.status, 200, "{}", selected.text);
     assert_eq!(selected.json()["authenticity_warning"], true);
     // One per job of the candidate, so open boards refetch.
-    assert_eq!(f.scalar(events).await, "2");
+    assert_eq!(f.scalar(events).await, (before + 2).to_string());
     let cards = f.get(&format!("{}/applications", person.base)).await;
     assert!(
         cards["items"]
