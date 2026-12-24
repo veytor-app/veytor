@@ -5377,7 +5377,7 @@
             "type": "string"
           },
           "section": {
-            "description": "`application_submissions` or `resume_parses`.",
+            "description": "`application_submissions`, `resume_parses` or `ai_audit_entries`.",
             "type": "string"
           }
         },

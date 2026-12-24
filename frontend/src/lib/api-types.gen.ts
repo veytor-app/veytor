@@ -5299,7 +5299,7 @@ export interface components {
             count: number;
             /** @description `confirmed_under_previous_address`. */
             reason: string;
-            /** @description `application_submissions` or `resume_parses`. */
+            /** @description `application_submissions`, `resume_parses` or `ai_audit_entries`. */
             section: string;
         };
         ExportPeriod: {

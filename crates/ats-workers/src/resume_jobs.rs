@@ -112,8 +112,18 @@ pub struct ResumeQueues {
     purge: Job<PurgeAiDerivedInput, ()>,
 }
 
-/// As many runs as a parse gets claims.
-fn retry_policy() -> RetryPolicy {
+/// The queue never gives up on a parse: a host or storage outage lasts as long as it lasts, and
+/// the job itself bounds the claims of a provider call.
+fn parse_retry_policy() -> RetryPolicy {
+    RetryPolicy::builder()
+        .max_attempts(i32::MAX)
+        .initial_interval_ms(30_000)
+        .max_interval_ms(900_000)
+        .backoff_coefficient(3.0)
+        .build()
+}
+
+fn purge_retry_policy() -> RetryPolicy {
     RetryPolicy::builder()
         .max_attempts(5)
         .initial_interval_ms(30_000)
@@ -126,14 +136,14 @@ impl ResumeQueues {
     pub async fn build(pool: PgPool) -> Result<Self, underway::job::Error> {
         let parse = Job::builder()
             .step(|_, _: ParseResumeInput| async move { To::done() })
-            .retry_policy(retry_policy())
+            .retry_policy(parse_retry_policy())
             .name(PARSE_RESUME_QUEUE)
             .pool(pool.clone())
             .build()
             .await?;
         let purge = Job::builder()
             .step(|_, _: PurgeAiDerivedInput| async move { To::done() })
-            .retry_policy(retry_policy())
+            .retry_policy(purge_retry_policy())
             .name(PURGE_AI_DERIVED_QUEUE)
             .pool(pool)
             .build()
@@ -204,7 +214,7 @@ impl ResumeWorkers {
                     To::done()
                 }
             })
-            .retry_policy(retry_policy())
+            .retry_policy(parse_retry_policy())
             .name(PARSE_RESUME_QUEUE)
             .pool(pool.clone())
             .build()
@@ -217,7 +227,7 @@ impl ResumeWorkers {
                     To::done()
                 }
             })
-            .retry_policy(retry_policy())
+            .retry_policy(purge_retry_policy())
             .name(PURGE_AI_DERIVED_QUEUE)
             .pool(pool)
             .build()

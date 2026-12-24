@@ -586,8 +586,6 @@ impl AppState {
         })
     }
 
-    /// Production takes the queue from its running worker; a directly composed router registers
-    /// its producer on first use.
     /// The producer of the resume jobs.
     pub(crate) async fn resume_queue(&self) -> Result<&ResumeQueues, ApiError> {
         self.resume_queues
@@ -596,6 +594,8 @@ impl AppState {
             .map_err(|error| ApiError::Internal(Box::new(error)))
     }
 
+    /// Production takes the queue from its running worker; a directly composed router registers
+    /// its producer on first use.
     pub(crate) async fn webhook_queue(&self) -> Result<&dyn WebhookQueue, ApiError> {
         let queue = self
             .webhook_queue

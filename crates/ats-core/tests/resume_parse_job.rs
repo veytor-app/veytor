@@ -3,19 +3,26 @@
 //! replaced by one that reads the object's bytes as its text; its own tests are in ats-workers.
 
 use std::io::Write;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use ats_core::ai::usage::BudgetCounter;
 use ats_core::ai::{
-    BoxFuture, FakeProvider, FakeStep, GatewaySettings, InMemoryUsageStore, LlmError, LlmGateway,
-    ManualClock, StaticCredentialResolver,
+    BoxFuture, EndpointSource, FakeProvider, FakeStep, GatewaySettings, InMemoryUsageStore,
+    LlmError, LlmGateway, ManualClock, ProviderConfig, ProviderKind, StaticCredentialResolver,
+    UsageRecord, UsageStore,
 };
-use ats_core::auth::OrgRole;
+use ats_core::auth::{OrgRole, sessions};
 use ats_core::candidates::identity::ProofKind;
 use ats_core::country_packs::Purpose;
-use ats_core::db;
+use ats_core::db::{self, DbError};
 use ats_core::ids::{BusinessUnitId, CandidateId, OrganizationId};
 use ats_core::privacy::consents::ConsentAction;
+use ats_core::privacy::erasure::{Erasure, Requester};
+use ats_core::privacy::registry::{self, CandidateRef};
+use ats_core::privacy::requests::RequestedBy;
+use ats_core::privacy::{ExportAudience, audit::Actor};
 use ats_core::queue::{ParseResumeInput, PurgeAiDerivedInput};
 use ats_core::resumes::hooks::{Hooks, digest_known};
 use ats_core::resumes::job::{Extracted, ExtractionFailure, ResumeJobs, TextExtractor};
@@ -644,4 +651,449 @@ fn a_forged_job_payload_crosses_no_tenant() {
             Ok(())
         })
         .unwrap();
+}
+
+type Hook = BoxFuture<'static, ()>;
+
+/// The in-memory usage store, with something to do before or after a request is sent.
+#[derive(Default)]
+struct HookedUsage {
+    inner: InMemoryUsageStore,
+    /// Runs when the tokens of a call are reserved: authorized input, nothing sent yet.
+    before_send: Mutex<Option<Hook>>,
+    /// Runs when the first request's usage record is written: after it, before any other.
+    after_send: Mutex<Option<Hook>>,
+    refuse_record: AtomicBool,
+}
+
+impl UsageStore for HookedUsage {
+    fn take_rate_slot(
+        &self,
+        organization_id: Uuid,
+        window_start: Timestamp,
+        limit: u32,
+    ) -> BoxFuture<'_, Result<bool, DbError>> {
+        self.inner
+            .take_rate_slot(organization_id, window_start, limit)
+    }
+
+    fn reserve(
+        &self,
+        organization_id: Uuid,
+        window_start: Timestamp,
+        tokens: u64,
+        default_limit: u64,
+    ) -> BoxFuture<'_, Result<Option<BudgetCounter>, DbError>> {
+        Box::pin(async move {
+            let hook = self.before_send.lock().unwrap().take();
+            if let Some(hook) = hook {
+                hook.await;
+            }
+            self.inner
+                .reserve(organization_id, window_start, tokens, default_limit)
+                .await
+        })
+    }
+
+    fn settle(
+        &self,
+        organization_id: Uuid,
+        window_start: Timestamp,
+        reserved: u64,
+        actual: u64,
+    ) -> BoxFuture<'_, Result<BudgetCounter, DbError>> {
+        self.inner
+            .settle(organization_id, window_start, reserved, actual)
+    }
+
+    fn budget_counter(
+        &self,
+        organization_id: Uuid,
+        window_start: Timestamp,
+    ) -> BoxFuture<'_, Result<BudgetCounter, DbError>> {
+        self.inner.budget_counter(organization_id, window_start)
+    }
+
+    fn set_budget_override(
+        &self,
+        organization_id: Uuid,
+        monthly_tokens: Option<u64>,
+    ) -> BoxFuture<'_, Result<(), DbError>> {
+        self.inner
+            .set_budget_override(organization_id, monthly_tokens)
+    }
+
+    fn record<'a>(&'a self, record: &'a UsageRecord) -> BoxFuture<'a, Result<(), DbError>> {
+        Box::pin(async move {
+            if self.refuse_record.swap(false, Ordering::SeqCst) {
+                return Err(DbError::Query("refused".into()));
+            }
+            self.inner.record(record).await?;
+            let hook = self.after_send.lock().unwrap().take();
+            if let Some(hook) = hook {
+                hook.await;
+            }
+            Ok(())
+        })
+    }
+}
+
+/// Puts `usage` under the job's gateway.
+fn use_store(f: &mut Fixture, usage: &Arc<HookedUsage>) {
+    let settings = GatewaySettings {
+        rate_per_minute: u32::MAX,
+        monthly_token_budget: u64::MAX / 4,
+        ..GatewaySettings::default()
+    };
+    let config = ProviderConfig {
+        endpoint_source: EndpointSource::Operator,
+        provider: ProviderKind::Fake,
+        base_url: None,
+        model: "fake".to_owned(),
+        api_key: Secret::default(),
+        embedding_model: None,
+    };
+    f.jobs.gateway = LlmGateway::new(
+        settings,
+        Arc::new(StaticCredentialResolver::new(config)),
+        usage.clone(),
+        f.jobs.clock.clone(),
+    )
+    .with_provider(f.fake.clone())
+    .with_authorization_pool(f.pool.clone());
+}
+
+/// A consent decision that owns what it needs, to run from inside a call.
+fn decide(f: &Fixture, action: ConsentAction) -> Hook {
+    let (pool, org, unit, candidate, now) = (f.pool.clone(), f.org, f.unit, f.candidate, f.now);
+    Box::pin(async move {
+        append_consent(
+            &pool,
+            org,
+            unit,
+            candidate,
+            Purpose::AiScoring,
+            action,
+            1,
+            None,
+            now,
+        )
+        .await;
+    })
+}
+
+fn correct_email(f: &Fixture) -> Hook {
+    let pool = f.pool.clone();
+    let id = f.candidate.as_uuid();
+    Box::pin(async move {
+        let mut tx = pool.begin().await.unwrap();
+        sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE candidates SET email = 'new@acme.test' WHERE id = $1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    })
+}
+
+/// A consented resume with its parse queued, on a hooked usage store.
+async fn queued(sender: Option<&str>) -> (Fixture, Arc<HookedUsage>, ParseResumeInput) {
+    let mut f = fixture().await;
+    let usage = Arc::new(HookedUsage::default());
+    use_store(&mut f, &usage);
+    let document = f.document(RESUME, sender).await;
+    f.consent(ConsentAction::Granted).await;
+    let input = f.eligible(document).await[0];
+    (f, usage, input)
+}
+
+#[tokio::test]
+async fn a_call_whose_usage_record_fails_still_has_one_outcome_and_is_not_sent_again() {
+    let (f, usage, input) = queued(None).await;
+    usage.refuse_record.store(true, Ordering::SeqCst);
+    f.jobs.parse(input).await.expect("the job");
+    assert_eq!(f.status().await, "failed");
+    assert_eq!(f.count("ai.failed_after_call").await, 1);
+    let claimed: i64 = f.sql("SELECT count(*) FROM ai_call_finalizations").await;
+    assert_eq!(claimed, 1);
+    f.jobs.parse(input).await.expect("the job");
+    assert_eq!(f.fake.requests().len(), 1);
+}
+
+struct Unavailable {
+    runs: std::sync::atomic::AtomicU32,
+}
+
+impl TextExtractor for Unavailable {
+    fn extract<'a>(
+        &'a self,
+        extractor: Extractor,
+        document: &'a [u8],
+    ) -> BoxFuture<'a, Result<Extracted, ExtractionFailure>> {
+        if self.runs.fetch_add(1, Ordering::SeqCst) < 8 {
+            return Box::pin(async { Err(ExtractionFailure::Operator) });
+        }
+        BytesAsText.extract(extractor, document)
+    }
+}
+
+#[tokio::test]
+async fn a_host_outage_takes_no_claim_from_the_parse() {
+    let (mut f, _, input) = queued(None).await;
+    f.jobs.extractor = Arc::new(Unavailable {
+        runs: Default::default(),
+    });
+    for _ in 0..8 {
+        assert!(f.jobs.parse(input).await.is_err());
+    }
+    assert_eq!(f.status().await, "pending");
+    let attempts: i32 = f.sql("SELECT attempt FROM resume_parses").await;
+    assert_eq!(attempts, 0);
+    f.jobs.parse(input).await.expect("the job");
+    assert_eq!(f.status().await, "succeeded");
+}
+
+#[tokio::test]
+async fn a_grant_replaced_during_the_call_runs_the_parse_again_under_the_new_one() {
+    // With a withdrawal between the two grants or without one (a notice renewal), and with an
+    // answer that fits the schema or not.
+    for (withdrawn, valid) in [(true, true), (false, true), (true, false)] {
+        let (f, _, input) = queued(None).await;
+        let renew = async {
+            if withdrawn {
+                f.consent(ConsentAction::Withdrawn).await;
+            }
+            f.consent(ConsentAction::Granted).await;
+        };
+        if valid {
+            f.parse_while(input, renew).await;
+        } else {
+            // The change comes during the repair, so no further request is there to refuse.
+            let (started, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+            f.fake.script(FakeStep::Respond("{}".to_owned()));
+            f.fake.script(FakeStep::Gated {
+                output: "{}".to_owned(),
+                started: started.clone(),
+                release: release.clone(),
+            });
+            let (result, ()) = tokio::join!(f.jobs.parse(input), async {
+                started.notified().await;
+                renew.await;
+                release.notify_one();
+            });
+            result.expect("the job");
+        }
+        // The withdrawal came after the claim, so the reset leaves the parse waiting with its
+        // job already queued; a renewal does the same.
+        assert_eq!(f.status().await, "awaiting_consent", "{withdrawn} {valid}");
+        assert_eq!(f.count("ai.failed_after_call").await, i64::from(!valid));
+        assert_eq!(
+            f.count("ai.discarded_consent_changed").await,
+            i64::from(valid)
+        );
+        let again = f.queue.take_parses();
+        assert_eq!(again.len(), 1);
+        f.jobs.parse(again[0]).await.expect("the job");
+        assert_eq!(f.status().await, "succeeded");
+        let current: bool = f
+            .sql(
+                "SELECT p.consent_grant_id = c.id FROM resume_parses p, privacy_consents c
+                 WHERE c.action = 'granted' ORDER BY c.occurred_at DESC LIMIT 1",
+            )
+            .await;
+        assert!(current);
+    }
+}
+
+#[tokio::test]
+async fn a_purge_during_the_call_leaves_the_parse_as_it_left_it() {
+    let (f, _, input) = queued(None).await;
+    f.parse_while(input, async {
+        f.consent(ConsentAction::Withdrawn).await;
+        f.jobs.purge(f.purge_input()).await.expect("the purge");
+    })
+    .await;
+    assert_eq!(f.status().await, "awaiting_consent");
+    let outcomes: i64 = f
+        .sql("SELECT count(*) FROM audit_logs WHERE action LIKE 'ai.discarded%'")
+        .await;
+    assert_eq!(outcomes, 1);
+}
+
+impl Fixture {
+    fn reference(&self) -> CandidateRef {
+        CandidateRef {
+            business_unit_id: self.unit,
+            candidate_id: self.candidate,
+            at: self.now,
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_erasure_during_the_call_leaves_one_record_and_no_parse() {
+    let (f, _, input) = queued(None).await;
+    let owner: Uuid = f.sql("SELECT id FROM users LIMIT 1").await;
+    f.parse_while(input, async {
+        // A unit with no legal hold on erasure, so it happens now.
+        let _: Uuid = f
+            .sql("UPDATE business_units SET country_code = 'DE' RETURNING id")
+            .await;
+        let mut tx = testing::tenant_tx(&f.pool, f.org).await;
+        Erasure::new(f.pool.clone(), testing::digest_keys())
+            .erase(
+                &mut tx,
+                &f.reference(),
+                Requester::Staff(ats_core::ids::UserId::from_uuid(owner)),
+                None,
+            )
+            .await
+            .expect("erase");
+        tx.commit().await.unwrap();
+    })
+    .await;
+    let parses: i64 = f.sql("SELECT count(*) FROM resume_parses").await;
+    assert_eq!(parses, 0);
+    let outcomes: i64 = f
+        .sql("SELECT count(*) FROM audit_logs WHERE action LIKE 'ai.discarded%'")
+        .await;
+    assert_eq!(outcomes, 1);
+}
+
+#[tokio::test]
+async fn an_interrupted_failure_stores_neither_the_status_nor_the_record_alone() {
+    let (f, _, input) = queued(None).await;
+    // Refused once, after the parse was updated in the same transaction.
+    for statement in [
+        "CREATE SEQUENCE refused_once",
+        "CREATE FUNCTION refuse_once() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$
+         BEGIN
+             IF NEW.action = 'ai.failed_after_call' AND nextval('refused_once') = 1 THEN
+                 RAISE EXCEPTION 'refused';
+             END IF;
+             RETURN NEW;
+         END $$",
+        "CREATE TRIGGER refuse_once BEFORE INSERT ON audit_logs
+         FOR EACH ROW EXECUTE FUNCTION refuse_once()",
+    ] {
+        sqlx::query(statement).execute(&f.pool).await.unwrap();
+    }
+    f.fake
+        .script(FakeStep::Fail(LlmError::ProviderRejected { status: 500 }));
+    f.jobs.parse(input).await.expect("the job");
+    assert_eq!(f.status().await, "failed");
+    assert_eq!(f.count("ai.failed_after_call").await, 1);
+    assert_eq!(f.fake.requests().len(), 1);
+}
+
+#[tokio::test]
+async fn a_change_of_authorization_before_the_first_request_sends_nothing() {
+    for withdraw in [true, false] {
+        let (f, usage, input) = queued(Some("ana@acme.test")).await;
+        let change = if withdraw {
+            decide(&f, ConsentAction::Withdrawn)
+        } else {
+            correct_email(&f)
+        };
+        *usage.before_send.lock().unwrap() = Some(change);
+        f.jobs.parse(input).await.expect("the job");
+        assert!(f.fake.requests().is_empty(), "{withdraw}");
+        let records: i64 = f
+            .sql("SELECT count(*) FROM audit_logs WHERE action LIKE 'ai.discarded%'")
+            .await;
+        assert_eq!(records, 0);
+    }
+}
+
+#[tokio::test]
+async fn a_change_of_authorization_between_requests_stops_at_the_first() {
+    // A transient failure that would be retried, and an answer that would be repaired.
+    let steps = [
+        || FakeStep::Fail(LlmError::ProviderUnavailable),
+        || FakeStep::Respond("{}".to_owned()),
+    ];
+    for (step, withdraw) in steps.into_iter().zip([true, false]) {
+        let (f, usage, input) = queued(Some("ana@acme.test")).await;
+        f.fake.script(step());
+        let change = if withdraw {
+            decide(&f, ConsentAction::Withdrawn)
+        } else {
+            correct_email(&f)
+        };
+        *usage.after_send.lock().unwrap() = Some(change);
+        f.jobs.parse(input).await.expect("the job");
+        assert_eq!(f.fake.requests().len(), 1, "{withdraw}");
+        let records: i64 = f
+            .sql("SELECT count(*) FROM audit_logs WHERE action LIKE 'ai.discarded%'")
+            .await;
+        assert_eq!(records, 1);
+    }
+}
+
+#[tokio::test]
+async fn the_export_leaves_out_what_a_parse_found_under_a_previous_address() {
+    let f = fixture().await;
+    let text = RESUME.replace("Acme", "Zyxwvu");
+    let document = f.document(&text, Some("ana@acme.test")).await;
+    f.consent(ConsentAction::Granted).await;
+    let input = f.eligible(document).await[0];
+    f.jobs.parse(input).await.expect("the job");
+
+    let owner: Uuid = f.sql("SELECT id FROM users LIMIT 1").await;
+    let user = ats_core::ids::UserId::from_uuid(owner);
+    let token = testing::insert_session(&f.pool, f.org, user, f.now).await;
+    let staff = sessions::resolve(&f.pool, &token, f.now)
+        .await
+        .unwrap()
+        .unwrap()
+        .1
+        .unwrap();
+    let export = async || {
+        let mut tx = testing::tenant_tx(&f.pool, f.org).await;
+        let exported = registry::export(
+            &mut tx,
+            &f.reference(),
+            &ExportAudience::Staff(staff.clone()),
+            RequestedBy::Staff,
+            Actor::User(user),
+            registry::ExportFor::NewRequest,
+            None,
+            &registry::ExportContext {
+                keys: &testing::digest_keys(),
+                store: Some(f.store.as_ref()),
+                clock: f.jobs.clock.as_ref(),
+            },
+        )
+        .await
+        .expect("export");
+        tx.commit().await.unwrap();
+        exported
+    };
+    assert!(export().await.to_string().contains("Zyxwvu"));
+
+    f.change_email("new@acme.test").await;
+    let corrected = export().await;
+    assert!(!corrected.to_string().contains("Zyxwvu"), "{corrected}");
+    assert!(
+        corrected["omitted"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!({
+                "section": "ai_audit_entries",
+                "count": 1,
+                "reason": "confirmed_under_previous_address",
+            })),
+        "{corrected}"
+    );
+
+    f.change_email("ana@acme.test").await;
+    assert!(
+        export().await["ai_evaluations"]
+            .to_string()
+            .contains("Zyxwvu")
+    );
 }

@@ -20,8 +20,9 @@ The server logs this at `ERROR` level, with no document content, and retries the
 the extraction process cannot run on this host
 ```
 
-The parse gets no failure code, because the document is not at fault, so it does not move past
-`pending` or `processing` while the host cannot run the child.
+The parse gets no failure code, because the document is not at fault, so it stays `pending`
+while the host cannot run the child. The job keeps retrying, at most 15 minutes apart, and the
+waiting parses continue once the host is fixed. The same holds while object storage is down.
 
 ## Limits of one extraction
 

@@ -193,6 +193,7 @@ impl World {
                 delivery: &queue,
                 turns: &turns,
                 page_key: &self.fixture.page_key,
+                resumes: ats_core::testing::resumes::unread_hooks(),
             },
             channels: &channels,
             secret_keys: Some(&self.fixture.secret_keys),

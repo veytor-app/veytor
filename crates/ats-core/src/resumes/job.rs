@@ -119,12 +119,15 @@ impl Claim {
 }
 
 /// How an attempt ended. `sent` lists the usage records of the requests that reached the
-/// provider, and is empty when none did.
+/// provider.
 enum End {
     Answer(Box<CandidateCompletion<ParsedProfile>>),
     Failed {
         code: ParseFailureCode,
         sent: Vec<Uuid>,
+        /// A request reached the provider. `sent` is empty all the same when the first
+        /// request's usage record could not be written.
+        dispatched: bool,
     },
     Superseded {
         sent: Vec<Uuid>,
@@ -141,6 +144,14 @@ impl End {
             Self::Failed { sent, .. }
             | Self::Superseded { sent }
             | Self::ConsentChanged { sent } => sent,
+        }
+    }
+
+    fn dispatched(&self) -> bool {
+        match self {
+            Self::Answer(_) => true,
+            Self::Failed { dispatched, .. } => *dispatched,
+            Self::Superseded { sent } | Self::ConsentChanged { sent } => !sent.is_empty(),
         }
     }
 }
@@ -290,8 +301,17 @@ impl ResumeJobs {
             return Ok(());
         };
         let claim = claimed.claim;
-        if !claimed.extracted && !self.extract(&claimed).await? {
-            return Ok(());
+        if !claimed.extracted {
+            match self.extract(&claimed).await {
+                Ok(true) => {}
+                Ok(false) => return Ok(()),
+                // The host or the storage failed before anything was dispatched: the run takes
+                // no claim from the parse, however long the outage lasts.
+                Err(retry) => {
+                    self.release(&claim).await?;
+                    return Err(retry);
+                }
+            }
         }
         let Some((ticket, input)) = self.authorize(&claim).await? else {
             return Ok(());
@@ -327,6 +347,7 @@ impl ResumeJobs {
             ) => End::Failed {
                 code: ParseFailureCode::ProviderError,
                 sent,
+                dispatched: true,
             },
             Err(CandidateCallError::AfterDispatch { cause, sent }) => End::Failed {
                 code: match cause {
@@ -334,6 +355,7 @@ impl ResumeJobs {
                     _ => ParseFailureCode::ProviderError,
                 },
                 sent,
+                dispatched: true,
             },
             Err(CandidateCallError::Llm(error)) => {
                 let code = match error {
@@ -347,6 +369,7 @@ impl ResumeJobs {
                 End::Failed {
                     code,
                     sent: Vec::new(),
+                    dispatched: false,
                 }
             }
             Err(CandidateCallError::TicketMismatch) => return Err(Retry),
@@ -410,6 +433,24 @@ impl ResumeJobs {
             object_key: document.object_key,
             extracted,
         }))
+    }
+
+    /// Gives back the claim of a run that dispatched nothing.
+    async fn release(&self, claim: &Claim) -> Result<(), Retry> {
+        let mut tx = self.begin(claim.organization).await?;
+        sqlx::query(&tenant_sql(
+            "UPDATE resume_parses SET attempt = attempt - 1
+             WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+               AND attempt = $4 AND status = 'pending'",
+        ))
+        .bind(claim.organization.as_uuid())
+        .bind(claim.unit.as_uuid())
+        .bind(claim.parse)
+        .bind(claim.attempt)
+        .execute(tx.conn())
+        .await?;
+        tx.commit().await?;
+        Ok(())
     }
 
     /// Step 2, which needs no consent. `false` when the parse ended here.
@@ -506,7 +547,7 @@ impl ResumeJobs {
                         .await;
                 }
                 Err(error) => {
-                    if end.sent().is_empty() {
+                    if !end.dispatched() {
                         return Err(error.into());
                     }
                     tracing::error!(
@@ -530,8 +571,8 @@ impl ResumeJobs {
         let now = self.clock.now();
         let proof = active_grant(&mut tx, claim.unit, claim.candidate, now).await?;
         // An anonymized candidate has no grant, and the guard has locked their row all the same.
-        let sent = end.sent();
-        if !sent.is_empty() && !claim_call(&mut tx, claim, now.as_microsecond()).await? {
+        let dispatched = end.dispatched();
+        if dispatched && !claim_call(&mut tx, claim, now.as_microsecond()).await? {
             return Ok(());
         }
         let held = attempt_held(&mut tx, claim).await?;
@@ -539,7 +580,7 @@ impl ResumeJobs {
         let call = DispatchedCall {
             parse_id: claim.parse,
             attempt_key: claim.attempt_key(),
-            usage_record_ids: sent.to_vec(),
+            usage_record_ids: end.sent().to_vec(),
         };
         let superseded = || AuditEvent::AiDiscardedSuperseded {
             purpose: Purpose::AiScoring,
@@ -599,7 +640,7 @@ impl ResumeJobs {
             }
         }
         // A call that never reached the provider leaves no record.
-        if let Some(event) = event.filter(|_| !sent.is_empty()) {
+        if let Some(event) = event.filter(|_| dispatched) {
             repo::audit_logs::append(
                 &mut tx,
                 &NewAuditEntry {

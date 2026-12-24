@@ -8,7 +8,9 @@ use ats_core::country_packs::messaging::MessageKind;
 use ats_core::country_packs::{CountryCode, CountryPackRegistry, NoticeLocale};
 use ats_core::messaging::ChannelKind;
 use ats_core::messaging::inbound::{Account, Content, InboundEvent, Received, Services, receive};
+use ats_core::resumes::hooks::Hooks;
 use ats_core::secret::Secret;
+use ats_core::testing::resumes::RecordingResumeQueue;
 use ats_core::testing::{self, tenant_tx};
 use jiff::Timestamp;
 use screening_support::{Fixture, PHONE, RecordingQueue, RecordingTurns};
@@ -22,6 +24,7 @@ struct Conversation {
     account: Account,
     delivery: RecordingQueue,
     turns: RecordingTurns,
+    resumes: RecordingResumeQueue,
 }
 
 fn at(value: &str) -> Timestamp {
@@ -77,6 +80,7 @@ impl Conversation {
             fixture,
             delivery,
             turns: RecordingTurns::default(),
+            resumes: RecordingResumeQueue::default(),
         }
     }
 
@@ -126,11 +130,16 @@ impl Conversation {
         received: &str,
         context: Option<&str>,
     ) -> Received {
+        let keys = ats_core::testing::digest_keys();
         let services = Services {
             hash_key: &self.fixture.hash_key,
             delivery: &self.delivery,
             turns: &self.turns,
             page_key: &self.fixture.page_key,
+            resumes: Hooks {
+                keys: &keys,
+                queue: &self.resumes,
+            },
         };
         let mut tx = tenant_tx(&self.fixture.pool, self.fixture.org).await;
         let outcome = receive(
@@ -161,6 +170,7 @@ impl Conversation {
             delivery: &self.delivery,
             turns: &self.turns,
             page_key: &self.fixture.page_key,
+            resumes: ats_core::testing::resumes::unread_hooks(),
         };
         let mut tx = tenant_tx(&self.fixture.pool, self.fixture.org).await;
         let event = InboundEvent {
@@ -347,6 +357,8 @@ async fn a_bound_one_from_an_enrolled_number_grants_with_our_message_as_evidence
             .await,
         2
     );
+    // The grant runs the resume hooks: parses that waited, and what an older grant stored.
+    assert_eq!(conversation.resumes.take_purges().len(), 1);
 }
 
 #[tokio::test]

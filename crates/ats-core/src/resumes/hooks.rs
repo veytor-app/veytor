@@ -128,7 +128,9 @@ impl Hooks<'_> {
 
     /// The key-change hook (§7.11): called by every transaction that sets, changes or clears the
     /// candidate's email or phone, under the candidate lock. Inserts the missing parses of the
-    /// documents eligible after the change and re-runs their unfinished ones.
+    /// documents eligible after the change and re-runs their unfinished ones. A correction can
+    /// withdraw a screening grant in the same transaction, so the purge is enqueued too; it is
+    /// bound to grants and changes nothing while the grant stands.
     pub async fn key_changed(
         &self,
         tx: &mut TenantTx,
@@ -159,7 +161,7 @@ impl Hooks<'_> {
                 self.enqueue(tx, unit, candidate, parse).await?;
             }
         }
-        Ok(())
+        self.consent_withdrawn(tx, unit, candidate).await
     }
 
     /// A grant of `ai_scoring` (§7.11): runs every `awaiting_consent` parse of an eligible

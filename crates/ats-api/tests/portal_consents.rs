@@ -15,6 +15,7 @@ use std::time::Duration;
 use ats_core::email::RecordingEmailSender;
 use ats_core::ids::CandidateId;
 use ats_core::testing;
+use ats_core::testing::resumes::queued_purges;
 use common::AuthApp;
 use common::portal::{correct_email_during, create_candidate, portal_call};
 use common::team::{Org, assert_problem, org};
@@ -165,6 +166,10 @@ async fn grant_and_withdraw_write_one_row_each_with_receipts_and_evidence() {
     assert!(!receipt["notice"]["text"].as_str().unwrap().is_empty());
     let grant_id = receipt["consent_id"].as_str().unwrap().to_owned();
 
+    // The portal runs the resume hooks on a grant of AI scoring.
+    let candidate = p.candidate.as_uuid();
+    assert_eq!(queued_purges(&p.app.pool, candidate).await, 1);
+
     let ledger = p.ledger().await;
     assert_eq!(ledger.len(), 1, "{ledger:?}");
     assert!(ledger[0].contains(EVIDENCE), "{}", ledger[0]);
@@ -195,6 +200,7 @@ async fn grant_and_withdraw_write_one_row_each_with_receipts_and_evidence() {
     // A withdrawal takes effect at once, under the notice of the grant.
     let withdrawn = p.decide("ai_scoring", "withdraw", &notice).await;
     assert_eq!(withdrawn.status, 200, "{}", withdrawn.text);
+    assert_eq!(queued_purges(&p.app.pool, candidate).await, 2);
     assert_eq!(withdrawn.json()["status"], "withdrawn");
     assert_eq!(withdrawn.json()["receipt"]["action"], "withdrawn");
     let withdrawal_id = withdrawn.json()["receipt"]["consent_id"]

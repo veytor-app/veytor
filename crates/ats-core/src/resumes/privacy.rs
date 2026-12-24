@@ -8,10 +8,13 @@
 //! candidate no longer holds. What a consent covers is given only under the grant active now,
 //! also before the purge has run (resume matching spec §§4, 7.11).
 
+use std::collections::HashSet;
+
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 use sqlx::Row;
 use sqlx::postgres::PgRow;
+use uuid::Uuid;
 
 use crate::candidates::identity::ProofKind;
 use crate::db::DbError;
@@ -59,6 +62,53 @@ LEFT JOIN application_submissions s
   AND s.document_id = d.id
 WHERE /*tenant*/p.organization_id = $1 AND p.business_unit_id = $2 AND p.candidate_id = $3
 ORDER BY p.created_at, p.id";
+
+/// The AI audit entries of the candidate's parses, with the address each parse's document came
+/// under.
+const PARSE_ENTRIES: &str = "\
+SELECT f.ai_audit_entry_id, d.channel, d.sender_key_digest, s.contact_key_kind,
+    s.contact_key_digest
+FROM ai_call_finalizations f
+JOIN resume_parses p ON p.organization_id = f.organization_id AND p.id = f.subject_id
+JOIN candidate_documents d
+  ON d.organization_id = p.organization_id AND d.business_unit_id = p.business_unit_id
+  AND d.id = p.document_id
+LEFT JOIN application_submissions s
+  ON s.organization_id = d.organization_id AND s.business_unit_id = d.business_unit_id
+  AND s.document_id = d.id
+WHERE /*tenant*/f.organization_id = $1 AND p.business_unit_id = $2 AND p.candidate_id = $3
+  AND f.subject_kind = 'resume_parse' AND f.ai_audit_entry_id IS NOT NULL";
+
+/// The AI audit entries an export leaves out: what a parse found in a document that came under an
+/// address the candidate no longer holds.
+pub(crate) async fn previous_address_entries(
+    tx: &mut TenantTx,
+    candidate: &CandidateRef,
+    current: &CurrentKeys,
+) -> Result<HashSet<Uuid>, DbError> {
+    let rows = sqlx::query(&tenant_sql(PARSE_ENTRIES))
+        .bind(tx.organization_id().as_uuid())
+        .bind(candidate.business_unit_id.as_uuid())
+        .bind(candidate.candidate_id.as_uuid())
+        .fetch_all(tx.conn())
+        .await?;
+    let mut entries = HashSet::new();
+    for row in &rows {
+        if !under_current_key(row, current)? {
+            entries.insert(row.try_get("ai_audit_entry_id")?);
+        }
+    }
+    Ok(entries)
+}
+
+/// What an export counts in `omitted` for entries it leaves out of `section`.
+pub(crate) fn omission(section: &str, count: u64) -> Value {
+    json!({
+        "section": section,
+        "count": count,
+        "reason": "confirmed_under_previous_address",
+    })
+}
 
 async fn refuse_rows(tx: &mut TenantTx, candidate: &CandidateRef) -> Result<(), PrivacyError> {
     let held: bool = sqlx::query_scalar(&tenant_sql(
@@ -149,11 +199,7 @@ async fn export(
     let omitted = if omitted == 0 {
         json!([])
     } else {
-        json!([{
-            "section": "resume_parses",
-            "count": omitted,
-            "reason": "confirmed_under_previous_address",
-        }])
+        json!([omission("resume_parses", omitted)])
     };
     Ok(ExportSection::from_iter([
         ("resume_parses".into(), Value::Array(parses)),

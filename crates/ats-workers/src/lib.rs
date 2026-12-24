@@ -517,10 +517,12 @@ impl Workers {
             }
             None => None,
         };
+        let digest_keys = settings.digest_keys.clone();
         let screening = match settings.screening {
-            Some(settings) => {
-                Some(screening::ScreeningJobs::build(workers_pool.clone(), settings).await?)
-            }
+            Some(settings) => Some(
+                screening::ScreeningJobs::build(workers_pool.clone(), settings, digest_keys)
+                    .await?,
+            ),
             None => None,
         };
         let resumes = match settings.resumes {
