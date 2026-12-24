@@ -12,6 +12,7 @@
 //!
 //! Security events are logged with IDs only: never an organization slug, an email, or a token.
 
+use ats_core::privacy::ai_audit::{self, AiEvaluationSummary, EvaluationCursor};
 use ats_core::resumes::hooks::Hooks;
 use std::fmt;
 
@@ -325,6 +326,9 @@ pub struct PortalMe {
     pub consents: PortalConsents,
     /// The AI evaluations of the candidate's data, newest first. `null` in a phone session.
     pub ai_evaluations: Option<Vec<PortalAiEvaluation>>,
+    /// Passed to `GET /v1/portal/ai-evaluations` to read the evaluations older than the latest
+    /// 50 above. `null` when there are none, and in a phone session.
+    pub ai_evaluations_next_cursor: Option<String>,
     /// Privacy requests of the signed-in candidate.
     pub requests: Vec<PortalPrivacyRequest>,
 }
@@ -389,21 +393,11 @@ pub(crate) fn portal_me(overview: PortalOverview, session_reference: String) -> 
             interview_recording: consent(Purpose::InterviewRecording),
             talent_pool: consent(Purpose::TalentPool),
         },
-        ai_evaluations: overview.ai_evaluations.as_ref().map(|evaluations| {
-            evaluations
-                .iter()
-                .filter_map(|evaluation| {
-                    Some(PortalAiEvaluation {
-                        id: evaluation.id.as_uuid(),
-                        occurred_at: evaluation.occurred_at.to_string(),
-                        purpose: evaluation.purpose?.into(),
-                        feature: evaluation.feature.clone(),
-                        provider: evaluation.provider.clone(),
-                        model: evaluation.model.clone(),
-                    })
-                })
-                .collect()
-        }),
+        ai_evaluations: overview
+            .ai_evaluations
+            .as_ref()
+            .map(|evaluations| evaluations.iter().filter_map(evaluation_body).collect()),
+        ai_evaluations_next_cursor: overview.ai_evaluations_next.map(EvaluationCursor::encode),
         requests: overview
             .requests
             .into_iter()
@@ -866,6 +860,86 @@ pub async fn get_portal_me(
     .ok_or(ApiError::Unauthenticated)?;
     tx.commit().await?;
     Ok(Json(portal_me(me, ctx.principal.session_id.to_string())))
+}
+
+fn evaluation_body(evaluation: &AiEvaluationSummary) -> Option<PortalAiEvaluation> {
+    Some(PortalAiEvaluation {
+        id: evaluation.id.as_uuid(),
+        occurred_at: evaluation.occurred_at.to_string(),
+        purpose: evaluation.purpose?.into(),
+        feature: evaluation.feature.clone(),
+        provider: evaluation.provider.clone(),
+        model: evaluation.model.clone(),
+    })
+}
+
+/// The most entries one page of AI evaluations holds.
+const MAX_EVALUATIONS: u32 = 100;
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct PortalEvaluationsQuery {
+    /// `next_cursor` of the page before, or `ai_evaluations_next_cursor` of the overview.
+    pub cursor: Option<String>,
+    /// 1 to 100; 50 without it.
+    pub limit: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct PortalAiEvaluationList {
+    /// Newest first.
+    pub items: Vec<PortalAiEvaluation>,
+    /// `null` on the last page.
+    pub next_cursor: Option<String>,
+}
+
+/// List the signed-in candidate's AI evaluations, newest first.
+///
+/// Needs a portal session opened by an email link: a phone session reads no evaluation.
+#[utoipa::path(
+    get,
+    path = "/v1/portal/ai-evaluations",
+    tag = "portal",
+    operation_id = "listPortalAiEvaluations",
+    params(PortalEvaluationsQuery),
+    responses(
+        (status = 200, description = "One page of the candidate's AI evaluations.", body = PortalAiEvaluationList),
+        (status = 400, description = "Malformed Request: the cursor or the limit is not valid.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 401, description = "A valid portal session is required.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "Identity Check Required: the session was opened by a phone code.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Service Unavailable: the candidate's record stayed locked by another change, or too many portal requests are in progress. Nothing was done; retry the request.", body = ProblemDetails, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn list_portal_ai_evaluations(
+    State(state): State<AppState>,
+    session: PortalSession,
+    Query(query): Query<PortalEvaluationsQuery>,
+) -> Result<Json<PortalAiEvaluationList>, ApiError> {
+    let ctx = session.admit(&state).await?;
+    ctx.require_link_session()?;
+    let limit = query.limit.unwrap_or(overview::LATEST_EVALUATIONS);
+    if !(1..=MAX_EVALUATIONS).contains(&limit) {
+        return Err(ApiError::MalformedRequest);
+    }
+    let after = query
+        .cursor
+        .as_deref()
+        .map(|text| EvaluationCursor::decode(text).ok_or(ApiError::MalformedRequest))
+        .transpose()?;
+    let mut tx = ctx.tenant_tx(PortalAccess::Read).await?;
+    let page = ai_audit::for_candidate(
+        &mut tx,
+        ctx.principal.business_unit_id,
+        ctx.principal.candidate_id,
+        after,
+        limit,
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Json(PortalAiEvaluationList {
+        items: page.items.iter().filter_map(evaluation_body).collect(),
+        next_cursor: page.next.map(EvaluationCursor::encode),
+    }))
 }
 
 /// Grant or withdraw.

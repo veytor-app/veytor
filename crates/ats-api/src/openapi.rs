@@ -253,6 +253,7 @@ fn documented_routes() -> OpenApiRouter<AppState> {
             application_submissions::confirm_application_submission
         ))
         .routes(routes!(portal::get_portal_me))
+        .routes(routes!(portal::list_portal_ai_evaluations))
         .routes(routes!(portal::put_portal_consent))
         .routes(routes!(portal::get_portal_consent_receipt))
         .routes(routes!(audit_logs::list_audit_logs))

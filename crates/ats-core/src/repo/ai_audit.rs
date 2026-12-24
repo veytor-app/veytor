@@ -102,14 +102,29 @@ ORDER BY l.chain_seq DESC
 LIMIT $5"
 );
 
-/// One candidate's entries, newest first (the portal).
+/// One candidate's latest entries, newest first (the portal).
 const FOR_CANDIDATE: &str = concat!(
     "SELECT ",
     row_columns!(),
     "
 FROM ai_scoring_audit_logs l
 WHERE /*tenant*/l.organization_id = $1 AND l.business_unit_id = $2 AND l.candidate_id = $3
-ORDER BY l.chain_seq DESC"
+ORDER BY l.occurred_at DESC, l.id
+LIMIT $4"
+);
+
+/// The same after one entry's key. The first bound on `occurred_at` is what starts the index
+/// scan at that key; the second condition only settles ties.
+const FOR_CANDIDATE_AFTER: &str = concat!(
+    "SELECT ",
+    row_columns!(),
+    "
+FROM ai_scoring_audit_logs l
+WHERE /*tenant*/l.organization_id = $1 AND l.business_unit_id = $2 AND l.candidate_id = $3
+  AND l.occurred_at <= timestamptz 'epoch' + $5::bigint * interval '1 microsecond'
+  AND (l.occurred_at < timestamptz 'epoch' + $5::bigint * interval '1 microsecond' OR l.id > $6)
+ORDER BY l.occurred_at DESC, l.id
+LIMIT $4"
 );
 
 /// One entry's input digest and its payload's salt, if the payload exists.
@@ -122,7 +137,7 @@ WHERE /*tenant*/l.organization_id = $1 AND l.id = $2";
 /// The queries of this module. The REL-01 test runs each of them through this module's
 /// functions and proves they filter on the organization, and on the unit and the candidate
 /// where they address one.
-pub const QUERIES: [&str; 12] = [
+pub const QUERIES: [&str; 13] = [
     LOCK_CANDIDATE,
     ENSURE_HEAD,
     LOCK_HEAD,
@@ -134,6 +149,7 @@ pub const QUERIES: [&str; 12] = [
     FIRST_SEQ_AFTER,
     LIST,
     FOR_CANDIDATE,
+    FOR_CANDIDATE_AFTER,
     DIGEST_AND_SALT,
 ];
 
@@ -374,19 +390,30 @@ pub async fn list(
         .collect()
 }
 
-/// Every row of one candidate of `unit`, newest first.
+/// Up to `limit` rows of one candidate of `unit`, newest first, then by ID, after the entry
+/// whose time (in microseconds) and ID `after` holds.
 pub async fn for_candidate(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     candidate: CandidateId,
+    after: Option<(i64, uuid::Uuid)>,
+    limit: i64,
 ) -> Result<Vec<ChainRow>, DbError> {
     let organization_id = tx.organization_id();
-    let rows = sqlx::query(&tenant_sql(FOR_CANDIDATE))
+    let sql = tenant_sql(if after.is_some() {
+        FOR_CANDIDATE_AFTER
+    } else {
+        FOR_CANDIDATE
+    });
+    let mut query = sqlx::query(&sql)
         .bind(organization_id.as_uuid())
         .bind(unit.as_uuid())
         .bind(candidate.as_uuid())
-        .fetch_all(tx.conn())
-        .await?;
+        .bind(limit);
+    if let Some((micros, id)) = after {
+        query = query.bind(micros).bind(id);
+    }
+    let rows = query.fetch_all(tx.conn()).await?;
     rows.iter().map(read_row).collect()
 }
 

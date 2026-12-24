@@ -35,6 +35,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
+use uuid::Uuid;
 
 pub use chain::{
     BrokenReason, CHAIN_VERSION, ChainHead, ChainReport, ChainRow, canonical_inputs, keyed_digest,
@@ -607,14 +608,72 @@ pub struct AiEvaluationSummary {
     pub model: String,
 }
 
-/// Every AI evaluation of one candidate of `unit`, newest first.
+/// The position of one entry in a candidate's history: newest first, then by ID.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EvaluationCursor {
+    pub occurred_at_micros: i64,
+    pub id: Uuid,
+}
+
+impl EvaluationCursor {
+    /// URL-safe Base64 of the position.
+    pub fn encode(self) -> String {
+        use base64::Engine as _;
+        base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .encode(format!("at:{}:{}", self.occurred_at_micros, self.id))
+    }
+
+    /// The cursor `text` names, or `None` when it is not one [`EvaluationCursor::encode`] wrote.
+    pub fn decode(text: &str) -> Option<Self> {
+        use base64::Engine as _;
+        let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(text)
+            .ok()?;
+        let (micros, id) = std::str::from_utf8(&bytes)
+            .ok()?
+            .strip_prefix("at:")?
+            .split_once(':')?;
+        let occurred_at_micros = micros.parse().ok()?;
+        Timestamp::from_microsecond(occurred_at_micros).ok()?;
+        Some(Self {
+            occurred_at_micros,
+            id: Uuid::parse_str(id).ok()?,
+        })
+    }
+}
+
+/// One page of a candidate's AI evaluations.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EvaluationPage {
+    pub items: Vec<AiEvaluationSummary>,
+    /// `None` on the last page.
+    pub next: Option<EvaluationCursor>,
+}
+
+/// Up to `limit` AI evaluations of one candidate of `unit` after `after`, newest first. It reads
+/// one row more than it returns, never the rest of the history.
 pub async fn for_candidate(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     candidate: CandidateId,
-) -> Result<Vec<AiEvaluationSummary>, DbError> {
-    Ok(repo::ai_audit::for_candidate(tx, unit, candidate)
-        .await?
+    after: Option<EvaluationCursor>,
+    limit: u32,
+) -> Result<EvaluationPage, DbError> {
+    let mut rows = repo::ai_audit::for_candidate(
+        tx,
+        unit,
+        candidate,
+        after.map(|cursor| (cursor.occurred_at_micros, cursor.id)),
+        i64::from(limit) + 1,
+    )
+    .await?;
+    let more = rows.len() > limit as usize;
+    rows.truncate(limit as usize);
+    let next = rows.last().filter(|_| more).map(|last| EvaluationCursor {
+        occurred_at_micros: last.occurred_at_micros,
+        id: last.id,
+    });
+    let items = rows
         .into_iter()
         .map(|row| AiEvaluationSummary {
             id: AiAuditEntryId::from_uuid(row.id),
@@ -625,7 +684,8 @@ pub async fn for_candidate(
             provider: row.provider,
             model: row.model,
         })
-        .collect())
+        .collect();
+    Ok(EvaluationPage { items, next })
 }
 
 #[cfg(test)]
