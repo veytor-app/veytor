@@ -11,6 +11,7 @@ use ats_core::auth::OrgRole;
 use ats_core::country_packs::Purpose;
 use ats_core::db;
 use ats_core::privacy::consents::ConsentAction;
+use ats_core::queue::PURGE_AI_DERIVED_QUEUE;
 use ats_core::resumes::hooks::Hooks;
 use ats_core::resumes::job::{Extracted, ExtractionFailure, TextExtractor};
 use ats_core::resumes::{Extractor, ParseFailureCode};
@@ -172,6 +173,125 @@ async fn parses_beyond_the_cap_wait_and_other_jobs_still_run() {
         .await
         .expect("the waiting parse starts")
         .expect("open");
+    workers.shutdown().await.expect("workers stop");
+    pool.close().await;
+}
+
+/// Data of a withdrawn consent stays stored until a purge succeeds, so none is given up.
+#[tokio::test]
+async fn a_purge_that_fails_more_often_than_a_job_is_usually_tried_still_completes() {
+    let database = TestDatabase::create().await;
+    let pool = db::connect(&database.settings()).await.expect("connect");
+    db::migrate(&pool).await.expect("migrate");
+    // A sequence is not rolled back, so the first six updates are refused. The retries of the
+    // queue are made due at once.
+    sqlx::raw_sql(
+        "CREATE SEQUENCE public.refused;
+         CREATE FUNCTION public.refuse_six() RETURNS trigger LANGUAGE plpgsql
+         SECURITY DEFINER AS $$
+         BEGIN
+           IF nextval('public.refused') <= 6 THEN RAISE EXCEPTION 'refused'; END IF;
+           RETURN NEW;
+         END $$;
+         CREATE TRIGGER refuse_six BEFORE UPDATE ON resume_parses
+           FOR EACH ROW EXECUTE FUNCTION public.refuse_six();
+         CREATE FUNCTION public.test_no_delay() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN
+           NEW.delay := interval '0';
+           RETURN NEW;
+         END $$;
+         CREATE TRIGGER test_no_delay BEFORE INSERT OR UPDATE ON underway.task
+           FOR EACH ROW EXECUTE FUNCTION public.test_no_delay();
+         CREATE FUNCTION public.test_task_done() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN
+           PERFORM pg_notify('test_task_done', NEW.task_queue_name || ':' || NEW.state::text);
+           RETURN NEW;
+         END $$;
+         CREATE TRIGGER test_task_done AFTER UPDATE OF state ON underway.task
+           FOR EACH ROW WHEN (NEW.state IN ('succeeded', 'failed', 'cancelled'))
+           EXECUTE FUNCTION public.test_task_done();",
+    )
+    .execute(&pool)
+    .await
+    .expect("the triggers");
+    let mut done = PgListener::connect_with(&pool).await.expect("listener");
+    done.listen("test_task_done").await.expect("listen");
+
+    let now = jiff::Timestamp::now();
+    let (org, unit) = testing::create_organization(&pool, "acme").await;
+    let owner = testing::insert_user(&pool, org, "owner@acme.test", OrgRole::Owner, None).await;
+    let candidate =
+        testing::insert_candidate(&pool, org, unit, owner, "Ana", "ana@acme.test", now).await;
+    // A parse stored under a grant that is not the active one.
+    let mut insert = pool.begin().await.expect("begin");
+    sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+        .execute(&mut *insert)
+        .await
+        .expect("system access");
+    let document = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO candidate_documents (id, organization_id, business_unit_id, candidate_id,
+             kind, object_key, content_kind, size_bytes, sha256, created_at, channel)
+         VALUES ($1, $2, $3, $4, 'resume', 'key/' || $1, 'pdf', 8, repeat('a', 64), now(),
+             'staff_upload')",
+    )
+    .bind(document)
+    .bind(org.as_uuid())
+    .bind(unit.as_uuid())
+    .bind(candidate.as_uuid())
+    .execute(&mut *insert)
+    .await
+    .expect("the document");
+    sqlx::query(
+        "INSERT INTO resume_parses (id, organization_id, business_unit_id, candidate_id,
+             document_id, status, extractor, parser_version, source_text, source_text_sha256,
+             parsed_profile_json, consent_grant_id, received_on, created_at, completed_at)
+         VALUES (gen_random_uuid(), $1, $2, $3, $4, 'succeeded', 'pdf_text', 'rp1', 'text',
+             sha256('text'), '{}', gen_random_uuid(), current_date, now(), now())",
+    )
+    .bind(org.as_uuid())
+    .bind(unit.as_uuid())
+    .bind(candidate.as_uuid())
+    .bind(document)
+    .execute(&mut *insert)
+    .await
+    .expect("the parse");
+    insert.commit().await.expect("commit");
+
+    let mut settings = WorkerSettings::new(testing::digest_keys());
+    settings.resumes = Some(ResumeSettings {
+        gateway: fake_gateway(
+            Arc::new(FakeProvider::new()),
+            Arc::new(ManualClock::new(now)),
+        )
+        .with_authorization_pool(pool.clone()),
+        extractor: Arc::new(Held {
+            entered: mpsc::unbounded_channel().0,
+            release: Arc::new(Semaphore::new(0)),
+        }),
+        lock_timeout: Duration::from_secs(5),
+    });
+    let workers = Workers::start_with(pool.clone(), settings)
+        .await
+        .expect("start workers");
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    let keys = testing::digest_keys();
+    let resumes = workers.resumes().expect("the resume workers");
+    Hooks {
+        keys: &keys,
+        queue: resumes.queues(),
+    }
+    .consent_withdrawn(&mut tx, unit, candidate)
+    .await
+    .expect("the hook");
+    tx.commit().await.expect("commit");
+
+    assert_eq!(
+        tokio::time::timeout(WAIT, common::done_of(&mut done, PURGE_AI_DERIVED_QUEUE))
+            .await
+            .expect("the purge ends"),
+        format!("{PURGE_AI_DERIVED_QUEUE}:succeeded")
+    );
     workers.shutdown().await.expect("workers stop");
     pool.close().await;
 }

@@ -132,9 +132,10 @@ fn parse_retry_policy() -> RetryPolicy {
         .build()
 }
 
+/// A purge of a withdrawn consent is never given up: nothing else would find its data again.
 fn purge_retry_policy() -> RetryPolicy {
     RetryPolicy::builder()
-        .max_attempts(5)
+        .max_attempts(i32::MAX)
         .initial_interval_ms(30_000)
         .max_interval_ms(900_000)
         .backoff_coefficient(3.0)
