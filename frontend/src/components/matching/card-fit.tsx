@@ -16,7 +16,7 @@ export function CardFit({ fit, id }: { fit: FitSummary; id: string }) {
       <FitBadge fit={fit} testId={`pipeline-fit-${id}`} className="min-w-0 flex-nowrap" />
       {fit.status === "scored" ? (
         <span className="text-muted-foreground flex items-center gap-1 text-xs">
-          {t("jobs.matching.consent")}
+          {t("jobs.matching.consentShort")}
           <ConsentStatusBadge status="active" testId={`pipeline-fit-consent-${id}`} />
         </span>
       ) : null}

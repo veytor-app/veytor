@@ -97,7 +97,7 @@ scenario("shows the fit on cards and its breakdown in the drawer", async ({ page
   const score = page.getByTestId(`pipeline-fit-${ids.application}`);
   await expect(score).toHaveAttribute("data-tier", "high");
   await expect(score).toContainText(appLocale === "pt-BR" ? "4,0" : "4.0");
-  await expect(page.getByTestId(`pipeline-fit-consent-${ids.application}`)).toBeVisible();
+  await expect(page.getByTestId(`pipeline-fit-consent-${ids.application}`)).toBeInViewport({ ratio: 1 });
   await expect(page.getByTestId(`pipeline-fit-consent-${ids.application}`)).toContainText(
     translate(appLocale, "privacy.consents.status.active"),
   );
