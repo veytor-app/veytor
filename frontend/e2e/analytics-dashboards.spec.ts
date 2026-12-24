@@ -152,6 +152,12 @@ test("dashboards show the exact numbers of a known history, list the application
     await interview.focus();
     await page.keyboard.press("Enter");
     await listed(["ada", "caio", "enzo"]);
+    const storedUnits = () => page.evaluate(() => Object.values({ ...localStorage }));
+    expect(await storedUnits()).not.toContain(unit);
+    const tab = page.context().waitForEvent("page");
+    await page.getByTestId(`analytics-open-${ids.ada}`).click({ button: "middle" });
+    await (await tab).close();
+    expect(await storedUnits()).toContain(unit);
     await animationsFinished(page);
     expect(await findContrastFailures(page), `drill-down contrast in ${appTheme}`).toEqual([]);
     await page.screenshot({ path: info.outputPath("analytics-drilldown.png") });
@@ -223,6 +229,23 @@ test("dashboards show the exact numbers of a known history, list the application
     await expect(jobFilter).toBeFocused();
     await page.screenshot({ path: info.outputPath("analytics-jobs.png"), fullPage: true });
 
+    // A selected job that the table does not list is still named by the filter.
+    const jobsFunnel = /\/v1\/analytics\/dashboards\/jobs_funnel/;
+    await page.route(jobsFunnel, async (route) => {
+      const response = await route.fetch();
+      const body: Schema["AnalyticsDashboard"] = await response.json();
+      const widgets = body.widgets.map((widget) =>
+        widget.kind === "breakdown" && widget.key === "jobs"
+          ? { ...widget, rows: widget.rows.filter((row) => row.key !== second.id) }
+          : widget,
+      );
+      await route.fulfill({ response, json: { ...body, widgets } });
+    });
+    await app.open(`/analytics?tab=jobs_funnel&job=${second.id}`);
+    await expect(jobFilter).toHaveText(app.t("analytics.unlistedJob"));
+    await page.unroute(jobsFunnel);
+    await app.open("/analytics?tab=jobs_funnel");
+
     await page.getByTestId("analytics-tab-sourcing").click();
     await expectText(page, {
       "analytics-value-sources-staff-applications": "2",
@@ -280,6 +303,16 @@ test("dashboards show the exact numbers of a known history, list the application
     await page.getByTestId("analytics-drilldown-close").click();
     await page.screenshot({ path: info.outputPath("analytics-sourcing.png"), fullPage: true });
 
+    // A list that is refused shows none of the rows it had read.
+    app.monitor.expectErrorResponse({ url: drilldown, status: 403 });
+    await page.route(drilldown, (route) => route.fulfill({ status: 403 }));
+    await referrals.click();
+    await expect(page.getByTestId("analytics-drilldown-error")).toBeVisible();
+    await expect(rows).toHaveCount(0);
+    await expect(page.getByTestId("analytics-drilldown-total")).toHaveCount(0);
+    await page.getByTestId("analytics-drilldown-close").click();
+    await page.unroute(drilldown);
+
     await page.getByTestId("analytics-tab-talent_privacy").click();
     await expectText(page, {
       "analytics-value-talent_pool_size": "0",
@@ -317,6 +350,30 @@ test("dashboards show the exact numbers of a known history, list the application
     );
     await page.unroute(privacy);
 
+    // After a refusal, a filter change brings none of the old numbers back while it loads.
+    const dashboards = /\/v1\/analytics\/dashboards\//;
+    app.monitor.expectErrorResponse({ url: dashboards, status: 403 });
+    await page.route(dashboards, (route) => route.fulfill({ status: 403 }));
+    await expect(async () => {
+      await page.clock.runFor(61_000);
+      await expect(page.getByTestId("analytics-error")).toBeVisible({ timeout: 1_000 });
+    }).toPass();
+    await page.unroute(dashboards);
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(dashboards, async (route) => {
+      await held;
+      await route.continue();
+    });
+    await page.getByTestId("analytics-period-365").click();
+    await expect(page.getByTestId("analytics-loading")).toBeVisible();
+    await expect(page.getByTestId("analytics-value-talent_pool_size")).toHaveCount(0);
+    release();
+    await expect(page.getByTestId("analytics-value-talent_pool_size")).toHaveText("0");
+    await page.unroute(dashboards);
+
     // The period lives in the URL, and a range over 366 days is refused before any request.
     await page.getByTestId("analytics-period-30").click();
     await expect(page).toHaveURL(/period=30/);
@@ -332,6 +389,23 @@ test("dashboards show the exact numbers of a known history, list the application
     await expect(page).toHaveURL(/from=2025-01-01/);
     await expect(page.getByTestId("analytics-updating")).toBeHidden();
     await expect(page.getByTestId("analytics-apply")).toBeFocused();
+
+    // Dates the API would refuse are named before any request.
+    for (const [from, to] of [
+      ["1999-12-01", "1999-12-31"],
+      ["2099-01-01", "2099-01-31"],
+    ] as const) {
+      await page.getByTestId("analytics-from").fill(from);
+      await page.getByTestId("analytics-to").fill(to);
+      await page.getByTestId("analytics-apply").click();
+      await expect(page.getByTestId("analytics-period-error")).toHaveText(app.t("analytics.periodProblem.outOfRange"));
+    }
+
+    // Leaving an applied range by a link, not by a preset button, leaves only the preset selected.
+    await page.locator('a[href="/analytics"]').first().click();
+    await expect(page.getByTestId("analytics-period-90")).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByTestId("analytics-period-custom")).toHaveAttribute("aria-pressed", "false");
+    await expect(page.getByTestId("analytics-from")).toHaveCount(0);
   } finally {
     await owner.dispose();
   }
