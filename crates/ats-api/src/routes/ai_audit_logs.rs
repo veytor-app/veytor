@@ -78,9 +78,9 @@ pub struct AiAuditLogEntry {
     pub input_digest: String,
     /// HMAC-SHA-256 of the evaluation under the entry's salt, 64 lowercase hex digits.
     pub payload_digest: String,
-    /// The LLM gateway usage record of the call.
-    #[schema(value_type = String, format = "uuid")]
-    pub usage_record_id: Uuid,
+    /// The LLM gateway usage record of the call. Null on a score computed from stored embeddings.
+    #[schema(required = true, value_type = Option<String>, format = "uuid")]
+    pub usage_record_id: Option<Uuid>,
     /// The request ID of the request or job that made the call, when Veytor generated it.
     pub request_id: Option<String>,
     #[schema(format = "date-time")]

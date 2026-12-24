@@ -3779,9 +3779,9 @@ export interface components {
             row_hash: string;
             /**
              * Format: uuid
-             * @description The LLM gateway usage record of the call.
+             * @description The LLM gateway usage record of the call. Null on a score computed from stored embeddings.
              */
-            usage_record_id: string;
+            usage_record_id: string | null;
             weights: components["schemas"]["WeightsBody"];
         };
         /** @description A page of the AI audit log. */
@@ -4694,8 +4694,11 @@ export interface components {
             purpose: string | null;
             request_id: string | null;
             row_hash: string;
-            /** Format: uuid */
-            usage_record_id: string;
+            /**
+             * Format: uuid
+             * @description Absent on a score computed from stored embeddings.
+             */
+            usage_record_id: string | null;
             weights: components["schemas"]["CriterionWeight"][];
         };
         /**

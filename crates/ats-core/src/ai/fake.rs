@@ -66,6 +66,7 @@ pub struct FakeProvider {
     record: bool,
     dimensions: usize,
     embeddings: bool,
+    embed_batch_limit: usize,
     state: Mutex<State>,
 }
 
@@ -92,6 +93,7 @@ impl FakeProvider {
             dimensions: DEFAULT_FAKE_DIMENSIONS,
             record: true,
             embeddings: true,
+            embed_batch_limit: usize::MAX,
             state: Mutex::new(State::default()),
         }
     }
@@ -112,6 +114,11 @@ impl FakeProvider {
 
     /// A provider that has no embeddings: `embed` returns
     /// `Unsupported { capability: "embeddings" }`.
+    pub fn with_embed_batch_limit(mut self, limit: usize) -> Self {
+        self.embed_batch_limit = limit;
+        self
+    }
+
     pub fn without_embeddings(mut self) -> Self {
         self.embeddings = false;
         self
@@ -247,6 +254,10 @@ impl LlmProvider for FakeProvider {
 
     fn supports_embeddings(&self) -> bool {
         self.embeddings
+    }
+
+    fn max_embed_inputs(&self) -> usize {
+        self.embed_batch_limit
     }
 
     fn embed<'a>(

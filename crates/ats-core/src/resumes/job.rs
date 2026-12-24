@@ -372,7 +372,9 @@ impl ResumeJobs {
                     dispatched: false,
                 }
             }
-            Err(CandidateCallError::TicketMismatch) => return Err(Retry),
+            Err(CandidateCallError::TicketMismatch | CandidateCallError::NoInputs) => {
+                return Err(Retry);
+            }
         };
         self.finish(&claim, &ticket, end).await
     }

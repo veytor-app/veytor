@@ -211,9 +211,12 @@
             "type": "string"
           },
           "usage_record_id": {
-            "description": "The LLM gateway usage record of the call.",
+            "description": "The LLM gateway usage record of the call. Null on a score computed from stored embeddings.",
             "format": "uuid",
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "weights": {
             "$ref": "#/components/schemas/WeightsBody"
@@ -3215,8 +3218,12 @@
             "type": "string"
           },
           "usage_record_id": {
+            "description": "Absent on a score computed from stored embeddings.",
             "format": "uuid",
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "weights": {
             "items": {
