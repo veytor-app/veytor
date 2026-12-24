@@ -14,12 +14,8 @@ export const offerPageTokens = {
   declined: "declined-offer",
   /** No receipt will be emailed: the link was shared by a staff user. */
   shared: "shared-offer",
-  /** The entry credential of a phone-bound offer, which reads nothing without a proof grant. */
-  phone: "phone-offer",
   invalid: "unknown-offer",
 } as const;
-
-export const offerPageProof = { code: "123456", grant: "synthetic-proof-grant" } as const;
 
 const answeredAt = "2026-01-02T10:00:00Z";
 const notice = { privacy_portal_url: "https://example.test/portal/example-co" };
@@ -85,40 +81,24 @@ function problem(status: number, slug: string, title: string): Response {
 /** One body for every refused link. */
 const invalidToken = () => problem(400, "invalid-token", "Invalid Token");
 
-export function offerPageFixture() {
+export function offerPageFixture(language: string = offerStateFixture.language) {
   const states = new Map<string, Schema["CurrentOffer"]>([
     [offerPageTokens.open, offerStateFixture],
     [offerPageTokens.expired, expiredOfferStateFixture],
     [offerPageTokens.accepted, accepted],
     [offerPageTokens.declined, declined],
     [offerPageTokens.shared, { ...offerStateFixture, notified_by_email: false }],
-    [offerPageTokens.phone, { ...offerStateFixture, notified_by_email: false }],
   ]);
+  for (const [token, state] of states) states.set(token, { ...state, language });
+
+  /** The accept request that was recorded, so that an identical retry is answered again. */
+  const acceptedRequests = new Map<string, string>();
 
   return async (request: Request): Promise<Response> => {
     const route = `${request.method} ${new URL(request.url).pathname}`;
     const token = request.headers.get("Authorization")?.replace(/^Offer /, "") ?? "";
-    if (route === "GET /v1/offers/current/proof") {
-      if (token !== offerPageTokens.phone) return invalidToken();
-      const { organization_name, language } = offerStateFixture;
-      const prompt: Schema["OfferProofPrompt"] = { organization_name, language, notice };
-      return Response.json(prompt, { headers: { "cache-control": "no-store" } });
-    }
-    if (route === "POST /v1/offers/current/proof/request") {
-      if (token !== offerPageTokens.phone) return invalidToken();
-      const handle: Schema["OfferProofRequested"] = { handle: "synthetic-handle" };
-      return Response.json(handle, { status: 202 });
-    }
-    if (route === "POST /v1/offers/current/proof/verify") {
-      const { code }: Schema["VerifyOfferProof"] = await request.json();
-      if (token !== offerPageTokens.phone || code !== offerPageProof.code) return invalidToken();
-      const grant: Schema["OfferProofGrant"] = { proof_grant: offerPageProof.grant };
-      return Response.json(grant);
-    }
-
     const state = states.get(token);
-    const unproven = token === offerPageTokens.phone && request.headers.get("Offer-Proof") !== offerPageProof.grant;
-    if (!state || unproven) return invalidToken();
+    if (!state) return invalidToken();
     if (route === "GET /v1/offers/current") return Response.json(state);
 
     const answer =
@@ -129,8 +109,12 @@ export function offerPageFixture() {
           : null;
     if (!answer) return problem(404, "not-found", "Not Found");
     if (!("letter" in state)) return problem(409, "offer-expired", "Offer Expired");
-    if (state.answer) return problem(409, "offer-state-conflict", "Offer State Conflict");
-    const body: Partial<Schema["AcceptOfferRequest"]> = await request.json();
+    const sent = await request.text();
+    if (state.answer) {
+      if (answer === "accepted" && acceptedRequests.get(token) === sent) return Response.json(state);
+      return problem(409, "offer-state-conflict", "Offer State Conflict");
+    }
+    const body: Partial<Schema["AcceptOfferRequest"]> = JSON.parse(sent);
     const next: Schema["OfferState"] = {
       ...state,
       status: answer,
@@ -141,12 +125,21 @@ export function offerPageFixture() {
       },
     };
     states.set(token, next);
+    if (answer === "accepted") acceptedRequests.set(token, sent);
     return Response.json(next);
   };
 }
 
-export async function useOfferPageFixture(page: Page): Promise<void> {
-  const fetchFixture = offerPageFixture();
+export type OfferPageFixtureOptions = {
+  /** The offers' language. */
+  language?: string;
+  /** How many answers are recorded while their response never arrives. */
+  lostAnswers?: number;
+};
+
+export async function useOfferPageFixture(page: Page, options: OfferPageFixtureOptions = {}): Promise<void> {
+  const fetchFixture = offerPageFixture(options.language);
+  let lost = options.lostAnswers ?? 0;
   await page.route(
     ({ pathname }) => pathname.startsWith("/v1/offers/current"),
     async (route) => {
@@ -158,6 +151,11 @@ export async function useOfferPageFixture(page: Page): Promise<void> {
           body: request.method() === "GET" ? undefined : request.postData(),
         }),
       );
+      if (lost > 0 && /\/(accept|decline)$/.test(request.url())) {
+        lost -= 1;
+        await route.abort("connectionreset");
+        return;
+      }
       await route.fulfill({
         status: response.status,
         headers: Object.fromEntries(response.headers),

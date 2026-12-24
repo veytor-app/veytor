@@ -29,6 +29,7 @@ export function readRecoveryHandle(hash: string): string | null {
 export type LinkTokenPath =
   | "/auth/accept-invitation"
   | "/auth/reset-password"
+  | "/offer/open"
   | "/privacy/$organizationSlug/open"
   | "/privacy/$organizationSlug/confirm"
   | "/privacy/$organizationSlug/recover";
