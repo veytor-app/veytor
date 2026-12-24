@@ -97,7 +97,7 @@ pub struct Generation {
 
 /// A draft that the gateway answered but whose proposal failed the server's own checks (a
 /// scorecard attribute naming a criterion index the proposal does not have, or a text outside
-/// the content limits of §5.1; the output schema already rejects blank required texts, so the
+/// the content limits of §5.1; decoding the answer already rejects blank required texts, so the
 /// gateway's repair attempt covers those). It maps like a schema violation: the provider's answer was
 /// unusable, and the repair attempt already happened inside the gateway.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -152,7 +152,7 @@ pub fn output_schema() -> JsonSchema {
         "required": ["title", "description", "criteria", "knockout_questions", "scorecard_template"],
         "additionalProperties": false,
         "properties": {
-            "title": {"type": "string", "minLength": 1, "maxLength": super::MAX_TITLE_CHARS, "pattern": "\\S"},
+            "title": {"type": "string", "minLength": 1, "maxLength": super::MAX_TITLE_CHARS},
             "description": {"type": "string", "maxLength": super::MAX_DESCRIPTION_CHARS},
             "criteria": {
                 "type": "array",
@@ -163,7 +163,7 @@ pub fn output_schema() -> JsonSchema {
                     "required": ["name"],
                     "additionalProperties": false,
                     "properties": {
-                        "name": {"type": "string", "minLength": 1, "maxLength": super::MAX_NAME_CHARS, "pattern": "\\S"},
+                        "name": {"type": "string", "minLength": 1, "maxLength": super::MAX_NAME_CHARS},
                         "description": {"type": "string", "maxLength": super::MAX_ITEM_DESCRIPTION_CHARS},
                         "weight": {"type": "integer", "minimum": 0, "maximum": 10000},
                         "must_have": {"type": "boolean"}
@@ -178,7 +178,7 @@ pub fn output_schema() -> JsonSchema {
                     "required": ["question", "disqualifying_answer"],
                     "additionalProperties": false,
                     "properties": {
-                        "question": {"type": "string", "minLength": 1, "maxLength": super::MAX_QUESTION_CHARS, "pattern": "\\S"},
+                        "question": {"type": "string", "minLength": 1, "maxLength": super::MAX_QUESTION_CHARS},
                         "disqualifying_answer": {"enum": ["yes", "no"]}
                     }
                 }
@@ -197,7 +197,7 @@ pub fn output_schema() -> JsonSchema {
                             "required": ["name"],
                             "additionalProperties": false,
                             "properties": {
-                                "name": {"type": "string", "minLength": 1, "maxLength": super::MAX_NAME_CHARS, "pattern": "\\S"},
+                                "name": {"type": "string", "minLength": 1, "maxLength": super::MAX_NAME_CHARS},
                                 "description": {"type": "string", "maxLength": super::MAX_ITEM_DESCRIPTION_CHARS},
                                 "criterion_index": {"type": "integer", "minimum": 0, "maximum": MAX_PROPOSAL_CRITERIA - 1}
                             }
@@ -210,11 +210,23 @@ pub fn output_schema() -> JsonSchema {
     .expect("the Job Architect output schema is a valid JSON Schema")
 }
 
+/// A required text of a proposal is not blank. An answer with a blank one does not decode, so the
+/// repair attempt applies. It is checked here and not by a `pattern` of the schema, which some
+/// provider grammar backends refuse.
+fn non_blank<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    let text = String::deserialize(deserializer)?;
+    if text.trim().is_empty() {
+        return Err(serde::de::Error::custom("a required text is blank"));
+    }
+    Ok(text)
+}
+
 /// The proposal as the provider writes it, before the server normalizes, assigns IDs, and
 /// validates. `Debug` never shows its texts.
 #[derive(Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawProposal {
+    #[serde(deserialize_with = "non_blank")]
     title: String,
     #[serde(default)]
     description: String,
@@ -236,6 +248,7 @@ impl std::fmt::Debug for RawProposal {
 #[derive(Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawCriterion {
+    #[serde(deserialize_with = "non_blank")]
     name: String,
     #[serde(default)]
     description: String,
@@ -248,6 +261,7 @@ struct RawCriterion {
 #[derive(Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawQuestion {
+    #[serde(deserialize_with = "non_blank")]
     question: String,
     disqualifying_answer: DisqualifyingAnswer,
 }
@@ -262,6 +276,7 @@ struct RawScorecard {
 #[derive(Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawAttribute {
+    #[serde(deserialize_with = "non_blank")]
     name: String,
     #[serde(default)]
     description: String,
