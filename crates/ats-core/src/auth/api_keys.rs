@@ -533,23 +533,20 @@ pub async fn issue(
         }
     }
     let token = ApiKeyToken::generate();
-    let mut key = repo::api_keys::create(
-        &mut tx,
-        &NewApiKey {
-            id: ApiKeyId::new(),
-            token: &token,
-            name: request.name,
-            grant: request.grant,
-            created_by: caller.user_id(),
-            now,
-            expires_at: request.expires_at,
-        },
-    )
-    .await?;
-    if request.inbound_email_relay {
-        repo::api_keys::mark_relay(&mut tx, key.id).await?;
-        key.inbound_email_relay = true;
-    }
+    let new = NewApiKey {
+        id: ApiKeyId::new(),
+        token: &token,
+        name: request.name,
+        grant: request.grant,
+        created_by: caller.user_id(),
+        now,
+        expires_at: request.expires_at,
+    };
+    let key = if request.inbound_email_relay {
+        repo::api_keys::create_relay(&mut tx, &new).await?
+    } else {
+        repo::api_keys::create(&mut tx, &new).await?
+    };
     tx.commit().await?;
     Ok(Issued { key, token })
 }
