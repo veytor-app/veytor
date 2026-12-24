@@ -114,7 +114,8 @@ mod tests {
             format!("{extensions:?}"),
             "Extensions { edition: Community, pii_masker: CommunityMasker, \
              compliance_exporter: CommunityExporter, \
-             code_channel: UnavailableCodeChannel, license: CommunityLicenseGate }"
+             code_channel: UnavailableCodeChannel, license: CommunityLicenseGate, \
+             onboarding: CommunityOnboarding }"
         );
     }
 }

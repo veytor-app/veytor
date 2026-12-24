@@ -301,8 +301,10 @@ const KEY_ROUTES: [(&str, &str); 92] = [
 /// session cookie and invitation acceptance (they refuse one with `401` after this
 /// check), and every privacy portal route (a portal request is never authenticated by a
 /// key). Their unsafe methods always need the public `Origin`.
-const NON_KEY_ROUTES: [(&str, &str); 23] = [
+const NON_KEY_ROUTES: [(&str, &str); 25] = [
     ("POST", "/v1/webhooks/messaging/whatsapp_cloud/{account_id}"),
+    ("POST", "/v1/offers/current/accept"),
+    ("POST", "/v1/offers/current/decline"),
     (
         "POST",
         "/v1/public/organizations/{organization_slug}/application-codes",
