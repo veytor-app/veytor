@@ -56,11 +56,15 @@ async function viewer(page: Page, unit: string, permissions: string[]) {
     permissions: {
       organization: ["organization.read"],
       business_units: {
-        [unit]: ["applications.read", "candidates.read", "jobs.read", ...permissions] as Schema["Permission"][],
+        [unit]: ["applications.read", "candidates.read", "jobs.read", ...permissions] as NonNullable<
+          Schema["Me"]["permissions"]["business_units"][string]
+        >,
       },
     },
     user: { id: ids.candidate, org_role: "member", display_name: "Example Recruiter", email: "r@example.test" },
   };
+  // Registered first, so every fixture below wins. An unstubbed read must not end the fixture session.
+  await page.route("**/v1/**", (route) => route.fulfill({ status: 404, json: {} }));
   await page.route("**/v1/me", (route) => route.fulfill({ json: me }));
   await page.route("**/readyz", (route) => route.fulfill({ json: { status: "ready", checks: [] } }));
 }
