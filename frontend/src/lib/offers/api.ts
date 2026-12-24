@@ -23,6 +23,9 @@ export function isLive(status: OfferStatus): boolean {
   return status !== "declined" && status !== "withdrawn";
 }
 
+/** The offers page spans units: My approvals is open to an approver whatever the active unit. */
+export const OFFERS_PAGE_ACCESS = { unit: "offers.read", orAnyUnit: "offers.approve" } as const;
+
 export const OFFERS_QUERY_KEY = ["offers"] as const;
 
 export function applicationOffersQuery(unit: string, application: string) {

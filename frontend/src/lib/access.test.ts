@@ -54,4 +54,10 @@ describe("permissions from Me", () => {
     expect(canAccess(MEMBER, UNIT_B, { unit: "candidates.read" })).toBe(false);
     expect(canAccess(MEMBER, null, { unit: "jobs.read" })).toBe(false);
   });
+
+  it("opens a page that spans units to a holder of its permission in any unit", () => {
+    const access = { unit: "offers.read", orAnyUnit: "candidates.read" } as const;
+    expect(canAccess(MEMBER, UNIT_B, access)).toBe(true);
+    expect(canAccess(MEMBER, UNIT_B, { unit: "offers.read", orAnyUnit: "offers.approve" })).toBe(false);
+  });
 });
