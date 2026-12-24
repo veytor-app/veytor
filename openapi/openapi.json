@@ -18206,7 +18206,7 @@
     },
     "/v1/business-units/{business_unit_id}/applications/{application_id}/fit": {
       "get": {
-        "description": "Resume matching contract preview. Requires applications.read.",
+        "description": "The fit of one application. Requires applications.read.",
         "operationId": "getApplicationFit",
         "parameters": [
           {
@@ -18278,17 +18278,26 @@
               }
             },
             "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Retryable: service unavailable."
           }
         },
         "tags": [
           "pipeline"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/applications/{application_id}/fit/evaluate": {
       "post": {
-        "description": "Resume matching contract preview. Requires applications.manage.",
+        "description": "Ask for an application to be scored. Requires applications.manage.",
         "operationId": "evaluateApplicationFit",
         "parameters": [
           {
@@ -18377,8 +18386,7 @@
         },
         "tags": [
           "pipeline"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/applications/{application_id}/move-stage": {

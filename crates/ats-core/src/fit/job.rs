@@ -184,6 +184,22 @@ pub async fn request_reevaluation(
     queue.reevaluate_fit(tx.conn(), &input).await
 }
 
+/// Asks for one application to be scored, in the transaction that checked its candidate's
+/// consent.
+pub async fn request_evaluation(
+    queue: &dyn ResumeQueue,
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    application: Uuid,
+) -> Result<(), DbError> {
+    let input = EvaluateFitInput {
+        organization_id: tx.organization_id().as_uuid(),
+        business_unit_id: unit.as_uuid(),
+        application_id: application,
+    };
+    queue.evaluate_fit(tx.conn(), &input).await
+}
+
 /// What the scoring jobs need.
 #[derive(Clone)]
 pub struct FitJobs {
