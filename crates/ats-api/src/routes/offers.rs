@@ -841,6 +841,8 @@ macro_rules! transition_route {
             let id = offer_id(&raw_offer)?;
             let unit = scope.business_unit.id;
             scope.ctx.require_in(unit, UnitPermission::OffersManage)?;
+            // Built before the request takes its connection: building it needs one.
+            $(state.$queue().await?;)?
             let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
             let ctx = context(&state, &scope.ctx, unit, &request_id);
             offers::$operation(&mut tx, &ctx, id $(, state.$queue().await?)?)

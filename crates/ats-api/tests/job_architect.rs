@@ -592,6 +592,9 @@ async fn org_from_env(env: &'static [(&'static str, &'static str)]) -> Org {
         if name == "IDENTITY_DIGEST_KEY" {
             return Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned());
         }
+        if name == "OFFER_LINK_KEY" {
+            return Some(ats_core::testing::TEST_OFFER_LINK_KEY.to_owned());
+        }
         if name == "PIPELINE_CURSOR_KEY" {
             return Some(ats_core::testing::TEST_PIPELINE_CURSOR_KEY.to_owned());
         }
