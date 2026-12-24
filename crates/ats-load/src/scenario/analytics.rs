@@ -137,7 +137,8 @@ pub fn relabel(operation: &str, requests: Vec<RequestLine>) -> impl Iterator<Ite
         })
 }
 
-/// Reads the dashboards with [`READERS`] sessions until `done`, and returns the errors seen.
+/// Reads the dashboards with [`READERS`] sessions until `done`, and returns the errors seen, each
+/// reader's once. A reader goes on after an error, so the board stays under dashboard load.
 pub async fn read_until(
     done: Arc<AtomicBool>,
     base_url: &str,
@@ -159,8 +160,10 @@ pub async fn read_until(
                     break;
                 }
                 if let Err(error) = get(&client, url, &key).await {
-                    errors.push(format!("a dashboard read under load: {error}"));
-                    break;
+                    let error = format!("a dashboard read under load: {error}");
+                    if !errors.contains(&error) {
+                        errors.push(error);
+                    }
                 }
             }
             errors
@@ -175,4 +178,54 @@ pub async fn read_until(
         );
     }
     Ok(errors)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::AtomicUsize;
+
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    use super::*;
+
+    /// A reader that stopped at its first error would leave the board without dashboard load.
+    #[tokio::test]
+    async fn readers_go_on_after_an_error_and_report_it() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let base = format!("http://{}", listener.local_addr().expect("address"));
+        let done = Arc::new(AtomicBool::new(false));
+        let answered = Arc::new(AtomicUsize::new(0));
+        let server = tokio::spawn({
+            let (done, answered) = (Arc::clone(&done), Arc::clone(&answered));
+            async move {
+                loop {
+                    let (mut socket, _) = listener.accept().await.expect("accept");
+                    let (done, answered) = (Arc::clone(&done), Arc::clone(&answered));
+                    tokio::spawn(async move {
+                        let mut request = [0; 4096];
+                        let _ = socket.read(&mut request).await;
+                        if answered.fetch_add(1, Ordering::AcqRel) + 1 >= 4 * READERS {
+                            done.store(true, Ordering::Release);
+                        }
+                        let _ = socket
+                            .write_all(
+                                b"HTTP/1.1 503 Service Unavailable\r\n\
+                                  content-length: 0\r\nconnection: close\r\n\r\n",
+                            )
+                            .await;
+                    });
+                }
+            }
+        });
+
+        let errors = read_until(done, &base, "key", uuid::Uuid::nil())
+            .await
+            .expect("readers");
+        server.abort();
+
+        assert!(answered.load(Ordering::Acquire) >= 4 * READERS);
+        assert!(!errors.is_empty() && errors.len() <= READERS, "{errors:?}");
+        assert!(errors.iter().all(|error| error.contains("503")));
+    }
 }

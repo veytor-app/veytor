@@ -30,23 +30,23 @@ CREATE FUNCTION public.veytor_active_consents(p_org uuid, p_units uuid[], p_at t
     LANGUAGE sql STABLE PARALLEL SAFE
     AS $$
     SELECT g.business_unit_id, g.candidate_id, g.purpose
-    FROM public.privacy_consents g
+    -- The latest ledger row of each (unit, candidate, purpose), from one sorted pass: a lookup
+    -- for a later row per grant costs more. The ledger is unique on the time, so there is no tie.
+    FROM (
+        SELECT DISTINCT ON (c.business_unit_id, c.candidate_id, c.purpose)
+               c.business_unit_id, c.candidate_id, c.purpose, c.action, c.expires_at,
+               c.notice_version
+        FROM public.privacy_consents c
+        WHERE c.organization_id = p_org AND c.business_unit_id = ANY(p_units)
+        ORDER BY c.business_unit_id, c.candidate_id, c.purpose, c.occurred_at DESC
+    ) g
     JOIN public.business_units u
       ON u.organization_id = p_org AND u.id = g.business_unit_id
     LEFT JOIN public.consent_notice_minimums m
       ON m.country_code = u.country_code AND m.purpose = g.purpose
-    WHERE g.organization_id = p_org
-      AND g.business_unit_id = ANY(p_units)
-      AND g.action = 'granted'
+    WHERE g.action = 'granted'
       AND (g.expires_at IS NULL OR g.expires_at > p_at)
       AND g.notice_version >= COALESCE(m.min_version, 1)
-      AND NOT EXISTS (
-          SELECT 1 FROM public.privacy_consents n
-          WHERE n.organization_id = g.organization_id
-            AND n.business_unit_id = g.business_unit_id
-            AND n.candidate_id = g.candidate_id
-            AND n.purpose = g.purpose
-            AND n.occurred_at > g.occurred_at)
       -- Hashed sets rather than joins: row-level security hides the row count from the planner,
       -- which then looks up each grant. A grant's candidate exists (foreign key), so "not
       -- anonymized" is "not among the anonymized".

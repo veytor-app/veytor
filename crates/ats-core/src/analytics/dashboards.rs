@@ -9,7 +9,7 @@ use sqlx::{Postgres, Row};
 use uuid::Uuid;
 
 use super::period::midnight;
-use super::sql::{cohort, duration_in_days, fills, hires, moves};
+use super::sql::{cohort, created_and_reached, duration_in_days, fills, hires, moves};
 use super::{
     AnalyticsError, AnalyticsSnapshot, BreakdownRow, Decimal2, FunnelBar, MeasureUnit, MetricValue,
     Period, SeriesPoint, Widget,
@@ -190,15 +190,14 @@ pub(super) const COHORT: &str = concat!(
     GROUP BY application_id
     HAVING min(moved_at) FILTER (WHERE from_stage_id IS NULL) < $4::text::timestamptz
 )
-SELECT week, r1, r2, r3, r4, r5,
+SELECT to_char(week, 'YYYY-MM-DD') AS week, r1, r2, r3, r4, r5,
        veytor_round2(r2 * 100, r1) AS p1, veytor_round2(r3 * 100, r2) AS p2,
        veytor_round2(r4 * 100, r3) AS p3, veytor_round2(r5 * 100, r4) AS p4, received
 FROM (SELECT week, count(*) AS received,
              count(*) FILTER (WHERE rank >= 1) AS r1, count(*) FILTER (WHERE rank >= 2) AS r2,
              count(*) FILTER (WHERE rank >= 3) AS r3, count(*) FILTER (WHERE rank >= 4) AS r4,
              count(*) FILTER (WHERE rank >= 5) AS r5
-      FROM (SELECT rank, to_char(date_trunc('week', created_at AT TIME ZONE 'UTC'),
-                                 'YYYY-MM-DD') AS week
+      FROM (SELECT rank, date_trunc('week', created_at AT TIME ZONE 'UTC') AS week
             FROM progress) AS dated
       GROUP BY GROUPING SETS ((week), ())) AS reached"
 );
@@ -418,21 +417,18 @@ async fn executive(
 }
 
 pub(super) const JOBS: &str = concat!(
-    moves!(),
-    r", progress AS (
-    SELECT application_id, job_id, max(rank) AS rank
-    FROM moves
-    GROUP BY application_id, job_id
-    HAVING min(moved_at) FILTER (WHERE from_stage_id IS NULL) < $4::text::timestamptz
-), ",
+    created_and_reached!(),
+    ", ",
     fills!(),
     r#", fill_times AS (
     SELECT job_id, array_agg(seconds ORDER BY seconds) AS sorted, count(*) AS n
     FROM fills GROUP BY job_id
 ), counted AS (
-    SELECT job_id, count(*) AS applications, count(*) FILTER (WHERE rank = 5) AS hires,
-           count(*) FILTER (WHERE rank >= 3) AS interview
-    FROM progress GROUP BY job_id
+    SELECT c.job_id, count(*) AS applications, count(*) FILTER (WHERE r.rank = 5) AS hires,
+           count(*) FILTER (WHERE r.rank >= 3) AS interview
+    FROM created c
+    LEFT JOIN reached r ON r.application_id = c.application_id
+    GROUP BY c.job_id
 ), openings AS (
     SELECT job_id, count(*) AS open FROM job_openings
     WHERE /*tenant*/organization_id = $1 AND business_unit_id = ANY($2) AND status = 'open'
@@ -510,21 +506,22 @@ async fn jobs_funnel(
 
 /// The cohort by source. A hired stage ranks 5 and no other stage does, so rank 5 is a hire.
 pub(super) const SOURCES: &str = concat!(
-    moves!(),
-    r#", progress AS (
-    SELECT application_id, business_unit_id, job_id, max(rank) AS rank
-    FROM moves
-    GROUP BY application_id, business_unit_id, job_id
-    HAVING min(moved_at) FILTER (WHERE from_stage_id IS NULL) < $4::text::timestamptz
-)
-SELECT a.source COLLATE "C", count(*), count(*) FILTER (WHERE p.rank >= 3),
-       count(*) FILTER (WHERE p.rank = 5),
-       veytor_round2(count(*) FILTER (WHERE p.rank = 5) * 100, count(*)),
-       veytor_round2(count(*) FILTER (WHERE p.rank = 5) * 100,
-                     sum(count(*) FILTER (WHERE p.rank = 5)) OVER ())
-FROM progress p
-JOIN applications a ON a.organization_id = $1 AND a.business_unit_id = p.business_unit_id
-    AND a.job_id = p.job_id AND a.id = p.application_id
+    created_and_reached!(),
+    // `OFFSET 0` keeps the applications one read: the planner underestimates the cohort and would
+    // look up every application by its key.
+    r#"
+SELECT a.source COLLATE "C", count(*), count(*) FILTER (WHERE r.rank >= 3),
+       count(*) FILTER (WHERE r.rank = 5),
+       veytor_round2(count(*) FILTER (WHERE r.rank = 5) * 100, count(*)),
+       veytor_round2(count(*) FILTER (WHERE r.rank = 5) * 100,
+                     sum(count(*) FILTER (WHERE r.rank = 5)) OVER ())
+FROM created c
+JOIN (
+    SELECT id, source FROM applications
+    WHERE /*tenant*/organization_id = $1 AND business_unit_id = ANY($2)
+    OFFSET 0
+) a ON a.id = c.application_id
+LEFT JOIN reached r ON r.application_id = c.application_id
 GROUP BY a.source COLLATE "C"
 ORDER BY a.source COLLATE "C""#
 );

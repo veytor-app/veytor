@@ -55,6 +55,43 @@ macro_rules! moves {
     };
 }
 
+/// The cohort of a statement that tests only interview or a hire: the `stages`, `created` and
+/// `reached` entries of a `WITH` list. `created` has one row per application, its creation
+/// transition (ADR 0021 A1), so nothing groups the whole cohort. `reached` has the furthest rank
+/// of the applications that got to rank 3 or above; join it with a `LEFT JOIN`. Ends after the
+/// `reached` entry.
+macro_rules! created_and_reached {
+    () => {
+        concat!(
+            crate::analytics::sql::stages!(),
+            r"), created AS (
+    SELECT t.application_id, s.job_id
+    FROM stages s
+    CROSS JOIN LATERAL (
+        SELECT application_id FROM stage_transitions
+        WHERE /*tenant*/organization_id = $1 AND business_unit_id = s.business_unit_id
+          AND to_stage_id = s.id AND moved_at >= $3::text::timestamptz
+          AND moved_at < $4::text::timestamptz AND moved_at <= $5::text::timestamptz
+          AND from_stage_id IS NULL
+        OFFSET 0
+    ) t
+), reached AS (
+    SELECT t.application_id, max(s.rank) AS rank
+    FROM stages s
+    CROSS JOIN LATERAL (
+        SELECT application_id FROM stage_transitions
+        WHERE /*tenant*/organization_id = $1 AND business_unit_id = s.business_unit_id
+          AND to_stage_id = s.id AND moved_at >= $3::text::timestamptz
+          AND moved_at <= $5::text::timestamptz
+        OFFSET 0
+    ) t
+    WHERE s.rank >= 3
+    GROUP BY t.application_id
+)"
+        )
+    };
+}
+
 /// The cohort: the applications created in the period, each with its creation time, first hire
 /// time, furthest active position, and furthest default stage key as a rank (`applied` 1 to
 /// `offer` 4, `hired` 5). Opens a `WITH` list and ends with the `progress` entry.
@@ -138,4 +175,4 @@ macro_rules! duration_in_days {
     };
 }
 
-pub(super) use {cohort, duration_in_days, fills, hires, moves, stages};
+pub(super) use {cohort, created_and_reached, duration_in_days, fills, hires, moves, stages};
