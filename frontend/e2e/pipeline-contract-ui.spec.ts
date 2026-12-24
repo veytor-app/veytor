@@ -359,6 +359,8 @@ scenario("reads the board again after a poll that found an older read in flight"
 scenario("lets a column slower than the poll finish, then reads it once more", async ({ page }) => {
   const slow = latch();
   const held = latch();
+  const silent = latch();
+  let streams = 0;
   const fetch = pipelineFixture();
   let reads = 0;
   let cancelled = 0;
@@ -370,6 +372,8 @@ scenario("lets a column slower than the poll finish, then reads it once more", a
   await page.clock.install();
   try {
     await openFixture(page, async (request) => {
+      // Only the first stream ends; a retry stays unanswered, so the polls alone ask for more.
+      if (new URL(request.url).pathname.endsWith("/pipeline/events") && ++streams > 1) await silent.wait;
       if (!appliedColumn(request.url)) return fetch(request);
       reads += 1;
       held.release();
@@ -387,6 +391,7 @@ scenario("lets a column slower than the poll finish, then reads it once more", a
     expect(cancelled).toBe(0);
   } finally {
     slow.release();
+    silent.release();
   }
 });
 
