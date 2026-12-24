@@ -5,6 +5,7 @@ import {
   type ApplicationForm,
   applicationInput,
   EMPTY_FIELDS,
+  readShownText,
   resumeError,
   submitFailure,
   validateApplication,
@@ -107,5 +108,51 @@ describe("a refused application", () => {
   test("says when to wait", () => {
     expect(submitFailure(problem(429, "rate-limited")).message).toBe("rateLimited");
     expect(submitFailure(problem(503, "service-unavailable")).message).toBe("unavailable");
+  });
+});
+
+describe("what the applicant was shown", () => {
+  const portuguese = "b".repeat(64);
+  const inPortuguese: ApplicationForm = {
+    ...form,
+    privacy: {
+      ...form.privacy,
+      privacy_notice: { ...form.privacy.privacy_notice, sha256: portuguese },
+      purposes: form.privacy.purposes.map(({ purpose, notice }) => ({
+        purpose,
+        notice: { ...notice, sha256: portuguese },
+      })),
+    },
+  };
+  const first = readShownText(null, form, "en-US").shown;
+  const switched = readShownText(first, inPortuguese, "pt-BR");
+
+  test("is unchanged by a language switch and back", () => {
+    expect(switched).toMatchObject({ noticeChanged: false, questionsChanged: false });
+    expect(readShownText(switched.shown, form, "en-US")).toMatchObject({ noticeChanged: false, isNew: false });
+  });
+
+  test("changed when a notice has a new version, or a new hash in the same language", () => {
+    const newVersion = {
+      ...inPortuguese,
+      privacy: {
+        ...inPortuguese.privacy,
+        purposes: inPortuguese.privacy.purposes.map(({ purpose, notice }) => ({
+          purpose,
+          notice: { ...notice, version: 9 },
+        })),
+      },
+    };
+    const replaced = readShownText(first, newVersion, "pt-BR");
+    expect(replaced.noticeChanged).toBe(true);
+    const newHash = {
+      ...form,
+      privacy: { ...form.privacy, privacy_notice: { ...form.privacy.privacy_notice, sha256: portuguese } },
+    };
+    expect(readShownText(first, newHash, "en-US").noticeChanged).toBe(true);
+  });
+
+  test("tracks the question set by its revision", () => {
+    expect(readShownText(first, { ...form, form_revision: "next" }, "en-US").questionsChanged).toBe(true);
   });
 });

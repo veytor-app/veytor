@@ -35,7 +35,7 @@ const at = "2026-01-01T09:00:00Z";
 const sha256 = "a".repeat(64);
 const title = "Product Designer";
 
-const form: Schema["ApplicationForm"] = {
+export const fastApplyForm: Schema["ApplicationForm"] = {
   job: { id: ids.job, title, language: "en-US" },
   form_revision: "fixture-revision",
   knockout_questions: [{ id: ids.question, question: "Can you work in this country?" }],
@@ -152,7 +152,7 @@ export function fastApplyFixture({
     const route = `${request.method} ${pathname}`;
     switch (route) {
       case `GET ${jobPath}/application-form`:
-        return Response.json(form);
+        return Response.json(fastApplyForm);
       case `POST ${jobPath}/applications`: {
         if (refusal) {
           const { status, type } = refusal;

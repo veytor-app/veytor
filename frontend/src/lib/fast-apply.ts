@@ -224,6 +224,43 @@ export function applicationInput(
   };
 }
 
+/** The text a choice or an answer was given on: the last one the applicant was shown. */
+export type ShownText = {
+  formRevision: string;
+  /** Per notice, the version, which is the same in every language. */
+  versions: Record<string, string>;
+  /** Per notice and language, the hash, which differs between languages. */
+  hashes: Record<string, Partial<Record<FormLocale, string>>>;
+};
+
+/** Adds a freshly loaded form to what was shown, and says what changed since. */
+export function readShownText(shown: ShownText | null, form: ApplicationForm, locale: FormLocale) {
+  const { privacy_notice: privacy, purposes } = form.privacy;
+  const notices = [
+    { key: "privacy", version: `${privacy.pack}:${privacy.version}`, sha256: privacy.sha256 },
+    ...purposes.map(({ purpose, notice }) => ({ key: purpose, version: `${notice.version}`, sha256: notice.sha256 })),
+  ];
+  const next: ShownText = {
+    formRevision: form.form_revision,
+    versions: { ...shown?.versions },
+    hashes: { ...shown?.hashes },
+  };
+  let noticeChanged = false;
+  let unseen = false;
+  for (const { key, version, sha256 } of notices) {
+    const seenVersion = shown?.versions[key];
+    const seenHash = shown?.hashes[key]?.[locale];
+    const changed = (seenVersion ?? version) !== version || (seenHash ?? sha256) !== sha256;
+    noticeChanged ||= changed;
+    unseen ||= changed || seenHash === undefined;
+    next.versions[key] = version;
+    // Hashes of the replaced text say nothing about the new one in another language.
+    next.hashes[key] = { ...(changed ? {} : next.hashes[key]), [locale]: sha256 };
+  }
+  const questionsChanged = shown !== null && shown.formRevision !== form.form_revision;
+  return { shown: next, noticeChanged, questionsChanged, isNew: unseen || questionsChanged };
+}
+
 export type SubmitFailure = {
   message: ApplyErrorKey;
   fields: ApplyErrors;

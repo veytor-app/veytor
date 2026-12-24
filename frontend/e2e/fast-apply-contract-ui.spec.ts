@@ -7,6 +7,7 @@ import {
   type FastApplyFixtureOptions,
   fastApplyFixture,
   fastApplyFixtureCode,
+  fastApplyForm,
   fastApplyIntake,
   fastApplyStaffPaths,
   fastApplyFixtureIds as ids,
@@ -165,6 +166,43 @@ scenario("shows the new consent state in the portal after a confirmation", async
   await expect(page.getByTestId("confirmation-consent-granted")).toBeVisible();
   await expect(card).toHaveAttribute("data-status", "active");
 });
+
+for (const noticeVersion of [1, 2]) {
+  const outcome =
+    noticeVersion === 1 ? "keeps the tick when the notice did not change" : "clears the tick when the notice changed";
+  scenario(`${outcome} across a language switch`, async ({ page, appLocale }) => {
+    const other = appLocale === "en-US" ? "pt-BR" : "en-US";
+    await openForm(page, appLocale);
+    await fill(page);
+    await page.getByTestId("apply-consent-ai_scoring").check();
+    // The other language's form is read after the choice, so it can carry a newer notice.
+    await page.route(
+      (url) => url.pathname.endsWith("/application-form") && url.searchParams.get("locale") === other,
+      (route) => {
+        const purposes = fastApplyForm.privacy.purposes.map(({ purpose, notice }) => ({
+          purpose,
+          notice: { ...notice, version: purpose === "ai_scoring" ? noticeVersion : notice.version },
+        }));
+        return route.fulfill({ json: { ...fastApplyForm, privacy: { ...fastApplyForm.privacy, purposes } } });
+      },
+    );
+    await page.getByTestId("locale-switcher").click();
+    await page.getByTestId(`locale-option-${other}`).click();
+    await expect(page.locator("html")).toHaveAttribute("lang", other);
+    await expect(page.getByTestId("apply-submit")).toBeEnabled();
+    const tick = page.getByTestId("apply-consent-ai_scoring");
+    if (noticeVersion === 1) {
+      await expect(tick).toBeChecked();
+      await expect(page.getByTestId("apply-notice-changed")).toHaveCount(0);
+    } else {
+      await expect(tick).not.toBeChecked();
+      await expect(page.getByTestId("apply-notice-changed")).toHaveText(
+        translate(other, "jobs.fastApply.errors.noticeChanged"),
+      );
+    }
+    await expect(page.getByTestId(`apply-question-${ids.question}-yes`)).toBeChecked();
+  });
+}
 
 scenario("keeps the fields and the file when the questions changed", async ({ page, appLocale }) => {
   await openForm(page, appLocale, { submitProblem: { status: 409, type: "form-changed" } });

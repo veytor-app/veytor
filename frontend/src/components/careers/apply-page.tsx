@@ -25,6 +25,7 @@ import {
   applicationInput,
   EMPTY_FIELDS,
   type FormLocale,
+  readShownText,
   submitApplication,
   submitFailure,
   validateApplication,
@@ -120,6 +121,24 @@ function ApplyFormView({
   const [fields, setFields] = useState<ApplyFields>(EMPTY_FIELDS);
   const [resume, setResume] = useState<File | null>(null);
   const [errors, setErrors] = useState<ApplyErrors>({});
+  const [shown, setShown] = useState(() => readShownText(null, form, locale).shown);
+  const [changed, setChanged] = useState({ notice: false, questions: false });
+  // Compared while rendering, so a choice made on an older text is never sent with the new one's identity.
+  const read = stale ? null : readShownText(shown, form, locale);
+  if (read?.isNew) {
+    setShown(read.shown);
+    if (read.noticeChanged || read.questionsChanged) {
+      setFields((value) => ({
+        ...value,
+        ...(read.noticeChanged ? { consents: [] } : {}),
+        ...(read.questionsChanged ? { answers: {} } : {}),
+      }));
+      setChanged((value) => ({
+        notice: value.notice || read.noticeChanged,
+        questions: value.questions || read.questionsChanged,
+      }));
+    }
+  }
   const capabilities = useQuery({
     queryKey: ["portal", "capabilities", organizationSlug],
     queryFn: ({ signal }) => portalCodes().capabilities(organizationSlug, signal),
@@ -289,6 +308,11 @@ function ApplyFormView({
 
       {form.knockout_questions.length > 0 ? (
         <Section title={t("jobs.fastApply.questions")}>
+          {changed.questions ? (
+            <p role="alert" className="text-destructive text-sm" data-testid="apply-questions-changed">
+              {t("jobs.fastApply.errors.formChanged")}
+            </p>
+          ) : null}
           {form.knockout_questions.map((question) => (
             <fieldset key={question.id} className="grid gap-2" data-testid={`apply-question-${question.id}`}>
               <legend className="mb-2 text-sm break-words" lang={form.job.language} {...USER_CONTENT}>
@@ -323,6 +347,11 @@ function ApplyFormView({
       ) : null}
 
       <Section title={t("jobs.fastApply.privacy")}>
+        {changed.notice ? (
+          <p role="alert" className="text-destructive text-sm" data-testid="apply-notice-changed">
+            {t("jobs.fastApply.errors.noticeChanged")}
+          </p>
+        ) : null}
         <details className="group grid gap-2" data-testid="apply-privacy-notice">
           <summary className="cursor-pointer text-sm underline underline-offset-4">
             {t("jobs.fastApply.readNotice", { organization: controller.display_name })}
