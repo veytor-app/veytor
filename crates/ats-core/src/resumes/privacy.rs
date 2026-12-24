@@ -1,8 +1,8 @@
 //! The candidate data registry's claim on the parsing and matching tables. Erasure deletes the
-//! parses, embeddings and evaluations; export gives each parse's profile and warnings. The export
-//! of evaluations and embeddings, and everything about inbound email receipts, come with the slices
-//! that write them. Until then they fail closed: a candidate with such a row gets an error, never
-//! an export or erasure that silently skips it.
+//! parses, embeddings, evaluations and inbound email receipts; export gives each parse's profile
+//! and warnings, and each receipt. The export of evaluations and embeddings comes with the slice
+//! that writes them. Until then it fails closed: a candidate with such a row gets an error, never
+//! an export that silently skips it.
 //!
 //! An export leaves out, and counts, every parse of a document that came under an address the
 //! candidate no longer holds. What a consent covers is given only under the grant active now,
@@ -22,7 +22,7 @@ use crate::privacy::ExportAudience;
 use crate::privacy::registry::{
     CandidateDataProvider, CandidateRef, CurrentKeys, ExportSection, PrivacyError,
 };
-use crate::repo::tenant_sql;
+use crate::repo::{from_micros, tenant_sql};
 use crate::storage::ObjectKey;
 use crate::tenancy::TenantTx;
 
@@ -32,7 +32,9 @@ pub(crate) struct ResumeMatching;
 
 /// In order: the applications stop referring to a document, which the providers after this one
 /// delete and no foreign key action releases; then the rows that refer to a parse, then the parses.
-const ERASE: [&str; 4] = [
+const ERASE: [&str; 5] = [
+    "DELETE FROM inbound_email_receipts
+     WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3",
     "UPDATE applications SET resume_document_id = NULL
      WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
        AND resume_document_id IS NOT NULL",
@@ -62,6 +64,15 @@ LEFT JOIN application_submissions s
   AND s.document_id = d.id
 WHERE /*tenant*/p.organization_id = $1 AND p.business_unit_id = $2 AND p.candidate_id = $3
 ORDER BY p.created_at, p.id";
+
+/// A receipt says nothing of the message but where it went and what the relay reported.
+const RECEIPTS: &str = "\
+SELECT id, job_id, candidate_created, document_ids,
+    sender_authentication::text AS sender_authentication,
+    (extract(epoch FROM created_at) * 1000000)::bigint AS created_at
+FROM inbound_email_receipts
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
+ORDER BY created_at, id";
 
 /// The AI audit entries of the candidate's parses, with the address each parse's document came
 /// under.
@@ -128,7 +139,29 @@ async fn refuse_rows(tx: &mut TenantTx, candidate: &CandidateRef) -> Result<(), 
     if held {
         return Err(DbError::Query("fit scores and embeddings have no export yet".into()).into());
     }
-    refuse_receipts(tx, candidate).await
+    Ok(())
+}
+
+async fn receipts(tx: &mut TenantTx, candidate: &CandidateRef) -> Result<Value, DbError> {
+    let rows = sqlx::query(&tenant_sql(RECEIPTS))
+        .bind(tx.organization_id().as_uuid())
+        .bind(candidate.business_unit_id.as_uuid())
+        .bind(candidate.candidate_id.as_uuid())
+        .fetch_all(tx.conn())
+        .await?;
+    rows.iter()
+        .map(|row| {
+            Ok(json!({
+                "id": row.try_get::<Uuid, _>("id")?,
+                "job_id": row.try_get::<Option<Uuid>, _>("job_id")?,
+                "candidate_created": row.try_get::<bool, _>("candidate_created")?,
+                "created_at": from_micros(row.try_get("created_at")?).to_string(),
+                "sender_authentication": json_column(row, "sender_authentication")?,
+                "document_ids": row.try_get::<Vec<Uuid>, _>("document_ids")?,
+            }))
+        })
+        .collect::<Result<_, DbError>>()
+        .map(Value::Array)
 }
 
 /// Whether the document a parse read came under a key the candidate still holds. A staff or API
@@ -203,6 +236,10 @@ async fn export(
     };
     Ok(ExportSection::from_iter([
         ("resume_parses".into(), Value::Array(parses)),
+        (
+            "inbound_email_receipts".into(),
+            receipts(tx, candidate).await?,
+        ),
         ("omitted".into(), omitted),
     ]))
 }
@@ -237,7 +274,6 @@ impl CandidateDataProvider for ResumeMatching {
         _current: &'a CurrentKeys,
     ) -> BoxFuture<'a, Result<Vec<ObjectKey>, PrivacyError>> {
         Box::pin(async move {
-            refuse_receipts(tx, candidate).await?;
             for statement in ERASE {
                 sqlx::query(&tenant_sql(statement))
                     .bind(tx.organization_id().as_uuid())
@@ -250,22 +286,4 @@ impl CandidateDataProvider for ResumeMatching {
             Ok(Vec::new())
         })
     }
-}
-
-async fn refuse_receipts(tx: &mut TenantTx, candidate: &CandidateRef) -> Result<(), PrivacyError> {
-    let held: bool = sqlx::query_scalar(&tenant_sql(
-        "SELECT EXISTS (SELECT 1 FROM inbound_email_receipts
-                        WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2
-                          AND candidate_id = $3)",
-    ))
-    .bind(tx.organization_id().as_uuid())
-    .bind(candidate.business_unit_id.as_uuid())
-    .bind(candidate.candidate_id.as_uuid())
-    .fetch_one(tx.conn())
-    .await
-    .map_err(DbError::from)?;
-    if held {
-        return Err(DbError::Query("inbound email receipts have no erasure yet".into()).into());
-    }
-    Ok(())
 }
