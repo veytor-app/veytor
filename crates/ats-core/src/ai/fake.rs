@@ -48,6 +48,8 @@ pub enum EmbedStep {
     /// Answer by rule, so a later step applies to a later request.
     Answer,
     Fail(LlmError),
+    /// Answer with vectors of this size, as a model that was replaced behind the same name.
+    Resized(usize),
     /// Signal `started` when the request arrives, then answer by rule once the test signals
     /// `release`.
     Gated {
@@ -298,7 +300,9 @@ impl LlmProvider for FakeProvider {
                 }
                 state.embeds.pop_front()
             };
+            let mut dimensions = self.dimensions;
             match step {
+                Some(EmbedStep::Resized(size)) => dimensions = size,
                 Some(EmbedStep::Fail(error)) => return Err(error.into()),
                 Some(EmbedStep::Gated { started, release }) => {
                     started.notify_one();
@@ -311,10 +315,10 @@ impl LlmProvider for FakeProvider {
                 vectors: request
                     .inputs
                     .iter()
-                    .map(|text| embedding(text, self.dimensions))
+                    .map(|text| embedding(text, dimensions))
                     .collect(),
                 model: request.model.clone(),
-                dimensions: self.dimensions,
+                dimensions,
                 usage: TokenUsage {
                     input: estimate_tokens(chars),
                     output: 0,
