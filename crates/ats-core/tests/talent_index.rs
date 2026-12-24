@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use ats_core::ai::{
     Clock, EnvCredentialResolver, FakeProvider, GatewaySettings, InMemoryUsageStore, LlmGateway,
-    ManualClock,
+    ManualClock, ProviderKind,
 };
 use ats_core::auth::{OrgRole, sessions};
 
@@ -14,13 +14,19 @@ use ats_core::country_packs::Purpose;
 use ats_core::db;
 use ats_core::geo::TsvPostalGeocoder;
 use ats_core::ids::{BusinessUnitId, CandidateId, OrganizationId, UserId};
-use ats_core::llm_credentials::{CredentialsFallback, DbCredentialResolver};
+use ats_core::llm_credentials::{
+    self, CredentialsFallback, CredentialsInput, DbCredentialResolver,
+};
 use ats_core::privacy::ExportAudience;
+use ats_core::privacy::ai_audit;
 use ats_core::privacy::consents::ConsentAction;
 use ats_core::privacy::registry::{CandidateRef, CurrentKeys, PROVIDERS};
-use ats_core::talent::jobs::{DEFAULT_REPAIR_BATCH, TalentAi, TalentJobs};
+use ats_core::secret::Secret;
+use ats_core::secrets::{SecretKeys, test_key_entry};
+use ats_core::talent::jobs::{DEFAULT_REPAIR_BATCH, INDEX_VERSION, TalentAi, TalentJobs};
 use ats_core::talent::queue::{
-    BACKFILL_QUEUE, PURGE_QUEUE, PurgeTalentInput, REFRESH_QUEUE, RefreshInput,
+    BACKFILL_QUEUE, BackfillInput, MaintainInput, PURGE_QUEUE, PurgeTalentInput, REFRESH_QUEUE,
+    RefreshInput,
 };
 use ats_core::testing::ai_feature::append_consent;
 use ats_core::testing::{self, TestDatabase};
@@ -50,6 +56,10 @@ struct World {
 
 /// A candidate with a succeeded parse and no consent yet.
 async fn world() -> World {
+    world_with(FakeProvider::new(), None).await
+}
+
+async fn world_with(fake: FakeProvider, secret_keys: Option<Arc<SecretKeys>>) -> World {
     let test_db = TestDatabase::create().await;
     let pool = db::connect(&test_db.settings()).await.expect("connect");
     db::migrate(&pool).await.expect("migrate");
@@ -67,7 +77,7 @@ async fn world() -> World {
     .await;
     let clock =
         Arc::new(ManualClock::new(start()).holding(GatewaySettings::default().request_timeout));
-    let fake = Arc::new(FakeProvider::new());
+    let fake = Arc::new(fake);
     let env = EnvCredentialResolver::from_lookup(|name| match name {
         "LLM_PROVIDER" => Some("fake".to_owned()),
         "LLM_MODEL" => Some("fake-model".to_owned()),
@@ -76,7 +86,8 @@ async fn world() -> World {
     })
     .expect("a fake provider");
     let credentials = Arc::new(
-        DbCredentialResolver::new(pool.clone(), None).with_fallback(CredentialsFallback::Env, env),
+        DbCredentialResolver::new(pool.clone(), secret_keys)
+            .with_fallback(CredentialsFallback::Env, env),
     );
     let settings = GatewaySettings {
         rate_per_minute: u32::MAX,
@@ -124,6 +135,11 @@ impl World {
         let grant = self
             .consent(Purpose::AiScoring, ConsentAction::Granted)
             .await;
+        self.insert_parse(grant, PARSED).await;
+    }
+
+    /// A newer resume of the candidate, parsed under `grant`.
+    async fn insert_parse(&self, grant: Uuid, profile: &str) -> Uuid {
         let (document, parse) = (Uuid::new_v4(), Uuid::new_v4());
         let mut tx = self.raw().await;
         sqlx::query(
@@ -152,11 +168,49 @@ impl World {
         .bind(self.unit.as_uuid())
         .bind(self.candidate.as_uuid())
         .bind(document)
-        .bind(PARSED)
+        .bind(profile)
         .bind(grant)
         .execute(&mut *tx)
         .await
         .expect("a parse");
+        tx.commit().await.expect("commit");
+        parse
+    }
+
+    async fn maintain(&self) {
+        self.jobs
+            .maintain(MaintainInput {
+                organization_id: self.org.as_uuid(),
+            })
+            .await
+            .expect("maintain");
+    }
+
+    async fn backfill(&self) {
+        self.jobs
+            .backfill(BackfillInput {
+                organization_id: self.org.as_uuid(),
+                index_version: INDEX_VERSION,
+                after: None,
+            })
+            .await
+            .expect("backfill");
+    }
+
+    /// The organization's own provider account.
+    async fn save_account(&self, keys: &SecretKeys, api_key: &str) {
+        let valid = llm_credentials::validate(CredentialsInput {
+            provider: "openai-compatible".to_owned(),
+            base_url: Some("https://llm.example.test/v1".to_owned()),
+            model: "model".to_owned(),
+            embedding_model: Some("embed".to_owned()),
+            api_key: Some(Secret::new(api_key.to_owned())),
+        })
+        .expect("a configuration");
+        let mut tx = testing::tenant_tx(&self.pool, self.org).await;
+        llm_credentials::save(&mut tx, Some(keys), valid, self.owner, self.clock.now())
+            .await
+            .expect("save");
         tx.commit().await.expect("commit");
     }
 
@@ -225,6 +279,14 @@ impl World {
             .fetch_one(&mut *tx)
             .await
             .expect("count")
+    }
+
+    async fn single_id(&self, sql: &'static str) -> Uuid {
+        let mut tx = self.raw().await;
+        sqlx::query_scalar(sql)
+            .fetch_one(&mut *tx)
+            .await
+            .expect("an ID")
     }
 
     async fn profiles(&self) -> i64 {
@@ -507,4 +569,156 @@ async fn erasure_leaves_no_talent_row_of_the_candidate() {
         w.count("SELECT count(*) FROM talent_refresh_claims").await,
         0
     );
+}
+
+#[tokio::test]
+async fn a_refresh_after_a_new_grant_embeds_again_before_any_purge() {
+    let w = world().await;
+    w.join_pool().await;
+    w.refresh().await;
+    w.consent(Purpose::TalentPool, ConsentAction::Withdrawn)
+        .await;
+    w.join_pool().await;
+
+    w.refresh().await;
+
+    assert_eq!(w.fake.embed_requests().len(), 2, "never the old embedding");
+    assert_eq!(
+        w.count(
+            "SELECT count(*) FROM talent_profile_embeddings e
+             JOIN talent_profiles p ON p.id = e.talent_profile_id
+             WHERE e.talent_pool_grant_id = p.talent_pool_grant_id
+               AND p.talent_pool_grant_id = (SELECT id FROM privacy_consents
+                   WHERE purpose = 'talent_pool' ORDER BY occurred_at DESC LIMIT 1)"
+        )
+        .await,
+        1
+    );
+}
+
+/// Two refreshes of one candidate, the first reading the older parse and finishing last.
+#[tokio::test]
+async fn an_older_refresh_that_finishes_last_is_discarded_and_runs_again() {
+    let w = world().await;
+    w.join_pool().await;
+    let (started, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    w.fake.gate_embed(started.clone(), release.clone());
+    let refreshes = w.tasks(REFRESH_QUEUE).await;
+
+    let newer = async {
+        arrived(&started).await;
+        let grant = w
+            .single_id("SELECT consent_grant_id FROM resume_parses")
+            .await;
+        let parse = w
+            .insert_parse(grant, &PARSED.replace("PostgreSQL", "Kubernetes"))
+            .await;
+        w.refresh().await;
+        release.notify_one();
+        parse
+    };
+    let ((), parse) = tokio::join!(w.refresh(), newer);
+
+    assert_eq!(
+        w.single_id("SELECT resume_parse_id FROM talent_profiles")
+            .await,
+        parse
+    );
+    assert_eq!((w.profiles().await, w.embeddings().await), (1, 1));
+    assert_eq!(w.tasks(REFRESH_QUEUE).await, refreshes + 1);
+}
+
+/// An adapter without embeddings, such as Anthropic's.
+#[tokio::test]
+async fn a_provider_without_embeddings_still_gives_a_profile() {
+    let w = world_with(FakeProvider::new().without_embeddings(), None).await;
+    w.join_pool().await;
+
+    w.refresh().await;
+
+    assert_eq!((w.profiles().await, w.embeddings().await), (1, 0));
+}
+
+#[tokio::test]
+async fn an_account_change_during_the_call_stores_no_embedding_of_the_old_account() {
+    let keys =
+        Arc::new(SecretKeys::parse(&Secret::new(test_key_entry(1, 7))).expect("a secret key"));
+    let fake = FakeProvider::new().answering_as(ProviderKind::OpenAiCompatible);
+    let w = world_with(fake, Some(keys.clone())).await;
+    w.save_account(&keys, "first-account").await;
+    w.join_pool().await;
+    let (started, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    w.fake.gate_embed(started.clone(), release.clone());
+    let refreshes = w.tasks(REFRESH_QUEUE).await;
+
+    let change = async {
+        arrived(&started).await;
+        w.save_account(&keys, "second-account").await;
+        release.notify_one();
+    };
+    tokio::join!(w.refresh(), change);
+
+    assert_eq!(w.embeddings().await, 0);
+    assert_eq!(w.tasks(REFRESH_QUEUE).await, refreshes + 1);
+}
+
+#[tokio::test]
+async fn a_backfill_refreshes_the_pool_once_and_marks_the_version() {
+    let w = world().await;
+    w.join_pool().await;
+    assert_eq!(w.jobs.start_backfills().await.expect("start"), 1);
+    let refreshes = w.tasks(REFRESH_QUEUE).await;
+
+    w.backfill().await;
+    // Delivered twice.
+    w.backfill().await;
+
+    assert_eq!(w.tasks(REFRESH_QUEUE).await, refreshes + 1);
+    assert_eq!(w.jobs.start_backfills().await.expect("start"), 0);
+}
+
+#[tokio::test]
+async fn the_repair_refreshes_a_missing_embedding_and_purges_an_ended_grant() {
+    let w = world().await;
+    w.join_pool().await;
+    w.refresh().await;
+    let mut raw = w.raw().await;
+    sqlx::query("DELETE FROM talent_profile_embeddings")
+        .execute(&mut *raw)
+        .await
+        .expect("lose the embedding");
+    raw.commit().await.expect("commit");
+    let refreshes = w.tasks(REFRESH_QUEUE).await;
+
+    w.maintain().await;
+    assert_eq!(w.tasks(REFRESH_QUEUE).await, refreshes + 1);
+    assert_eq!(w.tasks(PURGE_QUEUE).await, 0);
+
+    w.consent(Purpose::AiScoring, ConsentAction::Withdrawn)
+        .await;
+    let purges = w.tasks(PURGE_QUEUE).await;
+    w.maintain().await;
+    assert_eq!(w.tasks(PURGE_QUEUE).await, purges + 1);
+}
+
+#[tokio::test]
+async fn erasure_keeps_the_ai_audit_chain_whole_and_without_payloads() {
+    let w = world().await;
+    w.join_pool().await;
+    w.refresh().await;
+    let mut tx = testing::tenant_tx(&w.pool, w.org).await;
+    for provider in PROVIDERS {
+        provider
+            .erase(&mut tx, &w.reference(), &CurrentKeys::default())
+            .await
+            .expect("erase");
+    }
+    tx.commit().await.unwrap();
+
+    let mut tx = testing::tenant_tx(&w.pool, w.org).await;
+    let report = ai_audit::verify(&mut tx).await.expect("verify");
+    tx.commit().await.unwrap();
+
+    assert!(report.verified);
+    assert_eq!((report.entries, report.erased_entries), (1, 1));
 }
