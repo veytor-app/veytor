@@ -1,7 +1,7 @@
 // ATS-006 S5 (resume parsing spec §9): resume upload, the viewer, and authenticity warnings against
 // the real API with its parse workers and the fake AI provider.
 
-import { type Browser, type Locator, type Page } from "@playwright/test";
+import type { Browser, Locator, Page } from "@playwright/test";
 
 import { type AppDriver, expect, test } from "./support/app-test";
 import { PageMonitor } from "./support/audits";
