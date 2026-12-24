@@ -10,6 +10,7 @@ import {
   EXPORT_FALLBACK_FILE_NAME,
   eraseMyData,
   exportFileName,
+  fetchOlderEvaluations,
   fetchPortalExport,
   fetchPortalRequest,
   isErasureRefused,
@@ -21,6 +22,7 @@ import {
   newIdempotencyKey,
   PORTAL_ME_QUERY_KEY,
   type PortalMe,
+  PortalSessionReplaced,
   refreshPhoneOverview,
 } from "./portal";
 
@@ -300,4 +302,23 @@ it("replaces an unfinished locale read when a phone write commits", async () => 
     unsubscribe();
     client.clear();
   }
+});
+
+describe("older AI evaluations", () => {
+  const page = { items: [], next_cursor: null };
+  const answering = (sessionReference: string) =>
+    ({
+      GET: async (path: string) =>
+        path === "/v1/portal/me" ? { signed_in_with: "phone_code", session_reference: sessionReference } : page,
+    }) as unknown as ApiClient;
+
+  it("answers with the page of the session the page shows", async () => {
+    await expect(fetchOlderEvaluations("shown", "cursor", undefined, answering("shown"))).resolves.toBe(page);
+  });
+
+  it("refuses the page of another session", async () => {
+    await expect(fetchOlderEvaluations("shown", "cursor", undefined, answering("other"))).rejects.toBeInstanceOf(
+      PortalSessionReplaced,
+    );
+  });
 });

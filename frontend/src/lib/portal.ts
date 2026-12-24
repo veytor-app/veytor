@@ -304,6 +304,35 @@ export function lastPortalMe(
   return query.dataUpdatedAt >= mountedAt ? query.data : undefined;
 }
 
+/** The sign-in of the browser is no longer the one of the overview that the page shows. */
+export class PortalSessionReplaced extends Error {}
+
+export function portalEvaluationsQueryKey(sessionReference: string, cursor: string | null) {
+  return ["portal", "evaluations", sessionReference, cursor] as const;
+}
+
+/**
+ * `GET /v1/portal/ai-evaluations`: one page of the evaluations older than the ones the overview
+ * holds. The route names no session, and another sign-in in this browser replaces the cookie. So the
+ * overview is read again after the page: a page of another session is never shown.
+ */
+export async function fetchOlderEvaluations(
+  sessionReference: string,
+  cursor: string,
+  signal?: AbortSignal,
+  client: ApiClient = portalClient,
+): Promise<components["schemas"]["PortalAiEvaluationList"]> {
+  const page = await client.GET("/v1/portal/ai-evaluations", {
+    params: { query: { cursor } },
+    ...(signal ? { signal } : {}),
+  });
+  const me = await fetchPortalOverview(signal, client);
+  if (me.session_reference !== sessionReference) {
+    throw new PortalSessionReplaced();
+  }
+  return page;
+}
+
 /** `GET /v1/portal/requests/{id}`: the request itself, the one source of its `execute_after` date. */
 export async function fetchPortalRequest(
   requestId: string,
@@ -442,6 +471,7 @@ export async function signOutOfPortal(queryClient: QueryClient, client: ApiClien
 export function endPortalSession(queryClient: QueryClient): void {
   queryClient.removeQueries({ queryKey: ["portal", "receipt"] });
   queryClient.removeQueries({ queryKey: ["portal", "request"] });
+  queryClient.removeQueries({ queryKey: ["portal", "evaluations"] });
   void queryClient.resetQueries({ queryKey: PORTAL_ME_QUERY_KEY });
 }
 
