@@ -1,8 +1,30 @@
 //! Shared by the tests that wait for a job to reach a terminal state.
 
+#![allow(dead_code)] // Each test binary uses its own part.
+
 use std::time::Duration;
 
+use ats_core::queue::{PARSE_RESUME_QUEUE, PURGE_AI_DERIVED_QUEUE};
+use ats_workers::Workers;
+use sqlx::PgPool;
 use sqlx::postgres::PgListener;
+
+pub const DONE_CHANNEL: &str = "talvoro_test_task_done";
+
+/// Test-only trigger: notifies `DONE_CHANNEL` with the final state when a task reaches a terminal
+/// state, so the test waits on the queue's own committed state change instead of a timer. A
+/// failed or cancelled task also ends the wait, so a broken job fails the test instead of
+/// hanging it.
+pub const DONE_TRIGGER: &str = r#"
+CREATE FUNCTION public.test_task_done() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM pg_notify('talvoro_test_task_done', NEW.task_queue_name || ':' || NEW.state::text);
+  RETURN NEW;
+END $$;
+CREATE TRIGGER test_task_done AFTER UPDATE OF state ON underway.task
+  FOR EACH ROW WHEN (NEW.state IN ('succeeded', 'failed', 'cancelled'))
+  EXECUTE FUNCTION public.test_task_done();
+"#;
 
 /// The longest a test waits for its job's completion notification. It is a bound on the wait,
 /// not a delay: the notification normally arrives in milliseconds.
@@ -22,4 +44,33 @@ pub async fn done_of(done: &mut PgListener, queue: &str) -> String {
     })
     .await
     .expect("the job finishes within the wait bound")
+}
+
+const DISPATCH_QUEUE: &str = "webhooks.dispatch";
+
+/// Every queue has a supervised worker, and every queue with a schedule a supervised scheduler.
+pub async fn assert_every_queue_is_supervised(pool: &PgPool, workers: &Workers) {
+    let mut queues: Vec<(String, bool)> = sqlx::query_as(
+        "SELECT q.name, s.task_queue_name IS NOT NULL
+         FROM underway.task_queue q
+         LEFT JOIN underway.task_schedule s ON s.task_queue_name = q.name
+         ORDER BY q.name COLLATE \"C\"",
+    )
+    .fetch_all(pool)
+    .await
+    .expect("queues");
+    let mut jobs: Vec<(String, bool)> = workers
+        .jobs()
+        .iter()
+        .map(|(name, scheduled)| ((*name).to_owned(), *scheduled))
+        .collect();
+    jobs.sort();
+    // Without its settings a producer's queue only takes new work: nothing delivers it. That is
+    // the dispatch queue without webhook settings, and the resume queues without a gateway.
+    for queue in [DISPATCH_QUEUE, PARSE_RESUME_QUEUE, PURGE_AI_DERIVED_QUEUE] {
+        if !jobs.iter().any(|(name, _)| name == queue) {
+            queues.retain(|(name, _)| name != queue);
+        }
+    }
+    assert_eq!(jobs, queues);
 }
