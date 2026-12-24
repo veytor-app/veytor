@@ -127,11 +127,11 @@ fn spain(national: &str) -> Result<bool, TaxIdError> {
     let dni_letter = |number: u64| DNI_LETTERS[(number % 23) as usize];
     Ok(match first {
         b'0'..=b'9' => last == dni_letter(digits_value(&national[..8])),
-        b'X' | b'Y' | b'Z' => {
+        b'X'..=b'Z' => {
             let number = u64::from(first - b'X') * 10_000_000 + digits_value(middle);
             last == dni_letter(number)
         }
-        b'K' | b'L' | b'M' => last == dni_letter(digits_value(middle)),
+        b'K'..=b'M' => last == dni_letter(digits_value(middle)),
         _ if CIF_LETTERS.contains(&first) => {
             let check = luhn_check_digit(middle);
             last == b'0' + check as u8 || last == CIF_CONTROL_LETTERS[check as usize]
