@@ -344,9 +344,9 @@ impl WorkerSettings {
 }
 
 /// The connections the started jobs hold while idle: two notification listeners per job's
-/// worker (up to 28 jobs), and an advisory lock and a listener per scheduler of a scheduled job (12).
+/// worker (up to 29 jobs), and an advisory lock and a listener per scheduler of a scheduled job (12).
 /// And the connection each running talent refresh holds, idle, while the provider answers.
-pub const IDLE_CONNECTIONS: u32 = 2 * 28 + 2 * 12 + talent_jobs::REFRESH_CONCURRENCY as u32;
+pub const IDLE_CONNECTIONS: u32 = 2 * 29 + 2 * 12 + talent_jobs::REFRESH_CONCURRENCY as u32;
 
 /// The size of the workers' own pool: the idle connections, and as many again as the API's
 /// default pool for the tasks that run.
