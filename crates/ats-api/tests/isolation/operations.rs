@@ -626,6 +626,24 @@ fn pipeline_plans(
             Some(json!({"revision": 1, "comment": "No."})),
             UnitPermission::OffersApprove,
         ),
+        ("post", "/v1/business-units/{business_unit_id}/offers/{offer_id}/send") => (
+            "POST",
+            format!("/offers/{application}/send"),
+            Some(json!({})),
+            UnitPermission::OffersManage,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/offers/{offer_id}/resend") => (
+            "POST",
+            format!("/offers/{application}/resend"),
+            Some(json!({})),
+            UnitPermission::OffersManage,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/offers/{offer_id}/share") => (
+            "POST",
+            format!("/offers/{application}/share"),
+            Some(json!({})),
+            UnitPermission::OffersManage,
+        ),
         ("get", "/v1/me/offer-approvals") => {
             return Some(vec![Plan::own("GET", "/v1/me/offer-approvals", None)]);
         }
@@ -2389,6 +2407,8 @@ fn key_open(method: &str, path: &str) -> bool {
             // Enterprise only: the Community build refuses before any scope resolution, so no
             // pair could be counted. The Enterprise tests cover keys and foreign IDs.
             | ("post", "/v1/compliance-exports")
+            // Its link token names the only offer it reads: the offer tests cover a foreign one.
+            | ("get", "/v1/offers/current")
     )
 }
 

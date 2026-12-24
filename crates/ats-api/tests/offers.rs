@@ -39,7 +39,8 @@ struct Person {
 }
 
 struct World {
-    app: AuthApp,
+    /// Shared with the other organizations of the same database.
+    app: std::sync::Arc<AuthApp>,
     org: OrganizationId,
     /// A `US` unit, paid in `USD`.
     unit: BusinessUnitId,
@@ -95,7 +96,12 @@ impl World {
 
     async fn on(app: AuthApp) -> Self {
         common::assert_rls_applies(&app.pool).await;
-        let (org, unit) = testing::create_organization(&app.pool, "offers").await;
+        Self::organization(std::sync::Arc::new(app), "offers").await
+    }
+
+    /// An organization of its own in `app`'s database.
+    async fn organization(app: std::sync::Arc<AuthApp>, slug: &str) -> Self {
+        let (org, unit) = testing::create_organization(&app.pool, slug).await;
         let owner = person(&app, org, "owner@example.com", OrgRole::Owner).await;
         let recruiter = member(
             &app,
@@ -2672,6 +2678,39 @@ async fn every_refused_link_gets_the_same_body() {
         bodies.windows(2).all(|pair| pair[0] == pair[1]),
         "{bodies:?}"
     );
+}
+
+/// A link reads the offer of its own organization and nothing of another's.
+#[tokio::test]
+async fn a_link_reads_only_its_own_organization() {
+    let first = World::new().await;
+    let second = World::organization(first.app.clone(), "neighbor").await;
+    let mut links = Vec::new();
+    for world in [&first, &second] {
+        let applied = world.apply().await;
+        let offer = world.sent(&applied, 0).await;
+        links.push(link_of(&offer, 1).token(&OfferLinkKey::new(LINK_KEY)));
+    }
+
+    for (token, own, other) in [(&links[0], &first, &second), (&links[1], &second, &first)] {
+        let response = first.read_offer(token).await;
+        let state = assert_status(&response, 200);
+        let portal = |slug: &str| format!("{}/privacy/{slug}", common::ORIGIN);
+        let slug = |world: &World| {
+            if world.org == first.org {
+                "offers"
+            } else {
+                "neighbor"
+            }
+        };
+        assert_eq!(
+            state["notice"]["privacy_portal_url"],
+            portal(slug(own)),
+            "{state}"
+        );
+        assert!(!response.text.contains(&portal(slug(other))));
+        assert_eq!(own.audit("offer.viewed").await.len(), 1);
+    }
 }
 
 #[tokio::test]

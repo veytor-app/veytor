@@ -174,6 +174,26 @@ pub const SWITCH_STEPS: [(&str, &str); 102] = [
     ),
     (
         "post",
+        "/v1/business-units/{business_unit_id}/offers/{offer_id}/submit",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/offers/{offer_id}/approve",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/offers/{offer_id}/send",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/offers/{offer_id}/resend",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/offers/{offer_id}/share",
+    ),
+    (
+        "post",
         "/v1/business-units/{business_unit_id}/offers/{offer_id}/withdraw",
     ),
     (
@@ -1246,6 +1266,11 @@ async fn switch(
         | ("post", "/v1/business-units/{business_unit_id}/offers/{offer_id}/withdraw") => {
             (Auth::Staff, None, 200)
         }
+        ("post", "/v1/business-units/{business_unit_id}/offers/{offer_id}/send")
+        | ("post", "/v1/business-units/{business_unit_id}/offers/{offer_id}/resend")
+        | ("post", "/v1/business-units/{business_unit_id}/offers/{offer_id}/share") => {
+            (Auth::Staff, Some(json!({})), 200)
+        }
         // The owner approves their own submission, which only an owner may.
         ("post", "/v1/business-units/{business_unit_id}/offers/{offer_id}/approve") => (
             Auth::Staff,
@@ -1871,6 +1896,12 @@ async fn switch(
             stored = Some(("candidates", "id", candidate));
         }
         (_, path) if path.contains("/offers") => {
+            // A share answers with the offer beside its link.
+            let json = if path.ends_with("/share") {
+                &json["offer"]
+            } else {
+                &json
+            };
             let id = json["id"].as_str().expect("an offer ID").to_owned();
             caller.created.insert(id.clone());
             caller.offer = Some(id.clone());
