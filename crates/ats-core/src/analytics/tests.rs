@@ -220,7 +220,7 @@ async fn every_statement_reads_by_index() {
         .await
         .unwrap()
         .iter()
-        .map(|unit| unit.as_uuid())
+        .map(|(unit, _)| unit.as_uuid())
         .collect();
     let micros = |text: &str| text.parse::<jiff::Timestamp>().unwrap().as_microsecond();
     let as_of = micros("2026-03-01T00:00:00Z");

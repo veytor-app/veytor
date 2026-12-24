@@ -101,15 +101,19 @@ impl AnalyticsSnapshot {
         self.tx.organization_id()
     }
 
-    /// Every business unit of the organization, archived ones included, in ID order.
-    pub async fn business_units(&mut self) -> Result<Vec<BusinessUnitId>, DbError> {
-        let ids: Vec<Uuid> = sqlx::query_scalar(
-            "SELECT id FROM business_units WHERE /*tenant*/organization_id = $1 ORDER BY id",
+    /// Every business unit of the organization, in ID order, each with whether it is archived.
+    pub async fn business_units(&mut self) -> Result<Vec<(BusinessUnitId, bool)>, DbError> {
+        let units: Vec<(Uuid, bool)> = sqlx::query_as(
+            "SELECT id, archived_at IS NOT NULL FROM business_units \
+             WHERE /*tenant*/organization_id = $1 ORDER BY id",
         )
         .bind(self.tx.organization_id().as_uuid())
         .fetch_all(self.tx.conn())
         .await?;
-        Ok(ids.into_iter().map(BusinessUnitId::from_uuid).collect())
+        Ok(units
+            .into_iter()
+            .map(|(id, archived)| (BusinessUnitId::from_uuid(id), archived))
+            .collect())
     }
 
     /// The connection for one statement of this module, run for `widget`.

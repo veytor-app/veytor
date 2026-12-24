@@ -187,7 +187,8 @@ fn filters(
 
 /// The units a request covers (spec §6.1): those it names, each of which needs `permissions`,
 /// or else every unit where the caller holds `analytics.read`. A unit of another organization
-/// is `404`. `talent_privacy` covers the whole organization.
+/// is `404`, and so is an archived one without `business_units.manage`. `talent_privacy` covers
+/// the whole organization.
 async fn resolve_units(
     ctx: &AuthContext,
     snapshot: &mut AnalyticsSnapshot,
@@ -196,8 +197,14 @@ async fn resolve_units(
 ) -> Result<Vec<BusinessUnitId>, ApiError> {
     let all = snapshot.business_units().await?;
     if filters.dashboard == Dashboard::TalentPrivacy {
-        return Ok(all);
+        return Ok(all.into_iter().map(|(unit, _)| unit).collect());
     }
+    let manages = ctx.require(OrgPermission::BusinessUnitsManage).is_ok();
+    let all: Vec<_> = all
+        .into_iter()
+        .filter(|(_, archived)| manages || !archived)
+        .map(|(unit, _)| unit)
+        .collect();
     let units = if filters.requested.is_empty() {
         let visible: Vec<_> = all
             .into_iter()
@@ -208,10 +215,10 @@ async fn resolve_units(
         }
         visible
     } else {
+        if !filters.requested.iter().all(|unit| all.contains(unit)) {
+            return Err(ApiError::NotFound);
+        }
         for unit in &filters.requested {
-            if !all.contains(unit) {
-                return Err(ApiError::NotFound);
-            }
             ctx.require_in(*unit, UnitPermission::AnalyticsRead)?;
         }
         filters.requested.clone()

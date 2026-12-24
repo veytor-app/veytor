@@ -33,30 +33,37 @@ impl World {
         let owner =
             testing::insert_user(&app.pool, org, "owner@example.com", OrgRole::Owner, None).await;
         let owner = common::session_for(&app.pool, org, owner).await;
+        let mut world = Self {
+            app,
+            org,
+            unit,
+            job: String::new(),
+            owner,
+        };
+        world.job = world.open_job(unit).await;
+        world
+    }
+
+    /// The ID of a new open job of the unit.
+    async fn open_job(&self, unit: BusinessUnitId) -> String {
         let job = call(
-            &app.router,
+            &self.app.router,
             "POST",
             &format!("/v1/business-units/{unit}/jobs"),
-            &owner,
+            &self.owner,
             Some(json!({"title": "Engineer"})),
         )
         .await;
         assert_eq!(job.status, 201, "{}", job.text);
         let job = job.json()["id"].as_str().unwrap().to_owned();
         jobs_testing::set_job_status(
-            &app.pool,
+            &self.app.pool,
             JobId::from_uuid(Uuid::parse_str(&job).unwrap()),
             JobStatus::Open,
             common::start_time(),
         )
         .await;
-        Self {
-            app,
-            org,
-            unit,
-            job,
-            owner,
-        }
+        job
     }
 
     /// A candidate with an application to the job, created through the API at the test clock.
@@ -323,6 +330,124 @@ async fn a_key_bound_to_one_unit_does_not_find_another() {
             assert_eq!(response.status, status, "{path}{unit}: {}", response.text);
         }
     }
+}
+
+/// An archived unit is covered only for a caller with `business_units.manage` (spec §6.1),
+/// except by `talent_privacy`, which covers the whole organization.
+#[tokio::test]
+async fn an_archived_unit_is_hidden_from_its_members() {
+    let mut world = World::new().await;
+    let (open, open_job) = (world.unit, world.job.clone());
+    let closed = testing::create_business_unit(&world.app.pool, world.org, "Closed unit").await;
+    world.unit = closed;
+    world.job = world.open_job(closed).await;
+    let (_, hidden) = world.apply(1).await;
+    let closed_job = world.job.clone();
+    (world.unit, world.job) = (open, open_job);
+
+    let user = testing::insert_user(
+        &world.app.pool,
+        world.org,
+        "both@example.com",
+        OrgRole::Member,
+        None,
+    )
+    .await;
+    for unit in [open, closed] {
+        testing::insert_membership(
+            &world.app.pool,
+            world.org,
+            user,
+            unit,
+            BusinessUnitRole::Recruiter,
+        )
+        .await;
+    }
+    let both = common::session_for(&world.app.pool, world.org, user).await;
+    let only_closed = world
+        .member("closed@example.com", BusinessUnitRole::Recruiter, closed)
+        .await;
+    let outsider = world
+        .member("outsider@example.com", BusinessUnitRole::Interviewer, open)
+        .await;
+
+    let response = call(
+        &world.app.router,
+        "POST",
+        &format!("/v1/business-units/{closed}/archive"),
+        &world.owner,
+        None,
+    )
+    .await;
+    assert!(response.status.is_success(), "{}", response.text);
+
+    let executive = format!("/v1/analytics/dashboards/executive?{}", world.period());
+    let drilldown = format!(
+        "/v1/analytics/drilldown?dashboard=executive&widget=funnel&bar=applied&{}",
+        world.period()
+    );
+
+    let body = world.get(&both, &executive).await.json();
+    assert_eq!(body["business_unit_ids"], json!([open.to_string()]));
+    assert_eq!(widget(&body, "applications_received")["value"], 0);
+    let page = world.get(&both, &drilldown).await;
+    assert_eq!(page.status, 200, "{}", page.text);
+    assert_eq!(page.json()["total"], 0);
+    assert_eq!(page.json()["items"], json!([]));
+
+    for path in [&executive, &drilldown] {
+        for named in [
+            format!("{path}&business_unit_id={closed}"),
+            format!("{path}&business_unit_id={open}&business_unit_id={closed}"),
+        ] {
+            for session in [&both, &only_closed, &outsider] {
+                let response = world.get(session, &named).await;
+                assert_eq!(response.status, 404, "{named}: {}", response.text);
+            }
+        }
+        let response = world.get(&only_closed, path).await;
+        assert_eq!(response.status, 403, "{path}: {}", response.text);
+    }
+    let response = world
+        .get(
+            &both,
+            &format!("/v1/analytics/dashboards/jobs_funnel?job_id={closed_job}"),
+        )
+        .await;
+    assert_eq!(response.status, 404, "{}", response.text);
+
+    for path in [
+        executive.clone(),
+        format!("{executive}&business_unit_id={closed}"),
+    ] {
+        let body = world.get(&world.owner, &path).await.json();
+        assert!(
+            body["business_unit_ids"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(closed.to_string())),
+            "{body}"
+        );
+        assert_eq!(widget(&body, "applications_received")["value"], 1);
+    }
+    for path in [
+        drilldown.clone(),
+        format!("{drilldown}&business_unit_id={closed}"),
+    ] {
+        let page = world.get(&world.owner, &path).await.json();
+        assert_eq!(page["items"][0]["application_id"], hidden["id"], "{page}");
+    }
+    let body = world
+        .get(&world.owner, "/v1/analytics/dashboards/talent_privacy")
+        .await
+        .json();
+    assert!(
+        body["business_unit_ids"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(closed.to_string())),
+        "{body}"
+    );
 }
 
 /// Masks every name.
