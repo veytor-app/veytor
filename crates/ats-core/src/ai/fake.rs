@@ -77,6 +77,7 @@ struct State {
     marker_responses: Vec<(&'static str, String, Value)>,
     completions: VecDeque<FakeStep>,
     embeds: VecDeque<LlmError>,
+    embed_gates: VecDeque<(Arc<Notify>, Arc<Notify>)>,
     requests: Vec<ProviderRequest>,
     embed_requests: Vec<ProviderEmbedRequest>,
 }
@@ -153,6 +154,12 @@ impl FakeProvider {
     /// Queues a failure for the next embeddings call.
     pub fn script_embed_failure(&self, error: LlmError) {
         self.lock().embeds.push_back(error);
+    }
+
+    /// Holds the next embeddings call: it signals `started` when the request arrives and answers
+    /// once the test signals `release`.
+    pub fn gate_embed(&self, started: Arc<Notify>, release: Arc<Notify>) {
+        self.lock().embed_gates.push_back((started, release));
     }
 
     /// Every completion request received, in order.
@@ -272,7 +279,7 @@ impl LlmProvider for FakeProvider {
                 }
                 .into());
             }
-            {
+            let gate = {
                 let mut state = self.lock();
                 if self.record {
                     state.embed_requests.push(request.clone());
@@ -280,6 +287,11 @@ impl LlmProvider for FakeProvider {
                 if let Some(error) = state.embeds.pop_front() {
                     return Err(error.into());
                 }
+                state.embed_gates.pop_front()
+            };
+            if let Some((started, release)) = gate {
+                started.notify_one();
+                release.notified().await;
             }
             let chars = request.inputs.iter().map(|t| t.chars().count()).sum();
             Ok(ProviderEmbeddings {
