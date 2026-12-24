@@ -4795,6 +4795,7 @@ export interface components {
         CreateInvitation: {
             /** @description Trimmed and compared case-insensitively. */
             email: string;
+            locale?: null | components["schemas"]["NoticeLocaleName"];
             /** @description For `member` invitations: the business unit roles the person gets. Default none. */
             memberships?: components["schemas"]["MembershipBody"][];
             /** @description Inviting an owner needs `owners.manage`. */
@@ -6484,6 +6485,7 @@ export interface components {
         PasswordResetRequest: {
             /** @description Compared case-insensitively after trimming. */
             email: string;
+            locale?: null | components["schemas"]["NoticeLocaleName"];
             /** @description The organization's slug, as the user types it. */
             organization_slug: string;
         };
@@ -7429,6 +7431,10 @@ export interface components {
         /** @description The job's weighted criteria: 0 to 20 while a draft. */
         RequirementsRequest: {
             criteria?: components["schemas"]["CriterionRequest"][];
+        };
+        /** @description How to resend an invitation. The whole body is optional. */
+        ResendInvitation: {
+            locale?: null | components["schemas"]["NoticeLocaleName"];
         };
         ResolveReview: {
             resolution: components["schemas"]["ReviewResolution"];
@@ -18665,7 +18671,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": null | components["schemas"]["ResendInvitation"];
+            };
+        };
         responses: {
             /** @description The invitation with its new expiry; the email was sent. */
             200: {
@@ -18705,6 +18715,15 @@ export interface operations {
             };
             /** @description Conflict: an overlapping request for the same invitation committed first, or a revocation committed during the send. Nothing changed. */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed: the body has an unknown field, or `locale` is not `en-US` or `pt-BR`. */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

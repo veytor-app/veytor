@@ -1,0 +1,10 @@
+Participe de {organization_name} no Veytor
+---
+Olá,
+
+{inviter_name} convidou você para participar de {organization_name} no Veytor.
+
+Aceite o convite e escolha a sua senha aqui:
+{link}
+
+Este link funciona uma vez e expira em {expires} (UTC). Se você não esperava este convite, pode ignorar este e-mail.
