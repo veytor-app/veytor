@@ -1269,6 +1269,7 @@ async fn a_score_of_a_dispatched_call_records_its_usage_under_the_same_grant() {
                 embeddings: ScoreEmbeddings::Sent(&sent),
                 prompt_version: "1",
                 weights: &Weights::default(),
+                resume_parse_id: uuid::Uuid::from_u128(1),
                 outcome: &json!({}),
             },
             w.clock.now(),

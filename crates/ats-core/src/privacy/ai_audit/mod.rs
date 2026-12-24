@@ -127,6 +127,10 @@ pub enum AppendError {
     /// The completion was made under another consent, candidate, or organization than the proof.
     #[error("the completion was not made under this consent")]
     NotThisConsent,
+    /// `append_score` writes `resume_parse_id` into the outcome, so the outcome must be an object
+    /// without that key.
+    #[error("the score outcome must be an object without `resume_parse_id`")]
+    UnusableScoreOutcome,
     #[error(transparent)]
     Database(#[from] DbError),
 }
@@ -196,6 +200,11 @@ pub struct NewScoreEntry<'a> {
     pub prompt_version: &'static str,
     /// Criterion IDs, weights, and match settings only: no recruiter text.
     pub weights: &'a Weights,
+    /// The parse the score was computed from. A score from stored embeddings has no
+    /// finalization row, so the payload is its only lasting link to the parse. It is erased
+    /// with the payload, which the chained digest covers until then.
+    pub resume_parse_id: uuid::Uuid,
+    /// An object without a `resume_parse_id` key: `append_score` adds it.
     pub outcome: &'a serde_json::Value,
 }
 
@@ -210,6 +219,14 @@ pub async fn append_score(
     proof
         .check(tx)
         .map_err(|_| AppendError::ProofFromAnotherTransaction)?;
+    let mut outcome = entry.outcome.clone();
+    match outcome.as_object_mut() {
+        Some(fields) if !fields.contains_key("resume_parse_id") => fields.insert(
+            "resume_parse_id".to_owned(),
+            entry.resume_parse_id.to_string().into(),
+        ),
+        _ => return Err(AppendError::UnusableScoreOutcome),
+    };
     let canonical;
     let (llm_purpose, provider, model, inputs, usage_record_id, request_id) = match entry.embeddings
     {
@@ -246,7 +263,7 @@ pub async fn append_score(
         inputs,
         usage_record_id,
         request_id,
-        outcome: entry.outcome,
+        outcome: &outcome,
     };
     Ok(append_row(tx, proof, parts, now).await?)
 }
