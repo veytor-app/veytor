@@ -1,14 +1,14 @@
 import createClient from "openapi-fetch";
 import { expect, test } from "vitest";
 
-import { offerPageFixture, offerPageProof, offerPageTokens, offerStateFixture } from "../e2e/support/offer-page";
+import { offerPageFixture, offerPageTokens, offerStateFixture } from "../e2e/support/offer-page";
+import { createApiClient } from "../src/lib/api-client";
 import type { paths } from "../src/lib/api-types.gen";
+import { offerPageApi } from "../src/lib/offer-page";
 
 const client = () => createClient<paths>({ baseUrl: "https://example.test", fetch: offerPageFixture() });
 
-const as = (token: string, grant?: string) => ({
-  header: { Authorization: `Offer ${token}`, "Offer-Proof": grant },
-});
+const as = (token: string) => ({ header: { Authorization: `Offer ${token}` } });
 
 test("each link state reads as the page shows it", async () => {
   const api = client();
@@ -35,43 +35,25 @@ test("each link state reads as the page shows it", async () => {
   expect(invalid.error?.type).toBe("urn:talvoro:problem:invalid-token");
 });
 
-test("a phone-bound offer opens only after a code", async () => {
-  const api = client();
-  const params = as(offerPageTokens.phone);
-  const before = await api.GET("/v1/offers/current", { params });
-  expect(before.response.status).toBe(400);
+test("a refused link reads as invalid after one request", async () => {
+  const requests: string[] = [];
+  const fixture = offerPageFixture();
+  const api = offerPageApi(
+    offerPageTokens.invalid,
+    createApiClient({
+      baseUrl: "https://example.test",
+      fetch: (request) => {
+        requests.push(new URL(request.url).pathname);
+        return fixture(request);
+      },
+    }),
+  );
 
-  const requested = await api.POST("/v1/offers/current/proof/request", { params });
-  expect(requested.response.status).toBe(202);
-  const wrong = await api.POST("/v1/offers/current/proof/verify", { params, body: { code: "000000" } });
-  expect(wrong.error?.type).toBe("urn:talvoro:problem:invalid-token");
-  const proven = await api.POST("/v1/offers/current/proof/verify", { params, body: { code: offerPageProof.code } });
-
-  const after = await api.GET("/v1/offers/current", {
-    params: as(offerPageTokens.phone, proven.data?.proof_grant),
-  });
-  expect(after.data).toHaveProperty("job_title", offerStateFixture.job_title);
+  expect(await api.load()).toEqual({ kind: "invalid" });
+  expect(requests).toEqual(["/v1/offers/current"]);
 });
 
-test("only the entry credential of a phone-bound offer gets the code prompt", async () => {
-  const api = client();
-  const prompt = (token: string) => api.GET("/v1/offers/current/proof", { params: as(token) });
-
-  const phone = await prompt(offerPageTokens.phone);
-  expect(phone.data).toEqual({
-    organization_name: offerStateFixture.organization_name,
-    language: offerStateFixture.language,
-    notice: offerStateFixture.notice,
-  });
-  expect(phone.response.headers.get("Cache-Control")).toBe("no-store");
-
-  for (const token of Object.values(offerPageTokens).filter((value) => value !== offerPageTokens.phone)) {
-    const refused = await prompt(token);
-    expect(refused.error?.type, token).toBe("urn:talvoro:problem:invalid-token");
-  }
-});
-
-test("an answer is recorded once and an expired offer takes none", async () => {
+test("an identical accept retry answers again, another answer is refused, and an expired offer takes none", async () => {
   const api = client();
   const body = {
     signature_name: "Alex Example",
@@ -82,7 +64,21 @@ test("an answer is recorded once and an expired offer takes none", async () => {
   };
   const accept = (token: string) => api.POST("/v1/offers/current/accept", { params: as(token), body });
 
-  expect((await accept(offerPageTokens.open)).data?.status).toBe("accepted");
-  expect((await accept(offerPageTokens.open)).response.status).toBe(409);
+  const first = await accept(offerPageTokens.open);
+  expect(first.data?.status).toBe("accepted");
+  const retry = await accept(offerPageTokens.open);
+  expect(retry.response.status).toBe(200);
+  expect(retry.data).toEqual(first.data);
+
+  const other = await api.POST("/v1/offers/current/accept", {
+    params: as(offerPageTokens.open),
+    body: { ...body, signature_name: "Another Name" },
+  });
+  expect(other.error?.type).toBe("urn:talvoro:problem:offer-state-conflict");
+  const decline = await api.POST("/v1/offers/current/decline", {
+    params: as(offerPageTokens.open),
+    body: { reason: "personal" },
+  });
+  expect(decline.error?.type).toBe("urn:talvoro:problem:offer-state-conflict");
   expect((await accept(offerPageTokens.expired)).error?.type).toBe("urn:talvoro:problem:offer-expired");
 });
