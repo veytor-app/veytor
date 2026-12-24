@@ -128,6 +128,7 @@ scenario("shows the new consent state in the portal after a confirmation", async
     notices: { privacy: notice, ai_scoring: notice, interview_recording: notice, talent_pool: notice },
     profile: { response_days: { export: 15, erasure: 15, review: 15 }, retention_until: "2028-01-01T09:00:00Z" },
     requests: [],
+    ai_evaluations: [],
   });
   await openForm(page, appLocale);
   await page.route(
