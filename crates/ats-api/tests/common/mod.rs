@@ -297,8 +297,6 @@ impl AuthApp {
     /// Replaces the router with one whose license allows `white_label_rpo`, so the Community
     /// routes can be driven with active `client_reviewer` memberships.
     pub fn license_white_label(&mut self) {
-        let mut extensions = ats_core::extensions::Extensions::community();
-        extensions.license = Arc::new(WhiteLabelLicense);
         let mut state = AppState::new(self.pool.clone(), ats_core::testing::digest_keys())
             .with_clock(self.clock.clone())
             .with_passwords(self.passwords.clone())
@@ -308,7 +306,7 @@ impl AuthApp {
                 trusted_proxies: Vec::new(),
             })
             .with_llm_gateway(default_test_gateway(&self.pool, self.clock.clone()))
-            .with_extensions(extensions);
+            .with_extensions(white_label_extensions());
         state.email = self.email.clone();
         state.background = self.background.clone();
         state.secrets = Some(test_secret_keys());
@@ -538,6 +536,13 @@ fn router_with_gateway(
     state.geocoder = Arc::new(ats_core::geo::FixturePostalGeocoder);
     state.screening_hash_key = Some(ats_core::testing::screening_hash_key());
     ats_api::app::router(state, LayerConfig::default())
+}
+
+/// The Community extensions under a license that allows `white_label_rpo`.
+pub fn white_label_extensions() -> ats_core::extensions::Extensions {
+    let mut extensions = ats_core::extensions::Extensions::community();
+    extensions.license = Arc::new(WhiteLabelLicense);
+    extensions
 }
 
 /// A gate that allows `white_label_rpo`, and nothing else, for every organization.
