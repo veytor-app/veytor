@@ -1,0 +1,132 @@
+// The matches page and match settings, against the typed fixtures.
+
+import { expect, type Page, test } from "@playwright/test";
+
+import type { components } from "../src/lib/api-types.gen";
+import type { AppOptions } from "./support/app-test";
+import { chooseLocale } from "./support/locale";
+import { type AppLocale, translate } from "./support/locale-bundles";
+import { resumeMatchingFixtureIds as ids, rankingFixture, useResumeMatchingFixture } from "./support/resume-matching";
+
+type Schema = components["schemas"];
+
+const scenario = test.extend<AppOptions>({
+  appLocale: ["en-US", { option: true }],
+  appTheme: ["light", { option: true }],
+});
+
+const rankingPath = `/jobs/${ids.job}/ranking`;
+
+async function openMatches(page: Page, appLocale: AppLocale, manage = true) {
+  const me: Schema["Me"] = {
+    business_units: [
+      {
+        id: ids.businessUnit,
+        name: "Engineering",
+        archived: false,
+        country_code: "US",
+        currency_code: "USD",
+        distance_unit: "mi",
+        is_external_client: false,
+      },
+    ],
+    organization: { id: ids.businessUnit, name: "Example", slug: "example" },
+    edition: "community",
+    enterprise_modules: [],
+    permissions: {
+      organization: ["organization.read"],
+      business_units: {
+        [ids.businessUnit]: ["applications.read", "jobs.read", ...(manage ? ["jobs.manage" as const] : [])],
+      },
+    },
+    user: { id: ids.candidate, org_role: "owner", display_name: "Example Recruiter", email: "recruiter@example.test" },
+  };
+  await page.route("**/v1/me", (route) => route.fulfill({ json: me }));
+  await page.route("**/readyz", (route) => route.fulfill({ json: { status: "ready", checks: [] } }));
+  await page.route(
+    ({ pathname }) => pathname.endsWith(`/jobs/${ids.job}/stages`),
+    (route) => route.fulfill({ json: { items: [] } }),
+  );
+  await page.route(
+    ({ pathname }) => pathname.endsWith(`/jobs/${ids.job}`) && pathname.startsWith("/v1/"),
+    (route) => route.fulfill({ status: 404, json: {} }),
+  );
+  // biome-ignore lint/correctness/useHookAtTopLevel: This is a Playwright HTTP fixture, not a React hook.
+  await useResumeMatchingFixture(page);
+  await page.goto(`/jobs/${ids.job}/matches`);
+  await expect(page.getByTestId("matches-table")).toBeVisible();
+  if (appLocale !== "en-US") {
+    await chooseLocale(page, appLocale);
+    await expect(page.locator("html")).toHaveAttribute("lang", appLocale);
+  }
+}
+
+scenario("ranks, lists the not scored apart, and previews new weights", async ({ page, appLocale }, testInfo) => {
+  const previews: (string | null)[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.pathname.endsWith(rankingPath)) previews.push(url.searchParams.get("weights"));
+  });
+  await openMatches(page, appLocale);
+  await expect(page.getByTestId("matches-row")).toHaveCount(1);
+  await expect(page.getByTestId(`matches-score-${ids.application}`)).toContainText(
+    appLocale === "pt-BR" ? "4,0" : "4.0",
+  );
+  await expect(page.getByTestId(`matches-consent-${ids.application}`)).toContainText(
+    translate(appLocale, "privacy.consents.status.active"),
+  );
+  await expect(page.getByTestId(`matches-reason-${ids.unscoredApplication}`)).toHaveText(
+    translate(appLocale, "jobs.matching.reasons.no_consent"),
+  );
+  await page.screenshot({ path: testInfo.outputPath("matches.png"), animations: "disabled", fullPage: true });
+
+  await page.getByTestId("match-weight-recent_skill").fill("70");
+  await expect(page.getByTestId("match-weight-total")).toHaveText("130");
+  await expect(page.getByTestId("match-preview-normalized")).toBeVisible();
+  await expect(page.getByTestId("matches-preview")).toBeVisible();
+  await expect(page.getByTestId("match-settings-save")).toBeDisabled();
+  expect(previews.at(-1)).toBe("31,54,15");
+
+  await page.getByTestId("match-weight-normalize").click();
+  await expect(page.getByTestId("match-weight-total")).toHaveText("100");
+  await page.getByTestId("match-settings-save").click();
+  await expect(page.getByTestId("match-settings-saved")).toBeVisible();
+  await expect(page.getByTestId("matches-preview")).toHaveCount(0);
+  await page.getByTestId("match-score-help-toggle").click();
+  await expect(page.getByTestId("match-seniority-table")).toBeVisible();
+
+  for (const width of [1440, 1024, 768, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(page.getByTestId("match-settings")).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await page.screenshot({
+      path: testInfo.outputPath(`matches-${width}.png`),
+      animations: "disabled",
+      fullPage: true,
+    });
+  }
+});
+
+scenario("shows the settings read only without jobs.manage", async ({ page, appLocale }) => {
+  await openMatches(page, appLocale, false);
+  await expect(page.getByTestId("match-settings-read-only")).toBeVisible();
+  await expect(page.getByTestId("match-weight-recent_skill")).toBeDisabled();
+  await expect(page.getByTestId("match-recency")).toBeDisabled();
+  await expect(page.getByTestId("match-settings-save")).toHaveCount(0);
+});
+
+scenario("reads a pending ranking again without extending the session", async ({ page, appLocale }) => {
+  const marks: (string | undefined)[] = [];
+  await openMatches(page, appLocale);
+  await page.route(
+    ({ pathname }) => pathname.endsWith(rankingPath),
+    (route) => {
+      marks.push(route.request().headers()["x-talvoro-background"]);
+      return route.fulfill({ json: { ...rankingFixture, pending_count: marks.length < 3 ? 1 : 0 } });
+    },
+  );
+  await page.getByTestId("match-weight-recent_skill").fill("70");
+  await expect(page.getByTestId("matches-pending")).toBeVisible();
+  await expect(page.getByTestId("matches-pending")).toHaveCount(0, { timeout: 15_000 });
+  expect(marks).toEqual([undefined, "1", "1"]);
+});
