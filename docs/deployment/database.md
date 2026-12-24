@@ -107,6 +107,11 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO talvoro_a
 -- The append-only tables: SELECT and INSERT only.
 REVOKE UPDATE, DELETE, TRUNCATE ON privacy_consents, audit_logs, ai_scoring_audit_logs, stage_transitions FROM talvoro_api;
 GRANT SELECT, INSERT ON privacy_consents, audit_logs, ai_scoring_audit_logs, stage_transitions TO talvoro_api;
+
+-- The job queue: the API enqueues and its workers run the jobs. Tenant-schema-only layout
+-- only; the protected layout grants fixed queue operations and no direct access.
+GRANT USAGE ON SCHEMA underway TO talvoro_api;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA underway TO talvoro_api;
 ```
 
 ## The talent index role
