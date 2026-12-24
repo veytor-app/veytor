@@ -6,12 +6,15 @@
 //! hold candidate PII have no `Debug`.
 
 mod embedding_config;
+pub mod jobs;
 pub(crate) mod privacy;
+pub mod queue;
 pub mod sanitize;
 mod skills;
 mod text;
 
 pub use embedding_config::{EmbeddingConfiguration, embedding_config_digest};
+pub use queue::{enqueue_purge, enqueue_refresh};
 pub use skills::{MAX_PROFILE_SKILL_KEYS, skill_key, skill_keys_of};
 pub use text::{canonical_text, number_runs};
 
@@ -29,6 +32,19 @@ stored_names! {
     LocationSource { Candidate = "candidate", Resume = "resume", }
     /// `talent_hnsw_indexes.state` (ADR 0012 section 2).
     HnswIndexState { Building = "building", Ready = "ready", Dropping = "dropping", }
+}
+
+impl TextConfig {
+    /// The configuration that stems a candidate's language (§6.2).
+    pub fn for_locale(locale: &str) -> Self {
+        if locale.starts_with("pt") {
+            Self::Portuguese
+        } else if locale.starts_with("en") {
+            Self::English
+        } else {
+            Self::Simple
+        }
+    }
 }
 
 /// A `talent_profiles` row without its `search_document`. Candidate PII.

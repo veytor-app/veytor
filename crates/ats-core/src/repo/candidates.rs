@@ -286,7 +286,7 @@ INSERT INTO candidates (
 
 const UPDATE: &str = "\
 WITH previous AS (
-    SELECT id, email, phone, phone_digest FROM candidates
+    SELECT id, email, phone, phone_digest, country_code, postal_code, locale FROM candidates
     WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
       AND anonymized_at IS NULL
     FOR UPDATE
@@ -307,7 +307,9 @@ FROM previous
 WHERE /*tenant*/c.organization_id = $1 AND c.business_unit_id = $2 AND c.id = previous.id
 RETURNING previous.email IS DISTINCT FROM c.email AS email_changed,
           previous.phone IS DISTINCT FROM c.phone AS phone_changed,
-          previous.phone_digest AS old_phone_digest";
+          previous.phone_digest AS old_phone_digest,
+          (previous.country_code, previous.postal_code, previous.locale)
+              IS DISTINCT FROM (c.country_code, c.postal_code, c.locale) AS location_changed";
 
 /// The other candidates of the unit, not anonymized, that hold one of the keys of a write. Run in
 /// the write's transaction before the write (ADR 0010 section 3); the unique indexes stay the
@@ -665,6 +667,10 @@ pub async fn update(
     let Some(changed) = changed else {
         return Ok(None);
     };
+    // Inputs of the talent profile (talent pool search spec §6.1).
+    if changed.try_get("location_changed").map_err(DbError::from)? {
+        crate::talent::enqueue_refresh(tx, unit, id).await?;
+    }
     let change = ContactChange {
         email: changed.try_get("email_changed").map_err(DbError::from)?,
         phone: changed.try_get("phone_changed").map_err(DbError::from)?,

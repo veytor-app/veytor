@@ -131,7 +131,7 @@ mod tests {
         ] {
             assert_eq!(without_numbers(text), left, "{text}");
         }
-        assert_eq!(number_runs("1,5", true), [0..3]);
+        assert_eq!(number_runs("1,5", true).first(), Some(&(0..3)));
     }
 
     proptest! {

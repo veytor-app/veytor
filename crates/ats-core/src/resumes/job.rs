@@ -750,6 +750,7 @@ impl ResumeJobs {
         .bind(now.as_microsecond() as f64)
         .execute(tx.conn())
         .await?;
+        crate::talent::enqueue_refresh(tx, claim.unit, claim.candidate).await?;
         ai_audit::append(
             tx,
             proof,

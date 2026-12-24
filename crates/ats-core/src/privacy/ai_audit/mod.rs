@@ -268,6 +268,44 @@ pub async fn append_score(
     Ok(append_row(tx, proof, parts, now).await?)
 }
 
+/// The feature of a talent pool embedding's row.
+pub const TALENT_PROFILE_FEATURE: &str = "talent.profile";
+
+/// [`append`] for a talent pool embedding (talent pool search spec §6.1 step 2): the row holds no
+/// weight, and its payload names the embedded text by digest only.
+pub async fn append_profile_embedding(
+    tx: &mut TenantTx,
+    proof: &ConsentProof,
+    sent: &CandidateEmbeddings,
+    text_digest: &[u8; 32],
+    now: Timestamp,
+) -> Result<AiAuditEntryId, AppendError> {
+    proof
+        .check(tx)
+        .map_err(|_| AppendError::ProofFromAnotherTransaction)?;
+    if !proof.matches(&sent.ticket) {
+        return Err(AppendError::NotThisConsent);
+    }
+    let outcome = serde_json::json!({
+        "text_digest": crate::talent::jobs::text_digest_hex(text_digest),
+        "model": sent.embeddings.model,
+        "dimensions": sent.embeddings.dimensions,
+    });
+    let parts = RowParts {
+        feature: TALENT_PROFILE_FEATURE,
+        llm_purpose: sent.llm_purpose,
+        provider: sent.embeddings.provider,
+        model: &sent.embeddings.model,
+        prompt_version: "",
+        weights: &Weights::default(),
+        inputs: &sent.inputs.0,
+        usage_record_id: Some(sent.usage_record_id),
+        request_id: &sent.request_id,
+        outcome: &outcome,
+    };
+    Ok(append_row(tx, proof, parts, now).await?)
+}
+
 /// What a row records besides its consent and its place in the chain.
 struct RowParts<'a> {
     feature: &'static str,
