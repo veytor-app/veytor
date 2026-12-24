@@ -16,6 +16,7 @@ import { type APIRequestContext, type Locator, type Page, request } from "@playw
 import { otherAccountFor } from "./support/accounts";
 import { type AppDriver, expect, test } from "./support/app-test";
 import { signInThroughApi } from "./support/session";
+import { OwnerApi } from "./support/team-api";
 import { randomUUID } from "node:crypto";
 
 /** The client deadline of the create request (`CREATE_API_KEY_DEADLINE_MS`), in milliseconds. */
@@ -405,11 +406,16 @@ test.describe("API keys page", () => {
     const api = await KeysApi.signIn(app);
     const name = `E2E key recruiter ${randomUUID().slice(0, 8)}`;
     let createdId: string | undefined;
+    let owner: OwnerApi | undefined;
+    let unitId: string | undefined;
 
     try {
-      const units = await api.units();
-      expect(units.length, "the owner has an active unit").toBeGreaterThan(0);
-      const unit = units[0] as { id: string; name: string };
+      // A unit of this scenario's own: other files archive theirs in the same organization.
+      // Named to sort after the organization's own unit, so the owner's default unit never changes.
+      owner = await OwnerApi.signIn(app.monitor.appOrigin, app.account);
+      const unit = { id: "", name: `E2E key unit ${randomUUID().slice(0, 8)}` };
+      unitId = await owner.createUnit(unit.name);
+      unit.id = unitId;
 
       await app.open("/settings/api-keys");
       await page.getByTestId("api-keys-create-open").click();
@@ -452,6 +458,10 @@ test.describe("API keys page", () => {
       if (createdId) {
         await api.revoke(createdId);
       }
+      if (unitId) {
+        await owner?.archiveUnit(unitId);
+      }
+      await owner?.dispose();
       await api.dispose();
     }
   });

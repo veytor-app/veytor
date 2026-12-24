@@ -856,7 +856,8 @@
         "rateLimited": "Too many applications from this connection. Try again later.",
         "closed": "This job no longer accepts applications.",
         "csrf": "The page could not send your application. Reload it and try again.",
-        "unavailable": "Your application was not sent. Try again in a few minutes."
+        "unavailable": "Your application was not sent. Try again in a few minutes.",
+        "unknownOutcome": "We do not know whether your application was sent. Check for the confirmation message before you send it again."
       },
       "receipt": {
         "emailTitle": "Check your email",
@@ -876,7 +877,8 @@
           "rateLimited": "Too many attempts. Try again later.",
           "unavailable": "That did not work. Try again in a few minutes.",
           "jobClosed": "This job closed before you confirmed. Your application was not sent, and what you submitted for it has been deleted.",
-          "cap": "This application already has the most submissions allowed, so this one was not added."
+          "cap": "This application already has the most submissions allowed, so this one was not added.",
+          "gone": "This application can no longer be confirmed. An application waits 48 hours for confirmation. Apply again if you still want the job."
         }
       },
       "outcome": {
@@ -977,7 +979,8 @@
         "ceiling": "Daily limit (100 to 100,000)",
         "save": "Save limit",
         "saveFailed": "The limit could not be saved."
-      }
+      },
+      "languageFailed": "The form could not be loaded in this language. What you entered is kept."
     }
   },
   "candidates": {
