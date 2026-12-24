@@ -1,6 +1,6 @@
 import { type FormEvent, useRef, useState } from "react";
 
-import { useMutation } from "@tanstack/react-query";
+import { onlineManager, useMutation } from "@tanstack/react-query";
 
 import { useTranslation } from "react-i18next";
 
@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { isApiError } from "@/lib/api-client";
+import { ApiError, INVALID_RESPONSE_TYPE, isApiError } from "@/lib/api-client";
 import {
   DECLINE_REASONS,
   type DeclineReason,
@@ -25,9 +25,16 @@ import { Disclosure } from "./parts";
 
 type Answer = { kind: "accept"; name: string } | { kind: "decline"; reason: DeclineReason; note: string };
 
+/** Why the last answer did not end in a recorded state on the page. */
+export type AnswerProblem = "unconfirmed" | "offline" | "rateLimited";
+
 /**
  * Accept and decline. A lost answer is sent again as it was: the API answers an identical accept
  * again, and a `409` makes the page read and show what was recorded.
+ *
+ * After any other failure the page reads the offer. A recorded answer is shown. An offer that
+ * reads as open proves nothing, because a lost request can still commit later, so the page never
+ * says that an answer it sent did not arrive.
  */
 export function AnswerForm({
   offer,
@@ -35,12 +42,16 @@ export function AnswerForm({
   reload,
   show,
   onChanged,
+  problem,
+  onProblem,
 }: {
   offer: OfferState;
   api: OfferPageApi;
-  reload: () => Promise<void>;
+  reload: () => Promise<OfferPageView | null>;
   show: (view: OfferPageView) => void;
   onChanged: () => void;
+  problem: AnswerProblem | null;
+  onProblem: (problem: AnswerProblem | null) => void;
 }) {
   const { t } = useTranslation();
   const [declining, setDeclining] = useState(false);
@@ -52,10 +63,12 @@ export function AnswerForm({
   const [submitted, setSubmitted] = useState(false);
   // `isPending` is reported a tick late, so a double click needs a guard of its own.
   const sending = useRef(false);
+  // What to say if the request fails because the browser was offline when it was sent.
+  const offline = useRef<AnswerProblem | null>(null);
 
   const mutation = useMutation({
-    mutationFn: (answer: Answer) =>
-      answer.kind === "accept"
+    mutationFn: async (answer: Answer) => {
+      const next = await (answer.kind === "accept"
         ? api.accept({
             signature_name: answer.name,
             letter_sha256: offer.letter.sha256,
@@ -63,43 +76,50 @@ export function AnswerForm({
             disclosure_sha256: offer.disclosure.sha256,
             agree_to_electronic_signature: true,
           })
-        : api.decline({ reason: answer.reason, note: answer.note || null }),
-    retry: (count, error) => count < 2 && isLostAnswer(error),
+        : api.decline({ reason: answer.reason, note: answer.note || null }));
+      if (!next) throw new ApiError({ type: INVALID_RESPONSE_TYPE, title: "Empty response", status: 200 });
+      return next;
+    },
+    // Offline, fail at once: a paused answer would send the signature by itself on reconnect.
+    networkMode: "always",
+    retry: (count, error) => onlineManager.isOnline() && count < 2 && isLostAnswer(error),
     retryDelay: (attempt) => 500 * (attempt + 1),
     onSettled: () => {
       sending.current = false;
     },
-    onSuccess: (next) => {
-      if (next) show({ kind: "offer", offer: next });
-    },
+    onSuccess: (next) => show({ kind: "offer", offer: next }),
     onError: async (error) => {
+      const status = isApiError(error) ? error.status : undefined;
       if (isRefusedLink(error)) {
         show({ kind: "invalid" });
-      } else if (isApiError(error) && error.status === 409) {
-        await reload();
-      } else if (isApiError(error) && error.status === 422) {
-        if (error.errors?.some((field) => field.pointer === "/signature_name")) {
-          setNameRefused(true);
-        } else {
-          onChanged();
-          await reload();
-        }
+      } else if (status === 429) {
+        onProblem("rateLimited");
+      } else if (isApiError(error) && status === 422 && error.errors?.some((f) => f.pointer === "/signature_name")) {
+        setNameRefused(true);
+      } else if (status === 0 && offline.current) {
+        onProblem(offline.current);
+      } else {
+        const next = await reload();
+        const changed =
+          status === 422 &&
+          next?.kind === "offer" &&
+          (next.offer.letter.sha256 !== offer.letter.sha256 ||
+            next.offer.disclosure.sha256 !== offer.disclosure.sha256);
+        if (changed) onChanged();
+        else onProblem("unconfirmed");
       }
     },
   });
 
-  const { error } = mutation;
-  const failure =
-    isApiError(error) && error.status === 429
-      ? t("offerPage.errors.rateLimited")
-      : isLostAnswer(error)
-        ? t("offerPage.errors.send")
-        : null;
   const nameMissing = nameRefused || (submitted && name.trim().length < 2);
   const agreementMissing = submitted && !agreed;
+  const reasonMissing = submitted && !reason;
 
   function send(answer: Answer) {
     sending.current = true;
+    // An earlier answer that may be recorded stays the thing to say.
+    offline.current = onlineManager.isOnline() ? null : problem === "unconfirmed" ? problem : "offline";
+    onProblem(null);
     mutation.mutate(answer);
   }
 
@@ -122,7 +142,13 @@ export function AnswerForm({
           <div className="space-y-2">
             <Label htmlFor="offer-decline-reason">{t("offerPage.decline.reason")}</Label>
             <Select value={reason ?? ""} onValueChange={(value) => setReason(value as DeclineReason)}>
-              <SelectTrigger id="offer-decline-reason" className="w-full" data-testid="offer-decline-reason">
+              <SelectTrigger
+                id="offer-decline-reason"
+                className="w-full"
+                aria-invalid={reasonMissing}
+                aria-describedby={reasonMissing ? "offer-reason-error" : undefined}
+                data-testid="offer-decline-reason"
+              >
                 <SelectValue placeholder={t("offerPage.decline.choose")} />
               </SelectTrigger>
               <SelectContent>
@@ -133,8 +159,13 @@ export function AnswerForm({
                 ))}
               </SelectContent>
             </Select>
-            {submitted && !reason && (
-              <p role="alert" data-testid="offer-reason-error" className="text-destructive text-sm">
+            {reasonMissing && (
+              <p
+                id="offer-reason-error"
+                role="alert"
+                data-testid="offer-reason-error"
+                className="text-destructive text-sm"
+              >
                 {t("offerPage.decline.reasonError")}
               </p>
             )}
@@ -175,21 +206,23 @@ export function AnswerForm({
             <Checkbox
               id="offer-agree"
               checked={agreed}
+              aria-invalid={agreementMissing}
+              aria-describedby={agreementMissing ? "offer-agree-error" : undefined}
               onCheckedChange={(value) => setAgreed(value === true)}
               data-testid="offer-agree"
             />
             <Label htmlFor="offer-agree">{t("offerPage.sign.agree")}</Label>
           </div>
           {agreementMissing && (
-            <p role="alert" data-testid="offer-agree-error" className="text-destructive text-sm">
+            <p id="offer-agree-error" role="alert" data-testid="offer-agree-error" className="text-destructive text-sm">
               {t("offerPage.sign.agreeError")}
             </p>
           )}
         </>
       )}
-      {failure && (
+      {problem && (
         <p role="alert" data-testid="offer-answer-error" className="text-destructive text-sm">
-          {failure}
+          {t(`offerPage.errors.${problem}`)}
         </p>
       )}
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
@@ -208,7 +241,7 @@ export function AnswerForm({
           onClick={() => {
             setDeclining(!declining);
             setSubmitted(false);
-            mutation.reset();
+            onProblem(null);
           }}
           data-testid="offer-decline-toggle"
         >

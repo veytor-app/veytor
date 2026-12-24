@@ -149,7 +149,7 @@ export function PortalRequestCard({
           </p>
         )
       )}
-      <CodeHelp noCode={!capabilities.data?.phone_sign_in} />
+      <CodeHelp codeRequested={false} canSendCodes={capabilities.data?.phone_sign_in === true} />
     </AuthCard>
   );
 }
