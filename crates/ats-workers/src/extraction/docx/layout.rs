@@ -11,7 +11,12 @@ use super::paint::{Paint, Rgb, Shade};
 /// the text, the text, in front of it), then the order within the layer.
 pub(super) type Depth = (u8, i64);
 /// Body text lies over every shape behind it and under every shape in front of it.
-pub(super) const BODY: Depth = (1, 0);
+pub(super) const BODY: Depth = (BODY_LAYERS + 1, 0);
+/// The first layer of the body. The three below it are those of the headers and footers,
+/// which lie under everything in the body.
+pub(super) const BODY_LAYERS: u8 = 3;
+/// The text of a header or footer, between its own shapes.
+const PART_TEXT: Depth = (1, 0);
 /// Single line spacing as a share of the font size.
 const LINE_EM: f64 = 1.15;
 /// The distance between default tab stops.
@@ -88,6 +93,13 @@ pub(super) struct Section {
     pub(super) bottom: f64,
     pub(super) left: f64,
     pub(super) right: f64,
+    /// Where the text of a page starts: the top margin, or below a taller header.
+    pub(super) start: f64,
+    /// Whether `w:top` is negative, which lets the header lie over the body.
+    pub(super) overlapped: bool,
+    /// The distance of the header from the top edge, and of the footer from the bottom one.
+    pub(super) header: f64,
+    pub(super) footer: f64,
 }
 
 impl Default for Section {
@@ -99,6 +111,10 @@ impl Default for Section {
             bottom: 1440.0,
             left: 1440.0,
             right: 1440.0,
+            start: 1440.0,
+            overlapped: false,
+            header: 720.0,
+            footer: 720.0,
         }
     }
 }
@@ -135,6 +151,14 @@ pub(super) struct Flow {
     pub(super) boxed: bool,
     /// The fill of the enclosing text box.
     pub(super) fill: Backing,
+    /// The header, footer or note being laid out; `None` is the body.
+    pub(super) part: Option<usize>,
+    /// The first layer of its shapes.
+    pub(super) layers: u8,
+    /// Whether the estimate has no place for it on a page.
+    pub(super) unplaced: bool,
+    /// Whether it is hidden text as a whole: a note whose reference is hidden.
+    pub(super) concealed: bool,
 }
 
 impl Flow {
@@ -143,20 +167,36 @@ impl Flow {
             section,
             left: section.left,
             width: section.text_width(),
-            y: section.top,
+            y: section.start,
             page: 0,
             clip: None,
             paged: true,
             level: BODY,
             boxed: false,
             fill: Backing::None,
+            part: None,
+            layers: BODY_LAYERS,
+            unplaced: false,
+            concealed: false,
+        }
+    }
+
+    /// The column of a header, footer or note, which stays on one page, from `y` down.
+    pub(super) fn part(section: Section, part: usize, y: f64) -> Self {
+        Self {
+            y,
+            paged: false,
+            level: PART_TEXT,
+            part: Some(part),
+            layers: 0,
+            ..Self::body(section)
         }
     }
 
     pub(super) fn new_page(&mut self) {
         if self.paged {
             self.page += 1;
-            self.y = self.section.top;
+            self.y = self.section.start;
         }
     }
 }
@@ -184,6 +224,8 @@ pub(super) struct Piece {
     pub(super) page: usize,
     pub(super) level: Depth,
     pub(super) boxed: bool,
+    pub(super) part: Option<usize>,
+    pub(super) unplaced: bool,
     /// A reader cannot see it, whatever lies under or over it.
     pub(super) hidden: bool,
     /// How it is painted is not read, so contrast is not judged.
@@ -206,6 +248,8 @@ impl Piece {
             page: 0,
             level: BODY,
             boxed: false,
+            part: None,
+            unplaced: false,
             hidden: false,
             unread: false,
             moved: false,
@@ -224,6 +268,8 @@ pub(super) enum Item {
 /// A filled area anchored on a page. A fill that is not one colour has none.
 pub(super) struct Shape {
     pub(super) page: usize,
+    /// The header, footer or note that holds it, whose pages it then is on.
+    pub(super) part: Option<usize>,
     pub(super) area: Rect,
     pub(super) level: Depth,
     /// Whether body text flows around it.
@@ -324,7 +370,8 @@ impl Lines {
     /// Places the line and moves the flow past it.
     pub(super) fn end(&self, flow: &mut Flow, items: &mut [Item], line: &mut Line) {
         let height = self.height(line.size);
-        if flow.y + height > flow.section.height - flow.section.bottom && flow.y > flow.section.top
+        if flow.y + height > flow.section.height - flow.section.bottom
+            && flow.y > flow.section.start
         {
             flow.new_page();
         }
@@ -344,12 +391,14 @@ impl Lines {
         let clipped = flow
             .clip
             .is_some_and(|clip| f64::midpoint(area.y0, area.y1) > clip);
-        let off_page = line.used > 0.0 && !area.overlaps(flow.section.page());
+        let off_page = !flow.unplaced && line.used > 0.0 && !area.overlaps(flow.section.page());
         for item in &mut items[line.first..] {
             if let Item::Piece(piece) = item {
                 piece.line = area;
                 piece.page = flow.page;
-                piece.hidden |= clipped || off_page;
+                piece.part = flow.part;
+                piece.unplaced = flow.unplaced;
+                piece.hidden |= clipped || off_page || flow.concealed;
             }
         }
         flow.y += height;
