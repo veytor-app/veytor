@@ -17,6 +17,10 @@ use ats_core::queue::{
     ParseResumeInput, PurgeAiDerivedInput, ScreeningTurnInput, StageEntryInput,
 };
 use ats_core::secret::Secret;
+use ats_core::talent::queue::{
+    BACKFILL_QUEUE, BackfillInput, MAINTAIN_QUEUE, MaintainInput, PURGE_QUEUE, PurgeTalentInput,
+    REFRESH_QUEUE, RefreshInput,
+};
 use ats_core::testing::{self, TestDatabase};
 use ats_core::webhooks::DispatchInput;
 use base64::Engine;
@@ -133,6 +137,37 @@ fn queue_inputs() -> BTreeMap<&'static str, Value> {
                 organization_id: org,
             })),
         ),
+        (
+            REFRESH_QUEUE,
+            value(serde_json::to_value(RefreshInput {
+                organization_id: org,
+                business_unit_id: id,
+                candidate_id: id,
+                attempt: 0,
+            })),
+        ),
+        (
+            PURGE_QUEUE,
+            value(serde_json::to_value(PurgeTalentInput {
+                organization_id: org,
+                business_unit_id: id,
+                candidate_id: id,
+            })),
+        ),
+        (
+            BACKFILL_QUEUE,
+            value(serde_json::to_value(BackfillInput {
+                organization_id: org,
+                index_version: 1,
+                after: Some(id),
+            })),
+        ),
+        (
+            MAINTAIN_QUEUE,
+            value(serde_json::to_value(MaintainInput {
+                organization_id: org,
+            })),
+        ),
     ]);
     // Scheduled ticks: their inputs have no fields.
     for queue in [
@@ -147,6 +182,7 @@ fn queue_inputs() -> BTreeMap<&'static str, Value> {
         ats_workers::fast_apply_jobs::UPLOAD_SWEEP_JOB,
         ats_workers::webhooks::RECOVERY_JOB,
         ats_workers::webhooks::RETENTION_JOB,
+        ats_workers::talent_jobs::SWEEP_JOB,
         "pipeline.stage_entry_recovery",
     ] {
         inputs.insert(queue, empty());
