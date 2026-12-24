@@ -637,6 +637,15 @@ async fn a_provider_without_embeddings_still_gives_a_profile() {
     w.refresh().await;
 
     assert_eq!((w.profiles().await, w.embeddings().await), (1, 0));
+    assert_eq!(
+        w.count(
+            "SELECT count(*) FROM talent_profiles
+             WHERE search_document @@ plainto_tsquery(text_config::regconfig, 'postgresql')"
+        )
+        .await,
+        1,
+        "found by full text"
+    );
 }
 
 #[tokio::test]
