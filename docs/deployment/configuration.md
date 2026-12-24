@@ -205,6 +205,8 @@ identity digest, encryption, page-token, and provider keys.
 | `SCREENING_REPLY_DAYS` | Days a candidate has to reply before the session expires: 1 to 30, default 7. |
 | `SCREENING_TURN_DEBOUNCE_SECONDS` | Seconds the next question waits for further messages of the same answer: 0 to 60, default 10. |
 
+The WhatsApp channel and its settings `WHATSAPP_GRAPH_BASE_URL` and `WHATSAPP_MEDIA_HOSTS` are on [Screening over WhatsApp](messaging.md).
+
 ## License key
 
 Only the Enterprise build (`veytor-ee`) reads a license.

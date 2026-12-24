@@ -31,6 +31,12 @@ utoipa-axum = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
+# The provider stand-in of the webhook and session tests (ADR 0018 A8).
+ats-channel-inspector = { path = "../ats-channel-inspector", version = "0.1.0" }
+# Drives the inspector's test side. Already in the tree through ats-core.
+reqwest = { workspace = true }
+# The screening fixture shared with ats-core. Already in the tree through ats-core.
+hex = "0.4"
 # The edition parity scenario and transcript (spec §9.3).
 ats-diff-oracle = { path = "../ats-diff-oracle", version = "0.1.0" }
 ats-core = { path = "../ats-core", version = "0.1.0", features = ["test-support"] }

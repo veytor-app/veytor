@@ -770,6 +770,58 @@ WHERE /*tenant*/m.organization_id = $1 AND m.id = $2 AND m.direction = 'outbound
         .await?)
 }
 
+/// The session and the outbound message that a delivery receipt names, by the keyed hash of the
+/// provider's message ID.
+#[derive(sqlx::FromRow)]
+pub(crate) struct ReceiptTarget {
+    pub message: Uuid,
+    pub role: String,
+    #[sqlx(flatten)]
+    pub subject: SessionSubject,
+}
+
+pub(crate) async fn receipt_target(
+    tx: &mut TenantTx,
+    channel: ChannelKind,
+    hash: &[u8; 32],
+) -> Result<Option<ReceiptTarget>, DbError> {
+    const TARGET: &str = "SELECT m.id AS message, m.role, s.id, s.business_unit_id, s.job_id,
+    s.application_id, s.candidate_id
+FROM messaging_messages m
+JOIN messaging_sessions s ON (s.organization_id, s.id) = (m.organization_id, m.session_id)
+WHERE /*tenant*/m.organization_id = $1 AND m.channel = $2 AND m.direction = 'outbound'
+    AND m.provider_message_hash = $3";
+    Ok(sqlx::query_as(&tenant_sql(TARGET))
+        .bind(tx.organization_id().as_uuid())
+        .bind(channel.as_str())
+        .bind(&hash[..])
+        .fetch_optional(tx.conn())
+        .await?)
+}
+
+/// Moves an accepted message forward to `status` when it is in one of the states `from`; returns
+/// whether it did.
+pub(crate) async fn advance_delivery(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    message: Uuid,
+    status: &'static str,
+    from: &[&str],
+) -> Result<bool, DbError> {
+    const ADVANCE: &str = "UPDATE messaging_messages SET delivery_status = $4, updated_at = now()
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+    AND delivery_status = ANY($5)";
+    let done = sqlx::query(&tenant_sql(ADVANCE))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(message)
+        .bind(status)
+        .bind(from)
+        .execute(tx.conn())
+        .await?;
+    Ok(done.rows_affected() == 1)
+}
+
 /// The database clock, read now rather than at the start of the transaction.
 pub(crate) async fn database_now(tx: &mut TenantTx) -> Result<Timestamp, DbError> {
     let micros: i64 =

@@ -56,6 +56,7 @@ use crate::health::ReadinessConfig;
 use crate::live::LiveHub;
 use crate::request_id::{self, RequestId};
 use crate::screening::ScreeningConfig;
+use ats_core::messaging::adapters::whatsapp_cloud::WhatsappCloud;
 
 /// The default of `VEYTOR_EMAIL_SEND_DEADLINE_SECS`.
 pub const DEFAULT_EMAIL_SEND_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
@@ -90,6 +91,8 @@ pub struct ApiConfig {
     pub screening_hash_key: Option<HashKey>,
     /// `SCREENING_PAGE_TOKEN_KEY` and the turn settings; `None` while the key is unset.
     pub screening: Option<ScreeningConfig>,
+    /// The WhatsApp adapter, which also checks an account before it is stored.
+    pub whatsapp: WhatsappCloud,
     /// Transactional email (`EMAIL_BACKEND`, `EMAIL_FROM`, `SMTP_*`, `RESEND_*`). `None` when
     /// `EMAIL_BACKEND` is unset. Parsed at startup so an unknown backend or a missing value
     /// stops the process before it serves.
@@ -236,6 +239,7 @@ impl ApiConfig {
             webhooks: WebhookSettings::from_lookup(&lookup)?,
             screening_hash_key: HashKey::from_lookup(&lookup)?,
             screening: ScreeningConfig::from_lookup(&lookup)?,
+            whatsapp: crate::screening::whatsapp(&lookup)?,
             email: EmailSettings::from_lookup(&lookup)?,
             email_send_deadline: {
                 let secs: u64 = parse_var(
@@ -1000,6 +1004,10 @@ impl PreparedApi {
         state.webhooks = Arc::new(config.webhooks.clone());
         state.screening_hash_key = config.screening_hash_key.clone();
         state.screening = config.screening.clone();
+        state = state.with_account_validators(
+            ats_core::messaging::accounts::AccountValidators::default()
+                .with(ChannelKind::Whatsapp, Arc::new(config.whatsapp.clone())),
+        );
         // The live board: its cursor key, its limits, and a one-connection pool for the
         // poller so streams and refetches cannot starve it (ADR 0009 §2).
         let cursor_keys = Arc::new(CursorKeys::parse(

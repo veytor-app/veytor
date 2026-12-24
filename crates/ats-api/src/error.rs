@@ -188,6 +188,9 @@ pub enum ApiError {
     ScreeningSessionActive { session_id: uuid::Uuid },
     #[error("screening is not configured")]
     ScreeningNotConfigured,
+    /// A messaging webhook that does not authenticate (async screening spec §7.6).
+    #[error("webhook signature invalid")]
+    WebhookSignatureInvalid,
     /// A consent grant names a notice version or hash that is no longer current (consent and
     /// privacy spec §4).
     #[error("notice changed")]
@@ -366,6 +369,7 @@ impl ApiError {
             Self::MessagingChannelUnavailable { .. } => &MESSAGING_CHANNEL_UNAVAILABLE,
             Self::ScreeningSessionActive { .. } => &SCREENING_SESSION_ACTIVE,
             Self::ScreeningNotConfigured => &SCREENING_NOT_CONFIGURED,
+            Self::WebhookSignatureInvalid => &WEBHOOK_SIGNATURE_INVALID,
             Self::NoticeChanged => &NOTICE_CHANGED,
             Self::FormChanged => &FORM_CHANGED,
             Self::UnsupportedFile | Self::ResumeTooLarge => &UNSUPPORTED_FILE,
@@ -660,6 +664,8 @@ kinds! {
         "This application already has an open screening session.";
     SCREENING_NOT_CONFIGURED: "screening-not-configured", CONFLICT, "Screening Not Configured",
         "This job has no screening questions, or the messaging account has no opening template.";
+    WEBHOOK_SIGNATURE_INVALID: "webhook-signature-invalid", UNAUTHORIZED, "Webhook Signature Invalid",
+        "The webhook is not authenticated.";
     FORM_CHANGED: "form-changed", CONFLICT, "Form Changed",
         "The application form changed. Load it again and answer it.";
     UNSUPPORTED_FILE: "unsupported-file", UNPROCESSABLE_ENTITY, "Unsupported File",

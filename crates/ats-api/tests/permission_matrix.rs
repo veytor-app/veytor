@@ -77,6 +77,19 @@ fn requirement(
     use Requirement::*;
     Some(match (method, path) {
         ("get", "/healthz") => (Nothing, "GET", "/healthz", None),
+        // Messaging webhooks: public, authenticated by the account's secrets.
+        ("get", "/v1/webhooks/messaging/whatsapp_cloud/{account_id}") => (
+            Nothing,
+            "GET",
+            "/v1/webhooks/messaging/whatsapp_cloud/00000000-0000-0000-0000-000000000000",
+            None,
+        ),
+        ("post", "/v1/webhooks/messaging/whatsapp_cloud/{account_id}") => (
+            Nothing,
+            "POST",
+            "/v1/webhooks/messaging/whatsapp_cloud/00000000-0000-0000-0000-000000000000",
+            Some(json!({})),
+        ),
         ("get", "/readyz") => (Nothing, "GET", "/readyz", None),
         ("get", "/openapi.json") => (Nothing, "GET", "/openapi.json", None),
         ("get", "/v1/countries") => (Nothing, "GET", "/v1/countries", None),
