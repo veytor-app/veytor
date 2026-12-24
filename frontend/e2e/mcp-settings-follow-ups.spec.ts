@@ -323,6 +323,8 @@ test("an action confirmed while offline fails at once and is not sent later", as
       app.monitor.expectFailedRequest(
         new URL(`v1/webhook-endpoints/${stored.id}/rotate-secret`, app.monitor.apiBase).toString(),
       );
+      // The redacting route sends from the test runner, which is never offline.
+      await page.unrouteAll();
       await context.setOffline(true);
       await page.getByTestId("webhook-rotate-dialog-confirm").click();
       await expect(page.getByTestId("webhook-rotate-dialog-error")).toHaveText(
@@ -330,6 +332,7 @@ test("an action confirmed while offline fails at once and is not sent later", as
       );
       await page.getByTestId("webhook-rotate-dialog").screenshot({ path: testInfo.outputPath("offline-rotate.png") });
       await page.getByTestId("webhook-rotate-dialog-cancel").click();
+      await redact(page, /\/rotate-secret$/, "secret");
       await context.setOffline(false);
       // A later write is answered, so a paused rotation would have been sent by now.
       await deleteEndpoint(page, url);
