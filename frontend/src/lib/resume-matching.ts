@@ -3,10 +3,11 @@
  * A parse is AI-derived from the candidate's data, so it is never fresh: a consent withdrawn in the
  * portal must show on the next visit.
  */
-import { queryOptions } from "@tanstack/react-query";
+import { focusManager, mutationOptions, type QueryClient, type QueryKey, queryOptions } from "@tanstack/react-query";
 
 import { ApiError, apiClient, isApiError } from "./api-client";
 import type { components } from "./api-types.gen";
+import { backgroundHeaders, liveReads, refreshActive } from "./background-reads";
 
 type Schema = components["schemas"];
 export type ResumeParse = Schema["ResumeParse"];
@@ -28,13 +29,13 @@ export function resumeParsesQuery(unit: string, candidate: string) {
   return queryOptions({
     queryKey: [...resumeKey(unit, candidate), "list"],
     staleTime: 0,
-    queryFn: ({ signal }) =>
+    ...liveReads,
+    queryFn: (context) =>
       apiClient.GET("/v1/business-units/{business_unit_id}/candidates/{candidate_id}/resume-parses", {
         params: { path: candidatePath(unit, candidate) },
-        signal,
+        signal: context.signal,
+        ...backgroundHeaders(context),
       }),
-    refetchInterval: ({ state }) =>
-      state.data?.items.some(({ status }) => status === "pending") ? PENDING_POLL_MS : false,
   });
 }
 
@@ -42,13 +43,27 @@ export function resumeParseQuery(unit: string, candidate: string, parse: string)
   return queryOptions({
     queryKey: [...resumeKey(unit, candidate), "parse", parse],
     staleTime: 0,
-    queryFn: ({ signal }) =>
+    ...liveReads,
+    queryFn: (context) =>
       apiClient.GET("/v1/business-units/{business_unit_id}/candidates/{candidate_id}/resume-parses/{parse_id}", {
         params: { path: { ...candidatePath(unit, candidate), parse_id: parse } },
-        signal,
+        signal: context.signal,
+        ...backgroundHeaders(context),
       }),
-    refetchInterval: ({ state }) => (state.data?.status === "pending" ? PENDING_POLL_MS : false),
   });
+}
+
+/**
+ * Reads a query again while its parse is pending; returns the stop. These are background reads: a
+ * parse can stay pending without end, and an open page must still reach the idle timeout.
+ */
+export function pollPending(client: QueryClient, queryKey: QueryKey) {
+  const timer = setInterval(() => {
+    if (focusManager.isFocused() && !client.isFetching({ queryKey, exact: true })) {
+      void refreshActive(client, queryKey).catch(() => undefined);
+    }
+  }, PENDING_POLL_MS);
+  return () => clearInterval(timer);
 }
 
 /** A signed URL of the stored file, for a photo resume's image. It expires, so it is never cached. */
@@ -90,6 +105,22 @@ export function parseAgain(unit: string, candidate: string, document: string) {
   return apiClient.POST("/v1/business-units/{business_unit_id}/candidates/{candidate_id}/resume-parses", {
     params: { path: candidatePath(unit, candidate) },
     body: { document_id: document },
+  });
+}
+
+// `always`: a write made offline fails at once. A paused one would be sent on reconnect, maybe after
+// the page was left, and start a parse that nobody asked for any more.
+export function uploadResumeMutation(unit: string, candidate: string, application?: string) {
+  return mutationOptions({
+    networkMode: "always",
+    mutationFn: (file: File) => uploadResume(unit, candidate, file, application),
+  });
+}
+
+export function parseAgainMutation(unit: string, candidate: string) {
+  return mutationOptions({
+    networkMode: "always",
+    mutationFn: (document: string) => parseAgain(unit, candidate, document),
   });
 }
 

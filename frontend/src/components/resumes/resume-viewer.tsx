@@ -1,6 +1,6 @@
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { TriangleAlert } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -12,7 +12,13 @@ import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { candidateDocumentsQueryOptions } from "@/lib/fast-apply";
-import { type ResumeParse, type ResumeWarning, resumeImageQuery, resumeParseQuery } from "@/lib/resume-matching";
+import {
+  pollPending,
+  type ResumeParse,
+  type ResumeWarning,
+  resumeImageQuery,
+  resumeParseQuery,
+} from "@/lib/resume-matching";
 
 export function ResumeViewer({
   unit,
@@ -48,7 +54,12 @@ export function ResumeViewer({
 
 function ViewerBody({ unit, candidateId, parseId }: { unit: string; candidateId: string; parseId: string }) {
   const { t } = useTranslation();
+  const client = useQueryClient();
   const parse = useQuery(resumeParseQuery(unit, candidateId, parseId));
+  const pending = parse.data?.status === "pending";
+  useEffect(() => {
+    if (pending) return pollPending(client, resumeParseQuery(unit, candidateId, parseId).queryKey);
+  }, [client, unit, candidateId, parseId, pending]);
   if (parse.isPending) {
     return (
       <div className="px-4">

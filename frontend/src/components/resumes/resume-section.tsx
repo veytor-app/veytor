@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -13,12 +13,13 @@ import { isApiError } from "@/lib/api-client";
 import { candidateDocumentsQueryOptions } from "@/lib/fast-apply";
 import { pipelineKey } from "@/lib/pipeline/api";
 import {
-  parseAgain,
+  parseAgainMutation,
+  pollPending,
   RESUME_ACCEPT,
   resumeKey,
   resumeParsesQuery,
   uploadErrorKey,
-  uploadResume,
+  uploadResumeMutation,
 } from "@/lib/resume-matching";
 
 import { ResumeViewer } from "./resume-viewer";
@@ -44,6 +45,10 @@ export function ResumeSection({
   const input = useRef<HTMLInputElement>(null);
   const [viewing, setViewing] = useState(false);
   const parses = useQuery(resumeParsesQuery(unit, candidateId));
+  const pending = parses.data?.items.some(({ status }) => status === "pending");
+  useEffect(() => {
+    if (pending) return pollPending(client, resumeParsesQuery(unit, candidateId).queryKey);
+  }, [client, unit, candidateId, pending]);
   // The pipeline key covers the board's warning icon and the candidate's document list.
   const refresh = () =>
     Promise.all([
@@ -51,11 +56,11 @@ export function ResumeSection({
       client.invalidateQueries({ queryKey: pipelineKey(unit) }),
     ]);
   const upload = useMutation({
-    mutationFn: (file: File) => uploadResume(unit, candidateId, file, applicationId),
+    ...uploadResumeMutation(unit, candidateId, applicationId),
     onSuccess: refresh,
   });
   const reparse = useMutation({
-    mutationFn: (document: string) => parseAgain(unit, candidateId, document),
+    ...parseAgainMutation(unit, candidateId),
     onSuccess: refresh,
   });
   const documents = useQuery({ ...candidateDocumentsQueryOptions(unit, candidateId), enabled: !!applicationId });

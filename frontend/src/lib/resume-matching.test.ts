@@ -1,7 +1,18 @@
-import { describe, expect, it } from "vitest";
+import { MutationObserver, onlineManager, QueryClient, QueryObserver } from "@tanstack/react-query";
 
-import { ApiError } from "./api-client";
-import { RESUME_MAX_BYTES, uploadErrorKey, uploadResume } from "./resume-matching";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { ApiError, apiClient } from "./api-client";
+import {
+  parseAgainMutation,
+  pollPending,
+  RESUME_MAX_BYTES,
+  resumeParseQuery,
+  resumeParsesQuery,
+  uploadErrorKey,
+  uploadResume,
+  uploadResumeMutation,
+} from "./resume-matching";
 
 const failure = (status: number, type = "about:blank") => new ApiError({ type, title: "Failed", status });
 
@@ -23,5 +34,59 @@ describe("uploadResume", () => {
     const file = new File([new Uint8Array(RESUME_MAX_BYTES + 1)], "resume.pdf");
     const error = await uploadResume("unit", "candidate", file).catch((thrown: unknown) => thrown);
     expect(uploadErrorKey(error)).toBe("candidates.resume.upload.tooLarge");
+  });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  onlineManager.setOnline(true);
+});
+
+describe("pollPending", () => {
+  it.each([
+    ["the list", resumeParsesQuery("unit", "candidate")],
+    ["one parse", resumeParseQuery("unit", "candidate", "parse")],
+  ])("marks each poll of %s as a background read, so it keeps no session alive", async (_name, options) => {
+    vi.useFakeTimers();
+    const get = vi.spyOn(apiClient, "GET").mockResolvedValue({ status: "pending" } as never);
+    const client = new QueryClient();
+    const stopReading = new QueryObserver(client, options as never).subscribe(() => {});
+    await vi.advanceTimersByTimeAsync(0);
+    const stopPolling = pollPending(client, options.queryKey);
+    await vi.advanceTimersByTimeAsync(6000);
+    const headers = get.mock.calls.map((call) => (call[1] as { headers?: unknown }).headers);
+    const marked = { "X-Talvoro-Background": "1" };
+    // The first read is the person opening the page.
+    expect(headers).toEqual([undefined, marked, marked]);
+    stopPolling();
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(get).toHaveBeenCalledTimes(3);
+    stopReading();
+    client.clear();
+  });
+});
+
+describe("resume writes made offline", () => {
+  const file = new File(["resume"], "resume.pdf");
+
+  it.each([
+    ["an upload", uploadResumeMutation("unit", "candidate"), file],
+    ["Parse again", parseAgainMutation("unit", "candidate"), "document"],
+  ])("fails %s at once instead of sending it on reconnect", async (_name, options, input) => {
+    const post = vi.spyOn(apiClient, "POST").mockRejectedValue(new TypeError("offline"));
+    const client = new QueryClient();
+    client.mount();
+    onlineManager.setOnline(false);
+    const mutation = new MutationObserver(client, options as never);
+    const sent = mutation.mutate(input as never).catch(() => "failed");
+    await vi.waitFor(() => expect(mutation.getCurrentResult().status).toBe("error"));
+    expect(mutation.getCurrentResult().isPaused).toBe(false);
+    expect(await sent).toBe("failed");
+    onlineManager.setOnline(true);
+    await client.resumePausedMutations();
+    expect(post).toHaveBeenCalledTimes(1);
+    client.unmount();
+    client.clear();
   });
 });
