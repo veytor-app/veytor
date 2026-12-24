@@ -1352,3 +1352,28 @@ async fn a_key_change_runs_one_waiting_parse_per_document() {
         [newest]
     );
 }
+
+#[tokio::test]
+async fn a_purge_does_not_queue_again_what_the_grant_queued() {
+    let (f, document, _) = waiting().await;
+    let queued = f.granted().await;
+    f.run(queued).await;
+    // G1 stops being active and nothing purges its profile.
+    f.consent(ConsentAction::Withdrawn).await;
+    let done = f.reparse(document, Duration::from_secs(1)).await;
+    assert!(matches!(done, Reparse::Created(_)));
+    let queued = f.queue.take_parses();
+    f.run(queued).await;
+    let waiting = f.granted().await;
+    assert_eq!(waiting.len(), 1);
+
+    f.jobs.purge(f.purge_input()).await.expect("the purge");
+
+    assert!(f.queue.take_parses().is_empty());
+    let kept: i64 = f
+        .sql("SELECT count(*) FROM resume_parses WHERE parsed_profile_json IS NOT NULL")
+        .await;
+    assert_eq!(kept, 0);
+    f.run(waiting).await;
+    assert_eq!(f.fake.requests().len(), 2);
+}
