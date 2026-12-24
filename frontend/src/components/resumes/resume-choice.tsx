@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { useTranslation } from "react-i18next";
 
-import { useFormatDate } from "@/components/privacy/portal-format";
+import { USER_CONTENT, useFormatDate } from "@/components/privacy/portal-format";
 import { QueryError } from "@/components/shell/query-status";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -65,7 +65,7 @@ export function ResumeChoice({
         <SelectContent position="popper" className="max-h-72">
           {accepted.map((document) => (
             <SelectItem key={document.id} value={document.id} data-testid={`resume-choice-${document.id}`}>
-              <bdi>{document.file_name ?? t("jobs.fastApply.documents.resume")}</bdi>
+              <bdi {...USER_CONTENT}>{document.file_name ?? t("jobs.fastApply.documents.resume")}</bdi>
               <span className="text-muted-foreground font-mono text-xs">{formatDate(document.created_at)}</span>
             </SelectItem>
           ))}

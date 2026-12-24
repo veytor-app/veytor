@@ -64,7 +64,7 @@ const photo = (canDownload: boolean): Schema["CandidateDocumentItem"] => ({
   created_at: at,
 });
 
-async function staff(page: Page, unit: string, canDownload: boolean) {
+async function staff(page: Page, unit: string, canDownload: boolean, canManage = false) {
   const me: Schema["Me"] = {
     business_units: [
       {
@@ -82,7 +82,14 @@ async function staff(page: Page, unit: string, canDownload: boolean) {
     enterprise_modules: [],
     permissions: {
       organization: ["organization.read"],
-      business_units: { [unit]: ["applications.read", "candidates.read", "jobs.read"] },
+      business_units: {
+        [unit]: [
+          "applications.read",
+          "candidates.read",
+          "jobs.read",
+          ...(canManage ? ["candidates.manage" as const] : []),
+        ],
+      },
     },
     user: { id: ids.candidate, org_role: "member", display_name: "Example Recruiter", email: "r@example.test" },
   };
@@ -96,8 +103,8 @@ async function staff(page: Page, unit: string, canDownload: boolean) {
   );
 }
 
-async function candidatePage(page: Page, canDownload: boolean) {
-  await staff(page, ids.businessUnit, canDownload);
+async function candidatePage(page: Page, canDownload: boolean, canManage = false) {
+  await staff(page, ids.businessUnit, canDownload, canManage);
   const none: Schema["ConsentStateBody"] = { status: "none" };
   const candidate: Schema["CandidateBody"] = {
     id: ids.candidate,
@@ -383,3 +390,64 @@ scenario("a failed automatic read does not ask for the photo again", async ({ pa
   await expect(photoImage).toBeVisible();
   expect(posts).toBe(1);
 });
+
+scenario("a fallback poll keeps the drawer's viewer open and reads the resume in the background", async ({ page }) => {
+  await page.clock.install();
+  await staff(page, pipeline.businessUnit, true);
+  await page.route("**/candidates/*/documents", (route) =>
+    route.fulfill({
+      json: {
+        items: [{ ...photo(true), application_id: pipeline.application }],
+      } satisfies Schema["CandidateDocumentList"],
+    }),
+  );
+  // The fixture ends the event stream, so the board polls.
+  await installPipelineFixture(page, pipelineFixture(1));
+  await parses(page, [{ ...warned, status: "succeeded", failure_code: null }], parseId);
+  const marks: (string | undefined)[] = [];
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname.endsWith("/resume-parses")) {
+      marks.push(request.headers()["x-talvoro-background"]);
+    }
+  });
+  await page.goto(`/jobs/${pipeline.job}/pipeline?application=${pipeline.application}`);
+  await page.getByTestId("resume-view").click();
+  const viewer = page.getByTestId("resume-viewer");
+  await expect(viewer.getByTestId("resume-viewer-page-1")).toBeVisible();
+  const opened = marks.length;
+  await expect
+    .poll(async () => {
+      await page.clock.runFor(5_000);
+      return marks.length;
+    })
+    .toBeGreaterThan(opened + 1);
+  expect(marks.slice(opened)).not.toContain(undefined);
+  await expect(viewer.getByTestId("resume-viewer-page-1")).toBeVisible();
+});
+
+scenario(
+  "an upload whose answer is lost is reported as unknown, and the list is read again",
+  async ({ page, appLocale }) => {
+    await candidatePage(page, true, true);
+    await page.route("**/candidates/*/documents", (route) =>
+      route.request().method() === "POST" ? route.abort("connectionreset") : route.fallback(),
+    );
+    let reads = 0;
+    page.on("request", (request) => {
+      if (request.method() === "GET" && new URL(request.url()).pathname.endsWith("/resume-parses")) reads += 1;
+    });
+    await page.goto(`/candidates/${ids.candidate}`);
+    await expect(page.getByTestId("resume-latest")).toBeVisible();
+    await localize(page, appLocale);
+    const before = reads;
+    await page.getByTestId("resume-file").setInputFiles({
+      name: "resume.pdf",
+      mimeType: "application/pdf",
+      buffer: Buffer.from("%PDF-1.4"),
+    });
+    await expect(page.getByTestId("resume-upload-error")).toHaveText(
+      translate(appLocale, "candidates.resume.upload.unknownOutcome"),
+    );
+    await expect.poll(() => reads).toBeGreaterThan(before);
+  },
+);

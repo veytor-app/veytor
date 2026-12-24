@@ -8,6 +8,8 @@ import { focusManager, mutationOptions, type QueryClient, type QueryKey, queryOp
 import { ApiError, apiClient, isApiError } from "./api-client";
 import type { components } from "./api-types.gen";
 import { backgroundHeaders, liveReads, refreshActive } from "./background-reads";
+import { isCandidateWriteOutcomeUnknown } from "./candidates";
+import { candidateDocumentsQueryOptions } from "./fast-apply";
 import { shouldRetryQuery } from "./query-client";
 
 type Schema = components["schemas"];
@@ -65,6 +67,16 @@ export function pollPending(client: QueryClient, queryKey: QueryKey) {
     }
   }, PENDING_POLL_MS);
   return () => clearInterval(timer);
+}
+
+/**
+ * Reads what a mounted resume shows again, as background reads. The photo's image is left out: its
+ * URL is an audited `POST`.
+ */
+export function rereadResume(client: QueryClient, unit: string, candidate: string) {
+  const resume = resumeKey(unit, candidate);
+  const keys = [[...resume, "list"], [...resume, "parse"], candidateDocumentsQueryOptions(unit, candidate).queryKey];
+  return Promise.all(keys.map((key) => refreshActive(client, key)));
 }
 
 /**
@@ -142,6 +154,8 @@ export function parseAgainMutation(unit: string, candidate: string) {
 
 export function uploadErrorKey(error: unknown) {
   if (!isApiError(error)) return "candidates.resume.upload.failed";
+  // The file may be stored: a second upload would store and parse it again.
+  if (isCandidateWriteOutcomeUnknown(error)) return "candidates.resume.upload.unknownOutcome";
   if (error.status === 413) return "candidates.resume.upload.tooLarge";
   if (error.type.endsWith(":unsupported-file")) return "candidates.resume.upload.unsupported";
   if (error.status === 410) return "candidates.resume.upload.anonymized";
