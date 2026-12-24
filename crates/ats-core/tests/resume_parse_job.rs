@@ -1180,3 +1180,42 @@ async fn a_missing_stored_file_is_reported_to_the_operator() {
     assert!(logged.contains("ERROR"), "{logged}");
     assert!(logged.contains("the stored file of a resume is missing"));
 }
+
+/// Ends the parse while its document is being read, as a step that fails it before the consent
+/// check would.
+struct Failing(PgPool);
+
+impl TextExtractor for Failing {
+    fn extract<'a>(
+        &'a self,
+        extractor: Extractor,
+        document: &'a [u8],
+    ) -> BoxFuture<'a, Result<Extracted, ExtractionFailure>> {
+        Box::pin(async move {
+            let mut tx = self.0.begin().await.unwrap();
+            sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+                .execute(&mut *tx)
+                .await
+                .unwrap();
+            sqlx::query(
+                "UPDATE resume_parses SET status = 'failed', failure_code = 'unreadable',
+                     completed_at = now()",
+            )
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            BytesAsText.extract(extractor, document).await
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_parse_that_already_failed_is_not_set_to_wait_for_consent() {
+    let mut f = fixture().await;
+    f.jobs.extractor = Arc::new(Failing(f.pool.clone()));
+    let document = f.document(RESUME, None).await;
+    let input = f.eligible(document).await[0];
+    f.jobs.parse(input).await.expect("the job");
+    assert_eq!(f.status().await, "failed");
+}

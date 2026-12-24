@@ -235,7 +235,7 @@ async fn await_consent(tx: &mut TenantTx, claim: &Claim) -> Result<(), DbError> 
     sqlx::query(&tenant_sql(
         "UPDATE resume_parses SET status = 'awaiting_consent', claims = claims - 1
          WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
-           AND attempt = $4",
+           AND attempt = $4 AND status = 'pending'",
     ))
     .bind(claim.organization.as_uuid())
     .bind(claim.unit.as_uuid())
