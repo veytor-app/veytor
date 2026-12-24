@@ -10,7 +10,10 @@ use ats_core::ai::{
 };
 use ats_core::auth::{OrgRole, sessions};
 
+use ats_core::ai::LlmError;
+use ats_core::candidates::ValidCandidate;
 use ats_core::country_packs::Purpose;
+use ats_core::country_packs::{CountryCode, NoticeLocale};
 use ats_core::db;
 use ats_core::geo::TsvPostalGeocoder;
 use ats_core::ids::{BusinessUnitId, CandidateId, OrganizationId, UserId};
@@ -21,14 +24,19 @@ use ats_core::privacy::ExportAudience;
 use ats_core::privacy::ai_audit;
 use ats_core::privacy::consents::ConsentAction;
 use ats_core::privacy::registry::{CandidateRef, CurrentKeys, PROVIDERS};
+use ats_core::repo;
+use ats_core::resumes::hooks::Hooks;
 use ats_core::secret::Secret;
 use ats_core::secrets::{SecretKeys, test_key_entry};
-use ats_core::talent::jobs::{DEFAULT_REPAIR_BATCH, INDEX_VERSION, TalentAi, TalentJobs};
+use ats_core::talent::jobs::{
+    BACKFILL_BATCH, BACKFILL_DELAY, DEFAULT_REPAIR_BATCH, INDEX_VERSION, TalentAi, TalentJobs,
+};
 use ats_core::talent::queue::{
     BACKFILL_QUEUE, BackfillInput, MaintainInput, PURGE_QUEUE, PurgeTalentInput, REFRESH_QUEUE,
     RefreshInput,
 };
 use ats_core::testing::ai_feature::append_consent;
+use ats_core::testing::resumes::RecordingResumeQueue;
 use ats_core::testing::{self, TestDatabase};
 use jiff::{SignedDuration, Timestamp};
 use sqlx::{PgPool, Postgres, Transaction};
@@ -760,4 +768,395 @@ async fn a_task_of_another_organization_reads_and_changes_nothing() {
         .await
         .expect("purge");
     assert_eq!(w.profiles().await, 1);
+}
+
+impl World {
+    async fn execute(&self, sql: &'static str) {
+        let mut tx = self.raw().await;
+        sqlx::query(sql).execute(&mut *tx).await.expect(sql);
+        tx.commit().await.expect("commit");
+    }
+
+    /// The parse the profile is built from.
+    async fn indexed_parse(&self) -> Uuid {
+        self.single_id("SELECT resume_parse_id FROM talent_profiles")
+            .await
+    }
+
+    /// Changes the candidate as `change` says, then commits or rolls back.
+    async fn update_candidate(&self, change: fn(&mut ValidCandidate), commit: bool) {
+        let mut tx = testing::tenant_tx(&self.pool, self.org).await;
+        let found = repo::candidates::get_for_update(&mut tx, self.unit, self.candidate)
+            .await
+            .expect("read")
+            .expect("the candidate");
+        let mut valid = ValidCandidate {
+            full_name: found.full_name.clone().expect("a name"),
+            email: found.email.clone(),
+            phone: found.phone.clone(),
+            tax_id: None,
+            linkedin_url: found.linkedin_url.clone(),
+            postal_code: found.postal_code.clone(),
+            country: found.country,
+            locale: found.locale,
+        };
+        change(&mut valid);
+        repo::candidates::update(
+            &mut tx,
+            &testing::digest_keys(),
+            self.unit,
+            self.candidate,
+            &valid,
+            self.clock.now(),
+            self.clock.now() + SignedDuration::from_hours(24),
+        )
+        .await
+        .expect("update")
+        .expect("the candidate");
+        if commit {
+            tx.commit().await.expect("commit");
+        } else {
+            drop(tx);
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_latest_succeeded_parse_by_receipt_is_indexed() {
+    let w = world().await;
+    w.join_pool().await;
+    w.refresh().await;
+    let first = w.indexed_parse().await;
+    let grant = w
+        .single_id("SELECT consent_grant_id FROM resume_parses")
+        .await;
+
+    for status in ["pending", "failed"] {
+        let newer = w.insert_parse(grant, PARSED).await;
+        let mut tx = w.raw().await;
+        sqlx::query(
+            "UPDATE resume_parses SET status = $2, parsed_profile_json = NULL,
+                 failure_code = CASE WHEN $2 = 'failed' THEN 'provider_error' END
+             WHERE id = $1",
+        )
+        .bind(newer)
+        .bind(status)
+        .execute(&mut *tx)
+        .await
+        .expect(status);
+        tx.commit().await.expect("commit");
+        w.refresh().await;
+        assert_eq!(w.indexed_parse().await, first, "a newer {status} parse");
+    }
+    // Created later, received earlier.
+    let older = w.insert_parse(grant, PARSED).await;
+    let mut tx = w.raw().await;
+    sqlx::query("UPDATE resume_parses SET received_on = '2026-06-01' WHERE id = $1")
+        .bind(older)
+        .execute(&mut *tx)
+        .await
+        .expect("an older receipt");
+    tx.commit().await.expect("commit");
+    w.refresh().await;
+    assert_eq!(w.indexed_parse().await, first);
+
+    w.execute(
+        "UPDATE resume_parses SET status = 'failed', parsed_profile_json = NULL,
+             failure_code = 'provider_error'",
+    )
+    .await;
+    w.refresh().await;
+    assert_eq!((w.profiles().await, w.embeddings().await), (0, 0));
+}
+
+#[tokio::test]
+async fn a_key_change_enqueues_a_refresh() {
+    let w = world().await;
+    let refreshes = w.tasks(REFRESH_QUEUE).await;
+    let keys = testing::digest_keys();
+    let queue = RecordingResumeQueue::default();
+    let mut tx = testing::tenant_tx(&w.pool, w.org).await;
+    repo::candidates::get_for_update(&mut tx, w.unit, w.candidate)
+        .await
+        .expect("lock");
+
+    Hooks {
+        keys: &keys,
+        queue: &queue,
+    }
+    .key_changed(&mut tx, w.unit, w.candidate, w.clock.now())
+    .await
+    .expect("the hook");
+    tx.commit().await.expect("commit");
+
+    assert_eq!(w.tasks(REFRESH_QUEUE).await, refreshes + 1);
+}
+
+#[tokio::test]
+async fn a_provider_error_after_dispatch_leaves_one_record_and_no_embedding() {
+    let w = world().await;
+    w.join_pool().await;
+    w.fake.script_embed_failure(LlmError::AuthenticationFailed);
+
+    w.refresh().await;
+
+    assert_eq!((w.profiles().await, w.embeddings().await), (1, 0));
+    assert_eq!(
+        w.count("SELECT count(*) FROM audit_logs WHERE action = 'ai.failed_after_call'")
+            .await,
+        1
+    );
+}
+
+#[tokio::test]
+async fn a_commit_that_fails_once_keeps_the_call_and_its_one_outcome() {
+    let w = world().await;
+    w.join_pool().await;
+    // A sequence is not rolled back, so only the first insert is refused.
+    for statement in [
+        "CREATE SEQUENCE refused_once",
+        "CREATE FUNCTION refuse_once() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$
+         BEGIN
+             IF nextval('refused_once') = 1 THEN RAISE EXCEPTION 'refused'; END IF;
+             RETURN NEW;
+         END $$",
+        "CREATE TRIGGER refuse_once BEFORE INSERT ON talent_profiles
+         FOR EACH ROW EXECUTE FUNCTION refuse_once()",
+    ] {
+        sqlx::query(statement)
+            .execute(&w.pool)
+            .await
+            .expect(statement);
+    }
+
+    w.refresh().await;
+
+    assert_eq!(w.fake.embed_requests().len(), 1);
+    assert_eq!((w.profiles().await, w.embeddings().await), (1, 1));
+    assert_eq!(
+        w.count("SELECT count(*) FROM ai_call_finalizations").await,
+        1
+    );
+    assert_eq!(
+        w.count("SELECT count(*) FROM ai_scoring_audit_logs").await,
+        1
+    );
+}
+
+/// The candidate's own postal code, with no country of their own, and then the resume's.
+#[tokio::test]
+async fn a_postal_code_without_a_country_is_read_in_the_units_country() {
+    let mut w = world().await;
+    let unit_country = {
+        let mut tx = w.raw().await;
+        sqlx::query_scalar::<_, String>("SELECT country_code FROM business_units WHERE id = $1")
+            .bind(w.unit.as_uuid())
+            .fetch_one(&mut *tx)
+            .await
+            .expect("the unit")
+    };
+    let rows = [("10001", "1.5"), ("20002", "2.5")]
+        .map(|(code, latitude)| {
+            format!("{unit_country}\t{code}\ta\tb\tc\td\te\tf\tg\t{latitude}\t3.0\n")
+        })
+        .concat();
+    w.jobs.geocoder = Arc::new(TsvPostalGeocoder::read(rows.as_bytes()).expect("rows"));
+    w.execute(
+        r#"UPDATE resume_parses SET parsed_profile_json =
+               jsonb_set(parsed_profile_json, '{location}', '{"postal_code":"20002"}')"#,
+    )
+    .await;
+    w.execute("UPDATE candidates SET country_code = NULL, postal_code = '10001'")
+        .await;
+    w.join_pool().await;
+
+    w.refresh().await;
+    assert_eq!(
+        w.count(
+            "SELECT count(*) FROM talent_profiles
+             WHERE latitude = 1.5 AND location_source = 'candidate' AND country_code IS NULL"
+        )
+        .await,
+        1
+    );
+
+    w.execute("UPDATE candidates SET postal_code = NULL").await;
+    w.refresh().await;
+    assert_eq!(
+        w.count(
+            "SELECT count(*) FROM talent_profiles
+             WHERE latitude = 2.5 AND location_source = 'resume'"
+        )
+        .await,
+        1
+    );
+}
+
+#[tokio::test]
+async fn a_change_of_location_or_locale_enqueues_a_refresh_on_commit_only() {
+    let w = world().await;
+    let changes: [fn(&mut ValidCandidate); 3] = [
+        |c| c.country = CountryCode::parse("BR"),
+        |c| c.postal_code = Some("01310100".to_owned()),
+        |c| c.locale = NoticeLocale::PtBr,
+    ];
+    for change in changes {
+        let refreshes = w.tasks(REFRESH_QUEUE).await;
+        w.update_candidate(change, false).await;
+        assert_eq!(w.tasks(REFRESH_QUEUE).await, refreshes, "rolled back");
+        w.update_candidate(change, true).await;
+        assert_eq!(w.tasks(REFRESH_QUEUE).await, refreshes + 1);
+    }
+    let refreshes = w.tasks(REFRESH_QUEUE).await;
+    w.update_candidate(|c| c.full_name = "Ana S.".to_owned(), true)
+        .await;
+    assert_eq!(w.tasks(REFRESH_QUEUE).await, refreshes);
+}
+
+#[tokio::test]
+async fn an_expired_ledger_row_enqueues_a_purge_on_commit_only() {
+    let w = world().await;
+    w.join_pool().await;
+    let purges = w.tasks(PURGE_QUEUE).await;
+    for commit in [false, true] {
+        let mut tx = testing::tenant_tx(&w.pool, w.org).await;
+        repo::candidates::get_for_update(&mut tx, w.unit, w.candidate)
+            .await
+            .expect("lock");
+        let mut record =
+            repo::privacy_consents::latest(&mut tx, w.unit, w.candidate, Purpose::TalentPool)
+                .await
+                .expect("read")
+                .expect("a grant");
+        record.id = ats_core::ids::ConsentId::new();
+        record.action = ConsentAction::Expired;
+        record.evidence_message_id = None;
+        record.expires_at = None;
+        record.occurred_at = w.clock.now() + SignedDuration::from_secs(1);
+        repo::privacy_consents::append(&mut tx, &record)
+            .await
+            .expect("expire");
+        if commit {
+            tx.commit().await.expect("commit");
+        } else {
+            drop(tx);
+        }
+        assert_eq!(w.tasks(PURGE_QUEUE).await, purges + i64::from(commit));
+    }
+}
+
+#[tokio::test]
+async fn a_scheduled_erasure_enqueues_a_purge_on_commit_only() {
+    let w = world().await;
+    let request = Uuid::new_v4();
+    let mut tx = w.raw().await;
+    sqlx::query(
+        "INSERT INTO privacy_requests (id, organization_id, business_unit_id, candidate_id,
+             kind, status, requested_by, due_at, created_at)
+         VALUES ($1, $2, $3, $4, 'erasure', 'open', 'candidate', now(), now())",
+    )
+    .bind(request)
+    .bind(w.org.as_uuid())
+    .bind(w.unit.as_uuid())
+    .bind(w.candidate.as_uuid())
+    .execute(&mut *tx)
+    .await
+    .expect("an erasure request");
+    tx.commit().await.expect("commit");
+
+    for commit in [false, true] {
+        let mut tx = testing::tenant_tx(&w.pool, w.org).await;
+        repo::privacy_requests::schedule_erasure(&mut tx, w.unit, request, w.clock.now())
+            .await
+            .expect("schedule")
+            .expect("an open request");
+        if commit {
+            tx.commit().await.expect("commit");
+        } else {
+            drop(tx);
+        }
+        assert_eq!(w.tasks(PURGE_QUEUE).await, i64::from(commit));
+    }
+}
+
+/// More candidates than one batch: the enqueue rate, the second batch and a lost task.
+#[tokio::test]
+async fn a_backfill_enqueues_one_batch_at_a_time_and_resumes_a_stale_claim() {
+    let mut w = world().await;
+    let grant = w
+        .single_id("SELECT consent_grant_id FROM resume_parses")
+        .await;
+    w.join_pool().await;
+    let extra = BACKFILL_BATCH + 4;
+    for n in 0..extra {
+        w.candidate = testing::insert_candidate(
+            &w.pool,
+            w.org,
+            w.unit,
+            w.owner,
+            "Bulk",
+            &format!("bulk{n}@acme.test"),
+            start(),
+        )
+        .await;
+        w.insert_parse(grant, PARSED).await;
+        w.join_pool().await;
+    }
+    let pool_size = extra + 1;
+    assert_eq!(w.jobs.start_backfills().await.expect("start"), 1);
+    let (refreshes, batches) = (w.tasks(REFRESH_QUEUE).await, w.tasks(BACKFILL_QUEUE).await);
+
+    w.backfill().await;
+    // Delivered twice.
+    w.backfill().await;
+
+    assert_eq!(w.tasks(REFRESH_QUEUE).await, refreshes + BACKFILL_BATCH);
+    assert_eq!(w.tasks(BACKFILL_QUEUE).await, batches + 1);
+    let delayed: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM underway.task
+         WHERE task_queue_name = $1 AND delay = make_interval(secs => $2)",
+    )
+    .bind(BACKFILL_QUEUE)
+    .bind(BACKFILL_DELAY.as_secs_f64())
+    .fetch_one(&w.pool)
+    .await
+    .expect("the delay");
+    assert_eq!(delayed, 1);
+    let cursor = w.single_id("SELECT cursor FROM talent_index_state").await;
+
+    // The next batch's task is lost: a day later the claim starts again from its cursor.
+    w.clock.advance(Duration::from_secs(25 * 3600));
+    assert_eq!(w.jobs.start_backfills().await.expect("start again"), 1);
+    let resumed: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM underway.task
+         WHERE task_queue_name = $1 AND input #>> '{step_input,after}' = $2",
+    )
+    .bind(BACKFILL_QUEUE)
+    .bind(cursor.to_string())
+    .fetch_one(&w.pool)
+    .await
+    .expect("the input");
+    assert_eq!(resumed, 2, "the lost batch and its replacement");
+
+    let refreshes = w.tasks(REFRESH_QUEUE).await;
+    w.jobs
+        .backfill(BackfillInput {
+            organization_id: w.org.as_uuid(),
+            index_version: INDEX_VERSION,
+            after: Some(cursor),
+        })
+        .await
+        .expect("the last batch");
+    assert_eq!(
+        w.tasks(REFRESH_QUEUE).await,
+        refreshes + pool_size - BACKFILL_BATCH
+    );
+    assert_eq!(
+        w.count(
+            "SELECT count(*) FROM talent_index_state
+             WHERE index_version = claimed_version AND backfilled_at IS NOT NULL"
+        )
+        .await,
+        1
+    );
 }

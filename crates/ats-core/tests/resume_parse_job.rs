@@ -304,8 +304,14 @@ async fn a_parse_waits_for_consent_and_a_grant_runs_it() {
 
     let queued = f.granted().await;
     assert_eq!(queued.len(), 1);
+    let talent_refreshes = "SELECT count(*) FROM underway.task
+         WHERE task_queue_name = 'talent.refresh_profile'";
+    let before: i64 = f.sql(talent_refreshes).await;
     f.jobs.parse(queued[0]).await.expect("the job");
     assert_eq!(f.status().await, "succeeded");
+    // A parse that succeeds refreshes the talent profile; a finalization that rolls back does
+    // not, since the task is inserted in its transaction.
+    assert_eq!(f.sql::<i64>(talent_refreshes).await, before + 1);
     let requests = f.fake.requests();
     assert_eq!(requests.len(), 1);
     assert!(requests[0].content.contains("untrusted_candidate_data"));
@@ -535,9 +541,14 @@ async fn a_finalization_that_fails_is_retried_without_a_second_call() {
     ] {
         sqlx::query(statement).execute(&f.pool).await.unwrap();
     }
+    let talent_refreshes =
+        "SELECT count(*) FROM underway.task WHERE task_queue_name = 'talent.refresh_profile'";
+    let before: i64 = f.sql(talent_refreshes).await;
     f.jobs.parse(queued[0]).await.expect("the job");
     assert_eq!(f.status().await, "succeeded");
     assert_eq!(f.fake.requests().len(), 1);
+    // The refused attempt's task rolled back with it.
+    assert_eq!(f.sql::<i64>(talent_refreshes).await, before + 1);
     let rows: i64 = f.sql("SELECT count(*) FROM ai_scoring_audit_logs").await;
     assert_eq!(rows, 1);
 }

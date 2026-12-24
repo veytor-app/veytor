@@ -63,7 +63,7 @@ pub fn profile(parse: &ParsedProfile, source_text: &str, received: Month) -> Pro
         .flat_map(|field| contacts(field).into_iter().flat_map(|c| c.fragments))
         .collect();
     let clean = |field: &str| {
-        let ranges: Vec<_> = contacts(field).into_iter().map(|c| c.range).collect();
+        let ranges = merged(contacts(field).into_iter().map(|c| c.range).collect());
         without_numbers(&without_fragments(&without(field, &ranges), &fragments))
             .trim()
             .to_owned()
@@ -126,70 +126,125 @@ struct Contact {
     fragments: Vec<String>,
 }
 
-/// The contacts of a canonical text, in order. Phones and tax IDs are number runs, which the
-/// sanitized profile removes whole.
+/// The contacts of a canonical text. Emails and LinkedIn URLs are found independently anywhere
+/// in the text, so contacts glued to each other are all found, and their ranges may overlap.
+/// Phones and tax IDs are number runs, which the sanitized profile removes whole.
 fn contacts(text: &str) -> Vec<Contact> {
-    let mut found = Vec::new();
-    for (start, word) in words(text) {
-        let lower = word.to_ascii_lowercase();
-        if let Some(at) = lower.find("linkedin.com/") {
-            // The host's own start: a scheme and subdomains, but not a label glued before.
-            let from = lower[..at]
-                .rfind(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '/' | ':')))
-                .map_or(0, |i| {
-                    i + lower[i..].chars().next().map_or(1, char::len_utf8)
-                });
-            let url = word[from..].trim_end_matches(|c: char| !c.is_alphanumeric() && c != '/');
-            let with_scheme = if url.contains("://") {
-                url.to_owned()
-            } else {
-                format!("https://{url}")
-            };
-            if let Ok(canonical) = normalize_linkedin_url(&with_scheme) {
-                let slug = canonical.rsplit('/').next().unwrap_or_default().to_owned();
-                // The slug as written too, which a percent-encoded URL spells differently.
-                let written = url
-                    .split(['?', '#'])
-                    .next()
-                    .unwrap_or_default()
-                    .split('/')
-                    .skip_while(|segment| !segment.eq_ignore_ascii_case("in"))
-                    .nth(1)
-                    .unwrap_or_default();
-                found.push(Contact {
-                    range: start + from..start + from + url.len(),
-                    fragments: [slug.as_str(), written].into_iter().map(fold).collect(),
-                });
-            }
-        } else if word.contains('@') {
-            let email = |c: char| c.is_alphanumeric() || "@._%+-".contains(c);
-            let mut from = 0;
-            for part in word.split_inclusive(|c| !email(c)) {
-                let address = part.trim_matches(|c: char| !c.is_alphanumeric());
-                if normalize_email(address).is_some()
-                    && let Some((local, _)) = address.split_once('@')
-                {
-                    let offset = from + part.find(address).unwrap_or_default();
-                    let base = local.split('+').next().unwrap_or_default();
-                    found.push(Contact {
-                        range: start + offset..start + offset + address.len(),
-                        fragments: [local, base].into_iter().map(fold).collect(),
-                    });
-                }
-                from += part.len();
-            }
-        }
-    }
+    let mut found = linkedin_urls(text);
+    found.extend(emails(text));
     for contact in &mut found {
         contact.fragments.retain(|f| f.chars().count() >= 2);
     }
     found
 }
 
-/// The whitespace-separated words of `text` with their byte offsets.
-fn words(text: &str) -> impl Iterator<Item = (usize, &str)> {
-    text.split_whitespace()
-        .map(|word| (word.as_ptr() as usize - text.as_ptr() as usize, word))
+/// The length of the longest start of `text` whose characters all satisfy `keep`.
+fn leading_len(text: &str, keep: impl Fn(char) -> bool) -> usize {
+    text.find(|c| !keep(c)).unwrap_or(text.len())
+}
+
+/// Where the longest end of `text` whose characters all satisfy `keep` begins.
+fn trailing_start(text: &str, keep: impl Fn(char) -> bool) -> usize {
+    text.char_indices()
+        .rev()
+        .take_while(|(_, c)| keep(*c))
+        .last()
+        .map_or(text.len(), |(at, _)| at)
+}
+
+/// A character a LinkedIn profile handle can hold, percent-encoded or not.
+fn in_handle(c: char) -> bool {
+    c.is_alphanumeric() || matches!(c, '-' | '_' | '%')
+}
+
+fn linkedin_urls(text: &str) -> Vec<Contact> {
+    const HOST: &str = "linkedin.com/";
+    let lower = text.to_ascii_lowercase();
+    let mut found = Vec::new();
+    for (at, _) in lower.match_indices(HOST) {
+        // The host's own start: subdomains and a scheme, but not a label glued before.
+        let mut from = trailing_start(&text[..at], |c| {
+            c.is_ascii_alphanumeric() || matches!(c, '.' | '-')
+        });
+        if let Some(scheme) = text[..from].strip_suffix("://") {
+            from = trailing_start(scheme, |c| c.is_ascii_alphabetic());
+        }
+        let path_from = at + HOST.len();
+        let mut end = path_from
+            + leading_len(&text[path_from..], |c| {
+                in_handle(c) || matches!(c, '/' | '.')
+            });
+        if text[end..].starts_with(['?', '#']) {
+            end += leading_len(&text[end..], |c| {
+                !c.is_whitespace() && !",;|<>()\"'".contains(c)
+            });
+        }
+        let url = text[from..end].trim_end_matches(|c: char| !c.is_alphanumeric() && c != '/');
+        let written = text[path_from..end]
+            .split(['?', '#'])
+            .next()
+            .unwrap_or_default()
+            .split('/')
+            .skip_while(|segment| !segment.eq_ignore_ascii_case("in"))
+            .nth(1)
+            .map(|segment| &segment[..leading_len(segment, in_handle)])
+            .filter(|handle| !handle.is_empty());
+        let with_scheme = if url.contains("://") {
+            url.to_owned()
+        } else {
+            format!("https://{url}")
+        };
+        let canonical = normalize_linkedin_url(&with_scheme).ok();
+        // A profile URL goes with its handle even when it does not normalize.
+        if written.is_none() && canonical.is_none() {
+            continue;
+        }
+        // The slug as written too, which a percent-encoded URL spells differently.
+        let slug = canonical.as_deref().and_then(|url| url.rsplit('/').next());
+        found.push(Contact {
+            range: from..from + url.len(),
+            fragments: slug.into_iter().chain(written).map(fold).collect(),
+        });
+    }
+    found
+}
+
+fn emails(text: &str) -> Vec<Contact> {
+    let mut found = Vec::new();
+    for (at, _) in text.match_indices('@') {
+        let from = trailing_start(&text[..at], |c| c.is_alphanumeric() || "._%+-".contains(c));
+        let end = at
+            + 1
+            + leading_len(&text[at + 1..], |c| {
+                c.is_alphanumeric() || matches!(c, '.' | '-')
+            });
+        let part = &text[from..end];
+        let address = part.trim_matches(|c: char| !c.is_alphanumeric());
+        if normalize_email(address).is_some()
+            && let Some((local, _)) = address.split_once('@')
+        {
+            let start = from + part.find(address).unwrap_or_default();
+            let base = local.split('+').next().unwrap_or_default();
+            found.push(Contact {
+                range: start..start + address.len(),
+                fragments: [local, base].into_iter().map(fold).collect(),
+            });
+        }
+    }
+    found
+}
+
+/// The ranges in order, with those that overlap joined.
+fn merged(mut ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
+    ranges.sort_by_key(|range| range.start);
+    let mut out: Vec<Range<usize>> = Vec::with_capacity(ranges.len());
+    for range in ranges {
+        match out.last_mut() {
+            Some(last) if range.start < last.end => last.end = last.end.max(range.end),
+            _ => out.push(range),
+        }
+    }
+    out
 }
 
 /// A contact fragment as it is compared: case-folded, with its separators ignored.
@@ -306,6 +361,34 @@ mod tests {
         );
         assert_eq!(inputs.skills, "janeqcandidates");
         assert_eq!(inputs.titles, "Sample");
+    }
+
+    #[test]
+    fn contacts_glued_to_each_other_all_go() {
+        const EMAIL: &str = "jane@example.test";
+        const URL: &str = "linkedin.com/in/janeq";
+        let mut texts = vec![
+            format!("{URL}/details/experience"),
+            format!("https://www.{URL}/details/experience?x=1"),
+            "linkedin.com/in/janeq.sample!x".to_owned(),
+            format!("{EMAIL}{URL}"),
+        ];
+        for glue in ["|", ",", ";", "/"] {
+            texts.push(format!("{EMAIL}{glue}{URL}"));
+            texts.push(format!("{URL}{glue}{EMAIL}"));
+        }
+        for contact in texts {
+            let text = format!("Rust {contact} engineer");
+            for inputs in [
+                profile(&parse("Java", "Lead", "Acme"), &text, received()),
+                profile(&parse(&text, "Lead", "Acme"), "", received()),
+            ] {
+                let out = all(&inputs).to_lowercase();
+                for part in ["jane", "linkedin", "example"] {
+                    assert!(!out.contains(part), "{part} of {contact} in {out:?}");
+                }
+            }
+        }
     }
 
     #[test]
