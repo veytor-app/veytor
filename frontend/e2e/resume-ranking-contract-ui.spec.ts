@@ -169,3 +169,27 @@ scenario("reads a pending ranking again without extending the session", async ({
   await expect(page.getByTestId("matches-pending")).toHaveCount(0, { timeout: 15_000 });
   expect(marks).toEqual([undefined, "1", "1"]);
 });
+
+scenario("fails a save while offline and reads nothing unmarked on focus", async ({ page, context, appLocale }) => {
+  await openMatches(page, appLocale);
+  const reads: { path: string; mark: string | undefined }[] = [];
+  page.on("request", (request) => {
+    const { pathname } = new URL(request.url());
+    if (request.method() === "GET" && pathname.startsWith("/v1/"))
+      reads.push({ path: pathname, mark: request.headers()["x-talvoro-background"] });
+  });
+  const ranked = page.waitForRequest((request) => new URL(request.url()).pathname.endsWith(rankingPath));
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  await ranked;
+  expect(reads.filter((read) => read.path.endsWith(`/jobs/${ids.job}`))).toEqual([]);
+  expect(reads.find((read) => read.path.endsWith(rankingPath))?.mark).toBe("1");
+
+  await page.route(
+    ({ pathname }) => pathname.endsWith(`/jobs/${ids.job}/match-settings`),
+    (route) => (route.request().method() === "PUT" ? route.abort() : route.fallback()),
+  );
+  await page.getByTestId("match-recency").fill("24");
+  await context.setOffline(true);
+  await page.getByTestId("match-settings-save").click();
+  await expect(page.getByTestId("match-settings-error")).toBeVisible();
+});
