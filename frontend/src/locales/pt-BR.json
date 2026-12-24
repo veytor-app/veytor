@@ -1350,6 +1350,7 @@
         "candidate_erased": "Os dados da pessoa candidata foram apagados.",
         "no_email": "A pessoa candidata não tem e-mail.",
         "no_recipient": "O destinatário não pode mais ler esta candidatura.",
+        "shared_record": "Não enviado: a proposta foi assinada por um link compartilhado.",
         "send_failed": "Não foi possível enviar o e-mail."
       }
     },

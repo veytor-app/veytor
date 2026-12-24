@@ -1350,6 +1350,7 @@
         "candidate_erased": "The candidate's data was erased.",
         "no_email": "The candidate has no email address.",
         "no_recipient": "The recipient can no longer read this application.",
+        "shared_record": "Not sent: the offer was signed through a shared link.",
         "send_failed": "The email could not be sent."
       }
     },
