@@ -850,7 +850,11 @@ fn a_part_is_found_whatever_the_case_of_its_name() {
         ]);
         // `package` adds its own relationships part only under the exact name.
         let bytes = without_part(&bytes, "word/_rels/document.xml.rels");
-        assert_eq!(docx::extract(&bytes).unwrap().source_text, "Seen", "{target}");
+        assert_eq!(
+            docx::extract(&bytes).unwrap().source_text,
+            "Seen",
+            "{target}"
+        );
     }
     for kind in ["styles", "theme", "settings", "fontTable"] {
         let part_rels = relationships(&[(kind, "absent.xml", "")]);
@@ -920,12 +924,18 @@ fn a_wrapped_shape_still_lies_over_and_under_a_text_box() {
     let boxed = |shape: &str, order: u32| {
         let shape = anchored(0, (1000, 4000), (8000, 3000), shape)
             .replace("wrapNone", "wrapSquare")
-            .replace(r#"relativeHeight="1""#, &format!(r#"relativeHeight="{order}""#));
+            .replace(
+                r#"relativeHeight="1""#,
+                &format!(r#"relativeHeight="{order}""#),
+            );
         paragraph(&(run("", "Seen") + &shape + &front_box(5, "", "Boxed")))
     };
     let picture = r#"<pic:pic><pic:blipFill/></pic:pic>"#;
     assert_eq!(source_text(&boxed(picture, 9)), "Seen");
-    assert_eq!(source_text(&boxed(&rectangle("101010", 100_000), 1)), "Seen\nBoxed");
+    assert_eq!(
+        source_text(&boxed(&rectangle("101010", 100_000), 1)),
+        "Seen\nBoxed"
+    );
 }
 
 /// A box behind the text is covered by the shapes behind the text that lie above it.
@@ -966,8 +976,14 @@ fn a_table_style_formats_the_runs_of_its_cells() {
         r#"<w:color w:val="FFFFFF"/>"#,
         r#"<w:sz w:val="2"/>"#,
     ] {
-        assert_eq!(table(&format!("<w:rPr>{properties}</w:rPr>"), ""), "After", "{properties}");
-        let header = format!(r#"<w:tblStylePr w:type="firstRow"><w:rPr>{properties}</w:rPr></w:tblStylePr>"#);
+        assert_eq!(
+            table(&format!("<w:rPr>{properties}</w:rPr>"), ""),
+            "After",
+            "{properties}"
+        );
+        let header = format!(
+            r#"<w:tblStylePr w:type="firstRow"><w:rPr>{properties}</w:rPr></w:tblStylePr>"#
+        );
         assert_eq!(table(&header, ""), "Body\nAfter", "{properties}");
     }
     // The paragraph style wins over the table style.

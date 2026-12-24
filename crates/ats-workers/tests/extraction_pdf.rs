@@ -853,3 +853,166 @@ fn a_crop_box_does_not_reach_past_the_page() {
     let extraction = pdf::extract(&save(document)).unwrap();
     assert_eq!(extraction.source_text, "Seen");
 }
+
+#[test]
+fn a_crop_box_off_the_page_shows_the_whole_page() {
+    let content = format!("{SEEN}BT /F1 12 Tf 650 600 Td (Secret) Tj ET");
+    let mut document = Document::load_mem(&self::document(&[&content], states)).unwrap();
+    let page = document.get_pages()[&1];
+    document.get_dictionary_mut(page).unwrap().set(
+        "CropBox",
+        vec![700.into(), 0.into(), 800.into(), 792.into()],
+    );
+    let extraction = pdf::extract(&save(document)).unwrap();
+    assert_eq!(extraction.source_text, "Seen");
+    assert_eq!(extraction.hidden_text, "Secret");
+}
+
+#[test]
+fn a_dashed_stroke_covers_nothing() {
+    let content = format!("q {SECRET} Q [3 3] 0 d 1 G 30 w 60 604 m 200 604 l S");
+    let extraction = pdf::extract(&document(&[&content], states)).unwrap();
+    assert_eq!(extraction.source_text, "Secret");
+    assert_eq!(
+        extraction.unchecked,
+        [(1, HiddenTextLimit::NonUniformBackground)]
+    );
+}
+
+/// Type 3 fonts that declare a huge box, and what each of their glyphs really paints: `/Tall`
+/// a full letter, `/Speck` a mark of 10 units, `/Bitmap` an inline image, `/Picture` an image
+/// `XObject` and `/Nested` a form.
+fn type3(document: &mut Document) -> lopdf::Dictionary {
+    let image = document.add_object(Stream::new(
+        dictionary! {
+            "Type" => "XObject", "Subtype" => "Image", "Width" => 1, "Height" => 1,
+            "ColorSpace" => "DeviceGray", "BitsPerComponent" => 8,
+        },
+        vec![0],
+    ));
+    let form = document.add_object(Stream::new(
+        dictionary! { "Type" => "XObject", "Subtype" => "Form" },
+        b"0 0 500 700 re f".to_vec(),
+    ));
+    let fonts: Vec<(&str, lopdf::Dictionary)> = [
+        ("Tall", "0 0 500 700 re f"),
+        ("Speck", "0 0 500 10 re f"),
+        (
+            "Bitmap",
+            "q 500 0 0 700 0 0 cm BI /W 1 /H 1 /CS /G /BPC 8 ID \0 EI Q",
+        ),
+        ("Picture", "q 500 0 0 700 0 0 cm /Dot Do Q"),
+        ("Nested", "/Shape Do"),
+    ]
+    .into_iter()
+    .map(|(name, procedure)| {
+        let procedure =
+            document.add_object(Stream::new(dictionary! {}, procedure.as_bytes().to_vec()));
+        let font = dictionary! {
+            "Type" => "Font", "Subtype" => "Type3",
+            "FontBBox" => vec![0.into(), 0.into(), 1000.into(), 100_000.into()],
+            "FontMatrix" => vec![Object::Real(0.001), 0.into(), 0.into(), Object::Real(0.001),
+                0.into(), 0.into()],
+            "Encoding" => dictionary! { "Differences" => vec![97.into(), "a".into()] },
+            "CharProcs" => dictionary! { "a" => procedure },
+            "Resources" => dictionary! { "XObject" => dictionary! {
+                "Dot" => image, "Shape" => form,
+            } },
+        };
+        (name, font)
+    })
+    .collect();
+    let mut named = lopdf::Dictionary::new();
+    for (name, font) in fonts {
+        named.set(name, document.add_object(font));
+    }
+    dictionary! { "Font" => named }
+}
+
+#[test]
+fn a_type3_glyph_is_as_high_as_what_it_paints() {
+    let read = |font: &str, size: &str| {
+        let content = format!("{SEEN}BT /{font} {size} Tf 72 600 Td (a) Tj ET");
+        let extraction = pdf::extract(&document(&[&content], type3)).unwrap();
+        let limits: Vec<_> = extraction
+            .unchecked
+            .iter()
+            .map(|(_, limit)| *limit)
+            .collect();
+        (extraction.source_text, limits)
+    };
+    let kept = ("Seen\na".to_owned(), vec![]);
+    let hidden = ("Seen".to_owned(), vec![]);
+    for font in ["Tall", "Bitmap", "Picture"] {
+        assert_eq!(read(font, "12"), kept, "{font}");
+        assert_eq!(read(font, "0.1"), hidden, "{font}");
+    }
+    assert_eq!(read("Speck", "12"), hidden);
+    assert_eq!(
+        read("Nested", "12"),
+        ("Seen\na".to_owned(), vec![HiddenTextLimit::Type3NoPaint])
+    );
+}
+
+/// More values that may be indirect: the kind of an `XObject`, a width, a glyph name, and the
+/// parts of a colour space.
+fn more_indirect(document: &mut Document) -> lopdf::Dictionary {
+    let kind = document.add_object(Object::Name(b"Image".to_vec()));
+    let image = document.add_object(Stream::new(
+        dictionary! {
+            "Type" => "XObject", "Subtype" => kind, "Width" => 1, "Height" => 1,
+            "ColorSpace" => "DeviceGray", "BitsPerComponent" => 8,
+        },
+        vec![255],
+    ));
+    let wide = document.add_object(Object::Integer(50_000));
+    let map = to_unicode_of(document, "<0001> <0041> <0002> <0042>");
+    let descendant = document.add_object(dictionary! {
+        "Type" => "Font", "Subtype" => "CIDFontType2", "BaseFont" => "Test",
+        "W" => vec![1.into(), Object::Array(vec![wide.into(), 500.into()])],
+    });
+    let composite = document.add_object(dictionary! {
+        "Type" => "Font", "Subtype" => "Type0", "BaseFont" => "Test",
+        "Encoding" => "Identity-H", "DescendantFonts" => vec![descendant.into()],
+        "ToUnicode" => map,
+    });
+    let glyph = document.add_object(Object::Name(b"Z".to_vec()));
+    let map = to_unicode_of(document, "<61> <0061>");
+    let renamed = document.add_object(dictionary! {
+        "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica",
+        "Encoding" => dictionary! { "Differences" => vec![97.into(), glyph.into()] },
+        "ToUnicode" => map,
+    });
+    let family = document.add_object(Object::Name(b"ICCBased".to_vec()));
+    let components = document.add_object(Object::Integer(1));
+    let profile = document.add_object(Stream::new(dictionary! { "N" => components }, Vec::new()));
+    dictionary! {
+        "Font" => dictionary! { "Wide" => composite, "Renamed" => renamed },
+        "XObject" => dictionary! { "Cover" => image },
+        "ColorSpace" => dictionary! { "Grey" => vec![family.into(), profile.into()] },
+    }
+}
+
+fn to_unicode_of(document: &mut Document, pairs: &str) -> lopdf::ObjectId {
+    let map = format!("2 beginbfchar {pairs} endbfchar");
+    document.add_object(Stream::new(dictionary! {}, map.into_bytes()))
+}
+
+#[test]
+fn indirect_kinds_widths_names_and_colour_spaces_are_followed() {
+    let read = |content: &str| pdf::extract(&document(&[content], more_indirect)).unwrap();
+    let covered = read(&format!(
+        "{SEEN}q {SECRET} Q q 100 0 0 30 60 590 cm /Cover Do Q"
+    ));
+    assert_eq!(covered.hidden_text, "Secret");
+    // The first glyph is so wide that the second falls off the page.
+    let wide = read(&format!("{SEEN}BT /Wide 12 Tf 72 600 Td <00010002> Tj ET"));
+    assert_eq!(
+        (wide.source_text.as_str(), wide.hidden_text.as_str()),
+        ("Seen\nA", "B")
+    );
+    let renamed = read(&format!("{SEEN}BT /Renamed 12 Tf 72 600 Td (a) Tj ET"));
+    assert_eq!(renamed.hidden_text, "a");
+    let white = read(&format!("{SEEN}/Grey cs 1 sc {SECRET}"));
+    assert_eq!(white.hidden_text, "Secret");
+}

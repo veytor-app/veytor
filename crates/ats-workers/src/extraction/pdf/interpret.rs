@@ -57,6 +57,8 @@ pub(super) struct Fill {
     pub(super) color: Option<Rgb>,
     pub(super) alpha: f64,
     pub(super) order: usize,
+    /// A dashed stroke, which what lies under shows through.
+    pub(super) dashed: bool,
     /// Set when how it paints is not judged.
     pub(super) limit: Option<HiddenTextLimit>,
 }
@@ -337,7 +339,8 @@ impl<'a> Reader<'a> {
             .inherited(page, b"MediaBox")
             .and_then(|object| self.rectangle(object))
             .unwrap_or([0.0, 0.0, 612.0, 792.0]);
-        // What is seen of the page is the crop box, as far as it lies on the page.
+        // What is seen of the page is the crop box, as far as it lies on the page. A crop box
+        // that leaves nothing of the page is not applied, as viewers do not apply it.
         let [left, bottom, right, top] = self
             .inherited(page, b"CropBox")
             .and_then(|object| self.rectangle(object))
@@ -349,6 +352,11 @@ impl<'a> Reader<'a> {
                     crop[3].min(media[3]),
                 ]
             });
+        let [left, bottom, right, top] = if left < right && bottom < top {
+            [left, bottom, right, top]
+        } else {
+            media
+        };
         self.crop = Path::of_quad(Matrix::IDENTITY.quad(left, bottom, right, top));
 
         let resources = match self.inherited(page, b"Resources") {
@@ -537,14 +545,20 @@ impl<'a> Reader<'a> {
         };
         match object {
             Object::Name(selected) => by_name(selected),
-            Object::Array(parts) => match parts.first().and_then(name) {
+            Object::Array(parts) => match parts
+                .first()
+                .and_then(|part| resolve(self.document, part))
+                .and_then(name)
+            {
                 Some(b"ICCBased") => {
                     let components = parts
                         .get(1)
                         .and_then(|profile| profile.as_reference().ok())
                         .and_then(|id| self.document.get_object(id).ok())
                         .and_then(|object| object.as_stream().ok())
-                        .and_then(|stream| stream.dict.get(b"N").and_then(Object::as_i64).ok());
+                        .and_then(|stream| stream.dict.get(b"N").ok())
+                        .and_then(|components| resolve(self.document, components))
+                        .and_then(|components| components.as_i64().ok());
                     match components {
                         Some(1) => Space::Gray,
                         Some(3) => Space::Rgb,
@@ -627,7 +641,10 @@ impl<'a> Reader<'a> {
         }
         if let Some(mode) = value(b"BM") {
             let mode = match mode {
-                Object::Array(modes) => modes.first().and_then(name),
+                Object::Array(modes) => modes
+                    .first()
+                    .and_then(|mode| resolve(document, mode))
+                    .and_then(name),
                 mode => name(mode),
             };
             state.blend = !matches!(mode, Some(b"Normal" | b"Compatible"));
@@ -649,6 +666,7 @@ impl<'a> Reader<'a> {
         state: &State,
         (color, alpha): (Option<Rgb>, f64),
         soft_mask: bool,
+        dashed: bool,
     ) -> Result<(), ExtractError> {
         self.drawn += 1;
         if state.concealed {
@@ -673,6 +691,7 @@ impl<'a> Reader<'a> {
             color,
             alpha,
             order: self.order,
+            dashed,
             limit,
         });
         Ok(())
@@ -829,7 +848,13 @@ impl<'a> Reader<'a> {
                     });
                     if !matches!(operator, "S" | "s" | "n") && !painted.0.is_empty() {
                         painted.1 = operator.ends_with('*');
-                        self.fill(painted, &state, (state.fill, state.fill_alpha), false)?;
+                        self.fill(
+                            painted,
+                            &state,
+                            (state.fill, state.fill_alpha),
+                            false,
+                            false,
+                        )?;
                     }
                     if let Some(outline) = outline {
                         if outline.0.is_empty() {
@@ -838,7 +863,8 @@ impl<'a> Reader<'a> {
                         } else {
                             // Dashes are no one colour.
                             let color = state.stroke.filter(|_| !state.dashed);
-                            self.fill(outline, &state, (color, state.stroke_alpha), false)?;
+                            let paint = (color, state.stroke_alpha);
+                            self.fill(outline, &state, paint, false, state.dashed)?;
                         }
                     }
                     if let Some(clip) = clip {
@@ -852,12 +878,12 @@ impl<'a> Reader<'a> {
                 }
                 "sh" => {
                     let area = state.clips.last().unwrap_or(&self.crop).clone();
-                    self.fill(area, &state, (None, state.fill_alpha), false)?;
+                    self.fill(area, &state, (None, state.fill_alpha), false, false)?;
                 }
                 // An inline image.
                 "BI" => {
                     let area = Path::of_quad(state.ctm.quad(0.0, 0.0, 1.0, 1.0));
-                    self.fill(area, &state, (None, state.fill_alpha), false)?;
+                    self.fill(area, &state, (None, state.fill_alpha), false, false)?;
                 }
                 "Do" => {
                     let object = operands
@@ -871,7 +897,7 @@ impl<'a> Reader<'a> {
                     let Some(stream) = stream else {
                         continue;
                     };
-                    match stream.dict.get(b"Subtype").ok().and_then(name) {
+                    match self.get(&stream.dict, b"Subtype").and_then(name) {
                         Some(b"Form") => {
                             self.form(stream, resources, state.clone(), depth + 1)?;
                         }
@@ -880,7 +906,7 @@ impl<'a> Reader<'a> {
                             if !off {
                                 let area = Path::of_quad(state.ctm.quad(0.0, 0.0, 1.0, 1.0));
                                 let masked = stream.dict.has(b"SMask") || stream.dict.has(b"Mask");
-                                self.fill(area, &state, (None, state.fill_alpha), masked)?;
+                                self.fill(area, &state, (None, state.fill_alpha), masked, false)?;
                             }
                         }
                         _ => {}
@@ -1014,7 +1040,7 @@ impl<'a> Reader<'a> {
             // A glyph drawn much smaller than its font's size says is small too.
             let drawn = shape
                 .outline_height
-                .map(|outline| outline * height / X_HEIGHT);
+                .map(|outline| outline * (size * upward).abs() / X_HEIGHT);
             let small = height < MIN_EFFECTIVE_SIZE_PT
                 || drawn.is_some_and(|drawn| drawn < MIN_EFFECTIVE_SIZE_PT);
             let quad = base.quad(

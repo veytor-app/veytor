@@ -94,9 +94,7 @@ impl<'a> Package<'a> {
             .filter(|node| node.attribute("TargetMode") != Some("External"))
             .filter_map(|node| {
                 let full = node.attribute("Type")?;
-                let kind = TYPE_BASES
-                    .iter()
-                    .find_map(|base| full.strip_prefix(base))?;
+                let kind = TYPE_BASES.iter().find_map(|base| full.strip_prefix(base))?;
                 Some(Relationship {
                     kind: kind.to_owned(),
                     // A target that leaves the package names no part, so it is missing.

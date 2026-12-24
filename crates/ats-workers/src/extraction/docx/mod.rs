@@ -68,7 +68,10 @@ pub fn extract(bytes: &[u8]) -> Result<Extraction, ExtractError> {
     // A part the main part names has to be there: without it, hidden text would be kept.
     let mut related_part = |kind| {
         target(&related, kind).map_or(Ok(None), |name| {
-            package.part(name)?.ok_or(ExtractError::Unreadable).map(Some)
+            package
+                .part(name)?
+                .ok_or(ExtractError::Unreadable)
+                .map(Some)
         })
     };
     let styles = related_part("styles")?;
@@ -1366,8 +1369,11 @@ impl Reader<'_> {
                 Some(Fill { color: None, .. }) => Backing::Mixed,
                 None => Backing::None,
             };
-            open.boxes
-                .extend(text_boxes.into_iter().map(|text_box| (text_box, level, fill)));
+            open.boxes.extend(
+                text_boxes
+                    .into_iter()
+                    .map(|text_box| (text_box, level, fill)),
+            );
         }
     }
 }

@@ -4,9 +4,11 @@
 use std::collections::HashMap;
 
 use ats_core::resumes::HiddenTextLimit;
+use lopdf::content::Content;
 use lopdf::{Dictionary, Document, Object, Stream};
 use ttf_parser::{Face, GlyphId, OutlineBuilder, cff};
 
+use super::geometry::{Matrix, Point, curve};
 use super::{Budget, number, resolve};
 use crate::extraction::ExtractError;
 
@@ -50,10 +52,20 @@ pub(super) struct Font {
     cid_to_gid: Option<Vec<u16>>,
     /// The characters each glyph has in the font's own character map.
     characters: HashMap<u16, Vec<char>>,
-    /// Type 3: whether each code's procedure paints.
-    paints: Option<HashMap<u32, bool>>,
+    /// Type 3: what each code's procedure paints.
+    paints: Option<HashMap<u32, Painted>>,
     /// Type 3: how the font's matrix scales the height of its glyphs.
     height_factor: f64,
+}
+
+/// What a Type 3 glyph procedure paints.
+#[derive(Debug, Clone, Copy)]
+enum Painted {
+    Nothing,
+    /// Paths and images, this high over the font size.
+    Height(f64),
+    /// A form, a shading or text, whose paint is not measured.
+    Unchecked,
 }
 
 impl Font {
@@ -117,7 +129,7 @@ impl Font {
         if let Some(descriptor) = &descriptor {
             for key in [b"FontFile2".as_slice(), b"FontFile3"] {
                 if let Some(Object::Stream(file)) = get(descriptor, key) {
-                    font.program = Some(program(budget, &file)?);
+                    font.program = Some(program(document, budget, &file)?);
                 }
             }
         }
@@ -166,8 +178,10 @@ impl Font {
                 break;
             };
             if let Object::Array(list) = second {
-                for (code, width) in (first..).zip(list.iter().filter_map(number)) {
-                    self.widths.insert(code, width / 1000.0);
+                for (code, width) in (first..).zip(list) {
+                    if let Some(width) = resolve(document, width).and_then(number) {
+                        self.widths.insert(code, width / 1000.0);
+                    }
                 }
             } else if let (Some(last), Some(width)) =
                 (number(second).and_then(code), rest.next().and_then(number))
@@ -241,12 +255,12 @@ impl Font {
             }
         }
         let mut code = 0_u32;
-        for entry in differences {
+        for entry in differences.iter().filter_map(|d| resolve(document, d)) {
             if let Object::Name(name) = entry {
-                let characters = glyph_name(&name);
-                self.names.insert(code, (Some(name), characters));
+                let characters = glyph_name(name);
+                self.names.insert(code, (Some(name.clone()), characters));
                 code = code.saturating_add(1);
-            } else if let Some(next) = number(&entry).and_then(self::code) {
+            } else if let Some(next) = number(entry).and_then(self::code) {
                 code = next;
             }
         }
@@ -279,55 +293,50 @@ impl Font {
             _ => [0.001, 0.0, 0.0, 0.001],
         };
         let unit = a;
-        // The height of an em in text space: by the font's box when it has one, else by the
-        // thousand units of an ordinary font.
-        let tall = match numbers(b"FontBBox")[..] {
-            [_, bottom, _, top] if top != bottom => (top - bottom).abs(),
-            _ => 1000.0,
-        };
-        let along = a.hypot(b);
-        self.height_factor = if along > 0.0 {
-            (a * d - b * c).abs() / along * tall
-        } else {
-            0.0
-        };
         for width in self.widths.values_mut() {
             *width *= 1000.0 * unit;
         }
         let procedures = get(dictionary, b"CharProcs")
             .and_then(|p| p.as_dict().ok().cloned())
             .unwrap_or_default();
+        let images = get(dictionary, b"Resources")
+            .and_then(|r| r.as_dict().ok().cloned())
+            .and_then(|r| get(&r, b"XObject"))
+            .and_then(|x| x.as_dict().ok().cloned())
+            .unwrap_or_default();
+        let is_image = |selected: &[u8]| {
+            matches!(
+                get(&images, selected),
+                Some(Object::Stream(image))
+                    if get(&image.dict, b"Subtype").is_some_and(|s| s.as_name().ok() == Some(b"Image"))
+            )
+        };
         let mut paints = HashMap::new();
+        let mut tallest = 0.0_f64;
         for (code, (name, _)) in &self.names {
             let Some(Object::Stream(procedure)) =
                 name.as_ref().and_then(|name| get(&procedures, name))
             else {
                 continue;
             };
-            let content = lopdf::content::Content::decode(&budget.read(&procedure)?)
-                .map_err(|_| ExtractError::Unreadable)?;
-            let painting = content.operations.iter().any(|operation| {
-                matches!(
-                    operation.operator.as_str(),
-                    "S" | "s"
-                        | "f"
-                        | "F"
-                        | "f*"
-                        | "B"
-                        | "B*"
-                        | "b"
-                        | "b*"
-                        | "Do"
-                        | "sh"
-                        | "BI"
-                        | "Tj"
-                        | "TJ"
-                        | "'"
-                        | "\""
-                )
-            });
-            paints.insert(*code, painting);
+            let content =
+                Content::decode(&budget.read(&procedure)?).map_err(|_| ExtractError::Unreadable)?;
+            let painted = painted(&content, Matrix([a, b, c, d, 0.0, 0.0]), &is_image);
+            if let Painted::Height(height) = painted {
+                tallest = tallest.max(height);
+            }
+            paints.insert(*code, painted);
         }
+        // The height of an em in text space: that of a thousand units, as an ordinary font
+        // has, or of the tallest glyph when the font's units are finer than that. The box the
+        // font declares is not checked by anything, so it is not read.
+        let along = a.hypot(b);
+        let em = if along > 0.0 {
+            (a * d - b * c).abs() / along * 1000.0
+        } else {
+            0.0
+        };
+        self.height_factor = em.max(tallest);
         self.paints = Some(paints);
         Ok(())
     }
@@ -366,14 +375,17 @@ impl Font {
             }
         };
         let blank = text.chars().all(char::is_whitespace);
-        if let Some(paints) = &self.paints
-            && !blank
-            && !paints.get(&code).copied().unwrap_or(false)
-        {
-            limits.push(HiddenTextLimit::Type3NoPaint);
-        }
         let shown = named.or(mapped).and_then(|text| text.chars().next());
-        let outline = shown.and_then(|character| self.outline(None, name, character));
+        let mut outline = shown.and_then(|character| self.outline(None, name, character));
+        if let Some(paints) = &self.paints {
+            match paints.get(&code).copied().unwrap_or(Painted::Nothing) {
+                Painted::Height(height) => outline = Some(Some(height)),
+                Painted::Nothing | Painted::Unchecked if !blank => {
+                    limits.push(HiddenTextLimit::Type3NoPaint);
+                }
+                Painted::Nothing | Painted::Unchecked => {}
+            }
+        }
         self.shape(code, text, disagrees, limits, outline)
     }
 
@@ -475,6 +487,110 @@ impl Font {
     }
 }
 
+/// Measures what a glyph procedure paints: how far its paths and images reach at right angles
+/// to the baseline, after the font's matrix.
+fn painted(content: &Content, font: Matrix, is_image: &dyn Fn(&[u8]) -> bool) -> Painted {
+    let [a, b, ..] = font.0;
+    let along = a.hypot(b);
+    let upward = |point: Point| {
+        let text = font.apply(point.x, point.y);
+        if along > 0.0 {
+            (a * text.y - b * text.x) / along
+        } else {
+            0.0
+        }
+    };
+    let mut ctm = Matrix::IDENTITY;
+    let mut saved = Vec::new();
+    // The lowest and highest reach of the current path, and of what was painted.
+    let (mut path, mut marks) = (None::<(f64, f64)>, None::<(f64, f64)>);
+    let reach = |span: &mut Option<(f64, f64)>, height: f64| {
+        *span = Some(span.map_or((height, height), |(low, high)| {
+            (low.min(height), high.max(height))
+        }));
+    };
+    let mut current = None;
+    let mut unchecked = false;
+    for operation in &content.operations {
+        let values: Vec<f64> = operation.operands.iter().filter_map(number).collect();
+        match operation.operator.as_str() {
+            "q" => saved.push(ctm),
+            "Q" => ctm = saved.pop().unwrap_or(ctm),
+            "cm" => {
+                if let Ok(matrix) = <[f64; 6]>::try_from(values) {
+                    ctm = Matrix(matrix).then(ctm);
+                }
+            }
+            "m" | "l" => {
+                if let [x, y] = values[..] {
+                    let point = ctm.apply(x, y);
+                    reach(&mut path, upward(point));
+                    current = Some(point);
+                }
+            }
+            operator @ ("c" | "v" | "y") => {
+                let points: Vec<Point> = values
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|&[x, y]| ctm.apply(x, y))
+                    .collect();
+                let Some(from) = current else {
+                    continue;
+                };
+                let control = match (operator, &points[..]) {
+                    ("c", &[first, second, to]) => Some((first, second, to)),
+                    ("v", &[second, to]) => Some((from, second, to)),
+                    ("y", &[first, to]) => Some((first, to, to)),
+                    _ => None,
+                };
+                if let Some((first, second, to)) = control {
+                    for point in curve(from, first, second, to) {
+                        reach(&mut path, upward(point));
+                    }
+                    current = Some(to);
+                }
+            }
+            "re" => {
+                if let [x, y, width, height] = values[..] {
+                    for point in ctm.quad(x, y, x + width, y + height) {
+                        reach(&mut path, upward(point));
+                    }
+                }
+            }
+            "S" | "s" | "f" | "F" | "f*" | "B" | "B*" | "b" | "b*" => {
+                if let Some((low, high)) = path.take() {
+                    reach(&mut marks, low);
+                    reach(&mut marks, high);
+                }
+            }
+            "n" => path = None,
+            operator @ ("BI" | "Do") => {
+                let image = operator == "BI"
+                    || operation
+                        .operands
+                        .first()
+                        .and_then(|selected| selected.as_name().ok())
+                        .is_some_and(is_image);
+                if image {
+                    for point in ctm.quad(0.0, 0.0, 1.0, 1.0) {
+                        reach(&mut marks, upward(point));
+                    }
+                } else {
+                    unchecked = true;
+                }
+            }
+            "sh" | "Tj" | "TJ" | "'" | "\"" => unchecked = true,
+            _ => {}
+        }
+    }
+    match marks {
+        _ if unchecked => Painted::Unchecked,
+        Some((low, high)) => Painted::Height(high - low),
+        None => Painted::Nothing,
+    }
+}
+
 /// Whether a character stands at least as high as a Latin lower case letter in an ordinary
 /// font: the letters of the Latin, Greek and Cyrillic scripts, and the digits. Other scripts
 /// have marks and signs that are flat by design.
@@ -497,13 +613,15 @@ impl OutlineBuilder for Ignore {
     fn close(&mut self) {}
 }
 
-fn program(budget: &Budget, stream: &Stream) -> Result<Program, ExtractError> {
+fn program(document: &Document, budget: &Budget, stream: &Stream) -> Result<Program, ExtractError> {
     let data = budget.read(stream)?;
     let bare = stream
         .dict
         .get(b"Subtype")
-        .and_then(Object::as_name)
-        .is_ok_and(|subtype| subtype != b"OpenType");
+        .ok()
+        .and_then(|subtype| resolve(document, subtype))
+        .and_then(|subtype| subtype.as_name().ok())
+        .is_some_and(|subtype| subtype != b"OpenType");
     Ok(if bare {
         Program::Cff(data)
     } else {

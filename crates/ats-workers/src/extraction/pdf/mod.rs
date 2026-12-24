@@ -215,6 +215,11 @@ fn shows(glyph: &Glyph, fills: &[Fill], limits: &mut Vec<HiddenTextLimit>, blank
             continue;
         }
         let later = fill.order > glyph.order;
+        // The glyph shows through the gaps of a dashed line.
+        if later && fill.dashed {
+            overlapped |= fill.alpha >= MIN_OPACITY;
+            continue;
+        }
         match (later, coverage) {
             (false, Coverage::Inside) => match fill.color {
                 Some(color) => {
