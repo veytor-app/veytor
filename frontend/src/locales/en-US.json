@@ -3196,7 +3196,8 @@
       "share": {
         "title": "Create a link to share?",
         "description": "Every older link stops working. Anyone holding the new link can sign the offer."
-      }
+      },
+      "contactChanged": "The candidate's contact changed after the approval. This is not the contact that the approver saw."
     },
     "recipient": {
       "title": "This approval is for",
@@ -3245,7 +3246,12 @@
       "validation": "Correct the marked fields.",
       "termMissing": "The letter does not show this term: {{term}}. Add {{placeholder}} to the letter.",
       "applicationRejected": "The application is in a rejected stage. Move it to another stage first.",
-      "recipientChangeNeedsUser": "The candidate's contact changed after the approval. A signed-in user must send this offer."
+      "recipientChangeNeedsUser": "The candidate's contact changed after the approval. A signed-in user must send this offer.",
+      "rateLimited_one": "Too many requests. Try again in {{count}} second.",
+      "rateLimited_other": "Too many requests. Try again in {{count}} seconds.",
+      "busy_one": "The server is busy. Try again in {{count}} second.",
+      "busy_other": "The server is busy. Try again in {{count}} seconds.",
+      "outcomeUnknown": "The change may or may not have been saved. Check the offer before you try again."
     },
     "share": {
       "title": "Offer link",
@@ -3273,7 +3279,9 @@
         "noEmail": "Receipt not sent: no email",
         "sharedRecord": "Receipt not sent: signed through a shared link",
         "skipped": "The receipt was not sent."
-      }
+      },
+      "sharedEarlier": "Shared by link.",
+      "contactChanged": "The candidate's contact changed after the approval. A link made before that change no longer works. If you have not resent or shared the offer since the change, do it now."
     }
   },
   "offerPage": {

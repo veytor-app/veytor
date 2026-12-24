@@ -348,13 +348,15 @@ Veytor knows where the codes are. No postal code data ships with Veytor: you sup
 
 - **Source.** Download the postal code files from
   <https://download.geonames.org/export/zip/>: one country (`US.zip`, `BR.zip`, and so on) or
-  `allCountries.zip`. Unpack it and point `POSTAL_CODES_PATH` at the `.txt` file. To cover several
+  `allCountries.zip`. For Canada, the United Kingdom, and the Netherlands those archives hold only
+  the first part of each code, which no full code matches: download `CA_full.csv.zip`,
+  `GB_full.csv.zip`, and `NL_full.csv.zip` instead. Unpack it and point `POSTAL_CODES_PATH` at the `.txt` file. To cover several
   countries, concatenate their files.
 - **License.** GeoNames data is licensed under
   [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Credit GeoNames
   (<https://www.geonames.org/>) where your installation credits third-party data.
 - **Loading.** The API reads the file once, at startup, and keeps only the country, the postal code
-  and the coordinates in memory. A configured file that cannot be read stops the startup. Restart
+  and the coordinates in memory. A configured file that cannot be read, or that holds no usable row, stops the startup. Restart
   the API to load a new file.
 - **Matching.** A code is matched in the form its country stores it: the first five digits of a US
   ZIP code, a Brazilian CEP as `NNNNN-NNN`, and uppercase with single spaces elsewhere. When a

@@ -3196,7 +3196,8 @@
       "share": {
         "title": "Criar um link para compartilhar?",
         "description": "Todos os links anteriores param de funcionar. Quem tiver o novo link pode assinar a oferta."
-      }
+      },
+      "contactChanged": "O contato da pessoa candidata mudou depois da aprovação. Este não é o contato que quem aprovou viu."
     },
     "recipient": {
       "title": "Esta aprovação é para",
@@ -3245,7 +3246,12 @@
       "validation": "Corrija os campos indicados.",
       "termMissing": "A carta não mostra este item: {{term}}. Adicione {{placeholder}} à carta.",
       "applicationRejected": "A candidatura está em uma etapa de reprovação. Mova-a para outra etapa antes.",
-      "recipientChangeNeedsUser": "O contato da pessoa candidata mudou depois da aprovação. Uma pessoa usuária conectada precisa enviar esta oferta."
+      "recipientChangeNeedsUser": "O contato da pessoa candidata mudou depois da aprovação. Uma pessoa usuária conectada precisa enviar esta oferta.",
+      "rateLimited_one": "Muitas solicitações. Tente novamente em {{count}} segundo.",
+      "rateLimited_other": "Muitas solicitações. Tente novamente em {{count}} segundos.",
+      "busy_one": "O servidor está ocupado. Tente novamente em {{count}} segundo.",
+      "busy_other": "O servidor está ocupado. Tente novamente em {{count}} segundos.",
+      "outcomeUnknown": "A alteração pode ou não ter sido salva. Confira a proposta antes de tentar novamente."
     },
     "share": {
       "title": "Link da oferta",
@@ -3273,7 +3279,9 @@
         "noEmail": "Recibo não enviado: sem e-mail",
         "sharedRecord": "Recibo não enviado: assinada por um link compartilhado",
         "skipped": "O recibo não foi enviado."
-      }
+      },
+      "sharedEarlier": "Compartilhada por link.",
+      "contactChanged": "O contato da pessoa candidata mudou depois da aprovação. Um link criado antes dessa mudança não funciona mais. Se você não reenviou nem compartilhou a oferta desde a mudança, faça isso agora."
     }
   },
   "offerPage": {
