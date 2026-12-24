@@ -9,8 +9,9 @@ use std::time::Duration;
 use ats_core::ai::{BoxFuture, LlmGateway};
 use ats_core::db::DbError;
 use ats_core::queue::{
-    Enqueued, PARSE_RESUME_QUEUE, PURGE_AI_DERIVED_QUEUE, ParseResumeInput, PurgeAiDerivedInput,
-    RECOVER_RESUMES_QUEUE, RecoverResumesInput, ResumeQueue, purge_retry_policy,
+    Enqueued, Liveness, PARSE_RESUME_QUEUE, PURGE_AI_DERIVED_QUEUE, ParseResumeInput,
+    PurgeAiDerivedInput, RECOVER_RESUMES_QUEUE, RecoverResumesInput, ResumeQueue,
+    purge_retry_policy,
 };
 use ats_core::resumes::job::{Extracted, ExtractionFailure, ResumeJobs, TextExtractor};
 use ats_core::resumes::{Extractor, ParseFailureCode};
@@ -189,6 +190,26 @@ impl ResumeQueue for ResumeQueues {
                 .await
                 .map_err(queue_error)?;
             Ok(())
+        })
+    }
+
+    fn parse_is_live<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        input: &'a ParseResumeInput,
+    ) -> Liveness<'a> {
+        Box::pin(async move {
+            Ok(sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM underway.task
+                 WHERE task_queue_name = $1 AND state IN ('pending', 'in_progress')
+                   AND input -> 'step_input' ->> 'organization_id' = $2::uuid::text
+                   AND input -> 'step_input' ->> 'parse_id' = $3::uuid::text)",
+            )
+            .bind(PARSE_RESUME_QUEUE)
+            .bind(input.organization_id)
+            .bind(input.parse_id)
+            .fetch_one(connection)
+            .await?)
         })
     }
 }

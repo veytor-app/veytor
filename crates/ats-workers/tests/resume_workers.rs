@@ -10,8 +10,9 @@ use ats_core::ai::{BoxFuture, FakeProvider, ManualClock};
 use ats_core::auth::OrgRole;
 use ats_core::country_packs::Purpose;
 use ats_core::db;
+use ats_core::ids::{BusinessUnitId, CandidateId, OrganizationId};
 use ats_core::privacy::consents::ConsentAction;
-use ats_core::queue::RecoverResumesInput;
+use ats_core::queue::{ParseResumeInput, RecoverResumesInput, ResumeQueue};
 use ats_core::resumes::hooks::Hooks;
 use ats_core::resumes::job::{Extracted, ExtractionFailure, TextExtractor};
 use ats_core::resumes::{Extractor, ParseFailureCode};
@@ -161,6 +162,12 @@ async fn parses_beyond_the_cap_wait_and_other_jobs_still_run() {
             .expect("a parse starts")
             .expect("open");
     }
+    // A parse that waits or runs has a job that is not finished.
+    let inputs: Vec<ParseResumeInput> = parse_inputs(&pool, org, unit, candidate).await;
+    assert_eq!(inputs.len(), PARSE_CONCURRENCY + 1);
+    for input in &inputs {
+        assert!(live(&pool, resumes.queues(), input).await);
+    }
     workers.noop().enqueue(&Noop {}).await.expect("enqueue");
     assert_eq!(
         common::done_of(&mut done, NOOP_JOB).await,
@@ -173,8 +180,47 @@ async fn parses_beyond_the_cap_wait_and_other_jobs_still_run() {
         .await
         .expect("the waiting parse starts")
         .expect("open");
+    let queues = resumes.queues().clone();
     workers.shutdown().await.expect("workers stop");
+    for input in &inputs {
+        assert!(!live(&pool, &queues, input).await);
+    }
     pool.close().await;
+}
+
+async fn parse_inputs(
+    pool: &sqlx::PgPool,
+    org: OrganizationId,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+) -> Vec<ParseResumeInput> {
+    let mut tx = pool.begin().await.expect("begin");
+    sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+        .execute(&mut *tx)
+        .await
+        .expect("system access");
+    let ids: Vec<Uuid> =
+        sqlx::query_scalar("SELECT id FROM resume_parses WHERE organization_id = $1")
+            .bind(org.as_uuid())
+            .fetch_all(&mut *tx)
+            .await
+            .expect("the parses");
+    ids.into_iter()
+        .map(|parse_id| ParseResumeInput {
+            organization_id: org.as_uuid(),
+            business_unit_id: unit.as_uuid(),
+            candidate_id: candidate.as_uuid(),
+            parse_id,
+        })
+        .collect()
+}
+
+async fn live(pool: &sqlx::PgPool, queue: &dyn ResumeQueue, input: &ParseResumeInput) -> bool {
+    let mut connection = pool.acquire().await.expect("a connection");
+    queue
+        .parse_is_live(&mut connection, input)
+        .await
+        .expect("read the queue")
 }
 
 /// One run of `resumes.recover` goes through the queue organization by organization.

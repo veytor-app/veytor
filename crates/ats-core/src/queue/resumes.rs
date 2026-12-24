@@ -55,6 +55,9 @@ pub struct PurgeAiDerivedInput {
 /// The result of an enqueue.
 pub type Enqueued<'a> = Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>>;
 
+/// The answer of [`ResumeQueue::parse_is_live`].
+pub type Liveness<'a> = Pin<Box<dyn Future<Output = Result<bool, DbError>> + Send + 'a>>;
+
 /// Transactional producer of the resume jobs. The caller keeps its tenant transaction.
 pub trait ResumeQueue: Send + Sync {
     fn parse<'a>(
@@ -68,4 +71,11 @@ pub trait ResumeQueue: Send + Sync {
         connection: &'a mut PgConnection,
         input: &'a PurgeAiDerivedInput,
     ) -> Enqueued<'a>;
+
+    /// Whether a job of this parse is unfinished: waiting, running, or between retries.
+    fn parse_is_live<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        input: &'a ParseResumeInput,
+    ) -> Liveness<'a>;
 }

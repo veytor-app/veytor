@@ -130,6 +130,13 @@ pub enum Reparse {
     NotEligible,
 }
 
+/// What [`Hooks::repair_parses`] did.
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct RepairedParses {
+    pub inserted: u64,
+    pub requeued: u64,
+}
+
 /// What the hooks need besides the transaction.
 #[derive(Clone, Copy)]
 pub struct Hooks<'a> {
@@ -170,22 +177,36 @@ impl Hooks<'_> {
     }
 
     /// Inserts the `pending` parse of every eligible document that has none, and enqueues its
-    /// job. Returns how many. The caller holds the candidate's row.
-    pub(crate) async fn insert_missing(
+    /// job. A `pending` parse of an eligible document whose job ended without finishing it gets
+    /// a new job. The caller holds the candidate's row.
+    pub(crate) async fn repair_parses(
         &self,
         tx: &mut TenantTx,
         candidate: &Candidate,
         now: Timestamp,
-    ) -> Result<u64, DbError> {
+    ) -> Result<RepairedParses, DbError> {
         let (unit, id) = (candidate.business_unit_id, candidate.id);
         let parses = parses(tx, unit, id).await?;
-        let mut inserted = 0;
+        let mut repaired = RepairedParses::default();
         for document in eligible_documents(tx, self.keys, candidate).await? {
-            if parses.iter().all(|parse| parse.document != document.id) {
-                inserted += u64::from(self.insert(tx, unit, id, &document, now).await?.is_some());
+            let mut parsed = false;
+            for parse in parses.iter().filter(|parse| parse.document == document.id) {
+                parsed = true;
+                if parse.status != "pending" {
+                    continue;
+                }
+                let input = parse_input(tx, unit, id, parse.id);
+                if !self.queue.parse_is_live(tx.conn(), &input).await? {
+                    self.queue.parse(tx.conn(), &input).await?;
+                    repaired.requeued += 1;
+                }
+            }
+            if !parsed {
+                let inserted = self.insert(tx, unit, id, &document, now).await?;
+                repaired.inserted += u64::from(inserted.is_some());
             }
         }
-        Ok(inserted)
+        Ok(repaired)
     }
 
     /// A staff member's request to parse a document again (§7.1): a new `pending` parse and its
@@ -299,12 +320,7 @@ impl Hooks<'_> {
         candidate: CandidateId,
         parse: Uuid,
     ) -> Result<(), DbError> {
-        let input = ParseResumeInput {
-            organization_id: tx.organization_id().as_uuid(),
-            business_unit_id: unit.as_uuid(),
-            candidate_id: candidate.as_uuid(),
-            parse_id: parse,
-        };
+        let input = parse_input(tx, unit, candidate, parse);
         self.queue.parse(tx.conn(), &input).await
     }
 
@@ -340,6 +356,20 @@ impl Hooks<'_> {
             .await?;
         self.enqueue(tx, unit, candidate, id).await?;
         Ok(Some(id))
+    }
+}
+
+fn parse_input(
+    tx: &TenantTx,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+    parse: Uuid,
+) -> ParseResumeInput {
+    ParseResumeInput {
+        organization_id: tx.organization_id().as_uuid(),
+        business_unit_id: unit.as_uuid(),
+        candidate_id: candidate.as_uuid(),
+        parse_id: parse,
     }
 }
 

@@ -14,7 +14,8 @@ use ats_core::auth::password::Argon2Passwords;
 use ats_core::privacy::jobs as privacy;
 use ats_core::queue::{
     MessageDeliveryInput, OfferEmailInput, PARSE_RESUME_QUEUE, PURGE_AI_DERIVED_QUEUE,
-    ParseResumeInput, PurgeAiDerivedInput, ScreeningTurnInput, StageEntryInput,
+    ParseResumeInput, PurgeAiDerivedInput, RECOVER_RESUMES_QUEUE, RecoverResumesInput,
+    ScreeningTurnInput, StageEntryInput,
 };
 use ats_core::secret::Secret;
 use ats_core::testing::{self, TestDatabase};
@@ -97,6 +98,13 @@ fn queue_inputs() -> BTreeMap<&'static str, Value> {
                 organization_id: org,
                 business_unit_id: id,
                 candidate_id: id,
+            })),
+        ),
+        (
+            RECOVER_RESUMES_QUEUE,
+            value(serde_json::to_value(RecoverResumesInput {
+                organization_id: Some(org),
+                after_candidate_id: Some(id),
             })),
         ),
         (

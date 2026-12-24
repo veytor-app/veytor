@@ -1,6 +1,7 @@
 //! The daily `resumes.recover` (resume matching spec §7.11, Recovery sweep): a purge that used
-//! up its attempts is queued again, and an eligible document without a parse gets one. It calls
-//! no provider, and a run that finds nothing changes nothing.
+//! up its attempts is queued again, an eligible document without a parse gets one, and a
+//! `pending` parse with no unfinished job gets a new one. It calls no provider, and a run that
+//! finds nothing changes nothing.
 
 use sqlx::Row;
 use uuid::Uuid;
@@ -11,19 +12,21 @@ use crate::queue::RecoverResumesInput;
 use crate::repo::{self, tenant_sql};
 use crate::tenancy::{SystemTx, TenantTx};
 
+use super::hooks::RepairedParses;
 use super::job::{ResumeJobs, Retry, active_grant};
 
 /// The most candidates one task of a recovery run visits.
 const BATCH: i64 = 100;
 
-/// The candidates that hold AI-derived data bound to a grant, or a resume without a parse.
+/// The candidates that hold AI-derived data bound to a grant, a `pending` parse, or a resume
+/// without a parse.
 const CANDIDATES: &str = "\
 SELECT c.id, c.business_unit_id FROM candidates c
 WHERE /*tenant*/c.organization_id = $1 AND ($2::uuid IS NULL OR c.id > $2)
   AND (EXISTS (SELECT 1 FROM resume_parses p
                WHERE p.organization_id = c.organization_id
                  AND p.business_unit_id = c.business_unit_id AND p.candidate_id = c.id
-                 AND p.consent_grant_id IS NOT NULL)
+                 AND (p.consent_grant_id IS NOT NULL OR p.status = 'pending'))
     OR EXISTS (SELECT 1 FROM candidate_skill_embeddings s
                WHERE s.organization_id = c.organization_id AND s.business_unit_id = c.business_unit_id
                  AND s.candidate_id = c.id
@@ -59,7 +62,7 @@ SELECT EXISTS (SELECT 1 FROM resume_parses
 /// What one candidate needed.
 struct Repaired {
     purge: bool,
-    parses: u64,
+    parses: RepairedParses,
 }
 
 impl ResumeJobs {
@@ -94,7 +97,7 @@ impl ResumeJobs {
             .fetch_all(tx.conn())
             .await?;
         tx.commit().await?;
-        let (mut purges, mut parses, mut failed) = (0_u64, 0, 0_u64);
+        let (mut purges, mut parses, mut requeued, mut failed) = (0_u64, 0, 0, 0_u64);
         let mut last = None;
         for row in &rows {
             let candidate = CandidateId::from_uuid(row.try_get("id")?);
@@ -103,16 +106,18 @@ impl ResumeJobs {
             match self.repair(organization, unit, candidate).await {
                 Ok(repaired) => {
                     purges += u64::from(repaired.purge);
-                    parses += repaired.parses;
+                    parses += repaired.parses.inserted;
+                    requeued += repaired.parses.requeued;
                 }
                 Err(_) => failed += 1,
             }
         }
-        if purges > 0 || parses > 0 || failed > 0 {
+        if purges > 0 || parses > 0 || requeued > 0 || failed > 0 {
             tracing::info!(
                 organization_id = %organization.as_uuid(),
                 candidates_to_purge = purges,
                 parses_inserted = parses,
+                parses_requeued = requeued,
                 candidates_failed = failed,
                 "resume recovery repaired a batch"
             );
@@ -158,7 +163,7 @@ impl ResumeJobs {
         let mut tx: TenantTx = self.begin(organization).await?;
         let mut repaired = Repaired {
             purge: false,
-            parses: 0,
+            parses: RepairedParses::default(),
         };
         let Some(holder) = repo::candidates::get_for_update(&mut tx, unit, candidate).await? else {
             return Ok(repaired);
@@ -178,7 +183,7 @@ impl ResumeJobs {
         if repaired.purge {
             hooks.consent_withdrawn(&mut tx, unit, candidate).await?;
         }
-        repaired.parses = hooks.insert_missing(&mut tx, &holder, now).await?;
+        repaired.parses = hooks.repair_parses(&mut tx, &holder, now).await?;
         tx.commit().await?;
         Ok(repaired)
     }

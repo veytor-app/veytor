@@ -1275,12 +1275,12 @@ async fn recovery_parses_a_document_that_has_no_parse_and_changes_nothing_the_se
     f.document(RESUME, Some("old@acme.test")).await;
 
     f.recover(100).await;
-    assert_eq!(f.queue.take_parses().len(), 1);
     assert_eq!(f.sql::<i64>("SELECT count(*) FROM resume_parses").await, 1);
     assert!(f.queue.take_purges().is_empty());
 
+    // The job of the first run still waits, so the second run adds none.
     f.recover(100).await;
-    assert!(f.queue.take_parses().is_empty());
+    assert_eq!(f.queue.take_parses().len(), 1);
     assert_eq!(f.sql::<i64>("SELECT count(*) FROM resume_parses").await, 1);
     assert!(f.fake.requests().is_empty(), "recovery calls no provider");
 }
@@ -1410,4 +1410,68 @@ async fn overlapping_recovery_runs_give_a_confirmed_fast_apply_resume_one_parse(
     f.jobs.parse(queued[0]).await.expect("the job");
     assert_eq!(f.status().await, "awaiting_consent");
     assert!(f.fake.requests().is_empty());
+}
+
+/// Refuses every finalization until the trigger is dropped.
+async fn refuse_finalizations(pool: &PgPool) {
+    for statement in [
+        "CREATE FUNCTION refuse_finalization() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN RAISE EXCEPTION 'refused'; END $$",
+        "CREATE TRIGGER refuse_finalization BEFORE INSERT ON ai_call_finalizations
+         FOR EACH ROW EXECUTE FUNCTION refuse_finalization()",
+    ] {
+        sqlx::query(statement).execute(pool).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn recovery_runs_again_a_parse_whose_job_ended_and_left_it_pending() {
+    let f = fixture().await;
+    let document = f.document(RESUME, None).await;
+    f.consent(ConsentAction::Granted).await;
+    let input = f.eligible(document).await[0];
+    refuse_finalizations(&f.pool).await;
+    f.jobs.parse(input).await.expect("the job");
+    assert_eq!(f.status().await, "pending");
+    sqlx::query("DROP TRIGGER refuse_finalization ON ai_call_finalizations")
+        .execute(&f.pool)
+        .await
+        .unwrap();
+
+    f.recover(100).await;
+    assert_eq!(f.queue.take_parses(), [input]);
+    f.jobs.parse(input).await.expect("the job");
+    assert_eq!(f.status().await, "succeeded");
+}
+
+#[tokio::test]
+async fn a_parse_that_can_never_be_finalized_ends_failed_after_the_fifth_claim() {
+    let f = fixture().await;
+    let document = f.document(RESUME, None).await;
+    f.consent(ConsentAction::Granted).await;
+    let mut queued = f.eligible(document).await;
+    refuse_finalizations(&f.pool).await;
+    // One sweep a day, well past the five claims.
+    for _ in 0..8 {
+        for input in queued {
+            f.jobs.parse(input).await.expect("the job");
+        }
+        f.recover(100).await;
+        queued = f.queue.take_parses();
+    }
+    assert!(queued.is_empty(), "a failed parse stays untouched");
+    assert_eq!(f.fake.requests().len(), 5);
+    assert_eq!(f.status().await, "failed");
+}
+
+#[tokio::test]
+async fn recovery_queues_no_job_for_a_pending_parse_of_a_document_that_is_not_eligible() {
+    let f = fixture().await;
+    let document = f.document(RESUME, Some("ana@acme.test")).await;
+    assert_eq!(f.eligible(document).await.len(), 1);
+    let _: Uuid = f
+        .sql("UPDATE candidates SET email = 'new@acme.test' RETURNING id")
+        .await;
+    f.recover(100).await;
+    assert!(f.queue.take_parses().is_empty());
 }
