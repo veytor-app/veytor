@@ -1,0 +1,74 @@
+import { useTranslation } from "react-i18next";
+
+import { Badge } from "@/components/ui/badge";
+import type { FitSummary } from "@/lib/matching-fit";
+import { cn } from "@/lib/utils";
+
+/** Signal Teal marks a high match only (`BRAND_GUIDELINES.md` §3); the rest stays neutral. */
+const TIER_CLASSES = {
+  high: "bg-signal-subtle text-signal-foreground border-transparent",
+  medium: "border-border text-foreground",
+  low: "border-border text-muted-foreground",
+} as const;
+
+export function useScoreText() {
+  const { i18n } = useTranslation();
+  const format = new Intl.NumberFormat(i18n.language, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  return (score: string | number) => format.format(Number(score));
+}
+
+/**
+ * A score, "Pending", or "Not scored" with its reason. A score is shown only for a current
+ * evaluation: the API never sends one otherwise (spec §7.6).
+ */
+export function FitBadge({ fit, testId, className }: { fit: FitSummary; testId: string; className?: string }) {
+  const { t } = useTranslation();
+  const scoreText = useScoreText();
+  const reason = fit.reason ? t(`jobs.matching.reasons.${fit.reason}`) : null;
+  if (fit.status === "scored" && fit.score !== null && fit.tier) {
+    return (
+      <Badge
+        variant="outline"
+        className={cn("font-mono tabular-nums", TIER_CLASSES[fit.tier], className)}
+        data-testid={testId}
+        data-status={fit.status}
+        data-tier={fit.tier}
+      >
+        <span className="sr-only">{t(`jobs.matching.tiers.${fit.tier}`)}: </span>
+        {scoreText(fit.score)}
+      </Badge>
+    );
+  }
+  const label = t(fit.status === "pending" ? "jobs.matching.pending" : "jobs.matching.notScored");
+  return (
+    <span className={cn("inline-flex flex-wrap items-center gap-2", className)}>
+      <Badge
+        variant="outline"
+        className="text-muted-foreground font-normal"
+        data-testid={testId}
+        data-status={fit.status}
+      >
+        {label}
+      </Badge>
+      {reason ? (
+        <span
+          className="text-muted-foreground min-w-0 truncate text-xs"
+          title={reason}
+          data-testid={`${testId}-reason`}
+          data-reason={fit.reason}
+        >
+          {reason}
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+/** The horizontal micro-bar of a value from 0 to 1000 (`FRONTEND_GUIDELINES.md` §B). */
+export function MicroBar({ perMille }: { perMille: number }) {
+  return (
+    <span aria-hidden="true" className="bg-muted block h-1 w-full overflow-hidden rounded-full">
+      <span className="bg-signal block h-full" style={{ width: `${perMille / 10}%` }} />
+    </span>
+  );
+}
