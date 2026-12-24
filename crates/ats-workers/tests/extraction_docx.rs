@@ -522,6 +522,25 @@ fn a_shape_colour_with_an_unhandled_modifier_is_not_read() {
     }
 }
 
+/// A shape behind the text whose colour is not read leaves the background unjudged.
+#[test]
+fn a_fading_gradient_behind_white_text_keeps_it() {
+    let shape = r#"<wps:wsp><wps:spPr><a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="101010"/></a:gs><a:gs pos="100000"><a:srgbClr val="101010"><a:alpha val="0"/></a:srgbClr></a:gs></a:gsLst></a:gradFill></wps:spPr><wps:bodyPr/></wps:wsp>"#;
+    let body = paragraph(&(run(r#"<w:color w:val="FFFFFF"/>"#, "Secret") + &band(1, 260, shape)));
+    assert_eq!(source_text(&body), "Secret");
+    assert_eq!(limits(&[], &body), [HiddenTextLimit::PictureBackground]);
+}
+
+/// The alpha of a picture's shadow does not make the picture see-through.
+#[test]
+fn the_shadow_of_a_picture_does_not_make_it_see_through() {
+    let picture = r#"<pic:pic><pic:blipFill/><pic:spPr><a:effectLst><a:outerShdw><a:srgbClr val="000000"><a:alpha val="20000"/></a:srgbClr></a:outerShdw></a:effectLst></pic:spPr></pic:pic>"#;
+    let body = paragraph(&run("", "First"))
+        + &paragraph(&run("", "Second"))
+        + &paragraph(&band(0, 260, picture));
+    assert_eq!(source_text(&body), "Second");
+}
+
 #[test]
 fn lines_past_an_exact_height_are_clipped() {
     let row = |rule: &str, height: u32| {

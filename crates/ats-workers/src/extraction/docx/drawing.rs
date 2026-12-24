@@ -187,7 +187,8 @@ fn is_placed(position: Node<'_, '_>) -> bool {
 fn picture(node: Node<'_, '_>) -> Fill {
     Fill {
         color: None,
-        alpha: lowest_alpha(node),
+        // Only the picture's own fill: a shadow's alpha says nothing of it.
+        alpha: named(node, "blipFill").map_or(1.0, lowest_alpha),
     }
 }
 

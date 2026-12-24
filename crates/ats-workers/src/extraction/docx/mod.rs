@@ -324,7 +324,7 @@ fn background(piece: &Piece, shapes: &[Shape], page: Backing) -> Backing {
     let below = under
         .into_iter()
         .fold(of_page, |below, shape| match shape.color {
-            None if shape.alpha > 0.0 => None,
+            None => None,
             Some(color) if shape.area.contains(piece.line) => {
                 if shape.alpha >= 1.0 {
                     Some(color)
