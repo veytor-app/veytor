@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { candidateDocumentsQueryOptions } from "@/lib/fast-apply";
 import {
+  keepsContent,
   pollPending,
   type ResumeParse,
   type ResumeWarning,
@@ -67,7 +68,7 @@ function ViewerBody({ unit, candidateId, parseId }: { unit: string; candidateId:
       </div>
     );
   }
-  if (parse.isError) {
+  if (!parse.data || (parse.isError && !keepsContent(parse))) {
     return (
       <div className="px-4">
         <QueryError
@@ -182,7 +183,7 @@ function ParseContent({ unit, candidateId, parse }: { unit: string; candidateId:
 function ResumeFile({ unit, candidateId, parse }: { unit: string; candidateId: string; parse: ResumeParse }) {
   const { t } = useTranslation();
   const documents = useQuery(candidateDocumentsQueryOptions(unit, candidateId));
-  if (documents.isError) {
+  if (documents.isError && !keepsContent(documents)) {
     return (
       <QueryError
         error={documents.error}

@@ -3,9 +3,10 @@ import { MutationObserver, onlineManager, QueryClient, QueryObserver } from "@ta
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError, apiClient } from "./api-client";
-import { documentDownloadMutation } from "./fast-apply";
+import { candidateDocumentsQueryOptions, documentDownloadMutation } from "./fast-apply";
 import { createQueryClient } from "./query-client";
 import {
+  keepsContent,
   parseAgainMutation,
   pollPending,
   RESUME_MAX_BYTES,
@@ -67,6 +68,41 @@ describe("pollPending", () => {
     expect(get).toHaveBeenCalledTimes(3);
     stopReading();
     client.clear();
+  });
+});
+
+describe("the documents read", () => {
+  it("is marked as a background read when the network comes back", async () => {
+    const get = vi.spyOn(apiClient, "GET").mockResolvedValue({ items: [] } as never);
+    const client = new QueryClient();
+    client.mount();
+    const stopReading = new QueryObserver(
+      client,
+      candidateDocumentsQueryOptions("unit", "candidate") as never,
+    ).subscribe(() => {});
+    await vi.waitFor(() => expect(client.isFetching()).toBe(0));
+    onlineManager.setOnline(false);
+    onlineManager.setOnline(true);
+    await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+    const headers = get.mock.calls.map((call) => (call[1] as { headers?: unknown }).headers);
+    expect(headers).toEqual([undefined, { "X-Talvoro-Background": "1" }]);
+    stopReading();
+    client.unmount();
+    client.clear();
+  });
+});
+
+describe("keepsContent", () => {
+  it("keeps what was read through an error that may pass", () => {
+    expect(keepsContent({ data: {}, error: failure(503) })).toBe(true);
+  });
+
+  it.each([401, 403, 404, 410])("removes it on a %i", (status) => {
+    expect(keepsContent({ data: {}, error: failure(status) })).toBe(false);
+  });
+
+  it("has nothing to keep without data", () => {
+    expect(keepsContent({ data: undefined, error: failure(503) })).toBe(false);
   });
 });
 

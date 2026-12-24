@@ -332,3 +332,48 @@ scenario(
     await expect(entries).toHaveCount(1);
   },
 );
+
+scenario("a failed automatic read does not ask for the photo again", async ({ page }) => {
+  await page.clock.install();
+  await candidatePage(page, true);
+  let down = false;
+  let failed = 0;
+  let posts = 0;
+  await page.route("**/candidates/*/documents", (route) => {
+    if (!down) return route.fallback();
+    failed += 1;
+    return route.fulfill({ status: 503, json: { type: "about:blank", title: "Unavailable", status: 503 } });
+  });
+  page.on("request", (request) => {
+    if (request.method() === "POST" && request.url().endsWith("/download")) posts += 1;
+  });
+  const reconnect = async () => {
+    await page.context().setOffline(true);
+    await page.context().setOffline(false);
+  };
+  await page.goto(`/candidates/${ids.candidate}`);
+  await page.getByTestId("resume-view").click();
+  const photoImage = page.getByTestId("resume-viewer-image");
+  await expect(photoImage).toBeVisible();
+
+  // Past the stale time, so the reconnect reads again; then past both retries.
+  await page.clock.fastForward(31_000);
+  down = true;
+  await reconnect();
+  await expect
+    .poll(async () => {
+      await page.clock.runFor(1_000);
+      return failed;
+    })
+    .toBe(3);
+  await page.clock.runFor(1_000);
+  await expect(photoImage).toBeVisible();
+
+  down = false;
+  const read = page.waitForResponse((response) => response.url().endsWith("/documents") && response.ok());
+  await reconnect();
+  await read;
+  await page.clock.runFor(1_000);
+  await expect(photoImage).toBeVisible();
+  expect(posts).toBe(1);
+});

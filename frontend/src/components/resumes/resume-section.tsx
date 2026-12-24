@@ -43,7 +43,8 @@ export function ResumeSection({
   const formatDate = useFormatDateTime();
   const client = useQueryClient();
   const input = useRef<HTMLInputElement>(null);
-  const [viewing, setViewing] = useState(false);
+  // The parse the person opened. A newer one from a later read does not replace it.
+  const [viewed, setViewed] = useState<{ parseId: string; open: boolean } | null>(null);
   const parses = useQuery(resumeParsesQuery(unit, candidateId));
   const pending = parses.data?.items.some(({ status }) => status === "pending");
   useEffect(() => {
@@ -157,7 +158,12 @@ export function ResumeSection({
             </p>
           ) : null}
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" variant="outline" onClick={() => setViewing(true)} data-testid="resume-view">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setViewed({ parseId: read.id, open: true })}
+              data-testid="resume-view"
+            >
               <FileText size={16} strokeWidth={1.75} aria-hidden="true" />
               {t("candidates.resume.view")}
             </Button>
@@ -185,13 +191,14 @@ export function ResumeSection({
           ) : null}
         </div>
       )}
-      {read && !failed ? (
+      {/* Not tied to the list: the viewer's own reads remove its content when access ends. */}
+      {viewed ? (
         <ResumeViewer
           unit={unit}
           candidateId={candidateId}
-          parseId={read.id}
-          open={viewing}
-          onOpenChange={setViewing}
+          parseId={viewed.parseId}
+          open={viewed.open}
+          onOpenChange={(open) => setViewed({ ...viewed, open })}
         />
       ) : null}
     </section>

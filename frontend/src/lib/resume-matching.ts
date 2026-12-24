@@ -8,6 +8,7 @@ import { focusManager, mutationOptions, type QueryClient, type QueryKey, queryOp
 import { ApiError, apiClient, isApiError } from "./api-client";
 import type { components } from "./api-types.gen";
 import { backgroundHeaders, liveReads, refreshActive } from "./background-reads";
+import { shouldRetryQuery } from "./query-client";
 
 type Schema = components["schemas"];
 export type ResumeParse = Schema["ResumeParse"];
@@ -64,6 +65,15 @@ export function pollPending(client: QueryClient, queryKey: QueryKey) {
     }
   }, PENDING_POLL_MS);
   return () => clearInterval(timer);
+}
+
+/**
+ * Whether what a read already showed stays after it failed: only for an error that may pass. A 401,
+ * 403, 404 or 410 removes it. Replacing it for a passing error would mount the photo again and ask
+ * for its download URL with nobody acting.
+ */
+export function keepsContent({ data, error }: { data: unknown; error: unknown }) {
+  return data !== undefined && shouldRetryQuery(0, error);
 }
 
 /**

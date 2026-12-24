@@ -325,11 +325,13 @@ export type CandidateDocument = components["schemas"]["CandidateDocumentItem"];
 
 export function candidateDocumentsQueryOptions(unit: string, candidate: string) {
   return queryOptions({
+    ...liveReads,
     queryKey: [...pipelineKey(unit), "documents", candidate],
-    queryFn: ({ signal }) =>
+    queryFn: (context) =>
       apiClient.GET("/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents", {
         params: { path: { business_unit_id: unit, candidate_id: candidate } },
-        signal,
+        signal: context.signal,
+        ...backgroundHeaders(context),
       }),
   });
 }
