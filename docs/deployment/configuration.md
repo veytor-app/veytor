@@ -334,6 +334,11 @@ identity digest, encryption, page-token, and provider keys.
 
 The WhatsApp channel and its settings `WHATSAPP_GRAPH_BASE_URL` and `WHATSAPP_MEDIA_HOSTS` are on [Screening over WhatsApp](messaging.md).
 
+## Inbound email
+
+`INBOUND_EMAIL_AUTHSERV_ID` and `INBOUND_EMAIL_NEW_CANDIDATES_PER_HOUR` set up resumes received
+by email. See [Inbound email](inbound-email.md).
+
 ## Postal codes and distance
 
 An application shows the distance from the candidate to the job when both have a postal code and
