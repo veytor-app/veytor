@@ -143,6 +143,11 @@ impl LlmProvider for OpenAiCompatibleProvider {
         })
     }
 
+    /// The API takes at most 2048 inputs per request.
+    fn max_embed_inputs(&self) -> usize {
+        2048
+    }
+
     fn embed<'a>(
         &'a self,
         config: &'a ProviderConfig,

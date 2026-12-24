@@ -25,6 +25,7 @@ fn fake_config() -> ProviderConfig {
         model: "fake-model".to_owned(),
         api_key: Secret::default(),
         embedding_model: None,
+        account_generation: None,
     }
 }
 

@@ -1276,6 +1276,7 @@ async fn served_fake_discards_prompts_and_embeddings() {
         model: "fake-model".into(),
         api_key: Default::default(),
         embedding_model: None,
+        account_generation: None,
     };
     let request = ProviderRequest {
         purpose: architect::PURPOSE,
