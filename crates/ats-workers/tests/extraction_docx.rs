@@ -1386,3 +1386,21 @@ fn a_font_slot_hides_only_its_own_characters() {
         (String::from("\u{e9}\u{e8}"), String::from("abc"))
     );
 }
+
+/// An entry that expands past the size it declares is refused, not read on.
+#[test]
+fn an_entry_past_its_declared_size_is_unreadable() {
+    let main = document(&paragraph(&run("", "Secret")));
+    let mut bytes = package(&[("word/document.xml", &main)]);
+    assert!(docx::extract(&bytes).is_ok());
+    // The uncompressed size sits 22 bytes into a local header and 24 into a central one.
+    for start in 0..bytes.len() - 4 {
+        let at = match &bytes[start..start + 4] {
+            b"PK\x03\x04" => start + 22,
+            b"PK\x01\x02" => start + 24,
+            _ => continue,
+        };
+        bytes[at..at + 4].copy_from_slice(&1_u32.to_le_bytes());
+    }
+    assert_eq!(docx::extract(&bytes).err(), Some(ExtractError::Unreadable));
+}
