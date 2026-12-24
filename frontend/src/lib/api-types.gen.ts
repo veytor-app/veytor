@@ -3871,8 +3871,8 @@ export interface components {
             decided_at?: string | null;
             decided_by?: null | components["schemas"]["CreatedByBody"];
             /**
-             * @description The name of the user or API key that decided; `null` while the approval is pending, and
-             *     when it is not found.
+             * @description The name of the user or API key that decided, masked as `submitted_by_name` is; `null`
+             *     while the approval is pending, and when it is masked or not found.
              */
             decided_by_name: string | null;
             decision?: null | components["schemas"]["ApprovalDecisionName"];
@@ -3891,7 +3891,10 @@ export interface components {
             /** Format: date-time */
             submitted_at: string;
             submitted_by: components["schemas"]["CreatedByBody"];
-            /** @description The name of the user or API key that submitted; `null` when it is not found. */
+            /**
+             * @description The name of the user or API key that submitted. A user's name passes the unit's PII
+             *     masking; `null` when it is masked or not found.
+             */
             submitted_by_name: string | null;
             /** @description The `warn` findings the approver saw. */
             warning_rule_ids: string[];

@@ -1078,7 +1078,7 @@
             ]
           },
           "decided_by_name": {
-            "description": "The name of the user or API key that decided; `null` while the approval is pending, and\nwhen it is not found.",
+            "description": "The name of the user or API key that decided, masked as `submitted_by_name` is; `null`\nwhile the approval is pending, and when it is masked or not found.",
             "type": [
               "string",
               "null"
@@ -1131,7 +1131,7 @@
             "$ref": "#/components/schemas/CreatedByBody"
           },
           "submitted_by_name": {
-            "description": "The name of the user or API key that submitted; `null` when it is not found.",
+            "description": "The name of the user or API key that submitted. A user's name passes the unit's PII\nmasking; `null` when it is masked or not found.",
             "type": [
               "string",
               "null"
