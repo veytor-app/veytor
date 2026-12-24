@@ -2662,6 +2662,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <       "status": "completed"
 <     }
 <   ],
+<   "resume_parses": [],
 <   "scorecards": {
 <     "omitted_stages": [],
 <     "submissions": []
@@ -2752,6 +2753,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <       "status": "completed"
 <     }
 <   ],
+<   "resume_parses": [],
 <   "scorecards": {
 <     "omitted_stages": [],
 <     "submissions": []

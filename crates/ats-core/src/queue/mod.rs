@@ -12,11 +12,16 @@ use crate::db::DbError;
 
 pub mod cutover;
 mod protected;
+mod resumes;
 mod stage_entry;
 mod webhooks;
 mod worker;
 pub use protected::{
     OrdinaryQueue, PROTECTED_QUEUE_SQL, ProtectedQueueRuntime, QUEUE_AUTHORITY_SQL, QueueLease,
+};
+pub use resumes::{
+    Enqueued, PARSE_RESUME_QUEUE, PURGE_AI_DERIVED_QUEUE, ParseResumeInput, PurgeAiDerivedInput,
+    ResumeQueue,
 };
 pub use stage_entry::{
     LegacyStageEntryRecovery, ProtectedStageEntryQueue, StageEntryProducer, StageEntryPurpose,

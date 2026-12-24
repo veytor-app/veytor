@@ -39,6 +39,7 @@ use ats_core::storage::{ConfiguredStore, StorageError, StorageSettings};
 use ats_core::webhooks::WebhookQueue;
 use ats_core::webhooks::settings::WebhookSettings;
 use ats_workers::offers::OfferEmailProducer;
+use ats_workers::resume_jobs::{ResumeQueues, ResumeSettings, SandboxExtractor};
 use ats_workers::screening::{ScreeningQueues, ScreeningSettings};
 use ats_workers::stage_entry::{StageEntryJob, StageEntrySettings};
 use ats_workers::webhook_transport::HttpWebhookTransport;
@@ -422,6 +423,7 @@ pub struct AppState {
     pub offer_link_key: OfferLinkKey,
     /// Where postal codes are (resume matching spec §6.5). Empty without `POSTAL_CODES_PATH`.
     pub geocoder: Arc<dyn PostalGeocoder>,
+    resume_queues: Arc<OnceCell<ResumeQueues>>,
     /// Erases candidates (consent and privacy spec §7.6) and enqueues the deletion of their
     /// stored objects on the job queue of `pool`.
     pub erasure: Erasure,
@@ -511,6 +513,7 @@ impl AppState {
             // As the cursor key above: the configuration replaces it.
             offer_link_key: OfferLinkKey::new([0x42; 32]),
             geocoder: Arc::new(TsvPostalGeocoder::default()),
+            resume_queues: Arc::new(OnceCell::new()),
             lock_timeout: DatabaseSettings::DEFAULT_LOCK_TIMEOUT,
             email_send_deadline: DEFAULT_EMAIL_SEND_DEADLINE,
             llm_gateway: None,
@@ -598,6 +601,14 @@ impl AppState {
             turn_debounce: config.turn_debounce,
             lock_timeout: self.lock_timeout,
         })
+    }
+
+    /// The producer of the resume jobs.
+    pub(crate) async fn resume_queue(&self) -> Result<&ResumeQueues, ApiError> {
+        self.resume_queues
+            .get_or_try_init(|| ResumeQueues::build(self.pool.clone()))
+            .await
+            .map_err(|error| ApiError::Internal(Box::new(error)))
     }
 
     /// Production takes the queue from its running worker; a directly composed router registers
@@ -826,6 +837,8 @@ pub enum StartupError {
     Workers(#[from] WorkerError),
     #[error(transparent)]
     WebhookTls(#[from] ats_workers::webhook_transport::TlsSetupError),
+    #[error("cannot find the server's own executable")]
+    Executable(#[source] std::io::Error),
     #[error("cannot set up the object store")]
     Storage(#[source] StorageError),
     #[error(transparent)]
@@ -1141,7 +1154,18 @@ impl PreparedApi {
         listener: TcpListener,
         shutdown: impl Future<Output = ()> + Send + 'static,
     ) -> Result<(), StartupError> {
+        let resumes = match &self.state.llm_gateway {
+            Some(gateway) => Some(ResumeSettings {
+                gateway: gateway.clone(),
+                extractor: Arc::new(SandboxExtractor::of_server(
+                    std::env::current_exe().map_err(StartupError::Executable)?,
+                )),
+                lock_timeout: self.state.lock_timeout,
+            }),
+            None => None,
+        };
         let settings = WorkerSettings {
+            resumes,
             digest_keys: self.state.digest_keys.clone(),
             clock: self.state.clock.clone(),
             storage: self.state.storage.as_ref().map(ConfiguredStore::store),
@@ -1181,6 +1205,9 @@ impl PreparedApi {
         }
         if let Some(jobs) = workers.screening() {
             self.state.screening_queues = Arc::new(OnceCell::new_with(Some(jobs.queues().clone())));
+        }
+        if let Some(jobs) = workers.resumes() {
+            self.state.resume_queues = Arc::new(OnceCell::new_with(Some(jobs.queues().clone())));
         }
         let app = self.router();
         if let Ok(addr) = listener.local_addr() {
@@ -1234,6 +1261,7 @@ fn served_fake() -> FakeProvider {
     let fake = FakeProvider::non_recording();
     architect::register_fixtures(&fake);
     ats_core::career_site::generate::register_fixtures(&fake);
+    ats_core::resumes::fixtures::register_fixtures(&fake);
     fake
 }
 

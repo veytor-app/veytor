@@ -16,11 +16,13 @@ use std::fmt;
 
 use ats_core::auth::OrgRole;
 use ats_core::auth::permissions::UnitPermission;
+use ats_core::extensions::pii::PiiField;
 use ats_core::ids::{JobApprovalId, JobId, JobOpeningId};
 use ats_core::jobs::workflow::{self, Approver, Context, Transition, WorkflowError};
 use ats_core::jobs::{JobStatus, openings};
 use ats_core::privacy::audit::TraceId;
 use ats_core::repo;
+use ats_core::repo::candidates::CreatedBy;
 use ats_core::repo::job_workflow::JobApproval;
 use ats_core::tenancy::TenantTx;
 use axum::extract::{Path, State};
@@ -38,6 +40,7 @@ use crate::routes::jobs::{
     ApprovalDecisionName, CreatedByBody, JobBody, SalaryPeriodName, body, created_by_body, job_id,
     require_manage,
 };
+use crate::routes::masking::PersonMasker;
 use crate::routes::team::database_error;
 
 /// Withdraw the submission the caller saw.
@@ -130,6 +133,10 @@ pub struct ApprovalBody {
     #[schema(value_type = String, format = "uuid")]
     pub id: Uuid,
     pub submitted_by: CreatedByBody,
+    /// The name of the user or API key that submitted. A user's name passes the unit's PII
+    /// masking; `null` when it is masked or not found.
+    #[schema(required)]
+    pub submitted_by_name: Option<String>,
     #[schema(format = "date-time")]
     pub submitted_at: String,
     /// The openings that were not cancelled at submission.
@@ -143,6 +150,10 @@ pub struct ApprovalBody {
     pub decision: Option<ApprovalDecisionName>,
     /// A `withdrawn` decision may name an API key; an approval or rejection names a user.
     pub decided_by: Option<CreatedByBody>,
+    /// The name of the user or API key that decided, masked as `submitted_by_name` is; `null`
+    /// while the approval is pending, and when it is masked or not found.
+    #[schema(required)]
+    pub decided_by_name: Option<String>,
     #[schema(format = "date-time")]
     pub decided_at: Option<String>,
     /// The approver's reason; required to reject.
@@ -167,8 +178,16 @@ pub struct ApprovalList {
     pub items: Vec<ApprovalBody>,
 }
 
-fn approval_body(approval: JobApproval) -> ApprovalBody {
+fn approval_body(approval: JobApproval, names: &[(CreatedBy, String)]) -> ApprovalBody {
+    let name_of = |principal: CreatedBy| {
+        names
+            .iter()
+            .find(|(of, _)| *of == principal)
+            .map(|(_, name)| name.clone())
+    };
     ApprovalBody {
+        submitted_by_name: name_of(approval.submitted_by),
+        decided_by_name: approval.decided_by.and_then(name_of),
         id: approval.id.as_uuid(),
         submitted_by: created_by_body(approval.submitted_by),
         submitted_at: approval.submitted_at.to_string(),
@@ -583,6 +602,7 @@ pub async fn reject_job(
     ),
 )]
 pub async fn list_job_approvals(
+    State(state): State<AppState>,
     scope: BusinessUnitScope,
     Path((_, raw_id)): Path<(String, String)>,
 ) -> Result<Json<ApprovalList>, ApiError> {
@@ -594,9 +614,33 @@ pub async fn list_job_approvals(
         .ok_or(ApiError::NotFound)?;
     scope.ctx.require_in(unit, UnitPermission::JobsRead)?;
     let approvals = repo::job_workflow::list(&mut tx, unit, id).await?;
+    let principals: Vec<_> = approvals
+        .iter()
+        .flat_map(|approval| [Some(approval.submitted_by), approval.decided_by])
+        .flatten()
+        .collect();
+    let names = repo::job_workflow::principal_names(&mut tx, &principals).await?;
     tx.commit().await?;
+    let masker = PersonMasker {
+        masker: state.extensions.pii_masker.as_ref(),
+        viewer: scope.ctx.viewer(),
+        business_unit: unit,
+    };
+    // A user's name is personal data (spec §9.1); an API key's name is not.
+    let names: Vec<_> = names
+        .into_iter()
+        .filter_map(|(principal, name)| match principal {
+            CreatedBy::User(_) => masker
+                .field(PiiField::FullName, "name", &name, &mut Vec::new())
+                .map(|shown| (principal, shown)),
+            CreatedBy::ApiKey(_) | CreatedBy::Candidate(_) => Some((principal, name)),
+        })
+        .collect();
     Ok(Json(ApprovalList {
-        items: approvals.into_iter().map(approval_body).collect(),
+        items: approvals
+            .into_iter()
+            .map(|approval| approval_body(approval, &names))
+            .collect(),
     }))
 }
 

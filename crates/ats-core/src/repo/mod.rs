@@ -26,7 +26,7 @@ pub mod invitations;
 pub mod job_public;
 /// Read access to job approvals. Status writes live in the workflow.
 pub mod job_workflow {
-    pub use crate::jobs::workflow::{JobApproval, UNIT_QUERIES, list, pending_of};
+    pub use crate::jobs::workflow::{JobApproval, UNIT_QUERIES, list, pending_of, principal_names};
 }
 pub mod jobs;
 pub mod llm_credentials;
