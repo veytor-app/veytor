@@ -3247,7 +3247,8 @@
       "rateLimited_one": "Too many requests. Try again in {{count}} second.",
       "rateLimited_other": "Too many requests. Try again in {{count}} seconds.",
       "busy_one": "The server is busy. Try again in {{count}} second.",
-      "busy_other": "The server is busy. Try again in {{count}} seconds."
+      "busy_other": "The server is busy. Try again in {{count}} seconds.",
+      "outcomeUnknown": "The change may or may not have been saved. Check the offer before you try again."
     },
     "share": {
       "title": "Offer link",
@@ -3277,7 +3278,7 @@
         "skipped": "The receipt was not sent."
       },
       "sharedEarlier": "Shared by link.",
-      "contactChanged": "The candidate's contact changed after the approval. A link made before that change no longer works. Resend the offer or share a new link."
+      "contactChanged": "The candidate's contact changed after the approval. A link made before that change no longer works. If you have not resent or shared the offer since the change, do it now."
     }
   },
   "offerPage": {

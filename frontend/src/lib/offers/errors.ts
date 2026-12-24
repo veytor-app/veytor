@@ -28,6 +28,8 @@ export function problemName(error: unknown): string | undefined {
  */
 export function offerErrorKey(error: unknown, { rejectedStage = false } = {}): ParseKeys {
   if (rejectedStage && problemName(error) === "offer-state-conflict") return "offers.errors.applicationRejected";
+  // A `503` for a lost commit: the change may be saved, so it must not read as safe to repeat.
+  if (problemName(error) === "outcome-unknown") return "offers.errors.outcomeUnknown";
   if (isApiError(error) && error.status === 429) return "offers.errors.rateLimited";
   if (isApiError(error) && error.status === 503) return "offers.errors.busy";
   return PROBLEMS[problemName(error) ?? ""] ?? "offers.errors.generic";

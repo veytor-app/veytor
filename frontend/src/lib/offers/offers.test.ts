@@ -122,6 +122,11 @@ describe("offerErrorKey", () => {
     expect(offerErrorWait(refusal(429))).toEqual({ count: 60 });
   });
 
+  it("does not call a lost commit a busy server", () => {
+    const lost = new ApiError({ type: "urn:talvoro:problem:outcome-unknown", title: "Unknown", status: 503 });
+    expect(offerErrorKey(lost)).toBe("offers.errors.outcomeUnknown");
+  });
+
   const conflict = new ApiError({ type: "urn:talvoro:problem:offer-state-conflict", title: "Conflict", status: 409 });
 
   it("names the rejected stage only where nothing else can conflict", () => {
