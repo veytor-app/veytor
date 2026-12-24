@@ -552,18 +552,6 @@ pub struct PortalApplicationList {
 }
 
 #[utoipa::path(
-    get, path = "/v1/portal/applications", tag = "portal",
-    operation_id = "listPortalApplications",
-    description = "Resume matching contract preview. The signed-in candidate's applications. A phone session never gets an evaluation, and an unenrolled one gets no application.",
-    responses(
-        (status = 200, description = "Success.", body = PortalApplicationList),
-        (status = 401, description = "Unauthenticated: no portal session, or it expired or ended; or the request carries an `Authorization` header.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn list_portal_applications() {}
-
-#[utoipa::path(
     post, path = "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents/{document_id}/review", tag = "candidates",
     operation_id = "reviewCandidateDocument",
     description = "Resume matching contract preview. User session only. Requires candidates.manage, and applications.manage when the accept creates an application.",
@@ -663,7 +651,6 @@ fn get_job_ranking() {}
         get_match_settings,
         update_match_settings,
         get_job_ranking,
-        list_portal_applications,
     ),
     components(schemas(
         CandidateDocumentItem,
