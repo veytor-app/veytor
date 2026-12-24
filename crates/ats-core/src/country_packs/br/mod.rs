@@ -249,6 +249,13 @@ static MESSAGES: MessageFiles = MessageFiles {
 };
 
 impl CountryPack for BrPack {
+    fn injection_phrases(&self) -> &'static [crate::resumes::authenticity::PhraseList] {
+        &[crate::resumes::authenticity::PhraseList {
+            phrases: include_str!("injection_phrases.pt-BR.tsv"),
+            vectors: include_str!("injection_vectors.pt-BR.tsv"),
+        }]
+    }
+
     /// The eight digits of a CEP, stored as `NNNNN-NNN`.
     fn normalize_postal_code(&self, _country: CountryCode, input: &str) -> Option<String> {
         let input = input.trim();

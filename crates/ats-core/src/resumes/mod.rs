@@ -5,6 +5,7 @@
 //! written before a member existed still reads. Types that hold candidate PII have no `Debug`.
 //! Offsets are UTF-16 code units into the parse's source text.
 
+pub mod authenticity;
 pub mod location;
 pub(crate) mod privacy;
 
@@ -58,6 +59,7 @@ stored_names! {
         EmbeddedFont = "embedded_font",
         UnplacedLine = "unplaced_line",
         Photo = "photo",
+        UnreadConstruct = "unread_construct",
     }
     /// `candidate_documents.channel` (§5.1a).
     DocumentChannel {
@@ -69,6 +71,16 @@ stored_names! {
     /// `candidate_documents.review_status` (§5.1a).
     ReviewStatus { Accepted = "accepted", PendingReview = "pending_review", }
 }
+
+/// The thresholds of the hidden text rules (§6.2), shared by PDF and DOCX. Below
+/// `MIN_CONTRAST_RATIO`, `MIN_EFFECTIVE_SIZE_PT` or `MIN_HORIZONTAL_SCALE`, a glyph is hidden.
+pub const MIN_CONTRAST_RATIO: f64 = 1.5;
+pub const MIN_EFFECTIVE_SIZE_PT: f64 = 4.0;
+pub const MIN_HORIZONTAL_SCALE: f64 = 0.20;
+/// Text painted with less than this alpha is hidden (§6.2).
+pub const MIN_OPACITY: f64 = 0.10;
+/// A later shape with at least this alpha over a glyph hides it (§6.2).
+pub const MIN_COVERED_OPACITY: f64 = 0.90;
 
 /// One entry of `resume_parses.page_map`: a page's span in the source text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
