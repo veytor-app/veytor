@@ -132,7 +132,10 @@ use sqlx::{
     postgres::{types::PgInterval, PgListener, PgNotification},
     Acquire, PgConnection,
 };
-use tokio::{sync::Semaphore, task::JoinSet};
+use tokio::{
+    sync::Semaphore,
+    task::{JoinHandle, JoinSet},
+};
 use tokio_util::sync::CancellationToken;
 use tracing::instrument;
 
@@ -527,17 +530,24 @@ impl<T: Task + Sync> Worker<T> {
 
         let concurrency_limit = Arc::new(Semaphore::new(self.concurrency_limit));
         let mut processing_tasks = JoinSet::new();
+        let mut shutdown_backoff = ErrorBackoff::new();
+        let mut task_change_backoff = ErrorBackoff::new();
 
         loop {
             tokio::select! {
                 notify_shutdown = shutdown_listener.recv() => {
                     match notify_shutdown {
                         Ok(_) => {
+                            shutdown_backoff.reset();
                             self.shutdown_token.cancel();
                         },
 
                         Err(err) => {
                             tracing::error!(%err, "Postgres shutdown notification error");
+                            if self.queue.pool.is_closed() {
+                                return self.stop_on_closed_pool(&mut processing_tasks).await;
+                            }
+                            shutdown_backoff.pause(&self.shutdown_token).await;
                         }
                     }
                 }
@@ -550,10 +560,17 @@ impl<T: Task + Sync> Worker<T> {
                 // Listen for new pending tasks.
                 notify_task_change = task_change_listener.recv() => {
                     match notify_task_change {
-                        Ok(task_change) => self.handle_task_change(task_change, concurrency_limit.clone(), &mut processing_tasks).await?,
+                        Ok(task_change) => {
+                            task_change_backoff.reset();
+                            self.handle_task_change(task_change, concurrency_limit.clone(), &mut processing_tasks).await?
+                        }
 
                         Err(err) => {
                             tracing::error!(%err, "Postgres task change notification error");
+                            if self.queue.pool.is_closed() {
+                                return self.stop_on_closed_pool(&mut processing_tasks).await;
+                            }
+                            task_change_backoff.pause(&self.shutdown_token).await;
                         }
                     };
 
@@ -567,6 +584,12 @@ impl<T: Task + Sync> Worker<T> {
         }
 
         Ok(())
+    }
+
+    /// A closed pool never opens again, so the worker lets its running tasks finish and ends.
+    async fn stop_on_closed_pool(&self, processing_tasks: &mut JoinSet<()>) -> Result {
+        self.handle_shutdown(processing_tasks).await?;
+        Err(sqlx::Error::PoolClosed.into())
     }
 
     async fn handle_shutdown(&self, processing_tasks: &mut JoinSet<()>) -> Result {
@@ -643,13 +666,19 @@ impl<T: Task + Sync> Worker<T> {
         processing_tasks.spawn({
             let worker = self.clone();
             async move {
+                let mut backoff = ErrorBackoff::new();
                 while !worker.shutdown_token.is_cancelled() {
                     match worker.process_next_task().await {
                         Err(err) => {
                             tracing::error!(err = %err, "Error processing next task");
-                            continue;
+                            // On a closed pool every try fails at once, without yielding.
+                            if worker.queue.pool.is_closed() {
+                                break;
+                            }
+                            backoff.pause(&worker.shutdown_token).await;
                         }
                         Ok(Some(_)) => {
+                            backoff.reset();
                             // Since we just processed a task, we'll try again in case there's more.
                             continue;
                         }
@@ -760,8 +789,10 @@ impl<T: Task + Sync> Worker<T> {
             .try_into()
             .expect("Task heartbeat should be compatible with std::time");
 
-        // Spawn a task to send heartbeats alongside task processing.
-        let heartbeat_task = tokio::spawn({
+        // Spawn a task to send heartbeats alongside task processing. The guard stops it on
+        // every exit, an early return, a panic, or a drop of this future included: a heartbeat
+        // that outlives the processing keeps the task from being dequeued again.
+        let heartbeat_task = AbortOnDrop(tokio::spawn({
             let pool = self.queue.pool.clone();
             let in_progress_task = in_progress_task.clone();
             async move {
@@ -779,7 +810,7 @@ impl<T: Task + Sync> Worker<T> {
                     heartbeat_interval.tick().await;
                 }
             }
-        });
+        }));
 
         // Execute savepoint, available directly to the task execute method.
         let execute_tx = tx.begin().await?;
@@ -807,7 +838,7 @@ impl<T: Task + Sync> Worker<T> {
             }
         }
 
-        heartbeat_task.abort();
+        drop(heartbeat_task);
 
         tx.commit().await?;
 
@@ -896,6 +927,41 @@ impl<T: Task + Sync> Worker<T> {
         }
 
         Ok(())
+    }
+}
+
+/// The pause before the next try after an error, so that an error that comes back at once does
+/// not spin the worker. It doubles from one second to thirty.
+struct ErrorBackoff(std::time::Duration);
+
+impl ErrorBackoff {
+    const FIRST: std::time::Duration = std::time::Duration::from_secs(1);
+    const MAX: std::time::Duration = std::time::Duration::from_secs(30);
+
+    fn new() -> Self {
+        Self(Self::FIRST)
+    }
+
+    fn reset(&mut self) {
+        self.0 = Self::FIRST;
+    }
+
+    /// Ends early when the worker is told to shut down.
+    async fn pause(&mut self, shutdown_token: &CancellationToken) {
+        tokio::select! {
+            _ = shutdown_token.cancelled() => {}
+            _ = tokio::time::sleep(self.0) => {}
+        }
+        self.0 = (self.0 * 2).min(Self::MAX);
+    }
+}
+
+/// Aborts its task when dropped. Dropping a `JoinHandle` alone leaves the task running.
+struct AbortOnDrop(JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
     }
 }
 
