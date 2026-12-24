@@ -187,21 +187,47 @@ macro_rules! search_filter_sql {
     };
 }
 
-/// A grouped pass over the job: with a search term the matches come from one join with the
-/// hits, which a per-stage count would repeat for every stage.
-macro_rules! matched_grouped {
+/// The columns of a card that come from `applications`, under the alias `ap`.
+macro_rules! application_columns {
+    () => {
+        "ap.id, ap.organization_id, ap.business_unit_id, ap.job_id, ap.candidate_id,
+                        ap.current_stage_id, ap.automations_held, ap.revision, ap.stage_entered_at, ap.created_at,
+                        ap.scorecards_requested, ap.scorecards_submitted"
+    };
+}
+
+/// With a search term the matches are joined to the job's applications once. The matched counts
+/// and the page of every stage are then read from that one set.
+macro_rules! found_cte {
     () => {
         concat!(
             ",
-     matched AS (
-         SELECT ap.current_stage_id, count(*) AS matched_count
+     found AS MATERIALIZED (
+         SELECT ",
+            application_columns!(),
+            "
          FROM applications ap
          WHERE /*tenant*/ap.organization_id = $1 AND ap.business_unit_id = $2 AND ap.job_id = $3
            ",
             search_filter_sql!("ap", "$5", "$6", "$7"),
             "
-         GROUP BY ap.current_stage_id
+     ),
+     matched AS (
+         SELECT current_stage_id, count(*) AS matched_count FROM found GROUP BY current_stage_id
      )"
+        )
+    };
+}
+
+/// The applications a stage's page is read from, without a search term.
+macro_rules! page_of_applications {
+    () => {
+        concat!(
+            "FROM applications ap
+                 WHERE /*tenant*/ap.organization_id = $1 AND ap.business_unit_id = $2 AND ap.job_id = $3
+                   AND ap.current_stage_id = s.id
+                   ",
+            filter_sql!("ap", "$5", "$6", "$7")
         )
     };
 }
@@ -224,12 +250,29 @@ macro_rules! matched_per_stage {
     };
 }
 
+/// The matched count of `scorecards=none` without time bounds: the stage total minus the rows
+/// with a scorecard, which the two partial indexes hold. No statement reads the unscored rows.
+macro_rules! matched_unscored {
+    () => {
+        "LEFT JOIN LATERAL (
+         SELECT coalesce(counts.application_count, 0)
+              - (SELECT count(*) FROM applications ap
+                 WHERE /*tenant*/ap.organization_id = $1 AND ap.business_unit_id = $2 AND ap.job_id = $3
+                   AND ap.current_stage_id = s.id AND ap.scorecards_requested > 0)
+              - (SELECT count(*) FROM applications ap
+                 WHERE /*tenant*/ap.organization_id = $1 AND ap.business_unit_id = $2 AND ap.job_id = $3
+                   AND ap.current_stage_id = s.id AND ap.scorecards_submitted > 0
+                   AND ap.scorecards_requested = 0) AS matched_count
+     ) matched ON true"
+    };
+}
+
 /// A board read. `$with` opens the statement (the hits, with a search term), `$matched_cte`
-/// adds the grouped count, `$matched_join` joins the matched count, `$filter` is the predicate of
+/// adds the grouped count, `$matched_join` joins the matched count, `$page` is the source of
 /// the pages, `$usable` the term check. Parameters: the organization, unit and job, the page
 /// limit, then time bounds and scorecard status, then the term when there is one.
 macro_rules! board_filtered_sql {
-    ($with:expr, $matched_cte:expr, $matched_join:expr, $filter:expr, $usable:expr) => {
+    ($with:expr, $matched_cte:expr, $matched_join:expr, $page:expr, $usable:expr) => {
         concat!(
             "WITH ",
             $with,
@@ -265,14 +308,11 @@ macro_rules! board_filtered_sql {
             card_columns!(),
             "
              FROM (
-                 SELECT ap.id, ap.organization_id, ap.business_unit_id, ap.job_id, ap.candidate_id,
-                        ap.current_stage_id, ap.automations_held, ap.revision, ap.stage_entered_at, ap.created_at,
-                        ap.scorecards_requested, ap.scorecards_submitted
-                 FROM applications ap
-                 WHERE /*tenant*/ap.organization_id = $1 AND ap.business_unit_id = $2 AND ap.job_id = $3
-                   AND ap.current_stage_id = s.id
-                   ",
-            $filter,
+                 SELECT ",
+            application_columns!(),
+            "
+                 ",
+            $page,
             "
                  ORDER BY ap.stage_entered_at, ap.id LIMIT $4
              ) a
@@ -286,12 +326,13 @@ macro_rules! board_filtered_sql {
     };
 }
 
-/// A board with a search term: the term is `$8`, the matches are counted in one grouped pass.
+/// A board with a search term: the term is `$8`.
 const BOARD_SEARCHED: &str = board_filtered_sql!(
     concat!(hits_cte!("$8"), ",\n     "),
-    matched_grouped!(),
+    found_cte!(),
     "LEFT JOIN matched ON matched.current_stage_id = s.id",
-    search_filter_sql!("ap", "$5", "$6", "$7"),
+    "FROM found ap
+                 WHERE ap.current_stage_id = s.id",
     term_is_usable!("$8")
 );
 /// A board with time bounds or a scorecard status only: the matches are counted per stage.
@@ -299,9 +340,12 @@ const BOARD_FILTERED: &str = board_filtered_sql!(
     "",
     "",
     matched_per_stage!(),
-    filter_sql!("ap", "$5", "$6", "$7"),
+    page_of_applications!(),
     "true"
 );
+/// A board with `scorecards=none` and no time bound.
+pub(super) const BOARD_UNSCORED: &str =
+    board_filtered_sql!("", "", matched_unscored!(), page_of_applications!(), "true");
 
 /// A column read. Parameters: the organization, unit, job and stage, the page limit, the cursor
 /// (microseconds and ID, or null), then time bounds and scorecard status, then the term when
@@ -354,6 +398,20 @@ const COLUMN_SEARCHED: &str = column_filtered_sql!(
 const COLUMN_FILTERED: &str =
     column_filtered_sql!("", filter_sql!("ap", "$8", "$9", "$10"), "true");
 
+/// The statement that answers a board read under `filters`.
+pub(super) fn board_statement(filters: &SearchFilters) -> &'static str {
+    if filters.q.is_some() {
+        BOARD_SEARCHED
+    } else if filters.scorecards == Some(ScorecardStatus::None)
+        && filters.entered_after.is_none()
+        && filters.entered_before.is_none()
+    {
+        BOARD_UNSCORED
+    } else {
+        BOARD_FILTERED
+    }
+}
+
 /// The statements the plan tests explain. A board takes the organization, unit and job, the page
 /// limit, the time bounds in microseconds, the scorecard status, and, when searched, the term.
 pub const BOARD_FILTERED_SQL: &str = BOARD_FILTERED;
@@ -372,11 +430,7 @@ pub async fn board_filtered(
     limit: u16,
     filters: &SearchFilters,
 ) -> Result<Searched<Vec<BoardColumn>>, DbError> {
-    let sql = tenant_sql(if filters.q.is_some() {
-        BOARD_SEARCHED
-    } else {
-        BOARD_FILTERED
-    });
+    let sql = tenant_sql(board_statement(filters));
     let query = sqlx::query_as(&sql)
         .persistent(false)
         .bind(tx.organization_id().as_uuid())

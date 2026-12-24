@@ -39,6 +39,21 @@ pub trait StageEntryQueue: Send + Sync {
         connection: &'a mut PgConnection,
         input: &'a StageEntryInput,
     ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>>;
+
+    /// [`Self::enqueue`] for every input. The production queues override it with statements whose
+    /// number does not grow with the inputs.
+    fn enqueue_all<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        inputs: &'a [StageEntryInput],
+    ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>> {
+        Box::pin(async move {
+            for input in inputs {
+                self.enqueue(&mut *connection, input).await?;
+            }
+            Ok(())
+        })
+    }
 }
 
 /// Read-only recovery eligibility for a single tenant's typed transition.
