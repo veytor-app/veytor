@@ -1,6 +1,7 @@
 //! Versioned API routes (`/v1/...`).
 
 pub mod ai_audit_logs;
+pub mod analytics;
 pub mod api_keys;
 pub mod application_submissions;
 pub mod audit_logs;

@@ -208,6 +208,20 @@ ALTER TABLE candidates ALTER COLUMN search_key
     SET EXPRESSION AS (public.talvoro_candidate_search_key(full_name, email));
 ```
 
+The analytics migration builds `stage_transitions_analytics_idx` with a plain `CREATE INDEX`,
+which blocks writes to `stage_transitions` (so every stage move) while it builds. For a large
+installation, create it by hand before deploying; the migration then finds it:
+
+```sql
+CREATE INDEX CONCURRENTLY IF NOT EXISTS stage_transitions_analytics_idx
+    ON stage_transitions (organization_id, business_unit_id, to_stage_id, moved_at)
+    INCLUDE (application_id, from_stage_id);
+```
+
+The dashboards read the live tables. `ANALYTICS_STATEMENT_TIMEOUT_MS` (default `5000`, accepted
+`1000` to `30000`) is the ceiling on each of their statements; a statement that passes it
+answers a retryable `503` with `Retry-After: 5`.
+
 The first migration run of a version that adds the job queue index
 `underway.veytor_task_live_idx` builds it, which blocks writes to `underway.task`, and so the
 queuing and processing of jobs, until the build ends. On a large existing installation, create it
