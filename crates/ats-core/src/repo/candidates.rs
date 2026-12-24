@@ -634,6 +634,10 @@ pub async fn update(
     retention_until: Timestamp,
 ) -> Result<Option<(Candidate, ContactChange)>, WriteError> {
     let organization_id = tx.organization_id();
+    // Read under the row lock, to tell whether this write changes what links are bound to.
+    let Some(before) = get_for_update(tx, unit, id).await? else {
+        return Ok(None);
+    };
     let new_digest = phone_digest(keys, organization_id, candidate.phone.as_deref());
     let changed = sqlx::query(&tenant_sql(UPDATE))
         .bind(organization_id.as_uuid())
@@ -694,6 +698,14 @@ pub async fn update(
     )
     .await?;
     let updated = get(tx, unit, id).await?;
+    // Offer links and queued emails of the old contact end with this write (offers spec §7.6,
+    // **A correction ends every link**). Here, for the same reason.
+    if let Some(updated) = &updated
+        && crate::offers::contact_binding(keys, organization_id, &before)
+            != crate::offers::contact_binding(keys, organization_id, updated)
+    {
+        crate::offers::correct_links(tx, unit, id, last_activity_at).await?;
+    }
     Ok(updated.map(|candidate| (candidate, change)))
 }
 

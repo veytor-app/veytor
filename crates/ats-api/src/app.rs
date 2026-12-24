@@ -28,6 +28,7 @@ use ats_core::jobs::architect;
 use ats_core::llm_credentials::{CredentialsFallback, PrivateEndpoints, StoredKeyCheckError};
 use ats_core::messaging::ChannelKind;
 use ats_core::messaging::hash_key::{HashKey, HashKeyError};
+use ats_core::offers::links::OfferLinkKey;
 use ats_core::pipeline::automations::StageEntryDispatch;
 use ats_core::pipeline::events::{CursorKeys, LiveSettings};
 use ats_core::privacy::erasure::Erasure;
@@ -37,6 +38,7 @@ use ats_core::secrets::SecretKeys;
 use ats_core::storage::{ConfiguredStore, StorageError, StorageSettings};
 use ats_core::webhooks::WebhookQueue;
 use ats_core::webhooks::settings::WebhookSettings;
+use ats_workers::offers::OfferEmailProducer;
 use ats_workers::screening::{ScreeningQueues, ScreeningSettings};
 use ats_workers::stage_entry::{StageEntryJob, StageEntrySettings};
 use ats_workers::webhook_transport::HttpWebhookTransport;
@@ -138,6 +140,9 @@ pub struct ApiConfig {
     pub pipeline_cursor_previous_key: Option<Secret<String>>,
     /// The live board's intervals and limits (ADR 0009 §2, §4, §6).
     pub live: LiveSettings,
+    /// `OFFER_LINK_KEY`: 32 bytes, base64url, shared by every API instance (offers spec §7.6).
+    /// Required: the API refuses to start without it.
+    pub offer_link_key: Secret<String>,
 }
 
 /// Settings of authentication and its HTTP checks (spec §7.1, §7.3).
@@ -310,6 +315,12 @@ impl ApiConfig {
             )
             .map(Secret::new),
             live: LiveSettings::from_lookup(&lookup)?,
+            offer_link_key: {
+                let name = ats_core::offers::links::KEY_VARIABLE;
+                let raw = ats_core::config::require_var(&lookup, name)?;
+                OfferLinkKey::parse(&raw).map_err(|_| ConfigError::Invalid { name })?;
+                Secret::new(raw)
+            },
         })
     }
 }
@@ -406,6 +417,9 @@ pub struct AppState {
     /// What screening sends with; `None` while screening messaging is not configured.
     pub screening: Option<ScreeningConfig>,
     screening_queues: Arc<OnceCell<ScreeningQueues>>,
+    offer_emails: Arc<OnceCell<OfferEmailProducer>>,
+    /// `OFFER_LINK_KEY`, which derives every offer link (offers spec §7.6).
+    pub offer_link_key: OfferLinkKey,
     /// Where postal codes are (resume matching spec §6.5). Empty without `POSTAL_CODES_PATH`.
     pub geocoder: Arc<dyn PostalGeocoder>,
     /// Erases candidates (consent and privacy spec §7.6) and enqueues the deletion of their
@@ -493,6 +507,9 @@ impl AppState {
             screening_hash_key: None,
             screening: None,
             screening_queues: Arc::new(OnceCell::new()),
+            offer_emails: Arc::new(OnceCell::new()),
+            // As the cursor key above: the configuration replaces it.
+            offer_link_key: OfferLinkKey::new([0x42; 32]),
             geocoder: Arc::new(TsvPostalGeocoder::default()),
             lock_timeout: DatabaseSettings::DEFAULT_LOCK_TIMEOUT,
             email_send_deadline: DEFAULT_EMAIL_SEND_DEADLINE,
@@ -620,6 +637,27 @@ impl AppState {
 
     /// What sends the confirmation emails of applications: `None` without an email provider or
     /// a `PUBLIC_ORIGIN`.
+    fn offer_mail_settings(&self) -> Option<ats_core::offers::delivery::Settings> {
+        Some(ats_core::offers::delivery::Settings {
+            sender: self.email.clone()?,
+            public_origin: self.auth.public_origin.clone()?,
+            link_key: self.offer_link_key.clone(),
+            digest_keys: self.digest_keys.clone(),
+            lock_timeout: self.lock_timeout,
+        })
+    }
+
+    /// The producer of `offers.email`, built on first use.
+    pub(crate) async fn offer_emails(&self) -> Result<&OfferEmailProducer, ApiError> {
+        self.offer_emails
+            .get_or_try_init(|| async {
+                OfferEmailProducer::build(self.pool.clone())
+                    .await
+                    .map_err(ApiError::internal)
+            })
+            .await
+    }
+
     fn confirmation_mail(&self) -> Option<ConfirmationMail> {
         Some(ConfirmationMail::new(
             self.pool.clone(),
@@ -1032,6 +1070,12 @@ impl PreparedApi {
             ats_core::messaging::accounts::AccountValidators::default()
                 .with(ChannelKind::Whatsapp, Arc::new(config.whatsapp.clone())),
         );
+        state.offer_link_key =
+            OfferLinkKey::parse(config.offer_link_key.expose()).map_err(|_| {
+                ConfigError::Invalid {
+                    name: ats_core::offers::links::KEY_VARIABLE,
+                }
+            })?;
         state.geocoder = Arc::new(geocoder);
         // The live board: its cursor key, its limits, and a one-connection pool for the
         // poller so streams and refetches cannot starve it (ADR 0009 §2).
@@ -1108,6 +1152,7 @@ impl PreparedApi {
             stage_entry: Some(self.state.stage_entry_settings()),
             screening: self.state.screening_settings(),
             confirmation_mail: self.state.confirmation_mail(),
+            offer_mail: self.state.offer_mail_settings(),
             webhooks: Some(WebhookWorkerSettings {
                 keys: self.state.secrets.clone(),
                 settings: self.state.webhooks.clone(),

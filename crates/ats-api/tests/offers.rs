@@ -15,6 +15,7 @@ use ats_core::pipeline::applications::{ApplicationError, Move, MoveItem, move_st
 use ats_core::repo::candidates::CreatedBy;
 use ats_core::tenancy::TenantTx;
 use ats_core::testing;
+use ats_workers::offers::OfferEmailProducer;
 use ats_workers::stage_entry::{StageEntryJob, StageEntrySettings};
 use proptest::prelude::*;
 use proptest::test_runner::{Config, TestRunner};
@@ -400,7 +401,7 @@ impl World {
         let mut tx = testing::tenant_tx(&self.app.pool, self.org).await;
         let ctx = self.context(&keys, actor);
         let id = JobOfferId::from_uuid(text(&offer["id"]).parse().unwrap());
-        offers::send(&mut tx, &ctx, id).await?;
+        offers::send(&mut tx, &ctx, id, None, &emails(&self.app.pool).await).await?;
         tx.commit().await.unwrap();
         Ok(())
     }
@@ -441,6 +442,10 @@ impl World {
         );
         self.call(&self.owner.token, "POST", &uri, Some(body)).await
     }
+}
+
+async fn emails(pool: &sqlx::PgPool) -> OfferEmailProducer {
+    OfferEmailProducer::build(pool.clone()).await.unwrap()
 }
 
 fn approval(offer: &Value) -> Value {
@@ -1232,8 +1237,25 @@ impl Race {
             .world
             .context(&keys, CreatedBy::User(self.world.recruiter.id));
         match op {
-            OfferOp::Submit => offers::submit(tx, &ctx, self.offer_id()).await,
-            OfferOp::Send => offers::send(tx, &ctx, self.offer_id()).await,
+            OfferOp::Submit => {
+                offers::submit(
+                    tx,
+                    &ctx,
+                    self.offer_id(),
+                    &emails(&self.world.app.pool).await,
+                )
+                .await
+            }
+            OfferOp::Send => {
+                offers::send(
+                    tx,
+                    &ctx,
+                    self.offer_id(),
+                    None,
+                    &emails(&self.world.app.pool).await,
+                )
+                .await
+            }
         }
     }
 
@@ -1660,7 +1682,7 @@ async fn only_a_sent_offer_is_exported_and_erasure_clears_every_offer() {
         let mut tx = testing::tenant_tx(&world.app.pool, world.org).await;
         let ctx = world.context(&keys, CreatedBy::User(world.recruiter.id));
         let id = JobOfferId::from_uuid(text(&waiting["id"]).parse().unwrap());
-        offers::submit(&mut tx, &ctx, id)
+        offers::submit(&mut tx, &ctx, id, &emails(&world.app.pool).await)
             .await
             .expect("the opening is free");
         tx.commit().await.unwrap();

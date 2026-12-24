@@ -1,8 +1,8 @@
 //! Offer sending, sharing and candidate offer page contracts (offers spec §§7.6, 7.7, 7.8 and
-//! 7.16), published for clients before the handlers ship. No operation here is served.
+//! 7.16). The candidate page operations are published for clients before their handlers ship.
 //!
-//! `OfferDelivery`, `OfferLinkDelivery` and `OfferCodeRequestOutcome` are published as components
-//! only: the offer response gains its members with the handlers that fill them.
+//! `OfferCodeRequestOutcome` is published as a component only: the offer response gains its member
+//! with the handler that fills it.
 
 use serde::{Deserialize, Serialize};
 use utoipa::{OpenApi, ToSchema};
@@ -237,66 +237,6 @@ pub struct OfferProofGrant {
 }
 
 #[utoipa::path(
-    post, path = "/v1/business-units/{business_unit_id}/offers/{offer_id}/send", tag = "offers",
-    operation_id = "sendOffer",
-    description = "Offer sending contract preview. Requires offers.manage.",
-    params(("business_unit_id" = String, Path, format = "uuid"), ("offer_id" = String, Path, format = "uuid")),
-    request_body = SendOfferRequest,
-    responses(
-        (status = 200, description = "The offer, in sent_to_candidate.", body = Offer),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden or recipient-change-needs-user.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "Not found.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "Offer-state-conflict or job-state-conflict.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 410, description = "Candidate anonymized.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Validation failed.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 503, description = "Retryable: service unavailable.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn send_offer() {}
-
-#[utoipa::path(
-    post, path = "/v1/business-units/{business_unit_id}/offers/{offer_id}/resend", tag = "offers",
-    operation_id = "resendOffer",
-    description = "Offer sending contract preview. Requires offers.manage.",
-    params(("business_unit_id" = String, Path, format = "uuid"), ("offer_id" = String, Path, format = "uuid")),
-    request_body = SendOfferRequest,
-    responses(
-        (status = 200, description = "Success. Every older link has stopped.", body = Offer),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden or recipient-change-needs-user.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "Not found.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "Offer-state-conflict.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 410, description = "Candidate anonymized.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Validation failed.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 503, description = "Retryable: service unavailable.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn resend_offer() {}
-
-#[utoipa::path(
-    post, path = "/v1/business-units/{business_unit_id}/offers/{offer_id}/share", tag = "offers",
-    operation_id = "shareOffer",
-    description = "Offer sending contract preview. Requires offers.manage and a signed-in user: an API key is refused.",
-    params(("business_unit_id" = String, Path, format = "uuid"), ("offer_id" = String, Path, format = "uuid")),
-    request_body = ShareOfferRequest,
-    responses(
-        (status = 200, description = "The link, shown once.", body = SharedOffer, headers(("Cache-Control" = String, description = "no-store"))),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "Not found.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "Offer-state-conflict or offer-contact-unavailable.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 410, description = "Candidate anonymized.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Validation failed.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 503, description = "Retryable: service unavailable.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn share_offer() {}
-
-#[utoipa::path(
     get, path = "/v1/offers/current", tag = "offers", operation_id = "getCurrentOffer",
     description = "Candidate offer page contract preview. Public, with the link's token. A phone-bound offer also needs the proof grant.",
     params(("Authorization" = String, Header, description = "`Offer <token>`, from the link."), ("Offer-Proof" = Option<String>, Header, description = "The proof grant of a phone-bound offer.")),
@@ -396,9 +336,6 @@ fn verify_offer_proof() {}
 #[derive(OpenApi)]
 #[openapi(
     paths(
-        send_offer,
-        resend_offer,
-        share_offer,
         get_current_offer,
         accept_current_offer,
         decline_current_offer,

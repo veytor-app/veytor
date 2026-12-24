@@ -89,6 +89,23 @@ pub trait MessageDeliveryQueue: Send + Sync {
     ) -> Pin<Box<dyn Future<Output = Result<bool, DbError>> + Send + 'a>>;
 }
 
+/// The identity of one email of an offer to deliver (offers spec §7.8). No address, no link, and
+/// no body are carried in the queue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OfferEmailInput {
+    pub organization_id: Uuid,
+    pub email_id: Uuid,
+}
+
+/// Transactional producer of `offers.email`. The caller keeps its tenant transaction.
+pub trait OfferEmailQueue: Send + Sync {
+    fn enqueue<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        input: &'a OfferEmailInput,
+    ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>>;
+}
+
 /// The identity of one screening turn to handle (async screening spec §7.9). The job runs for
 /// the latest counted message of the turn only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

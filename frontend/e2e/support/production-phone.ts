@@ -30,6 +30,7 @@ export async function checkProductionPhone(edition: Edition, slug: string, liveO
       VEYTOR_E2E_PHONE_DRAIN: join(import.meta.dirname, "phone-drain.mjs"),
       IDENTITY_DIGEST_KEY: process.env.IDENTITY_DIGEST_KEY ?? Buffer.alloc(32, 0x7c).toString("base64"),
       PIPELINE_CURSOR_KEY: process.env.PIPELINE_CURSOR_KEY ?? Buffer.alloc(32, 0x11).toString("base64url"),
+      OFFER_LINK_KEY: process.env.OFFER_LINK_KEY ?? Buffer.alloc(32, 0x22).toString("base64url"),
       RUST_LOG: "info",
       NO_COLOR: "1",
     },

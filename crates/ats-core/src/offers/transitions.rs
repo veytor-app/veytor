@@ -15,6 +15,7 @@ use crate::jobs::drafts::JobIssue;
 use crate::jobs::{JobStatus, OpeningStatus, SalaryPeriod};
 use crate::pipeline::applications::record_activity;
 use crate::privacy::audit::{AuditEvent, NewAuditEntry, Subject};
+use crate::queue::OfferEmailQueue;
 use crate::repo;
 use crate::repo::candidates::{Candidate, CreatedBy};
 use crate::repo::jobs::Job;
@@ -22,7 +23,8 @@ use crate::repo::micros;
 use crate::tenancy::TenantTx;
 
 use super::letter::{self, Terms};
-use super::repository::{self, Dispatched, Row, Submission};
+use super::outbox;
+use super::repository::{self, Row, Submission};
 use super::{
     Context, MAX_APPROVERS, MAX_COMMENT_CHARS, MAX_LETTER_CHARS, MAX_TERMS_CHARS, OfferError,
     OfferInput, OfferStatus, Submitter, contact_binding,
@@ -49,13 +51,13 @@ fn issue(pointer: &str, code: &'static str, message: &'static str) -> JobIssue {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Lock {
+pub(super) enum Lock {
     Share,
     Update,
 }
 
 /// Locks the candidate, which must not be anonymized.
-async fn lock_candidate(
+pub(super) async fn lock_candidate(
     tx: &mut TenantTx,
     ctx: &Context<'_>,
     id: CandidateId,
@@ -73,13 +75,17 @@ async fn lock_candidate(
 }
 
 /// The offer's row without a lock, only to learn the immutable candidate and application.
-async fn locate(tx: &mut TenantTx, ctx: &Context<'_>, id: JobOfferId) -> Result<Row, OfferError> {
+pub(super) async fn locate(
+    tx: &mut TenantTx,
+    ctx: &Context<'_>,
+    id: JobOfferId,
+) -> Result<Row, OfferError> {
     repository::get(tx, ctx.unit, id, false)
         .await?
         .ok_or(OfferError::NotFound)
 }
 
-async fn lock_offer(
+pub(super) async fn lock_offer(
     tx: &mut TenantTx,
     ctx: &Context<'_>,
     id: JobOfferId,
@@ -104,7 +110,7 @@ async fn lock_both(
 }
 
 /// Refuses an application in a `rejected`-category stage, read under its row lock (§7.15).
-async fn require_not_rejected(
+pub(super) async fn require_not_rejected(
     tx: &mut TenantTx,
     ctx: &Context<'_>,
     application: ApplicationId,
@@ -117,7 +123,7 @@ async fn require_not_rejected(
 
 /// Locks the job `FOR SHARE`, which every job and opening transition waits for, and requires the
 /// job and the opening `open`.
-async fn require_open_opening(
+pub(super) async fn require_open_opening(
     tx: &mut TenantTx,
     ctx: &Context<'_>,
     row: &Row,
@@ -165,7 +171,7 @@ async fn eligible_approver(
         .then_some(found.org_role))
 }
 
-async fn record(
+pub(super) async fn record(
     tx: &mut TenantTx,
     ctx: &Context<'_>,
     candidate: CandidateId,
@@ -191,7 +197,7 @@ async fn record(
     Ok(())
 }
 
-async fn activity(
+pub(super) async fn activity(
     tx: &mut TenantTx,
     ctx: &Context<'_>,
     candidate: &Candidate,
@@ -493,6 +499,10 @@ pub async fn create(
         sent_at: None,
         expires_at: None,
         provenance_email_sha256: None,
+        link_version: 0,
+        link_delivery: None,
+        recipient_email_sha256: None,
+        answered_at: None,
         created_by: Json(
             serde_json::from_str(&ctx.actor.to_json())
                 .map_err(|_| crate::db::DbError::Query("invalid principal".into()))?,
@@ -655,6 +665,7 @@ pub async fn submit(
     tx: &mut TenantTx,
     ctx: &Context<'_>,
     id: JobOfferId,
+    emails: &dyn OfferEmailQueue,
 ) -> Result<(), OfferError> {
     let located = locate(tx, ctx, id).await?;
     let application = ApplicationId::from_uuid(located.application_id);
@@ -692,7 +703,7 @@ pub async fn submit(
             "offer.start_date_required",
             "Set a start date.",
         )),
-        Some(date) if date < ctx.now.to_zoned(TimeZone::UTC).date() => issues.push(issue(
+        Some(date) if date < earliest_today(ctx.now) => issues.push(issue(
             "/start_date",
             "offer.start_date_in_past",
             "The start date is before today.",
@@ -826,6 +837,9 @@ pub async fn submit(
         Err(error) => return Err(error.into()),
     }
     repository::insert_approvals(tx, &row, revision, &digest).await?;
+    for approver in &row.approver_user_ids {
+        outbox::approval_request(tx, ctx, id, UserId::from_uuid(*approver), emails).await?;
+    }
     activity(tx, ctx, &candidate).await?;
     record(
         tx,
@@ -843,6 +857,12 @@ pub async fn submit(
         },
     )
     .await
+}
+
+/// Today where it is earliest, at the fixed offset UTC-12: units store no time zone, so a start
+/// date is refused only when it is past everywhere (spec §7.2).
+fn earliest_today(now: jiff::Timestamp) -> Date {
+    now.to_zoned(TimeZone::fixed(jiff::tz::offset(-12))).date()
 }
 
 fn is_unique_violation(error: &sqlx::Error) -> bool {
@@ -1047,52 +1067,4 @@ pub async fn withdraw(
         },
     )
     .await
-}
-
-/// `approved` → `sent_to_candidate`, behind the dispatch lock. The send operation of the next
-/// slice wraps this with its link and email; no route calls it yet.
-pub async fn send(tx: &mut TenantTx, ctx: &Context<'_>, id: JobOfferId) -> Result<(), OfferError> {
-    let located = locate(tx, ctx, id).await?;
-    let application = ApplicationId::from_uuid(located.application_id);
-    let candidate = lock_candidate(
-        tx,
-        ctx,
-        CandidateId::from_uuid(located.candidate_id),
-        Lock::Update,
-    )
-    .await?;
-    repository::application(tx, ctx.unit, application, true)
-        .await?
-        .ok_or(OfferError::NotFound)?;
-    let row = lock_offer(tx, ctx, id).await?;
-    let status = row.status()?;
-    if status != OfferStatus::Approved {
-        return Err(OfferError::State(status));
-    }
-    require_not_rejected(tx, ctx, application).await?;
-    require_open_opening(tx, ctx, &row).await?;
-    let binding = contact_binding(ctx.keys, tx.organization_id(), &candidate);
-    let authorized_by = if row.approved_recipient_sha256.as_deref() == Some(binding.as_str()) {
-        None
-    } else {
-        match ctx.actor {
-            CreatedBy::User(user) => Some(user),
-            CreatedBy::ApiKey(_) | CreatedBy::Candidate(_) => {
-                return Err(OfferError::RecipientChangeNeedsUser);
-            }
-        }
-    };
-    let dispatched = Dispatched {
-        delivery: if candidate.email.is_some() {
-            "email"
-        } else {
-            "no_email"
-        },
-        recipient: &binding,
-        authorized_by,
-    };
-    if !repository::send(tx, &row, dispatched, ctx.now).await? {
-        return Err(OfferError::State(status));
-    }
-    activity(tx, ctx, &candidate).await
 }
