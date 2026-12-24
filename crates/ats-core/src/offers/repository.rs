@@ -283,6 +283,11 @@ WHERE /*tenant*/organization_id = $1 AND id = ANY($2) AND answered_at IS NOT NUL
 const SHARE_GRANT: &str = "\
 SELECT share_grant_id FROM job_offers WHERE /*tenant*/organization_id = $1 AND id = $2";
 
+const GRANT_BOUND_TO: &str = "\
+SELECT EXISTS (SELECT 1 FROM link_share_grants
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
+  AND id = $4 AND binding_sha256 = $5)";
+
 /// The signed snapshot is the offer's own digest, which the request had to name.
 const ACCEPT: &str = "\
 UPDATE job_offers
@@ -405,6 +410,25 @@ pub(super) async fn share_grant(tx: &mut TenantTx, offer: Uuid) -> Result<Option
     Ok(sqlx::query_scalar(&tenant_sql(SHARE_GRANT))
         .bind(organization_id.as_uuid())
         .bind(offer)
+        .fetch_one(tx.conn())
+        .await?)
+}
+
+/// Whether `grant` is a share of `candidate` made under `binding`.
+pub(super) async fn grant_bound_to(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+    grant: Uuid,
+    binding: &str,
+) -> Result<bool, DbError> {
+    let organization_id = tx.organization_id();
+    Ok(sqlx::query_scalar(&tenant_sql(GRANT_BOUND_TO))
+        .bind(organization_id.as_uuid())
+        .bind(unit.as_uuid())
+        .bind(candidate.as_uuid())
+        .bind(grant)
+        .bind(binding)
         .fetch_one(tx.conn())
         .await?)
 }

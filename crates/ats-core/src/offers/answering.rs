@@ -250,6 +250,16 @@ async fn is_retry(
         ))
 }
 
+/// The refusal of an answer to an offer that takes none. Past the read window it says what the
+/// read says, not that the offer was answered (§7.6). The locks of `open` are the last ones here.
+fn closed(offer: &OfferContext, deps: &Deps<'_>) -> AnswerError {
+    if offer.readable_at(deps.clock.now()) {
+        AnswerError::Conflict
+    } else {
+        AnswerError::InvalidToken
+    }
+}
+
 /// Accepts the offer of `link` (§7.7).
 pub async fn accept(
     pool: &PgPool,
@@ -265,7 +275,7 @@ pub async fn accept(
             let now = deps.clock.now();
             return finish(tx, deps, link, now).await;
         }
-        _ => return Err(AnswerError::Conflict),
+        _ => return Err(closed(&offer, deps)),
     }
     let application = ApplicationId::from_uuid(offer.row.application_id);
     let job_id = JobId::from_uuid(offer.row.job_id);
@@ -461,7 +471,7 @@ pub async fn decline(
 ) -> Result<Current, AnswerError> {
     let (mut tx, offer) = open(pool, deps, link).await?;
     if offer.row.status().map_err(AnswerError::Database)? != OfferStatus::SentToCandidate {
-        return Err(AnswerError::Conflict);
+        return Err(closed(&offer, deps));
     }
     // A decline takes no lock after those of `open`.
     let now = deps.clock.now();
