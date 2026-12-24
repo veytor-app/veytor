@@ -1,6 +1,7 @@
 /**
  * Edge cases of the MCP and webhook settings page, against the real API: offline creates, two
- * rotations at once, raw arguments the form cannot hold or that meet another variant, an offline
+ * rotations at once, raw arguments the form cannot hold or that meet another variant, offline
+ * webhook actions, an offline
  * confirm, an account switch, and an MCP key refused for a missing password.
  *
  * Videos are uploaded as evidence, so the page never receives a key or a secret.
