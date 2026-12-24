@@ -335,8 +335,8 @@ impl WorkerSettings {
 }
 
 /// The connections the started jobs hold while idle: two notification listeners per job's
-/// worker (up to 23 jobs), and an advisory lock and a listener per scheduler of a scheduled job (11).
-pub const IDLE_CONNECTIONS: u32 = 2 * 23 + 2 * 11;
+/// worker (up to 24 jobs), and an advisory lock and a listener per scheduler of a scheduled job (12).
+pub const IDLE_CONNECTIONS: u32 = 2 * 24 + 2 * 12;
 
 /// The size of the workers' own pool: the idle connections, and as many again as the API's
 /// default pool for the tasks that run.
@@ -390,6 +390,7 @@ impl std::fmt::Debug for Workers {
                     fast_apply_jobs::CONFIRMATION_EMAIL_JOB,
                     ats_core::queue::PARSE_RESUME_QUEUE,
                     ats_core::queue::PURGE_AI_DERIVED_QUEUE,
+                    ats_core::queue::RECOVER_RESUMES_QUEUE,
                 ],
             )
             .field("running", &(self.handles.len() + self.capped.len()))
@@ -602,6 +603,11 @@ impl Workers {
             handles.extend(jobs.start());
         }
         handles.extend(webhook_handles.into_iter().flatten());
+        handles.extend(
+            resumes
+                .as_ref()
+                .map(resume_jobs::ResumeWorkers::start_recovery),
+        );
         let capped = resumes
             .iter()
             .flat_map(resume_jobs::ResumeWorkers::start)

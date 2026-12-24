@@ -19,13 +19,14 @@ use std::sync::{Arc, Mutex};
 
 use jiff::Timestamp;
 use sqlx::PgPool;
+use underway::{Job, To};
 use uuid::Uuid;
 
 use crate::candidates;
 use crate::candidates::identity::DigestKeys;
 use crate::country_packs::{CountryCode, CountryPackRegistry, PrivacyProfile, Purpose};
 use crate::db::DbError;
-use crate::ids::{CandidateId, ConsentId, PortalSessionId, UserId};
+use crate::ids::{BusinessUnitId, CandidateId, ConsentId, PortalSessionId, UserId};
 use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject, TraceId};
 use crate::privacy::consents::{ConsentAction, ConsentRecord, next_occurred_at};
 use crate::privacy::jobs::{self, DeleteObjects, DeleteObjectsJob};
@@ -33,6 +34,7 @@ use crate::privacy::registry::{
     CandidateDataProvider, CandidateRef, CurrentKeys, PROVIDERS, PrivacyError,
 };
 use crate::privacy::requests::{PrivacyRequest, RequestKind, RequestStatus, RequestedBy};
+use crate::queue::{PURGE_AI_DERIVED_QUEUE, PurgeAiDerivedInput, purge_retry_policy};
 use crate::repo;
 use crate::repo::candidates::Candidate;
 use crate::storage::ObjectKey;
@@ -136,7 +138,11 @@ pub struct Erasure {
     providers: &'static [&'static dyn CandidateDataProvider],
     profile: fn(CountryCode) -> PrivacyProfile,
     deletions: Arc<Mutex<Option<DeleteObjectsJob>>>,
+    purges: Arc<Mutex<Option<PurgeJob>>>,
 }
+
+/// The producer of the purge of AI-derived resume data. Only the workers run that queue.
+type PurgeJob = Job<PurgeAiDerivedInput, ()>;
 
 impl std::fmt::Debug for Erasure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -179,6 +185,7 @@ impl Erasure {
             providers,
             profile: CountryPackRegistry::privacy_profile,
             deletions: Arc::new(Mutex::new(None)),
+            purges: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -205,6 +212,46 @@ impl Erasure {
             .expect("deletion job lock")
             .get_or_insert(job)
             .clone())
+    }
+
+    async fn purges(&self) -> Result<PurgeJob, DbError> {
+        if let Some(job) = self.purges.lock().expect("purge job lock").clone() {
+            return Ok(job);
+        }
+        let job = Job::builder()
+            .step(|_, _: PurgeAiDerivedInput| async move { To::done() })
+            .retry_policy(purge_retry_policy())
+            .name(PURGE_AI_DERIVED_QUEUE)
+            .pool(self.pool.clone())
+            .build()
+            .await
+            .map_err(|error| DbError::Query(Box::new(error)))?;
+        Ok(self
+            .purges
+            .lock()
+            .expect("purge job lock")
+            .get_or_insert(job)
+            .clone())
+    }
+
+    /// Enqueues the purge of `candidate`'s AI-derived resume data in `tx` (resume matching spec
+    /// §7.11).
+    pub(crate) async fn enqueue_purge(
+        &self,
+        tx: &mut TenantTx,
+        unit: BusinessUnitId,
+        candidate: CandidateId,
+    ) -> Result<(), DbError> {
+        let job = self.purges().await?;
+        let input = PurgeAiDerivedInput {
+            organization_id: tx.organization_id().as_uuid(),
+            business_unit_id: unit.as_uuid(),
+            candidate_id: candidate.as_uuid(),
+        };
+        job.enqueue_using(tx.conn(), &input)
+            .await
+            .map_err(|error| DbError::Query(Box::new(error)))?;
+        Ok(())
     }
 
     /// Enqueues `privacy.delete_objects` for `request_id` in `tx`, so the job exists exactly when

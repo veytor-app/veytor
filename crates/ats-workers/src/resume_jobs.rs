@@ -3,18 +3,19 @@
 //! queues and the sandboxed extraction behind it. Every input holds IDs only.
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock, Weak};
 use std::time::Duration;
 
 use ats_core::ai::{BoxFuture, LlmGateway};
 use ats_core::db::DbError;
 use ats_core::queue::{
     Enqueued, PARSE_RESUME_QUEUE, PURGE_AI_DERIVED_QUEUE, ParseResumeInput, PurgeAiDerivedInput,
-    ResumeQueue,
+    RECOVER_RESUMES_QUEUE, RecoverResumesInput, ResumeQueue, purge_retry_policy,
 };
 use ats_core::resumes::job::{Extracted, ExtractionFailure, ResumeJobs, TextExtractor};
 use ats_core::resumes::{Extractor, ParseFailureCode};
 use sqlx::{PgConnection, PgPool};
+use underway::job::JobHandle;
 use underway::task::RetryPolicy;
 use underway::task::Task;
 use underway::{Job, To, Worker};
@@ -32,6 +33,12 @@ pub const PARSE_CONCURRENCY: usize = 3;
 
 /// The purges one server runs at a time, for the same reason.
 pub const PURGE_CONCURRENCY: usize = 1;
+
+/// When `resumes.recover` runs: daily, after the privacy sweep has expired the grants.
+pub const RECOVER_RESUMES_SCHEDULE: &str = "0 0 4 * * *[UTC]";
+
+/// The daily recovery. One run is a chain of tasks, one batch each.
+pub type RecoverResumesJob = Job<RecoverResumesInput, ()>;
 
 /// What the resume jobs need besides what every worker has.
 #[derive(Clone)]
@@ -132,15 +139,6 @@ fn parse_retry_policy() -> RetryPolicy {
         .build()
 }
 
-fn purge_retry_policy() -> RetryPolicy {
-    RetryPolicy::builder()
-        .max_attempts(5)
-        .initial_interval_ms(30_000)
-        .max_interval_ms(900_000)
-        .backoff_coefficient(3.0)
-        .build()
-}
-
 impl ResumeQueues {
     pub async fn build(pool: PgPool) -> Result<Self, underway::job::Error> {
         let parse = Job::builder()
@@ -232,6 +230,42 @@ pub struct ResumeWorkers {
     queues: ResumeQueues,
     parse: Job<ParseResumeInput, ()>,
     purge: Job<PurgeAiDerivedInput, ()>,
+    recover: Arc<RecoverResumesJob>,
+}
+
+/// Builds `resumes.recover`. A task enqueues its continuation on this same job; the weak
+/// reference avoids a cycle.
+async fn recover_job(
+    pool: PgPool,
+    jobs: Arc<ResumeJobs>,
+) -> Result<Arc<RecoverResumesJob>, underway::job::Error> {
+    let job_ref = Arc::new(OnceLock::<Weak<RecoverResumesJob>>::new());
+    let continuation = job_ref.clone();
+    let job = Arc::new(
+        Job::builder()
+            .step(move |_, input: RecoverResumesInput| {
+                let (jobs, continuation) = (jobs.clone(), continuation.clone());
+                async move {
+                    if let Some(next) = jobs.recover(input).await.map_err(retry)? {
+                        let failed = || retry(ats_core::resumes::job::Retry);
+                        let job = continuation
+                            .get()
+                            .and_then(Weak::upgrade)
+                            .ok_or_else(failed)?;
+                        job.enqueue(&next).await.map_err(|_| failed())?;
+                    }
+                    To::done()
+                }
+            })
+            .name(RECOVER_RESUMES_QUEUE)
+            .pool(pool)
+            .build()
+            .await?,
+    );
+    job_ref
+        .set(Arc::downgrade(&job))
+        .expect("new job reference");
+    Ok(job)
 }
 
 impl ResumeWorkers {
@@ -241,6 +275,13 @@ impl ResumeWorkers {
     ) -> Result<Self, crate::WorkerError> {
         let queues = ResumeQueues::build(pool.clone()).await?;
         let jobs = Arc::new(jobs(Arc::new(queues.clone())));
+        let recover = recover_job(pool.clone(), jobs.clone()).await?;
+        let schedule = RECOVER_RESUMES_SCHEDULE
+            .parse()
+            .map_err(|_| crate::WorkerError::Schedule)?;
+        recover
+            .schedule(&schedule, &RecoverResumesInput::default())
+            .await?;
         let step = jobs.clone();
         let parse = Job::builder()
             .step(move |_, input: ParseResumeInput| {
@@ -272,7 +313,18 @@ impl ResumeWorkers {
             queues,
             parse,
             purge,
+            recover,
         })
+    }
+
+    /// The worker and scheduler of `resumes.recover`.
+    pub(crate) fn start_recovery(&self) -> JobHandle {
+        self.recover.start()
+    }
+
+    /// The `resumes.recover` job, for enqueueing a run outside its schedule.
+    pub fn recover(&self) -> &RecoverResumesJob {
+        &self.recover
     }
 
     pub(crate) fn start(&self) -> [CappedWorker; 2] {

@@ -5,6 +5,7 @@ use std::pin::Pin;
 
 use serde::{Deserialize, Serialize};
 use sqlx::PgConnection;
+use underway::task::RetryPolicy;
 use uuid::Uuid;
 
 use crate::db::DbError;
@@ -13,6 +14,26 @@ use crate::db::DbError;
 pub const PARSE_RESUME_QUEUE: &str = "resumes.parse";
 /// Underway queue that deletes a candidate's AI-derived resume data of a grant no longer active.
 pub const PURGE_AI_DERIVED_QUEUE: &str = "resumes.purge_ai_derived";
+
+/// Underway queue of the daily repair of what a lost purge or a missing parse left behind.
+pub const RECOVER_RESUMES_QUEUE: &str = "resumes.recover";
+
+/// The tries of one purge; after them the daily recovery queues a new one.
+pub fn purge_retry_policy() -> RetryPolicy {
+    RetryPolicy::builder()
+        .max_attempts(5)
+        .initial_interval_ms(30_000)
+        .max_interval_ms(900_000)
+        .backoff_coefficient(3.0)
+        .build()
+}
+
+/// Where a recovery run continues. The default starts a run.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecoverResumesInput {
+    pub organization_id: Option<Uuid>,
+    pub after_candidate_id: Option<Uuid>,
+}
 
 /// The identity of one parse to run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

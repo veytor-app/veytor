@@ -147,9 +147,31 @@ impl Hooks<'_> {
         }
         let eligible = eligible_documents(tx, self.keys, &row).await?;
         match eligible.iter().find(|found| found.id == document) {
-            Some(found) => self.insert(tx, unit, candidate, found, now).await,
+            Some(found) => self
+                .insert(tx, unit, candidate, found, now)
+                .await
+                .map(|_| ()),
             None => Ok(()),
         }
+    }
+
+    /// Inserts the `pending` parse of every eligible document that has none, and enqueues its
+    /// job. Returns how many. The caller holds the candidate's row.
+    pub(crate) async fn insert_missing(
+        &self,
+        tx: &mut TenantTx,
+        candidate: &Candidate,
+        now: Timestamp,
+    ) -> Result<u64, DbError> {
+        let (unit, id) = (candidate.business_unit_id, candidate.id);
+        let parses = parses(tx, unit, id).await?;
+        let mut inserted = 0;
+        for document in eligible_documents(tx, self.keys, candidate).await? {
+            if parses.iter().all(|parse| parse.document != document.id) {
+                inserted += u64::from(self.insert(tx, unit, id, &document, now).await?);
+            }
+        }
+        Ok(inserted)
     }
 
     /// The key-change hook (§7.11): called by every transaction that sets, changes or clears the
@@ -249,7 +271,7 @@ impl Hooks<'_> {
         candidate: CandidateId,
         document: &EligibleDocument,
         now: Timestamp,
-    ) -> Result<(), DbError> {
+    ) -> Result<bool, DbError> {
         let extractor = match document.content_kind.as_str() {
             "pdf" => Extractor::PdfText,
             "docx" => Extractor::DocxText,
@@ -257,7 +279,7 @@ impl Hooks<'_> {
         };
         // A photo is read by the OCR call, which is not built yet.
         if extractor == Extractor::VisionOcr {
-            return Ok(());
+            return Ok(false);
         }
         let id = Uuid::new_v4();
         sqlx::query(INSERT)
@@ -272,7 +294,8 @@ impl Hooks<'_> {
             .bind(now.as_microsecond() as f64)
             .execute(tx.conn())
             .await?;
-        self.enqueue(tx, unit, candidate, id).await
+        self.enqueue(tx, unit, candidate, id).await?;
+        Ok(true)
     }
 }
 
