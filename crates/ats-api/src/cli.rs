@@ -258,9 +258,8 @@ fn run_bootstrap(runtime: &tokio::runtime::Runtime, args: BootstrapArgs) -> Exit
     };
     let outcome = runtime.block_on(async {
         let pool = db::connect(&config).await.map_err(BootstrapError::from)?;
-        let current = db::latest_applied_version(&pool).await;
-        let result = match current {
-            Ok(Some(version)) if version >= db::latest_embedded_version() => {
+        let result = match db::first_unapplied_version(&pool).await {
+            Ok(None) => {
                 bootstrap::bootstrap_with_id(
                     &pool,
                     Arc::new(Argon2Passwords::new()),
@@ -270,8 +269,8 @@ fn run_bootstrap(runtime: &tokio::runtime::Runtime, args: BootstrapArgs) -> Exit
                 )
                 .await
             }
-            Ok(_) => Err(BootstrapError::Database(db::DbError::Migration {
-                version: db::latest_embedded_version(),
+            Ok(Some(version)) => Err(BootstrapError::Database(db::DbError::Migration {
+                version,
                 source: None,
             })),
             Err(err) => Err(err.into()),

@@ -120,9 +120,12 @@ pub async fn readyz(State(state): State<AppState>) -> Result<Json<Readiness>, Ap
             sqlx::query("SELECT 1").execute(pool).await.map(|_| true)
         }),
         run_check("migrations", config.migrations_timeout, async {
-            ats_core::db::latest_applied_version(pool)
-                .await
-                .map(|applied| applied == Some(ats_core::db::latest_embedded_version()))
+            // Every embedded migration, and none newer than this binary knows.
+            let newest = ats_core::db::latest_applied_version(pool).await?;
+            let unapplied = ats_core::db::first_unapplied_version(pool).await?;
+            Ok::<_, ats_core::db::DbError>(
+                unapplied.is_none() && newest == Some(ats_core::db::latest_embedded_version()),
+            )
         }),
         storage,
     );

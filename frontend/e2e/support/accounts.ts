@@ -125,3 +125,11 @@ export function phoneAccountsFor(projectName: string): BootstrapAccount[] {
     accountFor(`ceiling-${projectName}`),
   ];
 }
+
+/**
+ * The owner of the organization that applicants apply to by phone: the only organization of a
+ * browser project with a code channel, so every other journey still sees none.
+ */
+export function phoneApplyAccountFor(projectName: string): BootstrapAccount {
+  return accountFor(`apply-phone-${projectName}`);
+}

@@ -202,6 +202,9 @@ The migration adds a foreign key to `organizations(id)` on `organization_id` in 
 | `jobs.approve` | unit | owner, admin, hiring_manager (users only, never a key; job requisitions spec §7.2) |
 | `applications.read` | unit | owner, admin, recruiter, hiring_manager, client_reviewer (masked, Enterprise) |
 | `applications.manage` | unit | owner, admin, recruiter, hiring_manager |
+| `offers.read` | unit | owner, admin, recruiter, hiring_manager (offers and onboarding spec §7.1) |
+| `offers.manage` | unit | owner, admin, recruiter |
+| `offers.approve` | unit | owner, admin, hiring_manager (users only, never a key) |
 | `candidates.read` | unit | owner, admin, recruiter, hiring_manager, client_reviewer (masked, §9) |
 | `candidates.manage` | unit | owner, admin, recruiter |
 | `candidates.pii.read` | unit | owner, admin, recruiter, hiring_manager |

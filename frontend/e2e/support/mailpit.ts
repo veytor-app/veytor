@@ -99,6 +99,11 @@ export async function emailedPortalLink(recipient: string, organizationSlug: str
   return emailedLinkTo(recipient, `/privacy/${organizationSlug}/open`, "privacy portal", count);
 }
 
+/** The link of the application confirmation email that is the `count`-th to `recipient` (spec §7.6). */
+export async function emailedConfirmationLink(recipient: string, organizationSlug: string, count = 1): Promise<URL> {
+  return emailedLinkTo(recipient, `/privacy/${organizationSlug}/confirm`, "application confirmation", count);
+}
+
 /**
  * Polls until `recipient` has at least `count` messages and the newest one carries a link to
  * `path`. An earlier email to the same address (an invitation before a reset, a notice before a

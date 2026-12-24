@@ -1,0 +1,10 @@
+{
+  "country": "BR",
+  "city": "São Paulo",
+  "subdivision": "BR-SP",
+  "workplace": "remote",
+  "currency": "BRL",
+  "contract_type": "clt",
+  "canonical": "{\"letter\":\"Dear Ada Example,\\n\\nExample Group is pleased to offer you the position of Backend Engineer at Example Unit.\\n\\n- Contract type: CLT employment\\n- Work location: São Paulo, BR-SP, BR (Remote)\\n- Start date: January 5, 2027\\n- Base pay: BRL 120,000.00 per year\\n- Sign-on bonus: BRL 5,000.00\\n\\nAdditional terms:\\n\\nEquity: \\\"100\\\" units.\\nBadge {A}.\\n\\nThis offer is subject to the formalities of Brazilian labor law, including the admission documents and health examination that apply.\\n\\nSincerely,\\nExample Group\\n\",\"terms\":{\"additional_terms\":\"Equity: \\\"100\\\" units.\\nBadge {A}.\",\"base_salary_cents\":12000000,\"contract_type\":\"clt\",\"contract_type_label\":\"CLT employment\",\"currency\":\"BRL\",\"salary_period\":\"year\",\"sign_on_bonus_cents\":500000,\"start_date\":\"2027-01-05\",\"variable_pay_target_cents\":null},\"v\":1}",
+  "sha256": "26844c24377320e22c7f2646508fb2c605deb00ff801f72a3612b491928ad1c3"
+}

@@ -450,6 +450,7 @@ async fn a_restricted_serving_login_enqueues_delivers_and_recovers_stage_entry_w
             items: vec![applications::MoveItem {
                 application: ApplicationId::from_uuid(fixture.application_id),
                 from_stage: PipelineStageId::from_uuid(fixture.applied_stage_id),
+                expected_revision: 0,
             }],
             moved_by: CreatedBy::User(user),
             trace_id: None,

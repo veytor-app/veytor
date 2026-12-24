@@ -5,6 +5,9 @@ import type { AppOptions } from "./e2e/support/app-test";
 import { boardWriterOrigin, e2ePorts, enterpriseAppOrigin } from "./e2e/support/editions";
 import { phoneDirectory } from "./e2e/support/phone-launch";
 import { e2eTarget, REMOTE_TAG, REMOTE_VARIABLES } from "./e2e/support/target";
+import { mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const target = e2eTarget();
 
@@ -44,6 +47,10 @@ function apiEnvironment(
   smtpPort: string,
   { fakeLlm = false, privateIssuers = false } = {},
 ): Record<string, string> {
+  phoneDirectory(edition);
+  const objects = join(tmpdir(), `veytor-${process.env.VEYTOR_E2E_RUN_ID}-objects`);
+  // The local object store's readiness probe needs its directory to exist.
+  mkdirSync(objects, { recursive: true });
   return {
     VEYTOR_LISTEN_ADDR: `127.0.0.1:${listenPort}`,
     // One origin (ADR 0003 §3): the browser talks to the API through the static server, so
@@ -79,6 +86,11 @@ function apiEnvironment(
     // without one is "not configured".
     // The SSO scenarios' identity provider is a loopback `http` server (spec §9.2.5, P15), which
     // only the Enterprise API reaches.
+    // Fast Apply stores the resume (career site spec §7.6). Every API server of a run reads and
+    // writes one local directory, so no object storage service is needed.
+    STORAGE_BACKEND: "local",
+    STORAGE_LOCAL_ROOT: objects,
+    STORAGE_SIGNING_KEY: Buffer.alloc(32, 0x3d).toString("base64"),
     ...(privateIssuers ? { SSO_ALLOW_PRIVATE_ISSUERS: "true" } : {}),
     ...(fakeLlm ? { LLM_PROVIDER: "fake", LLM_MODEL: "fake-model", LLM_CREDENTIALS_FALLBACK: "env" } : {}),
   };

@@ -323,6 +323,7 @@ proptest! {
             let mut model: BTreeMap<(usize, usize), bool> = BTreeMap::new();
             let mut erased = false;
             let mut current = 0;
+            let mut revision = 0;
             for (operation, stage, arg) in operations {
                 let mut tx = testing::tenant_tx(&world.pool, world.org).await;
                 match operation {
@@ -353,7 +354,7 @@ proptest! {
                     2 if current != stage => {
                         let moved = applications::move_stage(&mut tx, world.unit, Move {
                             job: None, to_stage: world.stages[stage],
-                            items: vec![MoveItem { application: world.application, from_stage: world.stages[current] }],
+                            items: vec![MoveItem { application: world.application, from_stage: world.stages[current], expected_revision: revision }],
                             moved_by: CreatedBy::User(world.owner), trace_id: None, at: at(),
                         }, &world.queue).await;
                         if erased {
@@ -361,6 +362,7 @@ proptest! {
                         } else {
                             moved.unwrap();
                             current = stage;
+                            revision += 1;
                         }
                     }
                     3 => {
