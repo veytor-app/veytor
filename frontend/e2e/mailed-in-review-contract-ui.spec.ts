@@ -116,6 +116,14 @@ async function localize(page: Page, locale: AppOptions["appLocale"]) {
 
 const review = `document-review-${ids.document}`;
 
+async function widths(page: Page, name: string, output: (file: string) => string) {
+  for (const width of [1440, 1024, 768, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.getByTestId(name === "review" ? `${review}-reject` : "resume-section").scrollIntoViewIfNeeded();
+    await page.screenshot({ path: output(`${name}-${width}.png`) });
+  }
+}
+
 scenario("a viewer without candidates.manage sees no decision", async ({ page, appLocale }) => {
   await candidatePage(page, ["applications.manage"], ["postal_code"]);
   await page.goto(`/candidates/${ids.candidate}`);
@@ -129,7 +137,7 @@ scenario("a viewer without candidates.manage sees no decision", async ({ page, a
   );
 });
 
-scenario("accepting for a job also needs applications.manage", async ({ page, appLocale }) => {
+scenario("accepting for a job also needs applications.manage", async ({ page, appLocale }, testInfo) => {
   await candidatePage(page, ["candidates.manage"]);
   await page.goto(`/candidates/${ids.candidate}`);
   await localize(page, appLocale);
@@ -138,6 +146,7 @@ scenario("accepting for a job also needs applications.manage", async ({ page, ap
   );
   await expect(page.getByTestId(`${review}-accept`)).toHaveCount(0);
   await expect(page.getByTestId(`${review}-reject`)).toBeVisible();
+  await widths(page, "review", (file) => testInfo.outputPath(file));
 });
 
 for (const [type, key] of [
@@ -178,7 +187,7 @@ async function openDrawer(page: Page, locale: AppOptions["appLocale"]) {
   await expect(page.getByTestId("resume-section")).toBeVisible();
 }
 
-scenario("a refused resume choice says why and reads the documents again", async ({ page, appLocale }) => {
+scenario("a refused resume choice says why and reads the documents again", async ({ page, appLocale }, testInfo) => {
   await drawer(page, ["applications.manage"]);
   await page.route("**/resume-document", (route) =>
     route.fulfill({
@@ -198,6 +207,7 @@ scenario("a refused resume choice says why and reads the documents again", async
   await expect(page.getByTestId("resume-choice-error")).toHaveText(
     translate(appLocale, "candidates.resume.selectIneligible"),
   );
+  await widths(page, "drawer", (file) => testInfo.outputPath(file));
 });
 
 scenario("without applications.manage there is no resume choice", async ({ page, appLocale }) => {
