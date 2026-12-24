@@ -507,7 +507,8 @@ async fn members_see_and_act_only_where_the_matrix_allows() {
         json!([
             "business_unit.read",
             "jobs.read",
-            "interviews.feedback.write"
+            "interviews.feedback.write",
+            "referrals.create"
         ])
     );
     assert_eq!(
@@ -600,7 +601,7 @@ async fn the_role_matrix_is_published_read_only() {
         ])
     );
     let permissions = roles["permissions"].as_array().unwrap();
-    assert_eq!(permissions.len(), 30);
+    assert_eq!(permissions.len(), 34);
     assert_eq!(
         permissions[0],
         json!({

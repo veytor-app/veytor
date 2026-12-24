@@ -8,6 +8,7 @@ import {
   deleteWebhookEndpoint,
   known,
   URL_RULES,
+  updateWebhookEndpoint,
   webhookDeliveriesQueryOptions,
 } from "./webhooks";
 
@@ -21,6 +22,16 @@ describe("webhooks", () => {
 
     expect(onSecret).toHaveBeenCalledWith("whsec_once");
     expect(JSON.stringify(queryClient.getQueryCache().getAll())).not.toContain("whsec_once");
+  });
+
+  it("reads the list again after a save that got no answer", async () => {
+    const queryClient = new QueryClient();
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+    const client = { PATCH: vi.fn().mockRejectedValue(new Error("lost")) } as unknown as ApiClient;
+
+    await expect(updateWebhookEndpoint(queryClient, "e1", { enabled: true }, client)).rejects.toThrow("lost");
+
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["webhook-endpoints"] });
   });
 
   it("does not read the delivery log of a deleted endpoint again", async () => {

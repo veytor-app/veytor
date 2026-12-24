@@ -276,7 +276,8 @@
     "settingsSso": "Single sign-on",
     "settingsPrivacy": "Privacy",
     "settingsLicense": "License",
-    "settingsMcp": "MCP and webhooks"
+    "settingsMcp": "MCP and webhooks",
+    "referrals": "Referrals"
   },
   "shell": {
     "home": "Veytor home",
@@ -799,6 +800,184 @@
       "clearedLinks": "This apply clears the criterion link of: {{names}}.",
       "unsavedContext": "Some job details have unsaved changes. The proposal uses the saved job. Save your changes before generating.",
       "stale": "Some job details differ from those used to generate and check this proposal. Save the job if needed, then generate again before you apply."
+    },
+    "fastApply": {
+      "loading": "Loading the application form",
+      "loadFailed": "The application form could not be loaded.",
+      "backToJob": "Back to the job",
+      "applyFor": "Apply for",
+      "apply": "Apply",
+      "optional": " (optional)",
+      "usePhone": "Use my phone instead",
+      "useEmail": "Use my email instead",
+      "jobCountry": "The job's country",
+      "fields": {
+        "fullName": "Full name",
+        "email": "Email",
+        "phone": "Phone",
+        "phoneCountry": "Phone country",
+        "linkedin": "LinkedIn profile URL",
+        "resume": "Resume"
+      },
+      "resumeHint": "PDF, DOCX, JPEG, or PNG, up to {{megabytes}} MB. A clear photo of your resume works.",
+      "questions": "Questions from the employer",
+      "answers": {
+        "yes": "Yes",
+        "no": "No"
+      },
+      "privacy": "Privacy and consent",
+      "readNotice": "Read the privacy notice of {{organization}}",
+      "privacyContact": "Privacy questions:",
+      "purposes": {
+        "ai_scoring": "AI-assisted evaluation of my application",
+        "talent_pool": "Keep me in the talent pool for future roles"
+      },
+      "consentOptional": "Both choices are optional. You can apply without ticking them.",
+      "submit": "Send application",
+      "sending": "Sending…",
+      "errors": {
+        "invalid": "Check the marked fields.",
+        "nameRequired": "Enter your name.",
+        "nameTooLong": "Use 200 characters or fewer.",
+        "nameInvalid": "Check your name.",
+        "emailRequired": "Enter your email address.",
+        "email": "Enter a valid email address.",
+        "contactRequired": "Enter an email address: this organization cannot send codes to phones",
+        "phoneRequired": "Enter your phone number.",
+        "phone": "Check the phone number and its country.",
+        "linkedin": "Enter the address of your LinkedIn profile.",
+        "taxId": "Check this number.",
+        "resumeRequired": "Add your resume.",
+        "resumeType": "Use a PDF, DOCX, JPEG, or PNG file.",
+        "resumeSize": "This file is too large.",
+        "answer": "Answer this question.",
+        "formChanged": "The employer changed the questions. Answer them again, then send.",
+        "noticeChanged": "The privacy text changed. Read it, choose again, then send.",
+        "rateLimited": "Too many applications from this connection. Try again later.",
+        "closed": "This job no longer accepts applications.",
+        "csrf": "The page could not send your application. Reload it and try again.",
+        "unavailable": "Your application was not sent. Try again in a few minutes."
+      },
+      "receipt": {
+        "emailTitle": "Check your email",
+        "phoneTitle": "Check your phone",
+        "email": "A confirmation link is on its way. Confirm the application whose reference matches this one.",
+        "emailFallback": "If no email arrives within an hour, open the link of a confirmation email this organization sent you earlier, or sign in to its privacy portal with an email link: either lists every application made under your email in the last 48 hours, this one included. Otherwise apply again after 24 hours, or ask the organization.",
+        "phone": "A code is on its way by text message. Enter it here. A code that does not arrive can be requested again later, or asked of the organization.",
+        "reference": "Your reference"
+      },
+      "code": {
+        "label": "6-digit code",
+        "confirm": "Confirm application",
+        "resend": "Send a new code",
+        "resent": "If a new code can be sent, it is on its way.",
+        "errors": {
+          "code": "That code did not work. Check it, or ask for a new one.",
+          "rateLimited": "Too many attempts. Try again later.",
+          "unavailable": "That did not work. Try again in a few minutes.",
+          "jobClosed": "This job closed before you confirmed. Your application was not sent, and what you submitted for it has been deleted.",
+          "cap": "This application already has the most submissions allowed, so this one was not added."
+        }
+      },
+      "outcome": {
+        "title": "Application confirmed",
+        "granted": "You gave consent for: {{purposes}}.",
+        "none_ticked": "You gave no optional consent.",
+        "not_recorded": "Your application is confirmed. Your consent choice was not recorded, because this phone number is shared with another record. To give consent, ask {{organization}} to check your identity, or sign in to its privacy portal with a link sent to an email address the organization has for you.",
+        "portal_only": "Your application is confirmed. Consent cannot be given with this phone number alone. To give consent, ask {{organization}} to check your identity, or sign in to its privacy portal with a link sent to an email address the organization has for you."
+      },
+      "toConfirm": {
+        "title": "Applications to confirm",
+        "description": "An application is sent to the employer only after you confirm it. Confirm only the ones you made: check the reference.",
+        "loading": "Loading your applications",
+        "loadFailed": "Your applications could not be loaded.",
+        "retry": "Try again",
+        "empty": "There is nothing left to confirm.",
+        "linked": "From the link you opened",
+        "reference": "Reference",
+        "submitted": "Submitted",
+        "file": "File name (typed by the sender)",
+        "noFile": "No file name",
+        "answers": "Answers",
+        "purposes": "Consent you ticked",
+        "noPurposes": "No optional consent ticked",
+        "confirm": "Confirm application",
+        "confirming": "Confirming…",
+        "failed": "That did not work. Try again in a few minutes.",
+        "invalidTitle": "This link cannot be used",
+        "invalid": "A confirmation link works once and for a limited time. Open the link of another confirmation email, or sign in to the privacy portal with an email link.",
+        "toPortal": "Go to the privacy portal",
+        "signOut": "Sign out",
+        "signOutFailed": "You could not be signed out. Try again.",
+        "opening": "Opening your link",
+        "openFailed": "The link could not be opened. Try again.",
+        "theOrganization": "the organization"
+      },
+      "documents": {
+        "title": "Documents",
+        "loading": "Loading documents",
+        "loadFailed": "The documents could not be loaded.",
+        "empty": "No documents yet.",
+        "resume": "Resume",
+        "download": "Download",
+        "downloadFailed": "The download failed. Try again."
+      },
+      "intake": {
+        "title": "Application intake",
+        "knockoutFlag": "Knockout answer",
+        "source": "Source",
+        "referrer": "Referred by",
+        "sources": {
+          "staff": "Added by staff",
+          "talent_rediscovery": "Talent rediscovery",
+          "career_site": "Career site",
+          "job_board": "Job board",
+          "referral": "Referral"
+        },
+        "kinds": {
+          "initial": "First submission",
+          "resubmission": "Resubmission"
+        },
+        "confirmedVia": {
+          "email_link": "Confirmed by email link",
+          "phone_code": "Confirmed by phone code"
+        },
+        "fields": {
+          "full_name": "Full name",
+          "email": "Email",
+          "phone": "Phone",
+          "linkedin_url": "LinkedIn profile",
+          "country": "Country",
+          "tax_id": "Tax ID"
+        },
+        "question": "Question",
+        "mismatch": "Differs from the candidate record",
+        "duplicates": "Possible duplicates",
+        "otherCandidate": "Candidate",
+        "shares": "shares: {{keys}}",
+        "notice": "Privacy notice"
+      },
+      "drops": {
+        "loadFailed": "The dropped submissions could not be loaded.",
+        "ceiling": "The confirmation email limit was reached. Applicants get no confirmation email until 00:00 UTC. Reached:",
+        "reasons": {
+          "limit_one": "{{count}} submission dropped over an intake limit",
+          "limit_other": "{{count}} submissions dropped over an intake limit",
+          "cap_one": "{{count}} submission dropped at the per-application cap",
+          "cap_other": "{{count}} submissions dropped at the per-application cap",
+          "expired_one": "{{count}} unconfirmed submission expired",
+          "expired_other": "{{count}} unconfirmed submissions expired"
+        }
+      },
+      "emails": {
+        "title": "Confirmation emails",
+        "description": "The most confirmation emails the organization sends in a UTC day, across all business units.",
+        "loadFailed": "The email limit could not be loaded.",
+        "sent": "Sent today:",
+        "ceiling": "Daily limit (100 to 100,000)",
+        "save": "Save limit",
+        "saveFailed": "The limit could not be saved."
+      }
     }
   },
   "candidates": {
@@ -1439,7 +1618,7 @@
         },
         "privacy": {
           "read": "View the privacy audit trail and registers",
-          "manage": "Erase personal data and verify the AI audit chain"
+          "manage": "Erase and export personal data, record privacy requests and consent withdrawals, check identities, enroll phones, send recovery codes, set send limits, and verify or export AI audit records"
         },
         "sso": {
           "manage": "Manage single sign-on"
@@ -1450,6 +1629,9 @@
         },
         "scorecards": {
           "read_all": "View all scorecards"
+        },
+        "referrals": {
+          "create": "Create referral links"
         },
         "career_site": {
           "manage": "Manage the career site"
@@ -1881,6 +2063,7 @@
       "loading": "Loading…",
       "retry": "Retry",
       "cancel": "Cancel",
+      "close": "Close",
       "done": "Done",
       "copy": {
         "copy": "Copy",
@@ -1933,7 +2116,8 @@
           "wrongPassword": "The password is wrong.",
           "passwordRequired": "Your account has no password, so it cannot create MCP keys. Set a password first.",
           "limit": "You already have 5 live keys. Revoke one first.",
-          "unknownOutcome": "No answer arrived, so the key may exist. Close this window and revoke any key you do not recognize before you try again."
+          "unknownOutcome": "No answer arrived, so the key may exist. Close this window and revoke any key you do not recognize before you try again.",
+          "closedBeforeAnswer": "No answer had arrived when you closed the window, so the key may exist. Revoke any key you do not recognize before you try again."
         },
         "revoke": {
           "label": "Revoke {{name}}",
@@ -1966,8 +2150,10 @@
         "required": "(required)",
         "unset": "Not set",
         "onePerLine": "One per line.",
+        "unheldMembers": "The form cannot hold some members. Remove them to return to the form:",
         "rawToggle": "Raw JSON",
         "rawLabel": "Arguments (JSON)",
+        "gate": "Gate",
         "invalidJson": "Enter a JSON object.",
         "run": "Run tool",
         "running": "Running…",
@@ -2001,6 +2187,7 @@
       "loadFailed": "The endpoints could not be loaded.",
       "retry": "Try again",
       "cancel": "Cancel",
+      "close": "Close",
       "done": "Done",
       "edit": "Edit",
       "test": "Send test event",
@@ -2083,6 +2270,10 @@
         "gone": "This item no longer exists. Reload the page.",
         "stillPending": "This delivery is still pending.",
         "failed": "The request failed. Check the list before you try again."
+      },
+      "abandoned": {
+        "create": "No answer had arrived when you closed the window, so the endpoint may exist. If it is in the list, rotate its secret to get a new one.",
+        "save": "No answer had arrived when you closed the window, so the change may or may not be saved. Check the list."
       }
     }
   },
@@ -2762,6 +2953,30 @@
         "description": "Remove your personal data from this organization. We explain what is removed and what is kept, and ask you to confirm, before anything happens.",
         "action": "Review erasure"
       }
+    }
+  },
+  "referrals": {
+    "description": "Your personal links to open jobs in this business unit. Applications from a link count once the applicant confirms them.",
+    "loading": "Loading your referral links",
+    "loadFailed": "Your referral links could not be loaded.",
+    "retry": "Try again",
+    "more": "Load more",
+    "copy": "Copy",
+    "copyFor": "Copy the referral link for {{title}}",
+    "copyLink": "Copy the referral link",
+    "copied": "Copied",
+    "failed": "Could not copy. Select the link and copy it.",
+    "get": "Get referral link",
+    "getFailed": "The referral link could not be created. Try again.",
+    "jobNotOpen": "This job is no longer open, so it has no new referral link.",
+    "columns": {
+      "job": "Job",
+      "applications": "Applications",
+      "link": "Link"
+    },
+    "empty": {
+      "title": "No referral links yet",
+      "description": "Open a published job and choose Get referral link."
     }
   }
 }

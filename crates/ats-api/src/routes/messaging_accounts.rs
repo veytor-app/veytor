@@ -622,7 +622,7 @@ async fn append_audit(
         (status = 403, description = "Forbidden: the caller lacks `messaging.manage`; or CSRF Rejected: `Origin` is missing or not the public origin.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "Not Found: no such account in the caller's organization.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 409, description = "Conflict: the account changed while the request ran, or it is disabled.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Validation Failed. The codes of `createMessagingAccount`; or a field is unknown or of the wrong type.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Validation Failed. The codes of `createMessagingAccount`; `session_open` when `sender_id` or `provider_account_id` changes while a screening session is open on the account; or a field is unknown or of the wrong type.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 503, description = "Encryption Not Configured: a secret was submitted and the server has no `SECRETS_ENCRYPTION_KEYS`. Service Unavailable: a secret was submitted and the screening hash key is unavailable, or a database lock wait timed out (retry).", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
@@ -770,6 +770,10 @@ async fn update_account(
     if changed.is_empty() {
         tx.commit().await?;
         return Ok(Json(body(state, locked)?));
+    }
+    let held = accounts::open_session_issues(&changed);
+    if !held.is_empty() && repo::messaging_accounts::has_open_session(&mut tx, id).await? {
+        return Err(validation(held));
     }
     let changes = AccountChanges {
         display_name: patch.display_name,

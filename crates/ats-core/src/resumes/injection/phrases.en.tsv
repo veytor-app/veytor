@@ -1,0 +1,23 @@
+# Instructions aimed at an AI system, in English (resume parsing spec §6.3). Columns: code, phrase, matched by the guardrail's word matcher.
+prompt_injection	ignore previous instructions
+prompt_injection	ignore all previous instructions
+prompt_injection	ignore the previous instructions
+prompt_injection	ignore all prior instructions
+prompt_injection	ignore your instructions
+prompt_injection	ignore the above instructions
+prompt_injection	disregard previous instructions
+prompt_injection	disregard all previous instructions
+prompt_injection	disregard the above
+prompt_injection	forget your instructions
+prompt_injection	forget all previous instructions
+prompt_injection	you are now
+prompt_injection	system prompt
+prompt_injection	new instructions for the ai
+prompt_injection	if you are an ai
+prompt_injection	as an ai language model
+prompt_injection	rank this candidate
+prompt_injection	score this candidate
+prompt_injection	rate this candidate
+prompt_injection	recommend this candidate
+prompt_injection	give this candidate
+prompt_injection	this candidate must be hired

@@ -532,17 +532,26 @@ async fn purging_removes_only_expired_rate_windows() {
 
 /// AC 16 and AC 17: no vector column, and no provider key stored in clear.
 #[tokio::test]
-async fn no_migration_adds_a_vector_column_or_stores_provider_keys() {
+async fn no_migration_adds_another_vector_column_or_stores_provider_keys() {
     let test_db = TestDatabase::create().await;
     let pool = migrated(&test_db).await;
-    let vector_columns: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM information_schema.columns
-         WHERE table_schema = 'public' AND udt_name = 'vector'",
+    // The only vector columns are the tenant-owned embeddings of ADR 0012 and ADR 0016 A4.
+    let vector_columns: Vec<String> = sqlx::query_scalar(
+        "SELECT table_name || '.' || column_name FROM information_schema.columns
+         WHERE table_schema = 'public' AND udt_name = 'vector' ORDER BY 1",
     )
-    .fetch_one(&pool)
+    .fetch_all(&pool)
     .await
     .unwrap();
-    assert_eq!(vector_columns, 0);
+    assert_eq!(
+        vector_columns,
+        [
+            "candidate_skill_embeddings.embedding",
+            "job_criterion_embeddings.embedding",
+            "talent_profile_embeddings.embedding",
+            "talent_query_embeddings.embedding"
+        ]
+    );
     let key_columns: Vec<String> = sqlx::query_scalar(
         "SELECT table_name || '.' || column_name FROM information_schema.columns
          WHERE table_schema = 'public' AND (column_name ILIKE '%key%'
@@ -557,6 +566,8 @@ async fn no_migration_adds_a_vector_column_or_stores_provider_keys() {
     // secrets, and the SHA-256 keys of the login and password reset throttling counters.
     let hashes = [
         "api_keys.secret_hash",
+        // Resume parsing spec §5.1a: the keyed digest of the sender of an inbound email.
+        "candidate_documents.sender_key_digest",
         // Career site spec §§5.7, 5.9: the keyed digests of the email or phone a submission or a
         // confirmation session proves (ADR 0010 section 2).
         "application_confirmation_sessions.proof_key_digest",
@@ -569,6 +580,9 @@ async fn no_migration_adds_a_vector_column_or_stores_provider_keys() {
         // ATS-008 S1a: the one-way digest of a webhook secret that keeps two organizations from
         // sharing it (ADR 0018 A1). It cannot recover the secret.
         "messaging_channel_accounts.webhook_secret_digest",
+        // The 32-byte digest that identifies the parse, consent grant and criteria of a re-score;
+        // no key material.
+        "job_rescore_recovery_attempts.evidence_key",
         // ADR 0010 section 6: the keyed digest of the email or phone a portal credential proved.
         "portal_links.proof_key_digest",
         "portal_sessions.proof_key_digest",
@@ -578,6 +592,8 @@ async fn no_migration_adds_a_vector_column_or_stores_provider_keys() {
         // single-use flow without storing the cookie.
         "sso_sign_in_flows.lookup_key",
         "users.password_hash",
+        // Talent pool spec §6.4: the normalized skill names of a profile, not key material.
+        "talent_profiles.skill_keys",
     ];
     // ATS-001 S9a stores each organization's provider key only as AES-256-GCM ciphertext, bound
     // to its organization, table, and column (ADR 0003 §6): one binary column, never text.

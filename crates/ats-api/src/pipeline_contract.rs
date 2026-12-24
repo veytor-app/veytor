@@ -8,6 +8,7 @@ use utoipa::{IntoParams, OpenApi, ToSchema};
 use uuid::Uuid;
 
 use crate::error::ProblemDetails;
+use crate::resume_matching_contract::Distance;
 use crate::routes::jobs::JobStatusName;
 use crate::routes::patch::present;
 
@@ -271,6 +272,10 @@ pub struct PipelineApplicationCard {
     pub candidate: PipelineCandidate,
     #[schema(value_type = String, format = "uuid")]
     pub stage_id: Uuid,
+    /// Grows with every committed move; a move sends it back.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub revision: i64,
     #[schema(format = DateTime)]
     pub stage_entered_at: String,
     #[schema(format = DateTime)]
@@ -408,6 +413,15 @@ pub struct PipelineApplication {
     #[serde(default)]
     #[schema(required = true)]
     pub intake: Option<crate::fast_apply_contract::ApplicationIntake>,
+    /// From the candidate to the job, in the business unit's distance unit. Null for a remote
+    /// job, a missing or unknown postal code, or when masked for the caller (listed in
+    /// `masked_fields`). It is shown, never scored.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub distance: Option<Distance>,
+    #[serde(default)]
+    #[schema(required = true)]
+    pub masked_fields: Vec<String>,
 }
 
 #[derive(Deserialize, Serialize, ToSchema)]
@@ -417,6 +431,8 @@ pub struct MovePipelineApplication {
     pub from_stage_id: Uuid,
     #[schema(value_type = String, format = "uuid")]
     pub to_stage_id: Uuid,
+    /// The application's `revision` as the caller read it.
+    pub expected_revision: i64,
 }
 
 #[derive(Deserialize, Serialize, ToSchema)]
@@ -426,6 +442,7 @@ pub struct BulkStageMoveItem {
     pub application_id: Uuid,
     #[schema(value_type = String, format = "uuid")]
     pub from_stage_id: Uuid,
+    pub expected_revision: i64,
 }
 
 #[derive(Deserialize, Serialize, ToSchema)]
@@ -464,6 +481,33 @@ pub struct PipelineMoveConflict<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<String>, format = "uuid", nullable = false)]
     pub current_stage_id: Option<Uuid>,
+    /// The application's current revision, for a stage conflict.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub revision: Option<i64>,
+    /// The offer that holds the application, for `offer-live`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>, format = "uuid", nullable = false)]
+    pub offer_id: Option<Uuid>,
+}
+
+/// An application with a live offer, in a refused bulk move.
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub struct LiveOfferApplication {
+    #[schema(value_type = String, format = "uuid")]
+    pub application_id: Uuid,
+    #[schema(value_type = String, format = "uuid")]
+    pub offer_id: Uuid,
+}
+
+/// `offer-exists` names the live offer.
+#[derive(Serialize, ToSchema)]
+pub struct OfferProblem<'a> {
+    #[serde(flatten)]
+    pub problem: ProblemDetails<'a>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>, format = "uuid", nullable = false)]
+    pub offer_id: Option<Uuid>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -472,6 +516,7 @@ pub struct StalePipelineApplication {
     pub application_id: Uuid,
     #[schema(value_type = String, format = "uuid")]
     pub current_stage_id: Uuid,
+    pub revision: i64,
 }
 
 /// A bulk move can return a stage or pipeline conflict.
@@ -483,6 +528,10 @@ pub struct BulkPipelineMoveConflict<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false, min_items = 1, max_items = 100)]
     pub items: Option<Vec<StalePipelineApplication>>,
+    /// Present for `offer-live`: every application a live offer holds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false, min_items = 1, max_items = 100)]
+    pub offers: Option<Vec<LiveOfferApplication>>,
 }
 
 #[derive(OpenApi)]

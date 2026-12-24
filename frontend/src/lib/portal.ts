@@ -449,8 +449,9 @@ type Confirmation = { kind: "export"; file: PortalExportFile } | { kind: "erasur
 
 const timestamp = z.iso.datetime({ offset: true });
 const rows = z.array(z.record(z.string(), z.unknown()));
-// Validate the envelope without stripping fields from the downloaded document.
-const exportEnvelope = z.strictObject({
+// Validate the envelope without stripping fields from the downloaded document. The typecheck fails
+// when these keys differ from the members of the generated `CandidateExport`.
+const exportMembers = {
   format: z.literal("talvoro.candidate-export"),
   version: z.literal(1),
   generated_at: timestamp,
@@ -470,11 +471,15 @@ const exportEnvelope = z.strictObject({
   consents: rows,
   files: rows,
   requests: rows,
+  offers: rows,
+  offers_status: z.enum(["complete", "partial"]),
+  offers_note: z.string().optional(),
   screenings: rows,
   application_submissions: rows,
   status: z.enum(["complete", "partial"]),
   omitted: rows,
-});
+} satisfies Record<keyof CandidateExport, z.ZodType>;
+const exportEnvelope = z.strictObject(exportMembers);
 const receiptEnvelope = z.discriminatedUnion("status", [
   z.strictObject({
     request_id: z.uuid(),

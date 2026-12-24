@@ -100,8 +100,42 @@ pub struct Dataset {
     /// The large job.
     pub large: Job,
     pub others: Vec<Job>,
-    /// The applications of the large job in row-index order, each with its stage index.
-    pub large_applications: Vec<(Uuid, usize)>,
+    /// The applications of the large job in row-index order.
+    pub large_applications: Vec<Card>,
+}
+
+/// An application as a session last saw it, which is what its next move names.
+#[derive(Debug, Clone, Copy)]
+pub struct Card {
+    pub application: Uuid,
+    pub stage: usize,
+    pub revision: i64,
+}
+
+/// The body of a single move. The server refuses a move that names another revision.
+pub fn move_body(stages: &[Uuid; 6], card: Card, to: usize) -> String {
+    format!(
+        r#"{{"from_stage_id":"{}","to_stage_id":"{}","expected_revision":{}}}"#,
+        stages[card.stage], stages[to], card.revision
+    )
+}
+
+/// The body of a bulk move of `cards` to the stage `to`.
+pub fn bulk_move_body(stages: &[Uuid; 6], cards: &[Card], to: usize) -> String {
+    let items: Vec<String> = cards
+        .iter()
+        .map(|card| {
+            format!(
+                r#"{{"application_id":"{}","from_stage_id":"{}","expected_revision":{}}}"#,
+                card.application, stages[card.stage], card.revision
+            )
+        })
+        .collect();
+    format!(
+        r#"{{"to_stage_id":"{}","items":[{}]}}"#,
+        stages[to],
+        items.join(",")
+    )
 }
 
 /// The cursor a column page reads after: base64url of the `stage_entered_at` in microseconds
@@ -245,8 +279,8 @@ impl Dataset {
         }
         let large = built.remove(0);
         // Row index = position in `created_at` order (the seed's contract).
-        let rows: Vec<(Uuid, Uuid)> = sqlx::query_as(
-            "SELECT id, current_stage_id FROM applications WHERE job_id = $1 ORDER BY created_at, id",
+        let rows: Vec<(Uuid, Uuid, i64)> = sqlx::query_as(
+            "SELECT id, current_stage_id, revision FROM applications WHERE job_id = $1 ORDER BY created_at, id",
         )
         .bind(large.id)
         .fetch_all(&mut *connection)
@@ -260,13 +294,17 @@ impl Dataset {
         }
         let large_applications = rows
             .into_iter()
-            .map(|(id, stage)| {
+            .map(|(application, stage, revision)| {
                 let index = large
                     .stages
                     .iter()
                     .position(|candidate| *candidate == stage);
                 index
-                    .map(|index| (id, index))
+                    .map(|stage| Card {
+                        application,
+                        stage,
+                        revision,
+                    })
                     .ok_or("an application is in an unknown stage")
             })
             .collect::<Result<_, _>>()?;
@@ -280,15 +318,15 @@ impl Dataset {
     }
 
     /// The applications session `session` may move: the large job's rows with `i % 50 = session`
-    /// that are in an active stage, with their stage.
-    pub fn owned_by(&self, session: usize) -> Vec<(Uuid, usize)> {
+    /// that are in an active stage.
+    pub fn owned_by(&self, session: usize) -> Vec<Card> {
         self.large_applications
             .iter()
             .enumerate()
-            .filter(|(row, (_, stage))| {
-                row % PARTITIONS == session % PARTITIONS && *stage < ACTIVE_STAGES
+            .filter(|(row, card)| {
+                row % PARTITIONS == session % PARTITIONS && card.stage < ACTIVE_STAGES
             })
-            .map(|(_, application)| *application)
+            .map(|(_, card)| *card)
             .collect()
     }
 }
@@ -349,24 +387,24 @@ struct Session {
     base: String,
     key: String,
     dataset: std::sync::Arc<Dataset>,
-    /// The applications this session moves, with their stage as this session left them.
-    owned: Vec<(Uuid, usize)>,
+    /// The applications this session moves, as this session left them.
+    owned: Vec<Card>,
     tally: Tally,
 }
 
 /// The target stage of one bulk move and the slots of its cards. A drawn target with fewer than
 /// [`BULK_SIZE`] of the session's cards outside it gives way to the next active stage: the moves
 /// into a stage use those cards up, and drawing from too few would never end.
-fn draw_bulk_move(rng: &mut SeededRng, owned: &[(Uuid, usize)]) -> (usize, Vec<usize>) {
+fn draw_bulk_move(rng: &mut SeededRng, owned: &[Card]) -> (usize, Vec<usize>) {
     let mut to = rng.below(ACTIVE_STAGES);
-    while owned.iter().filter(|(_, stage)| *stage != to).count() < BULK_SIZE {
+    while owned.iter().filter(|card| card.stage != to).count() < BULK_SIZE {
         to = (to + 1) % ACTIVE_STAGES;
     }
     let mut chosen = Vec::with_capacity(BULK_SIZE);
     let mut seen = HashSet::new();
     while chosen.len() < BULK_SIZE {
         let slot = rng.below(owned.len());
-        if owned[slot].1 != to && seen.insert(slot) {
+        if owned[slot].stage != to && seen.insert(slot) {
             chosen.push(slot);
         }
     }
@@ -442,50 +480,40 @@ impl Session {
 
     async fn single_move(&mut self) {
         let slot = self.rng.below(self.owned.len());
-        let (application, from) = self.owned[slot];
+        let card = self.owned[slot];
         // One of the three other active stages.
         let mut to = self.rng.below(ACTIVE_STAGES - 1);
-        if to >= from {
+        if to >= card.stage {
             to += 1;
         }
         let stages = self.dataset.large.stages;
-        let url = format!("{}/applications/{application}/move-stage", self.base);
-        let body = format!(
-            r#"{{"from_stage_id":"{}","to_stage_id":"{}"}}"#,
-            stages[from], stages[to]
-        );
+        let url = format!("{}/applications/{}/move-stage", self.base, card.application);
+        let body = move_body(&stages, card, to);
         if self.post("single_move", &url, body).await {
-            self.owned[slot].1 = to;
+            self.moved(slot, to);
         }
     }
 
     async fn bulk_move(&mut self) {
         let (to, chosen) = draw_bulk_move(&mut self.rng, &self.owned);
         let stages = self.dataset.large.stages;
-        let items: Vec<String> = chosen
-            .iter()
-            .map(|&slot| {
-                let (application, from) = self.owned[slot];
-                format!(
-                    r#"{{"application_id":"{application}","from_stage_id":"{}"}}"#,
-                    stages[from]
-                )
-            })
-            .collect();
+        let cards: Vec<Card> = chosen.iter().map(|&slot| self.owned[slot]).collect();
         let url = format!(
             "{}/jobs/{}/applications/move-stage",
             self.base, self.dataset.large.id
         );
-        let body = format!(
-            r#"{{"to_stage_id":"{}","items":[{}]}}"#,
-            stages[to],
-            items.join(",")
-        );
+        let body = bulk_move_body(&stages, &cards, to);
         if self.post("bulk_move", &url, body).await {
             for slot in chosen {
-                self.owned[slot].1 = to;
+                self.moved(slot, to);
             }
         }
+    }
+
+    /// A committed move advances the application's revision by one.
+    fn moved(&mut self, slot: usize, to: usize) {
+        self.owned[slot].stage = to;
+        self.owned[slot].revision += 1;
     }
 
     async fn get(&mut self, operation: &'static str, url: &str) -> bool {
@@ -665,6 +693,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn every_move_names_the_revision_it_was_drawn_from() {
+        let stages: [Uuid; 6] = std::array::from_fn(|index| Uuid::from_u128(index as u128 + 1));
+        let card = |stage, revision| Card {
+            application: Uuid::from_u128(9),
+            stage,
+            revision,
+        };
+        let single: serde_json::Value =
+            serde_json::from_str(&move_body(&stages, card(1, 3), 2)).unwrap();
+        assert_eq!(single["expected_revision"], 3);
+        let bulk: serde_json::Value =
+            serde_json::from_str(&bulk_move_body(&stages, &[card(0, 0), card(1, 7)], 2)).unwrap();
+        assert_eq!(bulk["items"][0]["expected_revision"], 0);
+        assert_eq!(bulk["items"][1]["expected_revision"], 7);
+    }
+
+    #[test]
     fn a_cursor_decodes_with_the_api_decoder() {
         let id = Uuid::from_u128(0x1234_5678_9abc_def0_1122_3344_5566_7788);
         let text = cursor(1_767_225_600_000_000, id);
@@ -684,6 +729,14 @@ mod tests {
         assert!((share("bulk_move") - 0.01).abs() < 0.005, "{counts:?}");
     }
 
+    fn card_in(stage: usize) -> Card {
+        Card {
+            application: Uuid::nil(),
+            stage,
+            revision: 0,
+        }
+    }
+
     #[test]
     fn every_session_of_the_default_seed_runs_to_the_end() {
         let share = DEFAULT_OPERATIONS / DEFAULT_SESSIONS as u64;
@@ -691,22 +744,22 @@ mod tests {
             let mut rng = SeededRng::for_session(crate::run::Options::DEFAULT_SEED, session as u64);
             // A session's cards of the large job: 80 applied, 2,000 screening, 80 interview,
             // and 80 offer.
-            let mut owned: Vec<(Uuid, usize)> = [(0, 80), (1, 2_000), (2, 80), (3, 80)]
+            let mut owned: Vec<Card> = [(0, 80), (1, 2_000), (2, 80), (3, 80)]
                 .into_iter()
-                .flat_map(|(stage, count)| std::iter::repeat_n((Uuid::nil(), stage), count))
+                .flat_map(|(stage, count)| std::iter::repeat_n(card_in(stage), count))
                 .collect();
             for _ in 0..share {
                 match draw(&mut rng) {
                     Draw::SingleMove => {
                         let slot = rng.below(owned.len());
-                        owned[slot].1 = (owned[slot].1 + 1) % ACTIVE_STAGES;
+                        owned[slot].stage = (owned[slot].stage + 1) % ACTIVE_STAGES;
                     }
                     Draw::BulkMove => {
                         let (to, chosen) = draw_bulk_move(&mut rng, &owned);
                         assert_eq!(chosen.len(), BULK_SIZE);
                         for slot in chosen {
-                            assert_ne!(owned[slot].1, to);
-                            owned[slot].1 = to;
+                            assert_ne!(owned[slot].stage, to);
+                            owned[slot].stage = to;
                         }
                     }
                     Draw::BoardLoad { .. } | Draw::ColumnPage { .. } => {}
@@ -718,8 +771,8 @@ mod tests {
     #[test]
     fn a_target_with_too_few_cards_left_gives_way_to_the_next_stage() {
         // Only 99 cards are outside screening, so screening cannot be the target.
-        let owned: Vec<(Uuid, usize)> = std::iter::repeat_n((Uuid::nil(), 1), 2_000)
-            .chain(std::iter::repeat_n((Uuid::nil(), 0), 99))
+        let owned: Vec<Card> = std::iter::repeat_n(card_in(1), 2_000)
+            .chain(std::iter::repeat_n(card_in(0), 99))
             .collect();
         for seed in 0..64 {
             let (to, chosen) = draw_bulk_move(&mut SeededRng::for_session(seed, 0), &owned);

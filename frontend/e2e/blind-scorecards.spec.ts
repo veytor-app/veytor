@@ -73,7 +73,7 @@ test("a blind scorecard unlocks the others' scorecards only after the reader sub
     const application: Schema["PipelineApplication"] = await created.json();
     const moved = await page.request.post(`${unitUrl}/applications/${application.id}/move-stage`, {
       headers,
-      data: { from_stage_id: job.stage("applied"), to_stage_id: interview },
+      data: { from_stage_id: job.stage("applied"), to_stage_id: interview, expected_revision: application.revision },
     });
     expect(moved.status()).toBe(200);
 

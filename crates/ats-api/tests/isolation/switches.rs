@@ -61,7 +61,7 @@ use crate::common::{self, AuthApp, TestResponse};
 
 /// The steps of the pass, in order: one documented operation each, its path as documented. A
 /// step's request fills the path's parameters from what the caller's earlier steps created.
-pub const SWITCH_STEPS: [(&str, &str); 90] = [
+pub const SWITCH_STEPS: [(&str, &str); 102] = [
     ("get", "/v1/organization"),
     ("patch", "/v1/organization"),
     ("get", "/v1/me"),
@@ -126,6 +126,55 @@ pub const SWITCH_STEPS: [(&str, &str); 90] = [
     (
         "post",
         "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications",
+    ),
+    // While the job is open.
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/referral-links",
+    ),
+    (
+        "get",
+        "/v1/business-units/{business_unit_id}/referral-links",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/applications/{application_id}/offers",
+    ),
+    (
+        "patch",
+        "/v1/business-units/{business_unit_id}/offers/{offer_id}",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/offers/{offer_id}/submit",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/offers/{offer_id}/recall",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/offers/{offer_id}/submit",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/offers/{offer_id}/reject",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/offers/{offer_id}/submit",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/offers/{offer_id}/approve",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/offers/{offer_id}/reopen",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/offers/{offer_id}/withdraw",
     ),
     (
         "post",
@@ -413,6 +462,10 @@ struct Caller {
     mcp_key: Option<String>,
     webhook: Option<String>,
     account: Option<String>,
+    /// The offer, and the revision and recipient tag its last submission returned.
+    offer: Option<String>,
+    offer_revision: i64,
+    offer_recipient_tag: Option<String>,
     /// The career site revision the manual save made.
     revision: Option<String>,
     invitation: Option<String>,
@@ -804,6 +857,7 @@ impl Caller {
             ("{application_id}", &self.application, "application"),
             ("{stage_id}", &self.stage, "stage"),
             ("{opening_id}", &self.target_opening, "target opening"),
+            ("{offer_id}", &self.offer, "offer"),
             ("{revision_id}", &self.revision, "revision"),
             ("{api_key_id}", &self.api_key, "API key"),
             ("{mcp_key_id}", &self.mcp_key, "MCP key"),
@@ -938,6 +992,9 @@ async fn run_switch_pass(
             mcp_key: None,
             webhook: None,
             account: None,
+            offer: None,
+            offer_revision: 0,
+            offer_recipient_tag: None,
             revision: None,
             invitation: None,
             invitation_token: None,
@@ -1162,6 +1219,37 @@ async fn switch(
             Some(json!({"candidate_id": Caller::id(&caller.candidate, "candidate")})),
             201,
         ),
+        ("post", "/v1/business-units/{business_unit_id}/applications/{application_id}/offers")
+        | ("patch", "/v1/business-units/{business_unit_id}/offers/{offer_id}") => (
+            Auth::Staff,
+            Some(json!({
+                "job_opening_id": Caller::id(&caller.opening, "opening"),
+                "start_date": "2099-01-05",
+                "base_salary_cents": 12_000_000,
+                "approver_user_ids": [caller.owner],
+            })),
+            if method == "post" { 201 } else { 200 },
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/offers/{offer_id}/submit")
+        | ("post", "/v1/business-units/{business_unit_id}/offers/{offer_id}/recall")
+        | ("post", "/v1/business-units/{business_unit_id}/offers/{offer_id}/reopen")
+        | ("post", "/v1/business-units/{business_unit_id}/offers/{offer_id}/withdraw") => {
+            (Auth::Staff, None, 200)
+        }
+        // The owner approves their own submission, which only an owner may.
+        ("post", "/v1/business-units/{business_unit_id}/offers/{offer_id}/approve") => (
+            Auth::Staff,
+            Some(json!({
+                "revision": caller.offer_revision,
+                "recipient_tag": Caller::id(&caller.offer_recipient_tag, "recipient tag"),
+            })),
+            200,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/offers/{offer_id}/reject") => (
+            Auth::Staff,
+            Some(json!({ "revision": caller.offer_revision, "comment": "Not yet." })),
+            200,
+        ),
         (
             "post",
             "/v1/business-units/{business_unit_id}/applications/{application_id}/screening-sessions",
@@ -1211,6 +1299,7 @@ async fn switch(
             Some(json!({
                 "from_stage_id": Caller::id(&caller.applied, "applied stage"),
                 "to_stage_id": Caller::id(&caller.stage, "stage"),
+                "expected_revision": 0,
             })),
             200,
         ),
@@ -1220,7 +1309,8 @@ async fn switch(
                 Some(json!({
                     "to_stage_id": Caller::id(&caller.applied, "applied stage"),
                     "items": [{"application_id": Caller::id(&caller.application, "application"),
-                               "from_stage_id": Caller::id(&caller.stage, "stage")}],
+                               "from_stage_id": Caller::id(&caller.stage, "stage"),
+                               "expected_revision": 1}],
                 })),
                 200,
             )
@@ -1514,6 +1604,10 @@ async fn switch(
             })),
             200,
         ),
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/referral-links") => {
+            (Auth::Staff, None, 201)
+        }
+        ("get", "/v1/business-units/{business_unit_id}/referral-links") => (Auth::Staff, None, 200),
         _ => panic!("no switch request for {method} {path}"),
     };
 
@@ -1766,6 +1860,21 @@ async fn switch(
             }
             stored = Some(("candidates", "id", candidate));
         }
+        (_, path) if path.contains("/offers") => {
+            let id = json["id"].as_str().expect("an offer ID").to_owned();
+            caller.created.insert(id.clone());
+            caller.offer = Some(id.clone());
+            caller.offer_revision = json["revision"].as_i64().expect("a revision");
+            if let Some(tag) = json["recipient"]["tag"].as_str() {
+                caller.offer_recipient_tag = Some(tag.to_owned());
+            }
+            assert_eq!(
+                json["application_id"],
+                Caller::id(&caller.application, "application").as_str(),
+                "{what}"
+            );
+            stored = Some(("job_offers", "id", id));
+        }
         ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications") => {
             let id = json["id"].as_str().unwrap().to_owned();
             let applied = json["stage_id"].as_str().unwrap().to_owned();
@@ -1773,6 +1882,21 @@ async fn switch(
             caller.applied = Some(applied);
             caller.application = Some(id.clone());
             stored = Some(("applications", "id", id));
+        }
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/referral-links") => {
+            let id = json["id"].as_str().expect("a referral link ID").to_owned();
+            assert_eq!(json["job_id"], Caller::id(&caller.job, "job"), "{what}");
+            caller.created.insert(id.clone());
+            stored = Some(("referral_links", "id", id));
+        }
+        ("get", "/v1/business-units/{business_unit_id}/referral-links") => {
+            let items = json["items"].as_array().expect("referral links");
+            assert_eq!(items.len(), 1, "exactly the caller's own link: {what}");
+            assert_eq!(
+                items[0]["job"]["id"],
+                Caller::id(&caller.job, "job"),
+                "{what}"
+            );
         }
         (
             "post",

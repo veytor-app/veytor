@@ -656,3 +656,46 @@ async fn a_failed_generation_stores_nothing_and_audits_without_the_prompt() {
             .all(|row| !row.contains("canary") && !row.contains("\"success\""))
     );
 }
+
+#[tokio::test]
+async fn a_job_posting_names_the_logo_of_the_published_site_and_the_public_page() {
+    let app = AuthApp::new().await;
+    let org = org(&app, "acme").await;
+    let jobs = format!("/v1/business-units/{}/jobs", org.unit);
+    let post = async |uri: String, body: Option<Value>| {
+        let response = call(&app.router, "POST", &uri, &org.owner, body).await;
+        assert!(response.status.is_success(), "{uri}: {}", response.text);
+        response.json()
+    };
+    let job = post(jobs.clone(), Some(job_content("Designer", "Design"))).await;
+    let id = job["id"].as_str().unwrap().to_owned();
+    let pending = post(format!("{jobs}/{id}/submit"), None).await;
+    let approval = json!({ "approval_id": pending["pending_approval"]["id"] });
+    post(format!("{jobs}/{id}/approve"), Some(approval)).await;
+
+    let page = format!("/v1/public/organizations/acme/jobs/{id}");
+    let read = async || {
+        let response = common::get(&app.router, &page).await;
+        assert_eq!(response.status, 200, "{}", response.text);
+        response.json()["posting_json_ld"].clone()
+    };
+    let logo = "https://cdn.example.com/logo.png";
+    let mut with_logo = document("Join us");
+    with_logo["theme"]["logo_url"] = logo.into();
+    assert_eq!(org.slug(&app, "careers").await.status, 200);
+    let body = json!({ "language": "en-US", "document": with_logo });
+    let revision = org.ok(&app, "POST", "/revisions", Some(body)).await;
+
+    // A draft's logo is not public.
+    let posting = read().await;
+    assert_eq!(posting["@type"], "JobPosting");
+    assert_eq!(posting["title"], "Designer");
+    assert_eq!(
+        posting["url"],
+        format!("{}/careers/acme/jobs/{id}", common::ORIGIN)
+    );
+    assert!(posting["hiringOrganization"].get("logo").is_none());
+
+    assert_eq!(org.publish(&app, &revision, &Value::Null).await.status, 200);
+    assert_eq!(read().await["hiringOrganization"]["logo"], logo);
+}

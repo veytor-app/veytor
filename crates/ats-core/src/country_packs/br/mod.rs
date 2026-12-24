@@ -20,8 +20,8 @@ use super::messaging::{MessageFiles, MessageKind};
 use super::privacy::NoticeLocale;
 use super::privacy::PrivacyProfile;
 use super::{
-    ContractType, CountryCode, CountryPack, PackId, PhonePlan, TaxId, TaxIdError, TaxIdKind,
-    TaxIdSubject,
+    ContractType, CountryCode, CountryPack, EmploymentType, PackId, PhonePlan, TaxId, TaxIdError,
+    TaxIdKind, TaxIdSubject,
 };
 use crate::jobs::JobLanguage;
 use crate::messaging::ChannelKind;
@@ -47,22 +47,27 @@ static CONTRACT_TYPES: [ContractType; 5] = [
     ContractType {
         id: "clt",
         label: "CLT employment",
+        employment_type: EmploymentType::FullTime,
     },
     ContractType {
         id: "pj",
         label: "Contractor company (PJ)",
+        employment_type: EmploymentType::Contractor,
     },
     ContractType {
         id: "temporary",
         label: "Temporary work (Lei 6.019/1974)",
+        employment_type: EmploymentType::Temporary,
     },
     ContractType {
         id: "internship",
         label: "Internship (Lei 11.788/2008)",
+        employment_type: EmploymentType::Intern,
     },
     ContractType {
         id: "apprentice",
         label: "Apprenticeship (Lei 10.097/2000)",
+        employment_type: EmploymentType::Other,
     },
 ];
 
@@ -244,6 +249,25 @@ static MESSAGES: MessageFiles = MessageFiles {
 };
 
 impl CountryPack for BrPack {
+    fn injection_phrases(&self) -> &'static [crate::resumes::authenticity::PhraseList] {
+        &[crate::resumes::authenticity::PhraseList {
+            phrases: include_str!("injection_phrases.pt-BR.tsv"),
+            vectors: include_str!("injection_vectors.pt-BR.tsv"),
+        }]
+    }
+
+    /// The eight digits of a CEP, stored as `NNNNN-NNN`.
+    fn normalize_postal_code(&self, _country: CountryCode, input: &str) -> Option<String> {
+        let input = input.trim();
+        let digits: String = match input.split_once('-') {
+            Some((head, tail)) if head.len() == 5 && tail.len() == 3 => format!("{head}{tail}"),
+            Some(_) => return None,
+            None => input.to_owned(),
+        };
+        (digits.len() == 8 && digits.bytes().all(|byte| byte.is_ascii_digit()))
+            .then(|| format!("{}-{}", &digits[..5], &digits[5..]))
+    }
+
     fn job_rule_files(&self) -> &'static JobRuleFiles {
         &JOB_RULE_FILES
     }

@@ -20,6 +20,7 @@ import {
   updateWebhookEndpoint,
   WEBHOOK_EVENTS,
   WEBHOOK_URL_REJECTED_TYPE,
+  WEBHOOKS_QUERY_KEY,
   type WebhookEndpoint,
 } from "@/lib/webhooks";
 
@@ -52,13 +53,17 @@ function useCloseOnIdentityChange(close: () => void) {
 /**
  * Creates (`endpoint` `null`) or edits an endpoint. A new endpoint's secret is shown here, once;
  * while the create is pending or the secret is on screen, only the dialog's buttons close it.
+ * Closing it before the answer arrived calls `onAbandon`: the write may still happen, and a late
+ * secret is dropped.
  */
 export function WebhookDialog({
   endpoint,
   onClose,
+  onAbandon,
 }: {
   endpoint: WebhookEndpoint | null | undefined;
   onClose: () => void;
+  onAbandon: (write: "create" | "save") => void;
 }) {
   const [locked, setLocked] = useState(false);
   const close = () => {
@@ -68,26 +73,35 @@ export function WebhookDialog({
   return (
     <Dialog open={endpoint !== undefined} onOpenChange={(next) => (next || locked ? undefined : close())}>
       {endpoint !== undefined ? (
-        <EndpointForm endpoint={endpoint} locked={locked} onLockedChange={setLocked} onDone={close} />
+        <EndpointForm
+          endpoint={endpoint}
+          locked={locked}
+          onLockedChange={setLocked}
+          onDone={close}
+          onAbandon={onAbandon}
+        />
       ) : null}
     </Dialog>
   );
 }
 
-/** The secret after a rotation. */
-export function WebhookSecretDialog({ secret, onClose }: { secret: string | null; onClose: () => void }) {
+export type RotatedSecret = { url: string; secret: string };
+
+/** The secret after a rotation, with the endpoint it signs for. */
+export function WebhookSecretDialog({ rotated, onClose }: { rotated: RotatedSecret | undefined; onClose: () => void }) {
   return (
-    <Dialog open={secret !== null}>
-      {secret !== null ? <RotatedSecret secret={secret} onDone={onClose} /> : null}
+    <Dialog open={rotated !== undefined}>
+      {rotated ? <Rotated key={rotated.secret} rotated={rotated} onDone={onClose} /> : null}
     </Dialog>
   );
 }
 
-function RotatedSecret({ secret, onDone }: { secret: string; onDone: () => void }) {
+function Rotated({ rotated, onDone }: { rotated: RotatedSecret; onDone: () => void }) {
   const { t } = useTranslation();
   useCloseOnIdentityChange(onDone);
   return (
     <DialogContent
+      className="gap-4"
       data-testid="webhook-secret-dialog"
       onEscapeKeyDown={(event) => event.preventDefault()}
       onInteractOutside={(event) => event.preventDefault()}
@@ -95,8 +109,11 @@ function RotatedSecret({ secret, onDone }: { secret: string; onDone: () => void 
       <div className="flex flex-col gap-2 px-6 pt-6">
         <DialogTitle>{t("settings.webhooks.secret.title")}</DialogTitle>
         <DialogDescription>{t("settings.webhooks.secret.warning")}</DialogDescription>
+        <p className="font-mono text-xs break-all" data-testid="webhook-secret-url" {...USER_CONTENT}>
+          {rotated.url}
+        </p>
       </div>
-      <SecretValue secret={secret} onDone={onDone} />
+      <SecretValue secret={rotated.secret} onDone={onDone} />
     </DialogContent>
   );
 }
@@ -117,7 +134,12 @@ function SecretValue({ secret, onDone }: { secret: string; onDone: () => void })
         <CopyButton value={secret} testId="webhook-secret-copy" />
       </div>
       <div className="flex justify-end pt-2">
-        <Button type="button" onClick={onDone} data-testid="webhook-secret-done">
+        <Button
+          type="button"
+          // The next queued secret puts its own Done here: the rest of a double click is not for it.
+          onClick={(event) => (event.detail > 1 ? undefined : onDone())}
+          data-testid="webhook-secret-done"
+        >
           {t("settings.webhooks.done")}
         </Button>
       </div>
@@ -130,11 +152,13 @@ function EndpointForm({
   locked,
   onLockedChange,
   onDone,
+  onAbandon,
 }: {
   endpoint: WebhookEndpoint | null;
   locked: boolean;
   onLockedChange: (locked: boolean) => void;
   onDone: () => void;
+  onAbandon: (write: "create" | "save") => void;
 }) {
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
@@ -158,7 +182,8 @@ function EndpointForm({
       });
     },
     gcTime: 0,
-    onError: () => onLockedChange(false),
+    // Offline, fail at once: a paused write would be sent on reconnect, after the dialog closed.
+    networkMode: "always",
   });
 
   const error = mutation.error;
@@ -175,7 +200,20 @@ function EndpointForm({
   const submit = (event: FormEvent) => {
     event.preventDefault();
     onLockedChange(true);
-    mutation.mutate(undefined, { onSuccess: () => (endpoint ? onDone() : onLockedChange(true)) });
+    // Callbacks of the call, not of the mutation: they do not run once this form is closed, so an
+    // abandoned request cannot close or unlock a later dialog.
+    mutation.mutate(undefined, {
+      onSuccess: endpoint ? () => onDone() : undefined,
+      onError: () => onLockedChange(false),
+    });
+  };
+  const cancel = () => {
+    if (mutation.isPending) {
+      // The server may still do the write, so read the list again now.
+      void queryClient.invalidateQueries({ queryKey: [...WEBHOOKS_QUERY_KEY, "list"] });
+      onAbandon(endpoint ? "save" : "create");
+    }
+    onDone();
   };
   const keepOpen = (event: Event) => {
     if (locked) {
@@ -185,7 +223,12 @@ function EndpointForm({
   const formTitle = endpoint ? "settings.webhooks.form.editTitle" : "settings.webhooks.form.createTitle";
 
   return (
-    <DialogContent data-testid="webhook-dialog" onEscapeKeyDown={keepOpen} onInteractOutside={keepOpen}>
+    <DialogContent
+      className="gap-4"
+      data-testid="webhook-dialog"
+      onEscapeKeyDown={keepOpen}
+      onInteractOutside={keepOpen}
+    >
       <div className="flex flex-col gap-2 px-6 pt-6">
         <DialogTitle>{t(secret ? "settings.webhooks.secret.title" : formTitle)}</DialogTitle>
         <DialogDescription>
@@ -246,8 +289,8 @@ function EndpointForm({
             <ErrorText testId="webhook-form-error">{webhookErrorMessage(t, error)}</ErrorText>
           ) : null}
           <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="outline" disabled={mutation.isPending} onClick={onDone}>
-              {t("settings.webhooks.cancel")}
+            <Button type="button" variant="outline" onClick={cancel} data-testid="webhook-cancel">
+              {t(mutation.isPending ? "settings.webhooks.close" : "settings.webhooks.cancel")}
             </Button>
             <Button
               type="submit"

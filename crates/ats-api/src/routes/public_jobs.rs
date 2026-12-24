@@ -12,14 +12,16 @@
 //! or API key IDs are ever in a response.
 
 use ats_core::ids::JobId;
+use ats_core::jobs::distribution;
 use ats_core::jobs::drafts::{self, ListCursor};
+use ats_core::jobs::feed;
 use ats_core::jobs::public::{
     self, JobFilters, Page, PublicError, PublicJob, PublicJobList, PublicJobSummary,
 };
 use axum::Json;
 use axum::extract::rejection::{PathRejection, QueryRejection};
 use axum::extract::{Path, Query, State};
-use axum::http::header::CACHE_CONTROL;
+use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
@@ -137,6 +139,11 @@ pub struct PublicJobBody {
     /// Never HTML.
     pub description: String,
     pub requirements: Vec<PublicRequirementBody>,
+    /// The schema.org `JobPosting` of the job. Escape `<`, `>`, `&`, U+2028, and U+2029 as
+    /// `\u` sequences before writing it into a `script` element. `null` only when the server has
+    /// no public origin configured.
+    #[schema(required = true, value_type = Option<Object>)]
+    pub posting_json_ld: Option<serde_json::Value>,
     /// The `form_revision` of the application form.
     #[schema(required = false)]
     pub form_revision: String,
@@ -213,8 +220,10 @@ fn list_body(list: PublicJobList) -> PublicJobListBody {
     }
 }
 
-fn job_body(job: PublicJob) -> PublicJobBody {
+fn job_body(job: PublicJob, public_origin: Option<&str>) -> PublicJobBody {
+    let posting_json_ld = public_origin.map(|origin| distribution::job_posting(&job, origin));
     PublicJobBody {
+        posting_json_ld,
         summary: summary_body(job.summary),
         description: job.description,
         form_revision: job.form_revision,
@@ -321,5 +330,61 @@ pub async fn get_public_job(
         .map(JobId::from_uuid)
         .map_err(|_| PublicRouteError::NotFound)?;
     let job = public::get_open(&state.pool, &state.digest_keys, &slug, id).await?;
-    Ok(no_store((StatusCode::OK, Json(job_body(job)))))
+    let body = job_body(job, state.auth.public_origin.as_deref());
+    Ok(no_store((StatusCode::OK, Json(body))))
+}
+
+/// Query parameters of the feed.
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct FeedQuery {
+    /// Limit the feed to the unit with this published career site.
+    #[serde(default)]
+    pub career_site: Option<String>,
+}
+
+/// The XML feed of an organization's open jobs, for job boards.
+///
+/// Public: no credential. Newest first, at most 5,000 jobs. An unknown organization and an
+/// organization with no open job get the same `404` as every public read.
+#[utoipa::path(
+    get,
+    path = "/v1/public/organizations/{organization_slug}/feeds/jobs.xml",
+    tag = "public-jobs",
+    operation_id = "getJobFeed",
+    params(("organization_slug" = String, Path, description = "The organization's slug."), FeedQuery),
+    responses(
+        (status = 200, description = "The feed.", body = String, content_type = "application/xml"),
+        (status = 400, description = "Malformed request.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "Not Found: the same answer whatever the cause.", body = ProblemDetails, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn get_job_feed(
+    State(state): State<AppState>,
+    slug: Result<Path<String>, PathRejection>,
+    query: Result<Query<FeedQuery>, QueryRejection>,
+) -> Result<Response, PublicRouteError> {
+    let Path(slug) = slug.map_err(|_| PublicRouteError::NotFound)?;
+    let Query(query) = query.map_err(|_| PublicRouteError::Other(ApiError::MalformedRequest))?;
+    let found = public::feed(&state.pool, &slug, query.career_site.as_deref()).await?;
+    let origin = state.auth.public_origin.as_deref().ok_or_else(|| {
+        PublicRouteError::Other(ApiError::service_unavailable(
+            "no public origin is configured",
+        ))
+    })?;
+    let body = feed::job_feed(
+        &found.organization_name,
+        &found.organization_slug,
+        origin,
+        state.clock.now(),
+        &found.jobs,
+    );
+    Ok((
+        [
+            (CONTENT_TYPE, "application/xml; charset=utf-8"),
+            (CACHE_CONTROL, "public, max-age=300"),
+        ],
+        body,
+    )
+        .into_response())
 }

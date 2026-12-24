@@ -110,7 +110,13 @@ export async function updateWebhookEndpoint(
   body: UpdateWebhookEndpoint,
   client: ApiClient = apiClient,
 ): Promise<void> {
-  await client.PATCH("/v1/webhook-endpoints/{endpoint_id}", { params: { path: { endpoint_id: id } }, body });
+  try {
+    await client.PATCH("/v1/webhook-endpoints/{endpoint_id}", { params: { path: { endpoint_id: id } }, body });
+  } catch (error) {
+    // An unanswered save may still have been stored. Not awaited: the failure shows at once.
+    void refresh(queryClient);
+    throw error;
+  }
   await refresh(queryClient);
 }
 

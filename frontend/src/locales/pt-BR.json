@@ -276,7 +276,8 @@
     "settingsSso": "Login único",
     "settingsPrivacy": "Privacidade",
     "settingsLicense": "Licença",
-    "settingsMcp": "MCP e webhooks"
+    "settingsMcp": "MCP e webhooks",
+    "referrals": "Indicações"
   },
   "shell": {
     "home": "Início do Veytor",
@@ -799,6 +800,184 @@
       "clearedLinks": "Esta aplicação remove o vínculo com o critério de: {{names}}.",
       "unsavedContext": "Alguns dados da vaga têm alterações não salvas. A proposta usa os dados da vaga salva. Salve as alterações antes de gerar.",
       "stale": "Alguns dados da vaga diferem dos usados para gerar e verificar esta proposta. Salve a vaga, se necessário, e gere novamente antes de aplicar."
+    },
+    "fastApply": {
+      "loading": "Carregando o formulário de candidatura",
+      "loadFailed": "Não foi possível carregar o formulário de candidatura.",
+      "backToJob": "Voltar à vaga",
+      "applyFor": "Candidatura para",
+      "apply": "Candidatar-se",
+      "optional": " (opcional)",
+      "usePhone": "Usar meu telefone",
+      "useEmail": "Usar meu e-mail",
+      "jobCountry": "País da vaga",
+      "fields": {
+        "fullName": "Nome completo",
+        "email": "E-mail",
+        "phone": "Telefone",
+        "phoneCountry": "País do telefone",
+        "linkedin": "URL do perfil no LinkedIn",
+        "resume": "Currículo"
+      },
+      "resumeHint": "PDF, DOCX, JPEG ou PNG, até {{megabytes}} MB. Uma foto nítida do currículo serve.",
+      "questions": "Perguntas da empresa",
+      "answers": {
+        "yes": "Sim",
+        "no": "Não"
+      },
+      "privacy": "Privacidade e consentimento",
+      "readNotice": "Ler o aviso de privacidade de {{organization}}",
+      "privacyContact": "Dúvidas sobre privacidade:",
+      "purposes": {
+        "ai_scoring": "Avaliação da minha candidatura com apoio de IA",
+        "talent_pool": "Manter-me no banco de talentos para futuras vagas"
+      },
+      "consentOptional": "As duas escolhas são opcionais. Você pode se candidatar sem marcá-las.",
+      "submit": "Enviar candidatura",
+      "sending": "Enviando…",
+      "errors": {
+        "invalid": "Revise os campos indicados.",
+        "nameRequired": "Informe seu nome.",
+        "nameTooLong": "Use no máximo 200 caracteres.",
+        "nameInvalid": "Revise seu nome.",
+        "emailRequired": "Informe seu e-mail.",
+        "email": "Informe um e-mail válido.",
+        "contactRequired": "Informe um e-mail: esta organização não envia códigos para telefones",
+        "phoneRequired": "Informe seu telefone.",
+        "phone": "Revise o telefone e o país.",
+        "linkedin": "Informe o endereço do seu perfil no LinkedIn.",
+        "taxId": "Revise este número.",
+        "resumeRequired": "Anexe seu currículo.",
+        "resumeType": "Use um arquivo PDF, DOCX, JPEG ou PNG.",
+        "resumeSize": "Este arquivo é grande demais.",
+        "answer": "Responda a esta pergunta.",
+        "formChanged": "A empresa alterou as perguntas. Responda novamente e envie.",
+        "noticeChanged": "O texto de privacidade mudou. Leia, escolha novamente e envie.",
+        "rateLimited": "Muitas candidaturas desta conexão. Tente mais tarde.",
+        "closed": "Esta vaga não aceita mais candidaturas.",
+        "csrf": "A página não conseguiu enviar a candidatura. Recarregue e tente de novo.",
+        "unavailable": "Sua candidatura não foi enviada. Tente novamente em alguns minutos."
+      },
+      "receipt": {
+        "emailTitle": "Verifique seu e-mail",
+        "phoneTitle": "Verifique seu telefone",
+        "email": "Um link de confirmação está a caminho. Confirme a candidatura cuja referência é igual a esta.",
+        "emailFallback": "Se nenhum e-mail chegar em uma hora, abra o link de um e-mail de confirmação que esta organização enviou antes, ou entre no portal de privacidade dela com um link por e-mail: ambos listam todas as candidaturas feitas com seu e-mail nas últimas 48 horas, incluindo esta. Caso contrário, candidate-se novamente após 24 horas ou fale com a organização.",
+        "phone": "Um código está a caminho por mensagem de texto. Digite-o aqui. Se não chegar, é possível pedir outro mais tarde ou pedir à organização.",
+        "reference": "Sua referência"
+      },
+      "code": {
+        "label": "Código de 6 dígitos",
+        "confirm": "Confirmar candidatura",
+        "resend": "Enviar novo código",
+        "resent": "Se um novo código puder ser enviado, ele está a caminho.",
+        "errors": {
+          "code": "Esse código não funcionou. Confira ou peça um novo.",
+          "rateLimited": "Muitas tentativas. Tente mais tarde.",
+          "unavailable": "Não deu certo. Tente novamente em alguns minutos.",
+          "jobClosed": "Esta vaga foi encerrada antes da sua confirmação. Sua candidatura não foi enviada, e o que você enviou para ela foi excluído.",
+          "cap": "Esta candidatura já atingiu o máximo de envios, então este não foi adicionado."
+        }
+      },
+      "outcome": {
+        "title": "Candidatura confirmada",
+        "granted": "Você deu consentimento para: {{purposes}}.",
+        "none_ticked": "Você não deu nenhum consentimento opcional.",
+        "not_recorded": "Sua candidatura está confirmada. Sua escolha de consentimento não foi registrada, porque este telefone é compartilhado com outro cadastro. Para consentir, peça a {{organization}} que verifique sua identidade, ou entre no portal de privacidade com um link enviado a um e-mail que a organização tenha de você.",
+        "portal_only": "Sua candidatura está confirmada. Não é possível consentir apenas com este telefone. Para consentir, peça a {{organization}} que verifique sua identidade, ou entre no portal de privacidade com um link enviado a um e-mail que a organização tenha de você."
+      },
+      "toConfirm": {
+        "title": "Candidaturas a confirmar",
+        "description": "Uma candidatura só chega ao empregador depois que você a confirma. Confirme apenas as que você fez: confira a referência.",
+        "loading": "Carregando suas candidaturas",
+        "loadFailed": "Não foi possível carregar suas candidaturas.",
+        "retry": "Tentar novamente",
+        "empty": "Não há mais nada para confirmar.",
+        "linked": "Do link que você abriu",
+        "reference": "Referência",
+        "submitted": "Enviada em",
+        "file": "Nome do arquivo (informado por quem enviou)",
+        "noFile": "Sem nome de arquivo",
+        "answers": "Respostas",
+        "purposes": "Consentimento marcado",
+        "noPurposes": "Nenhum consentimento opcional marcado",
+        "confirm": "Confirmar candidatura",
+        "confirming": "Confirmando…",
+        "failed": "Não deu certo. Tente novamente em alguns minutos.",
+        "invalidTitle": "Este link não pode ser usado",
+        "invalid": "Um link de confirmação funciona uma vez e por tempo limitado. Abra o link de outro e-mail de confirmação ou entre no portal de privacidade com um link por e-mail.",
+        "toPortal": "Ir para o portal de privacidade",
+        "signOut": "Sair",
+        "signOutFailed": "Não foi possível sair. Tente novamente.",
+        "opening": "Abrindo seu link",
+        "openFailed": "Não foi possível abrir o link. Tente novamente.",
+        "theOrganization": "a organização"
+      },
+      "documents": {
+        "title": "Documentos",
+        "loading": "Carregando documentos",
+        "loadFailed": "Não foi possível carregar os documentos.",
+        "empty": "Nenhum documento ainda.",
+        "resume": "Currículo",
+        "download": "Baixar",
+        "downloadFailed": "O download falhou. Tente novamente."
+      },
+      "intake": {
+        "title": "Dados da candidatura",
+        "knockoutFlag": "Resposta eliminatória",
+        "source": "Origem",
+        "referrer": "Indicado por",
+        "sources": {
+          "staff": "Adicionada pela equipe",
+          "talent_rediscovery": "Redescoberta de talentos",
+          "career_site": "Site de carreiras",
+          "job_board": "Portal de vagas",
+          "referral": "Indicação"
+        },
+        "kinds": {
+          "initial": "Primeiro envio",
+          "resubmission": "Reenvio"
+        },
+        "confirmedVia": {
+          "email_link": "Confirmado por link de e-mail",
+          "phone_code": "Confirmado por código no telefone"
+        },
+        "fields": {
+          "full_name": "Nome completo",
+          "email": "E-mail",
+          "phone": "Telefone",
+          "linkedin_url": "Perfil do LinkedIn",
+          "country": "País",
+          "tax_id": "Documento fiscal"
+        },
+        "question": "Pergunta",
+        "mismatch": "Difere do cadastro do candidato",
+        "duplicates": "Possíveis duplicados",
+        "otherCandidate": "Candidato",
+        "shares": "em comum: {{keys}}",
+        "notice": "Aviso de privacidade"
+      },
+      "drops": {
+        "loadFailed": "Não foi possível carregar os envios descartados.",
+        "ceiling": "O limite de e-mails de confirmação foi atingido. Os candidatos não recebem e-mail de confirmação até 00:00 UTC. Atingido em:",
+        "reasons": {
+          "limit_one": "{{count}} envio descartado por limite de recebimento",
+          "limit_other": "{{count}} envios descartados por limite de recebimento",
+          "cap_one": "{{count}} envio descartado no teto por candidatura",
+          "cap_other": "{{count}} envios descartados no teto por candidatura",
+          "expired_one": "{{count}} envio não confirmado expirou",
+          "expired_other": "{{count}} envios não confirmados expiraram"
+        }
+      },
+      "emails": {
+        "title": "E-mails de confirmação",
+        "description": "O máximo de e-mails de confirmação que a organização envia por dia UTC, somando todas as unidades de negócio.",
+        "loadFailed": "Não foi possível carregar o limite de e-mails.",
+        "sent": "Enviados hoje:",
+        "ceiling": "Limite diário (100 a 100.000)",
+        "save": "Salvar limite",
+        "saveFailed": "Não foi possível salvar o limite."
+      }
     }
   },
   "candidates": {
@@ -1439,7 +1618,7 @@
         },
         "privacy": {
           "read": "Ver a trilha de auditoria e os registros de privacidade",
-          "manage": "Apagar dados pessoais e verificar a cadeia de auditoria de IA"
+          "manage": "Apagar e exportar dados pessoais, registrar solicitações de privacidade e retiradas de consentimento, verificar identidades, cadastrar telefones, enviar códigos de recuperação, definir limites de envio e verificar ou exportar registros de auditoria de IA"
         },
         "sso": {
           "manage": "Gerenciar o login único"
@@ -1450,6 +1629,9 @@
         },
         "scorecards": {
           "read_all": "Ver todos os scorecards"
+        },
+        "referrals": {
+          "create": "Criar links de indicação"
         },
         "career_site": {
           "manage": "Gerenciar o site de carreiras"
@@ -1881,6 +2063,7 @@
       "loading": "Carregando…",
       "retry": "Tentar novamente",
       "cancel": "Cancelar",
+      "close": "Fechar",
       "done": "Concluir",
       "copy": {
         "copy": "Copiar",
@@ -1933,7 +2116,8 @@
           "wrongPassword": "A senha está incorreta.",
           "passwordRequired": "Sua conta não tem senha, por isso não pode criar chaves MCP. Defina uma senha primeiro.",
           "limit": "Você já tem 5 chaves ativas. Revogue uma primeiro.",
-          "unknownOutcome": "Não houve resposta, então a chave pode existir. Feche esta janela e revogue qualquer chave que você não reconheça antes de tentar novamente."
+          "unknownOutcome": "Não houve resposta, então a chave pode existir. Feche esta janela e revogue qualquer chave que você não reconheça antes de tentar novamente.",
+          "closedBeforeAnswer": "Nenhuma resposta havia chegado quando você fechou a janela, então a chave pode existir. Revogue qualquer chave que não reconheça antes de tentar de novo."
         },
         "revoke": {
           "label": "Revogar {{name}}",
@@ -1966,8 +2150,10 @@
         "required": "(obrigatório)",
         "unset": "Não definido",
         "onePerLine": "Um por linha.",
+        "unheldMembers": "O formulário não comporta alguns membros. Remova-os para voltar ao formulário:",
         "rawToggle": "JSON bruto",
         "rawLabel": "Argumentos (JSON)",
+        "gate": "Etapa de decisão",
         "invalidJson": "Informe um objeto JSON.",
         "run": "Executar ferramenta",
         "running": "Executando…",
@@ -2001,6 +2187,7 @@
       "loadFailed": "Não foi possível carregar os endpoints.",
       "retry": "Tentar novamente",
       "cancel": "Cancelar",
+      "close": "Fechar",
       "done": "Concluir",
       "edit": "Editar",
       "test": "Enviar evento de teste",
@@ -2083,6 +2270,10 @@
         "gone": "Este item não existe mais. Recarregue a página.",
         "stillPending": "Esta entrega ainda está pendente.",
         "failed": "A solicitação falhou. Confira a lista antes de tentar novamente."
+      },
+      "abandoned": {
+        "create": "Nenhuma resposta havia chegado quando você fechou a janela, então o endpoint pode existir. Se ele estiver na lista, troque o segredo para obter um novo.",
+        "save": "Nenhuma resposta havia chegado quando você fechou a janela, então a alteração pode ou não ter sido salva. Confira a lista."
       }
     }
   },
@@ -2762,6 +2953,30 @@
         "description": "Remova os seus dados pessoais desta organização. Explicamos o que é removido e o que é mantido, e pedimos a sua confirmação, antes de qualquer ação.",
         "action": "Ver a exclusão"
       }
+    }
+  },
+  "referrals": {
+    "description": "Seus links pessoais para vagas abertas nesta unidade de negócio. As candidaturas de um link contam depois que a pessoa candidata as confirma.",
+    "loading": "Carregando seus links de indicação",
+    "loadFailed": "Não foi possível carregar seus links de indicação.",
+    "retry": "Tentar novamente",
+    "more": "Carregar mais",
+    "copy": "Copiar",
+    "copyFor": "Copiar o link de indicação de {{title}}",
+    "copyLink": "Copiar o link de indicação",
+    "copied": "Copiado",
+    "failed": "Não foi possível copiar. Selecione o link e copie.",
+    "get": "Obter link de indicação",
+    "getFailed": "Não foi possível criar o link de indicação. Tente novamente.",
+    "jobNotOpen": "Esta vaga não está mais aberta, então não há novo link de indicação.",
+    "columns": {
+      "job": "Vaga",
+      "applications": "Candidaturas",
+      "link": "Endereço"
+    },
+    "empty": {
+      "title": "Nenhum link de indicação ainda",
+      "description": "Abra uma vaga publicada e escolha Obter link de indicação."
     }
   }
 }

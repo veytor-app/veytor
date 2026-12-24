@@ -371,7 +371,7 @@ async fn board_and_search_indexes_match_the_storage_contract() {
     .fetch_all(&pool)
     .await
     .unwrap();
-    assert_eq!(indexes.len(), 7);
+    assert_eq!(indexes.len(), 8);
     for (name, clause) in [
         ("applications_board_idx", ""),
         (
@@ -398,6 +398,19 @@ async fn board_and_search_indexes_match_the_storage_contract() {
         candidate_key
             .ends_with("USING btree (organization_id, business_unit_id, candidate_id, id)"),
         "{candidate_key}"
+    );
+    // The count of the applications of each referral link.
+    let referral = &indexes
+        .iter()
+        .find(|(index, _)| index == "applications_referral_link_idx")
+        .unwrap()
+        .1;
+    assert!(
+        referral.ends_with(
+            "USING btree (organization_id, business_unit_id, referral_link_id) \
+             WHERE (referral_link_id IS NOT NULL)"
+        ),
+        "{referral}"
     );
     let search_index: String = sqlx::query_scalar(
         "SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'candidates_search_idx'",

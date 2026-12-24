@@ -1310,6 +1310,33 @@ pub async fn run(binary: &Binary) -> String {
     assert_eq!(approved.status, 200, "{}", approved.body);
     assert_eq!(approved.body["status"], "open");
 
+    // Referral links (ATS-005 S3): one per job and referrer, and the caller's own list.
+    for (title, status) in [
+        ("the owner creates a referral link to the open job", 201),
+        ("the same request answers with the same link", 200),
+    ] {
+        let link = run
+            .call(
+                title,
+                owner,
+                Method::POST,
+                &format!("{job}/referral-links"),
+                Request::default(),
+            )
+            .await;
+        assert_eq!(link.status, status, "{}", link.body);
+    }
+    let links = run
+        .call(
+            "the owner lists their referral links",
+            owner,
+            Method::GET,
+            &format!("/v1/business-units/{engineering}/referral-links"),
+            Request::default(),
+        )
+        .await;
+    assert_eq!(links.status, 200, "{}", links.body);
+
     let stages = run
         .call(
             "list the job's default pipeline stages",
@@ -1403,7 +1430,7 @@ pub async fn run(binary: &Binary) -> String {
                 "/v1/business-units/{engineering}/applications/{}/move-stage",
                 id(&application.body["id"])
             ),
-            Request::json(json!({ "from_stage_id": applied, "to_stage_id": screening })),
+            Request::json(json!({ "from_stage_id": applied, "to_stage_id": screening, "expected_revision": 0 })),
         )
         .await;
     assert_eq!(moved.status, 200, "{}", moved.body);
@@ -1428,6 +1455,54 @@ pub async fn run(binary: &Binary) -> String {
         "email to {}: {}",
         message["to"], message["subject"]
     );
+
+    // Offers (ATS-015 S1): created, submitted, and approved in both editions.
+    let created_offer = run
+        .call(
+            "the owner drafts an offer",
+            owner,
+            Method::POST,
+            &format!(
+                "/v1/business-units/{engineering}/applications/{}/offers",
+                id(&application.body["id"])
+            ),
+            Request::json(json!({
+                "job_opening_id": approved.body["openings"][0]["id"],
+                "start_date": "2099-01-05",
+                "base_salary_cents": 12_000_000,
+                "approver_user_ids": [approved.body["created_by"]["id"]],
+            })),
+        )
+        .await;
+    assert_eq!(created_offer.status, 201, "{}", created_offer.body);
+    let offer = format!(
+        "/v1/business-units/{engineering}/offers/{}",
+        id(&created_offer.body["id"])
+    );
+    let pending_offer = run
+        .call(
+            "the owner submits the offer",
+            owner,
+            Method::POST,
+            &format!("{offer}/submit"),
+            Request::default(),
+        )
+        .await;
+    assert_eq!(pending_offer.status, 200, "{}", pending_offer.body);
+    let approved_offer = run
+        .call(
+            "the owner approves their own offer",
+            owner,
+            Method::POST,
+            &format!("{offer}/approve"),
+            Request::json(json!({
+                "revision": pending_offer.body["revision"],
+                "recipient_tag": pending_offer.body["recipient"]["tag"],
+            })),
+        )
+        .await;
+    assert_eq!(approved_offer.status, 200, "{}", approved_offer.body);
+    assert_eq!(approved_offer.body["status"], "approved");
 
     // Blind scorecards (ATS-004 S3): the same lock and instant unlock hold in both editions.
     let membership = run

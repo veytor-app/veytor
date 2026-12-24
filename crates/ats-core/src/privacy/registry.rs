@@ -100,6 +100,19 @@ pub trait CandidateDataProvider: Send + Sync {
         current: &'a CurrentKeys,
     ) -> BoxFuture<'a, Result<ExportSection, PrivacyError>>;
 
+    /// [`Self::export`] with the candidate's current contact binding (offers spec §7.16), for a
+    /// provider whose records are listed only under the address they were made under.
+    fn export_bound<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        candidate: &'a CandidateRef,
+        audience: &'a ExportAudience,
+        current: &'a CurrentKeys,
+        _binding: &'a str,
+    ) -> BoxFuture<'a, Result<ExportSection, PrivacyError>> {
+        self.export(tx, candidate, audience, current)
+    }
+
     /// Removes personal data. The caller has already locked the candidate and opened the
     /// transaction that will store the erasure receipt and queue deletion of the returned keys.
     fn erase<'a>(
@@ -116,7 +129,12 @@ pub const PROVIDERS: &[&dyn CandidateDataProvider] = &[
     &AiAudit,
     &PortalSignIn,
     &IdentityProofs,
+    // Before the resume parses its profiles are built from.
+    &crate::talent::privacy::PROVIDER,
+    // Before the documents and applications its rows refer to.
+    &crate::resumes::privacy::PROVIDER,
     &crate::messaging::candidate_data::PROVIDER,
+    &crate::offers::privacy::PROVIDER,
     // Before the applications its rows refer to.
     &crate::fast_apply::privacy::PROVIDER,
     &Applications,
@@ -198,6 +216,7 @@ pub async fn export(
     let country = repo::business_units::country_code(tx, unit)
         .await?
         .ok_or(PrivacyError::NotFound)?;
+    let binding = crate::offers::contact_binding(context.keys, tx.organization_id(), &candidate);
     let kind = RequestKind::Export;
     let now = reference.at;
     if let ExportFor::Request(id) = target {
@@ -224,7 +243,16 @@ pub async fn export(
                 now,
             )
             .await?;
-        return complete(tx, reference, audience, &current, context, completed.id).await;
+        return complete(
+            tx,
+            reference,
+            audience,
+            &current,
+            &binding,
+            context,
+            completed.id,
+        )
+        .await;
     }
     let request = PrivacyRequest {
         id: Uuid::new_v4(),
@@ -257,7 +285,10 @@ pub async fn export(
             now,
         )
         .await?;
-    complete(tx, reference, audience, &current, context, request.id).await
+    complete(
+        tx, reference, audience, &current, &binding, context, request.id,
+    )
+    .await
 }
 
 /// Assembles the document and records on its request whether it left anything out.
@@ -266,17 +297,22 @@ async fn complete(
     reference: &CandidateRef,
     audience: &ExportAudience,
     current: &CurrentKeys,
+    binding: &str,
     context: &ExportContext<'_>,
     request_id: Uuid,
 ) -> Result<Value, PrivacyError> {
-    let mut document = assemble(tx, reference, audience, current).await?;
+    let mut document = assemble(tx, reference, audience, current, binding).await?;
     sign_files(&mut document, context).await?;
     let omitted = document
         .entry("omitted")
         .or_insert_with(|| json!([]))
         .as_array()
         .is_some_and(|omitted| !omitted.is_empty());
-    let completeness = if omitted {
+    // Withheld offers are not listed in `omitted`, which would disclose how many there are.
+    let withheld = document
+        .get("offers_status")
+        .is_some_and(|status| status == "partial");
+    let completeness = if omitted || withheld {
         ExportCompleteness::Partial
     } else {
         ExportCompleteness::Complete
@@ -325,6 +361,7 @@ async fn assemble(
     reference: &CandidateRef,
     audience: &ExportAudience,
     current: &CurrentKeys,
+    binding: &str,
 ) -> Result<ExportSection, PrivacyError> {
     let mut document = Map::from_iter([
         ("format".into(), json!("talvoro.candidate-export")),
@@ -332,7 +369,10 @@ async fn assemble(
         ("generated_at".into(), json!(reference.at.to_string())),
     ]);
     for provider in PROVIDERS {
-        for (name, section) in provider.export(tx, reference, audience, current).await? {
+        for (name, section) in provider
+            .export_bound(tx, reference, audience, current, binding)
+            .await?
+        {
             if document.insert(name, section).is_some() {
                 return Err(DbError::Query("duplicate candidate export section".into()).into());
             }
@@ -409,6 +449,7 @@ impl CandidateDataProvider for Candidates {
                         "email": candidate.email,
                         "phone": candidate.phone,
                         "linkedin_url": candidate.linkedin_url,
+                        "postal_code": candidate.postal_code,
                         // The tax ID itself is never stored: the export says only that one is
                         // on file, and of which kind.
                         "tax_id": candidate.tax_id.as_ref().map(|tax_id| json!({

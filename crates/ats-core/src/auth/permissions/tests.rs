@@ -279,6 +279,20 @@ fn client_reviewer_is_granted_only_by_the_enterprise_build_in_an_external_client
 }
 
 proptest! {
+    /// No key grant can approve an offer, so a person always signs off; an organization-wide
+    /// `admin` key still reads and manages offers (offers spec §7.1).
+    #[test]
+    fn offer_approval_is_user_only(role in unit_role()) {
+        let unit = BusinessUnitId::new();
+        let admin = Permissions::for_api_key(&ApiKeyGrant::OrganizationAdmin);
+        prop_assert!(admin.has_in(unit, UnitPermission::OffersRead));
+        prop_assert!(admin.has_in(unit, UnitPermission::OffersManage));
+        prop_assert!(!admin.has_in(unit, UnitPermission::OffersApprove));
+        let grant = ApiKeyGrant::BusinessUnit { business_unit_id: unit, role };
+        prop_assert!(!Permissions::for_api_key(&grant).has_in(unit, UnitPermission::OffersApprove));
+        prop_assert!(api_key_grants(Permission::BusinessUnit(UnitPermission::OffersApprove)).is_empty());
+    }
+
     /// No key grant can carry the permission that unlocks another panelist's evaluation.
     #[test]
     fn scorecard_content_permission_is_user_only(
@@ -313,8 +327,10 @@ proptest! {
         } else {
             ApiKeyGrant::BusinessUnit { business_unit_id: unit, role }
         };
-        prop_assert!(!Permissions::for_api_key(&grant).has_in(unit, UnitPermission::CareerSiteManage));
-        prop_assert!(api_key_grants(Permission::BusinessUnit(UnitPermission::CareerSiteManage)).is_empty());
+        for permission in [UnitPermission::CareerSiteManage, UnitPermission::ReferralsCreate] {
+            prop_assert!(!Permissions::for_api_key(&grant).has_in(unit, permission));
+            prop_assert!(api_key_grants(Permission::BusinessUnit(permission)).is_empty());
+        }
     }
 
     /// For random members with random memberships, every permission in every unit (their own

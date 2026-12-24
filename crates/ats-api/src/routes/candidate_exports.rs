@@ -45,11 +45,36 @@ pub struct CandidateExport {
     pub files: Vec<ExportFile>,
     pub applications: Vec<ExportApplication>,
     pub scorecards: ScorecardExport,
+    /// The offers sent to the candidate's current contact.
+    pub offers: Vec<ExportOffer>,
+    pub offers_status: ExportOffersStatus,
+    /// Present only when `offers_status` is `partial`.
+    #[schema(nullable = false)]
+    pub offers_note: Option<String>,
     pub screenings: Vec<ExportScreening>,
     pub application_submissions: Vec<ExportSubmission>,
-    /// `complete`, or `partial` when `omitted` says what was left out.
+    /// `complete`, or `partial` when `omitted` or `offers_status` says that something was left out.
     pub status: String,
     pub omitted: Vec<ExportOmission>,
+}
+
+#[derive(ToSchema)]
+pub struct ExportOffer {
+    #[schema(required = true)]
+    pub letter: Option<String>,
+    /// The terms as they were submitted for approval.
+    #[schema(required = true)]
+    pub terms: Option<Value>,
+    #[schema(required = true, format = "date-time")]
+    pub sent_at: Option<String>,
+}
+
+/// `partial` when an offer sent to an earlier contact is withheld.
+#[derive(ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ExportOffersStatus {
+    Complete,
+    Partial,
 }
 
 /// One screening session. An unverified recipient's entry has no `ai_review`, `questions`, or
@@ -181,6 +206,7 @@ pub struct ExportCandidate {
     pub phone: Option<String>,
     /// The canonical profile URL, or `null`.
     pub linkedin_url: Option<String>,
+    pub postal_code: Option<String>,
     /// Which kind of person tax ID is on file, never its value; `null` when none is.
     pub tax_id: Option<ExportTaxId>,
     pub country_code: Option<String>,

@@ -100,16 +100,16 @@ test("a stage-entry email is sent once, and a move undone at once is skipped", a
       await page.request.get(new URL("v1/me", app.monitor.apiBase).toString())
     ).json();
     const lock = await holdCandidateLock(organization.organization.id, undone);
-    const move = (from: string, to: string) =>
+    const move = (from: string, to: string, expectedRevision: number) =>
       page.request.post(`${unitUrl}/applications/${undoneId}/move-stage`, {
         headers,
-        data: { from_stage_id: from, to_stage_id: to },
+        data: { from_stage_id: from, to_stage_id: to, expected_revision: expectedRevision },
       });
     let moves: Awaited<ReturnType<typeof move>>[] = [];
     try {
-      const inward = move(applied, screening);
+      const inward = move(applied, screening, 0);
       await expect.poll(() => lock.waiters(), { message: "the move into Screening waits for the lock" }).toBe(1);
-      const back = move(screening, applied);
+      const back = move(screening, applied, 1);
       await expect.poll(() => lock.waiters(), { message: "the move back waits for the lock" }).toBe(2);
       await lock.release();
       moves = await Promise.all([inward, back]);

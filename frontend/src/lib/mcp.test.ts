@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import catalog from "../../../openapi/mcp-tools.json";
-import { parseArguments, toArguments, toFormValues, toolVariants } from "./mcp";
+import { parseArguments, toArguments, toFormValues, toolVariants, unheldMembers } from "./mcp";
 
 const createDraft = catalog.tools.find((tool) => tool.name === "ats_create_job_draft");
 
@@ -49,6 +49,13 @@ describe("the tool form model", () => {
     expect(args).toEqual({ limit: 5, urgent: false, tags: ["a", "b"], extra: { a: 1 } });
     expect(toArguments(variant, toFormValues(variant, args))).toEqual(args);
     expect(toArguments(variant, { limit: "five" })).toEqual({ limit: "five" });
+  });
+
+  it("names the raw members the form cannot hold", () => {
+    const variant = { id: "a", constants: { gate: "a" }, fields: [{ name: "title", kind: "string", required: true }] };
+    const held = { gate: "a", title: "x" };
+    expect(unheldMembers(variant as never, held)).toEqual([]);
+    expect(unheldMembers(variant as never, { ...held, gate: "b", extra: 1 })).toEqual(["gate", "extra"]);
   });
 
   it("accepts only a JSON object in the raw editor", () => {

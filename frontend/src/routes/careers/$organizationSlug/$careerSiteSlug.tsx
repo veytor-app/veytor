@@ -8,7 +8,7 @@ import { z } from "zod";
 import { RolesBoard, SiteRenderer } from "@/components/career-site/site-renderer";
 import { CareersStatus } from "@/components/jobs/careers-pages";
 import type { components } from "@/lib/api-types.gen";
-import { careersQueryOptions, publicCareerSite } from "@/lib/jobs/careers";
+import { careersQueryOptions, publicCareerSite, usePublishedData } from "@/lib/jobs/careers";
 
 export const Route = createFileRoute("/careers/$organizationSlug/$careerSiteSlug")({
   validateSearch: z.object({
@@ -21,7 +21,8 @@ export const Route = createFileRoute("/careers/$organizationSlug/$careerSiteSlug
 function PublicSite() {
   const { organizationSlug, careerSiteSlug } = Route.useParams();
   const site = useQuery(publicCareerSite(organizationSlug, careerSiteSlug));
-  const language = site.data?.language;
+  const page = usePublishedData(site);
+  const language = page?.language;
   useEffect(() => {
     if (!language) return;
     const previous = document.documentElement.lang;
@@ -31,7 +32,7 @@ function PublicSite() {
     };
   }, [language]);
   // A background refetch keeps the page, with its scroll position and open questions.
-  if (!site.isSuccess)
+  if (!page)
     return (
       <div className="mx-auto max-w-4xl p-6">
         <CareersStatus query={site} />
@@ -40,17 +41,17 @@ function PublicSite() {
   return (
     <SiteRenderer
       standalone
-      blocks={site.data.blocks}
-      theme={site.data.theme}
-      language={site.data.language}
-      name={site.data.display_name}
+      blocks={page.blocks}
+      theme={page.theme}
+      language={page.language}
+      name={page.display_name}
       roles={(filters) => (
         <PublicRoles
           key={careerSiteSlug}
           organizationSlug={organizationSlug}
           slug={careerSiteSlug}
           filters={filters}
-          language={site.data.language}
+          language={page.language}
         />
       )}
     />
@@ -76,6 +77,7 @@ function PublicRoles({
     ...careersQueryOptions(organizationSlug, slug, country || undefined, department || undefined),
     placeholderData: keepPreviousData,
   });
+  const roles = usePublishedData(query);
   return (
     <RolesBoard
       jobs={query.data?.items ?? []}
@@ -91,7 +93,7 @@ function PublicRoles({
       preview={false}
       language={language}
     >
-      {!query.isSuccess || query.isPlaceholderData ? <CareersStatus query={query} /> : undefined}
+      {!roles || query.isPlaceholderData ? <CareersStatus query={query} /> : undefined}
     </RolesBoard>
   );
 }

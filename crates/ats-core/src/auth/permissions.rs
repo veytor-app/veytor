@@ -15,8 +15,9 @@
 //!   `client_reviewer`. A member holds a business unit permission only in a unit where their
 //!   membership role is in the row.
 //! - **API keys** never hold `owners.manage`, `api_keys.manage`, `llm_credentials.manage`,
-//!   `privacy.manage`, `sso.manage`, or `mcp_keys.manage_own`, and never `jobs.approve`, `scorecards.read_all`, or
-//!   `career_site.manage` in any unit. An organization-wide `admin` key holds the rest of the admin row. A business unit key
+//!   `privacy.manage`, `sso.manage`, or `mcp_keys.manage_own`, and never `jobs.approve`,
+//!   `scorecards.read_all`, `career_site.manage`, or `referrals.create` in any unit. An
+//!   organization-wide `admin` key holds the rest of the admin row. A business unit key
 //!   holds `organization.read` and its role's available permissions in its unit.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -68,6 +69,10 @@ pub enum UnitPermission {
     JobsApprove,
     ApplicationsRead,
     ApplicationsManage,
+    OffersRead,
+    OffersManage,
+    /// Sign off an offer (offers spec §7.1). Never an API key: a person always does.
+    OffersApprove,
     CandidatesRead,
     CandidatesManage,
     CandidatesPiiRead,
@@ -86,6 +91,9 @@ pub enum UnitPermission {
     CareerSiteManage,
     /// Reads the recruiting dashboards of the unit (analytics spec §7.1).
     AnalyticsRead,
+    /// Create and list the caller's own referral links. Never an API key: a referral link
+    /// belongs to a person (career site spec §7.1).
+    ReferralsCreate,
 }
 
 impl OrgPermission {
@@ -149,13 +157,16 @@ impl OrgPermission {
 }
 
 impl UnitPermission {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 19] = [
         Self::BusinessUnitRead,
         Self::JobsRead,
         Self::JobsManage,
         Self::JobsApprove,
         Self::ApplicationsRead,
         Self::ApplicationsManage,
+        Self::OffersRead,
+        Self::OffersManage,
+        Self::OffersApprove,
         Self::CandidatesRead,
         Self::CandidatesManage,
         Self::CandidatesPiiRead,
@@ -165,6 +176,7 @@ impl UnitPermission {
         Self::ScreeningManage,
         Self::CareerSiteManage,
         Self::AnalyticsRead,
+        Self::ReferralsCreate,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -175,6 +187,9 @@ impl UnitPermission {
             Self::JobsApprove => "jobs.approve",
             Self::ApplicationsRead => "applications.read",
             Self::ApplicationsManage => "applications.manage",
+            Self::OffersRead => "offers.read",
+            Self::OffersManage => "offers.manage",
+            Self::OffersApprove => "offers.approve",
             Self::CandidatesRead => "candidates.read",
             Self::CandidatesManage => "candidates.manage",
             Self::CandidatesPiiRead => "candidates.pii.read",
@@ -184,20 +199,23 @@ impl UnitPermission {
             Self::ScreeningManage => "screening.manage",
             Self::CareerSiteManage => "career_site.manage",
             Self::AnalyticsRead => "analytics.read",
+            Self::ReferralsCreate => "referrals.create",
         }
     }
 
     /// Whether an API key can ever hold this permission: `jobs.approve` never goes to a key, so
     /// a person always opens the approval gate (job requisitions spec §7.2). Scorecard
     /// content is also restricted to staff sessions (pipeline spec §7.6), and so is
-    /// `career_site.manage` (career site spec §7.1).
+    /// `career_site.manage` and `referrals.create` (career site spec §7.1).
     pub fn available_to_api_keys(self) -> bool {
         !matches!(
             self,
             Self::JobsApprove
                 | Self::ScorecardsReadAll
+                | Self::OffersApprove
                 | Self::ScreeningManage
                 | Self::CareerSiteManage
+                | Self::ReferralsCreate
         )
     }
 }
@@ -343,7 +361,7 @@ const fn unit(
 }
 
 /// The role matrix of spec §6.2, one row per permission, in the spec's order.
-pub const MATRIX: [MatrixRow; 31] = [
+pub const MATRIX: [MatrixRow; 35] = [
     org(
         OrgPermission::OrganizationRead,
         &[Owner, Admin, Member],
@@ -396,6 +414,9 @@ pub const MATRIX: [MatrixRow; 31] = [
         UnitPermission::ApplicationsManage,
         &[Recruiter, HiringManager],
     ),
+    unit(UnitPermission::OffersRead, &[Recruiter, HiringManager]),
+    unit(UnitPermission::OffersManage, &[Recruiter]),
+    unit(UnitPermission::OffersApprove, &[HiringManager]),
     unit(
         UnitPermission::CandidatesRead,
         &[Recruiter, HiringManager, ClientReviewer],
@@ -417,6 +438,10 @@ pub const MATRIX: [MatrixRow; 31] = [
     unit(UnitPermission::ScreeningManage, &[]),
     unit(UnitPermission::CareerSiteManage, &[Recruiter]),
     unit(UnitPermission::AnalyticsRead, &[Recruiter, HiringManager]),
+    unit(
+        UnitPermission::ReferralsCreate,
+        &[Recruiter, HiringManager, Interviewer],
+    ),
 ];
 
 fn row(permission: Permission) -> &'static MatrixRow {

@@ -109,6 +109,54 @@ REVOKE UPDATE, DELETE, TRUNCATE ON privacy_consents, audit_logs, ai_scoring_audi
 GRANT SELECT, INSERT ON privacy_consents, audit_logs, ai_scoring_audit_logs, stage_transitions TO talvoro_api;
 ```
 
+## The talent index role
+
+Talent pool search builds dedicated vector indexes on `talent_profile_embeddings`, and PostgreSQL
+lets only a table's owner create or drop its indexes (ADR 0012 section 2). A separate login role,
+`talvoro_index`, owns that one table. Its credential belongs to the index executor alone; the API
+and the workers never hold it. A single-role install (development, CI) does not create it.
+
+An owner can also change its table's row-level security, policies, grants, and triggers, so an event
+trigger takes that back from this role. The trigger is what confines the role: create both in one
+step, or neither. **On a host that does not allow event triggers, do not create `talvoro_index` at
+all**: every search then uses the exact form, which is correct and slower.
+
+Before the first `ats-api migrate` that includes the talent pool, run as a superuser, connected to
+the `veytor` database:
+
+```sql
+CREATE ROLE talvoro_index LOGIN PASSWORD 'change-me-as-well' NOSUPERUSER NOBYPASSRLS;
+GRANT talvoro_index TO talvoro_owner;
+CREATE FUNCTION talvoro_index_guard() RETURNS event_trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF session_user = 'talvoro_index' AND tg_tag NOT IN ('CREATE INDEX', 'DROP INDEX') THEN
+        RAISE EXCEPTION 'talvoro_index may only create and drop indexes' USING ERRCODE = '42501';
+    END IF;
+END
+$$;
+CREATE EVENT TRIGGER talvoro_index_guard ON ddl_command_start
+    EXECUTE FUNCTION talvoro_index_guard();
+```
+
+The migration then hands the table over and revokes `TRUNCATE` from its new owner. **A role created
+after that migration ran** takes nothing over by itself. Create it as above, then run these once, as
+`talvoro_owner`, connected to the `veytor` database:
+
+<!-- talent-index-adoption -->
+
+```sql
+GRANT CREATE ON SCHEMA public TO talvoro_index;
+GRANT SELECT, UPDATE, DELETE ON talent_hnsw_indexes TO talvoro_index;
+ALTER TABLE talent_profile_embeddings OWNER TO talvoro_index;
+REVOKE TRUNCATE ON talent_profile_embeddings FROM talvoro_index;
+```
+
+Even with the event trigger, the role can read, change, and delete the embeddings of every
+organization by setting `talvoro.system_access`, and it can read, update, and delete every
+organization's rows of `talent_hnsw_indexes` the same way. It has no privilege on any other table.
+
 The pipeline migration backfills default stages while the application fleet is stopped.
 It also builds `candidates_search_idx` within its transaction, which blocks writes to
 `candidates` for the duration of the build. For a large installation, prepare the extensions
@@ -131,6 +179,21 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS stage_transitions_analytics_idx
 The dashboards read the live tables. `ANALYTICS_STATEMENT_TIMEOUT_MS` (default `5000`, accepted
 `1000` to `30000`) is the ceiling on each of their statements; a statement that passes it
 answers a retryable `503` with `Retry-After: 5`.
+
+The first migration run of a version that adds the job queue index
+`underway.veytor_task_live_idx` builds it, which blocks writes to `underway.task`, and so the
+queuing and processing of jobs, until the build ends. On a large existing installation, create it
+before the upgrade, as the owner of the queue tables:
+
+```sql
+CREATE INDEX CONCURRENTLY IF NOT EXISTS veytor_task_live_idx
+  ON underway.task (task_queue_name, priority DESC, created_at, id)
+  WHERE state IN ('pending', 'in_progress');
+```
+
+Check that the index is valid before you upgrade. The migration skips an index of this name even if
+it is invalid, so drop an invalid one with `DROP INDEX CONCURRENTLY underway.veytor_task_live_idx`
+and create it again.
 
 The migration login owns the Underway schema, tables, migration ledger, and
 queue routines. In the protected layout, the installer provisions fixed queue
@@ -2157,20 +2220,25 @@ short transactions, never while the lock is held (ADR 0007). Three rules follow 
 
 ## Connections
 
-One API process opens two connection pools with the same `DATABASE_URL`: the API's own, of
-`VEYTOR_DB_MAX_CONNECTIONS` (default 10), and the job workers', of 30. The workers hold 20 of
-theirs while idle (two notification listeners for each of the 7 jobs, and an advisory lock and a
-listener for each of the 3 scheduled jobs' schedulers), and use the other 10 for the jobs that
-run, so they have their own pool and never take a connection the API's requests need. The
-workers' pool does not follow `VEYTOR_DB_MAX_CONNECTIONS`.
+One API process opens three connection pools with the same `DATABASE_URL`:
 
-One API process therefore opens up to `VEYTOR_DB_MAX_CONNECTIONS` + 30 connections: 40 with the
+- the API's own, of `VEYTOR_DB_MAX_CONNECTIONS` (default 10);
+- the job workers', of 70;
+- one connection that polls for the live pipeline boards.
+
+The workers' pool keeps up to 60 connections while idle: two notification listeners for each job
+worker (up to 20 workers), and an advisory lock and a listener for each scheduler of a scheduled
+job (up to 10 schedulers). The other 10 serve the jobs that run. The workers have their
+own pool, so they never take a connection that the API's requests need, and its size does not
+follow `VEYTOR_DB_MAX_CONNECTIONS`.
+
+One API process therefore opens up to `VEYTOR_DB_MAX_CONNECTIONS` + 71 connections: 81 with the
 default. Size the server's `max_connections` for that per API process, counting the old and the
 new processes together during a rolling deploy, plus your other clients (the owner role that
 migrates, backups, monitoring), plus the connections the server reserves for superusers
 (`superuser_reserved_connections`, 3 by default). For example, two API processes with the
-default pool, deployed one at a time, need 3 × 40 = 120 connections, plus the other clients,
-plus 3.
+default pool, deployed one at a time, need 3 × 81 = 243 connections, plus the other clients,
+plus 3. That is more than PostgreSQL's usual `max_connections` of 100.
 
 ## Checking an install
 

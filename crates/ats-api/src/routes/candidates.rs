@@ -109,6 +109,9 @@ pub struct CandidateBody {
     /// anonymized, or when masked for the caller (listed in `masked_fields`). Veytor never
     /// requests it.
     pub linkedin_url: Option<String>,
+    /// In the form of the pack of the country of residence. `null` when not given, once
+    /// anonymized, or when masked for the caller (listed in `masked_fields`).
+    pub postal_code: Option<String>,
     /// Country of residence, ISO 3166-1 alpha-2. Selects the second privacy profile.
     pub country_code: Option<String>,
     pub locale: CandidateLocale,
@@ -215,6 +218,7 @@ impl fmt::Debug for CandidateBody {
             .field("phone", &"[REDACTED]")
             .field("tax_id", &self.tax_id.as_ref().map(|_| "[REDACTED]"))
             .field("linkedin_url", &"[REDACTED]")
+            .field("postal_code", &"[REDACTED]")
             .field("country_code", &self.country_code)
             .field("locale", &self.locale)
             .field("phone_revision", &self.phone_revision)
@@ -261,6 +265,9 @@ pub struct CreateCandidate {
     /// canonical form and unique in the business unit among candidates who are not anonymized.
     #[serde(default)]
     pub linkedin_url: Option<String>,
+    /// A postal code of `country_code`, else of the unit's country, stored in that pack's form.
+    #[serde(default)]
+    pub postal_code: Option<String>,
     /// Country of residence, ISO 3166-1 alpha-2, uppercase.
     #[serde(default)]
     pub country_code: Option<String>,
@@ -307,6 +314,10 @@ pub struct UpdateCandidate {
     #[serde(default, deserialize_with = "present")]
     #[schema(value_type = Option<String>)]
     pub linkedin_url: Option<Option<String>>,
+    /// `null` removes the postal code. A missing member keeps the one on file.
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<String>)]
+    pub postal_code: Option<Option<String>>,
     /// `null` removes the country of residence.
     #[serde(default, deserialize_with = "present")]
     #[schema(value_type = Option<String>)]
@@ -486,6 +497,9 @@ fn changed_fields(before: &ValidCandidate, after: &ValidCandidate) -> Vec<Candid
     }
     if before.country != after.country {
         fields.push(CandidateField::CountryCode);
+    }
+    if before.postal_code != after.postal_code {
+        fields.push(CandidateField::PostalCode);
     }
     if before.locale != after.locale {
         fields.push(CandidateField::Locale);
@@ -838,6 +852,12 @@ pub(crate) fn body(
         candidate.linkedin_url.as_deref(),
         &mut masked_fields,
     );
+    let postal_code = masker.optional_field(
+        PiiField::PostalAddress,
+        "postal_code",
+        candidate.postal_code.as_deref(),
+        &mut masked_fields,
+    );
     CandidateBody {
         id: candidate.id.as_uuid(),
         business_unit_id: candidate.business_unit_id.as_uuid(),
@@ -846,6 +866,7 @@ pub(crate) fn body(
         phone,
         tax_id,
         linkedin_url,
+        postal_code,
         country_code: candidate.country.map(|code| code.as_str().to_owned()),
         locale: candidate.locale.into(),
         phone_revision: candidate.phone_revision,
@@ -922,6 +943,7 @@ pub async fn create_candidate(
             phone_country_code: request.phone_country_code,
             tax_id: request.tax_id.map(TaxIdInput::from),
             linkedin_url: request.linkedin_url,
+            postal_code: request.postal_code,
             country_code: request.country_code,
             locale: request
                 .locale
@@ -1311,7 +1333,9 @@ pub async fn update_candidate(
     let controller = repo::business_units::get(&mut tx, unit)
         .await?
         .ok_or(ApiError::NotFound)?;
-    let valid = validate(
+    // A code on file is kept as stored, so a change elsewhere never fails on it.
+    let keep_postal_code = request.postal_code.is_none();
+    let mut valid = validate(
         &state,
         &scope,
         &controller.country_code,
@@ -1326,6 +1350,7 @@ pub async fn update_candidate(
                 Some(tax_id) => tax_id.map(TaxIdInput::from),
             },
             linkedin_url: request.linkedin_url.unwrap_or(stored.linkedin_url.clone()),
+            postal_code: request.postal_code.flatten(),
             country_code: request
                 .country_code
                 .unwrap_or(stored.country.map(|code| code.as_str().to_owned())),
@@ -1339,6 +1364,9 @@ pub async fn update_candidate(
             ),
         },
     )?;
+    if keep_postal_code {
+        valid.postal_code.clone_from(&stored.postal_code);
+    }
     let now = state.clock.now();
     if valid == stored {
         let summaries =
@@ -1510,6 +1538,7 @@ mod tests {
                 on_file: true,
             }),
             linkedin_url: Some("https://www.linkedin.com/in/ana-souza".to_owned()),
+            postal_code: Some("94103".to_owned()),
             country_code: None,
             locale: CandidateLocale::EnUs,
             phone_revision: 0,

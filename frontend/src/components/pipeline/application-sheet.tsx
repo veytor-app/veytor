@@ -15,6 +15,7 @@ import { applicationQuery, pipelineKey, stagesQuery } from "@/lib/pipeline/api";
 import { scorecardsQuery } from "@/lib/pipeline/scorecards";
 import { shouldRetryQuery } from "@/lib/query-client";
 
+import { ApplicationIntakeSection } from "./application-intake";
 import { ApplicationScorecardsSection } from "./application-scorecards";
 import { AutomationRuns } from "./automation-runs";
 import { cardName, pipelineError, stageName } from "./labels";
@@ -161,6 +162,13 @@ function ApplicationDetails({ unit, job, id }: { unit: string; job: string; id: 
           {t("pipeline.currentStage", { stage: name(application.data.stage_id) })}
         </p>
       </div>
+      {application.data.intake && (
+        <ApplicationIntakeSection
+          intake={application.data.intake}
+          unit={unit}
+          candidate={application.data.candidate.id}
+        />
+      )}
       <div>
         <h3 className="font-display mb-2 text-sm font-semibold">{t("pipeline.history")}</h3>
         <ol className="bg-card divide-y rounded-md border">
