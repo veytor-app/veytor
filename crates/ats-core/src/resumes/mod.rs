@@ -7,6 +7,8 @@
 
 pub mod authenticity;
 pub mod fixtures;
+pub mod hooks;
+pub mod job;
 pub mod location;
 pub(crate) mod privacy;
 pub mod profile;

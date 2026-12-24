@@ -9,6 +9,7 @@
 
 pub mod extraction;
 pub mod fast_apply_jobs;
+pub mod resume_jobs;
 pub mod screening;
 pub mod stage_entry;
 pub mod webhook_transport;
@@ -263,6 +264,8 @@ pub struct WorkerSettings {
     /// and a public origin: then they stay queued until their links expire.
     pub confirmation_mail: Option<ConfirmationMail>,
     pub webhooks: Option<webhooks::WebhookWorkerSettings>,
+    /// The resume parse and purge jobs. `None` without an LLM gateway: their tasks stay queued.
+    pub resumes: Option<resume_jobs::ResumeSettings>,
 }
 
 impl std::fmt::Debug for WorkerSettings {
@@ -290,6 +293,7 @@ impl WorkerSettings {
             screening: None,
             confirmation_mail: None,
             webhooks: None,
+            resumes: None,
             retention_sweep: retention_sweep_schedule(DEFAULT_RETENTION_SWEEP_SCHEDULE)
                 .expect("the default retention sweep schedule parses"),
         }
@@ -320,6 +324,7 @@ pub struct Workers {
     stage_entry: Option<stage_entry::StageEntryJob>,
     screening: Option<screening::ScreeningJobs>,
     webhook_queue: webhooks::DispatchQueue,
+    resumes: Option<resume_jobs::ResumeWorkers>,
     handles: Vec<JobHandle>,
 }
 
@@ -411,6 +416,7 @@ impl Workers {
             .storage
             .clone()
             .map(|store| (store, settings.clock.clone()));
+        let resume_store = (settings.storage.clone(), settings.clock.clone());
         let delete_due_objects = privacy_jobs::delete_due_objects_job(
             pool.clone(),
             settings.storage,
@@ -474,6 +480,29 @@ impl Workers {
             }
             None => None,
         };
+        let resumes = match settings.resumes {
+            Some(resumes) => {
+                let keys = settings.digest_keys.clone();
+                let (store, clock) = resume_store;
+                let jobs_pool = workers_pool.clone();
+                Some(
+                    resume_jobs::ResumeWorkers::build(workers_pool.clone(), move |queue| {
+                        ats_core::resumes::job::ResumeJobs {
+                            pool: jobs_pool,
+                            keys,
+                            gateway: resumes.gateway,
+                            store,
+                            extractor: resumes.extractor,
+                            queue,
+                            clock,
+                            lock_timeout: resumes.lock_timeout,
+                        }
+                    })
+                    .await?,
+                )
+            }
+            None => None,
+        };
         let upload_sweep = match upload_sweep {
             Some((store, clock)) => {
                 Some(fast_apply_jobs::start_upload_sweep(pool.clone(), store, clock).await?)
@@ -518,6 +547,9 @@ impl Workers {
             handles.extend(jobs.start());
         }
         handles.extend(webhook_handles.into_iter().flatten());
+        if let Some(jobs) = &resumes {
+            handles.extend(jobs.start());
+        }
         Ok(Self {
             pool: workers_pool,
             noop,
@@ -532,6 +564,7 @@ impl Workers {
             stage_entry,
             screening,
             webhook_queue,
+            resumes,
             handles,
         })
     }
@@ -587,6 +620,10 @@ impl Workers {
 
     pub fn screening(&self) -> Option<&screening::ScreeningJobs> {
         self.screening.as_ref()
+    }
+
+    pub fn resumes(&self) -> Option<&resume_jobs::ResumeWorkers> {
+        self.resumes.as_ref()
     }
 
     /// The producer of delivery attempts.

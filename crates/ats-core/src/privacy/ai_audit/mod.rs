@@ -245,6 +245,7 @@ pub async fn commit<T>(
                         feature: entry.feature,
                         consent_id: ticket.consent_id(),
                         latest_consent_id: latest.map(|row| row.id),
+                        call: None,
                     },
                     trace_id,
                     occurred_at: now,

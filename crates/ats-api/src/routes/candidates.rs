@@ -13,6 +13,7 @@
 //! candidate's country of residence, and is recomputed whenever the record changes. Every PII
 //! field of a response passes through the build's PII masker.
 
+use ats_core::resumes::hooks::Hooks;
 use std::fmt;
 
 use std::collections::BTreeMap;
@@ -1484,6 +1485,16 @@ pub async fn update_candidate(
         email_attempt.or(phone_attempt)
     };
     enqueue_notice(&state, &mut tx, unit, id, attempt).await?;
+    // Which resumes an AI call may read follows the keys (resume matching spec §7.11).
+    if contact_changed {
+        Hooks {
+            keys: &state.digest_keys,
+            queue: state.resume_queue().await?,
+        }
+        .key_changed(&mut tx, unit, id, now)
+        .await
+        .map_err(write_error)?;
+    }
     let candidate = if contact_changed {
         repo::candidates::get(&mut tx, unit, id)
             .await?

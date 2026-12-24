@@ -222,6 +222,7 @@ pub async fn confirm_application_submission(
         pool: &state.pool,
         keys: &state.digest_keys,
         queue: state.stage_entry_queue().await?,
+        resumes: state.resume_queue().await?,
         clock: state.clock.as_ref(),
         trace_id: TraceId::parse(trace_id(&request_id)),
     };

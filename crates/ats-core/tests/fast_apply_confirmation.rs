@@ -76,6 +76,7 @@ struct Fixture {
     job: JobId,
     clock: ManualClock,
     queue: testing::pipeline::TestStageEntryQueue,
+    resumes: testing::resumes::RecordingResumeQueue,
     actor: UserId,
     interview_stage: Uuid,
     existing_application: Uuid,
@@ -118,6 +119,7 @@ async fn organization(database: Arc<TestDatabase>, pool: PgPool, slug: &str) -> 
         job: JobId::from_uuid(job),
         clock: ManualClock::new(now()),
         queue,
+        resumes: Default::default(),
         actor,
         interview_stage: inserted.interview_stage_id,
         existing_application: inserted.application_id,
@@ -313,6 +315,7 @@ impl Fixture {
             pool: &self.pool,
             keys: &self.keys,
             queue: &self.queue,
+            resumes: &self.resumes,
             clock: &self.clock,
             trace_id: None,
         }

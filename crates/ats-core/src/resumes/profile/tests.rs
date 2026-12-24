@@ -119,7 +119,7 @@ fn a_skill_was_last_used_at_its_latest_end_or_on_receipt_while_current() {
 
 #[test]
 fn the_schema_holds_the_limits_of_the_profile() {
-    let schema = jsonschema::JSONSchema::compile(&schema()).expect("schema");
+    let schema = jsonschema::validator_for(&schema()).expect("schema");
     let valid = json!({
         "version": 1,
         "location": { "country_code": "BR", "city": "Recife" },

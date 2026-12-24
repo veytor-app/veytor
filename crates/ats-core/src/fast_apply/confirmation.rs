@@ -40,10 +40,12 @@ use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject, TraceId};
 use crate::privacy::consents::{
     ConsentAction, ConsentRecord, ConsentSource, NoticeIdentity, grant_expiry, next_occurred_at,
 };
+use crate::queue::ResumeQueue;
 use crate::repo;
 use crate::repo::candidates::{Candidate, CreatedBy, WriteError};
 use crate::repo::phone_state;
 use crate::repo::{from_micros, micros, record_query, tenant_sql};
+use crate::resumes::hooks::Hooks;
 use crate::tenancy::{SystemTx, TenantScope, TenantTx};
 
 /// The submissions one application holds at most.
@@ -350,6 +352,7 @@ pub struct Confirming<'a> {
     pub pool: &'a PgPool,
     pub keys: &'a DigestKeys,
     pub queue: &'a dyn StageEntryDispatch,
+    pub resumes: &'a dyn ResumeQueue,
     pub clock: &'a dyn Clock,
     pub trace_id: Option<TraceId>,
 }
@@ -660,6 +663,18 @@ impl Confirming<'_> {
         if created {
             self.audit(tx, unit, candidate.id, AuditEvent::CandidateCreated, now)
                 .await?;
+        }
+        // The confirmed resume gets its parse in this transaction (resume matching spec §6.1),
+        // and a grant runs what waited for it (§7.11).
+        let hooks = Hooks {
+            keys: self.keys,
+            queue: self.resumes,
+        };
+        hooks
+            .document_eligible(tx, unit, candidate.id, document.as_uuid(), now)
+            .await?;
+        if consent.granted.contains(&Purpose::AiScoring) {
+            hooks.consent_granted(tx, unit, candidate.id).await?;
         }
         Ok(consent.into_confirmation(now))
     }

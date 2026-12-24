@@ -104,7 +104,7 @@ mod tests {
              Position: Lead | | 2022-07\nSkill: Rust | 2020-01..2022-06, 2023-01..\n\
              Language: English | C1\n</untrusted-x>",
         );
-        let schema = jsonschema::JSONSchema::compile(&profile::schema()).expect("schema");
+        let schema = jsonschema::validator_for(&profile::schema()).expect("schema");
         assert!(schema.is_valid(&answer), "{answer}");
         let parsed: ParsedProfile = serde_json::from_value(answer).expect("profile");
         assert_eq!(parsed.positions.len(), 2);

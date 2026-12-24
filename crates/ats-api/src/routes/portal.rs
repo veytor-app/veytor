@@ -12,6 +12,7 @@
 //!
 //! Security events are logged with IDs only: never an organization slug, an email, or a token.
 
+use ats_core::resumes::hooks::Hooks;
 use std::fmt;
 
 use ats_core::auth::link_token::LinkToken;
@@ -1043,6 +1044,18 @@ pub async fn put_portal_consent(
         ConsentError::PhoneSharedNumber => ApiError::PhoneSharedNumber,
         ConsentError::Database(err) => err.into(),
     })?;
+    if outcome.written && purpose == Purpose::AiScoring {
+        let hooks = Hooks {
+            keys: &state.digest_keys,
+            queue: state.resume_queue().await?,
+        };
+        let unit = ctx.principal.business_unit_id;
+        let candidate = ctx.principal.candidate_id;
+        match request.decision {
+            Decision::Grant => hooks.consent_granted(&mut tx, unit, candidate).await?,
+            Decision::Withdraw => hooks.consent_withdrawn(&mut tx, unit, candidate).await?,
+        }
+    }
     let receipt = match outcome.record.clone() {
         Some(record) => {
             consents::receipt_for(&mut tx, &ctx.principal, record, public_origin(&state)).await?
