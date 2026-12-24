@@ -3279,6 +3279,13 @@
       },
       "sharedEarlier": "Compartilhada por link.",
       "contactChanged": "O contato da pessoa candidata mudou depois da aprovação. Um link criado antes dessa mudança não funciona mais. Se você não reenviou nem compartilhou a oferta desde a mudança, faça isso agora."
+    },
+    "answer": {
+      "signedBy": "Assinado por",
+      "signedAt": "Assinado em",
+      "declinedAt": "Recusada em",
+      "reason": "Motivo",
+      "note": "Observação do candidato"
     }
   },
   "offerPage": {

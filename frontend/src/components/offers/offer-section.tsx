@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { hasUnitPermission, useMe } from "@/lib/access";
+import { isTranslationKey } from "@/lib/i18n";
 import { jobProfileQueryOptions, jobQueryOptions } from "@/lib/jobs/api";
 import { applicationOffersQuery, createOffer, isLive, type Offer, refreshOffers } from "@/lib/offers/api";
 import { offerErrorKey, offerErrorWait } from "@/lib/offers/errors";
@@ -133,7 +134,7 @@ function CreateOffer({ unit, job, applicationId }: { unit: string; job: string; 
   );
 }
 
-function Term({ id, label, value, mono }: { id: string; label: string; value: string | null; mono?: boolean }) {
+function Term({ id, label, value, mono }: { id: string; label: string; value: ReactNode; mono?: boolean }) {
   const { t } = useTranslation();
   return (
     <div className="flex flex-wrap justify-between gap-x-3 p-3 text-sm">
@@ -165,6 +166,7 @@ function OfferSummary({ unit, job, offer }: { unit: string; job: string; offer: 
           {t("offers.revision", { revision: offer.revision })}
         </span>
       </div>
+      {offer.answer ? <AnswerRecord answer={offer.answer} /> : null}
       <dl className="bg-card divide-y rounded-md border">
         <Term
           id="contract-type"
@@ -232,6 +234,46 @@ function OfferSummary({ unit, job, offer }: { unit: string; job: string; offer: 
       <Approvers offer={offer} />
       <OfferActions unit={unit} job={job} offer={offer} />
     </div>
+  );
+}
+
+/** What the candidate answered: the signature of an accept, or the reason and note of a decline. */
+function AnswerRecord({ answer }: { answer: NonNullable<Offer["answer"]> }) {
+  const { t, i18n } = useTranslation();
+  const formatDate = useFormatDateTime();
+  const declined = answer.status === "declined";
+  const reason = `offerPage.reasons.${answer.decline_reason}`;
+  return (
+    <dl className="bg-card divide-y rounded-md border" data-testid="offer-answer-record">
+      {answer.signature_name ? (
+        <Term
+          id="signed-by"
+          label={t("offers.answer.signedBy")}
+          value={<bdi {...USER_CONTENT}>{answer.signature_name}</bdi>}
+        />
+      ) : null}
+      <Term
+        id="answered-at"
+        label={t(declined ? "offers.answer.declinedAt" : "offers.answer.signedAt")}
+        value={formatDate(answer.answered_at)}
+        mono
+      />
+      {answer.decline_reason ? (
+        <Term
+          id="decline-reason"
+          label={t("offers.answer.reason")}
+          value={isTranslationKey(i18n, reason) ? t(reason) : answer.decline_reason}
+        />
+      ) : null}
+      {answer.decline_note ? (
+        <div className="p-3 text-sm">
+          <dt className="text-muted-foreground">{t("offers.answer.note")}</dt>
+          <dd {...USER_CONTENT} className="break-words whitespace-pre-line" data-testid="offer-decline-note">
+            {answer.decline_note}
+          </dd>
+        </div>
+      ) : null}
+    </dl>
   );
 }
 

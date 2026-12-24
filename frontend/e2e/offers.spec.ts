@@ -600,8 +600,8 @@ test("from the approval gate to the signed copy, with and without an emailed rec
       return { id, email, fullName };
     };
     const main = await newCandidate("main");
-    // Its only opening, so the accept fills the job.
-    const job = await openJob(app, unit, recruiter, manager);
+    // The candidate page is written in the job's language. One opening, so the accept fills the job.
+    const job = await openJob(app, unit, recruiter, manager, undefined, app.locale);
     const added = await page.request.post(api(`/jobs/${job.id}/applications`), {
       headers,
       data: { candidate_id: main.id },
@@ -698,6 +698,10 @@ test("from the approval gate to the signed copy, with and without an emailed rec
     await test.step("the application is hired, and the opening and the job are filled", async () => {
       await openDrawer(job.path, application);
       await expect(status).toHaveAttribute("data-status", "accepted");
+      await expect(page.getByTestId("offer-term-signed-by")).toContainText("Alex Example");
+      await expect(page.getByTestId("offer-term-answered-at")).toContainText("UTC");
+      await page.getByTestId("offer-answer-record").scrollIntoViewIfNeeded();
+      await page.screenshot({ path: testInfo.outputPath("answer-in-drawer.png") });
       await expect(page.getByTestId("pipeline-application-stage")).toHaveText(
         app.t("pipeline.currentStage").replace("{{stage}}", app.t("pipeline.stages.hired")),
       );
@@ -715,7 +719,7 @@ test("from the approval gate to the signed copy, with and without an emailed rec
       await expectClean(reader);
     });
 
-    const others = await openJob(app, unit, recruiter, manager, [{}, {}, {}, {}]);
+    const others = await openJob(app, unit, recruiter, manager, [{}, {}, {}, {}, {}], app.locale);
     const held = new Set<string>();
     const approved = (candidate: string) =>
       approveThroughApi(page, { origin, api, job: others.id, recruiter, manager, held }, candidate);
@@ -768,6 +772,26 @@ test("from the approval gate to the signed copy, with and without an emailed rec
       await expect(receipt).toHaveText(app.t("offers.delivery.receipt.sharedRecord"));
       // The privacy notice and the offer: no receipt followed them.
       expect(await messageCount(person.email)).toBe(2);
+    });
+
+    await test.step("a declined offer shows its reason and note in the drawer", async () => {
+      const person = await newCandidate("declined");
+      const made = await approved(person.id);
+      const sent = await page.request.post(api(`/offers/${made.id}/send`), { headers, data: {} });
+      expect(sent.status(), "send the offer").toBe(200);
+      const candidate = await otherBrowser("declining");
+      await candidate.page.goto((await emailedOfferLink(person.email, 2)).toString());
+      await candidate.page.getByTestId("offer-decline-toggle").click();
+      await candidate.page.getByTestId("offer-decline-reason").click();
+      await candidate.page.getByTestId("offer-reason-start_date").click();
+      await candidate.page.getByTestId("offer-decline-note").fill("The start date is too early.");
+      await candidate.page.getByTestId("offer-decline-confirm").click();
+      await expect(candidate.page.getByTestId("offer-declined")).toBeVisible();
+      await expectClean(candidate);
+      await openDrawer(others.path, made.application);
+      await expect(page.getByTestId("offer-term-decline-reason")).toContainText(app.t("offerPage.reasons.start_date"));
+      await expect(page.getByTestId("offer-decline-note")).toHaveText("The start date is too early.");
+      await expect(page.getByTestId("offer-term-signed-by")).toHaveCount(0);
     });
 
     await test.step("a candidate with only a phone signs through the shared link", async () => {

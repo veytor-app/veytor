@@ -3279,6 +3279,13 @@
       },
       "sharedEarlier": "Shared by link.",
       "contactChanged": "The candidate's contact changed after the approval. A link made before that change no longer works. If you have not resent or shared the offer since the change, do it now."
+    },
+    "answer": {
+      "signedBy": "Signed by",
+      "signedAt": "Signed on",
+      "declinedAt": "Declined on",
+      "reason": "Reason",
+      "note": "Candidate's note"
     }
   },
   "offerPage": {
