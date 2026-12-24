@@ -9,6 +9,7 @@ import { useCountryName } from "@/components/business-units/use-country-name";
 import { Button } from "@/components/ui/button";
 import { type ApiPortalMe, CONSENT_PURPOSES, linkSession, signOutOfPortal } from "@/lib/portal";
 
+import { ApplicationsToConfirm } from "./applications-to-confirm";
 import { ConsentCard } from "./consent-card";
 import type { Erased } from "./erasure-receipt";
 import { NoticeText } from "./notice-text";
@@ -159,6 +160,9 @@ function EmailOverview({
   const { candidate, controller, notices, consents, profile } = me;
   return (
     <>
+      <ApplicationsToConfirm sessionKey={me.session_reference} organizationName={controller.organization_name}>
+        <h2 className="font-display text-lg font-semibold tracking-tight">{t("jobs.fastApply.toConfirm.title")}</h2>
+      </ApplicationsToConfirm>
       <div className="grid gap-4 sm:grid-cols-2">
         <section
           aria-labelledby="privacy-candidate-title"
