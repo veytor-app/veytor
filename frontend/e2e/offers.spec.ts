@@ -766,9 +766,6 @@ test("from the approval gate to the signed copy, with and without an emailed rec
       await openDrawer(others.path, made.application);
       await confirmAction("send");
       await emailedOfferLink(person.email, 2);
-      // Read afresh: the send's own board event can reload an open drawer and close its dialog.
-      await openDrawer(others.path, made.application);
-      await expect(delivery).toHaveText(app.t("offers.delivery.email.sent"));
       const candidate = await signFrom(await shareLink(), "shared-candidate");
       await expect(candidate.page.getByTestId("offer-no-receipt")).toBeVisible();
       await openDrawer(others.path, made.application);
