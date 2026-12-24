@@ -5118,7 +5118,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "url": "https://hooks.example.com/veytor"
 < }
 
-## 115. create a job draft in Brazil
+## 118. create a job draft in Brazil
 
 > POST /v1/business-units/<id-9>/jobs
 > cookie: session
@@ -5173,7 +5173,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     "open": 1,
 <     "total": 1
 <   },
-<   "id": "<id-85>",
+<   "id": "<id-86>",
 <   "knockout_questions": [],
 <   "language": "en-US",
 <   "location": {
@@ -5187,7 +5187,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     {
 <       "cancelled_at": null,
 <       "filled_at": null,
-<       "id": "<id-86>",
+<       "id": "<id-87>",
 <       "status": "open",
 <       "target_start_date": null
 <     }
@@ -5197,7 +5197,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     "criteria": [
 <       {
 <         "description": "Native.",
-<         "id": "<id-87>",
+<         "id": "<id-88>",
 <         "must_have": true,
 <         "name": "Portuguese",
 <         "weight": 100
@@ -5214,9 +5214,9 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "workplace_type": "onsite"
 < }
 
-## 116. submit the Brazilian job for approval
+## 119. submit the Brazilian job for approval
 
-> POST /v1/business-units/<id-9>/jobs/<id-85>/submit
+> POST /v1/business-units/<id-9>/jobs/<id-86>/submit
 > cookie: session
 < 200 application/json
 < {
@@ -5252,7 +5252,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     "open": 1,
 <     "total": 1
 <   },
-<   "id": "<id-85>",
+<   "id": "<id-86>",
 <   "knockout_questions": [],
 <   "language": "en-US",
 <   "location": {
@@ -5266,13 +5266,13 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     {
 <       "cancelled_at": null,
 <       "filled_at": null,
-<       "id": "<id-86>",
+<       "id": "<id-87>",
 <       "status": "open",
 <       "target_start_date": null
 <     }
 <   ],
 <   "pending_approval": {
-<     "id": "<id-88>",
+<     "id": "<id-89>",
 <     "submitted_at": "<timestamp>",
 <     "submitted_by": {
 <       "id": "<id-7>",
@@ -5283,7 +5283,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     "criteria": [
 <       {
 <         "description": "Native.",
-<         "id": "<id-87>",
+<         "id": "<id-88>",
 <         "must_have": true,
 <         "name": "Portuguese",
 <         "weight": 100
@@ -5300,12 +5300,12 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "workplace_type": "onsite"
 < }
 
-## 117. the owner approves the Brazilian job
+## 120. the owner approves the Brazilian job
 
-> POST /v1/business-units/<id-9>/jobs/<id-85>/approve
+> POST /v1/business-units/<id-9>/jobs/<id-86>/approve
 > cookie: session
 > {
->   "approval_id": "<id-88>"
+>   "approval_id": "<id-89>"
 > }
 < 200 application/json
 < {
@@ -5341,7 +5341,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     "open": 1,
 <     "total": 1
 <   },
-<   "id": "<id-85>",
+<   "id": "<id-86>",
 <   "knockout_questions": [],
 <   "language": "en-US",
 <   "location": {
@@ -5355,7 +5355,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     {
 <       "cancelled_at": null,
 <       "filled_at": null,
-<       "id": "<id-86>",
+<       "id": "<id-87>",
 <       "status": "open",
 <       "target_start_date": null
 <     }
@@ -5365,7 +5365,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     "criteria": [
 <       {
 <         "description": "Native.",
-<         "id": "<id-87>",
+<         "id": "<id-88>",
 <         "must_have": true,
 <         "name": "Portuguese",
 <         "weight": 100
@@ -5382,9 +5382,9 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "workplace_type": "onsite"
 < }
 
-## 118. the owner saves screening questions on the Brazilian job
+## 121. the owner saves screening questions on the Brazilian job
 
-> PUT /v1/business-units/<id-9>/jobs/<id-85>/screening-questions
+> PUT /v1/business-units/<id-9>/jobs/<id-86>/screening-questions
 > cookie: session
 > {
 >   "questions": [
@@ -5406,25 +5406,25 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     "rules_version": "jr1-6194d6a8f3f5bc5c"
 <   },
 <   "created_at": "<timestamp>",
-<   "id": "<id-89>",
-<   "job_id": "<id-85>",
+<   "id": "<id-90>",
+<   "job_id": "<id-86>",
 <   "questions": [
 <     {
 <       "criteria": [
 <         {
-<           "id": "<id-90>",
+<           "id": "<id-91>",
 <           "text": "Names at least one shift"
 <         }
 <       ],
 <       "follow_up": null,
-<       "id": "<id-91>",
+<       "id": "<id-92>",
 <       "text": "Which shifts can you work?"
 <     }
 <   ],
 <   "updated_at": "<timestamp>"
 < }
 
-## 119. the owner adds the WhatsApp account
+## 122. the owner adds the WhatsApp account
 
 > POST /v1/messaging/accounts
 > cookie: session
@@ -5459,7 +5459,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "display_name": "Recruiting",
 <   "has_access_secret": true,
 <   "has_webhook_secret": true,
-<   "id": "<id-92>",
+<   "id": "<id-93>",
 <   "kind": "whatsapp",
 <   "provider_account_id": "200",
 <   "sender_id": "100",
@@ -5482,10 +5482,10 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   },
 <   "updated_at": "<timestamp>",
 <   "verify_token": "<verify-token>",
-<   "webhook_url": "https://ats.veytor.test/v1/webhooks/messaging/whatsapp_cloud/<id-92>"
+<   "webhook_url": "https://ats.veytor.test/v1/webhooks/messaging/whatsapp_cloud/<id-93>"
 < }
 
-## 120. the owner creates a candidate with a Brazilian phone
+## 123. the owner creates a candidate with a Brazilian phone
 
 > POST /v1/business-units/<id-9>/candidates
 > cookie: session
@@ -5519,7 +5519,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "created_at": "<timestamp>",
 <   "email": null,
 <   "full_name": "Bruna Screening",
-<   "id": "<id-93>",
+<   "id": "<id-94>",
 <   "last_activity_at": "<timestamp>",
 <   "linkedin_url": null,
 <   "locale": "pt-BR",
@@ -5539,12 +5539,12 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "tax_id": null
 < }
 
-## 121. the owner adds the candidate to the Brazilian job
+## 124. the owner adds the candidate to the Brazilian job
 
-> POST /v1/business-units/<id-9>/jobs/<id-85>/applications
+> POST /v1/business-units/<id-9>/jobs/<id-86>/applications
 > cookie: session
 > {
->   "candidate_id": "<id-93>"
+>   "candidate_id": "<id-94>"
 > }
 < 201 application/json
 < {
@@ -5553,7 +5553,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     "anonymized": false,
 <     "email": null,
 <     "full_name": "Bruna Screening",
-<     "id": "<id-93>"
+<     "id": "<id-94>"
 <   },
 <   "confirmed_after_move": false,
 <   "created_at": "<timestamp>",
@@ -5562,31 +5562,32 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     {
 <       "bulk_move_id": null,
 <       "from_stage_id": null,
-<       "id": "<id-94>",
+<       "id": "<id-95>",
 <       "moved_at": "<timestamp>",
 <       "moved_by": {
 <         "id": "<id-7>",
 <         "kind": "user"
 <       },
-<       "to_stage_id": "<id-95>"
+<       "to_stage_id": "<id-96>"
 <     }
 <   ],
-<   "id": "<id-96>",
+<   "id": "<id-97>",
 <   "intake": null,
-<   "job_id": "<id-85>",
+<   "job_id": "<id-86>",
 <   "masked_fields": [],
+<   "revision": 0,
 <   "scorecards": {
 <     "requested": 0,
 <     "submitted": 0
 <   },
 <   "stage_entered_at": "<timestamp>",
-<   "stage_id": "<id-95>",
+<   "stage_id": "<id-96>",
 <   "unconfirmed": false
 < }
 
-## 122. the owner starts a screening on WhatsApp
+## 125. the owner starts a screening on WhatsApp
 
-> POST /v1/business-units/<id-9>/applications/<id-96>/screening-sessions
+> POST /v1/business-units/<id-9>/applications/<id-97>/screening-sessions
 > cookie: session
 > {
 >   "contact_attestation": true
@@ -5595,12 +5596,12 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 < {
 <   "ai_review": "pending",
 <   "ai_review_refusal": null,
-<   "application_id": "<id-96>",
-<   "candidate_id": "<id-93>",
+<   "application_id": "<id-97>",
+<   "candidate_id": "<id-94>",
 <   "channel": "whatsapp",
 <   "end_reason": null,
 <   "ended_at": null,
-<   "id": "<id-97>",
+<   "id": "<id-98>",
 <   "locale": "pt-BR",
 <   "overall_score": null,
 <   "overall_score_sender_unverified": false,
@@ -5608,12 +5609,12 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     {
 <       "criteria": [
 <         {
-<           "id": "<id-90>",
+<           "id": "<id-91>",
 <           "text": "Names at least one shift"
 <         }
 <       ],
 <       "follow_up": null,
-<       "id": "<id-91>",
+<       "id": "<id-92>",
 <       "score": null,
 <       "text": "Which shifts can you work?"
 <     }
@@ -5634,7 +5635,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <       "content_kind": "template",
 <       "delivery_status": "pending",
 <       "direction": "outbound",
-<       "id": "<id-98>",
+<       "id": "<id-99>",
 <       "outcome_code": null,
 <       "question_id": null,
 <       "role": "opening",
