@@ -130,6 +130,9 @@ pub enum ApiError {
     PayloadTooLarge,
     #[error("validation failed")]
     Validation(Vec<FieldError>),
+    /// An analytics period that is reversed, too long, or out of range (analytics spec §4).
+    #[error("invalid analytics period")]
+    AnalyticsPeriodInvalid,
     /// No credential, or a session that is expired, revoked, or unknown, or both a cookie and a
     /// Bearer key (ADR 0003 §1).
     #[error("unauthenticated")]
@@ -406,6 +409,7 @@ impl ApiError {
             Self::UnsupportedMediaType => &UNSUPPORTED_MEDIA_TYPE,
             Self::PayloadTooLarge => &PAYLOAD_TOO_LARGE,
             Self::Validation(_) => &VALIDATION_FAILED,
+            Self::AnalyticsPeriodInvalid => &ANALYTICS_PERIOD_INVALID,
             Self::Unauthenticated => &UNAUTHENTICATED,
             Self::InvalidCredentials => &INVALID_CREDENTIALS,
             Self::SsoNotAvailable => &SSO_NOT_AVAILABLE,
@@ -689,6 +693,9 @@ kinds! {
         "The request content type is not supported.";
     PAYLOAD_TOO_LARGE: "payload-too-large", PAYLOAD_TOO_LARGE, "Payload Too Large",
         "The request body is larger than the allowed limit.";
+    ANALYTICS_PERIOD_INVALID: "analytics-period-invalid", UNPROCESSABLE_ENTITY,
+        "Invalid Analytics Period",
+        "Choose a period of at most 366 days that starts no earlier than 2000-01-01 and ends no later than tomorrow (UTC).";
     VALIDATION_FAILED: "validation-failed", UNPROCESSABLE_ENTITY, "Validation Failed",
         "One or more fields are invalid. See errors for details.";
     UNAUTHENTICATED: "unauthenticated", UNAUTHORIZED, "Unauthenticated",

@@ -41,6 +41,9 @@ enum Requirement {
     /// A permission in the unit of the path, through `BusinessUnitScope` (an archived unit is
     /// `404` without `business_units.manage`).
     Unit(UnitPermission),
+    /// An organization-level read of the units where the caller holds the permission: `403`
+    /// exactly when the caller holds it in none.
+    AnyUnit(UnitPermission),
     /// Archived or unreadable units are hidden even from stream subscribers.
     LiveBoard,
     /// A permission in the unit of the path whose operation changes a job's status (job
@@ -1155,6 +1158,18 @@ fn requirement(
             "/v1/portal/requests/{review}/confirm",
             Some(json!({ "confirm": true })),
         ),
+        ("get", "/v1/analytics/dashboards/{dashboard}") => (
+            AnyUnit(UnitPermission::AnalyticsRead),
+            "GET",
+            "/v1/analytics/dashboards/executive",
+            None,
+        ),
+        ("get", "/v1/analytics/drilldown") => (
+            AnyUnit(UnitPermission::AnalyticsRead),
+            "GET",
+            "/v1/analytics/drilldown?dashboard=executive&widget=funnel&bar=applied",
+            None,
+        ),
         ("get", "/v1/api-keys") => (
             Organization(OrgPermission::ApiKeysManage),
             "GET",
@@ -1689,6 +1704,13 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                     "urn:talvoro:problem:forbidden"
                 };
                 assert_eq!(response.json()["type"], expected, "{what}");
+            }
+            Requirement::AnyUnit(permission) => {
+                let allowed = spec_matrix::user_holds_in(user.role, None, permission)
+                    || user.memberships.iter().any(|(_, role)| {
+                        spec_matrix::user_holds_in(user.role, Some(*role), permission)
+                    });
+                assert_eq!(response.status, if allowed { 200 } else { 403 }, "{what}");
             }
             Requirement::LiveBoard => {
                 let allowed =
