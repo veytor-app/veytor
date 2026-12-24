@@ -8,6 +8,10 @@ pub struct IsolationError(pub &'static str);
 
 /// The address space of an extraction child.
 pub const ADDRESS_SPACE_BYTES: u64 = 512 * 1024 * 1024;
+/// The processor time of an extraction child, which ends one whose parent is gone. Above the
+/// wall-clock limit, so that the parent's limit decides while there is a parent. Not a
+/// parent-death signal: Linux sends that when the starting thread ends, not the worker.
+pub const CPU_SECONDS: u64 = 35;
 
 #[cfg(not(target_os = "linux"))]
 pub fn enter() -> Result<(), IsolationError> {
@@ -24,13 +28,13 @@ mod linux {
     use landlock::{
         ABI, Access, AccessFs, CompatLevel, Compatible, Ruleset, RulesetAttr, RulesetStatus,
     };
-    use rustix::process::{Resource, Rlimit, setrlimit};
+    use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
     use seccompiler::{
         BpfProgram, SeccompAction, SeccompCmpArgLen, SeccompCmpOp, SeccompCondition, SeccompFilter,
         SeccompRule,
     };
 
-    use super::{ADDRESS_SPACE_BYTES, IsolationError};
+    use super::{ADDRESS_SPACE_BYTES, CPU_SECONDS, IsolationError};
 
     /// Isolates the calling process, which must have one thread only: closes every descriptor
     /// but the three pipes, limits its resources, gives up new privileges, denies the whole
@@ -76,7 +80,12 @@ mod linux {
     }
 
     fn limit_resources() -> Result<(), IsolationError> {
+        // A lower limit the host already set stays: it cannot be raised.
+        let cpu = getrlimit(Resource::Cpu)
+            .maximum
+            .map_or(CPU_SECONDS, |maximum| maximum.min(CPU_SECONDS));
         for (resource, limit) in [
+            (Resource::Cpu, cpu),
             (Resource::As, ADDRESS_SPACE_BYTES),
             (Resource::Core, 0),
             (Resource::Fsize, 0),

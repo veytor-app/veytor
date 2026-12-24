@@ -12,11 +12,16 @@ use crate::db::DbError;
 
 pub mod cutover;
 mod protected;
+mod resumes;
 mod stage_entry;
 mod webhooks;
 mod worker;
 pub use protected::{
     OrdinaryQueue, PROTECTED_QUEUE_SQL, ProtectedQueueRuntime, QUEUE_AUTHORITY_SQL, QueueLease,
+};
+pub use resumes::{
+    Enqueued, PARSE_RESUME_QUEUE, PURGE_AI_DERIVED_QUEUE, ParseResumeInput, PurgeAiDerivedInput,
+    ResumeQueue,
 };
 pub use stage_entry::{
     LegacyStageEntryRecovery, ProtectedStageEntryQueue, StageEntryProducer, StageEntryPurpose,
@@ -39,6 +44,21 @@ pub trait StageEntryQueue: Send + Sync {
         connection: &'a mut PgConnection,
         input: &'a StageEntryInput,
     ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>>;
+
+    /// [`Self::enqueue`] for every input. The production queues override it with statements whose
+    /// number does not grow with the inputs.
+    fn enqueue_all<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        inputs: &'a [StageEntryInput],
+    ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>> {
+        Box::pin(async move {
+            for input in inputs {
+                self.enqueue(&mut *connection, input).await?;
+            }
+            Ok(())
+        })
+    }
 }
 
 /// Read-only recovery eligibility for a single tenant's typed transition.
@@ -72,6 +92,23 @@ pub trait MessageDeliveryQueue: Send + Sync {
         connection: &'a mut PgConnection,
         input: &'a MessageDeliveryInput,
     ) -> Pin<Box<dyn Future<Output = Result<bool, DbError>> + Send + 'a>>;
+}
+
+/// The identity of one email of an offer to deliver (offers spec §7.8). No address, no link, and
+/// no body are carried in the queue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OfferEmailInput {
+    pub organization_id: Uuid,
+    pub email_id: Uuid,
+}
+
+/// Transactional producer of `offers.email`. The caller keeps its tenant transaction.
+pub trait OfferEmailQueue: Send + Sync {
+    fn enqueue<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        input: &'a OfferEmailInput,
+    ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>>;
 }
 
 /// The identity of one screening turn to handle (async screening spec §7.9). The job runs for

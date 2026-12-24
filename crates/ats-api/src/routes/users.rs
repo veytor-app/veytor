@@ -14,6 +14,7 @@ use ats_core::auth::mcp_keys;
 use ats_core::auth::permissions::{BusinessUnitFilter, BusinessUnitRole, OrgPermission};
 use ats_core::auth::team::{self, Standing};
 use ats_core::auth::{OrgRole, UserStatus, validate};
+use ats_core::extensions::license::EnterpriseModule;
 use ats_core::ids::{BusinessUnitId, UserId};
 use ats_core::privacy::audit::{self, TraceId};
 use ats_core::repo;
@@ -438,9 +439,14 @@ async fn replace_memberships(
     // One query resolves the whole list, whatever its length.
     let memberships = resolve_memberships(&mut tx, &request).await?;
     permit_target(&standing, user.org_role)?;
-    memberships.check_edition(state.extensions.edition)?;
+    // Compared with the stored rows, in this transaction: `AuthContext` drops inert ones.
+    let held = repo::memberships::for_user(&mut tx, user.id).await?;
+    memberships.check_license(
+        ctx.enterprise_module(EnterpriseModule::WhiteLabelRpo),
+        &held,
+    )?;
     let memberships = memberships
-        .validate(user.org_role, state.extensions.edition, "")
+        .validate(user.org_role, "")
         .map_err(ApiError::Validation)?;
     repo::memberships::replace_for_user(&mut tx, user.id, &memberships, standing.now).await?;
     let updated = user_body(ctx, &mut tx, user.id).await?;

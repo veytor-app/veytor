@@ -5,6 +5,7 @@ mod common;
 #[path = "../../ats-core/tests/screening_support/mod.rs"]
 mod screening_support;
 
+use std::pin::{Pin, pin};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -14,13 +15,19 @@ use ats_channel_inspector::{
     Inbound, Inspector, OPENING, RESUME, Receipt, Webhook, WhatsappAccount, documented_templates,
     sign,
 };
-use ats_core::ai::ManualClock;
+use ats_core::ai::{BoxFuture, ManualClock};
 use ats_core::auth::{OrgRole, SessionSettings};
+use ats_core::ids::ChannelAccountId;
 use ats_core::messaging::accounts::AccountValidators;
 use ats_core::messaging::adapters::whatsapp_cloud::{GraphSettings, WhatsappCloud};
+use ats_core::messaging::adapters::whatsapp_webhook;
 use ats_core::messaging::delivery::{self, Outcome};
 use ats_core::messaging::inbound::Services;
-use ats_core::messaging::{ChannelKind, MessagingChannel, OutboundBody, OutboundMessage};
+use ats_core::messaging::ingress::{self, Ingest, WebhookAccount};
+use ats_core::messaging::{
+    AudioMedia, Capabilities, ChannelAccount, ChannelKind, MediaError, MediaRef, MessagingChannel,
+    OutboundBody, OutboundMessage, SendResult,
+};
 use ats_core::messaging::{SendFailure, WindowDecision, window};
 use ats_core::queue::MessageDeliveryInput;
 use ats_core::secret::Secret;
@@ -35,6 +42,7 @@ use http_body_util::BodyExt as _;
 use proptest::prelude::*;
 use serde_json::{Value, json};
 use sqlx::postgres::PgListener;
+use tokio::sync::Notify;
 use tower::ServiceExt as _;
 use uuid::Uuid;
 
@@ -184,15 +192,26 @@ impl World {
         message: Uuid,
         monotonic: &(dyn Fn() -> Instant + Send + Sync),
     ) -> Outcome {
+        self.deliver_through(self.adapter.clone(), message, monotonic)
+            .await
+    }
+
+    async fn deliver_through(
+        &self,
+        channel: Arc<dyn MessagingChannel>,
+        message: Uuid,
+        monotonic: &(dyn Fn() -> Instant + Send + Sync),
+    ) -> Outcome {
         let queue = RecordingQueue::default();
         let turns = RecordingTurns::default();
-        let channels: [Arc<dyn MessagingChannel>; 1] = [self.adapter.clone()];
+        let channels = [channel];
         let settings = delivery::Settings {
             session: Services {
                 hash_key: &self.fixture.hash_key,
                 delivery: &queue,
                 turns: &turns,
                 page_key: &self.fixture.page_key,
+                resumes: ats_core::testing::resumes::unread_hooks(),
             },
             channels: &channels,
             secret_keys: Some(&self.fixture.secret_keys),
@@ -1132,6 +1151,201 @@ async fn an_opt_out_reported_by_receipt_suppresses_and_ends_the_session() {
         world.accept(&receipt).await;
         assert_eq!(state_of(&world).await, before, "older: {older}");
     }
+}
+
+/// The adapter, stopped between the provider accepting a message and the result being recorded.
+struct Held {
+    adapter: Arc<WhatsappCloud>,
+    accepted: Notify,
+    record: Notify,
+}
+
+impl MessagingChannel for Held {
+    fn kind(&self) -> ChannelKind {
+        self.adapter.kind()
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        self.adapter.capabilities()
+    }
+
+    fn send<'a>(
+        &'a self,
+        account: Option<&'a ChannelAccount>,
+        message: &'a OutboundMessage,
+        window: WindowDecision,
+    ) -> BoxFuture<'a, SendResult> {
+        Box::pin(async move {
+            let sent = self.adapter.send(account, message, window).await;
+            self.accepted.notify_one();
+            self.record.notified().await;
+            sent
+        })
+    }
+
+    fn fetch_media<'a>(
+        &'a self,
+        account: &'a ChannelAccount,
+        media: &'a MediaRef,
+    ) -> BoxFuture<'a, Result<AudioMedia, MediaError>> {
+        self.adapter.fetch_media(account, media)
+    }
+}
+
+/// A world whose opening is at the provider, with its result not yet recorded while `during`
+/// runs. `during` records it by notifying `record` and awaiting `recorded`.
+async fn while_sending<F>(during: F)
+where
+    F: AsyncFnOnce(&World, &Held, Pin<&mut (dyn Future<Output = Outcome> + Send)>),
+{
+    let world = World::screening().await;
+    let application = world.application("a@example.test").await;
+    let queue = RecordingQueue::default();
+    let started = world
+        .fixture
+        .start(&queue, application, ChannelKind::Whatsapp, true)
+        .await
+        .unwrap();
+    let held = Arc::new(Held {
+        adapter: world.adapter.clone(),
+        accepted: Notify::new(),
+        record: Notify::new(),
+    });
+    let channel: Arc<dyn MessagingChannel> = held.clone();
+    let mut delivery = pin!(world.deliver_through(channel, started.opening, &Instant::now));
+    tokio::select! {
+        outcome = &mut delivery => panic!("the delivery ended early: {outcome:?}"),
+        () = held.accepted.notified() => {}
+    }
+    during(&world, &held, delivery).await;
+}
+
+async fn receipt_of(world: &World, message_id: String, status: &str, code: Option<i64>) -> Webhook {
+    world
+        .inspector
+        .receipt_webhook(&Receipt {
+            account_id: world.account_id().await,
+            phone_number_id: None,
+            message_id,
+            status: status.to_owned(),
+            error_code: code,
+        })
+        .unwrap()
+}
+
+async fn post_status(world: &World, webhook: &Webhook) -> StatusCode {
+    world
+        .post(&webhook.account_id, &webhook.body, Some(&webhook.signature))
+        .await
+        .0
+}
+
+const OPTED_OUT: &str = "SELECT concat_ws(':', status,
+    (SELECT string_agg(source, ',') FROM messaging_suppressions)) FROM messaging_sessions";
+
+/// The receipt of a message whose send is not recorded yet is asked for again, and applies then.
+#[tokio::test]
+async fn an_opt_out_receipt_that_arrives_before_the_send_is_recorded_is_retried() {
+    while_sending(async |world, held, delivery| {
+        let opt_out = receipt_of(world, world.last_sent(), "failed", Some(131_050)).await;
+        for status in ["sent", "delivered", "read"] {
+            let receipt = receipt_of(world, world.last_sent(), status, None).await;
+            assert_eq!(post_status(world, &receipt).await, StatusCode::OK);
+        }
+        let before = world.fixture.rows_written().await;
+        assert_eq!(
+            post_status(world, &opt_out).await,
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+        assert_eq!(world.fixture.rows_written().await, before);
+
+        held.record.notify_one();
+        assert_eq!(delivery.await, Outcome::Sent);
+        world.accept(&opt_out).await;
+        assert_eq!(world.text(OPTED_OUT).await, "opted_out:provider");
+    })
+    .await;
+}
+
+/// The other events of the webhook are applied, once, however often the provider repeats it.
+#[tokio::test]
+async fn the_events_beside_an_early_receipt_are_stored_once() {
+    while_sending(async |world, held, delivery| {
+        let early = receipt_of(world, world.last_sent(), "failed", None).await;
+        let inbound = world.message(says("hello")).await;
+        let (body, signature) = batch(&[&early, &inbound]);
+        let account = world.account_id().await;
+        let inbound_rows = "SELECT count(*) FROM messaging_messages WHERE direction = 'inbound'";
+        let (status, _) = world.post(&account, &body, Some(&signature)).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(world.fixture.count(inbound_rows).await, 1);
+
+        held.record.notify_one();
+        delivery.await;
+        let (status, text) = world.post(&account, &body, Some(&signature)).await;
+        assert_eq!(status, StatusCode::OK, "{text}");
+        assert_eq!(world.fixture.count(inbound_rows).await, 1);
+    })
+    .await;
+}
+
+/// Nothing is being sent, so a receipt for a message Veytor never sent is not asked for again.
+#[tokio::test]
+async fn a_failed_receipt_of_an_unknown_message_is_ignored_when_nothing_is_being_sent() {
+    let world = World::screening().await;
+    world.opened().await;
+    let before = world.fixture.rows_written().await;
+    for code in [None, Some(131_050)] {
+        let receipt = receipt_of(&world, "wamid.never".to_owned(), "failed", code).await;
+        world.accept(&receipt).await;
+    }
+    assert_eq!(world.fixture.rows_written().await, before);
+}
+
+/// The send commits between the receipt's look at the message and its look for a send.
+#[tokio::test]
+async fn a_send_recorded_while_its_receipt_is_read_still_opts_out() {
+    while_sending(async |world, held, delivery| {
+        let opt_out = receipt_of(world, world.last_sent(), "failed", Some(131_050)).await;
+        let account = WebhookAccount::load(
+            &world.fixture.pool,
+            ChannelAccountId::from_uuid(world.account_id().await.parse().unwrap()),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let events = whatsapp_webhook::parse(&opt_out.body, "200", "100");
+        let queue = RecordingQueue::default();
+        let turns = RecordingTurns::default();
+        let services = Services {
+            hash_key: &world.fixture.hash_key,
+            delivery: &queue,
+            turns: &turns,
+            page_key: &world.fixture.page_key,
+            resumes: ats_core::testing::resumes::unread_hooks(),
+        };
+        let delivery = tokio::sync::Mutex::new(Some(delivery));
+        let record = || -> BoxFuture<'_, ()> {
+            Box::pin(async {
+                let delivery = delivery.lock().await.take().expect("one unknown receipt");
+                held.record.notify_one();
+                assert_eq!(delivery.await, Outcome::Sent);
+            })
+        };
+        let applied = ingress::ingest_pausing(
+            &world.fixture.pool,
+            &services,
+            Duration::from_secs(5),
+            &account,
+            events,
+            &record,
+        )
+        .await
+        .unwrap();
+        assert_eq!(applied, Ingest::Accepted);
+        assert_eq!(world.text(OPTED_OUT).await, "opted_out:provider");
+    })
+    .await;
 }
 
 /// A NUL character, which `PostgreSQL` refuses, does not hold up the webhook it came in.

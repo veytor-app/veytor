@@ -277,7 +277,8 @@
     "settingsPrivacy": "Privacidade",
     "settingsLicense": "Licença",
     "settingsMcp": "MCP e webhooks",
-    "referrals": "Indicações"
+    "referrals": "Indicações",
+    "offers": "Ofertas"
   },
   "shell": {
     "home": "Início do Veytor",
@@ -431,16 +432,95 @@
           },
           "location": {
             "subdivision_required": "Escolha um estado para o local de trabalho."
+          },
+          "age": {
+            "preference": "Remova a preferência sobre idade."
+          },
+          "sex": {
+            "preference": "Remova a preferência sobre sexo ou gênero."
+          },
+          "citizenship": {
+            "requirement": "Revise a exigência de cidadania."
+          },
+          "knockout": {
+            "disability": "Não pergunte sobre deficiência antes de uma proposta."
           }
         },
         "eu": {
           "pay": {
             "range_required": "Adicione uma faixa salarial."
+          },
+          "age": {
+            "preference": "Remova a preferência sobre idade."
+          },
+          "origin": {
+            "nationality": "Revise a exigência de nacionalidade."
           }
         },
         "br": {
           "pay": {
             "range_recommended": "Considere incluir uma faixa salarial."
+          },
+          "appearance": {
+            "good_appearance": "Remova a exigência sobre aparência."
+          },
+          "sex": {
+            "military_certificate": "Revise a exigência de certificado militar, que pode excluir por sexo."
+          },
+          "origin": {
+            "nationality": "Revise a exigência de nacionalidade."
+          }
+        },
+        "generic": {
+          "sex": {
+            "preference": "Remova a preferência por um sexo ou gênero."
+          },
+          "age": {
+            "limit": "Remova o limite de idade.",
+            "range": "Verifique se esta faixa etária é necessária.",
+            "youth_preference": "Revise o texto que favorece pessoas mais jovens.",
+            "digital_native": "Descreva as habilidades digitais em vez de “nativo digital”.",
+            "recent_graduate": "Verifique se apenas recém-formados podem se candidatar."
+          },
+          "pregnancy": {
+            "exclusion": "Remova a condição sobre gravidez.",
+            "test": "Remova a exigência de teste de gravidez, teste de esterilidade ou atestado de esterilização."
+          },
+          "family": {
+            "children": "Remova a condição sobre filhos."
+          },
+          "marital": {
+            "status": "Remova a condição sobre estado civil."
+          },
+          "religion": {
+            "preference": "Remova a preferência sobre religião."
+          },
+          "race": {
+            "preference": "Remova a preferência sobre raça ou cor."
+          },
+          "origin": {
+            "exclusion": "Remova a exclusão por origem nacional.",
+            "native_speaker": "Informe o nível de idioma necessário em vez de “falante nativo”."
+          },
+          "disability": {
+            "exclusion": "Remova a exclusão de pessoas com deficiência."
+          },
+          "orientation": {
+            "preference": "Remova a preferência sobre orientação sexual."
+          },
+          "knockout": {
+            "pregnancy": "Não pergunte sobre gravidez.",
+            "children": "Não pergunte sobre filhos.",
+            "marital_status": "Não pergunte sobre estado civil.",
+            "sex": "Não pergunte sobre sexo ou gênero.",
+            "age": "Não pergunte sobre idade.",
+            "age_bound": "Verifique se esta pergunta sobre idade mínima ou máxima é permitida.",
+            "religion": "Não pergunte sobre religião.",
+            "race": "Não pergunte sobre raça ou cor.",
+            "origin": "Não pergunte sobre origem nacional.",
+            "nationality": "Verifique se esta pergunta sobre nacionalidade é permitida.",
+            "sexual_orientation": "Não pergunte sobre orientação sexual.",
+            "disability": "Verifique se esta pergunta sobre deficiência é permitida."
           }
         }
       },
@@ -477,6 +557,15 @@
         "withdrawn": "Retirado"
       },
       "selfApproved": "Autoaprovação pelo proprietário",
+      "submittedBy": "Enviado por {{name}}",
+      "decidedBy": {
+        "approved": "Aprovado por {{name}}",
+        "rejected": "Rejeitado por {{name}}",
+        "withdrawn": "Retirado por {{name}}"
+      },
+      "apiKeyName": "{{name}} (chave de API)",
+      "unknownUser": "um usuário desconhecido",
+      "unknownApiKey": "uma chave de API desconhecida",
       "submittedHeadcount": "Número de posições enviado",
       "submittedPay": "Remuneração enviada",
       "saveFirst": "Salve as alterações antes de enviar ou encerrar esta vaga.",
@@ -1349,6 +1438,7 @@
         "candidate_erased": "Os dados da pessoa candidata foram apagados.",
         "no_email": "A pessoa candidata não tem e-mail.",
         "no_recipient": "O destinatário não pode mais ler esta candidatura.",
+        "shared_record": "Não enviado: a proposta foi assinada por um link compartilhado.",
         "send_failed": "Não foi possível enviar o e-mail."
       }
     },
@@ -1405,7 +1495,8 @@
         "add": "Adicionar atributo",
         "remove": "Remover"
       }
-    }
+    },
+    "underAnHour": "há menos de 1 hora"
   },
   "interviews": {
     "description": "As fichas que pedem para você preencher e as que você enviou.",
@@ -2579,6 +2670,29 @@
         "required": "Adicione pelo menos um domínio de email.",
         "too_many": "Use no máximo 20 domínios de email.",
         "invalid": "Informe um domínio como example.com."
+      },
+      "offer": {
+        "additional_terms_too_long": "As condições adicionais são longas demais.",
+        "amount_out_of_range": "O valor está fora do intervalo permitido.",
+        "approver_not_eligible": "Uma destas pessoas não pode aprovar ofertas.",
+        "approvers_invalid": "Escolha de 1 a 3 pessoas diferentes.",
+        "approvers_required": "Escolha pelo menos um aprovador.",
+        "base_salary_required": "Informe o salário-base.",
+        "contract_type_required": "Escolha o tipo de contrato.",
+        "contract_type_unknown": "Este tipo de contrato não vale para o país da vaga.",
+        "control_characters": "Remova os caracteres de controle.",
+        "currency_unknown": "Escolha uma moeda válida.",
+        "expires_in_days_out_of_range": "Informe de 1 a 30 dias.",
+        "letter_too_long": "A carta é longa demais.",
+        "opening_required": "Escolha uma posição.",
+        "opening_unknown": "Esta posição não está disponível.",
+        "placeholder_without_value": "A carta usa um campo sem valor.",
+        "salary_period_unknown": "Escolha o período de pagamento.",
+        "self_approver_not_allowed": "Você não pode indicar a si mesmo como aprovador.",
+        "start_date_in_past": "A data de início está no passado.",
+        "start_date_required": "Informe a data de início.",
+        "term_missing_from_letter": "A carta não mostra uma das condições da oferta. Adicione o campo automático correspondente.",
+        "unknown_placeholder": "A carta tem um campo automático desconhecido."
       }
     }
   },
@@ -2977,6 +3091,218 @@
     "empty": {
       "title": "Nenhum link de indicação ainda",
       "description": "Abra uma vaga publicada e escolha Obter link de indicação."
+    }
+  },
+  "offers": {
+    "loading": "Carregando ofertas…",
+    "retry": "Tentar novamente",
+    "notSet": "Não definido",
+    "revision": "Revisão {{revision}}",
+    "days_one": "{{count}} dia",
+    "days_other": "{{count}} dias",
+    "history": "Decisões anteriores",
+    "selfApproved": "Autoaprovação",
+    "section": {
+      "title": "Oferta",
+      "empty": "Ainda não há oferta.",
+      "noOpening": "Esta vaga não tem posição aberta para uma nova oferta."
+    },
+    "opening": {
+      "numbered": "Posição {{number}}",
+      "dated": "Posição {{number}} · início {{date}}"
+    },
+    "statuses": {
+      "draft": "Rascunho",
+      "pending_approver": "Aguardando aprovação",
+      "approved": "Aprovada",
+      "sent_to_candidate": "Enviada à pessoa candidata",
+      "accepted": "Aceita",
+      "declined": "Recusada",
+      "withdrawn": "Retirada"
+    },
+    "decisions": {
+      "none": "Sem decisão",
+      "approved": "Aprovou",
+      "rejected": "Rejeitou",
+      "superseded": "Substituída",
+      "pending": "Sem decisão"
+    },
+    "fields": {
+      "job_opening_id": "Posição",
+      "contract_type": "Tipo de contrato",
+      "start_date": "Data de início",
+      "currency": "Moeda",
+      "base_salary_cents": "Salário-base",
+      "salary_period": "Período de pagamento",
+      "sign_on_bonus_cents": "Bônus de contratação",
+      "variable_pay_target_cents": "Meta de remuneração variável (por ano)",
+      "additional_terms": "Condições adicionais",
+      "letter_body": "Carta de oferta",
+      "approver_user_ids": "Aprovadores",
+      "expires_in_days": "Dias para responder"
+    },
+    "findings": {
+      "outside_job_range": "O salário-base está fora da faixa salarial da vaga.",
+      "currency_differs": "A moeda é diferente da moeda da vaga, por isso a remuneração não é comparada.",
+      "period_differs": "O período de pagamento é diferente do período da vaga.",
+      "job_has_no_range": "A vaga não tem faixa salarial para comparar."
+    },
+    "actions": {
+      "create": "Criar oferta",
+      "edit": "Editar oferta",
+      "save": "Salvar oferta",
+      "cancel": "Cancelar",
+      "submit": "Enviar para aprovação",
+      "approve": "Aprovar",
+      "reject": "Rejeitar",
+      "recall": "Recolher",
+      "reopen": "Reabrir",
+      "withdraw": "Retirar oferta"
+    },
+    "confirm": {
+      "recall": {
+        "title": "Recolher esta oferta?",
+        "description": "A oferta volta para rascunho. As aprovações pendentes são encerradas."
+      },
+      "reopen": {
+        "title": "Reabrir esta oferta?",
+        "description": "A oferta volta para rascunho e precisa ser aprovada novamente."
+      },
+      "withdraw": {
+        "title": "Retirar esta oferta?",
+        "description": "Esta ação é definitiva e não pode ser desfeita."
+      },
+      "reject": {
+        "title": "Rejeitar esta oferta?",
+        "description": "A oferta volta para rascunho. Diga o que precisa mudar.",
+        "comment": "Comentário (obrigatório)"
+      }
+    },
+    "recipient": {
+      "title": "Esta aprovação é para",
+      "share": "Esta pessoa candidata não tem e-mail. A equipe compartilhará o link.",
+      "changed": "O contato da pessoa candidata mudou. A oferta precisa ser recolhida e enviada novamente."
+    },
+    "editor": {
+      "title": "Editar oferta",
+      "description": "Toda alteração após o envio exige nova aprovação.",
+      "preview": "Pré-visualização",
+      "previewHint": "Uma aproximação. A carta final é gerada no envio para aprovação.",
+      "placeholders": "Campos automáticos: {{list}}",
+      "approversHint": "Escolha de 1 a 3 pessoas.",
+      "amount": {
+        "format": "Informe um valor sem separador de milhar.",
+        "too_many_decimals": "Esta moeda não permite tantas casas decimais."
+      },
+      "approversLoading": "Carregando quem pode aprovar",
+      "approversError": "Não foi possível carregar a lista de aprovadores.",
+      "ineligible": "Não pode mais aprovar. Desmarque para remover."
+    },
+    "page": {
+      "description": "Ofertas da unidade ativa e as que aguardam sua decisão.",
+      "all": "Todas as ofertas",
+      "mine": "Minhas aprovações",
+      "anyStatus": "Qualquer status",
+      "empty": "Nenhuma oferta aqui.",
+      "candidate": "Pessoa candidata",
+      "job": "Vaga",
+      "status": "Situação",
+      "unnamed": "Pessoa candidata sem nome",
+      "more": "Carregar mais"
+    },
+    "errors": {
+      "generic": "A ação falhou. Tente novamente.",
+      "load": "Não foi possível carregar as ofertas.",
+      "stateConflict": "Esta oferta mudou. O status atual é: {{status}}.",
+      "recipientChanged": "O contato da pessoa candidata mudou. A oferta precisa ser enviada novamente.",
+      "exists": "Esta candidatura já tem uma oferta.",
+      "notReady": "A oferta não está pronta para envio.",
+      "notAnApprover": "Você não pode aprovar esta oferta.",
+      "selfApproval": "Você não pode aprovar uma oferta que você enviou.",
+      "jobState": "A vaga ou a posição não está mais aberta.",
+      "anonymized": "Os dados desta pessoa candidata foram apagados.",
+      "validation": "Corrija os campos indicados.",
+      "termMissing": "A carta não mostra este item: {{term}}. Adicione {{placeholder}} à carta.",
+      "applicationRejected": "A candidatura está em uma etapa de reprovação. Mova-a para outra etapa antes."
+    }
+  },
+  "offerPage": {
+    "title": "Sua proposta",
+    "loading": "Abrindo sua proposta…",
+    "loadFailed": "Não foi possível carregar esta página.",
+    "retry": "Tentar novamente",
+    "privacy": "Portal de privacidade",
+    "invalid": {
+      "title": "Este link não é válido",
+      "body": "Peça um novo link à equipe de contratação."
+    },
+    "expired": {
+      "title": "Esta proposta expirou",
+      "body": "Fale com a equipe de contratação da {{organization}} se ainda quiser conversar sobre ela."
+    },
+    "heading": "Proposta da {{organization}}",
+    "terms": "Condições",
+    "letter": "Carta-proposta",
+    "fields": {
+      "contractType": "Tipo de contrato",
+      "startDate": "Data de início",
+      "baseSalary": "Salário base",
+      "signOnBonus": "Bônus de contratação",
+      "variablePay": "Remuneração variável prevista",
+      "additionalTerms": "Condições adicionais",
+      "expires": "Responder até"
+    },
+    "periods": {
+      "year": "por ano",
+      "month": "por mês",
+      "week": "por semana",
+      "day": "por dia",
+      "hour": "por hora"
+    },
+    "sign": {
+      "title": "Assinar e aceitar",
+      "disclosure": "Aviso sobre assinatura eletrônica",
+      "name": "Digite seu nome completo",
+      "nameError": "Digite seu nome completo, de 2 a 200 caracteres.",
+      "agree": "Concordo em assinar eletronicamente",
+      "accept": "Aceitar proposta",
+      "declineInstead": "Recusar esta proposta",
+      "agreeError": "Marque a caixa para assinar eletronicamente."
+    },
+    "decline": {
+      "title": "Recusar esta proposta",
+      "reason": "Motivo",
+      "choose": "Escolha um motivo",
+      "note": "Observação (opcional)",
+      "confirm": "Recusar proposta",
+      "back": "Voltar à proposta",
+      "reasonError": "Escolha um motivo."
+    },
+    "reasons": {
+      "compensation": "Remuneração",
+      "accepted_other_offer": "Aceitei outra proposta",
+      "role_or_scope": "Cargo ou escopo",
+      "location_or_remote": "Local ou trabalho remoto",
+      "start_date": "Data de início",
+      "personal": "Motivos pessoais",
+      "other": "Outro"
+    },
+    "changed": "Esta proposta mudou. Leia novamente antes de responder.",
+    "errors": {
+      "unconfirmed": "Não conseguimos confirmar sua resposta. Ela pode já ter sido registrada. Você pode enviá-la novamente.",
+      "offline": "Você está offline, por isso sua resposta não foi enviada. Envie novamente quando a conexão voltar.",
+      "rateLimited": "Muitas tentativas. Aguarde um momento e tente novamente."
+    },
+    "accepted": {
+      "title": "Você aceitou esta proposta",
+      "signedBy": "Assinado por",
+      "signedAt": "Assinado em",
+      "noReceipt": "Nenhum comprovante será enviado por e-mail. Imprima ou salve esta página.",
+      "print": "Imprimir ou salvar"
+    },
+    "declined": {
+      "title": "Você recusou esta proposta",
+      "at": "Recusada em"
     }
   }
 }

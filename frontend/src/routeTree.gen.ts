@@ -16,6 +16,7 @@ import { Route as AppSplatRouteImport } from './routes/_app/$'
 import { Route as AppDocumentsRouteImport } from './routes/_app/documents'
 import { Route as AppInboxRouteImport } from './routes/_app/inbox'
 import { Route as AppInterviewsRouteImport } from './routes/_app/interviews'
+import { Route as AppOffersRouteImport } from './routes/_app/offers'
 import { Route as AppPipelineRouteImport } from './routes/_app/pipeline'
 import { Route as AppReferralsRouteImport } from './routes/_app/referrals'
 import { Route as AppSettingsRouteRouteImport } from './routes/_app/settings/route'
@@ -25,6 +26,7 @@ import { Route as AuthForgotPasswordRouteImport } from './routes/auth/forgot-pas
 import { Route as AuthResetPasswordRouteImport } from './routes/auth/reset-password'
 import { Route as AuthSignInRouteImport } from './routes/auth/sign-in'
 import { Route as CareersOrganizationSlugRouteImport } from './routes/careers/$organizationSlug'
+import { Route as OfferOpenRouteImport } from './routes/offer/open'
 import { Route as PrivacyOrganizationSlugRouteImport } from './routes/privacy/$organizationSlug'
 import { Route as AppBusinessUnitsBusinessUnitIdRouteImport } from './routes/_app/business-units/$businessUnitId'
 import { Route as AppCandidatesIndexRouteImport } from './routes/_app/candidates/index'
@@ -91,6 +93,11 @@ const AppInterviewsRoute = AppInterviewsRouteImport.update({
   path: '/interviews',
   getParentRoute: () => AppRoute,
 } as any)
+const AppOffersRoute = AppOffersRouteImport.update({
+  id: '/offers',
+  path: '/offers',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppPipelineRoute = AppPipelineRouteImport.update({
   id: '/pipeline',
   path: '/pipeline',
@@ -134,6 +141,11 @@ const AuthSignInRoute = AuthSignInRouteImport.update({
 const CareersOrganizationSlugRoute = CareersOrganizationSlugRouteImport.update({
   id: '/careers/$organizationSlug',
   path: '/careers/$organizationSlug',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const OfferOpenRoute = OfferOpenRouteImport.update({
+  id: '/offer/open',
+  path: '/offer/open',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PrivacyOrganizationSlugRoute = PrivacyOrganizationSlugRouteImport.update({
@@ -317,6 +329,7 @@ export interface FileRoutesByFullPath {
   '/documents': typeof AppDocumentsRoute
   '/inbox': typeof AppInboxRoute
   '/interviews': typeof AppInterviewsRoute
+  '/offers': typeof AppOffersRoute
   '/pipeline': typeof AppPipelineRoute
   '/referrals': typeof AppReferralsRoute
   '/auth/accept-invitation': typeof AuthAcceptInvitationRoute
@@ -324,6 +337,7 @@ export interface FileRoutesByFullPath {
   '/auth/reset-password': typeof AuthResetPasswordRoute
   '/auth/sign-in': typeof AuthSignInRoute
   '/careers/$organizationSlug': typeof CareersOrganizationSlugRouteWithChildren
+  '/offer/open': typeof OfferOpenRoute
   '/privacy/$organizationSlug': typeof PrivacyOrganizationSlugRouteWithChildren
   '/auth/': typeof AuthIndexRoute
   '/business-units/$businessUnitId': typeof AppBusinessUnitsBusinessUnitIdRoute
@@ -362,12 +376,14 @@ export interface FileRoutesByTo {
   '/documents': typeof AppDocumentsRoute
   '/inbox': typeof AppInboxRoute
   '/interviews': typeof AppInterviewsRoute
+  '/offers': typeof AppOffersRoute
   '/pipeline': typeof AppPipelineRoute
   '/referrals': typeof AppReferralsRoute
   '/auth/accept-invitation': typeof AuthAcceptInvitationRoute
   '/auth/forgot-password': typeof AuthForgotPasswordRoute
   '/auth/reset-password': typeof AuthResetPasswordRoute
   '/auth/sign-in': typeof AuthSignInRoute
+  '/offer/open': typeof OfferOpenRoute
   '/': typeof AppIndexRoute
   '/auth': typeof AuthIndexRoute
   '/business-units/$businessUnitId': typeof AppBusinessUnitsBusinessUnitIdRoute
@@ -410,6 +426,7 @@ export interface FileRoutesById {
   '/_app/documents': typeof AppDocumentsRoute
   '/_app/inbox': typeof AppInboxRoute
   '/_app/interviews': typeof AppInterviewsRoute
+  '/_app/offers': typeof AppOffersRoute
   '/_app/pipeline': typeof AppPipelineRoute
   '/_app/referrals': typeof AppReferralsRoute
   '/auth/accept-invitation': typeof AuthAcceptInvitationRoute
@@ -417,6 +434,7 @@ export interface FileRoutesById {
   '/auth/reset-password': typeof AuthResetPasswordRoute
   '/auth/sign-in': typeof AuthSignInRoute
   '/careers/$organizationSlug': typeof CareersOrganizationSlugRouteWithChildren
+  '/offer/open': typeof OfferOpenRoute
   '/privacy/$organizationSlug': typeof PrivacyOrganizationSlugRouteWithChildren
   '/_app/': typeof AppIndexRoute
   '/auth/': typeof AuthIndexRoute
@@ -461,6 +479,7 @@ export interface FileRouteTypes {
     | '/documents'
     | '/inbox'
     | '/interviews'
+    | '/offers'
     | '/pipeline'
     | '/referrals'
     | '/auth/accept-invitation'
@@ -468,6 +487,7 @@ export interface FileRouteTypes {
     | '/auth/reset-password'
     | '/auth/sign-in'
     | '/careers/$organizationSlug'
+    | '/offer/open'
     | '/privacy/$organizationSlug'
     | '/auth/'
     | '/business-units/$businessUnitId'
@@ -506,12 +526,14 @@ export interface FileRouteTypes {
     | '/documents'
     | '/inbox'
     | '/interviews'
+    | '/offers'
     | '/pipeline'
     | '/referrals'
     | '/auth/accept-invitation'
     | '/auth/forgot-password'
     | '/auth/reset-password'
     | '/auth/sign-in'
+    | '/offer/open'
     | '/'
     | '/auth'
     | '/business-units/$businessUnitId'
@@ -553,6 +575,7 @@ export interface FileRouteTypes {
     | '/_app/documents'
     | '/_app/inbox'
     | '/_app/interviews'
+    | '/_app/offers'
     | '/_app/pipeline'
     | '/_app/referrals'
     | '/auth/accept-invitation'
@@ -560,6 +583,7 @@ export interface FileRouteTypes {
     | '/auth/reset-password'
     | '/auth/sign-in'
     | '/careers/$organizationSlug'
+    | '/offer/open'
     | '/privacy/$organizationSlug'
     | '/_app/'
     | '/auth/'
@@ -599,6 +623,7 @@ export interface RootRouteChildren {
   AppRoute: typeof AppRouteWithChildren
   AuthRoute: typeof AuthRouteWithChildren
   CareersOrganizationSlugRoute: typeof CareersOrganizationSlugRouteWithChildren
+  OfferOpenRoute: typeof OfferOpenRoute
   PrivacyOrganizationSlugRoute: typeof PrivacyOrganizationSlugRouteWithChildren
 }
 
@@ -651,6 +676,13 @@ declare module '@tanstack/react-router' {
       path: '/interviews'
       fullPath: '/interviews'
       preLoaderRoute: typeof AppInterviewsRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/offers': {
+      id: '/_app/offers'
+      path: '/offers'
+      fullPath: '/offers'
+      preLoaderRoute: typeof AppOffersRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/pipeline': {
@@ -714,6 +746,13 @@ declare module '@tanstack/react-router' {
       path: '/careers/$organizationSlug'
       fullPath: '/careers/$organizationSlug'
       preLoaderRoute: typeof CareersOrganizationSlugRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/offer/open': {
+      id: '/offer/open'
+      path: '/offer/open'
+      fullPath: '/offer/open'
+      preLoaderRoute: typeof OfferOpenRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/privacy/$organizationSlug': {
@@ -973,6 +1012,7 @@ interface AppRouteChildren {
   AppDocumentsRoute: typeof AppDocumentsRoute
   AppInboxRoute: typeof AppInboxRoute
   AppInterviewsRoute: typeof AppInterviewsRoute
+  AppOffersRoute: typeof AppOffersRoute
   AppPipelineRoute: typeof AppPipelineRoute
   AppReferralsRoute: typeof AppReferralsRoute
   AppIndexRoute: typeof AppIndexRoute
@@ -991,6 +1031,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppDocumentsRoute: AppDocumentsRoute,
   AppInboxRoute: AppInboxRoute,
   AppInterviewsRoute: AppInterviewsRoute,
+  AppOffersRoute: AppOffersRoute,
   AppPipelineRoute: AppPipelineRoute,
   AppReferralsRoute: AppReferralsRoute,
   AppIndexRoute: AppIndexRoute,
@@ -1081,6 +1122,7 @@ const rootRouteChildren: RootRouteChildren = {
   AppRoute: AppRouteWithChildren,
   AuthRoute: AuthRouteWithChildren,
   CareersOrganizationSlugRoute: CareersOrganizationSlugRouteWithChildren,
+  OfferOpenRoute: OfferOpenRoute,
   PrivacyOrganizationSlugRoute: PrivacyOrganizationSlugRouteWithChildren,
 }
 export const routeTree = rootRouteImport

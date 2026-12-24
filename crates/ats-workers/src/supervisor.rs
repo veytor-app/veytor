@@ -110,6 +110,24 @@ impl Supervisor {
         I: Serialize + DeserializeOwned + Send + Sync + 'static,
         S: Clone + Send + Sync + 'static,
     {
+        self.register(name, job, None);
+    }
+
+    /// [`Self::add`], with a worker that runs at most `limit` tasks at a time. Underway's own
+    /// limit is the number of CPUs.
+    pub(crate) fn add_capped<I, S>(&mut self, name: &'static str, job: &Job<I, S>, limit: usize)
+    where
+        I: Serialize + DeserializeOwned + Send + Sync + 'static,
+        S: Clone + Send + Sync + 'static,
+    {
+        self.register(name, job, Some(limit));
+    }
+
+    fn register<I, S>(&mut self, name: &'static str, job: &Job<I, S>, limit: Option<usize>)
+    where
+        I: Serialize + DeserializeOwned + Send + Sync + 'static,
+        S: Clone + Send + Sync + 'static,
+    {
         let job = job.clone();
         let launch = move |shared: &Shared, scheduled: bool| {
             let worker_job = job.clone();
@@ -118,7 +136,11 @@ impl Supervisor {
                 Part::Worker,
                 shared.clone(),
                 move || {
-                    let worker = Arc::new(worker_job.worker());
+                    let mut worker = worker_job.worker();
+                    if let Some(limit) = limit {
+                        worker.set_concurrency_limit(limit);
+                    }
+                    let worker = Arc::new(worker);
                     let running = worker.clone();
                     (
                         async move { running.run().await.map_err(Error::from) },

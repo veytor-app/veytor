@@ -69,6 +69,10 @@ The webhook URL is `PUBLIC_ORIGIN/v1/webhooks/messaging/whatsapp_cloud/{account_
 
 ## Delivery guarantee
 
-Each message is sent at least once and at most 5 times. The Cloud API takes no idempotency key, so when a server stops between Meta accepting a message and the result being recorded, the candidate receives it again.
+Each message is sent at least once and at most 5 times. The Cloud API takes no idempotency key, so a candidate can receive a message again when Meta accepted it and Veytor did not learn that: a server stops before the result is recorded, or the request times out before Meta's answer arrives. When Meta answers with a success status, Veytor records the result, and tries up to four times if the database refuses the write. One case still repeats the message: no try succeeds, because the database stays unavailable or the server stops first. The message is then sent again when its 45-second claim expires. A success status whose answer cannot be read is not retried.
+
+Such an unreadable answer carries no message ID, so Veytor cannot match Meta's later receipts for that message. If the candidate's opt-out arrives only as a receipt for it, the opt-out is lost: a redelivery matches nothing either. A stop word that the candidate sends in the chat still works.
+
+A receipt that reports a failure, such as the candidate's opt-out, can arrive before the result of its send is recorded. While the account has a send in progress, Veytor answers such a receipt for an unknown message with `503`, so that Meta delivers it again.
 
 A free-form message is sent only within 24 hours of the candidate's last message. After that, Veytor sends the resume template, and the candidate's reply continues the screening where it stopped.

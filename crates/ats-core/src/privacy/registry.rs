@@ -373,6 +373,14 @@ async fn assemble(
             .export_bound(tx, reference, audience, current, binding)
             .await?
         {
+            // Each provider says what it left out; the document lists them together.
+            if name == "omitted"
+                && let (Some(Value::Array(listed)), Value::Array(more)) =
+                    (document.get_mut("omitted"), &section)
+            {
+                listed.extend(more.iter().cloned());
+                continue;
+            }
             if document.insert(name, section).is_some() {
                 return Err(DbError::Query("duplicate candidate export section".into()).into());
             }
@@ -648,9 +656,12 @@ impl CandidateDataProvider for AiAudit {
         tx: &'a mut TenantTx,
         reference: &'a CandidateRef,
         _audience: &'a ExportAudience,
-        _current: &'a CurrentKeys,
+        current: &'a CurrentKeys,
     ) -> BoxFuture<'a, Result<ExportSection, PrivacyError>> {
         Box::pin(async move {
+            let previous =
+                crate::resumes::privacy::previous_address_entries(tx, reference, current).await?;
+            let mut omitted = 0_u64;
             let evaluations = repo::ai_audit::export_evaluations(
                 tx,
                 reference.business_unit_id,
@@ -658,6 +669,11 @@ impl CandidateDataProvider for AiAudit {
             )
             .await?
             .into_iter()
+            .filter(|(row, _)| {
+                let kept = !previous.contains(&row.id);
+                omitted += u64::from(!kept);
+                kept
+            })
             .map(|(row, outcome)| {
                 let mut evaluation = json!({
                     "id": row.id,
@@ -677,10 +693,17 @@ impl CandidateDataProvider for AiAudit {
                 Ok(evaluation)
             })
             .collect::<Result<Vec<_>, DbError>>()?;
-            Ok(Map::from_iter([(
-                "ai_evaluations".into(),
-                json!(evaluations),
-            )]))
+            let mut section = Map::from_iter([("ai_evaluations".into(), json!(evaluations))]);
+            if omitted > 0 {
+                section.insert(
+                    "omitted".into(),
+                    json!([crate::resumes::privacy::omission(
+                        "ai_audit_entries",
+                        omitted
+                    )]),
+                );
+            }
+            Ok(section)
         })
     }
 

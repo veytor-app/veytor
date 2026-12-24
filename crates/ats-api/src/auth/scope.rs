@@ -22,6 +22,7 @@ pub const PATH_PARAMETER: &str = "business_unit_id";
 ///
 /// - A unit of another organization, an unknown ID, or a malformed ID is `404 not-found`.
 /// - An archived unit is `404 not-found` too, unless the caller holds `business_units.manage`.
+/// - A unit where the caller's only membership is inert under the license is `404 not-found`.
 /// - A unit the caller may not read (`business_unit.read`) is `403 forbidden`.
 ///
 /// Handlers pass `business_unit.id` with their transaction to repository functions, which
@@ -108,7 +109,9 @@ pub fn resolve(
     permissions: &Permissions,
     unit: Option<BusinessUnit>,
 ) -> Result<BusinessUnit, AuthError> {
-    let unit = unit.ok_or(AuthError::NotFound)?;
+    let unit = unit
+        .filter(|row| !permissions.is_inert_in(row.id))
+        .ok_or(AuthError::NotFound)?;
     if unit.is_archived() && !permissions.has(OrgPermission::BusinessUnitsManage) {
         return Err(AuthError::NotFound);
     }

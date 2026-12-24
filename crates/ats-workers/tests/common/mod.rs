@@ -4,6 +4,7 @@
 
 use std::time::Duration;
 
+use ats_core::queue::{PARSE_RESUME_QUEUE, PURGE_AI_DERIVED_QUEUE};
 use ats_workers::Workers;
 use sqlx::PgPool;
 use sqlx::postgres::PgListener;
@@ -64,9 +65,12 @@ pub async fn assert_every_queue_is_supervised(pool: &PgPool, workers: &Workers) 
         .map(|(name, scheduled)| ((*name).to_owned(), *scheduled))
         .collect();
     jobs.sort();
-    // Without webhook settings the dispatch queue only takes new work: nothing delivers it.
-    if !jobs.iter().any(|(name, _)| name == DISPATCH_QUEUE) {
-        queues.retain(|(name, _)| name != DISPATCH_QUEUE);
+    // Without its settings a producer's queue only takes new work: nothing delivers it. That is
+    // the dispatch queue without webhook settings, and the resume queues without a gateway.
+    for queue in [DISPATCH_QUEUE, PARSE_RESUME_QUEUE, PURGE_AI_DERIVED_QUEUE] {
+        if !jobs.iter().any(|(name, _)| name == queue) {
+            queues.retain(|(name, _)| name != queue);
+        }
     }
     assert_eq!(jobs, queues);
 }

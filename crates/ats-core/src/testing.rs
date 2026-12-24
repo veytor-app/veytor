@@ -8,6 +8,7 @@ pub mod fake_channel;
 pub mod mailpit;
 pub mod notice_minimums;
 pub mod pipeline;
+pub mod resumes;
 pub mod s3;
 pub mod spec_matrix;
 mod tenancy;
@@ -37,6 +38,7 @@ use crate::candidates::identity::DigestKeys;
 pub const TEST_IDENTITY_DIGEST_KEY: &str = "dGFsdm9yby10ZXN0LWlkZW50aXR5LWRpZ2VzdC1rZXk=";
 
 /// The base64url cursor key of the test suites (ADR 0009 §5): 32 bytes of `0x11`.
+pub const TEST_OFFER_LINK_KEY: &str = "IiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiI";
 pub const TEST_PIPELINE_CURSOR_KEY: &str = "ERERERERERERERERERERERERERERERERERERERERERE";
 
 /// The digest keys of the test suites, without the check against a database: a unit test of a

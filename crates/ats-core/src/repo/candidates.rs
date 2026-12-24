@@ -244,6 +244,17 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
 FOR UPDATE"
 );
 
+/// [`GET_FOR_UPDATE`] for several candidates, locked in ascending ID order (ADR 0008 §3).
+const GET_MANY_FOR_UPDATE: &str = concat!(
+    "SELECT ",
+    columns!(),
+    "
+FROM candidates
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = ANY($3)
+ORDER BY id
+FOR UPDATE"
+);
+
 const GET_FOR_SHARE: &str = concat!(
     "SELECT ",
     columns!(),
@@ -324,9 +335,10 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2
 
 /// The queries of this module. The REL-01 test runs each of them through this module's
 /// functions and proves they filter on both the organization and the unit.
-pub const UNIT_QUERIES: [&str; 8] = [
+pub const UNIT_QUERIES: [&str; 9] = [
     GET,
     GET_FOR_UPDATE,
+    GET_MANY_FOR_UPDATE,
     LIST,
     INSERT,
     UPDATE,
@@ -422,6 +434,22 @@ pub async fn get_for_update(
     id: CandidateId,
 ) -> Result<Option<Candidate>, DbError> {
     fetch_one(tx, GET_FOR_UPDATE, unit, id).await
+}
+
+/// Locks and reads the rows, in ascending ID order, in one statement. A missing ID has no row.
+pub async fn get_many_for_update(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    ids: &[Uuid],
+) -> Result<Vec<Candidate>, DbError> {
+    let organization_id = tx.organization_id();
+    let rows = sqlx::query(&tenant_sql(GET_MANY_FOR_UPDATE))
+        .bind(organization_id.as_uuid())
+        .bind(unit.as_uuid())
+        .bind(ids)
+        .fetch_all(tx.conn())
+        .await?;
+    rows.into_iter().map(read).collect()
 }
 
 /// Reads the row under a shared lock until the transaction ends.
@@ -606,6 +634,10 @@ pub async fn update(
     retention_until: Timestamp,
 ) -> Result<Option<(Candidate, ContactChange)>, WriteError> {
     let organization_id = tx.organization_id();
+    // Read under the row lock, to tell whether this write changes what links are bound to.
+    let Some(before) = get_for_update(tx, unit, id).await? else {
+        return Ok(None);
+    };
     let new_digest = phone_digest(keys, organization_id, candidate.phone.as_deref());
     let changed = sqlx::query(&tenant_sql(UPDATE))
         .bind(organization_id.as_uuid())
@@ -666,6 +698,14 @@ pub async fn update(
     )
     .await?;
     let updated = get(tx, unit, id).await?;
+    // Offer links and queued emails of the old contact end with this write (offers spec §7.6,
+    // **A correction ends every link**). Here, for the same reason.
+    if let Some(updated) = &updated
+        && crate::offers::contact_binding(keys, organization_id, &before)
+            != crate::offers::contact_binding(keys, organization_id, updated)
+    {
+        crate::offers::correct_links(tx, unit, id, last_activity_at).await?;
+    }
     Ok(updated.map(|candidate| (candidate, change)))
 }
 

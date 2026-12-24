@@ -125,6 +125,19 @@ export class OwnerApi {
     );
   }
 
+  async changeCandidateEmail(unit: string, id: string, email: string): Promise<void> {
+    const data: components["schemas"]["UpdateCandidate"] = { email };
+    await ok(
+      await this.context.patch(`/v1/business-units/${unit}/candidates/${id}`, { data }),
+      "change the candidate email",
+      200,
+    );
+  }
+
+  async deactivateUser(id: string): Promise<void> {
+    await ok(await this.context.post(`/v1/users/${id}/deactivate`), "deactivate a user", 200);
+  }
+
   async enrollCandidatePhone(unit: string, id: string): Promise<void> {
     const path = `/v1/business-units/${unit}/candidates/${id}`;
     const candidate = await ok<components["schemas"]["CandidateBody"]>(

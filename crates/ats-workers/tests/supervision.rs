@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use ats_core::ai::FakeProvider;
 use ats_core::ai::ManualClock;
 use ats_core::auth::OrgRole;
 use ats_core::db;
@@ -16,13 +17,16 @@ use ats_core::email::{
     BoxFuture, EmailError, EmailSender, OutboundEmail, RecordingEmailSender, SentEmail,
 };
 use ats_core::fast_apply::delivery::ConfirmationMail;
+use ats_core::offers::links::OfferLinkKey;
 use ats_core::privacy::audit::Actor;
 use ats_core::privacy::jobs::{DELIVER_NOTICE_JOB, DeliverNotice, RETENTION_SWEEP_JOB};
 use ats_core::privacy::notice::{self, AuditContext, Dispatcher};
 use ats_core::secret::Secret;
 use ats_core::storage::LocalFsObjectStore;
+use ats_core::testing::ai_feature::fake_gateway;
 use ats_core::testing::{self, TestDatabase};
 use ats_core::webhooks::settings::WebhookSettings;
+use ats_workers::resume_jobs::{ResumeSettings, SandboxExtractor};
 use ats_workers::stage_entry::StageEntrySettings;
 use ats_workers::webhook_transport::HttpWebhookTransport;
 use ats_workers::webhooks::WebhookWorkerSettings;
@@ -345,6 +349,7 @@ async fn a_scheduler_that_ran_through_an_outage_enqueues_again() {
     let mut settings = WorkerSettings::new(testing::digest_keys());
     settings.retention_sweep = EVERY_SECOND.parse().expect("schedule");
     settings.restart.renew = Duration::from_secs(3);
+    settings.restart.max = Duration::from_secs(1);
     let workers = Workers::start_with(proxy.pool(&fixture.db), settings)
         .await
         .expect("start workers");
@@ -402,6 +407,19 @@ async fn every_started_job_is_supervised_with_its_scheduler() {
         public_origin: None,
         lock_timeout: WAIT,
         send_deadline: WAIT,
+    });
+    settings.offer_mail = Some(ats_core::offers::delivery::Settings {
+        sender: sender.clone(),
+        public_origin: "https://ats.veytor.test".to_owned(),
+        link_key: OfferLinkKey::new([0x42; 32]),
+        digest_keys: testing::digest_keys(),
+        lock_timeout: WAIT,
+    });
+    settings.resumes = Some(ResumeSettings {
+        gateway: fake_gateway(Arc::new(FakeProvider::new()), fixture.clock.clone())
+            .with_authorization_pool(fixture.pool.clone()),
+        extractor: Arc::new(SandboxExtractor::of_server("unused")),
+        lock_timeout: WAIT,
     });
     settings.confirmation_mail = Some(ConfirmationMail::new(
         fixture.pool.clone(),

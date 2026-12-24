@@ -1,0 +1,7 @@
+Your job offer from {organization_name}
+---
+{organization_name} sent you an offer for the position of {job_title}. You can read it until {expires}:
+
+{link}
+
+Anyone who has this link can read the offer. Do not forward this email.

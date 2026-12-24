@@ -665,7 +665,9 @@ pub(crate) async fn advance(
     const ADVANCE: &str = "UPDATE messaging_sessions SET
     status = $4, turn = $5, ai_review = coalesce($6, ai_review),
     ai_review_refusal = coalesce($7, ai_review_refusal),
-    current_question_index = coalesce($8, current_question_index), resume_pending = $9,
+    current_question_index = CASE WHEN $4 = 'completed' THEN NULL
+        ELSE coalesce($8, current_question_index) END,
+    resume_pending = $9,
     last_inbound_at = greatest(last_inbound_at, to_timestamp($10::float8 / 1000000)),
     ended_at = to_timestamp($11::float8 / 1000000),
     reply_due_at = CASE WHEN $11::float8 IS NULL THEN reply_due_at END
@@ -797,6 +799,25 @@ WHERE /*tenant*/m.organization_id = $1 AND m.channel = $2 AND m.direction = 'out
         .bind(&hash[..])
         .fetch_optional(tx.conn())
         .await?)
+}
+
+/// Whether the account has an outbound message whose send has no recorded result.
+pub(crate) async fn has_send_in_flight(
+    tx: &mut TenantTx,
+    account: ChannelAccountId,
+) -> Result<bool, DbError> {
+    const IN_FLIGHT: &str = "SELECT 1
+FROM messaging_messages m
+JOIN messaging_sessions s ON (s.organization_id, s.id) = (m.organization_id, m.session_id)
+WHERE /*tenant*/m.organization_id = $1 AND s.account_id = $2 AND m.direction = 'outbound'
+    AND m.delivery_status = 'sending'
+LIMIT 1";
+    let found: Option<i32> = sqlx::query_scalar(&tenant_sql(IN_FLIGHT))
+        .bind(tx.organization_id().as_uuid())
+        .bind(account.as_uuid())
+        .fetch_optional(tx.conn())
+        .await?;
+    Ok(found.is_some())
 }
 
 /// Moves an accepted message forward to `status` when it is in one of the states `from`; returns

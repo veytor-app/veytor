@@ -417,6 +417,7 @@ pub async fn verify_portal_code(
         pool: &state.pool,
         keys: &state.digest_keys,
         queue: state.stage_entry_queue().await?,
+        resumes: state.resume_queue().await?,
         clock: state.clock.as_ref(),
         trace_id: TraceId::parse(&trace),
     };

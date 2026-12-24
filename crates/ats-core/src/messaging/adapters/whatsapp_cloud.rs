@@ -32,6 +32,9 @@ const MIN_MAJOR_VERSION: u32 = 21;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 /// One request to the Graph API (the send deadline of ADR 0018 A1).
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
+/// The message `POST` ends before the delivery's own deadline does, so an accepted send whose
+/// answer stalls is reported as accepted and not as a send to repeat.
+const MESSAGE_TIMEOUT: Duration = Duration::from_secs(14);
 /// The media metadata and download together.
 const MEDIA_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_MEDIA_BYTES: usize = 16 * 1024 * 1024;
@@ -118,6 +121,8 @@ impl fmt::Debug for WhatsappCloud {
 enum Failure {
     /// No answer, a server error, or a throttle.
     Transient,
+    /// A success status whose body could not be read: the provider took the request.
+    Unread,
     /// The provider refused: its status and error code.
     Refused(StatusCode, i64),
 }
@@ -144,6 +149,10 @@ fn failure(status: StatusCode, body: &Value) -> Failure {
 fn send_failure(failure: Failure) -> SendFailure {
     match failure {
         Failure::Transient => SendFailure::Retryable,
+        // The message was accepted: a repeat could reach the candidate twice.
+        Failure::Unread => SendFailure::Permanent {
+            code: "answer_unreadable",
+        },
         Failure::Refused(_, OPTED_OUT_CODE) => SendFailure::OptedOut,
         Failure::Refused(status, code) => SendFailure::Permanent {
             code: if status == StatusCode::UNAUTHORIZED || code == 190 {
@@ -208,9 +217,13 @@ impl WhatsappCloud {
     async fn answer(&self, request: RequestBuilder) -> Result<Value, Failure> {
         let response = request.send().await.map_err(|_| Failure::Transient)?;
         let status = response.status();
-        let body = read(response, MAX_REPLY_BYTES)
-            .await
-            .map_err(|_| Failure::Transient)?;
+        let body = read(response, MAX_REPLY_BYTES).await.map_err(|_| {
+            if status.is_success() {
+                Failure::Unread
+            } else {
+                Failure::Transient
+            }
+        })?;
         let value: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
         if status.is_success() {
             return Ok(value);
@@ -284,6 +297,7 @@ impl WhatsappCloud {
             .map_err(send_failure)?;
         let request = self
             .request(Method::POST, url, &account.access_secret)
+            .timeout(MESSAGE_TIMEOUT)
             .header(CONTENT_TYPE, "application/json")
             .body(Self::payload(message).to_string());
         let answer = self.answer(request).await.map_err(send_failure)?;
@@ -305,7 +319,7 @@ impl WhatsappCloud {
             return Err(MediaError::Unsupported);
         }
         let failed = |failure| match failure {
-            Failure::Transient => MediaError::Retryable,
+            Failure::Transient | Failure::Unread => MediaError::Retryable,
             Failure::Refused(StatusCode::NOT_FOUND, _) => MediaError::NotFound,
             Failure::Refused(..) => MediaError::Permanent {
                 code: "provider_refused",
@@ -406,7 +420,7 @@ impl WhatsappCloud {
     async fn check(&self, check: &AccountCheck) -> Result<(), Vec<FieldIssue>> {
         let failed = |failure, pointer| {
             vec![match failure {
-                Failure::Transient => issue(
+                Failure::Transient | Failure::Unread => issue(
                     pointer,
                     "provider.unreachable",
                     "WhatsApp did not answer. Try again.",

@@ -102,6 +102,7 @@ async fn every_tenant_table_has_forced_row_level_security_and_the_policy() {
         [
             "ai_audit_chain_heads",
             "ai_audit_payloads",
+            "ai_call_finalizations",
             "ai_scoring_audit_logs",
             "api_keys",
             "application_confirmation_sessions",
@@ -140,6 +141,7 @@ async fn every_tenant_table_has_forced_row_level_security_and_the_policy() {
             "job_rescore_runs",
             "jobs",
             "key_notice_outcomes",
+            "link_share_grants",
             "llm_credentials",
             "messaging_channel_accounts",
             "messaging_messages",
@@ -147,6 +149,7 @@ async fn every_tenant_table_has_forced_row_level_security_and_the_policy() {
             "messaging_suppressions",
             "object_deletions",
             "offer_approvals",
+            "offer_emails",
             "organizations",
             "password_reset_tokens",
             "pipeline_events",

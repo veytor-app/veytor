@@ -166,6 +166,14 @@ async fn every_candidate_query_filters_on_the_organization_and_the_unit() {
             found.then_some(id),
             "get_for_update {unit} {id}"
         );
+        let many = repo::candidates::get_many_for_update(&mut tx, unit, &[id.as_uuid()])
+            .await
+            .unwrap();
+        assert_eq!(
+            many.first().map(|c| c.id),
+            found.then_some(id),
+            "get_many_for_update {unit} {id}"
+        );
     }
     tx.commit().await.unwrap();
 

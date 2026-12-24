@@ -6,6 +6,7 @@ use ats_core::ids::ChannelAccountId;
 use ats_core::messaging::adapters::{whatsapp_signature, whatsapp_webhook};
 use ats_core::messaging::inbound::Services;
 use ats_core::messaging::ingress::{self, Ingest, WebhookAccount};
+use ats_core::resumes::hooks::Hooks;
 use axum::body::Bytes;
 use axum::extract::rejection::BytesRejection;
 use axum::extract::{Path, Query, State};
@@ -124,7 +125,12 @@ pub async fn receive_whatsapp_webhook(
     };
     let events = whatsapp_webhook::parse(&body, account.provider_account_id(), account.sender_id());
     let queues = state.screening_queues().await?;
+    let resumes = state.resume_queue().await?;
     let services = Services {
+        resumes: Hooks {
+            keys: &state.digest_keys,
+            queue: resumes,
+        },
         hash_key,
         delivery: queues,
         turns: queues,
@@ -138,6 +144,9 @@ pub async fn receive_whatsapp_webhook(
         })?;
     match applied {
         Ingest::Accepted => Ok(StatusCode::OK),
+        Ingest::ResultPending => Err(ApiError::service_unavailable(
+            "a receipt arrived before the result of its send",
+        )),
         Ingest::Fenced => Err(ApiError::WebhookSignatureInvalid),
     }
 }

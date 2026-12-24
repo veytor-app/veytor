@@ -10,6 +10,8 @@
 
 pub mod extraction;
 pub mod fast_apply_jobs;
+pub mod offers;
+pub mod resume_jobs;
 pub mod screening;
 pub mod stage_entry;
 mod supervisor;
@@ -301,7 +303,12 @@ pub struct WorkerSettings {
     /// Sends the queued confirmation emails of applications. `None` without an email provider
     /// and a public origin: then they stay queued until their links expire.
     pub confirmation_mail: Option<ConfirmationMail>,
+    /// Sends the queued emails of offers. `None` without an email provider and a public origin:
+    /// then they stay queued.
+    pub offer_mail: Option<ats_core::offers::delivery::Settings>,
     pub webhooks: Option<webhooks::WebhookWorkerSettings>,
+    /// The resume parse and purge jobs. `None` without an LLM gateway: their tasks stay queued.
+    pub resumes: Option<resume_jobs::ResumeSettings>,
     /// When a worker or scheduler that ended starts again.
     pub restart: RestartPolicy,
 }
@@ -330,7 +337,9 @@ impl WorkerSettings {
             stage_entry: None,
             screening: None,
             confirmation_mail: None,
+            offer_mail: None,
             webhooks: None,
+            resumes: None,
             restart: RestartPolicy::default(),
             retention_sweep: retention_sweep_schedule(DEFAULT_RETENTION_SWEEP_SCHEDULE)
                 .expect("the default retention sweep schedule parses"),
@@ -339,13 +348,19 @@ impl WorkerSettings {
 }
 
 /// The connections the started jobs hold while idle: two notification listeners per job's
-/// worker (up to 21 jobs), and an advisory lock and a listener per scheduler of a scheduled job (11).
-pub const IDLE_CONNECTIONS: u32 = 2 * 21 + 2 * 11;
+/// worker (up to 24 jobs), and an advisory lock and a listener per scheduler of a scheduled job (11).
+pub const IDLE_CONNECTIONS: u32 = 2 * 24 + 2 * 11;
 
 /// The size of the workers' own pool: the idle connections, and as many again as the API's
 /// default pool for the tasks that run.
 pub const POOL_CONNECTIONS: u32 =
     IDLE_CONNECTIONS + ats_core::config::DatabaseSettings::DEFAULT_MAX_CONNECTIONS;
+
+// A running resume task holds two connections of the workers' pool. Some stay for the other jobs.
+const _: () = assert!(
+    2 * (resume_jobs::PARSE_CONCURRENCY + resume_jobs::PURGE_CONCURRENCY)
+        < ats_core::config::DatabaseSettings::DEFAULT_MAX_CONNECTIONS as usize
+);
 
 /// The running workers, one per job.
 pub struct Workers {
@@ -364,6 +379,7 @@ pub struct Workers {
     screening: Option<screening::ScreeningJobs>,
     webhook_queue: webhooks::DispatchQueue,
     supervisor: Supervisor,
+    resumes: Option<resume_jobs::ResumeWorkers>,
 }
 
 impl std::fmt::Debug for Workers {
@@ -384,6 +400,8 @@ impl std::fmt::Debug for Workers {
                     PIPELINE_COUNTS_FOLD_JOB,
                     fast_apply_jobs::UPLOAD_SWEEP_JOB,
                     fast_apply_jobs::CONFIRMATION_EMAIL_JOB,
+                    ats_core::queue::PARSE_RESUME_QUEUE,
+                    ats_core::queue::PURGE_AI_DERIVED_QUEUE,
                 ],
             )
             .field("running", &self.supervisor.jobs().len())
@@ -464,6 +482,7 @@ impl Workers {
             .storage
             .clone()
             .map(|store| (store, settings.clock.clone()));
+        let resume_store = (settings.storage.clone(), settings.clock.clone());
         let delete_due_objects = privacy_jobs::delete_due_objects_job(
             pool.clone(),
             settings.storage,
@@ -526,19 +545,51 @@ impl Workers {
             }
             None => None,
         };
+        let digest_keys = settings.digest_keys.clone();
         let screening = match settings.screening {
             Some(settings) => {
-                let jobs = screening::ScreeningJobs::build(workers_pool.clone(), settings).await?;
+                let jobs =
+                    screening::ScreeningJobs::build(workers_pool.clone(), settings, digest_keys)
+                        .await?;
                 jobs.supervise(&mut supervisor);
                 Some(jobs)
             }
             None => None,
         };
+        let resumes = match settings.resumes {
+            Some(resumes) => {
+                let keys = settings.digest_keys.clone();
+                let (store, clock) = resume_store;
+                let jobs_pool = workers_pool.clone();
+                Some(
+                    resume_jobs::ResumeWorkers::build(workers_pool.clone(), move |queue| {
+                        ats_core::resumes::job::ResumeJobs {
+                            pool: jobs_pool,
+                            keys,
+                            gateway: resumes.gateway,
+                            store,
+                            extractor: resumes.extractor,
+                            queue,
+                            clock,
+                            lock_timeout: resumes.lock_timeout,
+                        }
+                    })
+                    .await?,
+                )
+            }
+            None => None,
+        };
+        if let Some(resumes) = &resumes {
+            resumes.supervise(&mut supervisor);
+        }
         if let Some((store, clock)) = upload_sweep {
             fast_apply_jobs::add_upload_sweep(&mut supervisor, pool.clone(), store, clock).await?;
         }
         if let Some(mail) = settings.confirmation_mail {
             fast_apply_jobs::add_confirmation_email(&mut supervisor, pool.clone(), mail).await?;
+        }
+        if let Some(mail) = settings.offer_mail {
+            offers::add(&mut supervisor, pool.clone(), mail).await?;
         }
         let webhook_queue = webhooks::DispatchQueue::build(pool.clone()).await?;
         if let Some(webhooks) = settings.webhooks {
@@ -581,6 +632,7 @@ impl Workers {
             screening,
             webhook_queue,
             supervisor,
+            resumes,
         })
     }
 
@@ -640,6 +692,10 @@ impl Workers {
 
     pub fn screening(&self) -> Option<&screening::ScreeningJobs> {
         self.screening.as_ref()
+    }
+
+    pub fn resumes(&self) -> Option<&resume_jobs::ResumeWorkers> {
+        self.resumes.as_ref()
     }
 
     /// The producer of delivery attempts.

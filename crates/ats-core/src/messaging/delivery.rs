@@ -19,7 +19,7 @@ use super::inbound::{self, Held, Services};
 use super::session::{Digit, SessionStatus};
 use super::{
     ChannelAccount, ChannelKind, MessagingChannel, OutboundBody, OutboundMessage, SendFailure,
-    SendResult, WindowDecision, window,
+    Sent, WindowDecision, window,
 };
 use crate::country_packs::messaging::{MessageKind, fill, placeholders};
 use crate::db::DbError;
@@ -37,6 +37,13 @@ const MAX_ATTEMPTS: i16 = 5;
 const CLAIM: Duration = Duration::from_secs(45);
 /// How long one send may take, inside its claim.
 pub const SEND_DEADLINE: Duration = Duration::from_secs(15);
+/// The pauses before each further try to write a send's result, when the provider may have
+/// accepted the message: a result that stays unwritten repeats the send once the claim expires.
+const RECORD_RETRY_PAUSES: [Duration; 3] = [
+    Duration::from_millis(100),
+    Duration::from_millis(500),
+    Duration::from_secs(2),
+];
 
 /// What a delivery needs besides the database.
 pub struct Settings<'a> {
@@ -115,10 +122,30 @@ pub async fn deliver(
         .await
         .unwrap_or(Err(SendFailure::Retryable));
 
-    let mut tx = TenantTx::begin_guarded(pool, &scope, settings.lock_timeout).await?;
-    let outcome = record(&mut tx, settings, input.message_id, &claimed, result).await?;
-    tx.commit().await?;
-    Ok(outcome)
+    // A retryable failure sends again anyway, so only the other results are worth another try.
+    let mut pauses = RECORD_RETRY_PAUSES
+        .iter()
+        .filter(|_| !matches!(result, Err(SendFailure::Retryable)));
+    loop {
+        let written = async {
+            let mut tx = TenantTx::begin_guarded(pool, &scope, settings.lock_timeout).await?;
+            let outcome = record(
+                &mut tx,
+                settings,
+                input.message_id,
+                &claimed,
+                result.as_ref(),
+            )
+            .await?;
+            tx.commit().await?;
+            Ok::<_, DbError>(outcome)
+        }
+        .await;
+        match (written, pauses.next()) {
+            (Err(_), Some(pause)) => tokio::time::sleep(*pause).await,
+            (written, _) => return written,
+        }
+    }
 }
 
 fn invalid(what: &'static str) -> DbError {
@@ -467,14 +494,14 @@ async fn record(
     settings: &Settings<'_>,
     message: Uuid,
     claimed: &Claimed,
-    result: SendResult,
+    result: Result<&Sent, &SendFailure>,
 ) -> Result<Outcome, DbError> {
     let Some(subject) = sessions::message_subject(tx, message).await? else {
         return Ok(Outcome::Nothing);
     };
     let held = inbound::load(tx, &subject).await?;
     let now = sessions::database_now(tx).await?;
-    let opted_out = result == Err(SendFailure::OptedOut);
+    let opted_out = matches!(result, Err(SendFailure::OptedOut));
     // The provider's opt-out holds whoever owns the claim by now (ADR 0018 A4).
     if opted_out && let Some(hash) = claimed.address_hash {
         sessions::lock_address(tx, &hash).await?;
@@ -503,7 +530,7 @@ async fn record(
             if !owned {
                 return Ok(Outcome::Nothing);
             }
-            if failure == SendFailure::Retryable && row.attempts < MAX_ATTEMPTS {
+            if *failure == SendFailure::Retryable && row.attempts < MAX_ATTEMPTS {
                 sessions::set_delivery(tx, held.unit, message, "pending", None, None).await?;
                 return Ok(Outcome::Retry);
             }

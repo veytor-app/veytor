@@ -87,6 +87,7 @@ impl World {
             delivery: &self.queue,
             turns: &self.turns,
             page_key: &self.fixture.page_key,
+            resumes: ats_core::testing::resumes::unread_hooks(),
         }
     }
 
@@ -217,6 +218,39 @@ impl World {
              WHERE id = '{message}'"
         ))
         .await
+    }
+
+    /// The next write of the `status` of a message fails, once. A sequence counts the tries:
+    /// a rollback does not take it back.
+    async fn fail_one_write(&self, status: &str) {
+        for sql in [
+            "CREATE SEQUENCE one_failure",
+            "CREATE FUNCTION fail_once() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS
+             $$ BEGIN IF nextval('one_failure') = 1 THEN RAISE 'injected'; END IF; RETURN NEW; END $$",
+            &format!(
+                "CREATE TRIGGER fail_once BEFORE UPDATE ON messaging_messages FOR EACH ROW
+                 WHEN (NEW.delivery_status = '{status}') EXECUTE FUNCTION fail_once()"
+            ),
+        ] {
+            self.fixture.run(sql).await;
+        }
+    }
+
+    /// The reply deadline is at least 23 hours away.
+    async fn deadline_was_moved(&self) -> bool {
+        self.fixture
+            .count(
+                "SELECT count(*) FROM messaging_sessions
+                 WHERE reply_due_at > now() + interval '23 hours'",
+            )
+            .await
+            == 1
+    }
+
+    async fn deadline_is_close(&self) {
+        self.fixture
+            .run("UPDATE messaging_sessions SET reply_due_at = now() + interval '5 seconds'")
+            .await;
     }
 
     async fn openings(&self) -> i64 {
@@ -936,4 +970,58 @@ async fn a_suppressed_opening_ends_the_session_as_opted_out() {
         .start(&world.queue, application, ChannelKind::Email, false)
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn a_result_write_that_fails_after_an_accepted_send_is_tried_again() {
+    let world = World::start(ChannelKind::Sms).await;
+    world.fail_one_write("sent").await;
+
+    assert_eq!(world.deliver(world.opening).await, Outcome::Sent);
+
+    assert_eq!(world.channel.sends().len(), 1);
+    assert_eq!(world.message(world.opening).await, "sent:1");
+    assert_eq!(world.status().await, "awaiting_consent");
+}
+
+/// An answer the provider accepted and Veytor could not read ends the message `failed`; the
+/// write of that result is tried again too.
+#[tokio::test]
+async fn a_result_write_that_fails_after_an_unreadable_answer_is_tried_again() {
+    let world = World::start(ChannelKind::Sms).await;
+    world.fail_one_write("failed").await;
+    let unreadable = SendFailure::Permanent {
+        code: "answer_unreadable",
+    };
+    world.channel.fail_next(1, unreadable);
+
+    assert_eq!(world.deliver(world.opening).await, Outcome::Failed);
+
+    assert_eq!(world.message(world.opening).await, "failed:send_failed:1");
+}
+
+#[tokio::test]
+async fn an_answer_held_just_before_the_deadline_moves_it() {
+    let world = World::start(ChannelKind::Sms).await;
+    world.choose().await;
+    let question = world.newest("question").await;
+    world.in_flight(question, "1 minute").await;
+    world.deadline_is_close().await;
+
+    let answer = stored_id(world.reply("SM.answer", "Because.", None).await);
+
+    assert_eq!(world.stored(answer).await, "answer false true");
+    assert!(world.deadline_was_moved().await);
+}
+
+#[tokio::test]
+async fn an_invalid_choice_just_before_the_deadline_moves_it_for_the_reprompt() {
+    let world = World::start(ChannelKind::Sms).await;
+    assert_eq!(world.deliver(world.opening).await, Outcome::Sent);
+    world.deadline_is_close().await;
+
+    world.reply("SM.what", "what?", None).await;
+
+    assert_eq!(world.openings().await, 2);
+    assert!(world.deadline_was_moved().await);
 }

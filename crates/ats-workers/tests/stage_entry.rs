@@ -9,10 +9,17 @@ use ats_core::email::{
     BoxFuture, EmailError, EmailSender, OutboundEmail, RecordingEmailSender, SentEmail,
 };
 use ats_core::ids::{ApplicationId, JobId, PipelineStageId};
-use ats_core::pipeline::{applications, automations::STAGE_ENTRY_JOB, stages};
+use ats_core::pipeline::{
+    applications,
+    automations::{STAGE_ENTRY_JOB, StageEntryInput, StageEntryQueue},
+    stages,
+};
 use ats_core::repo::{self, candidates::CreatedBy};
 use ats_core::testing::{self, TestDatabase};
-use ats_workers::{WorkerSettings, Workers, stage_entry::StageEntrySettings};
+use ats_workers::{
+    WorkerSettings, Workers,
+    stage_entry::{StageEntryJob, StageEntrySettings},
+};
 use sqlx::postgres::PgListener;
 use uuid::Uuid;
 
@@ -258,4 +265,48 @@ async fn deliver_transition(maximum: bool) {
     .unwrap();
     assert_eq!(completed, 1);
     workers.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_batch_enqueue_creates_one_job_per_transition_with_the_execution_budget() {
+    let database = TestDatabase::create().await;
+    let pool = db::connect(&database.settings()).await.unwrap();
+    db::migrate(&pool).await.unwrap();
+    let job = StageEntryJob::build(
+        pool.clone(),
+        StageEntrySettings {
+            sender: None,
+            clock: Arc::new(ManualClock::new("2026-01-01T00:00:00Z".parse().unwrap())),
+            public_origin: None,
+            lock_timeout: Duration::from_secs(2),
+            send_deadline: Duration::from_secs(30),
+        },
+    )
+    .await
+    .unwrap();
+    let inputs: Vec<_> = (0..3)
+        .map(|_| StageEntryInput {
+            organization_id: Uuid::new_v4(),
+            transition_id: Uuid::new_v4(),
+        })
+        .collect();
+    let mut tx = pool.begin().await.unwrap();
+    job.enqueue_all(&mut tx, &inputs).await.unwrap();
+    tx.commit().await.unwrap();
+
+    let tasks: Vec<(Uuid, Uuid, f64)> = sqlx::query_as(
+        "SELECT (input -> 'step_input' ->> 'transition_id')::uuid, (input ->> 'job_id')::uuid,
+                extract(epoch FROM timeout)::float8
+         FROM underway.task WHERE task_queue_name = $1",
+    )
+    .bind(STAGE_ENTRY_JOB)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let transitions: std::collections::BTreeSet<_> = tasks.iter().map(|task| task.0).collect();
+    let wanted: std::collections::BTreeSet<_> = inputs.iter().map(|i| i.transition_id).collect();
+    assert_eq!(transitions, wanted);
+    let job_runs: std::collections::BTreeSet<_> = tasks.iter().map(|task| task.1).collect();
+    assert_eq!(job_runs.len(), inputs.len());
+    assert!(tasks.iter().all(|task| task.2 > 100.0 * 30.0), "{tasks:?}");
 }
