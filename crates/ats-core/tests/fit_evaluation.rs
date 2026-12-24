@@ -1447,10 +1447,9 @@ mod ranking {
         let mut applications = vec![f.application];
         for (index, skills) in [["Rust"], ["Cobol"]].into_iter().enumerate() {
             let email = format!("p{index}@acme.test");
-            let candidate = testing::insert_candidate(
-                &f.pool, f.org, f.unit, f.owner, "Bia", &email, f.now,
-            )
-            .await;
+            let candidate =
+                testing::insert_candidate(&f.pool, f.org, f.unit, f.owner, "Bia", &email, f.now)
+                    .await;
             let other = Uuid::new_v4();
             f.run(&format!(
                 "INSERT INTO applications

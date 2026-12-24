@@ -301,8 +301,9 @@ pub struct MatchSettings {
     pub weights: MatchWeightsBody,
     #[schema(minimum = 12, maximum = 60)]
     pub recency_window_months: u8,
-    /// Null leaves seniority out of the score.
-    #[serde(default)]
+    /// Null leaves seniority out of the score. The member is required, so that a write without
+    /// it does not clear the level.
+    #[serde(deserialize_with = "Option::deserialize")]
     #[schema(required = true)]
     pub seniority_level: Option<MatchSeniorityLevel>,
 }
@@ -533,55 +534,6 @@ fn review_document() {}
 fn receive_inbound_email() {}
 
 #[utoipa::path(
-    get, path = "/v1/business-units/{business_unit_id}/jobs/{job_id}/match-settings", tag = "jobs",
-    operation_id = "getMatchSettings",
-    description = "Resume matching contract preview. Requires jobs.read.",
-    params(("business_unit_id" = String, Path, format = "uuid"), ("job_id" = String, Path, format = "uuid")),
-    responses(
-        (status = 200, description = "Success.", body = JobMatchSettings),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "Not found.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn get_match_settings() {}
-
-#[utoipa::path(
-    put, path = "/v1/business-units/{business_unit_id}/jobs/{job_id}/match-settings", tag = "jobs",
-    operation_id = "updateMatchSettings",
-    description = "Resume matching contract preview. Requires jobs.manage.",
-    params(("business_unit_id" = String, Path, format = "uuid"), ("job_id" = String, Path, format = "uuid")),
-    request_body = MatchSettings,
-    responses(
-        (status = 200, description = "Success.", body = JobMatchSettings),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "Not found.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Validation failed.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 503, description = "Retryable: service unavailable.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn update_match_settings() {}
-
-#[utoipa::path(
-    get, path = "/v1/business-units/{business_unit_id}/jobs/{job_id}/ranking", tag = "jobs",
-    operation_id = "getJobRanking",
-    description = "Resume matching contract preview. Requires applications.read.",
-    params(("business_unit_id" = String, Path, format = "uuid"), ("job_id" = String, Path, format = "uuid"), ("weights" = Option<String>, Query, description = "Preview weights `overall,recent,seniority`. Stores nothing."), ("stage_id" = Option<String>, Query, format = "uuid"), ("cursor" = Option<String>, Query), ("not_scored_cursor" = Option<String>, Query), ("limit" = Option<i32>, Query, minimum = 1, maximum = 100, description = "50 when absent.")),
-    responses(
-        (status = 200, description = "Success.", body = JobRanking),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "Not found.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Invalid preview weights.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn get_job_ranking() {}
-
-#[utoipa::path(
     get, path = "/v1/business-units/{business_unit_id}/applications/{application_id}/fit", tag = "pipeline",
     operation_id = "getApplicationFit",
     description = "Resume matching contract preview. Requires applications.read.",
@@ -618,9 +570,6 @@ fn evaluate_application_fit() {}
     paths(
         review_document,
         receive_inbound_email,
-        get_match_settings,
-        update_match_settings,
-        get_job_ranking,
         get_application_fit,
         evaluate_application_fit,
     ),

@@ -309,10 +309,6 @@ impl Inputs {
 /// # Errors
 ///
 /// The inner error is the rule of §6.6 the preview weights break against the job's settings.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the transaction, its tenant scope and what each rule reads"
-)]
 pub async fn ranking(
     tx: &mut TenantTx,
     keys: &DigestKeys,
@@ -405,8 +401,7 @@ pub async fn ranking(
     let items = rows
         .iter()
         .map(|row| {
-            let score_halves =
-                u8::try_from(row.try_get::<i32, _>("halves")?).unwrap_or_default();
+            let score_halves = u8::try_from(row.try_get::<i32, _>("halves")?).unwrap_or_default();
             Ok(Ranked {
                 application: row.try_get("application_id")?,
                 candidate: candidate(row)?,
@@ -477,7 +472,9 @@ async fn inputs(
     {
         // An unconfirmed Fast Apply document has no key yet and is excluded by the query.
         if row.try_get::<&str, _>("channel")? == "fast_apply"
-            && row.try_get::<Option<&str>, _>("contact_key_kind")?.is_none()
+            && row
+                .try_get::<Option<&str>, _>("contact_key_kind")?
+                .is_none()
         {
             continue;
         }

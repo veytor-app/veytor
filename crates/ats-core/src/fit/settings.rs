@@ -43,8 +43,7 @@ impl MatchSettings {
     /// The first rule of §6.6 the settings break.
     pub fn validate(&self) -> Result<(), SettingsIssue> {
         let w = self.weights;
-        let sum =
-            u16::from(w.overall_skill) + u16::from(w.recent_skill) + u16::from(w.seniority);
+        let sum = u16::from(w.overall_skill) + u16::from(w.recent_skill) + u16::from(w.seniority);
         if sum != 100 {
             return Err(SettingsIssue::Weights);
         }
@@ -130,8 +129,10 @@ mod tests {
             Ok(())
         );
         for (months, valid) in [(11, false), (12, true), (60, true), (61, false)] {
-            let mut window = MatchSettings::default();
-            window.recency_window_months = months;
+            let window = MatchSettings {
+                recency_window_months: months,
+                ..MatchSettings::default()
+            };
             assert_eq!(window.validate().is_ok(), valid, "{months}");
         }
     }
