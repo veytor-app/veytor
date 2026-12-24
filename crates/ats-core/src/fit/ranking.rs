@@ -1,7 +1,9 @@
 //! The ranked list of a job and its live preview (resume matching spec §§6.8, 7.6). It stores
 //! nothing. One common table expression decides what an application of the job stands at, by the
-//! rule of [`super::read`]. A page reads it in batches, so its cost follows the page; the pending
-//! count and a preview read it over the whole job.
+//! rule of [`super::read`]. The scored rows of a page are read in batches, so their cost follows the
+//! page. The pending count and a preview read it over the whole job, and so does the `not_scored`
+//! list when fewer of its applications than a page holds exist. The resume address check of every
+//! ranking request also reads the whole job.
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
