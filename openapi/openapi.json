@@ -1110,6 +1110,13 @@
               }
             ]
           },
+          "decided_by_name": {
+            "description": "The name of the user or API key that decided, masked as `submitted_by_name` is; `null`\nwhile the approval is pending, and when it is masked or not found.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "decision": {
             "oneOf": [
               {
@@ -1156,6 +1163,13 @@
           "submitted_by": {
             "$ref": "#/components/schemas/CreatedByBody"
           },
+          "submitted_by_name": {
+            "description": "The name of the user or API key that submitted. A user's name passes the unit's PII\nmasking; `null` when it is masked or not found.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "warning_rule_ids": {
             "description": "The `warn` findings the approver saw.",
             "items": {
@@ -1167,10 +1181,12 @@
         "required": [
           "id",
           "submitted_by",
+          "submitted_by_name",
           "submitted_at",
           "headcount",
           "rules_version",
           "warning_rule_ids",
+          "decided_by_name",
           "self_approved"
         ],
         "type": "object"
