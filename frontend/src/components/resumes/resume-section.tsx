@@ -10,6 +10,7 @@ import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { isApiError } from "@/lib/api-client";
+import { candidateDocumentsQueryOptions } from "@/lib/fast-apply";
 import { pipelineKey } from "@/lib/pipeline/api";
 import {
   parseAgain,
@@ -57,13 +58,23 @@ export function ResumeSection({
     mutationFn: (document: string) => parseAgain(unit, candidateId, document),
     onSuccess: refresh,
   });
+  const documents = useQuery({ ...candidateDocumentsQueryOptions(unit, candidateId), enabled: !!applicationId });
+  // An application shows its own resume, as its card's warning does; with none, the candidate's.
+  const own = new Set(
+    documents.data?.items.filter(({ application_id }) => application_id === applicationId).map(({ id }) => id),
+  );
+  const ofApplication = applicationId ? (parses.data?.items.filter((parse) => own.has(parse.document_id)) ?? []) : [];
+  const items = ofApplication.length > 0 ? ofApplication : (parses.data?.items ?? []);
   // Status, failure, and "Parse again" follow the newest parse (the list is newest first). The
-  // viewer opens it when it read a text, otherwise the latest successful one (`latest_parse_id`).
-  const newest = parses.data?.items[0];
+  // viewer and the warnings follow the newest one that read the document: a failed parse counts
+  // when it left warnings.
+  const newest = items[0];
   const read =
-    newest?.status === "succeeded" || newest?.status === "awaiting_consent"
-      ? newest
-      : (parses.data?.items.find(({ id }) => id === parses.data.latest_parse_id) ?? newest);
+    items.find(
+      ({ status, warning_codes }) =>
+        status === "succeeded" || status === "awaiting_consent" || warning_codes.length > 0,
+    ) ?? newest;
+  const failed = parses.isError ? parses : documents.isError ? documents : null;
 
   return (
     <section aria-labelledby="resume-title" data-testid="resume-section" className="flex flex-col gap-3">
@@ -105,15 +116,15 @@ export function ResumeSection({
           {t(uploadErrorKey(upload.error))}
         </p>
       ) : null}
-      {parses.isPending ? (
+      {parses.isPending || (applicationId && documents.isPending) ? (
         <QueryLoading testId="resume-loading" label={t("candidates.resume.loading")} />
-      ) : parses.isError ? (
+      ) : failed ? (
         <QueryError
-          error={parses.error}
+          error={failed.error}
           testId="resume-error"
           message={t("candidates.resume.loadFailed")}
           retryLabel={t("candidates.resume.retry")}
-          onRetry={() => void parses.refetch()}
+          onRetry={() => void failed.refetch()}
         />
       ) : !newest || !read ? (
         <p className="bg-card text-muted-foreground rounded-md border p-4 text-sm" data-testid="resume-empty">
@@ -169,7 +180,7 @@ export function ResumeSection({
           ) : null}
         </div>
       )}
-      {read ? (
+      {read && !failed ? (
         <ResumeViewer
           unit={unit}
           candidateId={candidateId}
