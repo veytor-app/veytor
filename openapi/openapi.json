@@ -10021,6 +10021,10 @@
             "format": "date-time",
             "type": "string"
           },
+          "fit": {
+            "$ref": "#/components/schemas/FitSummary",
+            "description": "The match score. A score never reorders the board."
+          },
           "id": {
             "format": "uuid",
             "type": "string"
@@ -10058,6 +10062,7 @@
           "stage_entered_at",
           "created_at",
           "scorecards",
+          "fit",
           "unconfirmed",
           "confirmed_after_move",
           "authenticity_warning"

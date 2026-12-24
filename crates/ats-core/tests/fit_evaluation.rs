@@ -16,6 +16,7 @@ use ats_core::db;
 use ats_core::fit::job::FitJobs;
 use ats_core::fit::read::{self, Reason, Standing};
 use ats_core::ids::{BusinessUnitId, CandidateId, OrganizationId, UserId};
+use ats_core::privacy::ai_audit::{self, AiAuditFilter};
 use ats_core::privacy::consents::ConsentAction;
 use ats_core::privacy::registry::{self, CandidateRef};
 use ats_core::privacy::requests::RequestedBy;
@@ -380,6 +381,27 @@ async fn an_evaluation_stores_one_score_and_an_audit_row_without_recruiter_text(
     f.evaluate().await;
     assert_eq!(f.fake.embed_requests().len(), 2);
     assert_eq!(f.count("ai_scoring_audit_logs").await, 1);
+}
+
+#[tokio::test]
+async fn an_audit_read_names_a_criterion_until_the_payload_is_erased() {
+    let f = fixture().await;
+    f.ready(&["Rust"]).await;
+    f.evaluate().await;
+    let names = async || -> Vec<String> {
+        let mut tx = testing::tenant_tx(&f.pool, f.org).await;
+        let entries = ai_audit::list(&mut tx, AiAuditFilter::default(), None, 10)
+            .await
+            .expect("list");
+        let criteria = &entries[0].weights.criteria;
+        criteria.iter().map(|c| c.name.clone()).collect()
+    };
+    assert_eq!(names().await, ["Rust", CANARY]);
+    f.run("DELETE FROM ai_audit_payloads").await;
+    assert_eq!(
+        names().await,
+        [1_u128, 2].map(|id| Uuid::from_u128(id).to_string())
+    );
 }
 
 #[tokio::test]

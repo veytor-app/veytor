@@ -194,11 +194,9 @@ pub fn score(
     let recent_skill_sim = per_mille(round_div(recent, 100));
     let seniority_fit = settings.seniority_level.map(|level| {
         let needed = 12 * u64::from(level.min_years());
-        if needed == 0 {
-            1000
-        } else {
-            per_mille(1000 * u64::from(evidence.experience_months) / needed)
-        }
+        (1000 * u64::from(evidence.experience_months))
+            .checked_div(needed)
+            .map_or(1000, per_mille)
     });
     let (fit_raw, score_halves) =
         combine(settings, overall_skill_sim, recent_skill_sim, seniority_fit)?;

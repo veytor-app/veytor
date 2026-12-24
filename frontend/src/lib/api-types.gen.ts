@@ -6935,6 +6935,8 @@ export interface components {
             confirmed_after_move: boolean;
             /** Format: date-time */
             created_at: string;
+            /** @description The match score. A score never reorders the board. */
+            fit: components["schemas"]["FitSummary"];
             /** Format: uuid */
             id: string;
             /** Format: uuid */

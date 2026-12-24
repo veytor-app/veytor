@@ -146,6 +146,12 @@ async fn the_board_and_column_page_keep_timestamp_ties_and_scope_the_cursor() {
         column["items"][1]["scorecards"],
         json!({"requested": 0, "submitted": 0})
     );
+    // No provider and no consent: the card says why it has no score.
+    assert_eq!(
+        column["items"][0]["fit"],
+        json!({"status": "not_scored", "score": null, "score_100": null, "tier": null,
+               "reason": "no_consent"})
+    );
     let cursor = column["next_cursor"].as_str().unwrap();
 
     let read_page = |stage: &str, cursor: &str| {
