@@ -597,3 +597,25 @@ fn live_board_requires_a_cursor_key_before_serving() {
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("PIPELINE_CURSOR_KEY"));
 }
+
+/// Offers spec §7.6: a missing or short `OFFER_LINK_KEY` stops the start, and is never echoed.
+#[test]
+fn a_missing_or_short_offer_link_key_stops_the_start() {
+    let config = |raw: Option<&str>| {
+        ApiConfig::from_lookup(|name| match name {
+            "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
+            "DATABASE_URL" => Some("postgres://localhost/veytor".to_owned()),
+            "PIPELINE_CURSOR_KEY" => Some(ats_core::testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
+            "OFFER_LINK_KEY" => raw.map(str::to_owned),
+            _ => None,
+        })
+    };
+    assert!(config(Some(ats_core::testing::TEST_OFFER_LINK_KEY)).is_ok());
+    for invalid in [None, Some("Q0FOQVJZLXRvby1zaG9ydA")] {
+        let error = config(invalid).unwrap_err();
+        assert!(error.to_string().contains("OFFER_LINK_KEY"), "{error}");
+        if let Some(value) = invalid {
+            assert!(!format!("{error:?}").contains(value));
+        }
+    }
+}
