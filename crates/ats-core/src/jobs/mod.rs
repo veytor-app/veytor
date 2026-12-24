@@ -13,6 +13,7 @@
 pub mod architect;
 pub mod distribution;
 pub mod drafts;
+pub mod feed;
 pub mod guardrail;
 pub mod public;
 #[cfg(feature = "test-support")]

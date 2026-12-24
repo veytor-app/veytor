@@ -156,6 +156,7 @@ impl Fixture {
             },
             source: SubmissionSource::CareerSite,
             source_detail: None,
+            referral_code: None,
             pending_consents: Vec::new(),
         }
     }

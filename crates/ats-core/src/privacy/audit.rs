@@ -708,12 +708,13 @@ pub enum AuditEvent {
         job_id: JobId,
     },
     /// An applicant proved their contact key. `source` is set when this confirmation created the
-    /// application.
+    /// application, and `referral_link_id` with it, `null` unless the source is `referral`.
     ApplicationSubmissionConfirmed {
         application_id: Uuid,
         job_id: JobId,
         confirmed_via: &'static str,
         source: Option<&'static str>,
+        referral_link_id: Option<Uuid>,
     },
     /// An unconfirmed submission was deleted. The reason is a fixed code.
     ApplicationSubmissionDropped {
@@ -1281,6 +1282,7 @@ impl AuditEvent {
                 job_id,
                 confirmed_via,
                 source,
+                referral_link_id,
             } => {
                 let mut details = json!({
                     "application_id": application_id,
@@ -1289,6 +1291,7 @@ impl AuditEvent {
                 });
                 if let Some(source) = source {
                     details["source"] = json!(source);
+                    details["referral_link_id"] = json!(referral_link_id);
                 }
                 details
             }

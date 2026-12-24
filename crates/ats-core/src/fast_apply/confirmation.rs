@@ -15,6 +15,7 @@ use uuid::Uuid;
 
 use crate::ai::Clock;
 use crate::candidates::identity::{Digest, DigestKeys, IdentityValues, identity_mismatch};
+use crate::ids::ReferralLinkId;
 
 pub mod phone;
 use crate::candidates::{self, ValidCandidate};
@@ -169,7 +170,7 @@ FOR UPDATE";
 
 const SUBMISSION: &str = "SELECT job_id, contact_key_digest, submitted_contact, tax_id_digest,
     upload, knockout_flagged, privacy_notice ->> 'locale' AS locale, source, source_detail,
-    pending_consents,
+    referral_link_id, pending_consents,
     (extract(epoch FROM created_at) * 1000000)::bigint AS created_at,
     (extract(epoch FROM confirmed_at) * 1000000)::bigint AS confirmed_at, candidate_id
 FROM application_submissions
@@ -233,6 +234,7 @@ struct Submission {
     locale: NoticeLocale,
     source: SubmissionSource,
     source_detail: Option<String>,
+    referral_link: Option<ReferralLinkId>,
     pending: Vec<PendingConsent>,
     created_at: Timestamp,
     /// When it was confirmed, and for whom.
@@ -281,6 +283,9 @@ async fn read_submission(
         source: SubmissionSource::parse(&source)
             .ok_or_else(|| DbError::Query("a submission holds an unknown source".into()))?,
         source_detail: row.try_get("source_detail")?,
+        referral_link: row
+            .try_get::<Option<Uuid>, _>("referral_link_id")?
+            .map(ReferralLinkId::from_uuid),
         pending: json(&row, "pending_consents")?,
         created_at: from_micros(row.try_get("created_at")?),
         confirmed,
@@ -537,6 +542,7 @@ impl Confirming<'_> {
                         created_by: CreatedBy::Candidate(candidate.id),
                         dispatch: Dispatch::Enqueue,
                         source: submission.source.as_str(),
+                        referral_link: submission.referral_link,
                         trace_id: self.trace_id.clone(),
                         at: now,
                     },
@@ -632,6 +638,8 @@ impl Confirming<'_> {
             .bind(&object_key)
             .execute(tx.conn())
             .await?;
+        // Only the confirmation that creates the application credits a source (§7.7).
+        let credited = kind == SubmissionKind::Initial;
         self.audit(
             tx,
             unit,
@@ -640,7 +648,11 @@ impl Confirming<'_> {
                 application_id: application.as_uuid(),
                 job_id: submission.job,
                 confirmed_via: via(proven.method).as_str(),
-                source: (kind == SubmissionKind::Initial).then(|| submission.source.as_str()),
+                source: credited.then(|| submission.source.as_str()),
+                referral_link_id: submission
+                    .referral_link
+                    .filter(|_| credited)
+                    .map(ReferralLinkId::as_uuid),
             },
             now,
         )
