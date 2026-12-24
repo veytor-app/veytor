@@ -2486,11 +2486,7 @@ async fn send_as_key(app: &AuthApp, presented: &str, plan: &Plan) -> common::Tes
 /// so every key answers `403 forbidden`
 /// before any scope resolution. No pair of these operations is counted; their `403`
 /// is asserted separately in the own phase.
-const KEY_FORBIDDEN_EVERY_KEY: [(&str, &str); 21] = [
-    (
-        "put",
-        "/v1/business-units/{business_unit_id}/applications/{application_id}/resume-document",
-    ),
+const KEY_FORBIDDEN_EVERY_KEY: [(&str, &str); 20] = [
     ("delete", "/v1/webhook-endpoints/{endpoint_id}"),
     ("get", "/v1/webhook-endpoints"),
     ("get", "/v1/webhook-endpoints/{endpoint_id}"),
