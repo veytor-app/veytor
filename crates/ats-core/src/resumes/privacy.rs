@@ -65,14 +65,21 @@ LEFT JOIN application_submissions s
 WHERE /*tenant*/p.organization_id = $1 AND p.business_unit_id = $2 AND p.candidate_id = $3
 ORDER BY p.created_at, p.id";
 
-/// A receipt says nothing of the message but where it went and what the relay reported.
+/// A receipt says nothing of the message but where it went and what the relay reported. It names
+/// only the documents still stored under the address `$4`, the current email's digest: with no
+/// current email it names none.
 const RECEIPTS: &str = "\
-SELECT id, job_id, candidate_created, document_ids,
-    sender_authentication::text AS sender_authentication,
-    (extract(epoch FROM created_at) * 1000000)::bigint AS created_at
-FROM inbound_email_receipts
-WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
-ORDER BY created_at, id";
+SELECT r.id, r.job_id, r.candidate_created,
+    ARRAY(SELECT d.id FROM candidate_documents d
+          WHERE d.organization_id = r.organization_id AND d.business_unit_id = r.business_unit_id
+            AND d.candidate_id = r.candidate_id AND d.id = ANY(r.document_ids)
+            AND d.sender_key_digest = $4
+          ORDER BY array_position(r.document_ids, d.id)) AS document_ids,
+    r.sender_authentication::text AS sender_authentication,
+    (extract(epoch FROM r.created_at) * 1000000)::bigint AS created_at
+FROM inbound_email_receipts r
+WHERE /*tenant*/r.organization_id = $1 AND r.business_unit_id = $2 AND r.candidate_id = $3
+ORDER BY r.created_at, r.id";
 
 /// The AI audit entries of the candidate's parses, with the address each parse's document came
 /// under.
@@ -142,11 +149,20 @@ async fn refuse_rows(tx: &mut TenantTx, candidate: &CandidateRef) -> Result<(), 
     Ok(())
 }
 
-async fn receipts(tx: &mut TenantTx, candidate: &CandidateRef) -> Result<Value, DbError> {
+async fn receipts(
+    tx: &mut TenantTx,
+    candidate: &CandidateRef,
+    current: &CurrentKeys,
+) -> Result<Value, DbError> {
     let rows = sqlx::query(&tenant_sql(RECEIPTS))
         .bind(tx.organization_id().as_uuid())
         .bind(candidate.business_unit_id.as_uuid())
         .bind(candidate.candidate_id.as_uuid())
+        .bind(
+            current
+                .of_kind(ProofKind::Email)
+                .map(|digest| digest.to_vec()),
+        )
         .fetch_all(tx.conn())
         .await?;
     rows.iter()
@@ -238,7 +254,7 @@ async fn export(
         ("resume_parses".into(), Value::Array(parses)),
         (
             "inbound_email_receipts".into(),
-            receipts(tx, candidate).await?,
+            receipts(tx, candidate, current).await?,
         ),
         ("omitted".into(), omitted),
     ]))

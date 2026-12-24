@@ -1,12 +1,15 @@
 //! Reads a mailed-in message (resume matching spec §7.4, ADR 0016 A7). Pure: no I/O and no log.
 //!
 //! The sender, the `Message-ID` and the relay's report are read from the header block of the
-//! outer message, in its order. MIME structure and attachments come from `mail-parser`, under
-//! budgets that every part counts against, also one the importer ignores.
+//! outer message, in its order. `mail-parser` reads one header block at a time and the MIME
+//! structure is walked here, under budgets that every part counts against, also one the importer
+//! ignores: the crate's whole-message parse limits neither parts nor nesting.
 
-use mail_parser::{
-    Address, HeaderName, HeaderValue, Message, MessageParser, MimeHeaders, PartType,
-};
+use std::borrow::Cow;
+
+use mail_parser::decoders::base64::base64_decode;
+use mail_parser::decoders::quoted_printable::quoted_printable_decode;
+use mail_parser::{Address, HeaderName, HeaderValue, Message, MessageParser, MimeHeaders};
 use sha2::{Digest, Sha256};
 
 use crate::candidates::identity::normalize_email;
@@ -72,6 +75,22 @@ pub struct Inbound {
     pub attachments: Vec<Attachment>,
 }
 
+/// The header block of `entity`, with its empty line, and the body after it. `None` when the
+/// block is longer than the budget.
+fn split_entity(entity: &[u8]) -> Option<(&[u8], &[u8])> {
+    let mut end = 0;
+    for line in entity.split_inclusive(|byte| *byte == b'\n') {
+        end += line.len();
+        if end > MAX_HEADER_BYTES {
+            return None;
+        }
+        if matches!(line, b"\n" | b"\r\n") {
+            break;
+        }
+    }
+    Some(entity.split_at(end))
+}
+
 /// The header fields of the outer message, unfolded, in order. `None` when the block has a bare
 /// carriage return or does not start with a field, so that no two readers can disagree on it.
 fn header_fields(raw: &[u8]) -> Option<Vec<(String, String)>> {
@@ -120,75 +139,169 @@ fn sender(fields: &[(String, String)]) -> Option<(String, Option<String>)> {
     Some((email, mailbox.name.as_deref().map(str::to_owned)))
 }
 
-/// Visits every entity, the message's own parts and those of the messages it carries.
-fn walk(
-    message: &Message<'_>,
-    part: u32,
-    depth: usize,
-    seen: &mut usize,
-    found: &mut Vec<Attachment>,
-) -> Result<(), MessageError> {
-    let part = message
-        .parts
-        .get(part as usize)
-        .ok_or(MessageError::Structure)?;
-    *seen += 1;
-    let header_bytes = part.offset_body.saturating_sub(part.offset_header) as usize;
-    if *seen > MAX_PARTS || depth > MAX_DEPTH || header_bytes > MAX_HEADER_BYTES {
-        return Err(MessageError::Structure);
-    }
-    match &part.body {
-        PartType::Multipart(children) => {
-            for child in children {
-                walk(message, *child, depth + 1, seen, found)?;
+/// The first delimiter line of `boundary` in `body` (RFC 2046 §5.1.1): where it starts, where
+/// it ends, and whether it closes the multipart.
+fn delimiter(body: &[u8], boundary: &str) -> Option<(usize, usize, bool)> {
+    let mut at = 0;
+    for line in body.split_inclusive(|byte| *byte == b'\n') {
+        let end = at + line.len();
+        if let Some(rest) = line
+            .strip_prefix(b"--")
+            .and_then(|rest| rest.strip_prefix(boundary.as_bytes()))
+        {
+            let close = rest.starts_with(b"--");
+            if close || rest.iter().all(u8::is_ascii_whitespace) {
+                return Some((at, end, close));
             }
         }
-        PartType::Message(nested) => walk(nested, 0, depth + 1, seen, found)?,
-        PartType::Binary(bytes) | PartType::InlineBinary(bytes) if !part.is_encoding_problem => {
-            let oversized = bytes.len() as u64 > MAX_RESUME_BYTES;
-            // The size does not decide the kind: an oversized accepted file is refused.
-            let kind = if oversized {
-                ContentKind::detect(bytes).filter(|kind| {
-                    matches!(
-                        kind,
-                        ContentKind::Pdf | ContentKind::Docx | ContentKind::Jpeg | ContentKind::Png
-                    )
-                })
-            } else {
-                content_kind(bytes).ok()
-            };
-            if let Some(kind) = kind {
-                if oversized {
-                    return Err(MessageError::AttachmentTooLarge);
+        at = end;
+    }
+    None
+}
+
+/// The parts of a multipart body, one at a time, so that the part budget stops the scan.
+/// Without a closing delimiter the last part runs to the end.
+fn parts<'a>(body: &'a [u8], boundary: &'a str) -> impl Iterator<Item = &'a [u8]> {
+    let mut rest = delimiter(body, boundary)
+        .filter(|(_, _, close)| !close)
+        .map(|(_, end, _)| &body[end..]);
+    std::iter::from_fn(move || {
+        let current = rest.take()?;
+        let Some((at, end, close)) = delimiter(current, boundary) else {
+            return Some(current);
+        };
+        rest = (!close).then(|| &current[end..]);
+        // The line break before a delimiter belongs to the delimiter.
+        let part = &current[..at];
+        let part = part.strip_suffix(b"\n").unwrap_or(part);
+        Some(part.strip_suffix(b"\r").unwrap_or(part))
+    })
+}
+
+/// The content of a body under its transfer encoding, `None` when it does not decode.
+fn decoded<'a>(body: &'a [u8], encoding: Option<&str>) -> Option<Cow<'a, [u8]>> {
+    let encoding = encoding.unwrap_or_default().trim();
+    if encoding.eq_ignore_ascii_case("base64") {
+        base64_decode(body).map(Cow::Owned)
+    } else if encoding.eq_ignore_ascii_case("quoted-printable") {
+        quoted_printable_decode(body).map(Cow::Owned)
+    } else {
+        Some(Cow::Borrowed(body))
+    }
+}
+
+/// What an entity takes from the one that holds it.
+#[derive(Clone, Copy, Default)]
+struct Holder {
+    /// `multipart/related`: an HTML body and what it shows.
+    related: bool,
+    /// `multipart/digest`: a part with no type is a message.
+    digest: bool,
+}
+
+/// Visits an entity and what it holds, also the messages it carries. Every budget is checked
+/// before the entity is read further, so no message is ever built whole (ADR 0016 A7).
+#[derive(Default)]
+struct Walk {
+    seen: usize,
+    found: Vec<Attachment>,
+}
+
+impl Walk {
+    fn entity(&mut self, entity: &[u8], depth: usize, holder: Holder) -> Result<(), MessageError> {
+        self.seen += 1;
+        if self.seen > MAX_PARTS || depth > MAX_DEPTH {
+            return Err(MessageError::Structure);
+        }
+        let (header, body) = split_entity(entity).ok_or(MessageError::Structure)?;
+        let parsed = MessageParser::new().parse_headers(header);
+        let headers = parsed.as_ref().map(Message::root_part);
+        let content_type = headers.and_then(|part| part.content_type());
+        let (kind, subtype) = match content_type {
+            Some(found) => (found.ctype(), found.subtype().unwrap_or_default()),
+            None if holder.digest => ("message", "rfc822"),
+            None => ("text", "plain"),
+        };
+        let is = |name: &str| kind.eq_ignore_ascii_case(name);
+        let is_subtype = |name: &str| subtype.eq_ignore_ascii_case(name);
+        let encoding = headers.and_then(|part| part.content_transfer_encoding());
+
+        if is("multipart") {
+            if let Some(boundary) = content_type.and_then(|found| found.attribute("boundary")) {
+                let holder = Holder {
+                    related: is_subtype("related"),
+                    digest: is_subtype("digest"),
+                };
+                for part in parts(body, boundary) {
+                    self.entity(part, depth + 1, holder)?;
                 }
-                if found.len() == MAX_ATTACHMENTS {
-                    return Err(MessageError::TooManyAttachments);
-                }
-                found.push(Attachment {
-                    bytes: bytes.to_vec(),
-                    kind,
-                    file_name: part.attachment_name().map(str::to_owned),
+            }
+        } else if is("message") && (is_subtype("rfc822") || is_subtype("global")) {
+            if let Some(nested) = decoded(body, encoding) {
+                self.entity(&nested, depth + 1, Holder::default())?;
+            }
+        } else if !is("text") {
+            // An image the HTML body shows, such as a signature's logo, is not an attachment.
+            let shown = holder.related
+                && is("image")
+                && headers.is_some_and(|part| {
+                    part.content_id().is_some()
+                        && !part
+                            .content_disposition()
+                            .is_some_and(|d| d.ctype().eq_ignore_ascii_case("attachment"))
                 });
+            if !shown && let Some(bytes) = decoded(body, encoding) {
+                let name = headers.and_then(|part| part.attachment_name());
+                self.attachment(bytes.into_owned(), name)?;
             }
         }
-        _ => {}
+        Ok(())
     }
-    Ok(())
+
+    /// Keeps a file of an accepted kind.
+    fn attachment(&mut self, bytes: Vec<u8>, name: Option<&str>) -> Result<(), MessageError> {
+        let oversized = bytes.len() as u64 > MAX_RESUME_BYTES;
+        // The size does not decide the kind: an oversized accepted file is refused.
+        let kind = if oversized {
+            ContentKind::detect(&bytes).filter(|kind| {
+                matches!(
+                    kind,
+                    ContentKind::Pdf | ContentKind::Docx | ContentKind::Jpeg | ContentKind::Png
+                )
+            })
+        } else {
+            content_kind(&bytes).ok()
+        };
+        let Some(kind) = kind else {
+            return Ok(());
+        };
+        if oversized {
+            return Err(MessageError::AttachmentTooLarge);
+        }
+        if self.found.len() == MAX_ATTACHMENTS {
+            return Err(MessageError::TooManyAttachments);
+        }
+        self.found.push(Attachment {
+            bytes,
+            kind,
+            file_name: name.map(str::to_owned),
+        });
+        Ok(())
+    }
 }
 
 /// The sender, the receipt digest and the attachments of `raw`.
 pub fn read(raw: &[u8]) -> Result<Inbound, MessageError> {
-    let fields = header_fields(raw).ok_or(MessageError::From)?;
+    let (header, _) = split_entity(raw).ok_or(MessageError::Structure)?;
+    let fields = header_fields(header).ok_or(MessageError::From)?;
     let (email, name) = sender(&fields).ok_or(MessageError::From)?;
     let id = only(&fields, "message-id")
         .map(|id| id.trim_matches(|c: char| c.is_whitespace() || c == '<' || c == '>'))
         .filter(|id| !id.is_empty())
         .ok_or(MessageError::MessageId)?;
-    let message = MessageParser::new()
-        .parse(raw)
-        .ok_or(MessageError::Structure)?;
-    let mut attachments = Vec::new();
-    walk(&message, 0, 0, &mut 0, &mut attachments)?;
+    let mut walk = Walk::default();
+    walk.entity(raw, 0, Holder::default())?;
+    let attachments = walk.found;
     if attachments.is_empty() {
         return Err(MessageError::NoAttachment);
     }
@@ -313,7 +426,8 @@ fn aligned_pass(tokens: &[Token], domain: &str) -> bool {
 /// `expected`, no other field of that server follows, and it reports an aligned DMARC pass.
 pub fn verify_sender(raw: &[u8], expected: &str) -> Result<VerifiedSender, Unverified> {
     const FIELD: &str = "authentication-results";
-    let fields = header_fields(raw).ok_or(Unverified)?;
+    let (header, _) = split_entity(raw).ok_or(Unverified)?;
+    let fields = header_fields(header).ok_or(Unverified)?;
     let (email, _) = sender(&fields).ok_or(Unverified)?;
     let domain = email.rsplit('@').next().ok_or(Unverified)?;
     let Some(((name, value), below)) = fields.split_first() else {
