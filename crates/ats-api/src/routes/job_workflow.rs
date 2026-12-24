@@ -16,7 +16,6 @@ use std::fmt;
 
 use ats_core::auth::OrgRole;
 use ats_core::auth::permissions::UnitPermission;
-use ats_core::fit::job::request_reevaluation;
 use ats_core::ids::{JobApprovalId, JobId, JobOpeningId};
 use ats_core::jobs::workflow::{self, Approver, Context, Transition, WorkflowError};
 use ats_core::jobs::{JobStatus, openings};
@@ -35,6 +34,7 @@ use crate::auth::{BusinessUnitScope, Principal};
 use crate::error::{ApiError, ApiJson, FieldError, ProblemDetails};
 use crate::request_id::RequestId;
 use crate::routes::auth::trace_id;
+use crate::routes::fit;
 use crate::routes::jobs::{
     ApprovalDecisionName, CreatedByBody, JobBody, SalaryPeriodName, body, created_by_body, job_id,
     require_manage,
@@ -498,7 +498,7 @@ pub async fn approve_job(
     ApiJson(request): ApiJson<ApproveRequest>,
 ) -> Result<Json<JobBody>, ApiError> {
     let id = job_id(&raw_id)?;
-    let queue = state.resume_queue().await?;
+    let queue = fit::reevaluation_queue(&state, &scope, id).await?;
     let mut tx = scope.ctx.tenant_write_committed().await?;
     require_approve(&mut tx, &scope, id).await?;
     let approver = approver(&scope)?;
@@ -514,7 +514,7 @@ pub async fn approve_job(
     .await
     .map_err(conflict)?;
     if done.job.status == JobStatus::Open {
-        request_reevaluation(queue, &mut tx, scope.business_unit.id, id).await?;
+        fit::reevaluate(queue, &mut tx, scope.business_unit.id, id).await?;
     }
     respond(tx, &scope, done, "approve").await
 }
@@ -717,7 +717,7 @@ pub async fn reopen_job_opening(
 ) -> Result<Json<JobBody>, ApiError> {
     let id = job_id(&raw_id)?;
     let opening = opening_id(&raw_opening)?;
-    let queue = state.resume_queue().await?;
+    let queue = fit::reevaluation_queue(&state, &scope, id).await?;
     let mut tx = scope.ctx.tenant_write_committed().await?;
     require_manage(&mut tx, &scope, id).await?;
     let ctx = context(&state, &request_id, &scope);
@@ -725,7 +725,7 @@ pub async fn reopen_job_opening(
         .await
         .map_err(conflict)?;
     if done.job.status == JobStatus::Open {
-        request_reevaluation(queue, &mut tx, scope.business_unit.id, id).await?;
+        fit::reevaluate(queue, &mut tx, scope.business_unit.id, id).await?;
     }
     respond(tx, &scope, done, "opening reopen").await
 }

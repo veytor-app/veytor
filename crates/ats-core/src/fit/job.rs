@@ -136,6 +136,27 @@ impl From<sqlx::Error> for Retry {
     }
 }
 
+/// Whether an application of the job belongs to a candidate with a parsed or parsing resume. A
+/// job with none has nothing to score again, so its change needs no queue.
+pub async fn has_resumes(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    job: JobId,
+) -> Result<bool, DbError> {
+    Ok(sqlx::query_scalar(&tenant_sql(
+        "SELECT EXISTS (SELECT 1 FROM applications a
+         JOIN resume_parses p
+           ON p.organization_id = a.organization_id AND p.business_unit_id = a.business_unit_id
+           AND p.candidate_id = a.candidate_id
+         WHERE /*tenant*/a.organization_id = $1 AND a.business_unit_id = $2 AND a.job_id = $3)",
+    ))
+    .bind(tx.organization_id().as_uuid())
+    .bind(unit.as_uuid())
+    .bind(job.as_uuid())
+    .fetch_one(tx.conn())
+    .await?)
+}
+
 /// Asks, in the transaction that opened the job or changed its criteria, for its applications to
 /// be scored again.
 pub async fn request_reevaluation(
