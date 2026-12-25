@@ -2,6 +2,7 @@
 //! equal the full current-evaluation rule.
 
 use ats_core::ai::EmbeddingSupport;
+use ats_core::db::DbError;
 use ats_core::fit::MatchWeights;
 use ats_core::fit::ranking::{self, RankingQuery, UnscoredReason};
 use ats_core::ids::JobId;
@@ -723,9 +724,8 @@ async fn an_address_that_nothing_checked_ranks_nothing_until_the_task_fills_it()
     );
 }
 
-#[tokio::test]
-async fn a_candidate_whose_address_check_fails_does_not_stop_the_others() {
-    let f = fixture().await;
+/// Two candidates whose resume address nothing has checked. Returns them in the check's order.
+async fn two_unchecked_candidates(f: &Fixture) -> [Uuid; 2] {
     f.document(f.application, Some("ana@acme.test")).await;
     let email = "bia@acme.test";
     let other =
@@ -752,29 +752,168 @@ async fn a_candidate_whose_address_check_fails_does_not_stop_the_others() {
     .await;
     f.run("UPDATE candidate_documents SET under_previous_address = NULL")
         .await;
-    // The batch is ordered by candidate, so the lower ID is checked first.
-    let first = f.candidate.as_uuid().min(other.as_uuid());
+    let mut candidates = [f.candidate.as_uuid(), other.as_uuid()];
+    candidates.sort();
+    candidates
+}
+
+/// Makes the address check fail for the rows that `condition` names.
+async fn refuse_address(f: &Fixture, condition: &str) {
     sqlx::raw_sql(&format!(
         "CREATE FUNCTION refuse_address() RETURNS trigger LANGUAGE plpgsql AS
              $$ BEGIN RAISE EXCEPTION 'refused'; END $$;
          CREATE TRIGGER refuse_address BEFORE UPDATE OF under_previous_address
-             ON candidate_documents FOR EACH ROW WHEN (NEW.candidate_id = '{first}')
+             ON candidate_documents FOR EACH ROW WHEN ({condition})
              EXECUTE FUNCTION refuse_address()"
     ))
     .execute(&f.pool)
     .await
     .unwrap();
+}
+
+async fn unchecked(f: &Fixture) -> i64 {
+    f.count("candidate_documents WHERE under_previous_address IS NULL")
+        .await
+}
+
+/// Holds the candidate's row the way a writer of the candidate does, until it commits.
+async fn lock_candidate(
+    f: &Fixture,
+    candidate: Uuid,
+) -> sqlx::Transaction<'static, sqlx::Postgres> {
+    let mut writer = f.pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+        .execute(&mut *writer)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE candidates SET email = email WHERE id = $1")
+        .bind(candidate)
+        .execute(&mut *writer)
+        .await
+        .unwrap();
+    writer
+}
+
+async fn until_a_lock_waits(f: &Fixture) {
+    while f
+        .count("pg_locks WHERE NOT granted AND pid <> pg_backend_pid()")
+        .await
+        == 0
+    {
+        tokio::task::yield_now().await;
+    }
+}
+
+#[tokio::test]
+async fn failing_candidates_that_fill_a_page_do_not_hold_back_the_next_one() {
+    let f = fixture().await;
+    let [first, _] = two_unchecked_candidates(&f).await;
+    refuse_address(&f, &format!("NEW.candidate_id = '{first}'")).await;
+
+    let filled = record_unchecked_addresses(&f.pool, &f.jobs.keys, 1)
+        .await
+        .expect("the failure is passed");
+
+    assert_eq!(filled, 1);
+    assert_eq!(unchecked(&f).await, 1);
+}
+
+#[tokio::test]
+async fn a_run_stops_at_its_limit() {
+    let f = fixture().await;
+    two_unchecked_candidates(&f).await;
+
+    let filled = record_unchecked_addresses(&f.pool, &f.jobs.keys, 1)
+        .await
+        .expect("fill");
+
+    assert_eq!(filled, 1);
+    assert_eq!(unchecked(&f).await, 1);
+}
+
+#[tokio::test]
+async fn an_address_check_that_fills_no_candidate_is_an_error() {
+    let f = fixture().await;
+    two_unchecked_candidates(&f).await;
+    refuse_address(&f, "true").await;
+
+    record_unchecked_addresses(&f.pool, &f.jobs.keys, 1)
+        .await
+        .expect_err("nothing was filled");
+
+    assert_eq!(unchecked(&f).await, 2);
+}
+
+#[tokio::test]
+async fn an_address_check_that_loses_the_database_ends_with_that_error() {
+    let f = fixture().await;
+    let [first, _] = two_unchecked_candidates(&f).await;
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .connect_with((*f.pool.connect_options()).clone())
+        .await
+        .unwrap();
+    let writer = lock_candidate(&f, first).await;
+
+    // The pool closes while the first check waits, so the second gets no connection.
+    let close = async {
+        until_a_lock_waits(&f).await;
+        let closed = pool.close();
+        writer.commit().await.unwrap();
+        closed.await;
+    };
+    let (run, ()) = tokio::join!(record_unchecked_addresses(&pool, &f.jobs.keys, 10), close);
+
+    assert!(matches!(run, Err(DbError::Unavailable(_))), "{run:?}");
+    assert_eq!(unchecked(&f).await, 1);
+}
+
+#[tokio::test]
+async fn an_address_check_on_a_repeatable_read_database_waits_for_the_candidate() {
+    let f = fixture().await;
+    f.document(f.application, Some("ana@acme.test")).await;
+    f.run("UPDATE candidate_documents SET under_previous_address = NULL")
+        .await;
+    sqlx::raw_sql(
+        "DO $$ BEGIN EXECUTE format(
+             'ALTER ROLE CURRENT_USER IN DATABASE %I SET default_transaction_isolation TO %L',
+             current_database(), 'repeatable read'); END $$",
+    )
+    .execute(&f.pool)
+    .await
+    .unwrap();
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .connect_with((*f.pool.connect_options()).clone())
+        .await
+        .unwrap();
+    let default: String = sqlx::query_scalar("SHOW default_transaction_isolation")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(default, "repeatable read");
+    let writer = lock_candidate(&f, f.candidate.as_uuid()).await;
+
+    let commit = async {
+        until_a_lock_waits(&f).await;
+        writer.commit().await.unwrap();
+    };
+    let (run, ()) = tokio::join!(record_unchecked_addresses(&pool, &f.jobs.keys, 10), commit);
+
+    assert_eq!(run.expect("fill"), 1);
+    assert_eq!(unchecked(&f).await, 0);
+}
+
+#[tokio::test]
+async fn a_candidate_whose_address_check_fails_does_not_stop_the_others() {
+    let f = fixture().await;
+    let [first, _] = two_unchecked_candidates(&f).await;
+    refuse_address(&f, &format!("NEW.candidate_id = '{first}'")).await;
 
     let filled = record_unchecked_addresses(&f.pool, &f.jobs.keys, 10)
         .await
         .expect("the failure is skipped");
 
     assert_eq!(filled, 1);
-    assert_eq!(
-        f.count("candidate_documents WHERE under_previous_address IS NULL")
-            .await,
-        1
-    );
+    assert_eq!(unchecked(&f).await, 1);
 }
 
 #[tokio::test]
