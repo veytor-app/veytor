@@ -244,6 +244,14 @@ FROM candidates
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3"
 );
 
+const GET_MANY: &str = concat!(
+    "SELECT ",
+    columns!(),
+    "
+FROM candidates
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = ANY($3)"
+);
+
 /// [`GET`], locking the row: every change to a candidate locks it first (spec §4, lock order).
 const GET_FOR_UPDATE: &str = concat!(
     "SELECT ",
@@ -331,6 +339,22 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND anonymized_at
   AND (email = $4 OR phone = $5 OR tax_id_digest = ANY($6::bytea[]) OR linkedin_url = $7)
 ORDER BY id";
 
+/// [`CONFLICTS`] for many key sets at once. Each key set reads the holders through the unique
+/// indexes, as one [`CONFLICTS`] does.
+const CONFLICTS_OF: &str = "\
+SELECT k.ordinal, held.id, held.phone, held.tax_id, held.linkedin_url
+FROM unnest($3::uuid[], $4::text[], $5::bytea[], $6::text[])
+     WITH ORDINALITY AS k(except_id, phone, tax_id, linkedin_url, ordinal)
+CROSS JOIN LATERAL (
+    SELECT id, phone = k.phone AS phone, tax_id_digest = k.tax_id AS tax_id,
+           linkedin_url = k.linkedin_url AS linkedin_url
+    FROM candidates
+    WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND anonymized_at IS NULL
+      AND id <> k.except_id
+      AND (phone = k.phone OR tax_id_digest = k.tax_id OR linkedin_url = k.linkedin_url)
+) held
+ORDER BY k.ordinal, held.id";
+
 const COUNTRIES: &str = "\
 SELECT country_code FROM candidates
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND anonymized_at IS NULL
@@ -345,7 +369,9 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2
 
 /// The queries of this module. The REL-01 test runs each of them through this module's
 /// functions and proves they filter on both the organization and the unit.
-pub const UNIT_QUERIES: [&str; 9] = [
+pub const UNIT_QUERIES: [&str; 11] = [
+    GET_MANY,
+    CONFLICTS_OF,
     GET,
     GET_FOR_UPDATE,
     GET_MANY_FOR_UPDATE,
@@ -435,6 +461,22 @@ pub async fn get(
     id: CandidateId,
 ) -> Result<Option<Candidate>, DbError> {
     fetch_one(tx, GET, unit, id).await
+}
+
+/// The candidates of `ids` that are of `unit`, in one statement, in no order and unlocked.
+pub async fn get_many(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    ids: &[Uuid],
+) -> Result<Vec<Candidate>, DbError> {
+    let organization_id = tx.organization_id();
+    let rows = sqlx::query(&tenant_sql(GET_MANY))
+        .bind(organization_id.as_uuid())
+        .bind(unit.as_uuid())
+        .bind(ids)
+        .fetch_all(tx.conn())
+        .await?;
+    rows.into_iter().map(read).collect()
 }
 
 /// [`get`], locking the candidate's row until the transaction ends.
@@ -596,6 +638,62 @@ pub async fn conflicts(
             let held: Option<bool> = row.try_get(key.as_str())?;
             if held == Some(true) {
                 holders.push(KeyHolder { key, candidate_id });
+            }
+        }
+    }
+    Ok(holders)
+}
+
+/// The keys one candidate typed, to find who else holds them.
+pub struct HolderKeys<'a> {
+    pub except: CandidateId,
+    pub phone: Option<&'a str>,
+    pub tax_id_digest: Option<Digest>,
+    pub linkedin_url: Option<&'a str>,
+}
+
+/// [`conflicts`] of each of `sets`, in one statement: entry `n` answers set `n`.
+pub async fn conflicts_of(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    sets: &[HolderKeys<'_>],
+) -> Result<Vec<Vec<KeyHolder>>, DbError> {
+    let mut holders: Vec<Vec<KeyHolder>> = sets.iter().map(|_| Vec::new()).collect();
+    if sets.is_empty() {
+        return Ok(holders);
+    }
+    let organization_id = tx.organization_id();
+    let rows = sqlx::query(&tenant_sql(CONFLICTS_OF))
+        .bind(organization_id.as_uuid())
+        .bind(unit.as_uuid())
+        .bind(
+            sets.iter()
+                .map(|set| set.except.as_uuid())
+                .collect::<Vec<_>>(),
+        )
+        .bind(sets.iter().map(|set| set.phone).collect::<Vec<_>>())
+        .bind(
+            sets.iter()
+                .map(|set| {
+                    set.tax_id_digest
+                        .as_ref()
+                        .map(|digest| digest.as_bytes().to_vec())
+                })
+                .collect::<Vec<_>>(),
+        )
+        .bind(sets.iter().map(|set| set.linkedin_url).collect::<Vec<_>>())
+        .fetch_all(tx.conn())
+        .await?;
+    for row in rows {
+        let set = usize::try_from(row.try_get::<i64, _>("ordinal")? - 1)
+            .ok()
+            .and_then(|set| holders.get_mut(set))
+            .ok_or_else(|| DbError::Query("a key holder answers no key set".into()))?;
+        let candidate_id = CandidateId::from_uuid(row.try_get("id")?);
+        for key in [KeyKind::Phone, KeyKind::TaxId, KeyKind::LinkedinUrl] {
+            let held: Option<bool> = row.try_get(key.as_str())?;
+            if held == Some(true) {
+                set.push(KeyHolder { key, candidate_id });
             }
         }
     }
