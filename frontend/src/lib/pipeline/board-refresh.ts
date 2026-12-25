@@ -2,6 +2,7 @@ import type { QueryClient } from "@tanstack/react-query";
 
 import { isApiError } from "@/lib/api-client";
 import { readAfter, refreshActive } from "@/lib/background-reads";
+import { OFFERS_QUERY_KEY } from "@/lib/offers/api";
 
 import { pipelineKey } from "./api";
 import type { LiveEvent } from "./live";
@@ -73,6 +74,11 @@ export function createBoardRefresh({
         throw error;
       }
     };
+    // An offer changes with its application, but has its own query. Its failure is shown by the
+    // offer section and says nothing about the board, so the pass neither waits for it nor fails.
+    const readOffers = (...key: string[]) => {
+      void refreshActive(client, [...OFFERS_QUERY_KEY, unit, "application", ...key]).catch(() => undefined);
+    };
     try {
       do {
         queued = false;
@@ -90,10 +96,12 @@ export function createBoardRefresh({
         if (data && change?.kind === "candidates_changed") {
           for (const id of data.application_ids) {
             reads.push(read("application", id), read("scorecards", "application", id));
+            readOffers(id);
           }
         } else if (change !== CARDS) {
           // The open drawer follows its own pending score.
           reads.push(read("application"), read("scorecards", "application"));
+          readOffers();
         }
         await Promise.all(reads);
         if (running !== generation) return;

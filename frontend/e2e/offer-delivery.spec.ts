@@ -1,3 +1,5 @@
+import type { Page } from "@playwright/test";
+
 import type { components } from "../src/lib/api-types.gen";
 import { expect, test } from "./support/app-test";
 import { openJob } from "./support/pipeline-job";
@@ -5,6 +7,15 @@ import { OwnerApi } from "./support/team-api";
 import { randomUUID } from "node:crypto";
 
 type Schema = components["schemas"];
+
+/** A screenshot taken while a dialog or the drawer still animates in is faded or clipped. */
+const settled = (page: Page) =>
+  page.evaluate(async () => {
+    const finite = document
+      .getAnimations()
+      .filter((animation) => animation.effect?.getComputedTiming().iterations !== Number.POSITIVE_INFINITY);
+    await Promise.all(finite.map((animation) => animation.finished));
+  });
 
 // The offer itself is synthetic: a contact correction after approval, a 429, a 503 and a missing
 // clipboard cannot all be produced on demand by the live server.
@@ -98,6 +109,7 @@ test("the drawer names a changed contact, a busy server and a link that cannot b
     const warning = page.getByTestId("offer-confirm-contact-changed");
     await expect(warning).toContainText(app.t("offers.confirm.contactChanged"));
     await expect(warning).toContainText(email);
+    await settled(page);
     await page.screenshot({ path: testInfo.outputPath("send-contact-changed.png") });
   });
 
@@ -122,6 +134,8 @@ test("the drawer names a changed contact, a busy server and a link that cannot b
     await expect(page.getByTestId("offer-delivery-contact-changed")).toHaveText(
       app.t("offers.delivery.contactChanged"),
     );
+    await settled(page);
+    await page.getByTestId("offer-delivery-contact-changed").scrollIntoViewIfNeeded();
     await page.screenshot({ path: testInfo.outputPath("delivery-contact-changed.png") });
   });
 
@@ -137,6 +151,7 @@ test("the drawer names a changed contact, a busy server and a link that cannot b
         input.value.slice(input.selectionStart ?? 0, input.selectionEnd ?? 0),
       ),
     ).toBe(`${origin}/offer/open#synthetic`);
+    await settled(page);
     await page.screenshot({ path: testInfo.outputPath("share-copy-failed.png") });
   });
 

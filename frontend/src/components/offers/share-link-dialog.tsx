@@ -7,29 +7,37 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 
+import { ReplacedNotice } from "./offer-display";
+
 /** The one time a shared offer link is shown: closing the dialog drops it (spec §7.16). */
 export function ShareLinkDialog({
   link,
+  replaced,
   close,
   returnFocus,
 }: {
   link: string | undefined;
+  replaced: boolean;
   close: () => void;
   returnFocus: RefObject<HTMLButtonElement | null>;
 }) {
   return (
     <Dialog open={link !== undefined} onOpenChange={(open) => (open ? undefined : close())}>
-      {link === undefined ? null : <ShareLink link={link} close={close} returnFocus={returnFocus} />}
+      {link === undefined ? null : (
+        <ShareLink link={link} replaced={replaced} close={close} returnFocus={returnFocus} />
+      )}
     </Dialog>
   );
 }
 
 function ShareLink({
   link,
+  replaced,
   close,
   returnFocus,
 }: {
   link: string;
+  replaced: boolean;
   close: () => void;
   returnFocus: RefObject<HTMLButtonElement | null>;
 }) {
@@ -70,11 +78,12 @@ function ShareLink({
         className="font-mono text-xs"
         onFocus={(event) => event.target.select()}
       />
+      {replaced ? <ReplacedNotice /> : null}
       <div className="flex flex-wrap items-center justify-end gap-2">
         <span role="status" className="text-muted-foreground mr-auto text-xs" data-testid="offer-share-copy-status">
           {copy === "idle" ? "" : t(`offers.share.${copy}`)}
         </span>
-        <Button data-testid="offer-share-copy" onClick={() => void copyLink()}>
+        <Button data-testid="offer-share-copy" disabled={replaced} onClick={() => void copyLink()}>
           {copy === "copied" ? (
             <Check size={16} strokeWidth={1.75} aria-hidden="true" />
           ) : (
