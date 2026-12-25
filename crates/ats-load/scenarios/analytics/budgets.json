@@ -1,0 +1,11 @@
+{
+  "scenario": "analytics",
+  "max_heap_fetch_percent": 5,
+  "p95_ms": {
+    "executive": 1000,
+    "jobs_funnel": 1000,
+    "sourcing": 1000,
+    "talent_privacy": 1000,
+    "drilldown": 300
+  }
+}
