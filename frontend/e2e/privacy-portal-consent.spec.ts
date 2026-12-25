@@ -306,6 +306,25 @@ test.describe("Privacy portal consent", () => {
     await lostWithdraw();
     await expect(consentError).toContainText(app.t("privacy.consents.unconfirmed"));
     await actOffline(page, lostWithdraw, consentError, app.t("privacy.consents.unconfirmed"));
+    // A decision that succeeds settles it: the next offline withdrawal was never sent.
+    app.monitor.expectFailedRequest(consentUrl);
+    await page.route(
+      consentUrl,
+      async (route) => {
+        await route.fetch();
+        await route.abort("connectionclosed");
+      },
+      { times: 1 },
+    );
+    await lostWithdraw();
+    await expect(consentError).toContainText(app.t("privacy.consents.unconfirmed"));
+    // Reconnecting reads the overview again, which shows the withdrawal the server applied.
+    await page.context().setOffline(true);
+    await page.context().setOffline(false);
+    const grantAgain = aiCard.getByTestId("consent-grant-ai_scoring");
+    expect(await answerTo(page, "PUT", consentUrl, () => grantAgain.click())).toBe(200);
+    await expect(aiCard.getByTestId("consent-status-ai_scoring")).toHaveText(app.t("privacy.consents.status.active"));
+    await actOffline(page, lostWithdraw, consentError, app.t("errors.notSent"));
     const withdraw = page.waitForRequest((candidate) => candidate.url() === consentUrl);
     expect(
       await answerTo(page, "PUT", consentUrl, () => aiCard.getByTestId("consent-withdraw-ai_scoring").click()),

@@ -35,6 +35,11 @@ import { PhoneReceipts } from "./phone-receipts";
 import { MONO_CLASSES, USER_CONTENT, useFormatDate } from "./portal-format";
 import { useLeavePortal } from "./use-leave-portal";
 
+const decisionWrites = (): Record<ConsentDecisionAction, ReturnType<typeof onlineWrites>> => ({
+  grant: onlineWrites(isCandidateWriteOutcomeUnknown),
+  withdraw: onlineWrites(isCandidateWriteOutcomeUnknown),
+});
+
 /**
  * One consent purpose in the portal (spec §7.4, §9 S4 AC 2): its notice, its status, and one
  * action. Granting sends the version and hash of the notice shown here; withdrawing is one click
@@ -63,15 +68,14 @@ export function ConsentCard({
   const queryClient = useQueryClient();
   const leavePortal = useLeavePortal(organizationSlug);
   const grants = useContext(PhoneReceipts);
-  // A decision whose answer was lost stays unknown, whatever a later offline attempt does.
-  const [writes] = useState<Record<ConsentDecisionAction, ReturnType<typeof onlineWrites>>>(() => ({
-    grant: onlineWrites(isCandidateWriteOutcomeUnknown),
-    withdraw: onlineWrites(isCandidateWriteOutcomeUnknown),
-  }));
+  // A decision whose answer was lost stays unknown, whatever a later offline attempt does,
+  // until a decision succeeds: that settles the state of the consent.
+  const [writes, setWrites] = useState(decisionWrites);
   const mutation = useMutation({
     mutationFn: (action: ConsentDecisionAction) =>
       writes[action](() => decideConsent(purpose, action, notice, sessionReference)),
     onSuccess: async (result, action) => {
+      setWrites(decisionWrites());
       if (phone) {
         const receipt = result.receipt;
         grants?.record(
