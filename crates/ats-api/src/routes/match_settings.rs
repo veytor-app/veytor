@@ -55,7 +55,17 @@ fn refused(issue: SettingsIssue) -> ApiError {
     )])
 }
 
-fn settings_body(stored: MatchSettings) -> Result<JobMatchSettings, ApiError> {
+/// The settings as an audit entry states them.
+fn audited(settings: MatchSettings, visible: bool) -> Result<serde_json::Value, ApiError> {
+    let mut body: MatchSettingsBody = wire(settings)?;
+    body.candidate_explanation_visible = Some(visible);
+    wire(body)
+}
+
+fn settings_body(
+    stored: MatchSettings,
+    candidate_explanation_visible: bool,
+) -> Result<JobMatchSettings, ApiError> {
     Ok(JobMatchSettings {
         weights: weights_body(stored.weights),
         recency_window_months: stored.recency_window_months,
@@ -73,8 +83,7 @@ fn settings_body(stored: MatchSettings) -> Result<JobMatchSettings, ApiError> {
                 })
             })
             .collect::<Result<_, ApiError>>()?,
-        // The explanation layer adds the setting; until then nothing is shown to a candidate.
-        candidate_explanation_visible: false,
+        candidate_explanation_visible,
     })
 }
 
@@ -108,15 +117,18 @@ pub async fn get_match_settings(
     let stored = settings::stored(&mut tx, unit, id)
         .await?
         .ok_or(ApiError::NotFound)?;
+    let visible = settings::candidate_visible(&mut tx, unit, id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
     scope.ctx.require_in(unit, UnitPermission::JobsRead)?;
     tx.commit().await?;
-    Ok(Json(settings_body(stored)?))
+    Ok(Json(settings_body(stored, visible)?))
 }
 
 #[utoipa::path(
     put, path = "/v1/business-units/{business_unit_id}/jobs/{job_id}/match-settings", tag = "jobs",
     operation_id = "updateMatchSettings",
-    description = "Replace the job's match settings. A change scores its applications again. Requires jobs.manage.",
+    description = "Replace the job's match settings. A change to the scoring settings scores its applications again; candidate_explanation_visible alone does not, and stays as stored when left out. Requires jobs.manage.",
     params(("business_unit_id" = String, Path, format = "uuid"), ("job_id" = String, Path, format = "uuid")),
     request_body = MatchSettingsBody,
     responses(
@@ -190,9 +202,18 @@ pub async fn update_match_settings(
     let old = settings::stored(&mut tx, unit, id)
         .await?
         .ok_or(ApiError::NotFound)?;
+    let was_visible = settings::candidate_visible(&mut tx, unit, id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    let visible = request.candidate_explanation_visible.unwrap_or(was_visible);
     if old != new {
         settings::save(&mut tx, unit, id, &new).await?;
         fit::reevaluate(queue, &mut tx, unit, id).await?;
+    }
+    if visible != was_visible {
+        settings::set_candidate_visible(&mut tx, unit, id, visible).await?;
+    }
+    if old != new || visible != was_visible {
         repo::audit_logs::append(
             &mut tx,
             &NewAuditEntry {
@@ -201,8 +222,8 @@ pub async fn update_match_settings(
                 subject: Subject::Job(id),
                 event: AuditEvent::JobMatchSettingsUpdated {
                     job_id: id,
-                    old: wire(old)?,
-                    new: wire(new)?,
+                    old: audited(old, was_visible)?,
+                    new: audited(new, visible)?,
                 },
                 trace_id: TraceId::parse(trace_id(&request_id)),
                 occurred_at: checked.now,
@@ -211,7 +232,7 @@ pub async fn update_match_settings(
         .await?;
     }
     tx.commit().await?;
-    Ok(Json(settings_body(new)?))
+    Ok(Json(settings_body(new, visible)?))
 }
 
 #[derive(Deserialize)]
@@ -360,6 +381,7 @@ fn ranking_body(
             weights: weights_body(settings.weights),
             recency_window_months: settings.recency_window_months,
             seniority_level: settings.seniority_level.map(wire).transpose()?,
+            candidate_explanation_visible: None,
         },
         preview,
         items: ranked

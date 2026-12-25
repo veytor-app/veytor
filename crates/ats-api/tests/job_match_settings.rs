@@ -357,6 +357,106 @@ async fn a_save_scores_the_job_again_from_the_stored_vectors() {
     assert_eq!(f.fake.embed_requests().len(), requests);
 }
 
+#[tokio::test]
+async fn candidate_visibility_is_stored_kept_when_left_out_and_recorded() {
+    let org = Org::new("ms-f").await;
+    let mut body = settings(50, 30, 20, json!("senior"));
+    org.call("PUT", "match-settings", Some(body.clone())).await;
+
+    body["candidate_explanation_visible"] = json!(true);
+    for _ in 0..2 {
+        let saved = org.call("PUT", "match-settings", Some(body.clone())).await;
+        assert_eq!(saved.status, 200, "{}", saved.text);
+        assert_eq!(saved.json()["candidate_explanation_visible"], true);
+    }
+    // Only the first of the two changed something.
+    assert_eq!(org.saves().await, 2);
+
+    // A client that does not know the setting, or sends null, never turns it off.
+    for left_out in [None, Some(Value::Null)] {
+        let mut kept = settings(60, 40, 0, Value::Null);
+        if let Some(null) = left_out {
+            kept["candidate_explanation_visible"] = null;
+        }
+        let saved = org.call("PUT", "match-settings", Some(kept)).await;
+        assert_eq!(saved.status, 200, "{}", saved.text);
+        assert_eq!(saved.json()["candidate_explanation_visible"], true);
+    }
+    let read = org.call("GET", "match-settings", None).await.json();
+    assert_eq!(read["candidate_explanation_visible"], true);
+
+    let audit = testing::snapshot(&org.app.pool, "audit_logs")
+        .await
+        .iter()
+        .map(|row| serde_json::from_str::<Value>(row).unwrap())
+        .filter(|row| row["action"] == "job.match_settings_updated")
+        .map(|row| {
+            let details = &row["details"];
+            (
+                details["old"]["candidate_explanation_visible"].clone(),
+                details["new"]["candidate_explanation_visible"].clone(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert!(audit.contains(&(json!(false), json!(true))), "{audit:?}");
+}
+
+#[tokio::test]
+async fn the_settings_of_another_units_job_are_neither_read_nor_changed() {
+    let org = Org::new("ms-g").await;
+    let other = testing::create_business_unit(&org.app.pool, org.id, "Other").await;
+    let uri = format!("/v1/business-units/{other}/jobs/{}/match-settings", org.job);
+    let mut body = settings(50, 30, 20, Value::Null);
+    body["candidate_explanation_visible"] = json!(true);
+    for (method, body) in [("GET", None), ("PUT", Some(body))] {
+        let refused = call(&org.app.router, method, &uri, &org.owner, body).await;
+        assert_eq!(refused.status, 404, "{method}: {}", refused.text);
+    }
+    let read = org.call("GET", "match-settings", None).await.json();
+    assert_eq!(read["candidate_explanation_visible"], false);
+    assert_eq!(org.saves().await, 0);
+}
+
+#[tokio::test]
+async fn a_change_of_candidate_visibility_alone_scores_nothing_again() {
+    let f = Scored::new().await;
+    let version = "SELECT match_settings_version::bigint FROM jobs WHERE status = 'open'";
+    let before = f.number(version).await;
+    let evaluations = testing::snapshot(&f.app.pool, "application_fit_evaluations").await;
+    let explanations = testing::snapshot(&f.app.pool, "fit_explanations").await;
+    let ai_audits = testing::snapshot(&f.app.pool, "ai_scoring_audit_logs").await;
+
+    let mut body = f.call("GET", "match-settings", None).await;
+    let body = body.as_object_mut().expect("the settings");
+    body.remove("similarity");
+    body.remove("seniority_levels");
+    for visible in [true, false] {
+        body.insert("candidate_explanation_visible".to_owned(), json!(visible));
+        let saved = f
+            .call("PUT", "match-settings", Some(Value::Object(body.clone())))
+            .await;
+        assert_eq!(saved["candidate_explanation_visible"], visible);
+    }
+
+    assert_eq!(f.number(version).await, before);
+    assert_eq!(f.tasks().await.len(), 0);
+    assert_eq!(f.counts().await, (2, 0));
+    assert_eq!(
+        testing::snapshot(&f.app.pool, "application_fit_evaluations").await,
+        evaluations
+    );
+    assert_eq!(
+        testing::snapshot(&f.app.pool, "fit_explanations").await,
+        explanations
+    );
+    assert_eq!(
+        testing::snapshot(&f.app.pool, "ai_scoring_audit_logs").await,
+        ai_audits
+    );
+    let saves = "SELECT count(*) FROM audit_logs WHERE action = 'job.match_settings_updated'";
+    assert_eq!(f.number(saves).await, 2);
+}
+
 /// An open job with two criteria and two applications, each with a consented, parsed resume.
 async fn seed(app: &AuthApp, org: OrganizationId, unit: BusinessUnitId, user: UserId) -> Uuid {
     let now = "2026-12-07T09:00:00Z".parse().unwrap();
