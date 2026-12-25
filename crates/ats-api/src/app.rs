@@ -1155,13 +1155,17 @@ impl PreparedApi {
         shutdown: impl Future<Output = ()> + Send + 'static,
     ) -> Result<(), StartupError> {
         let resumes = match &self.state.llm_gateway {
-            Some(gateway) => Some(ResumeSettings {
-                gateway: gateway.clone(),
-                extractor: Arc::new(SandboxExtractor::of_server(
+            Some(gateway) => {
+                let sandbox = Arc::new(SandboxExtractor::of_server(
                     std::env::current_exe().map_err(StartupError::Executable)?,
-                )),
-                lock_timeout: self.state.lock_timeout,
-            }),
+                ));
+                Some(ResumeSettings {
+                    gateway: gateway.clone(),
+                    extractor: sandbox.clone(),
+                    images: sandbox,
+                    lock_timeout: self.state.lock_timeout,
+                })
+            }
             None => None,
         };
         let settings = WorkerSettings {
@@ -1284,6 +1288,7 @@ async fn served_fake_discards_prompts_and_embeddings() {
         model: config.model.clone(),
         instructions: "fixture".into(),
         content: "brief-canary".into(),
+        image: None,
         schema: serde_json::json!({"type":"object"}),
         max_output_tokens: 500,
     };

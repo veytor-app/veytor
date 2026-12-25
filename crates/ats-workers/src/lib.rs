@@ -583,6 +583,7 @@ impl Workers {
                             gateway: resumes.gateway,
                             store,
                             extractor: resumes.extractor,
+                            images: resumes.images,
                             queue,
                             clock,
                             lock_timeout: resumes.lock_timeout,

@@ -419,6 +419,7 @@ async fn every_started_job_is_supervised_with_its_scheduler() {
         gateway: fake_gateway(Arc::new(FakeProvider::new()), fixture.clock.clone())
             .with_authorization_pool(fixture.pool.clone()),
         extractor: Arc::new(SandboxExtractor::of_server("unused")),
+        images: Arc::new(SandboxExtractor::of_server("unused")),
         lock_timeout: WAIT,
     });
     settings.confirmation_mail = Some(ConfirmationMail::new(
