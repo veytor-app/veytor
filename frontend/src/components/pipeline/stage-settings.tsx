@@ -17,8 +17,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useMe } from "@/lib/access";
 import { useActiveBusinessUnit } from "@/lib/active-business-unit";
 import { isApiError } from "@/lib/api-client";
-import { isCandidateWriteOutcomeUnknown } from "@/lib/candidates";
-import { assertOnline, isNotSent, onlineWrites } from "@/lib/not-sent";
+import { assertOnline, isNotSent } from "@/lib/not-sent";
 import {
   archiveStage,
   createStage,
@@ -76,8 +75,6 @@ function UnitStageSettings({ unit, job, createKey }: { unit: string; job: string
   const [reloading, setReloading] = useState(false);
   const [reloadFailed, setReloadFailed] = useState(false);
   const stages = useQuery(stagesQuery(unit, job));
-  // One per request key: a create whose answer was lost stays unknown while it is offline.
-  const [creates] = useState(() => new Map<string, ReturnType<typeof onlineWrites>>());
   function clearCreate(write: StageCreate) {
     if (readStageCreate(createKey)?.requestKey === write.requestKey) sessionStorage.removeItem(createKey);
     setCreateAttempt(undefined);
@@ -85,15 +82,10 @@ function UnitStageSettings({ unit, job, createKey }: { unit: string; job: string
 
   const mutation = useMutation({
     mutationFn: async (write: StageWrite) => {
-      if ("requestKey" in write) {
-        const create = creates.get(write.requestKey) ?? onlineWrites(isCandidateWriteOutcomeUnknown);
-        creates.set(write.requestKey, create);
-        await create(() => createStage(unit, job, write.name, write.after, write.requestKey));
-        return;
-      }
       assertOnline();
       if ("archive" in write) await archiveStage(unit, job, write.archive);
-      else await updateStage(unit, job, write.id, write.update);
+      else if ("update" in write) await updateStage(unit, job, write.id, write.update);
+      else await createStage(unit, job, write.name, write.after, write.requestKey);
     },
     onMutate: (write) => {
       if ("requestKey" in write && onlineManager.isOnline()) {
