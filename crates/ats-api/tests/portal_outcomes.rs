@@ -70,7 +70,9 @@ async fn link_issuance_gives_up_on_a_locked_candidate_and_keeps_the_connection()
     let mut settings = app.test_db.settings();
     settings.max_connections = 1;
     let pool = ats_core::db::connect(&settings).await.unwrap();
-    let router = common::auth_router(&pool, app.clock.clone(), app.passwords.clone(), Vec::new());
+    // The app's email sender and background tracker on the one connection: issuance runs, and
+    // the test can wait for it.
+    let router = app.router_on(&pool);
     let mut writer = testing::tenant_tx(&app.pool, acme.id).await;
     testing::try_execute(
         &mut writer,
@@ -80,23 +82,26 @@ async fn link_issuance_gives_up_on_a_locked_candidate_and_keeps_the_connection()
     )
     .await
     .expect("lock the candidate for writing");
+    let writer_pid = testing::backend_pid(&mut writer).await;
 
     let body = json!({ "organization_slug": "acme", "email": email });
-    tokio::time::timeout(Duration::from_secs(5), async {
+    tokio::time::timeout(Duration::from_secs(30), async {
         let response = common::send(
             &router,
             portal_request("POST", "/v1/portal/links", None, Some(&body), common::PEER),
         )
         .await;
-        // The public answer is the uniform one; the work gave up in the background.
+        // The public answer is the uniform one; the work goes on in the background.
         assert_eq!(response.status, 202, "{}", response.text);
+        testing::until_someone_waits_on(&app.pool, writer_pid).await;
+        // The candidate stays locked: issuance gives up at its own bound.
         app.background.idle().await;
         // The only connection is back in the pool.
         let ready = common::get(&router, "/readyz").await;
         assert_eq!(ready.status, 200, "{}", ready.text);
     })
     .await
-    .expect("issuance does not wait for the candidate lock");
+    .expect("issuance does not keep its connection past the lock bound");
     assert_eq!(sender.sent().len(), sent_before, "no email was sent");
     assert_eq!(
         rows_of(&app, "portal_links", &id).await,

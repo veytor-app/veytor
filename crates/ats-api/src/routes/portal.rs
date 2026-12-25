@@ -1004,7 +1004,7 @@ fn purpose(raw: &str) -> Result<Purpose, ApiError> {
         (status = 409, description = "Portal Session Changed: the reference belongs to a different session. Notice Changed: the grant names a notice version or hash that is not the current one. Erasure Scheduled: a grant while the candidate's erasure is scheduled behind a legal hold.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 410, description = "Candidate Anonymized: the candidate's personal data was erased.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, description = "Validation Failed: a field is missing, unknown, or of the wrong type.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 503, description = "Service Unavailable: the candidate's record stayed locked by another change, or too many portal requests are in progress. Nothing was done; retry the request.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Service Unavailable. For `service-unavailable` the candidate's record stayed locked by another change, or too many portal requests are in progress: nothing was done; retry the request. For `outcome-unknown` the connection was lost while saving: the decision may be saved. Do not repeat the request blindly; read the current consent state (`GET /v1/portal/me`) and decide again.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn put_portal_consent(
@@ -1064,7 +1064,9 @@ pub async fn put_portal_consent(
         }
         None => None,
     };
-    tx.commit().await?;
+    // A lost acknowledgment leaves the decision saved or not: a repeated grant could undo a
+    // later withdrawal, so this must not invite a retry.
+    tx.commit().await.map_err(ApiError::commit_failed)?;
     if outcome.written {
         tracing::info!(
             event = "portal.consent.changed",
