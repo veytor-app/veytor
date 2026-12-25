@@ -235,6 +235,24 @@ async fn accept_creates_the_application_and_reject_creates_nothing() {
 }
 
 #[tokio::test]
+async fn an_accepted_mailed_photo_is_queued_for_reading() {
+    let f = fixture().await;
+    let relay = f.key("relay", true).await;
+    // The JPEG signature travels as base64.
+    let photo = verified("ana@example.com", "1@x")
+        .replace("application/pdf", "image/jpeg")
+        .replace("cv.pdf\"", "cv.jpg\"\r\nContent-Transfer-Encoding: base64")
+        .replace("%PDF-1.7\n% resume\n", "/9j/4A==");
+    let received = ok(&f.deliver(&relay, Some(&f.job), photo).await);
+
+    ok(&f.review(&received, "accept").await);
+    let queued = f
+        .scalar("SELECT count(*) FROM resume_parses WHERE extractor = 'vision_ocr'")
+        .await;
+    assert_eq!(queued, 1);
+}
+
+#[tokio::test]
 async fn an_application_from_email_stays_readable_after_a_confirmed_resubmission() {
     let f = fixture().await;
     let relay = f.key("relay", true).await;
