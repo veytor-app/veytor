@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 
 import { X } from "lucide-react";
@@ -8,7 +8,7 @@ import { useTranslation } from "react-i18next";
 
 import { USER_CONTENT } from "@/components/jobs/user-content";
 import { stageName } from "@/components/pipeline/labels";
-import { MONO_CLASSES, useFormatDate } from "@/components/privacy/portal-format";
+import { MONO_CLASSES } from "@/components/privacy/portal-format";
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -17,10 +17,14 @@ import {
   type AnalyticsSearch,
   type DrilldownApplication,
   type DrilldownTarget,
+  drilldownKey,
   drilldownQuery,
   formatCount,
+  formatDay,
   isRefused,
+  REFRESH_INTERVAL_MS,
 } from "@/lib/analytics";
+import { refreshActive } from "@/lib/background-reads";
 
 import { analyticsLabel } from "./labels";
 
@@ -51,12 +55,29 @@ export function DrilldownDialog({
   const [measure, setMeasure] = useState(open.measure);
   const { dashboard, widget, bar } = open;
   const query = useInfiniteQuery(drilldownQuery(user, { dashboard, widget, bar, measure }, open.period, search));
-  const data = isRefused(query.error) ? undefined : query.data;
+  // A refused list closes; until then it shows none of the rows it had read.
+  const refused = isRefused(query.error);
+  const data = refused ? undefined : query.data;
   const items = data?.pages.flatMap((page) => page.items) ?? [];
   const total = data?.pages[0]?.total;
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
   const sentinel = useRef<HTMLDivElement>(null);
   const { hasNextPage, isFetching, isError, fetchNextPage } = query;
+
+  useEffect(() => {
+    if (refused) onClose();
+  }, [refused, onClose]);
+
+  // An open list is read again, so an erased candidate does not stay on the screen.
+  const client = useQueryClient();
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible" && !client.isFetching({ queryKey: drilldownKey })) {
+        void refreshActive(client, drilldownKey).catch(() => undefined);
+      }
+    }, REFRESH_INTERVAL_MS);
+    return () => clearInterval(timer);
+  }, [client]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new page observes again, so a short page loads the next one.
   useEffect(() => {
@@ -130,7 +151,7 @@ export function DrilldownDialog({
           {query.isPending ? (
             <QueryLoading testId="analytics-drilldown-loading" label={t("analytics.loading")} />
           ) : null}
-          {query.isError ? (
+          {query.isError && !refused ? (
             <QueryError
               error={query.error}
               testId="analytics-drilldown-error"
@@ -169,8 +190,7 @@ export function DrilldownDialog({
 }
 
 function ApplicationRow({ item }: { item: DrilldownApplication }) {
-  const { t } = useTranslation();
-  const formatDate = useFormatDate();
+  const { t, i18n } = useTranslation();
   const { units, select } = useActiveBusinessUnit();
   const { candidate, current_stage: stage } = item;
   const name = candidate.anonymized
@@ -212,7 +232,8 @@ function ApplicationRow({ item }: { item: DrilldownApplication }) {
         </p>
       </div>
       <time dateTime={item.event_at} className={MONO_CLASSES} {...USER_CONTENT}>
-        {formatDate(item.event_at)}
+        {/* The periods are UTC days, so the row shows the UTC day too. */}
+        {formatDay(i18n.language, item.event_at)}
       </time>
     </li>
   );

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -24,7 +24,7 @@ import {
   readableDashboards,
   type Widget,
 } from "@/lib/analytics";
-import { refreshActive } from "@/lib/background-reads";
+import { readInBackground, refreshActive } from "@/lib/background-reads";
 import { cn } from "@/lib/utils";
 
 import { DrilldownDialog, type OpenDrilldown } from "./drilldown-dialog";
@@ -51,6 +51,18 @@ export function AnalyticsPage({ search, changeSearch }: { search: AnalyticsSearc
     }, REFRESH_INTERVAL_MS);
     return () => clearInterval(timer);
   }, [client]);
+
+  // When access to the shown tab is lost, the page moves on by itself: that first read is
+  // marked too. A layout effect runs before the new tab's query subscribes.
+  const user = me?.user?.id;
+  const shownTab = useRef(tab);
+  useLayoutEffect(() => {
+    const previous = shownTab.current;
+    shownTab.current = tab;
+    if (user && tab && previous && previous !== tab && !readableDashboards(me).includes(previous)) {
+      readInBackground(client, dashboardQuery(user, tab, search));
+    }
+  }, [client, me, user, tab, search]);
 
   if (!me?.user || !tab) return <ForbiddenContent />;
 
@@ -107,6 +119,8 @@ function DashboardView({
   const refused = isRefused(error);
   if (refused && !withheld) setWithheld(true);
   if (withheld && query.isSuccess && !query.isPlaceholderData) setWithheld(false);
+  // The list closes with its dashboard, and does not come back with the next successful read.
+  if (refused && drilling) setDrilling(null);
   useEffect(() => {
     // Nor may what was read before come back from the cache.
     if (refused) client.removeQueries({ queryKey: analyticsKey, type: "inactive" });
@@ -189,7 +203,7 @@ function DashboardView({
           />
         </div>
       ) : null}
-      {drilling && !refused ? (
+      {drilling ? (
         <DrilldownDialog
           user={user}
           open={drilling}
