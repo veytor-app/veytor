@@ -1,5 +1,7 @@
 //! The rules of a job's match settings and their save (resume matching spec §§6.6, 7.5).
 
+use uuid::Uuid;
+
 use super::MatchSettings;
 use crate::db::DbError;
 use crate::ids::{BusinessUnitId, JobId};
@@ -78,6 +80,47 @@ pub async fn save(
     .fetch_optional(tx.conn())
     .await?;
     version.ok_or_else(|| DbError::Query("the locked job is gone".into()))
+}
+
+/// Whether the job's candidates see their evaluation, or `None` when the unit holds no such job.
+pub async fn candidate_visible(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    job: JobId,
+) -> Result<Option<bool>, DbError> {
+    Ok(sqlx::query_scalar(&tenant_sql(
+        "SELECT candidate_explanation_visible FROM jobs
+         WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3",
+    ))
+    .bind(tx.organization_id().as_uuid())
+    .bind(unit.as_uuid())
+    .bind(job.as_uuid())
+    .fetch_optional(tx.conn())
+    .await?)
+}
+
+/// Stores who sees the evaluation. It is no scoring setting, so the settings version stays.
+/// The caller holds the job row.
+pub async fn set_candidate_visible(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    job: JobId,
+    visible: bool,
+) -> Result<(), DbError> {
+    let updated: Option<Uuid> = sqlx::query_scalar(&tenant_sql(
+        "UPDATE jobs SET candidate_explanation_visible = $4
+         WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+         RETURNING id",
+    ))
+    .bind(tx.organization_id().as_uuid())
+    .bind(unit.as_uuid())
+    .bind(job.as_uuid())
+    .bind(visible)
+    .fetch_optional(tx.conn())
+    .await?;
+    updated
+        .map(|_| ())
+        .ok_or_else(|| DbError::Query("the locked job is gone".into()))
 }
 
 /// The stored settings of the job, or `None` when the unit holds no such job.

@@ -432,6 +432,8 @@ pub struct AppState {
     pub lock_timeout: std::time::Duration,
     /// `ANALYTICS_STATEMENT_TIMEOUT_MS`: the ceiling on each analytics statement.
     pub analytics_statement_timeout: std::time::Duration,
+    /// The statement ceiling of a ranking read (resume matching spec §6.8). Not configurable.
+    pub ranking_statement_timeout: std::time::Duration,
     /// The identity digest keys (ADR 0010 section 2), loaded and checked against the database
     /// at startup. Every digest the API computes (a tax ID, a portal credential's binding) comes
     /// from here.
@@ -518,6 +520,7 @@ impl AppState {
             resume_queues: Arc::new(OnceCell::new()),
             lock_timeout: DatabaseSettings::DEFAULT_LOCK_TIMEOUT,
             analytics_statement_timeout: DatabaseSettings::DEFAULT_ANALYTICS_STATEMENT_TIMEOUT,
+            ranking_statement_timeout: crate::routes::match_settings::RANKING_STATEMENT_TIMEOUT,
             email_send_deadline: DEFAULT_EMAIL_SEND_DEADLINE,
             llm_gateway: None,
             account_validators: ats_core::messaging::accounts::AccountValidators::default(),
@@ -703,6 +706,11 @@ impl AppState {
 
     pub fn with_lock_timeout(mut self, lock_timeout: std::time::Duration) -> Self {
         self.lock_timeout = lock_timeout;
+        self
+    }
+
+    pub fn with_ranking_statement_timeout(mut self, limit: std::time::Duration) -> Self {
+        self.ranking_statement_timeout = limit;
         self
     }
 
