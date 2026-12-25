@@ -21,11 +21,11 @@ import type { components } from "@/lib/api-types.gen";
 import { refreshActive } from "@/lib/background-reads";
 import { jobQueryOptions } from "@/lib/jobs/api";
 import {
-  hasActiveComponent,
+  activePreview,
   isRankingUnavailable,
+  type MatchSettings,
   type MatchWeights,
   matchSettingsQuery,
-  previewWeights,
   type RankingView,
   rankingKey,
   rankingQuery,
@@ -76,14 +76,17 @@ function UnitMatches({ unit, job, view, changeView }: Props & { unit: string }) 
   const { t } = useTranslation();
   const me = useMe();
   const [draft, setDraft] = useState<MatchWeights | null>(null);
+  // `undefined` while the panel's level is the stored one.
+  const [level, setLevel] = useState<MatchSettings["seniority_level"] | undefined>(undefined);
+  const [savedAt, setSavedAt] = useState(0);
   // The title's read carries no background mark, so it never runs by itself.
   const details = useQuery({ ...jobQueryOptions(unit, job), refetchOnWindowFocus: false, refetchOnReconnect: false });
   const stages = useQuery(stagesQuery(unit, job));
   const settings = useQuery(matchSettingsQuery(unit, job));
   const settled = useDebounced(draft);
-  const edited = draft && settled ? previewWeights(settled) : undefined;
-  // The API refuses a preview with no active component, and it reads the saved seniority level.
-  const preview = edited && hasActiveComponent(edited, settings.data?.seniority_level ?? null) ? edited : undefined;
+  const storedLevel = settings.data?.seniority_level ?? null;
+  const preview =
+    draft && settled ? activePreview(settled, storedLevel, level === undefined ? storedLevel : level) : undefined;
   // A preview's weights live only in this page, so its pages do too: the URL never holds their cursor.
   const [previewPage, setPreviewPage] = useState<RankingView>({});
   const previewed = previewPage.stage === view.stage ? previewPage : { stage: view.stage };
@@ -97,6 +100,8 @@ function UnitMatches({ unit, job, view, changeView }: Props & { unit: string }) 
   };
   const ranking = useQuery({ ...rankingQuery(unit, job, shown, preview), placeholderData: keepPreviousData });
   const unavailable = isRankingUnavailable(ranking.error);
+  // A table read before the last save shows the old order, so a failed re-read is said.
+  const outdated = ranking.dataUpdatedAt < savedAt;
   usePendingReads(unit, job, !unavailable && (ranking.data?.pending_count ?? 0) > 0);
 
   // A cursor belongs to the order it was read in, so new weights start at the first page.
@@ -104,6 +109,10 @@ function UnitMatches({ unit, job, view, changeView }: Props & { unit: string }) 
     setDraft(weights);
     setPreviewPage({});
     if (view.cursor || view.unscored) changeView({ stage: view.stage });
+  };
+  const changeLevel = (next: MatchSettings["seniority_level"] | undefined) => {
+    setLevel(next);
+    setPreviewPage({});
   };
 
   return (
@@ -153,8 +162,9 @@ function UnitMatches({ unit, job, view, changeView }: Props & { unit: string }) 
             ) : null}
           </div>
           {/* A failed background read keeps the table that is already on the screen. After a
-              `503` nothing reads again by itself, so the error and its retry show above it. */}
-          {ranking.isError && (!ranking.data || unavailable) ? (
+              `503` nothing reads again by itself, and after a save the table is the old one, so
+              the error and its retry show above it. */}
+          {ranking.isError && (!ranking.data || unavailable || outdated) ? (
             <QueryError
               error={ranking.error}
               testId="matches-error"
@@ -197,6 +207,9 @@ function UnitMatches({ unit, job, view, changeView }: Props & { unit: string }) 
             stored={settings.data}
             draft={draft}
             onDraft={changeDraft}
+            level={level}
+            onLevel={changeLevel}
+            onSaved={() => setSavedAt(Date.now())}
             canManage={hasUnitPermission(me, unit, "jobs.manage")}
           />
         )}

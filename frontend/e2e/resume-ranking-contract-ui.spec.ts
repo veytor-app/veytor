@@ -176,8 +176,10 @@ scenario("says why weights with no active component cannot rank", async ({ page,
     if (weights) previews.push(weights);
   });
   await page.getByTestId("match-weight-overall_skill").fill("0");
+  await expect(page.getByTestId("matches-preview")).toBeVisible();
   await page.getByTestId("match-weight-recent_skill").fill("0");
   await page.getByTestId("match-weight-seniority").fill("100");
+  await expect(page.getByTestId("matches-preview")).toHaveCount(0);
   await expect(page.getByTestId("match-no-active-component")).toHaveText(
     translate(appLocale, "jobs.matching.settings.noActiveComponent"),
   );
@@ -190,6 +192,41 @@ scenario("says why weights with no active component cannot rank", async ({ page,
   await expect(page.getByTestId("match-preview-needs-level")).toBeVisible();
   await expect(page.getByTestId("match-settings-save")).toBeEnabled();
   expect(previews).not.toContain("0,0,100");
+});
+
+scenario("previews nothing once the saved level is taken away from seniority alone", async ({ page, appLocale }) => {
+  await openMatches(page, appLocale);
+  await page.getByTestId("match-seniority").click();
+  await page.getByTestId("match-seniority-senior").click();
+  await page.getByTestId("match-settings-save").click();
+  await expect(page.getByTestId("match-settings-saved")).toBeVisible();
+  await page.getByTestId("match-weight-overall_skill").fill("0");
+  await page.getByTestId("match-weight-recent_skill").fill("0");
+  await page.getByTestId("match-weight-seniority").fill("100");
+  await expect(page.getByTestId("matches-preview")).toBeVisible();
+
+  await page.getByTestId("match-seniority").click();
+  await page.getByTestId("match-seniority-none").click();
+  await expect(page.getByTestId("match-no-active-component")).toBeVisible();
+  await expect(page.getByTestId("matches-preview")).toHaveCount(0);
+});
+
+scenario("says that the list could not be read again after a save", async ({ page, appLocale }) => {
+  await openMatches(page, appLocale);
+  let failing = true;
+  await page.route(
+    ({ pathname }) => pathname.endsWith(rankingPath),
+    (route) => (failing ? route.fulfill({ status: 400, json: {} }) : route.fulfill({ json: rankingFixture })),
+  );
+  await page.getByTestId("match-recency").fill("24");
+  await page.getByTestId("match-settings-save").click();
+  await expect(page.getByTestId("match-settings-saved")).toBeVisible();
+  await expect(page.getByTestId("matches-error")).toBeVisible();
+  await expect(page.getByTestId("matches-table")).toBeVisible();
+
+  failing = false;
+  await page.getByTestId("matches-error-retry").click();
+  await expect(page.getByTestId("matches-error")).toHaveCount(0);
 });
 
 scenario("keeps the table when a background read fails", async ({ page, appLocale }) => {

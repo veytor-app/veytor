@@ -43,6 +43,20 @@ export const hasActiveComponent = (weights: MatchWeights, level: MatchSettings["
 export const previewWeights = (weights: MatchWeights) =>
   weightsTotal(weights) === WEIGHT_TOTAL ? weights : normalizeMatchWeights(weights);
 
+/**
+ * The weights to preview, or nothing while they score nothing under the saved level, which the
+ * API reads, or under the level chosen in the panel. Normalizing gives every component some weight,
+ * so the edited weights themselves are judged.
+ */
+export function activePreview(
+  weights: MatchWeights,
+  stored: MatchSettings["seniority_level"],
+  chosen: MatchSettings["seniority_level"],
+): MatchWeights | undefined {
+  const active = hasActiveComponent(weights, stored) && hasActiveComponent(weights, chosen);
+  return active ? previewWeights(weights) : undefined;
+}
+
 const jobPath = (unit: string, job: string) => ({ business_unit_id: unit, job_id: job });
 
 /** Under the pipeline's key, so what changes the board's cards also refreshes these. */
@@ -87,10 +101,12 @@ export function rankingQuery(unit: string, job: string, view: RankingView, previ
         // another page or stage can put names and scores back on screen.
         if (isApiError(error) && [401, 403, 404].includes(error.status)) {
           const queryKey = rankingKey(unit, job);
-          context.client.removeQueries({ queryKey, type: "inactive" });
+          // Cleared before the removal: a view that just changed still shows the previous view's
+          // query as its placeholder, also once that query has left the cache.
           for (const query of context.client.getQueryCache().findAll({ queryKey })) {
             query.setState({ data: undefined });
           }
+          context.client.removeQueries({ queryKey, type: "inactive" });
         }
         throw error;
       }
