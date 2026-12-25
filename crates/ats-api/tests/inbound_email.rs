@@ -843,6 +843,7 @@ async fn exports(f: &Fixture, candidate: &str, email: Option<&str>) -> (Vec<Stri
                 keys: &keys,
                 store: Some(&store),
                 clock: f.app.clock.as_ref(),
+                share_grant: None,
             },
         )
         .await

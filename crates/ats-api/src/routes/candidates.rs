@@ -1379,8 +1379,9 @@ pub async fn update_candidate(
     let controller = repo::business_units::get(&mut tx, unit)
         .await?
         .ok_or(ApiError::NotFound)?;
-    // A code on file is kept as stored, so a change elsewhere never fails on it.
-    let keep_postal_code = request.postal_code.is_none();
+    // A code on file is kept as stored, so a change elsewhere never fails on it. It ends with a
+    // change of country: the same code may name another place there.
+    let postal_code_sent = request.postal_code.is_some();
     let mut valid = validate(
         &state,
         &scope,
@@ -1410,7 +1411,10 @@ pub async fn update_candidate(
             ),
         },
     )?;
-    if keep_postal_code {
+    let in_unit = |country: Option<CountryCode>| {
+        country.or_else(|| CountryCode::parse(&controller.country_code))
+    };
+    if !postal_code_sent && in_unit(valid.country) == in_unit(stored.country) {
         valid.postal_code.clone_from(&stored.postal_code);
     }
     let now = state.clock.now();
@@ -1468,9 +1472,13 @@ pub async fn update_candidate(
         }
         Err(WriteError::Database(error)) => return Err(write_error(error)),
     };
-    // A change of the name or email reaches every open board of the candidate's
-    // jobs as one IDs-only event (spec §7.10). The candidate row is locked.
-    if stored.full_name != valid.full_name || stored.email != valid.email {
+    // A change of the name or a contact reaches every open board of the candidate's
+    // jobs as one IDs-only event (spec §7.10): the phone decides which resumes count for
+    // the card. The candidate row is locked.
+    if stored.full_name != valid.full_name
+        || stored.email != valid.email
+        || stored.phone != valid.phone
+    {
         ats_core::pipeline::events::record_candidates_changed(&mut tx, unit, id)
             .await
             .map_err(write_error)?;

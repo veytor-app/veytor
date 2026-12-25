@@ -382,6 +382,15 @@ async fn a_confirmation_creates_a_candidate_holding_only_the_proven_email() {
         ))
         .await;
     assert_eq!(created, 1);
+    // The public application writes the stored search key with the name and the email.
+    let stale: i64 = fixture
+        .scalar(
+            "SELECT count(*) FROM candidates
+             WHERE public.talvoro_candidate_search_key(full_name, email)
+                 IS DISTINCT FROM search_key",
+        )
+        .await;
+    assert_eq!(stale, 0);
     assert_eq!(fixture.count("applications").await, applications + 1);
     // The public application is counted on the board (ADR 0008 §6).
     let differences: i64 = fixture
@@ -901,6 +910,7 @@ async fn move_application(fixture: &Fixture, application: Uuid, from: Uuid) {
             moved_by: CreatedBy::User(fixture.actor),
             trace_id: None,
             at: now(),
+            candidate_message_provenance: None,
         },
         &fixture.queue,
     )

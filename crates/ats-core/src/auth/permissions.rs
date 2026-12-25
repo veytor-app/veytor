@@ -89,6 +89,8 @@ pub enum UnitPermission {
     /// key: generation spends the unit's budget and publishing is a person's decision
     /// (career site spec §7.1).
     CareerSiteManage,
+    /// Reads the recruiting dashboards of the unit (analytics spec §7.1).
+    AnalyticsRead,
     /// Create and list the caller's own referral links. Never an API key: a referral link
     /// belongs to a person (career site spec §7.1).
     ReferralsCreate,
@@ -155,7 +157,7 @@ impl OrgPermission {
 }
 
 impl UnitPermission {
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 19] = [
         Self::BusinessUnitRead,
         Self::JobsRead,
         Self::JobsManage,
@@ -173,6 +175,7 @@ impl UnitPermission {
         Self::ScreeningRead,
         Self::ScreeningManage,
         Self::CareerSiteManage,
+        Self::AnalyticsRead,
         Self::ReferralsCreate,
     ];
 
@@ -195,6 +198,7 @@ impl UnitPermission {
             Self::ScreeningRead => "screening.read",
             Self::ScreeningManage => "screening.manage",
             Self::CareerSiteManage => "career_site.manage",
+            Self::AnalyticsRead => "analytics.read",
             Self::ReferralsCreate => "referrals.create",
         }
     }
@@ -357,7 +361,7 @@ const fn unit(
 }
 
 /// The role matrix of spec §6.2, one row per permission, in the spec's order.
-pub const MATRIX: [MatrixRow; 34] = [
+pub const MATRIX: [MatrixRow; 35] = [
     org(
         OrgPermission::OrganizationRead,
         &[Owner, Admin, Member],
@@ -433,6 +437,7 @@ pub const MATRIX: [MatrixRow; 34] = [
     unit(UnitPermission::ScreeningRead, &[Recruiter, HiringManager]),
     unit(UnitPermission::ScreeningManage, &[]),
     unit(UnitPermission::CareerSiteManage, &[Recruiter]),
+    unit(UnitPermission::AnalyticsRead, &[Recruiter, HiringManager]),
     unit(
         UnitPermission::ReferralsCreate,
         &[Recruiter, HiringManager, Interviewer],

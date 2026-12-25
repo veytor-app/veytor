@@ -118,6 +118,7 @@ exit 0
 <         "screening.read",
 <         "screening.manage",
 <         "career_site.manage",
+<         "analytics.read",
 <         "referrals.create"
 <       ]
 <     },
@@ -193,6 +194,7 @@ exit 0
 <         "screening.read",
 <         "screening.manage",
 <         "career_site.manage",
+<         "analytics.read",
 <         "referrals.create"
 <       ]
 <     },
@@ -723,6 +725,23 @@ exit 0
 <       "scope": "business_unit"
 <     },
 <     {
+<       "api_key_grants": [
+<         "admin",
+<         "recruiter",
+<         "hiring_manager"
+<       ],
+<       "business_unit_roles": [
+<         "recruiter",
+<         "hiring_manager"
+<       ],
+<       "id": "analytics.read",
+<       "organization_roles": [
+<         "owner",
+<         "admin"
+<       ],
+<       "scope": "business_unit"
+<     },
+<     {
 <       "api_key_grants": [],
 <       "business_unit_roles": [
 <         "recruiter",
@@ -975,6 +994,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <         "scorecards.read_all",
 <         "screening.read",
 <         "career_site.manage",
+<         "analytics.read",
 <         "referrals.create"
 <       ]
 <     },
@@ -1891,6 +1911,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <         "screening.read",
 <         "screening.manage",
 <         "career_site.manage",
+<         "analytics.read",
 <         "referrals.create"
 <       ]
 <     },
@@ -2611,6 +2632,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 < 200 application/json
 < {
 <   "ai_evaluations": [],
+<   "application_fit_evaluations": [],
 <   "application_submissions": [],
 <   "applications": [],
 <   "candidate": {
@@ -2636,6 +2658,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     "privacy_contact_email": null
 <   },
 <   "files": [],
+<   "fit_explanations": [],
 <   "format": "talvoro.candidate-export",
 <   "generated_at": "<timestamp>",
 <   "inbound_email_receipts": [],
@@ -2689,6 +2712,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 < 200 application/json
 < {
 <   "ai_evaluations": [],
+<   "application_fit_evaluations": [],
 <   "application_submissions": [],
 <   "applications": [],
 <   "candidate": {
@@ -2714,6 +2738,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     "privacy_contact_email": null
 <   },
 <   "files": [],
+<   "fit_explanations": [],
 <   "format": "talvoro.candidate-export",
 <   "generated_at": "<timestamp>",
 <   "inbound_email_receipts": [],
@@ -3092,7 +3117,8 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <         "candidates.manage",
 <         "candidates.pii.read",
 <         "interviews.feedback.write",
-<         "screening.read"
+<         "screening.read",
+<         "analytics.read"
 <       ],
 <       "<id-8>": [
 <         "business_unit.read",
@@ -3106,7 +3132,8 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <         "candidates.manage",
 <         "candidates.pii.read",
 <         "interviews.feedback.write",
-<         "screening.read"
+<         "screening.read",
+<         "analytics.read"
 <       ],
 <       "<id-9>": [
 <         "business_unit.read",
@@ -3120,7 +3147,8 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <         "candidates.manage",
 <         "candidates.pii.read",
 <         "interviews.feedback.write",
-<         "screening.read"
+<         "screening.read",
+<         "analytics.read"
 <       ]
 <     },
 <     "organization": [
@@ -3665,6 +3693,13 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "confirmed_after_move": false,
 <   "created_at": "<timestamp>",
 <   "distance": null,
+<   "fit": {
+<     "reason": "no_consent",
+<     "score": null,
+<     "score_100": null,
+<     "status": "not_scored",
+<     "tier": null
+<   },
 <   "history": [
 <     {
 <       "bulk_move_id": null,
@@ -3822,6 +3857,13 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "confirmed_after_move": false,
 <   "created_at": "<timestamp>",
 <   "distance": null,
+<   "fit": {
+<     "reason": "no_consent",
+<     "score": null,
+<     "score_100": null,
+<     "status": "not_scored",
+<     "tier": null
+<   },
 <   "history": [
 <     {
 <       "bulk_move_id": null,
@@ -5706,6 +5748,13 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "confirmed_after_move": false,
 <   "created_at": "<timestamp>",
 <   "distance": null,
+<   "fit": {
+<     "reason": "no_consent",
+<     "score": null,
+<     "score_100": null,
+<     "status": "not_scored",
+<     "tier": null
+<   },
 <   "history": [
 <     {
 <       "bulk_move_id": null,
@@ -5804,4 +5853,55 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <       "turn": 1
 <     }
 <   ]
+< }
+
+## 128. the candidate accepts the offer
+
+> POST /v1/offers/current/accept
+> authorization: Offer <offer-token>
+> {
+>   "agree_to_electronic_signature": true,
+>   "disclosure_sha256": "19621baf36657ce6f7b621ee8abb4d7992fa2a0508013a396d032e5852e4c9db",
+>   "disclosure_version": 1,
+>   "letter_sha256": "93e3727b5f698d11bfb24e492c9a7acbad92c6fe639e8f0160cebb9ebb062595",
+>   "signature_name": "Carla Souza"
+> }
+< 200 application/json
+< {
+<   "answer": {
+<     "answered_at": "<timestamp>",
+<     "signature_name": "Carla Souza",
+<     "status": "accepted"
+<   },
+<   "business_unit_name": "Acme Recruiting",
+<   "disclosure": {
+<     "locale": "pt-BR",
+<     "sha256": "19621baf36657ce6f7b621ee8abb4d7992fa2a0508013a396d032e5852e4c9db",
+<     "text": "Consentimento para assinar eletronicamente\n\nLeia este texto antes de responder à proposta.\n\nEste aviso é fornecido nos termos da lei dos Estados Unidos sobre assinaturas eletrônicas (Electronic Signatures in Global and National Commerce Act, ESIGN, 15 U.S.C. 7001 e seguintes). Ao concordar, você consente em receber esta proposta e os seus registros em formato eletrônico e em assiná-la eletronicamente, e confirma que consegue abri-los e guardá-los nesse formato.\n\nO que isto abrange. A sua concordância vale apenas para esta proposta: a carta e as condições exibidas com ela, a sua resposta e este aviso.\n\nComo você assina. Você assina digitando o seu nome completo, confirmando que concorda em assinar eletronicamente e aceitando a proposta. Registramos o seu nome, a data e a hora, o seu endereço IP, o navegador usado e uma impressão digital (hash) da carta e das condições que você viu.\n\nA sua escolha. Você não é obrigado a assinar eletronicamente. Antes de aceitar, pode pedir à organização que enviou a proposta uma cópia em papel e uma forma de assinar em papel, sem custo. Para retirar a concordância com a assinatura eletrônica antes de assinar, não aceite aqui e avise a organização. Depois de assinar, retirar a concordância não cancela a assinatura já feita.\n\nA sua cópia. Durante 30 dias após a sua resposta, o mesmo link mostra o que você respondeu. Imprima ou salve nesse período. Depois disso, peça uma cópia à organização.\n\nO que você precisa. Um dispositivo com acesso à internet, um navegador atualizado com JavaScript ativado e um meio de salvar ou imprimir uma página.\n\nOs seus dados de contato. Se o seu e-mail ou telefone mudar, avise a organização que enviou a proposta, para que ela consiga falar com você.\n",
+<     "version": 1
+<   },
+<   "expired": false,
+<   "expires_at": "<timestamp>",
+<   "job_title": "Platform Engineer",
+<   "language": "en-US",
+<   "letter": {
+<     "sha256": "93e3727b5f698d11bfb24e492c9a7acbad92c6fe639e8f0160cebb9ebb062595",
+<     "text": "Dear Carla Candidate,\n\nAcme Recruiting is pleased to offer you the position of Platform Engineer at Acme Recruiting.\n\n- Position type: Full-time employee\n- Work location: US-TX, US (On-site)\n- Start date: January 5, 2099\n- Base pay: USD 120,000.00 per year\n\nUnless a written agreement signed by both parties says otherwise, employment is at will.\n\nSincerely,\nAcme Recruiting\n"
+<   },
+<   "notice": {
+<     "privacy_portal_url": "https://ats.veytor.test/privacy/acme"
+<   },
+<   "notified_by_email": true,
+<   "organization_name": "Acme Recruiting",
+<   "status": "accepted",
+<   "terms": {
+<     "additional_terms": "",
+<     "base_salary_cents": 12000000,
+<     "contract_type_label": "Full-time employee",
+<     "currency": "USD",
+<     "salary_period": "year",
+<     "sign_on_bonus_cents": null,
+<     "start_date": "2099-01-05",
+<     "variable_pay_target_cents": null
+<   }
 < }

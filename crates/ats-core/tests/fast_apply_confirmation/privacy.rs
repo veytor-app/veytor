@@ -102,6 +102,7 @@ impl Fixture {
                 keys: &self.keys,
                 store: Some(&store),
                 clock: &self.clock,
+                share_grant: None,
             },
         )
         .await;

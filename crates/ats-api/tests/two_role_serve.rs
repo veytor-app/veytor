@@ -13,8 +13,9 @@ use ats_core::auth::bootstrap::{BootstrapInput, bootstrap};
 use ats_core::auth::password::Argon2Passwords;
 use ats_core::privacy::jobs as privacy;
 use ats_core::queue::{
-    MessageDeliveryInput, OfferEmailInput, PARSE_RESUME_QUEUE, PURGE_AI_DERIVED_QUEUE,
-    ParseResumeInput, PurgeAiDerivedInput, ScreeningTurnInput, StageEntryInput,
+    EVALUATE_FIT_QUEUE, EvaluateFitInput, MessageDeliveryInput, OfferEmailInput,
+    PARSE_RESUME_QUEUE, PURGE_AI_DERIVED_QUEUE, ParseResumeInput, PurgeAiDerivedInput,
+    REEVALUATE_FIT_QUEUE, ReevaluateFitInput, ScreeningTurnInput, StageEntryInput,
 };
 use ats_core::secret::Secret;
 use ats_core::testing::{self, TestDatabase};
@@ -100,6 +101,22 @@ fn queue_inputs() -> BTreeMap<&'static str, Value> {
             })),
         ),
         (
+            EVALUATE_FIT_QUEUE,
+            value(serde_json::to_value(EvaluateFitInput {
+                organization_id: org,
+                business_unit_id: id,
+                application_id: id,
+            })),
+        ),
+        (
+            REEVALUATE_FIT_QUEUE,
+            value(serde_json::to_value(ReevaluateFitInput {
+                organization_id: org,
+                business_unit_id: id,
+                job_id: id,
+            })),
+        ),
+        (
             privacy::DELIVER_NOTICE_JOB,
             value(serde_json::to_value(privacy::DeliverNotice {
                 organization_id: org,
@@ -148,6 +165,7 @@ fn queue_inputs() -> BTreeMap<&'static str, Value> {
         ats_workers::webhooks::RECOVERY_JOB,
         ats_workers::webhooks::RETENTION_JOB,
         "pipeline.stage_entry_recovery",
+        ats_workers::offers::RECOVERY_JOB,
     ] {
         inputs.insert(queue, empty());
     }

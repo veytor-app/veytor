@@ -12,8 +12,6 @@ fn offer_dispatch_operations_are_documented_without_being_served() {
     let doc: Value = serde_json::from_str(&openapi::to_json()).unwrap();
     let served = serde_json::to_value(openapi::served_document()).unwrap();
     for (path, method, status) in [
-        ("/v1/offers/current/accept".to_owned(), "post", "200"),
-        ("/v1/offers/current/decline".to_owned(), "post", "200"),
         ("/v1/offers/current/proof".to_owned(), "get", "200"),
         ("/v1/offers/current/proof/request".to_owned(), "post", "202"),
         ("/v1/offers/current/proof/verify".to_owned(), "post", "200"),
@@ -26,8 +24,14 @@ fn offer_dispatch_operations_are_documented_without_being_served() {
         assert_eq!(operation["x-contract-only"], true, "{method} {path}");
         assert!(served["paths"][&path][method].is_null(), "{method} {path}");
     }
-    let read = &served["paths"]["/v1/offers/current"]["get"];
-    assert!(read["responses"]["200"].is_object(), "{read}");
+    for (path, method) in [
+        ("/v1/offers/current", "get"),
+        ("/v1/offers/current/accept", "post"),
+        ("/v1/offers/current/decline", "post"),
+    ] {
+        let operation = &served["paths"][path][method];
+        assert!(operation["responses"]["200"].is_object(), "{method} {path}");
+    }
     for schema in [
         "OfferState",
         "ExpiredOfferState",

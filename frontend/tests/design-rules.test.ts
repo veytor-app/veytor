@@ -61,6 +61,8 @@ const SIGNAL_ALLOWED_FILES = ["components/shell/app-sidebar.tsx"];
  */
 const SIGNAL_ALLOWED_UTILITIES: Record<string, readonly string[]> = {
   "components/privacy/consent-status-badge.tsx": ["bg-signal-subtle", "text-signal-foreground"],
+  // A high match score and its micro-bar (`BRAND_GUIDELINES.md` §3, `FRONTEND_GUIDELINES.md` §B).
+  "components/matching/fit-badge.tsx": ["bg-signal", "bg-signal-subtle", "text-signal-foreground"],
 };
 
 function isSignalUtility(utility: string): boolean {
@@ -220,6 +222,7 @@ const USER_CONTENT_FILES = [
   "src/components/jobs/jobs-page.tsx",
   "src/components/jobs/user-content.ts",
   "src/components/license/license-page.tsx",
+  "src/components/matching/fit-breakdown.tsx",
   "src/components/mcp/connect-panel.tsx",
   "src/components/mcp/create-key-dialog.tsx",
   "src/components/mcp/keys-section.tsx",
@@ -264,6 +267,8 @@ const USER_CONTENT_FILES = [
   "src/components/privacy/review-request-page.tsx",
   "src/components/referrals/job-referral.tsx",
   "src/components/referrals/referrals-page.tsx",
+  "src/components/resumes/resume-section.tsx",
+  "src/components/resumes/resume-viewer.tsx",
   "src/components/roles/roles-page.tsx",
   "src/components/shell/business-unit-switcher.tsx",
   "src/components/shell/user-menu.tsx",

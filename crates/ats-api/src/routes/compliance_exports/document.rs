@@ -204,8 +204,9 @@ pub struct ComplianceAiAuditEntry {
     /// A keyed digest for comparison only. The verifier cannot recompute it from stored data.
     pub input_digest_comparison_only: String,
     pub payload_digest: String,
-    #[schema(value_type = String, format = "uuid")]
-    pub usage_record_id: Uuid,
+    /// Null on a score computed from stored embeddings.
+    #[schema(required = true, value_type = Option<String>, format = "uuid")]
+    pub usage_record_id: Option<Uuid>,
     #[schema(required = true)]
     pub request_id: Option<String>,
     #[schema(format = "date-time")]
@@ -219,6 +220,11 @@ pub struct ComplianceAiAuditEntry {
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct CriterionWeight {
+    /// The criterion's ID on an entry that records it by ID; null on one that recorded only a
+    /// name.
+    #[schema(value_type = Option<String>, format = "uuid")]
+    pub criterion_id: Option<Uuid>,
+    /// The job's name for the criterion. The ID once the evaluation was erased.
     pub name: String,
     pub weight: u32,
 }

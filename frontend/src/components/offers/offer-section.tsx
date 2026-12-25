@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -13,11 +13,13 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { hasUnitPermission, useMe } from "@/lib/access";
+import { isTranslationKey } from "@/lib/i18n";
 import { jobProfileQueryOptions, jobQueryOptions } from "@/lib/jobs/api";
 import { applicationOffersQuery, createOffer, isLive, type Offer, refreshOffers } from "@/lib/offers/api";
-import { offerErrorKey } from "@/lib/offers/errors";
+import { offerErrorKey, offerErrorWait } from "@/lib/offers/errors";
 
 import { OfferActions } from "./offer-actions";
+import { OfferDeliveries } from "./offer-delivery";
 import { LetterText, OfferStatusBadge, useFormatAmount, useFormatDay } from "./offer-display";
 
 /** The application drawer's Offer section (spec S5 item 1). */
@@ -40,9 +42,8 @@ function Offers({ unit, job, applicationId }: { unit: string; job: string; appli
       <h3 id="offer-section-heading" className="font-display text-sm font-semibold">
         {t("offers.section.title")}
       </h3>
-      {offers.isPending ? (
-        <QueryLoading testId="offer-loading" label={t("offers.loading")} />
-      ) : offers.isError ? (
+      {offers.isPending ? <QueryLoading testId="offer-loading" label={t("offers.loading")} /> : null}
+      {offers.isError ? (
         <QueryError
           error={offers.error}
           testId="offer-load-error"
@@ -50,7 +51,10 @@ function Offers({ unit, job, applicationId }: { unit: string; job: string; appli
           retryLabel={t("offers.retry")}
           onRetry={() => void offers.refetch()}
         />
-      ) : (
+      ) : null}
+      {/* A network or server failure keeps the summary: unmounting it would drop a share link that is shown
+          only once. A refusal empties the query, which removes it with its actions and any open link. */}
+      {offers.data ? (
         <>
           {shown ? (
             <OfferSummary key={shown.id} unit={unit} job={job} offer={shown} />
@@ -63,7 +67,7 @@ function Offers({ unit, job, applicationId }: { unit: string; job: string; appli
             <CreateOffer unit={unit} job={job} applicationId={applicationId} />
           ) : null}
         </>
-      )}
+      ) : null}
     </section>
   );
 }
@@ -77,6 +81,7 @@ function CreateOffer({ unit, job, applicationId }: { unit: string; job: string; 
   const opening = choice ?? open[0]?.id;
   const create = useMutation({
     mutationFn: (id: string) => createOffer(unit, applicationId, id),
+    networkMode: "always",
     onSettled: () => refreshOffers(client),
   });
   if (detail.data && open.length === 0) {
@@ -122,14 +127,14 @@ function CreateOffer({ unit, job, applicationId }: { unit: string; job: string; 
       </div>
       {create.isError ? (
         <p role="alert" data-testid="offer-create-error" className="text-destructive text-sm font-medium">
-          {t(offerErrorKey(create.error, { rejectedStage: true }))}
+          {t(offerErrorKey(create.error, { rejectedStage: true }), offerErrorWait(create.error))}
         </p>
       ) : null}
     </div>
   );
 }
 
-function Term({ id, label, value, mono }: { id: string; label: string; value: string | null; mono?: boolean }) {
+function Term({ id, label, value, mono }: { id: string; label: string; value: ReactNode; mono?: boolean }) {
   const { t } = useTranslation();
   return (
     <div className="flex flex-wrap justify-between gap-x-3 p-3 text-sm">
@@ -161,6 +166,7 @@ function OfferSummary({ unit, job, offer }: { unit: string; job: string; offer: 
           {t("offers.revision", { revision: offer.revision })}
         </span>
       </div>
+      {offer.answer ? <AnswerRecord answer={offer.answer} /> : null}
       <dl className="bg-card divide-y rounded-md border">
         <Term
           id="contract-type"
@@ -224,9 +230,50 @@ function OfferSummary({ unit, job, offer }: { unit: string; job: string; offer: 
           <LetterText text={letter} testId="offer-letter" />
         </details>
       ) : null}
+      <OfferDeliveries offer={offer} />
       <Approvers offer={offer} />
       <OfferActions unit={unit} job={job} offer={offer} />
     </div>
+  );
+}
+
+/** What the candidate answered: the signature of an accept, or the reason and note of a decline. */
+function AnswerRecord({ answer }: { answer: NonNullable<Offer["answer"]> }) {
+  const { t, i18n } = useTranslation();
+  const formatDate = useFormatDateTime();
+  const declined = answer.status === "declined";
+  const reason = `offerPage.reasons.${answer.decline_reason}`;
+  return (
+    <dl className="bg-card divide-y rounded-md border" data-testid="offer-answer-record">
+      {answer.signature_name ? (
+        <Term
+          id="signed-by"
+          label={t("offers.answer.signedBy")}
+          value={<bdi {...USER_CONTENT}>{answer.signature_name}</bdi>}
+        />
+      ) : null}
+      <Term
+        id="answered-at"
+        label={t(declined ? "offers.answer.declinedAt" : "offers.answer.signedAt")}
+        value={formatDate(answer.answered_at)}
+        mono
+      />
+      {answer.decline_reason ? (
+        <Term
+          id="decline-reason"
+          label={t("offers.answer.reason")}
+          value={isTranslationKey(i18n, reason) ? t(reason) : answer.decline_reason}
+        />
+      ) : null}
+      {answer.decline_note ? (
+        <div className="p-3 text-sm">
+          <dt className="text-muted-foreground">{t("offers.answer.note")}</dt>
+          <dd {...USER_CONTENT} className="break-words whitespace-pre-line" data-testid="offer-answer-note">
+            {answer.decline_note}
+          </dd>
+        </div>
+      ) : null}
+    </dl>
   );
 }
 
