@@ -330,6 +330,28 @@ impl Fixture {
         token.cookie_value().to_owned()
     }
 
+    /// Files a human review on the entry and returns the request's ID.
+    async fn file_review(&self, cookie: &str) -> Value {
+        let mut request = portal_request(
+            "POST",
+            "/v1/portal/requests",
+            Some(cookie),
+            Some(&json!({
+                "kind": "human_review",
+                "message": "Please look again.",
+                "ai_audit_entry_id": self.entry,
+            })),
+            &next_peer(),
+        );
+        request.headers_mut().insert(
+            "idempotency-key",
+            Uuid::new_v4().to_string().parse().unwrap(),
+        );
+        let filed = send(&self.router, request).await;
+        assert_eq!(filed.status, 201, "{}", filed.text);
+        filed.json()["id"].clone()
+    }
+
     async fn read(&self, cookie: &str) -> TestResponse {
         portal_call(&self.router, "GET", URI, cookie, None).await
     }
@@ -486,29 +508,32 @@ async fn an_email_link_session_reads_the_explanation_in_plain_language() {
 async fn the_candidates_review_request_is_shown_with_its_status() {
     let f = fixture().await;
     let cookie = f.link().await;
-    let filed = send(&f.router, {
-        let mut request = portal_request(
-            "POST",
-            "/v1/portal/requests",
-            Some(&cookie),
-            Some(&json!({
-                "kind": "human_review",
-                "message": "Please look again.",
-                "ai_audit_entry_id": f.entry,
-            })),
-            &next_peer(),
-        );
-        request.headers_mut().insert(
-            "idempotency-key",
-            Uuid::new_v4().to_string().parse().unwrap(),
-        );
-        request
-    })
-    .await;
-    assert_eq!(filed.status, 201, "{}", filed.text);
+    let filed = f.file_review(&cookie).await;
     let review = &f.list().await["items"][0]["evaluation"]["human_review"];
-    assert_eq!(review["request_id"], filed.json()["id"]);
+    assert_eq!(review["request_id"], filed);
     assert_eq!(review["status"], "open");
+}
+
+/// A staff upload is under no address, so its explanation stays. The request on it is bound to
+/// the key of the session that filed it.
+#[tokio::test]
+async fn a_review_request_filed_under_a_previous_address_is_not_shown() {
+    let f = fixture().await;
+    f.sql("UPDATE candidate_documents SET channel = 'staff_upload', sender_key_digest = NULL")
+        .await;
+    let cookie = f.link().await;
+    let filed = f.file_review(&cookie).await;
+
+    f.correct_email("ana.new@example.com").await;
+    let list = f.list().await;
+    let evaluation = &list["items"][0]["evaluation"];
+    assert!(evaluation.is_object(), "{list}");
+    assert_eq!(evaluation["human_review"], Value::Null, "{list}");
+    assert_eq!(list["status"], "complete", "{list}");
+
+    f.correct_email(EMAIL).await;
+    let review = &f.list().await["items"][0]["evaluation"]["human_review"];
+    assert_eq!(review["request_id"], filed);
 }
 
 #[tokio::test]
