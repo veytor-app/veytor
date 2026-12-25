@@ -34,7 +34,6 @@ fn matching_operations_are_documented_without_being_served() {
     let served = serde_json::to_value(openapi::served_document()).unwrap();
     let unit = "/v1/business-units/{business_unit_id}";
     let candidate = format!("{unit}/candidates/{{candidate_id}}");
-    let application = format!("{unit}/applications/{{application_id}}");
     let job = format!("{unit}/jobs/{{job_id}}");
     for (path, method, status) in [
         (
