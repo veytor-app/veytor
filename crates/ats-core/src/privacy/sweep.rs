@@ -146,6 +146,7 @@ pub(super) async fn sweep_dispatched(
     cutoff: Timestamp,
     now: Timestamp,
 ) -> Result<SweepReport, PrivacyError> {
+    erasure.prepare().await?;
     let scope = TenantScope::new(organization);
     let mut report = SweepReport {
         expired_grants: expire_grants(erasure, &scope, now).await?,

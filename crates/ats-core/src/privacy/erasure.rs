@@ -199,6 +199,14 @@ impl Erasure {
         &self.pool
     }
 
+    /// Builds the job producers of an erasure, once. Building one takes a connection of the
+    /// pool, so every caller does it before it opens the transaction that enqueues.
+    pub async fn prepare(&self) -> Result<(), DbError> {
+        self.deletions().await?;
+        self.purges().await?;
+        Ok(())
+    }
+
     async fn deletions(&self) -> Result<DeleteObjectsJob, DbError> {
         if let Some(job) = self.deletions.lock().expect("deletion job lock").clone() {
             return Ok(job);
