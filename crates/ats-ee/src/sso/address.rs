@@ -95,6 +95,17 @@ mod tests {
             "[ff02::1]:443",
             "[::ffff:127.0.0.1]:443",
             "[::ffff:10.0.0.1]:443",
+            "198.18.0.1:443",
+            "240.0.0.1:443",
+            "192.0.2.1:443",
+            "[::10.0.0.1]:443",
+            "[64:ff9b::a00:1]:443",
+            "[64:ff9b:1::a00:1]:443",
+            "[fec0::1]:443",
+            "[2001::1]:443",
+            "[2001:db8::1]:443",
+            "[2002:a00:1::1]:443",
+            "[3fff::1]:443",
         ] {
             assert!(
                 is_non_public_ip(address(value).ip()),
@@ -104,6 +115,7 @@ mod tests {
         for value in [
             "93.184.216.34:443",
             "[2606:2800:220:1:248:1893:25c8:1946]:443",
+            "[64:ff9b::5db8:d822]:443",
         ] {
             assert!(
                 !is_non_public_ip(address(value).ip()),
@@ -159,6 +171,9 @@ mod tests {
     fn an_ip_literal_is_refused_by_its_range() {
         assert!(literal_refused("127.0.0.1", false));
         assert!(literal_refused("[::ffff:127.0.0.1]", false));
+        assert!(literal_refused("[64:ff9b::a9fe:a9fe]", false));
+        assert!(literal_refused("[fec0::1]", false));
+        assert!(!literal_refused("[64:ff9b::5db8:d822]", false));
         assert!(!literal_refused("93.184.216.34", false));
         assert!(!literal_refused("127.0.0.1", true));
         assert!(!literal_refused("identity.example.com", false));
