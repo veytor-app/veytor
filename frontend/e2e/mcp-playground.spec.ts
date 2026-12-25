@@ -101,6 +101,20 @@ test("a recruiter creates an MCP key and runs the job tools in the playground", 
       await expect(page.getByTestId("mcp-rpc-response")).toContainText('"jsonrpc": "2.0"');
     });
 
+    await test.step("a lost call stays unknown through a refusal and an offline attempt", async () => {
+      const url = new URL("mcp", app.monitor.apiBase).toString();
+      const error = page.getByTestId("mcp-run-error");
+      app.monitor.expectFailedRequest(url);
+      await page.route(url, (route) => route.abort("connectionreset"), { times: 1 });
+      await runTool(app, false);
+      await expect(error).toHaveText(app.t("settings.mcp.playground.runFailed"));
+      app.monitor.expectErrorResponse({ url, status: 429 });
+      await page.route(url, (route) => route.fulfill({ status: 429, json: { status: 429 } }), { times: 1 });
+      await runTool(app, false);
+      await expect(error).not.toHaveText(app.t("settings.mcp.playground.runFailed"));
+      await actOffline(page, () => runTool(app, false), error, app.t("settings.mcp.playground.runFailed"));
+    });
+
     const title = `Playground role ${randomUUID().slice(0, 8)}`;
     await test.step("a tool that changes data asks first", async () => {
       await page.getByTestId("mcp-tool-ats_create_job_draft").click();
@@ -110,20 +124,6 @@ test("a recruiter creates an MCP key and runs the job tools in the playground", 
       await runTool(app, true);
       await expect(page.getByTestId("mcp-result")).toContainText(title);
       await expect(page.getByTestId("mcp-tool-error")).toHaveCount(0);
-    });
-
-    await test.step("a lost call stays unknown through a refusal and an offline attempt", async () => {
-      const url = new URL("mcp", app.monitor.apiBase).toString();
-      const error = page.getByTestId("mcp-run-error");
-      app.monitor.expectFailedRequest(url);
-      await page.route(url, (route) => route.abort("connectionreset"), { times: 1 });
-      await runTool(app, true);
-      await expect(error).toHaveText(app.t("settings.mcp.playground.runFailed"));
-      app.monitor.expectErrorResponse({ url, status: 429 });
-      await page.route(url, (route) => route.fulfill({ status: 429, json: { status: 429 } }), { times: 1 });
-      await runTool(app, true);
-      await expect(error).not.toHaveText(app.t("settings.mcp.playground.runFailed"));
-      await actOffline(page, () => runTool(app, true), error, app.t("settings.mcp.playground.runFailed"));
     });
 
     await test.step("a draft without a title is a tool error with its Problem Details", async () => {
