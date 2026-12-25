@@ -101,7 +101,7 @@ jobs:
 
   rust-ce-check:
     name: Rust Community Edition (--no-default-features)
-    needs: [changes, rust-ce-build, rust-ce-lint, rust-ce-part]
+    needs: [changes, rust-ce-build, rust-ce-lint, rust-ce-part, talent-index-role]
     # `always()`: also when a needed job failed or was cancelled. Skipped only for a docs-only PR.
     if: ${{ always() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
@@ -112,7 +112,35 @@ jobs:
           BUILD_RESULT: ${{ needs.rust-ce-build.result }}
           LINT_RESULT: ${{ needs.rust-ce-lint.result }}
           PARTS_RESULT: ${{ needs.rust-ce-part.result }}
-        run: bash .github/scripts/require-parts.sh "$BUILD_RESULT" "$LINT_RESULT" "$PARTS_RESULT"
+          INDEX_ROLE_RESULT: ${{ needs.talent-index-role.result }}
+        run: bash .github/scripts/require-parts.sh "$BUILD_RESULT" "$LINT_RESULT" "$PARTS_RESULT" "$INDEX_ROLE_RESULT"
+
+  # The event trigger of docs/deployment/database.md confines the talent index role (ADR 0012
+  # section 2). It needs a superuser, so it runs here against its own PostgreSQL, not in the tests.
+  talent-index-role:
+    name: Talent index role
+    needs: changes
+    # Same fail-closed condition as rust-ce-build.
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd # pg17
+        env:
+          POSTGRES_USER: veytor
+          POSTGRES_PASSWORD: veytor
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U veytor"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Assert what the documented statements refuse
+        env:
+          PGHOST: localhost
+          PGUSER: veytor
+          PGPASSWORD: veytor
+        run: bash .github/scripts/talent-index-role.sh
 
   # Each edition compiles its tests once: the build job writes them to a nextest archive, and the
   # parts run that archive. It also saves the edition's Rust cache and runs the doctests, which
@@ -193,6 +221,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      # A published e-signature disclosure never changes (offers spec §6.4). It runs in this job
+      # because the required Community Edition check fails when it does. The base is the pull
+      # request's base commit, or for a push to `main` the commit before it.
+      - name: Test the disclosure lock check
+        run: bash .github/scripts/disclosure-lock-check.test.sh
+      - name: Require every published disclosure to be unchanged
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: bash .github/scripts/disclosure-lock-check.sh "$BASE_SHA"
       - name: Record the tested commit and tree
         env: *tested-tree-env
         run: *record-tested-tree

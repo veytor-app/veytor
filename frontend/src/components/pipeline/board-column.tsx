@@ -4,10 +4,11 @@ import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 
 import { useDraggable, useDroppable } from "@dnd-kit/core";
-import { ArrowRightLeft, GripVertical } from "lucide-react";
+import { ArrowRightLeft, GripVertical, TriangleAlert } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { USER_CONTENT } from "@/components/jobs/user-content";
+import { CardFit } from "@/components/matching/card-fit";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -24,7 +25,7 @@ import { cardName, stageName } from "./labels";
 
 export type CardPlacement = { card: Card; stage: string; enteredAt: string };
 export type ColumnSnapshot = { pages: Pick<Column, "items" | "next_cursor">[]; count: number };
-const CARD_HEIGHT = 88;
+const CARD_HEIGHT = 112;
 
 export function BoardColumn({
   unit,
@@ -319,6 +320,17 @@ function ApplicationCard({
         >
           <bdi {...USER_CONTENT}>{name}</bdi>
         </button>
+        {card.authenticity_warning && (
+          <span
+            role="img"
+            aria-label={t("pipeline.authenticityWarning")}
+            title={t("pipeline.authenticityWarning")}
+            className="text-warning shrink-0"
+            data-testid={`pipeline-warning-${card.id}`}
+          >
+            <TriangleAlert size={16} strokeWidth={1.75} aria-hidden />
+          </span>
+        )}
         {canMove && (
           <Button
             type="button"
@@ -339,6 +351,7 @@ function ApplicationCard({
           </Button>
         )}
       </div>
+      <CardFit fit={card.fit} id={card.id} onReasonKeyDown={(event) => moveFocus(event, false)} />
       <div className="flex items-center justify-between gap-1">
         <time dateTime={card.stage_entered_at} className="text-muted-foreground font-mono text-xs tabular-nums">
           {hours === 0

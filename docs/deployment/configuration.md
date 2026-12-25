@@ -117,6 +117,11 @@ test provider and is not for production.
 
 `LLM_BASE_URL` optionally replaces the provider's endpoint with another `http` or `https` URL.
 
+`LLM_REQUEST_TIMEOUT_SECS` (default `60`) is how long one request to the provider may take, for
+every organization. A call can make up to six requests with waits between them, and a background
+task is stopped after 15 minutes. With a value above about `100`, one call with all its retries can
+outlast that limit.
+
 With these variables, a change of provider account behind the same provider, endpoint, and model
 label is not detected. An organization that needs it detected stores its own configuration.
 
@@ -193,6 +198,14 @@ started with another one for the reasons above.
 Before you start a version that requires them, set [`IDENTITY_DIGEST_KEY`](#identity-digest-key),
 [`PIPELINE_CURSOR_KEY`](#pipeline-cursor-key), and [`OFFER_LINK_KEY`](#offer-link-key). An
 installation that lacks one of them does not start. See also the upgrade notes in [database.md](database.md).
+
+The first daily `resumes.recover` run after the upgrade (04:00 UTC) queues every accepted resume
+that has no parse, photos included. A Fast Apply resume counts once its submission is confirmed,
+and a resume that came under an email address or phone number the candidate no longer has is left
+out. Each queued resume whose candidate has an active `ai_scoring` consent is sent to the
+organization's LLM provider, which charges for it: one AI call for a PDF or DOCX, and two for a
+photo (the text, then the profile). A retry or the repair of an invalid answer adds requests. A
+resume without that consent is not sent; it waits for a consent.
 
 The migration `20261225000000_candidate_identity_keys.sql`:
 
@@ -352,6 +365,11 @@ profile has an embedding only when an LLM provider with embeddings is configured
 | --- | --- | --- |
 | `TALENT_REPAIR_BATCH` | `2000` | The most profiles one daily repair of an organization refreshes, and the most it purges. |
 
+## Inbound email
+
+`INBOUND_EMAIL_AUTHSERV_ID` and `INBOUND_EMAIL_NEW_CANDIDATES_PER_HOUR` set up resumes received
+by email. See [Inbound email](inbound-email.md).
+
 ## Postal codes and distance
 
 An application shows the distance from the candidate to the job when both have a postal code and
@@ -363,13 +381,15 @@ Veytor knows where the codes are. No postal code data ships with Veytor: you sup
 
 - **Source.** Download the postal code files from
   <https://download.geonames.org/export/zip/>: one country (`US.zip`, `BR.zip`, and so on) or
-  `allCountries.zip`. Unpack it and point `POSTAL_CODES_PATH` at the `.txt` file. To cover several
+  `allCountries.zip`. For Canada, the United Kingdom, and the Netherlands those archives hold only
+  the first part of each code, which no full code matches: download `CA_full.csv.zip`,
+  `GB_full.csv.zip`, and `NL_full.csv.zip` instead. Unpack it and point `POSTAL_CODES_PATH` at the `.txt` file. To cover several
   countries, concatenate their files.
 - **License.** GeoNames data is licensed under
   [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Credit GeoNames
   (<https://www.geonames.org/>) where your installation credits third-party data.
 - **Loading.** The API reads the file once, at startup, and keeps only the country, the postal code
-  and the coordinates in memory. A configured file that cannot be read stops the startup. Restart
+  and the coordinates in memory. A configured file that cannot be read, or that holds no usable row, stops the startup. Restart
   the API to load a new file.
 - **Matching.** A code is matched in the form its country stores it: the first five digits of a US
   ZIP code, a Brazilian CEP as `NNNNN-NNN`, and uppercase with single spaces elsewhere. When a

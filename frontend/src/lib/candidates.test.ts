@@ -1,8 +1,8 @@
 import { onlineManager, QueryClient, QueryObserver } from "@tanstack/react-query";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { type ApiClient, ApiError, createApiClient } from "./api-client";
+import { type ApiClient, ApiError, apiClient, createApiClient } from "./api-client";
 import { CONFLICT_TYPE, VALIDATION_FAILED_TYPE } from "./business-units";
 import {
   type Candidate,
@@ -14,8 +14,12 @@ import {
   type PrivacyRequest,
   recordPrivacyNotice,
   resolveReview,
+  unitPrivacyRequestsQueryOptions,
   updateCandidate,
 } from "./candidates";
+import { codeChannel } from "./code-channel";
+import { jobsQueryOptions } from "./jobs/api";
+import { candidateApplicationsQuery } from "./pipeline/api";
 
 const UNIT = "11111111-1111-4111-8111-111111111111";
 const CANDIDATE = "22222222-2222-4222-8222-222222222222";
@@ -295,7 +299,8 @@ describe("candidate writes", () => {
         if (++reads === 1) {
           recoveryStarted.resolve();
           await releaseRecovery.promise;
-        } else if (reads === 2) {
+        } else if (reads <= 3) {
+          // The reconnect reads once more after the read that was paused: both fail.
           returnStarted.resolve();
           await releaseReturn.promise;
           return json({ type: "urn:talvoro:problem:service-unavailable", title: "Unavailable", status: 503 }, 503);
@@ -327,7 +332,8 @@ describe("candidate writes", () => {
         expect(returning.getCurrentResult()).toMatchObject({ status: "pending", data: undefined });
 
         releaseReturn.resolve();
-        await expect.poll(() => returning.getCurrentResult().status).toBe("error");
+        await expect.poll(() => [reads, returning.getCurrentResult().fetchStatus]).toEqual([3, "idle"]);
+        expect(returning.getCurrentResult().status).toBe("error");
         expect(returning.getCurrentResult().data).toBeUndefined();
         await returning.refetch();
         expect(returning.getCurrentResult().data).toEqual(result);
@@ -343,6 +349,64 @@ describe("candidate writes", () => {
     },
   );
 
+  it.each(writes)("fails an offline $name at once and reads the candidate after reconnect", async (write) => {
+    const cache = new QueryClient();
+    cache.mount();
+    const { client, requests } = recordingClient((request) => {
+      if (request.method !== "GET") throw new TypeError("Failed to fetch");
+      return json(write.result);
+    });
+    const options = candidateQueryOptions(UNIT, CANDIDATE, client);
+    cache.setQueryData(options.queryKey, original);
+    const reads = () => requests.filter(({ method }) => method === "GET").length;
+    onlineManager.setOnline(false);
+    try {
+      await expect(write.run(cache, client)).rejects.toMatchObject({ status: 0 });
+      expect(reads()).toBe(0);
+
+      onlineManager.setOnline(true);
+      await expect.poll(() => cache.getQueryData(options.queryKey)).toEqual(write.result);
+      expect(reads()).toBe(1);
+      expect(requests.filter(({ method }) => method === write.method)).toHaveLength(1);
+    } finally {
+      onlineManager.setOnline(true);
+      cache.unmount();
+      cache.clear();
+    }
+  });
+
+  it.each(writes)("keeps the candidate on screen through a second offline $name", async (write) => {
+    const cache = new QueryClient();
+    cache.mount();
+    const { client, requests } = recordingClient((request) => {
+      if (request.method !== "GET") throw new TypeError("Failed to fetch");
+      return json(write.result);
+    });
+    const options = candidateQueryOptions(UNIT, CANDIDATE, client);
+    cache.setQueryData(options.queryKey, original);
+    const observer = new QueryObserver(cache, { ...options, staleTime: Infinity });
+    const leave = observer.subscribe(() => {});
+    const reads = () => requests.filter(({ method }) => method === "GET").length;
+    onlineManager.setOnline(false);
+    try {
+      await expect(write.run(cache, client)).rejects.toMatchObject({ status: 0 });
+      await expect(write.run(cache, client)).rejects.toMatchObject({ status: 0 });
+      // Let the superseded recovery finish before looking at the page's query.
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(observer.getCurrentResult()).toMatchObject({ status: "success", data: original });
+
+      onlineManager.setOnline(true);
+      await expect.poll(() => observer.getCurrentResult().data).toEqual(write.result);
+      // The reconnect reads once more after the read that was paused.
+      await expect.poll(() => [reads(), observer.getCurrentResult().fetchStatus]).toEqual([2, "idle"]);
+    } finally {
+      onlineManager.setOnline(true);
+      leave();
+      cache.unmount();
+      cache.clear();
+    }
+  });
+
   it.each(writes)("reconciles an unknown $name outcome from a fresh GET", async ({ result, method, run }) => {
     const cache = new QueryClient();
     const error = { type: "urn:talvoro:problem:outcome-unknown", status: 503, title: "Outcome unknown" };
@@ -357,5 +421,32 @@ describe("candidate writes", () => {
     await expect(run(cache, client)).rejects.toMatchObject(error);
     expect(requests.map((request) => request.method)).toEqual([method, "GET"]);
     expect(cache.getQueryData(options.queryKey)).toEqual(result);
+  });
+});
+
+describe("the candidate page's reads", () => {
+  it.each([
+    ["the candidate", candidateQueryOptions("unit", "candidate")],
+    ["the privacy requests", unitPrivacyRequestsQueryOptions("unit")],
+    ["the AI evaluations", candidateAiAuditQueryOptions("unit", "candidate")],
+    ["the applications", candidateApplicationsQuery("unit", "candidate")],
+    ["the jobs", jobsQueryOptions("unit", undefined)],
+    ["the code channel", codeChannel],
+  ])("marks %s read on reconnect as background, so it keeps no session alive", async (_name, options) => {
+    const get = vi.spyOn(apiClient, "GET").mockResolvedValue({ items: [] } as never);
+    const client = new QueryClient();
+    client.mount();
+    const stop = new QueryObserver(client, { ...options, staleTime: 0 } as never).subscribe(() => {});
+    await vi.waitFor(() => expect(client.isFetching()).toBe(0));
+    onlineManager.setOnline(false);
+    onlineManager.setOnline(true);
+    await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+    const headers = get.mock.calls.map((call) => (call[1] as { headers?: unknown }).headers);
+    expect(headers).toEqual([undefined, { "X-Talvoro-Background": "1" }]);
+    stop();
+    client.unmount();
+    client.clear();
+    get.mockRestore();
+    onlineManager.setOnline(true);
   });
 });

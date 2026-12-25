@@ -130,6 +130,9 @@ pub enum ApiError {
     PayloadTooLarge,
     #[error("validation failed")]
     Validation(Vec<FieldError>),
+    /// An analytics period that is reversed, too long, or out of range (analytics spec §4).
+    #[error("invalid analytics period")]
+    AnalyticsPeriodInvalid,
     /// No credential, or a session that is expired, revoked, or unknown, or both a cookie and a
     /// Bearer key (ADR 0003 §1).
     #[error("unauthenticated")]
@@ -174,6 +177,10 @@ pub enum ApiError {
     /// submitted value.
     #[error("conflict")]
     Conflict { detail: &'static str },
+    /// A user write named an access version that is no longer the stored one (spec §7.5). It
+    /// carries nothing about the other change.
+    #[error("user access changed")]
+    UserAccessChanged,
     /// Another candidate of the business unit that is not anonymized holds a key of the write
     /// (ADR 0010 section 3). `conflicts` lists only the keys the caller may see.
     #[error("candidate key held")]
@@ -240,6 +247,12 @@ pub enum ApiError {
     /// §4).
     #[error("candidate anonymized")]
     CandidateAnonymized,
+    /// An AI operation on a candidate who has not actively consented to its purpose (consent and
+    /// privacy spec §3). `code` names the purpose.
+    #[error("consent required")]
+    ConsentRequired {
+        purpose: ats_core::country_packs::Purpose,
+    },
     /// No channel of the job's Country Pack can reach the candidate: the reason per kind.
     #[error("no messaging channel is available")]
     MessagingChannelUnavailable {
@@ -250,6 +263,12 @@ pub enum ApiError {
     ScreeningSessionActive { session_id: uuid::Uuid },
     #[error("screening is not configured")]
     ScreeningNotConfigured,
+    /// A save of the LLM configuration replaces a state its caller has not seen.
+    #[error("the LLM configuration changed since the caller read it")]
+    LlmCredentialsChanged,
+    /// A save of the OIDC configuration replaces a state its caller has not seen.
+    #[error("the OIDC configuration changed since the caller read it")]
+    SsoConfigurationChanged,
     /// A messaging webhook that does not authenticate (async screening spec §7.6).
     #[error("webhook signature invalid")]
     WebhookSignatureInvalid,
@@ -257,6 +276,9 @@ pub enum ApiError {
     /// privacy spec §4).
     #[error("notice changed")]
     NoticeChanged,
+    /// A match settings save from a form that is out of date (resume matching spec §7.5).
+    #[error("match settings changed")]
+    MatchSettingsChanged,
     /// The job's knockout questions changed after the applicant read the form
     /// (career-site-and-fast-apply §7.6).
     #[error("form changed")]
@@ -406,6 +428,7 @@ impl ApiError {
             Self::UnsupportedMediaType => &UNSUPPORTED_MEDIA_TYPE,
             Self::PayloadTooLarge => &PAYLOAD_TOO_LARGE,
             Self::Validation(_) => &VALIDATION_FAILED,
+            Self::AnalyticsPeriodInvalid => &ANALYTICS_PERIOD_INVALID,
             Self::Unauthenticated => &UNAUTHENTICATED,
             Self::InvalidCredentials => &INVALID_CREDENTIALS,
             Self::SsoNotAvailable => &SSO_NOT_AVAILABLE,
@@ -419,6 +442,7 @@ impl ApiError {
             Self::EnterpriseFeature => &ENTERPRISE_FEATURE,
             Self::InvalidToken => &INVALID_TOKEN,
             Self::Conflict { .. } => &CONFLICT,
+            Self::UserAccessChanged => &USER_ACCESS_CHANGED,
             Self::CandidateKeyHeld { .. } => &CANDIDATE_KEY_HELD,
             Self::PipelineConflict { .. } => &PIPELINE_CONFLICT,
             Self::NotAPanelist => &NOT_A_PANELIST,
@@ -428,11 +452,15 @@ impl ApiError {
             Self::StageConflict { .. } | Self::BulkStageConflict { .. } => &STAGE_CONFLICT,
             Self::CareerSiteConflict { .. } => &CAREER_SITE_CONFLICT,
             Self::CandidateAnonymized => &CANDIDATE_ANONYMIZED,
+            Self::ConsentRequired { .. } => &CONSENT_REQUIRED,
             Self::MessagingChannelUnavailable { .. } => &MESSAGING_CHANNEL_UNAVAILABLE,
             Self::ScreeningSessionActive { .. } => &SCREENING_SESSION_ACTIVE,
             Self::ScreeningNotConfigured => &SCREENING_NOT_CONFIGURED,
+            Self::LlmCredentialsChanged => &LLM_CREDENTIALS_CHANGED,
+            Self::SsoConfigurationChanged => &SSO_CONFIGURATION_CHANGED,
             Self::WebhookSignatureInvalid => &WEBHOOK_SIGNATURE_INVALID,
             Self::NoticeChanged => &NOTICE_CHANGED,
+            Self::MatchSettingsChanged => &MATCH_SETTINGS_CHANGED,
             Self::FormChanged => &FORM_CHANGED,
             Self::UnsupportedFile | Self::ResumeTooLarge => &UNSUPPORTED_FILE,
             Self::PortalSessionChanged => &PORTAL_SESSION_CHANGED,
@@ -498,6 +526,7 @@ impl ApiError {
     fn code(&self) -> Option<&'static str> {
         match self {
             Self::PasswordRequired => Some("password-required"),
+            Self::ConsentRequired { purpose } => Some(purpose.as_str()),
             Self::McpKeyLimit => Some("mcp_keys.limit"),
             Self::WebhookLimit => Some("webhooks.limit"),
             Self::WebhookUrlRejected { rule } => Some(rule.as_str()),
@@ -689,6 +718,9 @@ kinds! {
         "The request content type is not supported.";
     PAYLOAD_TOO_LARGE: "payload-too-large", PAYLOAD_TOO_LARGE, "Payload Too Large",
         "The request body is larger than the allowed limit.";
+    ANALYTICS_PERIOD_INVALID: "analytics-period-invalid", UNPROCESSABLE_ENTITY,
+        "Invalid Analytics Period",
+        "Choose a period of at most 366 days that starts no earlier than 2000-01-01 and ends no later than tomorrow (UTC).";
     VALIDATION_FAILED: "validation-failed", UNPROCESSABLE_ENTITY, "Validation Failed",
         "One or more fields are invalid. See errors for details.";
     UNAUTHENTICATED: "unauthenticated", UNAUTHORIZED, "Unauthenticated",
@@ -715,6 +747,8 @@ kinds! {
         "The link is not valid. It may have expired, been used, or been replaced by a newer one.";
     CONFLICT: "conflict", CONFLICT, "Conflict",
         "The request conflicts with the current state of the resource.";
+    USER_ACCESS_CHANGED: "user-access-changed", CONFLICT, "User Access Changed",
+        "This user's access is not what you last read. Read the user again before you save.";
     CANDIDATE_KEY_HELD: "candidate-key-held", CONFLICT, "Candidate Key Held",
         "Another candidate of this business unit who is not anonymized holds one of the keys of this request.";
     NOT_A_PANELIST: "not-a-panelist", FORBIDDEN, "Not a Panelist",
@@ -731,6 +765,8 @@ kinds! {
         "One or more applications changed stages. Refresh before moving them.";
     CAREER_SITE_CONFLICT: "career-site-conflict", CONFLICT, "Career Site Conflict",
         "The request conflicts with the current state of the career site.";
+    CONSENT_REQUIRED: "consent-required", CONFLICT, "Consent Required",
+        "The candidate has not consented to this use of their data.";
     CANDIDATE_ANONYMIZED: "candidate-anonymized", GONE, "Candidate Anonymized",
         "This candidate's personal data was erased; the record can no longer change.";
     MESSAGING_CHANNEL_UNAVAILABLE: "messaging-channel-unavailable", CONFLICT, "Messaging Channel Unavailable",
@@ -739,12 +775,18 @@ kinds! {
         "This application already has an open screening session.";
     SCREENING_NOT_CONFIGURED: "screening-not-configured", CONFLICT, "Screening Not Configured",
         "This job has no screening questions, or the messaging account has no opening template.";
+    LLM_CREDENTIALS_CHANGED: "llm-credentials-changed", CONFLICT, "LLM Credentials Changed",
+        "The configuration changed since you read it. Load it again and save.";
+    SSO_CONFIGURATION_CHANGED: "sso-configuration-changed", CONFLICT, "SSO Configuration Changed",
+        "The configuration changed since you read it. Load it again and save.";
     WEBHOOK_SIGNATURE_INVALID: "webhook-signature-invalid", UNAUTHORIZED, "Webhook Signature Invalid",
         "The webhook is not authenticated.";
     FORM_CHANGED: "form-changed", CONFLICT, "Form Changed",
         "The application form changed. Load it again and answer it.";
     UNSUPPORTED_FILE: "unsupported-file", UNPROCESSABLE_ENTITY, "Unsupported File",
         "Send the resume as a PDF, DOCX, JPEG, or PNG file.";
+    MATCH_SETTINGS_CHANGED: "match-settings-changed", CONFLICT, "Match Settings Changed",
+        "The match settings changed since you read them. Read them again before saving.";
     NOTICE_CHANGED: "notice-changed", CONFLICT, "Notice Changed",
         "The notice changed since it was shown. Read the current notice and decide again.";
     PORTAL_SESSION_CHANGED: "portal-session-changed", CONFLICT, "Portal Session Changed",

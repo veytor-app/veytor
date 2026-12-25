@@ -632,6 +632,7 @@ impl TalentJobs {
             parse_id: prepared.parse,
             attempt_key: call_key(claim),
             usage_record_ids: answer.sent().to_vec(),
+            evaluation: None,
         });
         let dispatched = call.filter(|_| answer.dispatched());
         let pool_kept = pool

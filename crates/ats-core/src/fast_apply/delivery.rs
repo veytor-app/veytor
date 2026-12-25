@@ -1,7 +1,8 @@
 //! The send of a queued confirmation email (career-site-and-fast-apply §7.6; ADR 0014 A1): one
 //! durable claim per outbox row, then the submission, the mail row, and its link locked in that
 //! order until the bounded provider call returns. Whatever the result, the payload is retired:
-//! an uncertain attempt is never retried.
+//! an uncertain attempt is never retried. Only an attempt that a lock timeout or an unreachable
+//! database stopped before that call releases its claim for a later drain.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -66,6 +67,10 @@ JOIN business_units u ON u.organization_id = j.organization_id AND u.id = j.busi
 JOIN organizations o ON o.id = j.organization_id
 WHERE /*tenant*/j.organization_id = $1 AND j.business_unit_id = $2 AND j.id = $3";
 
+const RELEASE: &str = "UPDATE confirmation_email_outbox SET claimed_at = NULL
+WHERE /*tenant*/organization_id = $1 AND id = $2
+  AND claimed_at = to_timestamp($3::float8 / 1000000)";
+
 const RETIRE: &str = "DELETE FROM confirmation_email_outbox
 WHERE /*tenant*/organization_id = $1 AND id = $2";
 
@@ -75,6 +80,7 @@ struct Claimed {
     business_unit_id: Uuid,
     submission_id: ApplicationSubmissionId,
     link_id: Uuid,
+    claimed_at: Timestamp,
 }
 
 /// What sends the confirmation emails of a replica.
@@ -138,8 +144,9 @@ impl ConfirmationMail {
 
     async fn claim(&self) -> Result<Option<Claimed>, DbError> {
         let mut tx = SystemTx::begin_read_committed(&self.pool).await?;
+        let claimed_at = self.clock.now();
         let row = sqlx::query(CLAIM)
-            .bind(micros(self.clock.now()))
+            .bind(micros(claimed_at))
             .fetch_optional(tx.conn())
             .await?;
         tx.commit().await?;
@@ -152,17 +159,49 @@ impl ConfirmationMail {
                     row.try_get("application_submission_id")?,
                 ),
                 link_id: row.try_get("portal_link_id")?,
+                claimed_at,
             })
         })
         .transpose()
     }
 
     async fn attempt(&self, mail: &Claimed) -> Result<(), DbError> {
+        let mut dispatched = false;
+        let result = self.dispatch(mail, &mut dispatched).await;
+        if !dispatched
+            && matches!(result, Err(DbError::LockTimeout | DbError::Unavailable(_)))
+            && self.release(mail).await.is_err()
+        {
+            tracing::warn!(
+                submission_id = %mail.submission_id.as_uuid(),
+                "the claim on a confirmation email could not be released"
+            );
+        }
+        result
+    }
+
+    /// Gives back the claim of an attempt that never reached the provider.
+    async fn release(&self, mail: &Claimed) -> Result<(), DbError> {
+        let scope = TenantScope::new(mail.organization);
+        let mut tx = TenantTx::begin_guarded(&self.pool, &scope, self.lock_timeout).await?;
+        sqlx::query(&tenant_sql(RELEASE))
+            .bind(mail.organization.as_uuid())
+            .bind(mail.id)
+            .bind(micros(mail.claimed_at))
+            .execute(tx.conn())
+            .await?;
+        tx.commit().await
+    }
+
+    /// The guarded attempt. `dispatched` is set before the provider is called: from then on
+    /// the email may have been accepted.
+    async fn dispatch(&self, mail: &Claimed, dispatched: &mut bool) -> Result<(), DbError> {
         let scope = TenantScope::new(mail.organization);
         let mut tx = TenantTx::begin_guarded(&self.pool, &scope, self.lock_timeout).await?;
         if let Some(message) = self.message(&mut tx, mail).await? {
             // Accepted, refused, or unknown: the one attempt is spent, and the address and the
             // provider's words stay out of the logs.
+            *dispatched = true;
             let sent = tokio::time::timeout(self.send_deadline, self.sender.send(message)).await;
             if !matches!(sent, Ok(Ok(_))) {
                 tracing::warn!(

@@ -24,9 +24,20 @@ export function problemName(error: unknown): string | undefined {
 /**
  * `rejectedStage` is for a call that a state conflict can only refuse because the application sits
  * in a rejected stage: a create, a submit of an offer that is still a draft, and a send of one
- * that is still approved.
+ * that is still approved. `unanswered` is for a send, resend or share: without a response the
+ * server may still have done it.
  */
-export function offerErrorKey(error: unknown, { rejectedStage = false } = {}): ParseKeys {
+export function offerErrorKey(error: unknown, { rejectedStage = false, unanswered = false } = {}): ParseKeys {
   if (rejectedStage && problemName(error) === "offer-state-conflict") return "offers.errors.applicationRejected";
+  // A `503` for a lost commit: the change may be saved, so it must not read as safe to repeat.
+  if (problemName(error) === "outcome-unknown" || (unanswered && isApiError(error) && error.status === 0))
+    return "offers.errors.outcomeUnknown";
+  if (isApiError(error) && error.status === 429) return "offers.errors.rateLimited";
+  if (isApiError(error) && error.status === 503) return "offers.errors.busy";
   return PROBLEMS[problemName(error) ?? ""] ?? "offers.errors.generic";
+}
+
+/** The wait that the rate-limit and busy messages name. */
+export function offerErrorWait(error: unknown) {
+  return { count: (isApiError(error) ? error.retryAfterSeconds : undefined) ?? 60 };
 }

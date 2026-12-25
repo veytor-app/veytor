@@ -4,7 +4,8 @@ import type { components } from "../src/lib/api-types.gen";
 import type { AppOptions } from "./support/app-test";
 import { chooseLocale } from "./support/locale";
 import { translate } from "./support/locale-bundles";
-import { pipelineFixtureIds as ids, installPipelineFixture, pipelineFixture } from "./support/pipeline";
+import { actOffline } from "./support/offline";
+import { CARD_HEIGHT, pipelineFixtureIds as ids, installPipelineFixture, pipelineFixture } from "./support/pipeline";
 
 const scenario = test.extend<AppOptions>({
   appLocale: ["en-US", { option: true }],
@@ -124,7 +125,32 @@ scenario(
     await page.getByTestId("pipeline-stage-name").fill("Technical test");
     await page.getByTestId("pipeline-stage-after").click();
     await page.getByTestId(`pipeline-stage-after-${ids.screening}`).click();
+    const addStage = () => page.getByTestId("pipeline-stage-save").click();
+    await actOffline(page, addStage, page.getByTestId("pipeline-stage-error"), translate(appLocale, "errors.notSent"));
+    // A create whose answer is lost stays unconfirmed, and the retry sends the same request key.
+    const keys: unknown[] = [];
+    const stagesPath = `/jobs/${ids.job}/stages`;
+    page.on("request", (request) => {
+      if (request.method() === "POST" && new URL(request.url()).pathname.endsWith(stagesPath)) {
+        keys.push(request.postDataJSON().request_key);
+      }
+    });
+    let lose = true;
+    await page.route(
+      ({ pathname }) => pathname.endsWith(stagesPath),
+      (route) => {
+        if (!lose || route.request().method() !== "POST") return route.fallback();
+        lose = false;
+        return route.abort("connectionreset");
+      },
+    );
+    const unconfirmed = translate(appLocale, "pipeline.error.stageCreateUncertain");
+    await addStage();
+    await expect(page.getByTestId("pipeline-stage-error")).toHaveText(unconfirmed);
+    await actOffline(page, addStage, page.getByTestId("pipeline-stage-error"), unconfirmed);
     await page.getByTestId("pipeline-stage-save").click();
+    await expect.poll(() => keys.length).toBe(2);
+    expect(keys[1]).toBe(keys[0]);
     const stage = page.getByTestId(/^pipeline-stage-[0-9a-f-]+$/).filter({ hasText: "Technical test" });
     await expect(stage).toBeVisible();
     await stage.getByTestId(/^pipeline-stage-rename-/).click();
@@ -190,7 +216,9 @@ scenario("pages through 2,000 applications while bounding the mounted cards", as
 
   for (let pageIndex = 1; pageIndex <= 40; pageIndex++) {
     if (pageIndex > 1)
-      await expect.poll(() => scroll.evaluate((node) => node.scrollHeight)).toBeGreaterThanOrEqual(pageIndex * 50 * 88);
+      await expect
+        .poll(() => scroll.evaluate((node) => node.scrollHeight))
+        .toBeGreaterThanOrEqual(pageIndex * 50 * CARD_HEIGHT);
     await scroll.evaluate((node) => {
       node.scrollTop = node.scrollHeight;
     });

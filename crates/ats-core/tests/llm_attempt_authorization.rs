@@ -314,6 +314,7 @@ impl World {
         let request = CandidateRequest {
             instructions: "Score.".to_owned(),
             inputs: vec![input],
+            image: None,
             schema: ai_feature::schema(),
             max_output_tokens: 100,
         };
@@ -1059,6 +1060,21 @@ impl World {
         skills
     }
 
+    async fn resume_pages(&self, parse: uuid::Uuid) -> Result<CandidateAiInput, ConsentError> {
+        let mut tx = testing::tenant_tx(&self.pool, self.org).await;
+        let proof = require_active_consent(
+            &mut tx,
+            self.unit,
+            self.candidate,
+            Purpose::AiScoring,
+            self.clock.now(),
+        )
+        .await?;
+        let pages = ai_inputs::resume_pages(&mut tx, &proof, parse).await;
+        tx.commit().await.unwrap();
+        pages
+    }
+
     /// The ticket and the skill inputs of a new parse.
     async fn embed_inputs(&self, skills: &[&str]) -> (ConsentTicket, Vec<CandidateAiInput>) {
         let parse = self.parse(skills).await;
@@ -1094,6 +1110,32 @@ async fn skill_names_are_normalized_and_read_only_under_the_grant_that_stored_th
     w.consent(ConsentAction::Withdrawn, None).await;
     w.consent(ConsentAction::Granted, None).await;
     assert!(matches!(w.skills(parse).await, Err(ConsentError::NotFound)));
+}
+
+#[tokio::test]
+async fn ocr_text_is_read_only_under_the_grant_that_stored_it() {
+    let w = world().await;
+    let parse = w.parse(&["Rust"]).await;
+    let mut tx = w.pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+        .bind(w.org.to_string())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE resume_parses SET extractor = 'vision_ocr' WHERE id = $1")
+        .bind(parse)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    w.resume_pages(parse).await.unwrap();
+
+    w.consent(ConsentAction::Withdrawn, None).await;
+    w.consent(ConsentAction::Granted, None).await;
+    assert!(matches!(
+        w.resume_pages(parse).await,
+        Err(ConsentError::NotFound)
+    ));
 }
 
 #[tokio::test]

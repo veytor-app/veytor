@@ -8,6 +8,7 @@ import type { FullConfig } from "@playwright/test";
 import { E2E_LICENSED_ORGANIZATIONS } from "../fixtures/licenses";
 import {
   accountFor,
+  analyticsAccountFor,
   enterpriseAccountFor,
   expiredLicenseAccountFor,
   llmCredentialsAccountFor,
@@ -65,6 +66,7 @@ export default async function globalSetup(config: FullConfig): Promise<() => Pro
           ["ce", accountFor(name)],
           ["ce", otherAccountFor(name)],
           ["ce", llmCredentialsAccountFor(name)],
+          ["ce", analyticsAccountFor(name)],
           ["ee", enterpriseAccountFor(name)],
           ["ee", ssoAccountFor(name)],
           ["ee", expiredLicenseAccountFor(name)],

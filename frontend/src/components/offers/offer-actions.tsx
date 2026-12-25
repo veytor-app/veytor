@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
@@ -19,10 +19,11 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { hasUnitPermission, useMe } from "@/lib/access";
 import { type Offer, type OfferAction, refreshOffers, runOfferAction } from "@/lib/offers/api";
-import { offerErrorKey, problemName } from "@/lib/offers/errors";
+import { offerErrorKey, offerErrorWait, problemName } from "@/lib/offers/errors";
 import { missingTerms, type Term } from "@/lib/offers/letter";
 import { fieldErrorKey } from "@/lib/server-errors";
 
+import { ReplacedNotice } from "./offer-display";
 import { OfferEditor } from "./offer-editor";
 import { ShareLinkDialog } from "./share-link-dialog";
 
@@ -37,17 +38,34 @@ const TERM_LABELS = {
 } as const satisfies Record<Term, string>;
 
 /** The actions an offer's status allows this user (spec S5 item 3); the API enforces each. */
-export function OfferActions({ unit, job, offer }: { unit: string; job: string; offer: Offer }) {
+export function OfferActions({
+  unit,
+  job,
+  offer,
+  replaced,
+  hold,
+}: {
+  unit: string;
+  job: string;
+  offer: Offer;
+  /** Another offer is the current one now: what is open stays, and can change nothing. */
+  replaced: boolean;
+  hold: (offer: string | undefined) => void;
+}) {
   const { t, i18n } = useTranslation();
   const me = useMe();
   const client = useQueryClient();
   const [confirm, setConfirm] = useState<Confirm>();
   const [comment, setComment] = useState("");
+  // The revision the confirm dialog was opened on: the one its user has read.
+  const [openedOn, setOpenedOn] = useState(offer.revision);
+  const revised = confirm !== undefined && offer.revision !== openedOn;
   const [editing, setEditing] = useState(false);
   const [link, setLink] = useState<string>();
   const shareButton = useRef<HTMLButtonElement>(null);
   const action = useMutation({
-    mutationFn: (request: OfferAction) => runOfferAction(unit, offer, request),
+    mutationFn: (request: OfferAction) =>
+      runOfferAction(unit, confirm ? { ...offer, revision: openedOn } : offer, request),
     // Fail offline: a paused action would run on reconnect, after its confirmation was closed.
     networkMode: "always",
     // A refusal means this page may be stale, so both outcomes read the offer again.
@@ -62,6 +80,12 @@ export function OfferActions({ unit, job, offer }: { unit: string; job: string; 
       if (problemName(error) !== "validation-failed") setConfirm(undefined);
     },
   });
+  const open = confirm !== undefined || editing || link !== undefined;
+  useEffect(() => {
+    if (!open) return;
+    hold(offer.id);
+    return () => hold(undefined);
+  }, [open, offer.id, hold]);
   const canManage = hasUnitPermission(me, unit, "offers.manage");
   const mine = offer.approvers.find((approver) => approver.user_id === me?.user?.id);
   const submitter = offer.submitted_by;
@@ -98,6 +122,7 @@ export function OfferActions({ unit, job, offer }: { unit: string; job: string; 
         onClick={() => {
           action.reset();
           setComment("");
+          setOpenedOn(offer.revision);
           setConfirm(name);
         }}
       >
@@ -132,8 +157,9 @@ export function OfferActions({ unit, job, offer }: { unit: string; job: string; 
                 rejectedStage:
                   (action.variables?.action === "submit" && offer.status === "draft") ||
                   (action.variables?.action === "send" && offer.status === "approved"),
+                unanswered: ["send", "resend", "share"].includes(action.variables?.action ?? ""),
               }),
-              { status: t(`offers.statuses.${offer.status}`) },
+              { status: t(`offers.statuses.${offer.status}`), ...offerErrorWait(action.error) },
             )}
           </p>
           {notReadyLines.size > 0 ? (
@@ -193,6 +219,7 @@ export function OfferActions({ unit, job, offer }: { unit: string; job: string; 
           job={job}
           offer={offer}
           initialErrors={notReady?.errors ?? []}
+          replaced={replaced}
           close={() => {
             action.reset();
             setEditing(false);
@@ -211,6 +238,16 @@ export function OfferActions({ unit, job, offer }: { unit: string; job: string; 
                   : t(`offers.confirm.${confirm}.description`)}
               </AlertDialogDescription>
             </AlertDialogHeader>
+            {(confirm === "send" || confirm === "resend") && changed ? (
+              <div role="alert" data-testid="offer-confirm-contact-changed" className="rounded-md border p-3 text-sm">
+                <p className="text-destructive font-medium">{t("offers.confirm.contactChanged")}</p>
+                {offer.recipient.has_email ? (
+                  <p {...USER_CONTENT} className="font-mono break-all">
+                    {offer.recipient.email}
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
             {confirm === "reject" ? (
               <div className="flex flex-col gap-2">
                 <Label htmlFor="offer-reject-comment">{t("offers.confirm.reject.comment")}</Label>
@@ -223,16 +260,22 @@ export function OfferActions({ unit, job, offer }: { unit: string; job: string; 
                 />
                 {action.isError ? (
                   <p role="alert" data-testid="offer-reject-error" className="text-destructive text-sm font-medium">
-                    {t(offerErrorKey(action.error))}
+                    {t(offerErrorKey(action.error), offerErrorWait(action.error))}
                   </p>
                 ) : null}
               </div>
+            ) : null}
+            {replaced ? <ReplacedNotice /> : null}
+            {revised && !replaced ? (
+              <p role="alert" data-testid="offer-revised" className="text-destructive text-sm font-medium">
+                {t("offers.revised")}
+              </p>
             ) : null}
             <AlertDialogFooter>
               <AlertDialogCancel data-testid="offer-confirm-cancel">{t("offers.actions.cancel")}</AlertDialogCancel>
               <Button
                 variant={confirm === "withdraw" || confirm === "reject" ? "destructive" : "default"}
-                disabled={action.isPending || (confirm === "reject" && comment.trim() === "")}
+                disabled={replaced || revised || action.isPending || (confirm === "reject" && comment.trim() === "")}
                 data-testid="offer-confirm-submit"
                 onClick={() =>
                   action.mutate(confirm === "reject" ? { action: "reject", comment } : { action: confirm })
@@ -246,6 +289,7 @@ export function OfferActions({ unit, job, offer }: { unit: string; job: string; 
       </AlertDialog>
       <ShareLinkDialog
         link={link}
+        replaced={replaced}
         returnFocus={shareButton}
         close={() => {
           action.reset();

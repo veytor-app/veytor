@@ -116,11 +116,18 @@ function UnitJobPage({ unit, jobId }: { unit: MeBusinessUnit; jobId: string }) {
         }
       />
       {hasUnitPermission(me, unit.id, "applications.read") && (
-        <Button asChild variant="outline" size="sm" className="mb-4 self-start">
-          <Link to="/jobs/$jobId/pipeline" params={{ jobId }} search={{}} data-testid="job-pipeline-link">
-            {t("nav.pipeline")}
-          </Link>
-        </Button>
+        <div className="mb-4 flex flex-wrap gap-2">
+          <Button asChild variant="outline" size="sm">
+            <Link to="/jobs/$jobId/pipeline" params={{ jobId }} search={{}} data-testid="job-pipeline-link">
+              {t("nav.pipeline")}
+            </Link>
+          </Button>
+          <Button asChild variant="outline" size="sm">
+            <Link to="/jobs/$jobId/matches" params={{ jobId }} search={{}} data-testid="job-matches-link">
+              {t("jobs.matching.pageTitle")}
+            </Link>
+          </Button>
+        </div>
       )}
       {job.data.status === "open" && hasUnitPermission(me, unit.id, "referrals.create") && (
         <JobReferral businessUnitId={unit.id} jobId={jobId} />

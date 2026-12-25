@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { saveJsonFile } from "@/lib/download";
+import { isNotSent, onlineWrites } from "@/lib/not-sent";
 import {
   confirmPortalRequest,
   endPortalSession,
@@ -28,22 +29,21 @@ import {
   PORTAL_ME_QUERY_KEY,
   type PortalMe,
 } from "@/lib/portal";
-import { clearPortalSessionRecord } from "@/lib/portal-session";
 
-import type { Erased } from "./erasure-receipt";
+import type { ErasureConfirmation } from "./use-erasure-confirmation";
 
 export function PortalConfirmation({
   id,
   kind,
   me,
   organizationSlug,
-  onErased,
+  erasure,
 }: {
   id: string;
   kind: "export" | "erasure";
   me: PortalMe;
   organizationSlug: string;
-  onErased: (value: Erased) => void;
+  erasure: ErasureConfirmation;
 }) {
   const { t } = useTranslation();
   const client = useQueryClient();
@@ -60,42 +60,47 @@ export function PortalConfirmation({
       replace: true,
     });
   }
-  const action = useMutation({
+  const [write] = useState(() => onlineWrites(() => false));
+  const exporting = useMutation({
     retry: false,
     gcTime: 0,
-    mutationFn: async () => {
-      const controller = new AbortController();
-      pending.current = controller;
-      const { signal } = controller;
-      const reference = me.session_reference;
-      try {
-        const outcome = await confirmPortalRequest(id, kind, reference, signal);
-        signal.throwIfAborted();
-        // Immediate erasure revokes this session, so a second overview cannot authenticate.
-        if (outcome.kind === "erasure" && outcome.receipt.status === "completed") {
-          clearPortalSessionRecord();
-          onErased({ receipt: outcome.receipt, organizationName: me.controller.organization_name });
-          endPortalSession(client);
-          return;
+    mutationFn: () =>
+      write(async () => {
+        const controller = new AbortController();
+        pending.current = controller;
+        const { signal } = controller;
+        const reference = me.session_reference;
+        try {
+          const outcome = await confirmPortalRequest(id, "export", reference, signal);
+          signal.throwIfAborted();
+          const current = await fetchPortalOverview(signal);
+          signal.throwIfAborted();
+          if (current.session_reference !== reference) {
+            leave("session-changed");
+            return;
+          }
+          if (outcome.kind === "export") saveJsonFile(outcome.file.data, outcome.file.fileName);
+          client.setQueryData(PORTAL_ME_QUERY_KEY, current);
+        } catch (error) {
+          if (signal.aborted) return;
+          if (isPortalSessionChanged(error)) leave("session-changed");
+          else if (isSignedOutOfPortal(error)) leave("session-ended");
+          else throw error;
+        } finally {
+          pending.current = null;
         }
-        const current = await fetchPortalOverview(signal);
-        signal.throwIfAborted();
-        if (current.session_reference !== reference) {
-          leave("session-changed");
-          return;
-        }
-        if (outcome.kind === "export") saveJsonFile(outcome.file.data, outcome.file.fileName);
-        client.setQueryData(PORTAL_ME_QUERY_KEY, current);
-      } catch (error) {
-        if (signal.aborted) return;
-        if (isPortalSessionChanged(error)) leave("session-changed");
-        else if (isSignedOutOfPortal(error)) leave("session-ended");
-        else throw error;
-      } finally {
-        pending.current = null;
-      }
-    },
+      }),
   });
+  // An erasure's state is the overview's, which outlives this row; an export's is the row's own.
+  const erasing = kind === "erasure";
+  const isPending = erasing ? erasure.action.isPending : exporting.isPending;
+  const error = erasing ? (erasure.action.variables?.id === id ? erasure.action.error : null) : exporting.error;
+  const erase = () =>
+    erasure.action.mutate({
+      id,
+      session: me.session_reference,
+      organizationName: me.controller.organization_name,
+    });
   const hold = me.profile.legal_hold_until;
   return (
     <div className="mt-2">
@@ -104,15 +109,15 @@ export function PortalConfirmation({
           size="sm"
           variant="outline"
           data-testid={`privacy-confirm-${id}`}
-          disabled={action.isPending}
-          onClick={() => action.mutate()}
+          disabled={isPending}
+          onClick={() => exporting.mutate()}
         >
           {t("privacy.requests.confirmExport")}
         </Button>
       ) : (
         <AlertDialog>
           <AlertDialogTrigger asChild>
-            <Button size="sm" variant="outline" disabled={action.isPending} data-testid={`privacy-confirm-${id}`}>
+            <Button size="sm" variant="outline" disabled={isPending} data-testid={`privacy-confirm-${id}`}>
               {t("privacy.requests.confirmErasure")}
             </Button>
           </AlertDialogTrigger>
@@ -127,20 +132,22 @@ export function PortalConfirmation({
             </AlertDialogHeader>
             <AlertDialogFooter>
               <AlertDialogCancel data-testid="privacy-confirm-cancel">{t("privacy.erase.cancel")}</AlertDialogCancel>
-              <AlertDialogAction data-testid="privacy-confirm-erase" onClick={() => action.mutate()}>
+              <AlertDialogAction data-testid="privacy-confirm-erase" onClick={erase}>
                 {t("privacy.erase.confirm")}
               </AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>
       )}
-      {action.isError ? (
+      {error ? (
         <p role="alert" data-testid="privacy-confirm-error" className="mt-2 max-w-xs text-sm whitespace-normal">
-          {kind === "export"
-            ? t("privacy.export.failed")
-            : isRecentSignInRequired(action.error)
-              ? t("privacy.erase.recentSignInDescription")
-              : t("privacy.erase.unconfirmedDescription")}
+          {isNotSent(error)
+            ? t("errors.notSent")
+            : kind === "export"
+              ? t("privacy.export.failed")
+              : isRecentSignInRequired(error)
+                ? t("privacy.erase.recentSignInDescription")
+                : t("privacy.erase.unconfirmedDescription")}
         </p>
       ) : null}
     </div>

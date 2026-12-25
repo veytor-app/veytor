@@ -1,4 +1,4 @@
-import { useContext } from "react";
+import { useContext, useState } from "react";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -8,8 +8,9 @@ import { useTranslation } from "react-i18next";
 
 import { AuthNotice } from "@/components/auth/auth-card";
 import { Button } from "@/components/ui/button";
+import { isCandidateWriteOutcomeUnknown } from "@/lib/candidates";
+import { isNotSent, onlineWrites } from "@/lib/not-sent";
 import {
-  type ApiPortalMe,
   type ConsentDecisionAction,
   type ConsentPurpose,
   type ConsentReceipt,
@@ -18,10 +19,12 @@ import {
   isNoticeChanged,
   isPortalSessionChanged,
   isSignedOutOfPortal,
+  PORTAL_APPLICATIONS_QUERY_KEY,
   PORTAL_ME_QUERY_KEY,
   type PortalConsentState,
   type PortalNotice,
   portalReceiptQueryKey,
+  recordPortalConsent,
   refreshPhoneOverview,
 } from "@/lib/portal";
 
@@ -32,11 +35,17 @@ import { PhoneReceipts } from "./phone-receipts";
 import { MONO_CLASSES, USER_CONTENT, useFormatDate } from "./portal-format";
 import { useLeavePortal } from "./use-leave-portal";
 
+const decisionWrites = (): Record<ConsentDecisionAction, ReturnType<typeof onlineWrites>> => ({
+  grant: onlineWrites(isCandidateWriteOutcomeUnknown),
+  withdraw: onlineWrites(isCandidateWriteOutcomeUnknown),
+});
+
 /**
  * One consent purpose in the portal (spec §7.4, §9 S4 AC 2): its notice, its status, and one
  * action. Granting sends the version and hash of the notice shown here; withdrawing is one click
  * too, with no reason asked. A notice that changed since the page loaded is reloaded, and the
- * candidate grants again after reading it.
+ * candidate grants again after reading it. After a decision whose answer was lost, the overview is
+ * read again and no decision is offered until that read arrives.
  */
 export function ConsentCard({
   organizationSlug,
@@ -45,6 +54,7 @@ export function ConsentCard({
   notice,
   noticeLocale,
   sessionReference,
+  readAt,
   phone,
 }: {
   organizationSlug: string;
@@ -53,6 +63,8 @@ export function ConsentCard({
   notice: PortalNotice;
   noticeLocale: string;
   sessionReference: string;
+  /** When the overview that gives `state` was read. */
+  readAt: number;
   phone?: { canGrant: boolean };
 }) {
   const { t } = useTranslation();
@@ -60,9 +72,17 @@ export function ConsentCard({
   const queryClient = useQueryClient();
   const leavePortal = useLeavePortal(organizationSlug);
   const grants = useContext(PhoneReceipts);
+  // A decision whose answer was lost stays unknown, whatever a later offline attempt does,
+  // until a decision succeeds: that settles the state of the consent.
+  const [writes, setWrites] = useState(decisionWrites);
+  // The read that was on screen when an answer was lost: a decision needs a newer one.
+  const [lostRead, setLostRead] = useState<number | null>(null);
+  const unread = lostRead !== null && readAt <= lostRead;
   const mutation = useMutation({
-    mutationFn: (action: ConsentDecisionAction) => decideConsent(purpose, action, notice, sessionReference),
+    mutationFn: (action: ConsentDecisionAction) =>
+      writes[action](() => decideConsent(purpose, action, notice, sessionReference)),
     onSuccess: async (result, action) => {
+      setWrites(decisionWrites());
       if (phone) {
         const receipt = result.receipt;
         grants?.record(
@@ -74,40 +94,45 @@ export function ConsentCard({
         );
         return refreshPhoneOverview(queryClient);
       }
-      if (queryClient.getQueryData<ApiPortalMe>(PORTAL_ME_QUERY_KEY)?.session_reference !== sessionReference) {
-        return;
-      }
       const receipt = result.receipt ?? null;
-      if (receipt) {
+      const written = await recordPortalConsent(queryClient, sessionReference, purpose, {
+        status: result.status,
+        since: result.since ?? null,
+        expires_at: result.expires_at ?? null,
+        receipt_id: receipt?.consent_id ?? state.receipt_id ?? null,
+      });
+      if (written && receipt) {
         queryClient.setQueryData<ConsentReceipt>(portalReceiptQueryKey(receipt.consent_id), receipt);
       }
-      queryClient.setQueryData<ApiPortalMe>(PORTAL_ME_QUERY_KEY, (me) =>
-        me
-          ? {
-              ...me,
-              consents: {
-                ...me.consents,
-                [purpose]: {
-                  status: result.status,
-                  since: result.since ?? null,
-                  expires_at: result.expires_at ?? null,
-                  receipt_id: receipt?.consent_id ?? state.receipt_id ?? null,
-                },
-              },
-            }
-          : me,
-      );
     },
     onError: (error, action) => {
+      if (isNotSent(error)) {
+        return;
+      }
       // Forget the stale overview after session expiry or replacement. Require a new overview
       // and a new decision before submitting any other change.
       if (isSignedOutOfPortal(error) || isPortalSessionChanged(error)) {
         leavePortal(isPortalSessionChanged(error) ? "session-changed" : "session-ended");
         return;
       }
+      // The decision may be saved, and another session may have changed it since.
+      if (isCandidateWriteOutcomeUnknown(error)) {
+        setLostRead(readAt);
+        void (phone
+          ? refreshPhoneOverview(queryClient)
+          : queryClient.invalidateQueries({ queryKey: PORTAL_ME_QUERY_KEY }));
+        return;
+      }
       // A changed notice: the overview loads again, with the current notice.
       if (isNoticeChanged(error) || (phone && action === "grant")) {
         void queryClient.invalidateQueries({ queryKey: PORTAL_ME_QUERY_KEY });
+      }
+    },
+    // A withdrawal hides the evaluations, also when its reply was lost. A reset, not an
+    // invalidation: what was on screen goes at once, even when the next read fails.
+    onSettled: (_result, error) => {
+      if (!isNotSent(error) && !isSignedOutOfPortal(error) && !isPortalSessionChanged(error)) {
+        void queryClient.resetQueries({ queryKey: PORTAL_APPLICATIONS_QUERY_KEY });
       }
     },
   });
@@ -120,13 +145,17 @@ export function ConsentCard({
     if (!mutation.isError || isSignedOutOfPortal(mutation.error) || isPortalSessionChanged(mutation.error)) {
       return null;
     }
+    if (isNotSent(mutation.error)) {
+      return { testId: `consent-error-${purpose}`, text: t("errors.notSent") };
+    }
     if (isNoticeChanged(mutation.error)) {
       return { testId: `consent-notice-changed-${purpose}`, text: t("privacy.consents.noticeChanged") };
     }
     if (isErasureScheduled(mutation.error)) {
       return { testId: `consent-erasure-scheduled-${purpose}`, text: t("privacy.consents.erasureScheduled") };
     }
-    return { testId: `consent-error-${purpose}`, text: t("privacy.consents.failed") };
+    const key = isCandidateWriteOutcomeUnknown(mutation.error) ? "unconfirmed" : "failed";
+    return { testId: `consent-error-${purpose}`, text: t(`privacy.consents.${key}`) };
   })();
 
   return (
@@ -207,7 +236,7 @@ export function ConsentCard({
           <Button
             variant={active ? "outline" : "default"}
             data-testid={`consent-${action}-${purpose}`}
-            disabled={mutation.isPending}
+            disabled={mutation.isPending || unread}
             onClick={() => mutation.mutate(action)}
             aria-describedby={`consent-${purpose}-title`}
           >

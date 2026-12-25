@@ -9,7 +9,7 @@ use uuid::Uuid;
 use crate::candidates::identity::DigestKeys;
 use crate::db::DbError;
 use crate::ids::{BusinessUnitId, CandidateId};
-use crate::queue::{ParseResumeInput, PurgeAiDerivedInput, ResumeQueue};
+use crate::queue::{EvaluateFitInput, ParseResumeInput, PurgeAiDerivedInput, ResumeQueue};
 use crate::repo;
 use crate::repo::candidates::Candidate;
 use crate::repo::tenant_sql;
@@ -58,6 +58,16 @@ const PARSES: &str = "\
 SELECT id, document_id, status FROM resume_parses
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
 ORDER BY created_at, id";
+
+/// The candidate's applications to an open job.
+const OPEN_APPLICATIONS: &str = "\
+SELECT a.id FROM applications a
+JOIN jobs j
+  ON j.organization_id = a.organization_id AND j.business_unit_id = a.business_unit_id
+  AND j.id = a.job_id
+WHERE /*tenant*/a.organization_id = $1 AND a.business_unit_id = $2 AND a.candidate_id = $3
+  AND j.status = 'open'
+ORDER BY a.id";
 
 /// A document an AI call may read now.
 pub struct EligibleDocument {
@@ -126,8 +136,17 @@ pub enum Reparse {
     Created(Uuid),
     /// A parse of the document is already `pending`.
     Pending,
+    /// The newest parse of the document already waits for consent: nothing was inserted.
+    Waiting(Uuid),
     /// The document may not be read by an AI call now, or nothing can read it yet.
     NotEligible,
+}
+
+/// What [`Hooks::repair_parses`] did.
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct RepairedParses {
+    pub inserted: u64,
+    pub requeued: u64,
 }
 
 /// What the hooks need besides the transaction.
@@ -160,7 +179,8 @@ impl Hooks<'_> {
         };
         let parses = parses(tx, unit, candidate).await?;
         if parses.iter().any(|parse| parse.document == document) {
-            return Ok(());
+            // Already read: an application that just got this document is scored from it.
+            return self.evaluate_applications(tx, unit, candidate).await;
         }
         let eligible = eligible_documents(tx, self.keys, &row).await?;
         match eligible.iter().find(|found| found.id == document) {
@@ -169,8 +189,42 @@ impl Hooks<'_> {
         }
     }
 
+    /// Inserts the `pending` parse of every eligible document that has none, and enqueues its
+    /// job. A `pending` parse of an eligible document whose job ended without finishing it gets
+    /// a new job. The caller holds the candidate's row.
+    pub(crate) async fn repair_parses(
+        &self,
+        tx: &mut TenantTx,
+        candidate: &Candidate,
+        now: Timestamp,
+    ) -> Result<RepairedParses, DbError> {
+        let (unit, id) = (candidate.business_unit_id, candidate.id);
+        let parses = parses(tx, unit, id).await?;
+        let mut repaired = RepairedParses::default();
+        for document in eligible_documents(tx, self.keys, candidate).await? {
+            let mut parsed = false;
+            for parse in parses.iter().filter(|parse| parse.document == document.id) {
+                parsed = true;
+                if parse.status != "pending" {
+                    continue;
+                }
+                let input = parse_input(tx, unit, id, parse.id);
+                if !self.queue.parse_is_live(tx.conn(), &input).await? {
+                    self.queue.parse(tx.conn(), &input).await?;
+                    repaired.requeued += 1;
+                }
+            }
+            if !parsed {
+                let inserted = self.insert(tx, unit, id, &document, now).await?;
+                repaired.inserted += u64::from(inserted.is_some());
+            }
+        }
+        Ok(repaired)
+    }
+
     /// A staff member's request to parse a document again (§7.1): a new `pending` parse and its
-    /// job. The caller holds the candidate's row.
+    /// job. A newest parse that waits for consent is returned instead, without a job: a grant
+    /// or a key change runs it. The caller holds the candidate's row.
     pub async fn reparse(
         &self,
         tx: &mut TenantTx,
@@ -186,12 +240,15 @@ impl Hooks<'_> {
         let Some(found) = eligible.iter().find(|found| found.id == document) else {
             return Ok(Reparse::NotEligible);
         };
-        let pending = parses(tx, unit, candidate)
-            .await?
-            .iter()
-            .any(|parse| parse.document == document && parse.status == "pending");
-        if pending {
+        let parses = parses(tx, unit, candidate).await?;
+        let of_document = || parses.iter().filter(|parse| parse.document == document);
+        if of_document().any(|parse| parse.status == "pending") {
             return Ok(Reparse::Pending);
+        }
+        if let Some(newest) = of_document().next_back()
+            && newest.status == "awaiting_consent"
+        {
+            return Ok(Reparse::Waiting(newest.id));
         }
         Ok(self
             .insert(tx, unit, candidate, found, now)
@@ -201,9 +258,9 @@ impl Hooks<'_> {
 
     /// The key-change hook (§7.11): called by every transaction that sets, changes or clears the
     /// candidate's email or phone, under the candidate lock. Inserts the missing parses of the
-    /// documents eligible after the change and re-runs their unfinished ones. A correction can
-    /// withdraw a screening grant in the same transaction, so the purge is enqueued too; it is
-    /// bound to grants and changes nothing while the grant stands.
+    /// documents eligible after the change and re-runs their unfinished ones, one per document.
+    /// A correction can withdraw a screening grant in the same transaction, so the purge is
+    /// enqueued too; it is bound to grants and changes nothing while the grant stands.
     pub async fn key_changed(
         &self,
         tx: &mut TenantTx,
@@ -216,31 +273,22 @@ impl Hooks<'_> {
         };
         let parses = parses(tx, unit, candidate).await?;
         for document in eligible_documents(tx, self.keys, &row).await? {
-            let mut parsed = false;
-            let mut unfinished = Vec::new();
-            for parse in &parses {
-                if parse.document != document.id {
-                    continue;
-                }
-                parsed = true;
-                if matches!(parse.status.as_str(), "pending" | "awaiting_consent") {
-                    unfinished.push(parse.id);
-                }
-            }
-            if !parsed {
+            if !parses.iter().any(|parse| parse.document == document.id) {
                 self.insert(tx, unit, candidate, &document, now).await?;
-            }
-            for parse in unfinished {
-                self.enqueue(tx, unit, candidate, parse).await?;
+            } else if let Some(parse) = run_of(&parses, document.id)
+                && matches!(parse.status.as_str(), "pending" | "awaiting_consent")
+            {
+                self.enqueue(tx, unit, candidate, parse.id).await?;
             }
         }
         // The documents that are eligible changed, and the talent profile is built from them.
         crate::talent::enqueue_refresh(tx, unit, candidate).await?;
-        self.consent_withdrawn(tx, unit, candidate).await
+        self.evaluate_applications(tx, unit, candidate).await?;
+        self.purge(tx, unit, candidate).await
     }
 
-    /// A grant of `ai_scoring` (§7.11): runs every `awaiting_consent` parse of an eligible
-    /// document, and purges what an earlier grant stored.
+    /// A grant of `ai_scoring` (§7.11): runs the waiting parse of each eligible document, and
+    /// purges what an earlier grant stored.
     pub async fn consent_granted(
         &self,
         tx: &mut TenantTx,
@@ -252,16 +300,33 @@ impl Hooks<'_> {
         };
         let parses = parses(tx, unit, candidate).await?;
         let eligible = eligible_documents(tx, self.keys, &row).await?;
-        for parse in parses.iter().filter(|p| p.status == "awaiting_consent") {
-            if eligible.iter().any(|d| d.id == parse.document) {
+        // One per document, so it is paid for once however many of its parses wait.
+        for document in eligible {
+            if let Some(parse) = run_of(&parses, document.id)
+                && parse.status == "awaiting_consent"
+            {
                 self.enqueue(tx, unit, candidate, parse.id).await?;
             }
         }
-        self.consent_withdrawn(tx, unit, candidate).await
+        self.evaluate_applications(tx, unit, candidate).await?;
+        self.purge(tx, unit, candidate).await
     }
 
-    /// A withdrawal of `ai_scoring` (§7.11): enqueues the purge.
+    /// A withdrawal of `ai_scoring` (§7.11): enqueues the purge and tells every open board to
+    /// refetch the candidate's cards, which no longer have a score (pipeline spec §7.10). The
+    /// caller holds the candidate's row.
     pub async fn consent_withdrawn(
+        &self,
+        tx: &mut TenantTx,
+        unit: BusinessUnitId,
+        candidate: CandidateId,
+    ) -> Result<(), DbError> {
+        self.purge(tx, unit, candidate).await?;
+        crate::pipeline::events::record_candidates_changed(tx, unit, candidate).await
+    }
+
+    /// Enqueues the purge of what is bound to a grant no longer active.
+    pub(crate) async fn purge(
         &self,
         tx: &mut TenantTx,
         unit: BusinessUnitId,
@@ -275,6 +340,54 @@ impl Hooks<'_> {
         self.queue.purge(tx.conn(), &input).await
     }
 
+    /// Runs again what the purge reset, `reset` being the reset parses, one per document. A
+    /// waiting parse that this purge did not reset is queued already, by the grant or by the job
+    /// that reset it, or waits for a key change.
+    pub(crate) async fn purged(
+        &self,
+        tx: &mut TenantTx,
+        holder: &Candidate,
+        reset: &[Uuid],
+    ) -> Result<(), DbError> {
+        let (unit, candidate) = (holder.business_unit_id, holder.id);
+        let parses = parses(tx, unit, candidate).await?;
+        for document in eligible_documents(tx, self.keys, holder).await? {
+            if let Some(parse) = run_of(&parses, document.id)
+                && parse.status == "awaiting_consent"
+                && reset.contains(&parse.id)
+            {
+                self.enqueue(tx, unit, candidate, parse.id).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Enqueues the evaluation of every application of the candidate whose job is open (§7.6).
+    /// The job itself ends at once for a score that is current.
+    pub async fn evaluate_applications(
+        &self,
+        tx: &mut TenantTx,
+        unit: BusinessUnitId,
+        candidate: CandidateId,
+    ) -> Result<(), DbError> {
+        let organization = tx.organization_id().as_uuid();
+        let applications: Vec<Uuid> = sqlx::query_scalar(&tenant_sql(OPEN_APPLICATIONS))
+            .bind(organization)
+            .bind(unit.as_uuid())
+            .bind(candidate.as_uuid())
+            .fetch_all(tx.conn())
+            .await?;
+        for application_id in applications {
+            let input = EvaluateFitInput {
+                organization_id: organization,
+                business_unit_id: unit.as_uuid(),
+                application_id,
+            };
+            self.queue.evaluate_fit(tx.conn(), &input).await?;
+        }
+        Ok(())
+    }
+
     pub(crate) async fn enqueue(
         &self,
         tx: &mut TenantTx,
@@ -282,12 +395,7 @@ impl Hooks<'_> {
         candidate: CandidateId,
         parse: Uuid,
     ) -> Result<(), DbError> {
-        let input = ParseResumeInput {
-            organization_id: tx.organization_id().as_uuid(),
-            business_unit_id: unit.as_uuid(),
-            candidate_id: candidate.as_uuid(),
-            parse_id: parse,
-        };
+        let input = parse_input(tx, unit, candidate, parse);
         self.queue.parse(tx.conn(), &input).await
     }
 
@@ -304,10 +412,6 @@ impl Hooks<'_> {
             "docx" => Extractor::DocxText,
             _ => Extractor::VisionOcr,
         };
-        // A photo is read by the OCR call, which is not built yet.
-        if extractor == Extractor::VisionOcr {
-            return Ok(None);
-        }
         let id = Uuid::new_v4();
         sqlx::query(INSERT)
             .bind(tx.organization_id().as_uuid())
@@ -323,6 +427,28 @@ impl Hooks<'_> {
             .await?;
         self.enqueue(tx, unit, candidate, id).await?;
         Ok(Some(id))
+    }
+}
+
+/// The one parse of `document` that a grant, a key change or a purge may run: the newest that
+/// has not failed. `parses` is ordered oldest first.
+fn run_of(parses: &[Stored], document: Uuid) -> Option<&Stored> {
+    parses
+        .iter()
+        .rfind(|parse| parse.document == document && parse.status != "failed")
+}
+
+fn parse_input(
+    tx: &TenantTx,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+    parse: Uuid,
+) -> ParseResumeInput {
+    ParseResumeInput {
+        organization_id: tx.organization_id().as_uuid(),
+        business_unit_id: unit.as_uuid(),
+        candidate_id: candidate.as_uuid(),
+        parse_id: parse,
     }
 }
 

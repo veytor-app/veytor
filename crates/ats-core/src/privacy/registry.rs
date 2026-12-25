@@ -1,8 +1,6 @@
 //! Registry for candidate data export and erasure (ADR 0004 §7). Candidate data stays in the
 //! Community core. Every provider uses the same tenant transaction and candidate reference.
 
-use std::time::Duration;
-
 use jiff::Timestamp;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
@@ -10,12 +8,9 @@ use uuid::Uuid;
 use crate::ai::Clock;
 use crate::candidates::identity::{DigestKeys, ProofKind};
 use crate::db::DbError;
-use crate::fast_apply::ExportCompleteness;
 use crate::ids::{BusinessUnitId, CandidateId, OrganizationId};
 use crate::privacy::ExportAudience;
-use crate::privacy::ai_audit::Weights;
-use crate::privacy::audit::{Actor, AuditEvent, TraceId};
-use crate::privacy::requests::{self, PrivacyRequest, RequestKind, RequestStatus, RequestedBy};
+use crate::privacy::audit::{Actor, AuditEvent};
 use crate::repo;
 use crate::storage::{BoxFuture, ObjectKey, ObjectStore};
 use crate::tenancy::TenantTx;
@@ -80,10 +75,22 @@ pub struct ExportContext<'a> {
     pub store: Option<&'a dyn ObjectStore>,
     /// Read again under the candidate lock to check a portal session's expiry.
     pub clock: &'a dyn Clock,
+    /// Whether the license grants `white_label_rpo`, which decides what a staff membership
+    /// still gives.
+    pub white_label_rpo: bool,
+    /// The share grant whose holder staff identified (offers spec §7.16). `None` lists no
+    /// record made through a shared link, and the portal export is always `None`.
+    pub share_grant: Option<Uuid>,
 }
 
-/// How long a file link of an export works.
-const FILE_LINK: Duration = Duration::from_secs(60 * 60);
+/// Whose records an export may list, for a provider that lists them by who made them.
+#[derive(Debug, Clone, Copy)]
+pub struct Recipient<'a> {
+    /// The candidate's current contact binding (offers spec §7.16).
+    pub binding: &'a str,
+    /// [`ExportContext::share_grant`].
+    pub share_grant: Option<Uuid>,
+}
 
 /// The named fields a provider writes into the versioned document.
 pub type ExportSection = Map<String, Value>;
@@ -100,15 +107,15 @@ pub trait CandidateDataProvider: Send + Sync {
         current: &'a CurrentKeys,
     ) -> BoxFuture<'a, Result<ExportSection, PrivacyError>>;
 
-    /// [`Self::export`] with the candidate's current contact binding (offers spec §7.16), for a
-    /// provider whose records are listed only under the address they were made under.
+    /// [`Self::export`] with the recipient (offers spec §7.16), for a provider whose records are
+    /// listed only under the address or the share they were made under.
     fn export_bound<'a>(
         &'a self,
         tx: &'a mut TenantTx,
         candidate: &'a CandidateRef,
         audience: &'a ExportAudience,
         current: &'a CurrentKeys,
-        _binding: &'a str,
+        _recipient: Recipient<'a>,
     ) -> BoxFuture<'a, Result<ExportSection, PrivacyError>> {
         self.export(tx, candidate, audience, current)
     }
@@ -141,227 +148,14 @@ pub const PROVIDERS: &[&dyn CandidateDataProvider] = &[
     &crate::scorecards::PROVIDER,
 ];
 
-/// Which request an export completes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ExportFor {
-    /// A new request, stored as completed.
-    NewRequest,
-    /// An export request that is `open` (staff released it, or the candidate confirmed it).
-    Request(Uuid),
-}
-
-/// Assembles the versioned document and records the completed request and audit entry in the
-/// same transaction. Locking the candidate first keeps the export ordered against erasure,
-/// consent changes, and review updates.
-#[allow(clippy::too_many_arguments)]
-pub async fn export(
-    tx: &mut TenantTx,
-    reference: &CandidateRef,
-    audience: &ExportAudience,
-    requester: RequestedBy,
-    actor: Actor,
-    target: ExportFor,
-    trace_id: Option<TraceId>,
-    context: &ExportContext<'_>,
-) -> Result<Value, PrivacyError> {
-    let matched = match audience {
-        ExportAudience::Candidate(principal) => {
-            principal.organization_id() == tx.organization_id()
-                && principal.business_unit_id == reference.business_unit_id
-                && principal.candidate_id == reference.candidate_id
-                && requester == RequestedBy::Candidate
-                && actor == Actor::Candidate(reference.candidate_id)
-        }
-        ExportAudience::Staff(principal) => {
-            principal.organization_id() == tx.organization_id()
-                && requester == RequestedBy::Staff
-                && actor == Actor::User(principal.user_id())
-        }
-    };
-    if !matched {
-        return Err(PrivacyError::NotFound);
-    }
-    let unit = reference.business_unit_id;
-    let candidate = repo::candidates::get_for_update(tx, unit, reference.candidate_id)
-        .await?
-        .ok_or(PrivacyError::NotFound)?;
-    if candidate.is_anonymized() {
-        return Err(PrivacyError::Anonymized);
-    }
-    let current = CurrentKeys::of(
-        context.keys,
-        tx.organization_id(),
-        candidate.email.as_deref(),
-        candidate.phone.as_deref(),
-    );
-    if let ExportAudience::Candidate(principal) = audience {
-        // The session was authenticated in an earlier transaction: under the candidate lock,
-        // it must still exist, be unexpired, and prove a key the candidate holds.
-        let proven = repo::portal::session_proof(
-            tx,
-            unit,
-            candidate.id,
-            principal.session_id,
-            context.clock.now(),
-        )
-        .await?;
-        if !proven.is_some_and(|(kind, digest)| {
-            current
-                .of_kind(kind)
-                .is_some_and(|current| current[..] == digest[..])
-        }) {
-            return Err(PrivacyError::NotFound);
-        }
-    }
-    let country = repo::business_units::country_code(tx, unit)
-        .await?
-        .ok_or(PrivacyError::NotFound)?;
-    let binding = crate::offers::contact_binding(context.keys, tx.organization_id(), &candidate);
-    let kind = RequestKind::Export;
-    let now = reference.at;
-    if let ExportFor::Request(id) = target {
-        let existing = repo::privacy_requests::find_for_update(tx, unit, id)
-            .await?
-            .filter(|request| {
-                request.candidate_id == reference.candidate_id && request.kind == kind
-            })
-            .ok_or(PrivacyError::NotFound)?;
-        if existing.status == RequestStatus::AwaitingIdentityCheck {
-            return Err(PrivacyError::IdentityCheckPending);
-        }
-        let completed = repo::privacy_requests::complete_export(tx, unit, id, now)
-            .await?
-            .ok_or(PrivacyError::NotFound)?;
-        completed
-            .audit(
-                tx,
-                actor,
-                AuditEvent::ExportGenerated {
-                    request_id: completed.id,
-                },
-                trace_id,
-                now,
-            )
-            .await?;
-        return complete(
-            tx,
-            reference,
-            audience,
-            &current,
-            &binding,
-            context,
-            completed.id,
-        )
-        .await;
-    }
-    let request = PrivacyRequest {
-        id: Uuid::new_v4(),
-        business_unit_id: unit,
-        candidate_id: reference.candidate_id,
-        kind,
-        status: RequestStatus::Completed,
-        ai_audit_entry_id: None,
-        message: None,
-        resolution: None,
-        response: None,
-        resolved_by: None,
-        requested_by: requester,
-        due_at: kind.deadline(now, requests::deadlines(&country, candidate.country)?),
-        execute_after: None,
-        created_at: now,
-        completed_at: Some(now),
-        intake: crate::privacy::requests::Intake::default(),
-        completeness: None,
-    };
-    repo::privacy_requests::insert(tx, &request).await?;
-    request
-        .audit(
-            tx,
-            actor,
-            AuditEvent::ExportGenerated {
-                request_id: request.id,
-            },
-            trace_id,
-            now,
-        )
-        .await?;
-    complete(
-        tx, reference, audience, &current, &binding, context, request.id,
-    )
-    .await
-}
-
-/// Assembles the document and records on its request whether it left anything out.
-async fn complete(
+/// Every section of the document but `ai_evaluations`, which [`crate::privacy::export`] reads
+/// page by page.
+pub(crate) async fn assemble(
     tx: &mut TenantTx,
     reference: &CandidateRef,
     audience: &ExportAudience,
     current: &CurrentKeys,
-    binding: &str,
-    context: &ExportContext<'_>,
-    request_id: Uuid,
-) -> Result<Value, PrivacyError> {
-    let mut document = assemble(tx, reference, audience, current, binding).await?;
-    sign_files(&mut document, context).await?;
-    let omitted = document
-        .entry("omitted")
-        .or_insert_with(|| json!([]))
-        .as_array()
-        .is_some_and(|omitted| !omitted.is_empty());
-    // Withheld offers are not listed in `omitted`, which would disclose how many there are.
-    let withheld = document
-        .get("offers_status")
-        .is_some_and(|status| status == "partial");
-    let completeness = if omitted || withheld {
-        ExportCompleteness::Partial
-    } else {
-        ExportCompleteness::Complete
-    };
-    document.insert("status".into(), json!(completeness.as_str()));
-    repo::privacy_requests::set_completeness(
-        tx,
-        reference.business_unit_id,
-        request_id,
-        completeness,
-    )
-    .await?;
-    Ok(Value::Object(document))
-}
-
-/// Replaces the object key of each file with a signed URL.
-async fn sign_files(
-    document: &mut ExportSection,
-    context: &ExportContext<'_>,
-) -> Result<(), DbError> {
-    let files = document.entry("files").or_insert_with(|| json!([]));
-    for file in files.as_array_mut().into_iter().flatten() {
-        let Some(file) = file.as_object_mut() else {
-            continue;
-        };
-        let Some(Value::String(key)) = file.remove("object_key") else {
-            continue;
-        };
-        let key = ObjectKey::parse(&key)
-            .map_err(|_| DbError::Query("a stored file has an invalid object key".into()))?;
-        let store = context
-            .store
-            .ok_or_else(|| DbError::Query("no object store to sign an export's files".into()))?;
-        let signed = store
-            .signed_download_url(&key, FILE_LINK)
-            .await
-            .map_err(|error| DbError::Query(Box::new(error)))?;
-        file.insert("url".into(), json!(signed.url));
-        file.insert("expires_at".into(), json!(signed.expires_at.to_string()));
-    }
-    Ok(())
-}
-
-async fn assemble(
-    tx: &mut TenantTx,
-    reference: &CandidateRef,
-    audience: &ExportAudience,
-    current: &CurrentKeys,
-    binding: &str,
+    recipient: Recipient<'_>,
 ) -> Result<ExportSection, PrivacyError> {
     let mut document = Map::from_iter([
         ("format".into(), json!("talvoro.candidate-export")),
@@ -370,7 +164,7 @@ async fn assemble(
     ]);
     for provider in PROVIDERS {
         for (name, section) in provider
-            .export_bound(tx, reference, audience, current, binding)
+            .export_bound(tx, reference, audience, current, recipient)
             .await?
         {
             // Each provider says what it left out; the document lists them together.
@@ -593,7 +387,7 @@ impl CandidateDataProvider for Requests {
         tx: &'a mut TenantTx,
         reference: &'a CandidateRef,
         _audience: &'a ExportAudience,
-        _current: &'a CurrentKeys,
+        current: &'a CurrentKeys,
     ) -> BoxFuture<'a, Result<ExportSection, PrivacyError>> {
         Box::pin(async move {
             let filter = repo::privacy_requests::Filter {
@@ -601,10 +395,13 @@ impl CandidateDataProvider for Requests {
                 candidate: Some(reference.candidate_id),
                 ..Default::default()
             };
+            let withheld =
+                crate::resumes::privacy::withheld_requests(tx, reference, current).await?;
             // The answer itself stays on the candidate-authenticated request endpoint.
             let requests: Vec<_> = repo::privacy_requests::list(tx, filter, reference.at)
                 .await?
                 .into_iter()
+                .filter(|request| !withheld.contains(&request.id))
                 .map(|request| {
                     json!({
                         "id": request.id,
@@ -622,7 +419,13 @@ impl CandidateDataProvider for Requests {
                     })
                 })
                 .collect();
-            Ok(Map::from_iter([("requests".into(), json!(requests))]))
+            let mut section = Map::from_iter([("requests".into(), json!(requests))]);
+            if !withheld.is_empty() {
+                let omitted =
+                    crate::resumes::privacy::omission("privacy_requests", withheld.len() as u64);
+                section.insert("omitted".into(), json!([omitted]));
+            }
+            Ok(section)
         })
     }
 
@@ -653,58 +456,13 @@ impl CandidateDataProvider for AiAudit {
 
     fn export<'a>(
         &'a self,
-        tx: &'a mut TenantTx,
-        reference: &'a CandidateRef,
+        _tx: &'a mut TenantTx,
+        _candidate: &'a CandidateRef,
         _audience: &'a ExportAudience,
-        current: &'a CurrentKeys,
+        _current: &'a CurrentKeys,
     ) -> BoxFuture<'a, Result<ExportSection, PrivacyError>> {
-        Box::pin(async move {
-            let previous =
-                crate::resumes::privacy::previous_address_entries(tx, reference, current).await?;
-            let mut omitted = 0_u64;
-            let evaluations = repo::ai_audit::export_evaluations(
-                tx,
-                reference.business_unit_id,
-                reference.candidate_id,
-            )
-            .await?
-            .into_iter()
-            .filter(|(row, _)| {
-                let kept = !previous.contains(&row.id);
-                omitted += u64::from(!kept);
-                kept
-            })
-            .map(|(row, outcome)| {
-                let mut evaluation = json!({
-                    "id": row.id,
-                    "purpose": row.purpose,
-                    "consent_id": row.consent_id,
-                    "feature": row.feature,
-                    "provider": row.provider,
-                    "model": row.model,
-                    "prompt_version": row.prompt_version,
-                    "weights": Weights::from_stored(&row.weights),
-                    "occurred_at": repo::from_micros(row.occurred_at_micros).to_string(),
-                });
-                if let Some(outcome) = outcome {
-                    evaluation["outcome"] = serde_json::from_str(&outcome)
-                        .map_err(|_| DbError::Query("invalid stored AI outcome".into()))?;
-                }
-                Ok(evaluation)
-            })
-            .collect::<Result<Vec<_>, DbError>>()?;
-            let mut section = Map::from_iter([("ai_evaluations".into(), json!(evaluations))]);
-            if omitted > 0 {
-                section.insert(
-                    "omitted".into(),
-                    json!([crate::resumes::privacy::omission(
-                        "ai_audit_entries",
-                        omitted
-                    )]),
-                );
-            }
-            Ok(section)
-        })
+        // The history has no bound: the export streams it (`privacy::export`).
+        Box::pin(async { Ok(Map::new()) })
     }
 
     fn erase<'a>(

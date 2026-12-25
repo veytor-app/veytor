@@ -32,9 +32,12 @@ pub mod chain;
 use std::time::Duration;
 
 use jiff::Timestamp;
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
+use uuid::Uuid;
 
 pub use chain::{
     BrokenReason, CHAIN_VERSION, ChainHead, ChainReport, ChainRow, canonical_inputs, keyed_digest,
@@ -49,7 +52,6 @@ use crate::ids::{AiAuditEntryId, BusinessUnitId, CandidateId, ConsentId, Organiz
 use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject, TraceId};
 use crate::privacy::guard::{ConsentError, ConsentProof, require_active_consent};
 use crate::repo;
-use crate::repo::ai_audit::ListedRow;
 use crate::tenancy::TenantTx;
 
 /// The criteria and weights an evaluation used. They describe the job, not the person. Stored as
@@ -131,6 +133,9 @@ pub enum AppendError {
     /// without that key.
     #[error("the score outcome must be an object without `resume_parse_id`")]
     UnusableScoreOutcome,
+    /// A score records its criteria by ID: a name is recruiter text (spec §4).
+    #[error("the score weights must not name a criterion")]
+    NamedScoreCriterion,
     #[error(transparent)]
     Database(#[from] DbError),
 }
@@ -173,7 +178,9 @@ pub async fn append<T>(
         request_id: &completion.request_id,
         outcome: entry.outcome,
     };
-    Ok(append_row(tx, proof, parts, now).await?)
+    let id = AiAuditEntryId::new();
+    append_row(tx, id, proof, parts, now).await?;
+    Ok(id)
 }
 
 /// Where the embeddings of a score came from (ADR 0016 A6).
@@ -216,9 +223,25 @@ pub async fn append_score(
     entry: NewScoreEntry<'_>,
     now: Timestamp,
 ) -> Result<AiAuditEntryId, AppendError> {
+    let id = AiAuditEntryId::new();
+    append_score_as(tx, id, proof, entry, now).await?;
+    Ok(id)
+}
+
+/// [`append_score`] under an ID the caller chose, and already stored in what the row records.
+pub(crate) async fn append_score_as(
+    tx: &mut TenantTx,
+    id: AiAuditEntryId,
+    proof: &ConsentProof,
+    entry: NewScoreEntry<'_>,
+    now: Timestamp,
+) -> Result<(), AppendError> {
     proof
         .check(tx)
         .map_err(|_| AppendError::ProofFromAnotherTransaction)?;
+    if entry.weights.criteria.iter().any(|c| !c.name.is_empty()) {
+        return Err(AppendError::NamedScoreCriterion);
+    }
     let mut outcome = entry.outcome.clone();
     match outcome.as_object_mut() {
         Some(fields) if !fields.contains_key("resume_parse_id") => fields.insert(
@@ -265,7 +288,7 @@ pub async fn append_score(
         request_id,
         outcome: &outcome,
     };
-    Ok(append_row(tx, proof, parts, now).await?)
+    Ok(append_row(tx, id, proof, parts, now).await?)
 }
 
 /// The feature of a talent pool embedding's row.
@@ -306,7 +329,9 @@ pub async fn append_profile_embedding(
         request_id: &sent.request_id,
         outcome: &outcome,
     };
-    Ok(append_row(tx, proof, parts, now).await?)
+    let id = AiAuditEntryId::new();
+    append_row(tx, id, proof, parts, now).await?;
+    Ok(id)
 }
 
 /// What a row records besides its consent and its place in the chain.
@@ -325,12 +350,12 @@ struct RowParts<'a> {
 
 async fn append_row(
     tx: &mut TenantTx,
+    id: AiAuditEntryId,
     proof: &ConsentProof,
     entry: RowParts<'_>,
     now: Timestamp,
-) -> Result<AiAuditEntryId, DbError> {
+) -> Result<(), DbError> {
     let head = repo::ai_audit::lock_head(tx).await?;
-    let id = AiAuditEntryId::new();
     let salt = random_salt();
     let outcome = entry.outcome.to_string();
     let mut row = ChainRow {
@@ -369,7 +394,7 @@ async fn append_row(
         &salt,
     )
     .await?;
-    Ok(id)
+    Ok(())
 }
 
 /// The outcome of step 3.
@@ -710,14 +735,22 @@ pub struct AiAuditEntry {
 }
 
 impl AiAuditEntry {
-    pub(crate) fn from_row(row: ChainRow, has_payload: bool) -> Self {
+    /// The entry as a reader sees it. `criterion_names` is what the read selected with
+    /// `criterion_names!`.
+    pub(crate) fn from_row(
+        row: ChainRow,
+        has_payload: bool,
+        criterion_names: Option<&str>,
+    ) -> Self {
+        let mut weights = Weights::from_stored(&row.weights);
+        name_criteria(&mut weights, criterion_names);
         Self {
             id: AiAuditEntryId::from_uuid(row.id),
             business_unit_id: BusinessUnitId::from_uuid(row.business_unit_id),
             candidate_id: CandidateId::from_uuid(row.candidate_id),
             purpose: Purpose::parse(&row.purpose),
             consent_id: ConsentId::from_uuid(row.consent_id),
-            weights: Weights::from_stored(&row.weights),
+            weights,
             feature: row.feature,
             llm_purpose: row.llm_purpose,
             provider: row.provider,
@@ -771,6 +804,19 @@ impl AiAuditCursor {
     }
 }
 
+/// A row that records its criteria by ID shows each name while the erasable payload holds it,
+/// and the ID after erasure (ADR 0016 A6). The stored bytes do not change.
+fn name_criteria(weights: &mut Weights, names: Option<&str>) {
+    let names: BTreeMap<uuid::Uuid, String> = names
+        .and_then(|names| serde_json::from_str(names).ok())
+        .unwrap_or_default();
+    for criterion in &mut weights.criteria {
+        if let Some(id) = criterion.criterion_id.filter(|_| criterion.name.is_empty()) {
+            criterion.name = names.get(&id).cloned().unwrap_or_else(|| id.to_string());
+        }
+    }
+}
+
 /// Up to `limit` entries of the transaction's organization that match `filter`, newest first,
 /// before `after`.
 pub async fn list(
@@ -789,7 +835,13 @@ pub async fn list(
     .await?;
     Ok(rows
         .into_iter()
-        .map(|ListedRow { row, has_payload }| AiAuditEntry::from_row(row, has_payload))
+        .map(|listed| {
+            AiAuditEntry::from_row(
+                listed.row,
+                listed.has_payload,
+                listed.criterion_names.as_deref(),
+            )
+        })
         .collect())
 }
 
@@ -804,14 +856,72 @@ pub struct AiEvaluationSummary {
     pub model: String,
 }
 
-/// Every AI evaluation of one candidate of `unit`, newest first.
+/// The position of one entry in a candidate's history: newest first, then by ID.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EvaluationCursor {
+    pub occurred_at_micros: i64,
+    pub id: Uuid,
+}
+
+impl EvaluationCursor {
+    /// URL-safe Base64 of the position.
+    pub fn encode(self) -> String {
+        use base64::Engine as _;
+        base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .encode(format!("at:{}:{}", self.occurred_at_micros, self.id))
+    }
+
+    /// The cursor `text` names, or `None` when it is not one [`EvaluationCursor::encode`] wrote.
+    pub fn decode(text: &str) -> Option<Self> {
+        use base64::Engine as _;
+        let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(text)
+            .ok()?;
+        let (micros, id) = std::str::from_utf8(&bytes)
+            .ok()?
+            .strip_prefix("at:")?
+            .split_once(':')?;
+        let occurred_at_micros = micros.parse().ok()?;
+        Timestamp::from_microsecond(occurred_at_micros).ok()?;
+        Some(Self {
+            occurred_at_micros,
+            id: Uuid::parse_str(id).ok()?,
+        })
+    }
+}
+
+/// One page of a candidate's AI evaluations.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EvaluationPage {
+    pub items: Vec<AiEvaluationSummary>,
+    /// `None` on the last page.
+    pub next: Option<EvaluationCursor>,
+}
+
+/// Up to `limit` AI evaluations of one candidate of `unit` after `after`, newest first. It reads
+/// one row more than it returns, never the rest of the history.
 pub async fn for_candidate(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     candidate: CandidateId,
-) -> Result<Vec<AiEvaluationSummary>, DbError> {
-    Ok(repo::ai_audit::for_candidate(tx, unit, candidate)
-        .await?
+    after: Option<EvaluationCursor>,
+    limit: u32,
+) -> Result<EvaluationPage, DbError> {
+    let mut rows = repo::ai_audit::for_candidate(
+        tx,
+        unit,
+        candidate,
+        after.map(|cursor| (cursor.occurred_at_micros, cursor.id)),
+        i64::from(limit) + 1,
+    )
+    .await?;
+    let more = rows.len() > limit as usize;
+    rows.truncate(limit as usize);
+    let next = rows.last().filter(|_| more).map(|last| EvaluationCursor {
+        occurred_at_micros: last.occurred_at_micros,
+        id: last.id,
+    });
+    let items = rows
         .into_iter()
         .map(|row| AiEvaluationSummary {
             id: AiAuditEntryId::from_uuid(row.id),
@@ -822,7 +932,8 @@ pub async fn for_candidate(
             provider: row.provider,
             model: row.model,
         })
-        .collect())
+        .collect();
+    Ok(EvaluationPage { items, next })
 }
 
 #[cfg(test)]

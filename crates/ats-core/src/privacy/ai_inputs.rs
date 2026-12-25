@@ -11,13 +11,15 @@ use std::fmt;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::ai::Label;
+use crate::ai::{Label, ProvenImage};
 use crate::db::DbError;
+use crate::fit::explain::{paged_text, requirements_text};
 use crate::ids::{CandidateId, OrganizationId};
+use crate::jobs::Criterion;
 use crate::privacy::guard::{ConsentError, ConsentProof};
 use crate::repo;
-use crate::resumes::ParsedProfile;
 use crate::resumes::profile::normalize_name;
+use crate::resumes::{PageSpan, ParsedProfile};
 use crate::tenancy::TenantTx;
 
 /// Candidate data read for one AI call. `Debug` shows the label and the length only.
@@ -128,6 +130,89 @@ pub(crate) fn talent_profile(
         candidate_id: proof.candidate_id(),
         label: Label::new("untrusted_candidate_data").expect("a valid label"),
         text: text.to_owned(),
+    })
+}
+
+/// The visible text of one of the candidate's parses with a `[page N]` line before each page, for
+/// an explanation. The text of an OCR parse is AI output, so it is read only under the proof's
+/// grant (resume parsing spec §4): any other is `NotFound`.
+pub async fn resume_pages(
+    tx: &mut TenantTx,
+    proof: &ConsentProof,
+    parse: Uuid,
+) -> Result<CandidateAiInput, ConsentError> {
+    proof.check(tx)?;
+    let row: Option<(Option<String>, Option<String>)> = sqlx::query_as(&repo::tenant_sql(
+        "SELECT source_text, page_map::text FROM resume_parses
+         WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
+           AND id = $4 AND (extractor <> 'vision_ocr' OR consent_grant_id = $5)",
+    ))
+    .bind(proof.organization_id().as_uuid())
+    .bind(proof.business_unit_id().as_uuid())
+    .bind(proof.candidate_id().as_uuid())
+    .bind(parse)
+    .bind(proof.consent_id().as_uuid())
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(DbError::from)?;
+    let Some((Some(source), page_map)) = row else {
+        return Err(ConsentError::NotFound);
+    };
+    let page_map: Vec<PageSpan> = page_map
+        .map(|map| serde_json::from_str(&map))
+        .transpose()
+        .map_err(|err| DbError::Query(Box::new(err)))?
+        .unwrap_or_default();
+    Ok(CandidateAiInput {
+        organization_id: proof.organization_id(),
+        candidate_id: proof.candidate_id(),
+        label: Label::new("untrusted_candidate_data").expect("a valid label"),
+        text: paged_text(&source, &page_map),
+    })
+}
+
+/// The job an explanation compares the resume with, as the `job_requirements` input. It holds no
+/// candidate data; it is bound to the proof so that it travels with the call that does.
+pub fn job_requirements(
+    proof: &ConsentProof,
+    title: &str,
+    description: &str,
+    criteria: &[Criterion],
+) -> CandidateAiInput {
+    CandidateAiInput {
+        organization_id: proof.organization_id(),
+        candidate_id: proof.candidate_id(),
+        label: Label::new("job_requirements").expect("a valid label"),
+        text: requirements_text(title, description, criteria),
+    }
+}
+
+/// The image document of one of the candidate's resumes, to be sanitized into the call's image
+/// input ([`crate::ai::ProvenImage::sanitize`]).
+pub async fn resume_image(
+    tx: &mut TenantTx,
+    proof: &ConsentProof,
+    document: Uuid,
+) -> Result<ProvenImage, ConsentError> {
+    proof.check(tx)?;
+    let object_key: Option<String> = sqlx::query_scalar(&repo::tenant_sql(
+        "SELECT object_key FROM candidate_documents
+         WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
+           AND id = $4",
+    ))
+    .bind(proof.organization_id().as_uuid())
+    .bind(proof.business_unit_id().as_uuid())
+    .bind(proof.candidate_id().as_uuid())
+    .bind(document)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(DbError::from)?;
+    Ok(ProvenImage {
+        organization_id: proof.organization_id(),
+        candidate_id: proof.candidate_id(),
+        consent_id: proof.consent_id(),
+        document_id: document,
+        object_key: object_key.ok_or(ConsentError::NotFound)?,
     })
 }
 

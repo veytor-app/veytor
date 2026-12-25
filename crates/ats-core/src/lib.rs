@@ -1,11 +1,14 @@
 //! Veytor Community Edition core domain crate (AGPL-3.0).
 
 pub mod ai;
+pub mod analytics;
 pub mod auth;
 pub mod business_units;
+pub mod calibration;
 pub mod candidates;
 pub mod career_site;
 pub mod config;
+pub mod config_version;
 pub mod country_packs;
 pub mod db;
 pub mod email;

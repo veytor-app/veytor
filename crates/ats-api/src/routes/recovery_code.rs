@@ -123,7 +123,7 @@ pub async fn send_candidate_recovery_code(
     }
     let now = state.clock.now();
     let utc = jiff::tz::TimeZone::UTC;
-    request
+    let received_on = request
         .received_on
         .parse::<jiff::civil::Date>()
         .ok()
@@ -145,6 +145,7 @@ pub async fn send_candidate_recovery_code(
             user,
             seen_revision: request.phone_revision,
             received_via: via,
+            received_on,
             locale: candidate.locale,
             trace_id: TraceId::parse(trace_id(&request_id)),
             now,

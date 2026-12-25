@@ -3,6 +3,8 @@
 use std::time::Duration;
 
 use crate::pipeline::stages::Automation;
+use std::collections::HashMap;
+
 use jiff::Timestamp;
 use sqlx::PgPool;
 use sqlx::types::Json;
@@ -15,6 +17,34 @@ use crate::tenancy::{SystemTx, TenantTx};
 
 /// Snapshot each automation of each transition while the stage is locked. Each recipient gets its
 /// own run.
+/// Ends the candidate emails of `transitions` that must never reach the mailbox: the offer was
+/// signed through a shared link (offers spec §7.8).
+pub(crate) async fn skip_shared(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    transitions: &[StageTransitionId],
+    at: Timestamp,
+) -> Result<(), DbError> {
+    const SKIP: &str = "
+UPDATE stage_automation_runs
+SET status = 'skipped', outcome_code = 'shared_record', completed_at = to_timestamp($4::float8 / 1000000)
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND transition_id = ANY($3)
+  AND automation_json ->> 'type' = 'send_candidate_email' AND status = 'pending'";
+    sqlx::query(&tenant_sql(SKIP))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(
+            transitions
+                .iter()
+                .map(|id| id.as_uuid())
+                .collect::<Vec<_>>(),
+        )
+        .bind(micros(at))
+        .execute(tx.conn())
+        .await?;
+    Ok(())
+}
+
 pub(crate) async fn insert(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
@@ -292,6 +322,40 @@ ORDER BY created_at, id";
         .bind(application)
         .fetch_all(tx.conn())
         .await?)
+}
+
+/// [`summaries`] of each of `applications` that has a run.
+pub async fn summaries_of(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    applications: &[Uuid],
+) -> Result<HashMap<Uuid, Vec<RunSummary>>, DbError> {
+    #[derive(sqlx::FromRow)]
+    struct Row {
+        application_id: Uuid,
+        #[sqlx(flatten)]
+        summary: RunSummary,
+    }
+    const QUERY: &str = "
+SELECT application_id, id, transition_id, automation_id,
+       automation_json ->> 'type' AS automation_type, status, outcome_code,
+       (extract(epoch FROM completed_at) * 1000000)::bigint AS completed_at
+FROM stage_automation_runs
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND application_id = ANY($3)
+ORDER BY application_id, created_at, id";
+    let rows: Vec<Row> = sqlx::query_as(&tenant_sql(QUERY))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(applications)
+        .fetch_all(tx.conn())
+        .await?;
+    let mut runs: HashMap<Uuid, Vec<RunSummary>> = HashMap::new();
+    for row in rows {
+        runs.entry(row.application_id)
+            .or_default()
+            .push(row.summary);
+    }
+    Ok(runs)
 }
 
 /// Organizations with old unfinished runs; each organization is then swept in its own scope.
