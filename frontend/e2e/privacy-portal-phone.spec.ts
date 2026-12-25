@@ -710,8 +710,15 @@ for (const scenario of [
         await focusAgain();
         await expect(signedOutForm).toBeVisible();
         await expect(unconfirmed).toHaveCount(0);
-        await focusAgain();
-        await expect(confirm).toBeVisible();
+        // That 401 made the browser forget which organization its session is for, so signing in
+        // again goes through an emailed link, as it does for a person.
+        const signInAgain = async () => {
+          const next = (await messageCount(email)) + 1;
+          await requestPortalLinkOnPage(app, email);
+          await page.goto((await emailedPortalLink(email, slug, next)).toString());
+          await expect(confirm).toBeVisible();
+        };
+        await signInAgain();
 
         // A lost answer, then a read that answers: the session outlived the attempt, so signing
         // out shows the signed-out page.
@@ -721,8 +728,10 @@ for (const scenario of [
         await page.getByTestId("privacy-sign-out").click();
         await expect(page.getByTestId("privacy-signed-out")).toBeVisible();
         await expect(unconfirmed).toHaveCount(0);
-        await replacePortalSession(app, account, email, (await messageCount(email)) + 1);
-        await focusAgain();
+        await signInAgain();
+
+        // The page is reached with a notice in its address.
+        await page.goto(`${new URL(page.url()).pathname}?notice=session-ended`);
         await expect(confirm).toBeVisible();
 
         // A lost answer, then a completed erasure: the way out of the receipt is the request form.
@@ -733,7 +742,7 @@ for (const scenario of [
         await page.getByTestId("privacy-erasure-receipt-back").click();
         await expect(signedOutForm).toBeVisible();
         await expect(unconfirmed).toHaveCount(0);
-        // The sign-out's notice does not survive the erasure.
+        // The notice does not survive the erasure.
         await expect(page).not.toHaveURL(/notice=/);
         return;
       }
@@ -828,8 +837,11 @@ for (const scenario of [
       // A page loaded afterwards knows nothing of the erasure: it must not say what changed.
       const expectNoClaimAfterReload = async () => {
         const home = new URL(page.url()).pathname;
-        for (const path of [`${home}/erase`, `${home}/requests/${request.id}`]) {
-          app.monitor.expectErrorResponse({ url: url("me"), status: 401 });
+        for (const [path, read] of [
+          [`${home}/erase`, "me"],
+          [`${home}/requests/${request.id}`, `requests/${request.id}`],
+        ] as const) {
+          app.monitor.expectErrorResponse({ url: url(read), status: 401 });
           await page.goto(path);
           await expect(page.getByText(app.t("privacy.request.sessionEnded"))).toBeVisible();
           await expect(page.getByText(/Nothing was changed|Nada foi alterado/)).toHaveCount(0);
