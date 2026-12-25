@@ -8,6 +8,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, ToSpan};
 
@@ -275,6 +276,7 @@ pub async fn withdraw_recorded(
     purpose: Purpose,
     user: UserId,
     received_via: ReceivedVia,
+    received_on: Date,
     now: Timestamp,
     trace_id: Option<TraceId>,
 ) -> Result<ConsentState, DbError> {
@@ -317,6 +319,7 @@ pub async fn withdraw_recorded(
                 consent_id: record.id,
                 notice_version: record.notice.version,
                 received_via,
+                received_on,
             },
             trace_id,
             occurred_at: record.occurred_at,

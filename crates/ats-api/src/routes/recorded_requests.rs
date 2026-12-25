@@ -193,6 +193,7 @@ pub async fn identity_check(
             &candidate,
             revision,
             via,
+            None,
             scope.ctx.actor(),
             trace.clone(),
             now,
@@ -374,6 +375,7 @@ pub async fn record_request(
             &candidate,
             revision,
             via,
+            None,
             scope.ctx.actor(),
             trace.clone(),
             now,
@@ -514,7 +516,9 @@ pub async fn record_withdrawal(
     })?;
     require_identity_statement(body.identity_checked)?;
     let now = state.clock.now();
-    received_on(&body.received_on, candidate.created_at, now)?;
+    let received = received_on(&body.received_on, candidate.created_at, now)?
+        .to_zoned(jiff::tz::TimeZone::UTC)
+        .date();
     let consent = ats_core::privacy::consents::withdraw_recorded(
         &mut tx,
         unit,
@@ -522,6 +526,7 @@ pub async fn record_withdrawal(
         purpose,
         user,
         via,
+        received,
         now,
         TraceId::parse(trace_id(&request_id)),
     )
