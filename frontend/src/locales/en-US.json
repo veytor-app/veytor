@@ -1610,7 +1610,10 @@
       "anonymized": "An anonymized candidate cannot be added to a job.",
       "placeholder": "Use only the placeholders listed in the editor.",
       "recipient": "One or more recipients no longer have access to this application's candidate data.",
-      "validation": "Check the values and try again."
+      "validation": "Check the values and try again.",
+      "moveUnconfirmed": "We could not confirm the move. Check where the cards are before you try again.",
+      "erasedInSelection": "Nothing was moved: a selected candidate was erased. Check the selection and move again.",
+      "erasedMove": "Nothing was moved: this candidate's data was erased."
     },
     "intake": {
       "addCandidate": "Add candidate",
@@ -1754,7 +1757,8 @@
         "notPanelist": "You are not on the panel for this stage.",
         "alreadyReadable": "This person can already read the submitted scorecards of this stage, so they cannot join its panel.",
         "noTemplate": "Add a scorecard template to this stage first.",
-        "userWithoutAccess": "Choose only people who can give interview feedback in this business unit."
+        "userWithoutAccess": "Choose only people who can give interview feedback in this business unit.",
+        "unconfirmed": "We could not confirm your scorecard. Check whether it is submitted before you try again."
       },
       "template": {
         "open": "Scorecard",

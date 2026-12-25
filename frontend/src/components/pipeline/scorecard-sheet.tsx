@@ -24,7 +24,7 @@ import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
 import { useMe } from "@/lib/access";
-import { isApiError } from "@/lib/api-client";
+import { isApiError, isWriteOutcomeUnknown } from "@/lib/api-client";
 import { pipelineKey } from "@/lib/pipeline/api";
 import {
   type ApplicationScorecards,
@@ -98,7 +98,9 @@ function ScorecardBody({ unit, applicationId, stageId }: { unit: string; applica
   const { t } = useTranslation();
   const scorecards = useQuery(scorecardsQuery(unit, applicationId));
   if (scorecards.isPending) return <QueryLoading testId="scorecard-loading" label={t("pipeline.loading")} />;
-  if (scorecards.isError) {
+  // A failed read after a submit keeps the form and its message; only a refused read replaces them.
+  const refused = isApiError(scorecards.error) && [401, 403, 404].includes(scorecards.error.status);
+  if (scorecards.isError && (!scorecards.data || refused)) {
     return (
       <QueryError
         error={scorecards.error}
@@ -370,8 +372,14 @@ function ScorecardForm({
     },
     onError: (error) => {
       setConfirming(false);
-      if (isApiError(error) && error.status === 409)
+      const unknown = isWriteOutcomeUnknown(error);
+      if (unknown || (isApiError(error) && error.status === 409)) {
         void client.invalidateQueries({ queryKey: scorecardsKey(unit, applicationId) });
+      }
+      if (unknown) {
+        void client.invalidateQueries({ queryKey: pipelineKey(unit), refetchType: "inactive" });
+        void client.invalidateQueries({ queryKey: scorecardRequestsKey(unit) });
+      }
     },
   });
   const change = (id: string, patch: Partial<Draft>) =>
@@ -438,7 +446,9 @@ function ScorecardForm({
       </div>
       {mutation.error && !confirming && (
         <p role="alert" className="text-destructive text-sm" data-testid="scorecard-submit-error">
-          {scorecardError(t, mutation.error)}
+          {isWriteOutcomeUnknown(mutation.error)
+            ? t("pipeline.scorecards.error.unconfirmed")
+            : scorecardError(t, mutation.error)}
         </p>
       )}
       <Button type="submit" disabled={!recommendation || busy} data-testid="scorecard-submit">

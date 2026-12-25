@@ -1610,7 +1610,10 @@
       "anonymized": "Uma pessoa anonimizada não pode ser adicionada a uma vaga.",
       "placeholder": "Use apenas as variáveis disponíveis no editor.",
       "recipient": "Uma ou mais pessoas destinatárias não têm mais acesso aos dados da candidatura.",
-      "validation": "Verifique os valores e tente novamente."
+      "validation": "Verifique os valores e tente novamente.",
+      "moveUnconfirmed": "Não foi possível confirmar a movimentação. Confira onde estão os cartões antes de tentar novamente.",
+      "erasedInSelection": "Nada foi movido: os dados de uma pessoa candidata selecionada foram apagados. Confira a seleção e mova novamente.",
+      "erasedMove": "Nada foi movido: os dados desta pessoa candidata foram apagados."
     },
     "intake": {
       "addCandidate": "Adicionar pessoa candidata",
@@ -1754,7 +1757,8 @@
         "notPanelist": "Você não está no painel desta etapa.",
         "alreadyReadable": "Esta pessoa já pode ler as fichas enviadas desta etapa, por isso não pode entrar no painel.",
         "noTemplate": "Adicione primeiro um modelo de ficha a esta etapa.",
-        "userWithoutAccess": "Escolha apenas pessoas que podem dar feedback de entrevista nesta unidade de negócio."
+        "userWithoutAccess": "Escolha apenas pessoas que podem dar feedback de entrevista nesta unidade de negócio.",
+        "unconfirmed": "Não foi possível confirmar sua avaliação. Confira se ela foi enviada antes de tentar novamente."
       },
       "template": {
         "open": "Ficha",
