@@ -360,7 +360,7 @@ async fn await_consent(tx: &mut TenantTx, claim: &Claim) -> Result<(), DbError> 
 }
 
 /// The active `ai_scoring` grant under the candidate lock, or `None`.
-async fn active_grant(
+pub(super) async fn active_grant(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     candidate: CandidateId,
@@ -387,14 +387,14 @@ struct Claimed {
 }
 
 impl ResumeJobs {
-    fn hooks(&self) -> Hooks<'_> {
+    pub(super) fn hooks(&self) -> Hooks<'_> {
         Hooks {
             keys: &self.keys,
             queue: self.queue.as_ref(),
         }
     }
 
-    async fn begin(&self, organization: OrganizationId) -> Result<TenantTx, DbError> {
+    pub(super) async fn begin(&self, organization: OrganizationId) -> Result<TenantTx, DbError> {
         TenantTx::begin_guarded(
             &self.pool,
             &TenantScope::new(organization),

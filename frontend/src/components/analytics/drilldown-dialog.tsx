@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -24,7 +24,7 @@ import {
   isRefused,
   REFRESH_INTERVAL_MS,
 } from "@/lib/analytics";
-import { refreshActive } from "@/lib/background-reads";
+import { loadVisiblePage, refreshActive } from "@/lib/background-reads";
 
 import { analyticsLabel } from "./labels";
 
@@ -54,7 +54,8 @@ export function DrilldownDialog({
   const { t, i18n } = useTranslation();
   const [measure, setMeasure] = useState(open.measure);
   const { dashboard, widget, bar } = open;
-  const query = useInfiniteQuery(drilldownQuery(user, { dashboard, widget, bar, measure }, open.period, search));
+  const options = drilldownQuery(user, { dashboard, widget, bar, measure }, open.period, search);
+  const query = useInfiniteQuery(options);
   // A refused list closes; until then it shows none of the rows it had read.
   const refused = isRefused(query.error);
   const data = refused ? undefined : query.data;
@@ -62,7 +63,7 @@ export function DrilldownDialog({
   const total = data?.pages[0]?.total;
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
   const sentinel = useRef<HTMLDivElement>(null);
-  const { hasNextPage, isFetching, isError, fetchNextPage } = query;
+  const { hasNextPage, isFetching, isFetchingNextPage, isError, fetchNextPage } = query;
 
   useEffect(() => {
     if (refused) onClose();
@@ -79,19 +80,22 @@ export function DrilldownDialog({
     return () => clearInterval(timer);
   }, [client]);
 
+  // Nobody asks for a page that loads by itself, so it carries the background mark. Only the button does not.
+  const loadNextInView = useEffectEvent(() => loadVisiblePage(client, options.queryKey));
+
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new page observes again, so a short page loads the next one.
   useEffect(() => {
     const target = sentinel.current;
     if (!scroller || !target || !hasNextPage || isFetching || isError) return;
     const observer = new IntersectionObserver(
       ([entry]) => {
-        if (entry?.isIntersecting) void fetchNextPage();
+        if (entry?.isIntersecting) loadNextInView();
       },
       { root: scroller },
     );
     observer.observe(target);
     return () => observer.disconnect();
-  }, [scroller, hasNextPage, isFetching, isError, fetchNextPage, items.length]);
+  }, [scroller, hasNextPage, isFetching, isError, items.length]);
 
   return (
     <Dialog open onOpenChange={(next) => !next && onClose()}>
@@ -147,7 +151,7 @@ export function DrilldownDialog({
             </span>
           </p>
         )}
-        <div ref={setScroller} className="min-h-0 overflow-y-auto">
+        <div ref={setScroller} className="min-h-0 overflow-y-auto" data-testid="analytics-drilldown-list">
           {query.isPending ? (
             <QueryLoading testId="analytics-drilldown-loading" label={t("analytics.loading")} />
           ) : null}
@@ -176,8 +180,11 @@ export function DrilldownDialog({
             <Button
               variant="outline"
               size="sm"
-              disabled={isFetching}
-              onClick={() => void fetchNextPage()}
+              // Not disabled by a repeated read, so the focus stays; a click meanwhile does nothing.
+              disabled={isFetchingNextPage}
+              onClick={() => {
+                if (!isFetching) void fetchNextPage();
+              }}
               data-testid="analytics-drilldown-more"
             >
               {t("analytics.loadMore")}
