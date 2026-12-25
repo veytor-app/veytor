@@ -21,7 +21,8 @@
 use ats_core::ai::ProviderKind;
 use ats_core::ids::ConsentId;
 use ats_core::privacy::ai_audit::{
-    NewScoreEntry, ScoreComponents, ScoreEmbeddings, WeightedCriterion, Weights,
+    ComputedEntry, NewScoreEntry, ScoreComponents, ScoreEmbeddings, TalentSearchKind,
+    TalentSearchWeights, WeightedCriterion, Weights,
 };
 use sqlx::migrate::Migrator;
 use std::sync::Arc;
@@ -1026,6 +1027,7 @@ async fn append_v1(w: &World, consent: ConsentId) {
 /// Records a score computed from stored embeddings.
 async fn append_stored_score(w: &World) -> AiAuditEntryId {
     let weights = Weights {
+        talent_search: None,
         criteria: vec![WeightedCriterion {
             criterion_id: Some(uuid::Uuid::from_u128(1)),
             name: String::new(),
@@ -1444,4 +1446,139 @@ async fn row_level_security_hides_other_organizations_ai_audit_rows() {
         assert_eq!(testing::count_rows(&mut tx, table).await, 1, "{table}");
     }
     tx.commit().await.unwrap();
+}
+
+fn search_weights() -> Weights {
+    Weights {
+        talent_search: Some(TalentSearchWeights {
+            kind: Some(TalentSearchKind::Structured),
+            rrf_k: Some(60),
+        }),
+        ..Weights::default()
+    }
+}
+
+fn ranked<'a>(weights: &'a Weights, outcome: &'a Value) -> ComputedEntry<'a> {
+    ComputedEntry {
+        feature: "talent.search",
+        llm_purpose: "talent.rank",
+        embedding: None,
+        prompt_version: "talent-v1",
+        weights,
+        inputs: &[("semantic_text", "rust engineer")],
+        outcome,
+    }
+}
+
+#[tokio::test]
+async fn a_page_of_computed_entries_links_one_row_per_candidate_in_order() {
+    let w = world().await;
+    w.consent(w.candidate, ConsentAction::Granted).await;
+    w.consent(w.other, ConsentAction::Granted).await;
+    let weights = search_weights();
+    let (first, second) = (json!({ "rank": 1 }), json!({ "rank": 2 }));
+
+    let mut tx = testing::tenant_tx(&w.pool, w.org).await;
+    let mut proofs = Vec::new();
+    for candidate in [w.candidate, w.other] {
+        proofs.push(
+            require_active_consent(
+                &mut tx,
+                w.unit,
+                candidate,
+                Purpose::AiScoring,
+                w.clock.now(),
+            )
+            .await
+            .expect("consent"),
+        );
+    }
+    let mut by_model = ranked(&weights, &second);
+    by_model.embedding = Some((ProviderKind::OpenAiCompatible, "embedding-model"));
+    let ids = ai_audit::append_computed_many(
+        &mut tx,
+        &[
+            (&proofs[0], ranked(&weights, &first)),
+            (&proofs[1], by_model),
+        ],
+        w.clock.now(),
+    )
+    .await
+    .expect("append");
+    let one =
+        ai_audit::append_computed(&mut tx, &proofs[0], ranked(&weights, &first), w.clock.now())
+            .await
+            .expect("append one");
+    tx.commit().await.unwrap();
+
+    let mut entries = w.entries().await;
+    entries.sort_by_key(|entry| entry.chain_seq);
+    assert_eq!(
+        entries.iter().map(|e| e.id).collect::<Vec<_>>(),
+        vec![ids[0], ids[1], one]
+    );
+    assert_eq!(
+        entries.iter().map(|e| e.candidate_id).collect::<Vec<_>>(),
+        vec![w.candidate, w.other, w.candidate]
+    );
+    for entry in &entries {
+        assert_eq!(entry.weights, weights);
+        assert_eq!(entry.usage_record_id, None);
+    }
+    assert_eq!(
+        (entries[0].provider.as_str(), entries[0].model.as_str()),
+        ("veytor", "full-text")
+    );
+    assert_eq!(entries[1].model, "embedding-model");
+    // Nothing chained is shared by two entries that could name one search.
+    assert_ne!(entries[0].request_id, entries[1].request_id);
+    assert_ne!(entries[0].input_digest, entries[2].input_digest);
+    assert!(w.verify(w.org).await.verified);
+}
+
+#[tokio::test]
+async fn one_proof_from_another_transaction_refuses_the_whole_page() {
+    let w = world().await;
+    w.consent(w.candidate, ConsentAction::Granted).await;
+    w.consent(w.other, ConsentAction::Granted).await;
+    let weights = search_weights();
+    let outcome = json!({ "rank": 1 });
+
+    let mut earlier = testing::tenant_tx(&w.pool, w.org).await;
+    let stale = require_active_consent(
+        &mut earlier,
+        w.unit,
+        w.other,
+        Purpose::AiScoring,
+        w.clock.now(),
+    )
+    .await
+    .expect("consent");
+    earlier.commit().await.unwrap();
+
+    let mut tx = testing::tenant_tx(&w.pool, w.org).await;
+    let fresh = require_active_consent(
+        &mut tx,
+        w.unit,
+        w.candidate,
+        Purpose::AiScoring,
+        w.clock.now(),
+    )
+    .await
+    .expect("consent");
+    let refused = ai_audit::append_computed_many(
+        &mut tx,
+        &[
+            (&fresh, ranked(&weights, &outcome)),
+            (&stale, ranked(&weights, &outcome)),
+        ],
+        w.clock.now(),
+    )
+    .await;
+    assert!(matches!(
+        refused,
+        Err(AppendError::ProofFromAnotherTransaction)
+    ));
+    tx.commit().await.unwrap();
+    assert!(w.entries().await.is_empty());
 }

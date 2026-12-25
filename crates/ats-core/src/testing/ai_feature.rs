@@ -49,6 +49,7 @@ const INSTRUCTIONS: &str = "Score the candidate from 0 to 100 against the criter
 /// The criteria and weights of the feature.
 pub fn weights() -> Weights {
     Weights {
+        talent_search: None,
         components: None,
         criteria: vec![
             WeightedCriterion {

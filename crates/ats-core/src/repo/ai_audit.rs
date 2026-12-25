@@ -209,9 +209,22 @@ pub async fn head(tx: &mut TenantTx) -> Result<Option<ChainHead>, DbError> {
     row.map(read_head).transpose()
 }
 
-/// Inserts `row` into the transaction's organization's chain and moves the head to it. The
-/// caller holds the head locked ([`lock_head`]) and linked `row` to it.
+/// Appends `row` and moves the head to it.
 pub async fn append(tx: &mut TenantTx, row: &ChainRow) -> Result<(), DbError> {
+    insert_row(tx, row).await?;
+    move_head(
+        tx,
+        ChainHead {
+            chain_seq: row.chain_seq,
+            row_hash: row.row_hash,
+        },
+    )
+    .await
+}
+
+/// Appends `row`. The caller holds the head's lock and moves the head to its last row in the
+/// same transaction.
+pub(crate) async fn insert_row(tx: &mut TenantTx, row: &ChainRow) -> Result<(), DbError> {
     let organization_id = tx.organization_id();
     record_query(INSERT_ROW);
     sqlx::query(INSERT_ROW)
@@ -238,10 +251,16 @@ pub async fn append(tx: &mut TenantTx, row: &ChainRow) -> Result<(), DbError> {
         .bind(&row.row_hash[..])
         .execute(tx.conn())
         .await?;
+    Ok(())
+}
+
+/// Moves the organization's head to `head`.
+pub(crate) async fn move_head(tx: &mut TenantTx, head: ChainHead) -> Result<(), DbError> {
+    let organization_id = tx.organization_id();
     sqlx::query(&tenant_sql(MOVE_HEAD))
         .bind(organization_id.as_uuid())
-        .bind(row.chain_seq)
-        .bind(&row.row_hash[..])
+        .bind(head.chain_seq)
+        .bind(&head.row_hash[..])
         .execute(tx.conn())
         .await?;
     Ok(())
