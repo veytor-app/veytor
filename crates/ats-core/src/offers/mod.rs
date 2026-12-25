@@ -12,6 +12,7 @@ pub mod letter;
 pub mod links;
 mod outbox;
 pub(crate) mod privacy;
+pub mod recovery;
 mod repository;
 mod sending;
 mod transitions;

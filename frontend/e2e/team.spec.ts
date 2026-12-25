@@ -523,6 +523,25 @@ test.describe("Password reset", () => {
     await expect(page.getByTestId("page-overview")).toBeVisible();
   });
 
+  test("a reset link asked for offline fails at once and is not sent on reconnect", async ({ app, page }) => {
+    await useOwnClientAddress(page);
+    await app.open("/auth/forgot-password", { layout: "auth" });
+    await page.getByTestId("field-organization").fill("example");
+    await page.getByTestId("field-email").fill("nobody@example.test");
+    let sent = 0;
+    page.on("request", (request) => {
+      if (request.method() === "POST" && request.url().includes("password-reset")) sent += 1;
+    });
+    await page.context().setOffline(true);
+    await page.getByTestId("auth-submit").click();
+    await expect(page.getByTestId("forgot-password-offline")).toHaveText(app.t("auth.forgotPassword.offline"));
+    await expect(page.getByTestId("forgot-password-confirmation")).toHaveCount(0);
+    await page.context().setOffline(false);
+    await page.getByTestId("auth-submit").click();
+    await expect(page.getByTestId("forgot-password-confirmation")).toBeVisible();
+    expect(sent).toBe(1);
+  });
+
   test("forgot password always shows the same confirmation: for an unknown account, and when the API refuses", async ({
     app,
     page,

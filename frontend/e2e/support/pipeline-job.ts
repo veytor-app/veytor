@@ -13,6 +13,7 @@ export async function openJob(
   recruiter: CreatedUser,
   approver: CreatedUser,
   openings?: Schema["OpeningRequest"][],
+  language?: Schema["CreateJob"]["language"],
 ) {
   const { page } = app;
   const origin = app.monitor.appOrigin;
@@ -28,6 +29,7 @@ export async function openJob(
     description: "Build reliable software for the recruiting team.",
     requirements_json: { criteria: [{ name: "Software development", weight: 100 }] },
     ...(openings ? { openings } : {}),
+    ...(language ? { language } : {}),
   } satisfies Schema["CreateJob"];
   const created = await page.request.post(jobs, { headers, data: draft });
   expect(created.status(), "create pipeline job").toBe(201);

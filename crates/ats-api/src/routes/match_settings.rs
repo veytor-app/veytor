@@ -294,11 +294,15 @@ pub async fn get_job_ranking(
 ) -> Result<Json<JobRanking>, ApiError> {
     let id = job_id(&raw_id)?;
     let unit = scope.business_unit.id;
+    let mut tx = scope.ctx.tenant_read_snapshot().await?;
+    // A job outside the unit is not found, whatever the caller may do in the unit.
+    settings::stored(&mut tx, unit, id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
     scope
         .ctx
         .require_in(unit, UnitPermission::ApplicationsRead)?;
     let query = ranking_query(&params)?;
-    let mut tx = scope.ctx.tenant_read_snapshot().await?;
     let support = match &state.llm_gateway {
         Some(gateway) => gateway
             .embedding_support(&mut tx, false)

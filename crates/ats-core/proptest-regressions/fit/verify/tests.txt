@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 7c4c6ff4b94fb6b0f5abfbd37e611bad05dd866fb835e0157c8957af9d0aa9dc # shrinks to chars = ["", "a", "a", "a", "a", "a", "a", "ﬁ", "¨", "", "", "ﬁ", "a", "ﬁ", "a", "a", "a", "ﬁ", "a", "a", "ﬁ", "a", "a", "ﬁ"], cut = (Index(6148914691236517206), Index(10540996613548315210)), spaces = " ", claim = 0, len = 0
+cc 0799142914dd3aef21b8ee464cb4a3ad87d96dfa5aa5dd3e6e6ca9a8452cf489 # shrinks to chars = ["a", "ﬁ", " ", "\u{301}", "é", "é", "a", "ﬁ", "", "ᄀ", "a", "ﬁ", "a", "", "ﬁ"], cut = (Index(3074457345618258603), Index(16602069666338596455)), spaces = " ", claim = 0, len = 0
+cc 9a146d633f5092867d8b97a78811ea74c3ae523d7291fea8a5764cca384e0aca # shrinks to chars = ["", "aa", "ﬁa", "a", "ﬁ", "a", "¡ﬁ", "ﬁa", "aa", "\0", "a", "a", "a", "a", "a", "aﬁ", "aﬁ", " ", "ﾞ", "ﬁﬁ", "ﬁ", "aﬁ", "ﬁa", "ﬁa", "ﬁﬁ", "aa", "a"], cut = (Index(11165134570929465452), Index(7378697629483820647)), spaces = " ", claim = 0, len = 0

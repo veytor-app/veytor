@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { onlineManager, useMutation, useQuery } from "@tanstack/react-query";
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
@@ -48,8 +48,11 @@ export function PortalRequestCard({
   });
   const { errors } = form.formState;
   const mutation = useMutation({
-    mutationFn: (values: PortalLinkValues) =>
-      requestPortalLink({ organization_slug: organizationSlug, email: values.email }),
+    // The request never rejects, so offline it would show the confirmation for a request never sent.
+    mutationFn: async (values: PortalLinkValues) => {
+      if (!onlineManager.isOnline()) throw new Error("Offline: nothing was sent");
+      await requestPortalLink({ organization_slug: organizationSlug, email: values.email });
+    },
   });
   const onSubmit = form.handleSubmit((values) => mutation.mutate(values));
   const sent = mutation.isSuccess;
@@ -113,6 +116,13 @@ export function PortalRequestCard({
           <AuthNotice testId="privacy-request-confirmation">
             <p className="font-medium">{t("privacy.request.sentTitle")}</p>
             <p>{t("privacy.request.sentDescription")}</p>
+          </AuthNotice>
+        ) : null}
+      </div>
+      <div className="empty:hidden" role="alert">
+        {mutation.isError ? (
+          <AuthNotice testId="privacy-request-offline" tone="error">
+            <p>{t("privacy.request.offline")}</p>
           </AuthNotice>
         ) : null}
       </div>

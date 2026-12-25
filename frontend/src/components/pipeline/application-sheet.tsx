@@ -14,6 +14,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { hasUnitPermission, useMe } from "@/lib/access";
 import { isApiError } from "@/lib/api-client";
 import { refreshActive } from "@/lib/background-reads";
+import { applicationOffersQuery } from "@/lib/offers/api";
 import { applicationQuery, pipelineKey, stagesQuery } from "@/lib/pipeline/api";
 import { scorecardsQuery } from "@/lib/pipeline/scorecards";
 import { shouldRetryQuery } from "@/lib/query-client";
@@ -129,6 +130,22 @@ function ApplicationDetails({ unit, job, id }: { unit: string; job: string; id: 
     setRecommendation,
     setNotes,
   ]);
+  // The offers have their own query key, which the board's reset leaves alone. They are dropped
+  // here when this viewer loses the application, and once when the candidate turns out erased.
+  const lost =
+    [application.error, stages.error].some((error) => isApiError(error) && [401, 403, 404].includes(error.status)) ||
+    (application.isSuccess && !valid);
+  const [wiped, setWiped] = useState(false);
+  useEffect(() => {
+    if (lost || (erased && !wiped)) {
+      client.removeQueries({ queryKey: applicationOffersQuery(unit, id).queryKey });
+    }
+    if (erased) setWiped(true);
+  }, [client, unit, id, lost, erased, wiped]);
+  // A reload of the same application must not unmount the offer section: it would close its
+  // dialogs and lose what was typed, and a share link that is shown only once.
+  const offers = confirmed && !lost && (!erased || wiped);
+
   // The resume section stays mounted while the application is loaded again, as the stages and
   // scorecards reads do: mounting it again would read without the background marker and close an
   // open viewer.
@@ -163,6 +180,7 @@ function ApplicationDetails({ unit, job, id }: { unit: string; job: string; id: 
       t,
       stages.data?.items.find(({ id }) => id === stage),
     );
+  // Each child keeps its place while the application reloads, so React keeps the offer section.
   return (
     <div className={ready ? "space-y-5 px-4 pb-4" : undefined}>
       {status}
@@ -222,17 +240,25 @@ function ApplicationDetails({ unit, job, id }: { unit: string; job: string; id: 
             </ol>
           </div>
           <AutomationRuns runs={ready.automation_runs} history={ready.history} stageName={name} />
-          <OfferSection unit={unit} job={job} applicationId={id} />
-          <DrawerDraft.Provider value={draft}>
-            <ApplicationScorecardsSection
-              scorecards={scorecards.isSuccess ? scorecards.data : undefined}
-              unit={unit}
-              applicationId={id}
-              canManage={hasUnitPermission(me, unit, "applications.manage")}
-              stageName={name}
-            />
-          </DrawerDraft.Provider>
         </>
+      )}
+      {/* Hidden, not unmounted, while the application is not shown: the candidate may have been
+          erased since the last read. */}
+      {offers && (
+        <div hidden={Boolean(status)} className="empty:hidden">
+          <OfferSection unit={unit} job={job} applicationId={id} />
+        </div>
+      )}
+      {ready && (
+        <DrawerDraft.Provider value={draft}>
+          <ApplicationScorecardsSection
+            scorecards={scorecards.isSuccess ? scorecards.data : undefined}
+            unit={unit}
+            applicationId={id}
+            canManage={hasUnitPermission(me, unit, "applications.manage")}
+            stageName={name}
+          />
+        </DrawerDraft.Provider>
       )}
     </div>
   );
