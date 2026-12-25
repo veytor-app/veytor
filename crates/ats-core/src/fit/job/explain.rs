@@ -595,7 +595,8 @@ async fn evaluation(
         .map_err(|_| DbError::Query("a stored evaluation does not parse".into()))
 }
 
-/// The application, then its job, `FOR SHARE`: what §2.2 of the spec takes after the candidate.
+/// The application, then its job, `FOR SHARE` behind the job gate: what §2.2 of the spec takes
+/// after the candidate.
 async fn lock_application_and_job(
     tx: &mut TenantTx,
     target: Target,
@@ -611,7 +612,7 @@ async fn lock_application_and_job(
     .bind(target.application)
     .execute(tx.conn())
     .await?;
-    repo::jobs::get_for_share(tx, target.unit, JobId::from_uuid(job)).await?;
+    repo::jobs::get_for_scoring(tx, target.unit, JobId::from_uuid(job)).await?;
     Ok(())
 }
 

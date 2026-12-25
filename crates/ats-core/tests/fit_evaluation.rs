@@ -1718,18 +1718,21 @@ mod ranking {
     }
 }
 
+/// Holds the gate of `job` as a writer does, under the key ADR 0005 §1 defines.
+fn writer_at_the_gate(job: Uuid) -> String {
+    format!(
+        "SELECT pg_advisory_xact_lock(('x' || encode(substr(sha256(
+             convert_to('veytor.job-gate.v1', 'UTF8') || '\\x00'::bytea
+                 || uuid_send('{job}'::uuid)), 1, 8), 'hex'))::bit(64)::bigint)"
+    )
+}
+
 #[tokio::test]
 async fn a_commit_that_times_out_at_the_job_gate_retries_and_sends_nothing_again() {
     let mut f = fixture().await;
     f.jobs.lock_timeout = Duration::from_millis(500);
     f.ready(&["Rust"]).await;
-    // The gate's key as ADR 0005 §1 defines it, held as a writer of the job holds it.
-    let gate = format!(
-        "SELECT pg_advisory_xact_lock(('x' || encode(substr(sha256(
-             convert_to('veytor.job-gate.v1', 'UTF8') || '\\x00'::bytea
-                 || uuid_send('{}'::uuid)), 1, 8), 'hex'))::bit(64)::bigint)",
-        f.job
-    );
+    let gate = writer_at_the_gate(f.job);
 
     f.against_a_lock(&gate, async {}, None, f.evaluate()).await;
 
