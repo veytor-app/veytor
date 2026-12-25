@@ -30,6 +30,8 @@ const screening: Schema["PipelineStage"] = {
 };
 
 const rankingPath = `/jobs/${ids.job}/ranking`;
+// A failed read is tried this many times again (`QUERY_MAX_RETRIES`).
+const RETRIES = 2;
 
 async function openMatches(page: Page, appLocale: AppLocale, manage = true) {
   const me: Schema["Me"] = {
@@ -297,5 +299,78 @@ scenario("fails a save while offline and reads nothing unmarked on focus", async
   await page.getByTestId("match-recency").fill("24");
   await context.setOffline(true);
   await page.getByTestId("match-settings-save").click();
-  await expect(page.getByTestId("match-settings-error")).toBeVisible();
+  await expect(page.getByTestId("match-settings-error")).toHaveText(translate(appLocale, "errors.notSent"));
+});
+
+scenario("keeps every unsaved setting when an automatic read fails", async ({ page, appLocale }) => {
+  await openMatches(page, appLocale);
+  let failed = 0;
+  await page.route(
+    ({ pathname }) => pathname.endsWith(`/jobs/${ids.job}/match-settings`),
+    (route) => {
+      failed += 1;
+      return route.fulfill({ status: 500, json: {} });
+    },
+  );
+  await page.getByTestId("match-weight-recent_skill").fill("70");
+  await page.getByTestId("match-recency").fill("24");
+  await page.getByTestId("match-seniority").click();
+  await page.getByTestId("match-seniority-senior").click();
+  // A read that starts after the last try of the first one proves that its failure was taken in.
+  await expect
+    .poll(
+      async () => {
+        await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+        return failed;
+      },
+      { timeout: 30_000 },
+    )
+    .toBeGreaterThan(RETRIES + 1);
+  await expect(page.getByTestId("match-weight-recent_skill")).toHaveValue("70");
+  await expect(page.getByTestId("match-recency")).toHaveValue("24");
+  await expect(page.getByTestId("match-seniority")).toContainText(translate(appLocale, "jobs.matching.levels.senior"));
+  await expect(page.getByTestId("match-settings-load-error")).toHaveCount(0);
+});
+
+scenario("offers the first page when a cursor is refused", async ({ page, appLocale }) => {
+  await openMatches(page, appLocale);
+  await page.route(
+    ({ pathname }) => pathname.endsWith(rankingPath),
+    (route) =>
+      new URL(route.request().url()).searchParams.has("cursor")
+        ? route.fulfill({ status: 400, json: {} })
+        : route.fulfill({ json: rankingFixture }),
+  );
+  await page.goto(`/jobs/${ids.job}/matches?cursor=stale`);
+  await page.getByTestId("matches-error-first-page").click();
+  await expect(page.getByTestId("matches-table")).toBeVisible();
+  await expect(page.getByTestId("matches-error")).toHaveCount(0);
+  expect(page.url()).not.toContain("cursor=");
+});
+
+scenario("reads no pending ranking while the page is hidden", async ({ page, appLocale }) => {
+  await page.clock.install();
+  await openMatches(page, appLocale);
+  let reads = 0;
+  await page.route(
+    ({ pathname }) => pathname.endsWith(rankingPath),
+    (route) => {
+      reads += 1;
+      return route.fulfill({ json: { ...rankingFixture, pending_count: 1 } });
+    },
+  );
+  await page.getByTestId("match-weight-recent_skill").fill("70");
+  await page.clock.runFor(500);
+  await expect(page.getByTestId("matches-pending")).toBeVisible();
+  const visibility = (state: "hidden" | "visible") =>
+    page.evaluate((value) => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => value });
+      window.dispatchEvent(new Event("visibilitychange"));
+    }, state);
+  await visibility("hidden");
+  const before = reads;
+  await page.clock.runFor(10_000);
+  expect(reads).toBe(before);
+  await visibility("visible");
+  await expect.poll(() => reads).toBeGreaterThan(before);
 });

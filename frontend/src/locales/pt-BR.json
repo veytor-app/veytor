@@ -1179,7 +1179,7 @@
         "readOnly": "Você pode ver estas configurações, mas não alterá-las.",
         "total": "Soma",
         "normalize": "Normalizar para 100",
-        "noActiveComponent": "Dê um peso maior que 0 a uma habilidade ou defina um nível de senioridade. Caso contrário, nada pode ser pontuado.",
+        "noActiveComponent": "Dê um peso maior que 0 às competências ou defina um nível de senioridade. Caso contrário, nada pode ser pontuado.",
         "previewNeedsSavedLevel": "Salve para ver a ordem com este nível de senioridade.",
         "previewNormalized": "Os pesos precisam somar 100 para salvar. Prévia calculada como {{weights}}.",
         "recency": "Janela de recência (meses)",
