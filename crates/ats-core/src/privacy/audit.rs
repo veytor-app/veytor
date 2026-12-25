@@ -9,6 +9,7 @@
 use std::fmt;
 
 use jiff::Timestamp;
+use jiff::civil::Date;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -1041,11 +1042,14 @@ pub enum AuditEvent {
     },
     CandidatePhoneEnrolled {
         received_via: ReceivedVia,
+        /// The date staff entered; `None` when the statement carries none.
+        received_on: Option<Date>,
     },
     /// Staff sent a recovery code to the candidate's phone (ADR 0010 section 5). Never the number,
     /// the code or the handle.
     PortalRecoveryCodeSent {
         received_via: ReceivedVia,
+        received_on: Date,
     },
     KeyNoticeSent {
         key: ContactKey,
@@ -1212,6 +1216,7 @@ pub enum AuditEvent {
         consent_id: ConsentId,
         notice_version: u32,
         received_via: ReceivedVia,
+        received_on: Date,
     },
     /// The confirmation email ceiling changed: the old and the new value.
     ConfirmationEmailCeilingChanged {
@@ -1748,10 +1753,21 @@ impl AuditEvent {
             Self::PrivacyNoticeUndelivered { outcome } => json!({ "outcome": outcome.as_str() }),
             Self::PrivacyNoticeReopened { address } => json!({ "address": address.as_str() }),
             Self::PrivacyNoticeRecorded { received_via }
-            | Self::CandidatePhoneEnrolled { received_via }
-            | Self::PortalRecoveryCodeSent { received_via } => {
-                json!({ "received_via": received_via.as_str() })
+            | Self::CandidatePhoneEnrolled {
+                received_via,
+                received_on: None,
+            } => json!({ "received_via": received_via.as_str() }),
+            Self::CandidatePhoneEnrolled {
+                received_via,
+                received_on: Some(received_on),
             }
+            | Self::PortalRecoveryCodeSent {
+                received_via,
+                received_on,
+            } => json!({
+                "received_via": received_via.as_str(),
+                "received_on": received_on.to_string(),
+            }),
             Self::KeyNoticeSent { key, channel } => {
                 json!({ "key": key.as_str(), "channel": channel })
             }
@@ -1911,11 +1927,13 @@ impl AuditEvent {
                 consent_id,
                 notice_version,
                 received_via,
+                received_on,
             } => json!({
                 "purpose": purpose.as_str(),
                 "consent_id": consent_id,
                 "notice_version": notice_version,
                 "received_via": received_via.as_str(),
+                "received_on": received_on.to_string(),
                 "identity_checked": true,
             }),
             Self::ConfirmationEmailCeilingReached => json!({}),
@@ -2149,8 +2167,9 @@ mod tests {
                 AuditEvent::PrivacyNoticeUndelivered { outcome: Undelivered::NoAddress },
                 AuditEvent::PrivacyNoticeReopened { address: ContactKey::Email },
                 AuditEvent::PrivacyNoticeRecorded { received_via: ReceivedVia::PhoneCall },
-                AuditEvent::CandidatePhoneEnrolled { received_via: ReceivedVia::InPerson },
-                AuditEvent::PortalRecoveryCodeSent { received_via: ReceivedVia::PhoneCall },
+                AuditEvent::CandidatePhoneEnrolled { received_via: ReceivedVia::InPerson, received_on: None },
+                AuditEvent::CandidatePhoneEnrolled { received_via: ReceivedVia::InPerson, received_on: Some(Date::constant(2026, 3, 2)) },
+                AuditEvent::PortalRecoveryCodeSent { received_via: ReceivedVia::PhoneCall, received_on: Date::constant(2026, 3, 2) },
                 AuditEvent::KeyNoticeSent { key: ContactKey::Phone, channel: "email" },
                 AuditEvent::KeyNoticeUndelivered { key: ContactKey::Email, reason: Undelivered::ChannelUnavailable },
                 AuditEvent::KeyNoticeAmbiguous { key: ContactKey::Email },
@@ -2174,7 +2193,7 @@ mod tests {
                 AuditEvent::PrivacyRequestRecorded { request_id: Uuid::new_v4(), kind: RequestKind::Erasure, received_via: ReceivedVia::Letter },
                 AuditEvent::PrivacyRequestIdentityChecked { request_id: Uuid::new_v4(), via: IdentityConfirmedVia::StaffCheck },
                 AuditEvent::PrivacyRequestResolved { request_id: Uuid::new_v4() },
-                AuditEvent::ConsentWithdrawnByStaff { purpose, consent_id: ConsentId::new(), notice_version: version, received_via: ReceivedVia::InPerson },
+                AuditEvent::ConsentWithdrawnByStaff { purpose, consent_id: ConsentId::new(), notice_version: version, received_via: ReceivedVia::InPerson, received_on: Date::constant(2026, 3, 2) },
                 AuditEvent::CodeChannelCeilingChanged { previous: i64::from(version), ceiling: i64::from(version) },
                 AuditEvent::CodeChannelCeilingRaisedToday { previous: i64::from(version), today_ceiling: i64::from(version) },
                 AuditEvent::ConfirmationEmailCeilingReached,
@@ -2188,6 +2207,7 @@ mod tests {
                     || Purpose::parse(text).is_some()
                     || Pack::parse(text).is_some()
                     || text.parse::<Timestamp>().is_ok()
+                    || text.parse::<Date>().is_ok()
                     || ["full_name", "email", "phone", "country_code", "locale", "sign_in", "privacy_notice", "changed", "email", "no_address", "channel_unavailable", "phone_call", "erasure", "letter", "staff", "staff_check", "in_person", "refine", "fake", "fake-model", "success", crate::career_site::generate::PURPOSE].contains(&text)
             };
             for event in events {
