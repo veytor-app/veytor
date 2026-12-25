@@ -2282,8 +2282,9 @@ One API process opens three connection pools with the same `DATABASE_URL`:
 The workers' pool keeps up to 55 connections while idle: one notification listener for each job
 worker (up to 29 workers), and an advisory lock and a listener for each scheduler of a scheduled
 job (up to 13 schedulers). The other 18 serve the jobs that run, and 8 of them are sized for the
-match score and explanation jobs. The workers have their own pool, so they never take a connection that the API's
-requests need, and its size does not follow `VEYTOR_DB_MAX_CONNECTIONS`.
+match score and explanation jobs. The workers have their own pool, so they never take a
+connection that the API's requests need, and its size does not follow
+`VEYTOR_DB_MAX_CONNECTIONS`.
 
 One API process therefore opens up to `VEYTOR_DB_MAX_CONNECTIONS` + 74 connections: 84 with the
 default. Size the server's `max_connections` for that per API process, counting the old and the
