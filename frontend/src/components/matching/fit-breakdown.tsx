@@ -34,21 +34,26 @@ export function FitBreakdown({
   candidateId,
   applicationId,
   canManage,
+  canReadCandidate,
 }: {
   unit: string;
   candidateId: string;
   applicationId: string;
   canManage: boolean;
+  canReadCandidate: boolean;
 }) {
   const { t } = useTranslation();
   const client = useQueryClient();
   const fit = useQuery(fitQuery(unit, applicationId));
   const answer = answerOf(fit.data);
-  // A board refresh resets the fit before it reads it again. The last explanation stays mounted,
-  // hidden, so a resume opened from a citation stays open.
+  // A board refresh resets the fit before it reads it again, and a read can fail. The last
+  // explanation stays mounted, hidden, so a resume opened from a citation stays open. A refused read
+  // removes it: this viewer may no longer see it.
+  const refused = isApiError(fit.error) && [401, 403, 404].includes(fit.error.status);
   const [last, setLast] = useState(fit.data);
-  if (fit.data && fit.data !== last) setLast(fit.data);
-  const cited = fit.data ?? (fit.isPending ? last : undefined);
+  const latest = refused ? undefined : fit.isError ? last : (fit.data ?? last);
+  if (latest !== last) setLast(latest);
+  const cited = refused ? undefined : (fit.data ?? last);
   // The answer at the time of "Score again". The request only enqueues, so the drawer reads until it changes.
   const [requestedFrom, setRequestedFrom] = useState<string | null>(null);
   const awaiting = requestedFrom !== null && answer === requestedFrom;
@@ -136,8 +141,14 @@ export function FitBreakdown({
         <Breakdown fit={fit.data} />
       )}
       {cited?.explanation ? (
-        <div hidden={!fit.data}>
-          <FitExplanation unit={unit} candidateId={candidateId} fit={cited} explanation={cited.explanation} />
+        <div hidden={!fit.data || fit.isError}>
+          <FitExplanation
+            unit={unit}
+            candidateId={candidateId}
+            fit={cited}
+            explanation={cited.explanation}
+            canReadResume={canReadCandidate}
+          />
         </div>
       ) : null}
     </section>
