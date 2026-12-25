@@ -5,7 +5,14 @@ import { describe, expect, it, vi } from "vitest";
 import { ApiError, apiClient } from "@/lib/api-client";
 import ptBR from "@/locales/pt-BR.json";
 
-import { applicationOffersQuery, membersQuery, myApprovalsQuery, unitOffersQuery } from "./api";
+import {
+  applicationOffersQuery,
+  membersQuery,
+  myApprovalsQuery,
+  type Offer,
+  runOfferAction,
+  unitOffersQuery,
+} from "./api";
 import { offerErrorKey, offerErrorWait } from "./errors";
 import { type OfferForm, offerBody, offerPatch } from "./form";
 import { letterBlocks, missingTerms, previewLetter } from "./letter";
@@ -152,6 +159,31 @@ describe("letter preview", () => {
     ]);
   });
 });
+
+describe("an action without a response", () => {
+  const unanswered = new ApiError({ type: "about:blank", title: "Network request failed", status: 0 });
+
+  it("says for a send, resend or share that the outcome is not known", () => {
+    expect(offerErrorKey(unanswered, { unanswered: true })).toBe("offers.errors.outcomeUnknown");
+    expect(offerErrorKey(unanswered)).toBe("offers.errors.generic");
+  });
+});
+
+it.each(["send", "resend", "share"] as const)(
+  "sends no %s while offline and never calls its outcome unknown",
+  async (action) => {
+    const post = vi.spyOn(apiClient, "POST").mockResolvedValue({} as never);
+    onlineManager.setOnline(false);
+    try {
+      const error = await runOfferAction("unit", { id: "offer", revision: 1 } as Offer, { action }).catch((e) => e);
+      expect(offerErrorKey(error, { unanswered: true })).toBe("offers.errors.generic");
+      expect(post).not.toHaveBeenCalled();
+    } finally {
+      onlineManager.setOnline(true);
+      post.mockRestore();
+    }
+  },
+);
 
 describe("the offer reads", () => {
   it.each([

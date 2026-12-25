@@ -10,6 +10,7 @@ import type { components } from "./api-types.gen";
 import { backgroundHeaders, backgroundRefetch, liveReads } from "./background-reads";
 import { normalizeWeights, WEIGHT_TOTAL } from "./jobs/weights";
 import { WEIGHT_KEYS } from "./matching-fit";
+import { assertOnline } from "./not-sent";
 import { pipelineKey } from "./pipeline/api";
 import { shouldRetryQuery } from "./query-client";
 
@@ -100,19 +101,49 @@ export function rankingQuery(unit: string, job: string, view: RankingView, previ
   });
 }
 
+const readMatchSettings = (unit: string, job: string, init?: { signal?: AbortSignal; headers?: HeadersInit }) =>
+  apiClient.GET("/v1/business-units/{business_unit_id}/jobs/{job_id}/match-settings", {
+    params: { path: jobPath(unit, job) },
+    ...init,
+  });
+
+/** A visibility save that was sent and may have been stored: no answer, a timeout, or a `5xx`. */
+export class UnconfirmedSaveError extends Error {
+  override readonly name = "UnconfirmedSaveError";
+}
+
+/**
+ * Saves only whether candidates see their criteria. The request replaces the settings, so it reads
+ * them first and sends the stored ones back, never an unsaved edit.
+ */
+export async function saveCandidateVisibility(unit: string, job: string, visible: boolean) {
+  assertOnline();
+  const stored = await readMatchSettings(unit, job);
+  try {
+    return await saveMatchSettings(unit, job, {
+      weights: stored.weights,
+      recency_window_months: stored.recency_window_months,
+      seniority_level: stored.seniority_level,
+      candidate_explanation_visible: visible,
+    });
+  } catch (error) {
+    // A `4xx` other than a timeout is a refusal: nothing was stored.
+    if (isApiError(error) && error.status >= 400 && error.status < 500 && error.status !== 408) throw error;
+    throw new UnconfirmedSaveError("The visibility save has no known outcome", { cause: error });
+  }
+}
+
 export function matchSettingsQuery(unit: string, job: string) {
   return queryOptions({
     ...liveReads,
     queryKey: matchSettingsKey(unit, job),
     staleTime: 0,
-    queryFn: (context) =>
-      apiClient.GET("/v1/business-units/{business_unit_id}/jobs/{job_id}/match-settings", {
-        params: { path: jobPath(unit, job) },
-        signal: context.signal,
-        ...backgroundHeaders(context),
-      }),
+    queryFn: (context) => readMatchSettings(unit, job, { signal: context.signal, ...backgroundHeaders(context) }),
   });
 }
+
+/** One scope per job, so that the saves of its settings run one after the other. */
+export const matchSettingsScope = (job: string) => ({ id: `match-settings-${job}` });
 
 export function saveMatchSettings(unit: string, job: string, body: MatchSettings) {
   return apiClient.PUT("/v1/business-units/{business_unit_id}/jobs/{job_id}/match-settings", {

@@ -52,5 +52,5 @@ serde = { workspace = true }
 sha2 = "0.10"
 # Temporary roots for the local object store tests. Already in the tree through proptest.
 tempfile = "3"
-tokio = { workspace = true, features = ["io-util", "sync"] }
+tokio = { workspace = true, features = ["io-util", "sync", "test-util"] }
 tower = { workspace = true }

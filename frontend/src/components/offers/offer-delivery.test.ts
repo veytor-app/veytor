@@ -21,5 +21,5 @@ it("asks for a new link only if none was made since the contact changed", () => 
     createElement(I18nextProvider, { i18n: createI18n("en-US") }, createElement(OfferDeliveries, { offer })),
   );
   expect(html).toContain('data-testid="offer-delivery-contact-changed"');
-  expect(html).toContain("If you have not resent or shared the offer since the change, do it now.");
+  expect(html).toContain("If nobody has resent or shared the offer since the change, do it now.");
 });
