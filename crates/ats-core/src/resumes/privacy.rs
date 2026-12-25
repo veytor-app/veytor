@@ -14,8 +14,8 @@ use std::collections::HashSet;
 use crate::ids::BusinessUnitId;
 use crate::ids::CandidateId;
 use futures_util::future::BoxFuture;
-use serde::de::DeserializeOwned;
 use jiff::Timestamp;
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use sqlx::Row;
