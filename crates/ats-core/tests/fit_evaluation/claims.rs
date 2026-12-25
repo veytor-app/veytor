@@ -336,7 +336,9 @@ async fn taking_the_last_claim_and_storing_a_score_do_not_deadlock() {
         .await
         .unwrap();
 
-    let (started, release) = f.hold_skill_request(0);
+    // The criterion request passes, and the candidate request is held: the claim is taken.
+    let (started, release) = f.hold_skill_request(1);
+    let second_ended = std::sync::atomic::AtomicBool::new(false);
     let second_may_start = Notify::new();
     let waiting = async |count: i64| {
         // Readiness is what the database reports, never a wait for a time.
@@ -348,6 +350,10 @@ async fn taking_the_last_claim_and_storing_a_score_do_not_deadlock() {
             .await
             < count
         {
+            assert!(
+                !second_ended.load(std::sync::atomic::Ordering::SeqCst),
+                "the second run ended without waiting for a lock"
+            );
             tokio::task::yield_now().await;
         }
     };
@@ -356,6 +362,7 @@ async fn taking_the_last_claim_and_storing_a_score_do_not_deadlock() {
         async {
             second_may_start.notified().await;
             f.evaluate().await;
+            second_ended.store(true, std::sync::atomic::Ordering::SeqCst);
         },
         async {
             started.notified().await;
@@ -382,6 +389,7 @@ async fn taking_the_last_claim_and_storing_a_score_do_not_deadlock() {
         .sql("SELECT deadlocks FROM pg_stat_database WHERE datname = current_database()")
         .await;
     assert_eq!(deadlocks, 0);
+    assert_eq!(f.skill_requests(), 3, "both runs made their call");
 }
 
 /// A stored key that stops decrypting.
