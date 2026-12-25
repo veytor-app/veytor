@@ -59,9 +59,16 @@ export function CandidateVisibilitySetting({
           ref={toggle}
           id="match-candidate-visibility"
           checked={visible}
-          disabled={!canManage || save.isPending}
+          disabled={!canManage}
+          // Not `disabled` while saving: that would drop the keyboard focus.
+          aria-disabled={save.isPending || undefined}
+          className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
           aria-describedby="match-candidate-visibility-help"
-          onCheckedChange={(next) => (next ? setConfirming(true) : save.mutate(false))}
+          onCheckedChange={(next) => {
+            if (save.isPending) return;
+            if (next) setConfirming(true);
+            else save.mutate(false);
+          }}
           data-testid="match-candidate-visibility"
         />
       </div>
