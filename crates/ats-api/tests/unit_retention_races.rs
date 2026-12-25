@@ -52,7 +52,7 @@ struct Race {
     sweep_at: Timestamp,
 }
 
-type Running<'a> = Pin<Box<dyn Future<Output = ()> + 'a>>;
+type Running<'a> = Pin<Box<dyn Future<Output = u64> + 'a>>;
 
 impl Race {
     async fn new(write: Write) -> Self {
@@ -99,7 +99,8 @@ impl Race {
         }
     }
 
-    /// The write, which asserts its own success.
+    /// The write, which asserts its own success and returns how many candidates it anonymized
+    /// for retention.
     fn write(&self) -> Running<'_> {
         Box::pin(async move {
             let path = format!(
@@ -112,6 +113,7 @@ impl Race {
                         .call("PATCH", &path, json!({ "full_name": "Ana Lima" }))
                         .await;
                     assert_eq!(patched.status, 200, "{}", patched.text);
+                    0
                 }
                 Write::Erasure => {
                     let erased = self
@@ -122,15 +124,18 @@ impl Race {
                         )
                         .await;
                     assert_eq!(erased.status, 200, "{}", erased.text);
+                    0
                 }
                 Write::SweepGrantBatch => {
                     let report = self.sweep().await;
                     assert_eq!(report.expired_grants, 2, "{report:?}");
+                    0
                 }
                 Write::SweepRetention => {
                     let report = self.sweep().await;
-                    assert_eq!(report.retention_anonymized, 2, "{report:?}");
+                    // A deadlock would show as a skipped candidate.
                     assert_eq!(report.skipped_candidates, 0, "{report:?}");
+                    report.retention_anonymized
                 }
             }
         })
@@ -193,7 +198,7 @@ impl Race {
         let (holder, holder_pid) = self.hold("LOCK TABLE audit_logs IN SHARE MODE").await;
         let mut writing = self.write();
         tokio::select! {
-            () = &mut writing => panic!("the write finished before waiting"),
+            _ = &mut writing => panic!("the write finished before waiting"),
             () = testing::until_someone_waits_on(&self.app.pool, holder_pid) => {}
         }
         let write_pid = self.waiter_on(holder_pid).await;
@@ -206,10 +211,19 @@ impl Race {
         }
 
         holder.commit().await.expect("release the audit log");
-        let ((), changed) = tokio::time::timeout(FINISH, async { tokio::join!(writing, changing) })
-            .await
-            .expect("both finish once the holder commits");
+        let (anonymized, changed) =
+            tokio::time::timeout(FINISH, async { tokio::join!(writing, changing) })
+                .await
+                .expect("both finish once the holder commits");
         assert_eq!(changed.status, 200, "{}", changed.text);
+
+        // The unit change may hold the second candidate when the sweeper selects it, which
+        // `SKIP LOCKED` leaves to the next sweep.
+        if let Write::SweepRetention = self.write {
+            assert!(anonymized >= 1, "the sweep anonymized no candidate");
+            let next = self.sweep().await;
+            assert_eq!(anonymized + next.retention_anonymized, 2, "{next:?}");
+        }
     }
 
     /// The unit change holds the unit row and has not reached the candidates. The whole write
@@ -223,9 +237,12 @@ impl Race {
             () = testing::until_someone_waits_on(&self.app.pool, holder_pid) => {}
         }
 
-        tokio::time::timeout(FINISH, self.write())
+        let anonymized = tokio::time::timeout(FINISH, self.write())
             .await
             .expect("the write finishes while the unit change holds the unit row");
+        if let Write::SweepRetention = self.write {
+            assert_eq!(anonymized, 2);
+        }
 
         holder.commit().await.expect("release the units");
         let changed = tokio::time::timeout(FINISH, changing)
