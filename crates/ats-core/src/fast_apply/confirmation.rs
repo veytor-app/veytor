@@ -332,7 +332,7 @@ async fn prove(
 
 /// Serializes the confirmations of one proven email, also while no candidate row exists
 /// (ADR 0014 A2).
-async fn lock_key(tx: &mut TenantTx, digest: &[u8; 32]) -> Result<(), DbError> {
+pub(crate) async fn lock_key(tx: &mut TenantTx, digest: &[u8; 32]) -> Result<(), DbError> {
     let mut hasher = Sha256::new();
     hasher.update(b"veytor.confirmation-key.v1\0");
     hasher.update(tx.organization_id().as_uuid());

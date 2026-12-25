@@ -32,6 +32,8 @@ hex = "0.4"
 # Object storage: HMAC-SHA256 for SigV4 and local download tokens. Already in the tree through
 # SQLx; used instead of the AWS SDK, which brings aws-lc-rs and a second HTTP stack.
 hmac = "0.12"
+# MIME parsing of mailed-in resumes (ADR 0016 A7). Apache-2.0 OR MIT.
+mail-parser = "0.11"
 # Pull-based reads for compliance report sections. Already in the tree through SQLx.
 futures-util = { version = "0.3", default-features = false }
 # The SMTP sender. Default features off (they pull native-tls); rustls with the `ring` provider

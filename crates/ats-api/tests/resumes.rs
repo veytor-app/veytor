@@ -400,6 +400,28 @@ async fn an_api_key_upload_waits_for_review_and_a_key_selects_nothing() {
 }
 
 #[tokio::test]
+async fn an_accepted_api_upload_is_the_resume_of_its_application() {
+    let f = fixture().await;
+    let person = f.person("ana@example.com").await;
+    let application = f.application(&f.job, &person).await;
+    let key = f.api_key().await;
+    let uri = format!("{}/documents", person.base);
+    let request = multipart(&uri, Who::Key(&key), "cv.pdf", PDF, Some(&application));
+    let document = ok(send(&f.router, request).await);
+    let grant = f.grant(&person).await;
+
+    let review = format!("{uri}/{}/review", document["id"].as_str().unwrap());
+    let body = json!({ "decision": "accept" });
+    let accepted = ok(call(&f.router, "POST", &review, &f.owner, Some(body)).await);
+
+    assert_eq!(accepted["review_status"], "accepted");
+    assert_eq!(accepted["application_id"], application.as_str());
+    // The application reads its resume's warnings, so it is this document.
+    f.succeed(&document["id"], "pdf_text", grant).await;
+    assert!(f.warned(&application).await);
+}
+
+#[tokio::test]
 async fn only_staff_selection_changes_which_resume_an_application_has() {
     let f = fixture().await;
     let person = f.person("ana@example.com").await;

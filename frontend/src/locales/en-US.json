@@ -1025,7 +1025,8 @@
           "talent_rediscovery": "Talent rediscovery",
           "career_site": "Career site",
           "job_board": "Job board",
-          "referral": "Referral"
+          "referral": "Referral",
+          "email": "Email"
         },
         "kinds": {
           "initial": "First submission",
