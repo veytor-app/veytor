@@ -142,7 +142,7 @@ impl Theme {
                 fonts
                     .iter()
                     .find(|font| font.has_tag_name((A, face)))
-                    .and_then(&typeface)
+                    .and_then(typeface)
                     .map_or_else(|| Font::Scripts(scripts.clone()), Font::Named)
             });
         }
