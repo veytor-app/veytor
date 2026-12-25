@@ -194,26 +194,30 @@ scenario("the reject dialog gives focus back to the Reject button", async ({ pag
   await expect(reject).toBeFocused();
 });
 
-scenario("a decision somebody else made first is still said once the card is gone", async ({ page, appLocale }) => {
-  await candidatePage(page, ["candidates.manage", "applications.manage"]);
-  let items: readonly Schema["CandidateDocumentItem"][] = [pending];
-  await page.route("**/candidates/*/documents", (route) => route.fulfill({ json: { items } }));
-  await page.route("**/documents/*/review", (route) => {
-    items = [{ ...pending, review_status: "accepted" }];
-    return route.fulfill({
-      status: 409,
-      contentType: "application/problem+json",
-      json: { type: "urn:talvoro:problem:conflict", title: "Conflict", status: 409 },
+scenario(
+  "a decision somebody else made first is still said once the card is gone",
+  async ({ page, appLocale }, testInfo) => {
+    await candidatePage(page, ["candidates.manage", "applications.manage"]);
+    let items: readonly Schema["CandidateDocumentItem"][] = [pending];
+    await page.route("**/candidates/*/documents", (route) => route.fulfill({ json: { items } }));
+    await page.route("**/documents/*/review", (route) => {
+      items = [{ ...pending, review_status: "accepted" }];
+      return route.fulfill({
+        status: 409,
+        contentType: "application/problem+json",
+        json: { type: "urn:talvoro:problem:conflict", title: "Conflict", status: 409 },
+      });
     });
-  });
-  await page.goto(`/candidates/${ids.candidate}`);
-  await localize(page, appLocale);
-  await page.getByTestId(`${review}-accept`).click();
-  await expect(page.getByTestId(review)).toHaveCount(0);
-  await expect(page.getByTestId("candidate-documents-already-reviewed")).toHaveText(
-    translate(appLocale, "candidates.documentReview.alreadyReviewed"),
-  );
-});
+    await page.goto(`/candidates/${ids.candidate}`);
+    await localize(page, appLocale);
+    await page.getByTestId(`${review}-accept`).click();
+    await expect(page.getByTestId(review)).toHaveCount(0);
+    await expect(page.getByTestId("candidate-documents-already-reviewed")).toHaveText(
+      translate(appLocale, "candidates.documentReview.alreadyReviewed"),
+    );
+    await page.screenshot({ path: testInfo.outputPath("already-reviewed.png"), animations: "disabled" });
+  },
+);
 
 scenario("a masked sender domain leaves no separator behind", async ({ page, appLocale }) => {
   await candidatePage(page, []);
@@ -343,7 +347,7 @@ scenario("without applications.manage there is no resume choice", async ({ page,
   await expect(page.getByTestId("resume-choice")).toHaveCount(0);
 });
 
-scenario("an upload says that the chosen resume is still the one in use", async ({ page, appLocale }) => {
+scenario("an upload says that the chosen resume is still the one in use", async ({ page, appLocale }, testInfo) => {
   await drawer(page, ["applications.manage", "candidates.manage"]);
   await page.route("**/candidates/*/documents", (route) =>
     route.request().method() === "POST"
@@ -365,4 +369,5 @@ scenario("an upload says that the chosen resume is still the one in use", async 
   await expect(page.getByTestId("resume-upload-kept-choice")).toHaveText(
     translate(appLocale, "candidates.resume.upload.keptChoice"),
   );
+  await page.screenshot({ path: testInfo.outputPath("kept-choice.png"), animations: "disabled" });
 });
