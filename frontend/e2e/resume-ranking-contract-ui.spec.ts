@@ -235,22 +235,24 @@ scenario("says that the list could not be read again after a save", async ({ pag
 
 scenario("says nothing of an earlier failure while the read after a save runs", async ({ page, appLocale }) => {
   await openMatches(page, appLocale);
-  let answer: "pending" | "fail" | "preview" | "hold" = "pending";
+  let reads = 0;
   let failed = 0;
+  let hold = false;
+  let waiting = 0;
   let release = () => {};
   const held = new Promise<void>((resolve) => {
     release = resolve;
   });
-  let waiting = 0;
   await page.route(
     ({ pathname }) => pathname.endsWith(rankingPath),
     async (route) => {
-      if (answer === "pending") {
-        answer = "fail";
-        return route.fulfill({ json: { ...rankingFixture, pending_count: 1 } });
+      // The preview of the edited weights is a query of its own, and it always answers.
+      if (new URL(route.request().url()).searchParams.has("weights")) {
+        return route.fulfill({ json: { ...rankingFixture, preview: true } });
       }
-      if (answer === "preview") return route.fulfill({ json: { ...rankingFixture, preview: true } });
-      if (answer === "hold") {
+      reads += 1;
+      if (reads === 1) return route.fulfill({ json: { ...rankingFixture, pending_count: 1 } });
+      if (hold) {
         waiting += 1;
         await held;
       }
@@ -262,17 +264,17 @@ scenario("says nothing of an earlier failure while the read after a save runs", 
   await page.getByTestId(`matches-stage-${screening.id}`).click();
   // A second read starts only after the failure of the first one has been taken in.
   await expect.poll(() => failed, { timeout: 25_000 }).toBeGreaterThanOrEqual(2);
-  answer = "preview";
-  await page.getByTestId("match-recency").fill("24");
+  await page.getByTestId("match-weight-recent_skill").fill("70");
+  await page.getByTestId("match-weight-normalize").click();
   await expect(page.getByTestId("matches-preview")).toBeVisible();
 
-  answer = "hold";
+  hold = true;
   await page.getByTestId("match-settings-save").click();
+  await expect(page.getByTestId("match-settings-saved")).toBeVisible();
   await expect.poll(() => waiting).toBeGreaterThanOrEqual(1);
   await expect(page.getByTestId("matches-preview")).toHaveCount(0);
   await expect(page.getByTestId("matches-error")).toHaveCount(0);
   release();
-  await expect(page.getByTestId("match-settings-saved")).toBeVisible();
   await expect(page.getByTestId("matches-error")).toBeVisible();
 });
 
