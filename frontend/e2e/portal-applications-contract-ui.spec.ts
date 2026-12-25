@@ -323,7 +323,14 @@ for (const replyLost of [false, true]) {
     await openPortal(page, baseURL, appLocale, {
       list: () => (erasing ? hidden : complete),
       requests: [
-        { id: ids.request, kind: "erasure", status: "awaiting_identity_check", received_via: "letter", created_at: at },
+        {
+          id: ids.request,
+          kind: "erasure",
+          status: "awaiting_identity_check",
+          received_via: "letter",
+          created_at: at,
+          due_at: at,
+        },
       ],
     });
     await page.route(
