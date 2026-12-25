@@ -233,15 +233,21 @@ impl Fixture {
                  candidate_id, application_id, kind, object_key, content_kind, size_bytes,
                  sha256, created_at, channel, review_status, sender_key_digest)
              VALUES ('{id}', '{org}', '{unit}', '{candidate}', '{application}', 'resume',
-                 'org/{org}/resumes/{id}', 'pdf', 10,
+                 '{key}', 'pdf', 10,
                  encode(sha256(convert_to('{id}', 'UTF8')), 'hex'), clock_timestamp(),
                  '{channel}', 'accepted', {digest})",
             org = self.org.as_uuid(),
             unit = self.unit.as_uuid(),
             candidate = self.candidate.as_uuid(),
+            key = self.object_key(id),
         ))
         .await;
         id
+    }
+
+    fn object_key(&self, document: Uuid) -> ObjectKey {
+        ObjectKey::for_organization(self.org.as_uuid(), "resumes", &document.to_string())
+            .expect("an object key")
     }
 
     /// A succeeded parse of `document` with these skills, stored under `grant`.
@@ -873,16 +879,19 @@ impl Fixture {
             self.jobs.clock.clone(),
         );
         // The export signs a link to each mailed file, so the file must be in the store.
-        let keys: Vec<String> = self
+        let mailed: Vec<Uuid> = self
             .sql(
-                "SELECT coalesce(array_agg(object_key), '{}') FROM candidate_documents
+                "SELECT coalesce(array_agg(id), '{}') FROM candidate_documents
                  WHERE channel = 'inbound_email'",
             )
             .await;
-        for key in keys {
-            let key = ObjectKey::parse(&key).expect("an object key");
+        for document in mailed {
             store
-                .put(&key, b"%PDF-1.7\n%%EOF\n", ContentKind::Pdf)
+                .put(
+                    &self.object_key(document),
+                    b"%PDF-1.7\n%%EOF\n",
+                    ContentKind::Pdf,
+                )
                 .await
                 .expect("stored");
         }
