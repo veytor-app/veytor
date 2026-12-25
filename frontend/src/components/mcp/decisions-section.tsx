@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { Check, Info, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -8,13 +8,16 @@ import { useTranslation } from "react-i18next";
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { refreshActive } from "@/lib/background-reads";
 import {
   cancelGateProposal,
   confirmGateProposal,
+  GATE_PROPOSALS_QUERY_KEY,
   GATE_SUBJECTS,
   type GateProposal,
   gateProposalsQueryOptions,
   isKnownGate,
+  type ProposalRefusal,
   proposalFailure,
   refreshAfterDecision,
 } from "@/lib/gate-proposals";
@@ -31,9 +34,35 @@ type Notice = { id: string; text: string; problem: boolean };
 /** The longest delay a browser timer takes. */
 const MAX_TIMER_MS = 2 ** 31 - 1;
 
+/** The refusals after which the server no longer holds the proposal as pending. */
+const CLOSING_REFUSALS: ReadonlySet<ProposalRefusal> = new Set(["stale", "expired", "used", "gone"]);
+
+/** The name of what a proposal decides, as its row showed it. */
+function subjectName(queryClient: QueryClient, proposal: GateProposal) {
+  if (!isKnownGate(proposal.gate)) return proposal.subject_id;
+  const { queryKey } = GATE_SUBJECTS.job_approval(proposal);
+  return queryClient.getQueryData(queryKey)?.title ?? proposal.subject_id;
+}
+
+/** A refusal in words that say which proposal it is about. */
+function useRefusalText() {
+  const { t } = useTranslation();
+  return useCallback(
+    (refusal: ProposalRefusal, proposal: GateProposal, name: string) =>
+      t(`settings.mcp.decisions.refusals.${refusal}`, {
+        proposal: t(`settings.mcp.decisions.proposal.${proposal.decision === "reject" ? "reject" : "approve"}`, {
+          name,
+        }),
+      }),
+    [t],
+  );
+}
+
 /** "Decisions waiting for you" (spec §9 S5 item 6). */
 export function DecisionsSection() {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
+  const refusalText = useRefusalText();
   const proposals = useInfiniteQuery(gateProposalsQueryOptions());
   const [notices, setNotices] = useState<Notice[]>([]);
   const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
@@ -48,6 +77,11 @@ export function DecisionsSection() {
     [],
   );
 
+  const dismiss = useCallback(
+    (id: string) => setNotices((current) => current.filter((notice) => notice.id !== id)),
+    [],
+  );
+
   // An expired proposal is missing from the next read: say what left the list.
   useEffect(() => {
     if (!proposals.data) return;
@@ -55,46 +89,50 @@ export function DecisionsSection() {
     const ids = new Set(current.map((item) => item.id));
     for (const gone of shown.current) {
       if (!ids.has(gone.id) && !decided.current.has(gone.id) && Date.parse(gone.expires_at) <= Date.now()) {
-        notify(gone.id, t("settings.mcp.decisions.refusals.expired"));
+        notify(gone.id, refusalText("expired", gone, subjectName(queryClient, gone)));
       }
     }
     shown.current = current;
-  }, [proposals.data, t, notify]);
+  }, [proposals.data, queryClient, refusalText, notify]);
 
   // Reads again when the next proposal on screen expires.
   const nextExpiry = Math.min(...items.map((item) => Date.parse(item.expires_at)).filter((at) => at > Date.now()));
-  const { refetch } = proposals;
+  // Nobody asked for this read, so it must not extend the session. Its failure shows with the query.
   useEffect(() => {
     if (!Number.isFinite(nextExpiry)) return;
-    const timer = setTimeout(() => void refetch(), Math.min(nextExpiry - Date.now(), MAX_TIMER_MS));
+    const read = () => void refreshActive(queryClient, GATE_PROPOSALS_QUERY_KEY).catch(() => undefined);
+    const timer = setTimeout(read, Math.min(nextExpiry - Date.now(), MAX_TIMER_MS));
     return () => clearTimeout(timer);
-  }, [nextExpiry, refetch]);
+  }, [nextExpiry, queryClient]);
 
   return (
     <Section id={DECISIONS_SECTION_ID} testId="mcp-decisions" title={t("settings.mcp.decisions.title")}>
-      {notices.length > 0 ? (
-        <ul className="flex flex-col gap-2" aria-live="polite">
-          {notices.map((notice) => (
-            <li
-              key={notice.id}
-              data-testid="mcp-decision-notice"
-              className={`bg-card flex items-start gap-2 rounded-md border p-3 text-sm ${notice.problem ? "border-destructive" : ""}`}
+      {/* Mounted while empty: a live region that arrives with its content is often not announced. */}
+      <ul
+        className={notices.length > 0 ? "flex flex-col gap-2" : "sr-only"}
+        aria-live="polite"
+        data-testid="mcp-decision-notices"
+      >
+        {notices.map((notice) => (
+          <li
+            key={notice.id}
+            data-testid="mcp-decision-notice"
+            className={`bg-card flex items-start gap-2 rounded-md border p-3 text-sm ${notice.problem ? "border-destructive" : ""}`}
+          >
+            <Info size={16} strokeWidth={1.75} aria-hidden="true" className="mt-0.5 shrink-0" />
+            <span className="min-w-0 flex-1">{notice.text}</span>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="-my-1 size-7 shrink-0"
+              aria-label={t("settings.mcp.decisions.dismiss")}
+              onClick={() => dismiss(notice.id)}
             >
-              <Info size={16} strokeWidth={1.75} aria-hidden="true" className="mt-0.5 shrink-0" />
-              <span className="min-w-0 flex-1">{notice.text}</span>
-              <Button
-                variant="ghost"
-                size="icon"
-                className="-my-1 size-7 shrink-0"
-                aria-label={t("settings.mcp.decisions.dismiss")}
-                onClick={() => setNotices((current) => current.filter((entry) => entry.id !== notice.id))}
-              >
-                <X size={16} strokeWidth={1.75} aria-hidden="true" />
-              </Button>
-            </li>
-          ))}
-        </ul>
-      ) : null}
+              <X size={16} strokeWidth={1.75} aria-hidden="true" />
+            </Button>
+          </li>
+        ))}
+      </ul>
       {proposals.isPending ? <QueryLoading testId="mcp-decisions-loading" label={t("settings.mcp.loading")} /> : null}
       {proposals.isError ? (
         <QueryError
@@ -118,6 +156,7 @@ export function DecisionsSection() {
               proposal={proposal}
               ask={setConfirm}
               notify={notify}
+              dismiss={dismiss}
               decided={decided.current}
             />
           ))}
@@ -144,13 +183,16 @@ function ProposalRow({
   proposal,
   ask,
   notify,
+  dismiss,
   decided,
 }: {
   proposal: GateProposal;
   ask: (request: ConfirmRequest) => void;
   notify: (id: string, text: string, problem?: boolean) => void;
+  dismiss: (id: string) => void;
   decided: Set<string>;
 }) {
+  const refusalText = useRefusalText();
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
   const known = isKnownGate(proposal.gate);
@@ -170,18 +212,20 @@ function ProposalRow({
     } catch (error) {
       const failure = isNotSent(error) ? "retry" : proposalFailure(error);
       if (failure === "retry") throw error;
-      decided.add(proposal.id);
+      if (failure !== "unknown" && CLOSING_REFUSALS.has(failure)) decided.add(proposal.id);
       notify(
         proposal.id,
         failure === "unknown"
           ? t("settings.mcp.decisions.unconfirmed", { name })
-          : t(`settings.mcp.decisions.refusals.${failure}`),
+          : refusalText(failure, proposal, name),
       );
       void refreshAfterDecision(queryClient, proposal);
       return;
     }
     decided.add(proposal.id);
+    // An earlier failure of this proposal no longer holds.
     if (done) notify(proposal.id, done, false);
+    else dismiss(proposal.id);
     await refreshAfterDecision(queryClient, proposal);
   };
 
