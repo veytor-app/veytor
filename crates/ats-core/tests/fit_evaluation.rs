@@ -5,7 +5,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use ats_core::ai::{BoxFuture, ImageFailure, ImageFormat, ImageSanitizer};
+use ats_core::ai::{BoxFuture, CredentialResolver, ImageFailure, ImageFormat, ImageSanitizer};
 use ats_core::ai::{
     EmbedStep, EndpointSource, FakeProvider, GatewaySettings, InMemoryUsageStore, LlmError,
     LlmGateway, ManualClock, ProviderConfig, ProviderKind, StaticCredentialResolver,
@@ -75,7 +75,7 @@ fn gateway(
     pool: &PgPool,
     fake: Arc<FakeProvider>,
     clock: Arc<ManualClock>,
-    resolver: StaticCredentialResolver,
+    resolver: impl CredentialResolver + 'static,
 ) -> LlmGateway {
     let settings = GatewaySettings {
         rate_per_minute: u32::MAX,

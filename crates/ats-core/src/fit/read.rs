@@ -693,9 +693,11 @@ impl Explanation {
 /// With none stored, a scored application's is `pending`, or `failed` when its call ended with no
 /// result. A stale one is never returned. Call it in the transaction of [`detail`], whose
 /// candidate lock keeps one grant for both, and give it the `scored` evaluation that call returned.
+#[allow(clippy::too_many_arguments)]
 pub async fn explanation(
     tx: &mut TenantTx,
     keys: &DigestKeys,
+    support: &EmbeddingSupport,
     unit: BusinessUnitId,
     application: Uuid,
     standing: Standing,
@@ -715,7 +717,8 @@ pub async fn explanation(
             ExplanationStatus::Pending,
         )));
     }
-    let Some(current) = current_explanation_input(tx, keys, unit, application).await? else {
+    let Some(current) = current_explanation_input(tx, keys, support, unit, application).await?
+    else {
         return Ok(None);
     };
     if current.resume_parse_id != parse {

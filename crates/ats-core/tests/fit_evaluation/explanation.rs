@@ -1,12 +1,15 @@
 //! `explain_application_fit_job` (resume matching spec §§7.7, 7.9) with scripted answers.
 //! Interleavings are held by the provider's gates, never by time.
 
+use std::collections::VecDeque;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use ats_core::ai::FakeStep;
+use ats_core::ai::{CredentialResolver, EmbeddingSupport, FakeStep};
 use ats_core::fit::read::{self, Explanation, explanation};
 use ats_core::fit::{ExplanationEvidence, ExplanationPolarity, ExplanationStatus};
 use ats_core::queue::ExplainFitInput;
+use ats_core::tenancy::TenantTx;
 
 use super::*;
 
@@ -87,9 +90,16 @@ impl Fixture {
     async fn read_explanation(&self) -> Option<Explanation> {
         let standing = self.standing().await;
         let mut tx = testing::tenant_tx(&self.pool, self.org).await;
+        let support = self
+            .jobs
+            .gateway
+            .embedding_support(&mut tx, false)
+            .await
+            .expect("support");
         explanation(
             &mut tx,
             &self.jobs.keys,
+            &support,
             self.unit,
             self.application,
             standing,
@@ -384,37 +394,39 @@ async fn a_retried_finalization_leaves_one_record_of_the_explanation() {
         f.jobs.lock_timeout = Duration::from_millis(500);
         f.scored().await;
         let (started, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
-        match branch {
-            "stored" => f.fake.script(FakeStep::Respond(one_real_quote())),
-            "failed" => {
-                for _ in 0..4 {
-                    f.fake.script(FakeStep::Fail(LlmError::ProviderUnavailable));
-                }
+        // Every branch is held in its call: the preparation locks the application too, and must
+        // be over when the lock is taken.
+        let invalid = json!({ "items": [], "score": 5 }).to_string();
+        f.fake.script(FakeStep::Gated {
+            output: if branch == "failed" {
+                invalid.clone()
+            } else {
+                one_real_quote()
+            },
+            started: started.clone(),
+            release: release.clone(),
+        });
+        if branch == "failed" {
+            for _ in 0..3 {
+                f.fake.script(FakeStep::Respond(invalid.clone()));
             }
-            _ => f.fake.script(FakeStep::Gated {
-                output: one_real_quote(),
-                started: started.clone(),
-                release: release.clone(),
-            }),
         }
-        let held = matches!(branch, "superseded" | "consent changed");
         let meanwhile = async {
+            started.notified().await;
             if branch == "superseded" {
-                started.notified().await;
                 f.run(&format!(
                     "UPDATE jobs SET title = 'Another title' WHERE id = '{}'",
                     f.job
                 ))
                 .await;
             } else if branch == "consent changed" {
-                started.notified().await;
                 f.grant(ConsentAction::Withdrawn).await;
             }
         };
         f.against_a_lock(
             &locked_application(&f),
             meanwhile,
-            held.then(|| release.clone()),
+            Some(release.clone()),
             f.explain(),
         )
         .await;
@@ -644,6 +656,7 @@ async fn a_parse_published_between_the_two_reads_shows_no_explanation_beside_the
     let found = explanation(
         &mut tx,
         &f.jobs.keys,
+        &support,
         f.unit,
         f.application,
         standing,
@@ -656,4 +669,167 @@ async fn a_parse_published_between_the_two_reads_shows_no_explanation_beside_the
     assert_eq!(found.status, ExplanationStatus::Pending);
     assert!(found.items.is_empty());
     assert!(found.generated_at.is_none() && found.provider.is_none() && found.model.is_none());
+}
+
+type Gate = (Arc<Notify>, Arc<Notify>);
+
+/// A configuration the test can change, and holds on the next reads of it that take no lock.
+#[derive(Clone)]
+struct Switchable {
+    model: Arc<Mutex<&'static str>>,
+    holds: Arc<Mutex<VecDeque<Gate>>>,
+}
+
+impl Switchable {
+    fn current(&self) -> StaticCredentialResolver {
+        StaticCredentialResolver::new(config(Some(*self.model.lock().unwrap())))
+    }
+
+    fn switch(&self) {
+        *self.model.lock().unwrap() = "other-embed";
+    }
+}
+
+impl CredentialResolver for Switchable {
+    fn resolve(
+        &self,
+        organization_id: Uuid,
+    ) -> BoxFuture<'_, Result<Option<ProviderConfig>, LlmError>> {
+        let current = self.current();
+        Box::pin(async move { current.resolve(organization_id).await })
+    }
+
+    fn embedding_support<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        lock: bool,
+    ) -> BoxFuture<'a, Result<EmbeddingSupport, LlmError>> {
+        let hold = if lock {
+            None
+        } else {
+            self.holds.lock().unwrap().pop_front()
+        };
+        Box::pin(async move {
+            if let Some((reached, release)) = hold {
+                reached.notify_one();
+                release.notified().await;
+            }
+            self.current().embedding_support(tx, lock).await
+        })
+    }
+}
+
+impl Fixture {
+    fn switchable(&mut self) -> Switchable {
+        let resolver = Switchable {
+            model: Arc::new(Mutex::new("fake-embed")),
+            holds: Arc::default(),
+        };
+        self.jobs.gateway = gateway(
+            &self.pool,
+            self.fake.clone(),
+            Arc::new(ManualClock::new(self.now).holding(Duration::from_secs(60))),
+            resolver.clone(),
+        );
+        resolver
+    }
+}
+
+#[tokio::test]
+async fn a_changed_configuration_hides_the_explanation_and_asks_for_a_new_one() {
+    let mut f = fixture().await;
+    let configuration = f.switchable();
+    f.scored().await;
+    f.fake.script(FakeStep::Respond(one_real_quote()));
+    f.explain().await;
+    let input_hash = "SELECT input_hash FROM fit_explanations";
+    let before: Vec<u8> = f.sql(input_hash).await;
+
+    configuration.switch();
+    assert!(f.read_explanation().await.is_none());
+    f.evaluate().await;
+    assert_eq!(f.status().await, Some(ExplanationStatus::Pending));
+    f.fake.script(FakeStep::Respond(one_real_quote()));
+    f.explain().await;
+    assert_eq!(f.status().await, Some(ExplanationStatus::Succeeded));
+    let after: Vec<u8> = f.sql(input_hash).await;
+    assert_ne!(before, after);
+}
+
+#[tokio::test]
+async fn an_evaluation_of_another_configuration_is_not_explained() {
+    let mut f = fixture().await;
+    let configuration = f.switchable();
+    f.scored().await;
+    configuration.switch();
+    f.explain().await;
+    assert_eq!(f.explain_requests(), 0);
+    assert_eq!(f.count("fit_explanations").await, 0);
+}
+
+#[tokio::test]
+async fn a_switch_during_the_call_discards_the_answer() {
+    let mut f = fixture().await;
+    let configuration = f.switchable();
+    f.scored().await;
+    f.explain_while(one_real_quote(), async { configuration.switch() })
+        .await;
+    assert_eq!(f.count("fit_explanations").await, 0);
+    assert_eq!(f.explain_outcomes().await, (0, 0, 1));
+}
+
+#[tokio::test]
+async fn criteria_saved_while_the_call_is_prepared_wait_for_it() {
+    let mut f = fixture().await;
+    let configuration = f.switchable();
+    f.scored().await;
+    f.run(&format!(
+        "UPDATE jobs SET status = 'draft' WHERE id = '{}'",
+        f.job
+    ))
+    .await;
+    // The read of the call's preparation, then the check before the request.
+    let gate = || (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    let ((reached, resume), (checking, send)) = (gate(), gate());
+    configuration.holds.lock().unwrap().extend([
+        (reached.clone(), resume.clone()),
+        (checking.clone(), send.clone()),
+    ]);
+    let saved = AtomicBool::new(false);
+    let meanwhile = async {
+        // The criteria are read, the hash is not.
+        reached.notified().await;
+        let save = async {
+            f.criteria(&[("Golang", 100)]).await;
+            saved.store(true, Ordering::SeqCst);
+        };
+        let watch = async {
+            let waited = loop {
+                if saved.load(Ordering::SeqCst) {
+                    break false;
+                }
+                let waiting: i64 = f
+                    .sql(
+                        "SELECT count(*) FROM pg_stat_activity
+                         WHERE datname = current_database() AND wait_event_type = 'Lock'",
+                    )
+                    .await;
+                if waiting > 0 {
+                    break true;
+                }
+                tokio::task::yield_now().await;
+            };
+            resume.notify_one();
+            waited
+        };
+        let ((), waited) = tokio::join!(save, watch);
+        checking.notified().await;
+        send.notify_one();
+        waited
+    };
+    let ((), waited) = tokio::join!(f.explain(), meanwhile);
+    assert!(waited, "the save did not wait for the job lock");
+    // The hash of the call was of the criteria it was made from, so the check refuses it.
+    assert_eq!(f.explain_requests(), 0);
+    assert_eq!(f.count("fit_explanations").await, 0);
 }

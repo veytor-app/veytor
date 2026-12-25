@@ -14,7 +14,7 @@ use uuid::Uuid;
 use super::{FINALIZE_TRIES, FitJobs, Retry, Target, active_grant, claim, subject};
 use crate::ai::{
     AiCallContext, AttemptCheck, AttemptRefusal, BoxFuture, CandidateCallError,
-    CandidateCompletion, CandidateRequest, JsonSchema, LlmError, RefusalReason,
+    CandidateCompletion, CandidateRequest, EmbeddingSupport, JsonSchema, LlmError, RefusalReason,
 };
 use crate::country_packs::Purpose;
 use crate::db::DbError;
@@ -45,13 +45,19 @@ const SOURCE: &str = "\
 SELECT source_text, page_map::text AS page_map FROM resume_parses
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3";
 
-/// The application's evaluation, only when it is of these inputs. The commit locks it, so an
-/// evaluation write and an explanation write of one application never run at once.
+/// The application's evaluation, only when it is of these inputs, with its configuration and the
+/// dimensions of that configuration's vectors. The commit locks it, so an evaluation write and an
+/// explanation write of one application never run at once.
 const EVALUATION: &str = "\
-SELECT criteria_details::text AS details FROM application_fit_evaluations
-WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND application_id = $3
-  AND resume_parse_id = $4 AND criteria_digest = $5 AND consent_grant_id = $6
-FOR UPDATE";
+SELECT e.criteria_details::text AS details, e.config_digest,
+  (SELECT v.dimensions FROM job_criterion_embeddings v
+   WHERE v.organization_id = e.organization_id AND v.business_unit_id = e.business_unit_id
+     AND v.job_id = e.job_id AND v.config_digest = e.config_digest
+   LIMIT 1) AS dimensions
+FROM application_fit_evaluations e
+WHERE /*tenant*/e.organization_id = $1 AND e.business_unit_id = $2 AND e.application_id = $3
+  AND e.resume_parse_id = $4 AND e.criteria_digest = $5 AND e.consent_grant_id = $6
+FOR UPDATE OF e";
 
 /// Asks for the explanation of one application. The job does nothing when the stored one is
 /// current or there is no current evaluation.
@@ -135,9 +141,15 @@ impl AttemptCheck for StillCurrent<'_> {
         _proof: &'a ConsentProof,
     ) -> BoxFuture<'a, Result<(), AttemptRefusal>> {
         Box::pin(async move {
+            let support = self
+                .jobs
+                .gateway
+                .embedding_support(tx, false)
+                .await
+                .map_err(|_| AttemptRefusal::Refused("superseded"))?;
             if self
                 .jobs
-                .unchanged(tx, &self.inputs, self.now)
+                .unchanged(tx, &self.inputs, &support, self.now)
                 .await
                 .map_err(AttemptRefusal::Unavailable)?
             {
@@ -242,6 +254,8 @@ impl FitJobs {
         if grant != proof.consent_id().as_uuid() {
             return Ok(None);
         }
+        // The criteria, the hash and the job's text are read under this lock.
+        lock_application_and_job(&mut tx, target, found.job).await?;
         let Some(job) = read::jobs(&mut tx, target.unit, &[found.job])
             .await?
             .remove(&found.job)
@@ -251,8 +265,19 @@ impl FitJobs {
         if job.criteria.is_empty() {
             return Ok(None);
         }
-        let Some(current) =
-            current_explanation_input(&mut tx, &self.keys, target.unit, target.application).await?
+        let support = self
+            .gateway
+            .embedding_support(&mut tx, false)
+            .await
+            .map_err(|_| Retry)?;
+        let Some(current) = current_explanation_input(
+            &mut tx,
+            &self.keys,
+            &support,
+            target.unit,
+            target.application,
+        )
+        .await?
         else {
             return Ok(None);
         };
@@ -267,7 +292,10 @@ impl FitJobs {
             parse,
             hash: current.input_hash,
         };
-        if evaluation(&mut tx, &inputs, grant).await?.is_none() {
+        if evaluation(&mut tx, &inputs, grant, &support)
+            .await?
+            .is_none()
+        {
             return Ok(None);
         }
         let stored =
@@ -300,6 +328,7 @@ impl FitJobs {
         &self,
         tx: &mut TenantTx,
         inputs: &Inputs,
+        support: &EmbeddingSupport,
         now: Timestamp,
     ) -> Result<bool, DbError> {
         let eligible = subject(tx, &self.keys, &inputs.target, now)
@@ -308,11 +337,16 @@ impl FitJobs {
         let current = current_explanation_input(
             tx,
             &self.keys,
+            support,
             inputs.target.unit,
             inputs.target.application,
         )
         .await?;
+        let job = read::jobs(tx, inputs.target.unit, &[inputs.job_id])
+            .await?
+            .remove(&inputs.job_id);
         Ok(eligible.is_some_and(|(parse, _)| parse == inputs.parse)
+            && job.is_some_and(|job| job.criteria_digest == inputs.criteria_digest)
             && current.is_some_and(|current| current.input_hash == inputs.hash))
     }
 
@@ -362,18 +396,14 @@ impl FitJobs {
         let mut tx = self.begin(target.organization).await?;
         let now = self.clock.now();
         let proof = active_grant(&mut tx, target.unit, inputs.candidate, now).await?;
-        sqlx::query(&tenant_sql(
-            "SELECT 1 FROM applications
-             WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
-             FOR SHARE",
-        ))
-        .bind(target.organization.as_uuid())
-        .bind(target.unit.as_uuid())
-        .bind(target.application)
-        .execute(tx.conn())
-        .await?;
-        repo::jobs::get_for_share(&mut tx, target.unit, JobId::from_uuid(inputs.job_id)).await?;
-        let details = evaluation(&mut tx, inputs, ticket.consent_id().as_uuid()).await?;
+        lock_application_and_job(&mut tx, target, inputs.job_id).await?;
+        let support = self
+            .gateway
+            .embedding_support(&mut tx, true)
+            .await
+            .map_err(|_| DbError::Query("the embedding configuration cannot be read".into()))?;
+        let grant = ticket.consent_id().as_uuid();
+        let details = evaluation(&mut tx, inputs, grant, &support).await?;
         if end.dispatched() && !claim(&mut tx, target, attempt_key, now).await? {
             return Ok(());
         }
@@ -407,7 +437,7 @@ impl FitJobs {
             ),
             (End::Superseded { .. }, _) => (Some(superseded()), true),
             (End::Answer(completion), Some(proof)) => match details {
-                Some(details) if self.unchanged(&mut tx, inputs, now).await? => {
+                Some(details) if self.unchanged(&mut tx, inputs, &support, now).await? => {
                     self.store_answer(
                         &mut tx,
                         inputs,
@@ -536,8 +566,12 @@ async fn evaluation(
     tx: &mut TenantTx,
     inputs: &Inputs,
     grant: Uuid,
+    support: &EmbeddingSupport,
 ) -> Result<Option<Vec<CriterionDetail>>, DbError> {
-    let details: Option<String> = sqlx::query_scalar(&tenant_sql(EVALUATION))
+    let EmbeddingSupport::Configured(configuration) = support else {
+        return Ok(None);
+    };
+    let row = sqlx::query(&tenant_sql(EVALUATION))
         .bind(inputs.target.organization.as_uuid())
         .bind(inputs.target.unit.as_uuid())
         .bind(inputs.target.application)
@@ -546,10 +580,39 @@ async fn evaluation(
         .bind(grant)
         .fetch_optional(tx.conn())
         .await?;
-    details
-        .map(|details| serde_json::from_str(&details))
-        .transpose()
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let dimensions = row
+        .try_get::<Option<i32>, _>("dimensions")?
+        .and_then(|dimensions| usize::try_from(dimensions).ok());
+    let stored: String = row.try_get("config_digest")?;
+    if dimensions.is_none_or(|dimensions| configuration.digest(dimensions) != stored) {
+        return Ok(None);
+    }
+    serde_json::from_str(row.try_get("details")?)
+        .map(Some)
         .map_err(|_| DbError::Query("a stored evaluation does not parse".into()))
+}
+
+/// The application, then its job, `FOR SHARE`: what §2.2 of the spec takes after the candidate.
+async fn lock_application_and_job(
+    tx: &mut TenantTx,
+    target: Target,
+    job: Uuid,
+) -> Result<(), DbError> {
+    sqlx::query(&tenant_sql(
+        "SELECT 1 FROM applications
+         WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+         FOR SHARE",
+    ))
+    .bind(target.organization.as_uuid())
+    .bind(target.unit.as_uuid())
+    .bind(target.application)
+    .execute(tx.conn())
+    .await?;
+    repo::jobs::get_for_share(tx, target.unit, JobId::from_uuid(job)).await?;
+    Ok(())
 }
 
 async fn job_text(

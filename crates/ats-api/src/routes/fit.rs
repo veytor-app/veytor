@@ -67,7 +67,7 @@ impl Fits {
     }
 }
 
-async fn embedding_support(
+pub(crate) async fn embedding_support(
     tx: &mut TenantTx,
     state: &AppState,
 ) -> Result<EmbeddingSupport, ApiError> {
@@ -123,6 +123,7 @@ pub(crate) async fn get_application_fit(
     let explanation = read::explanation(
         &mut tx,
         &state.digest_keys,
+        &support,
         unit,
         application,
         standing,
