@@ -8200,6 +8200,13 @@
       "MatchSettings": {
         "additionalProperties": false,
         "properties": {
+          "candidate_explanation_visible": {
+            "description": "Whether candidates see their AI evaluation. A write that leaves it out, or sends null,\nkeeps the stored value. The ranking does not send it.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "recency_window_months": {
             "format": "int32",
             "maximum": 60,
@@ -25303,7 +25310,7 @@
         ]
       },
       "put": {
-        "description": "Replace the job's match settings. A change scores its applications again. Requires jobs.manage.",
+        "description": "Replace the job's match settings. A change to the scoring settings scores its applications again; candidate_explanation_visible alone does not, and stays as stored when left out. Requires jobs.manage.",
         "operationId": "updateMatchSettings",
         "parameters": [
           {
@@ -26274,6 +26281,26 @@
               }
             },
             "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The ranking could not be read in time; retry.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "tags": [

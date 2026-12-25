@@ -309,6 +309,10 @@ pub struct MatchSettings {
     #[serde(deserialize_with = "Option::deserialize")]
     #[schema(required = true)]
     pub seniority_level: Option<MatchSeniorityLevel>,
+    /// Whether candidates see their AI evaluation. A write that leaves it out, or sends null,
+    /// keeps the stored value. The ranking does not send it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub candidate_explanation_visible: Option<bool>,
 }
 
 #[derive(Clone, Deserialize, Serialize, ToSchema)]

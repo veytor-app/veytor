@@ -1294,7 +1294,7 @@ export interface paths {
         };
         /** @description The job's match settings. Requires jobs.read. */
         get: operations["getMatchSettings"];
-        /** @description Replace the job's match settings. A change scores its applications again. Requires jobs.manage. */
+        /** @description Replace the job's match settings. A change to the scoring settings scores its applications again; candidate_explanation_visible alone does not, and stays as stored when left out. Requires jobs.manage. */
         put: operations["updateMatchSettings"];
         post?: never;
         delete?: never;
@@ -6412,6 +6412,11 @@ export interface components {
         /** @enum {string} */
         MatchSeniorityLevel: "entry" | "junior" | "mid" | "senior" | "lead";
         MatchSettings: {
+            /**
+             * @description Whether candidates see their AI evaluation. A write that leaves it out, or sends null,
+             *     keeps the stored value. The ranking does not send it.
+             */
+            candidate_explanation_visible?: boolean | null;
             /** Format: int32 */
             recency_window_months: number;
             seniority_level: null | components["schemas"]["MatchSeniorityLevel"];
@@ -15961,6 +15966,17 @@ export interface operations {
             /** @description Internal Error: the server could not complete the request. */
             500: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The ranking could not be read in time; retry. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {

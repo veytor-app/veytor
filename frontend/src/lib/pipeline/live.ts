@@ -7,7 +7,7 @@ import { refreshActive } from "@/lib/background-reads";
 import { bindToIdentity } from "@/lib/session";
 
 import { pipelineKey } from "./api";
-import { createBoardRefresh } from "./board-refresh";
+import { createBoardRefresh, hasPendingCard } from "./board-refresh";
 
 /**
  * The IDs-only data of one pipeline event (spec §7.10): the job, the stages, and the applications
@@ -41,6 +41,9 @@ const EVENT_KINDS = [...Object.keys(DATA_EVENTS), "resync", "delayed", "live", "
 /** The fallback poll while the board is not live (spec §7.10): every 15 seconds. */
 export const POLL_INTERVAL_MS = 15_000;
 
+/** How often the board reads its cards again while one of them is Pending. */
+const PENDING_CARDS_MS = 30_000;
+
 /**
  * The stream's URL for a board, after the position the board read covered. The ids are opaque:
  * the client never orders them or reads anything from them.
@@ -63,7 +66,8 @@ export function eventsUrl(unit: string, job: string, after?: string): string {
  * applications, with the active search and filter), refetches the whole board and every loaded
  * column page on `resync`, holds events that arrive during a drag until it ends, polls every 15
  * seconds while the board is not live, and marks every read it starts as a background read so it
- * never extends the session's idle timeout.
+ * never extends the session's idle timeout. A stored score records no event, so while a loaded card
+ * is Pending a visible tab also reads the cards every 30 seconds.
  *
  * The client never renders an event: it only refetches through the normal API, so the server
  * decides what each viewer sees.
@@ -237,6 +241,16 @@ export function useBoardLive({
     const timer = setInterval(poll, POLL_INTERVAL_MS);
     return () => clearInterval(timer);
   }, [checking, client, failed, job, reads, state, unit]);
+
+  useEffect(() => {
+    if (checking || denied) return;
+    const timer = setInterval(() => {
+      const target = { client, unit, job };
+      if (document.visibilityState !== "visible" || holdRef.current() || !hasPendingCard(target)) return;
+      void reads.cards(target);
+    }, PENDING_CARDS_MS);
+    return () => clearInterval(timer);
+  }, [checking, client, denied, job, reads, unit]);
 
   return { state: failed && state === "live" ? ("delayed" as const) : state, flush, denied };
 }

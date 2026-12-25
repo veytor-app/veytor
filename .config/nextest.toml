@@ -51,3 +51,9 @@ binary_id(ats-api::pipeline_board) & (
 )
 """
 threads-required = "num-cpus"
+
+# This case measures the wall time of 200 fit evaluations against the 150 ms p95 budget of
+# resume spec section 6.7. Reserve the runner while it executes, so no other test competes for it.
+[[profile.default.overrides]]
+filter = "binary_id(ats-core::fit_evaluation) & test(=an_evaluation_of_stored_vectors_meets_the_latency_budget)"
+threads-required = "num-cpus"
