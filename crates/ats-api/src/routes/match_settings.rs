@@ -1,7 +1,10 @@
 //! A job's match settings and its ranked list (resume matching spec §§6.6, 6.8, 7.5, 7.6).
 
+use std::time::Duration;
+
 use ats_core::ai::EmbeddingSupport;
 use ats_core::auth::permissions::UnitPermission;
+use ats_core::db::DbError;
 use ats_core::extensions::pii::PiiField;
 use ats_core::fit::ranking::{
     self, RankCursor, RankedCandidate, Ranking, RankingQuery, UnscoredReason,
@@ -34,12 +37,25 @@ use crate::routes::jobs::{job_id, require_manage};
 
 const DEFAULT_LIMIT: u16 = 50;
 const MAX_LIMIT: u16 = 100;
+/// The longest a statement of one ranking read may hold its pool connection.
+pub(crate) const RANKING_STATEMENT_TIMEOUT: Duration = Duration::from_secs(5);
+const RANKING_RETRY_AFTER: Duration = Duration::from_secs(5);
 
 /// A stored value in its wire type: both serialize the same names.
 fn wire<T: serde::Serialize, U: DeserializeOwned>(value: T) -> Result<U, ApiError> {
     serde_json::to_value(value)
         .and_then(serde_json::from_value)
         .map_err(|error| ApiError::Internal(Box::new(error)))
+}
+
+fn ranking_error(error: DbError) -> ApiError {
+    match error {
+        DbError::BudgetExceeded => {
+            tracing::warn!("a ranking statement passed its time limit");
+            ApiError::lock_timeout(RANKING_RETRY_AFTER)
+        }
+        error => error.into(),
+    }
 }
 
 fn refused(issue: SettingsIssue) -> ApiError {
@@ -178,9 +194,7 @@ pub async fn update_match_settings(
     };
     let failed = |error| match error {
         GuardError::Unauthenticated => ApiError::Unauthenticated,
-        GuardError::Db(ats_core::db::DbError::LockTimeout) => {
-            ApiError::lock_timeout(state.lock_timeout)
-        }
+        GuardError::Db(DbError::LockTimeout) => ApiError::lock_timeout(state.lock_timeout),
         GuardError::Db(error) => error.into(),
     };
     let mut tx = ctx.guarded_tx(state.lock_timeout).await?;
@@ -305,6 +319,7 @@ fn ranking_query(params: &RankingParams) -> Result<RankingQuery, ApiError> {
         (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "Not found.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, description = "Invalid preview weights or page size.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "The ranking could not be read in time; retry.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds to wait before retrying."))),
     ),
 )]
 pub async fn get_job_ranking(
@@ -316,9 +331,11 @@ pub async fn get_job_ranking(
     let id = job_id(&raw_id)?;
     let unit = scope.business_unit.id;
     let mut tx = scope.ctx.tenant_read_snapshot().await?;
+    tx.limit_statements(state.ranking_statement_timeout).await?;
     // A job outside the unit is not found, whatever the caller may do in the unit.
     settings::stored(&mut tx, unit, id)
-        .await?
+        .await
+        .map_err(ranking_error)?
         .ok_or(ApiError::NotFound)?;
     scope
         .ctx
@@ -340,7 +357,8 @@ pub async fn get_job_ranking(
         &query,
         state.clock.now(),
     )
-    .await?
+    .await
+    .map_err(ranking_error)?
     .ok_or(ApiError::NotFound)?
     .map_err(refused)?;
     tx.commit().await?;
