@@ -476,13 +476,16 @@ async fn a_burst_of_searches_does_not_starve_another_audit_writer() {
     }
 
     for _ in 0..10 {
-        let mut tx = ats_core::testing::tenant_tx(&w.pool, w.org).await;
+        // An appender of its own: it waits for the chain head no longer than `lock_timeout`.
+        let mut tx = w.raw().await;
         sqlx::query("SELECT set_config('lock_timeout', $1, true)")
             .bind(lock_timeout.as_millis().to_string())
-            .execute(tx.conn())
+            .execute(&mut *tx)
             .await
             .expect("lock_timeout");
-        ats_core::repo::ai_audit::lock_head(&mut tx)
+        sqlx::query("SELECT 1 FROM ai_audit_chain_heads WHERE organization_id = $1 FOR UPDATE")
+            .bind(w.org.as_uuid())
+            .execute(&mut *tx)
             .await
             .expect("the chain head within lock_timeout");
         tx.commit().await.expect("commit");
