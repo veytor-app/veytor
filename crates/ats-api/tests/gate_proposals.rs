@@ -622,3 +622,44 @@ async fn a_proposal_is_deleted_30_days_after_it_left_pending() {
     world.app.clock.advance(Duration::from_secs(1));
     assert_eq!(purge().await.unwrap(), 1);
 }
+
+/// Another organization's unit, job, approval, or proposal ID answers as one that does not
+/// exist, and nothing of either organization changes.
+#[tokio::test]
+async fn no_proposal_reaches_another_organization() {
+    let world = World::new().await;
+    let (job, approval) = world.pending_job(&world.recruiter.session).await;
+    let proposal = world.propose(&job, &approval).await;
+    let (other, other_unit) = testing::create_organization(&world.app.pool, "other").await;
+    let outsider = person(&world.app, other, "owner@other.example", OrgRole::Owner).await;
+    let outsider = keyed(&world.app, outsider).await;
+
+    for unit in [world.unit, other_unit] {
+        let mut arguments = world.arguments(&job, &approval, "approve");
+        arguments["business_unit_id"] = json!(unit.as_uuid());
+        let result = tool(
+            &world.app,
+            &outsider.key,
+            "ats_submit_human_gate_decision",
+            arguments,
+        )
+        .await;
+        assert_eq!(result["isError"], true, "{result}");
+        assert_eq!(result["structuredContent"]["status"], 404, "{result}");
+    }
+    let response = world.confirm(&outsider.session, &proposal).await;
+    assert_eq!(response.status, 404, "{}", response.text);
+    let response = world.cancel(&outsider.session, &proposal).await;
+    assert_eq!(response.status, 404, "{}", response.text);
+    let listed = call(
+        &world.app.router,
+        "GET",
+        "/v1/me/gate-proposals",
+        &outsider.session,
+        None,
+    )
+    .await;
+    assert_eq!(listed.json()["items"], json!([]), "{}", listed.text);
+    assert_eq!(world.status(&proposal).await, "pending");
+    assert_eq!(world.audit("mcp_gate_proposal.created").await.len(), 1);
+}

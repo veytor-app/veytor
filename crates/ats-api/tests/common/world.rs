@@ -181,6 +181,7 @@ pub struct Tenant {
     pub pipeline: testing::pipeline::PipelineApplicationFixture,
     pub api_key: ats_core::ids::ApiKeyId,
     pub mcp_key: ats_core::ids::ApiKeyId,
+    pub gate_proposal: uuid::Uuid,
     /// An SMS channel account, whose provider account ID is `AC` and the organization's ID.
     pub account: ats_core::ids::ChannelAccountId,
     pub question_sets: Vec<ats_core::ids::ScreeningQuestionSetId>,
@@ -199,6 +200,7 @@ impl Tenant {
             self.id.to_string(),
             self.api_key.to_string(),
             self.mcp_key.to_string(),
+            self.gate_proposal.to_string(),
             self.account.to_string(),
         ]);
         ids.extend(self.question_sets.iter().map(|set| set.to_string()));
@@ -507,6 +509,31 @@ pub async fn create(pool: &PgPool, spec: &TenantSpec) -> Tenant {
     tx.commit()
         .await
         .expect("commit API key and screening fixtures");
+    // Only its ID matters to the isolation requests: a pending proposal of the first user.
+    let gate_proposal = uuid::Uuid::new_v4();
+    let mut system = pool.begin().await.expect("begin");
+    sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+        .execute(&mut *system)
+        .await
+        .expect("system access");
+    sqlx::query(
+        "INSERT INTO mcp_gate_proposals (id, organization_id, business_unit_id, user_id,
+             gate, subject_id, binding, decision, status, created_at, expires_at)
+         VALUES ($1, $2, $3, $4, 'job_approval', $5,
+             jsonb_build_object('approval_id', $6::uuid), 'approve', 'pending',
+             to_timestamp($7::float8), to_timestamp($7::float8) + interval '1 hour')",
+    )
+    .bind(gate_proposal)
+    .bind(id.as_uuid())
+    .bind(units[0].id.as_uuid())
+    .bind(users[0].id.as_uuid())
+    .bind(jobs[0].id.as_uuid())
+    .bind(pending_approval.as_uuid())
+    .bind(now.as_second())
+    .execute(&mut *system)
+    .await
+    .expect("seed gate proposal");
+    system.commit().await.expect("commit the proposal");
     let (screening_session, screening_message) =
         screening_session(pool, id, first_unit, &pipeline, users[0].id).await;
     let (career_site_slug, career_site_revision) =
@@ -533,6 +560,7 @@ pub async fn create(pool: &PgPool, spec: &TenantSpec) -> Tenant {
         pipeline,
         api_key,
         mcp_key,
+        gate_proposal,
         account,
         question_sets,
         screening_session,
