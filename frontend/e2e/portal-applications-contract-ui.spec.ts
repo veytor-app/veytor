@@ -124,7 +124,8 @@ async function openPortal(
     ({ pathname }) => pathname === "/v1/portal/applications",
     (route) => {
       const body = list();
-      return body ? route.fulfill({ json: body }) : route.fulfill({ status: 500, json: {} });
+      // The documented refusal: the record is locked, or there are too many portal requests.
+      return body ? route.fulfill({ json: body }) : route.fulfill({ status: 503, json: {} });
     },
   );
   await page.goto(`/privacy/${slug}`);
