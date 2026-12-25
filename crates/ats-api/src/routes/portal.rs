@@ -634,7 +634,7 @@ pub async fn request_portal_link(
             }
             // The row is part of the spec (one per candidate actually emailed), so wait for
             // capacity within a bound instead of dropping it when the gate is momentarily full.
-            let recorded = match Some(()) {
+            let recorded = match admit_link_work(&gate, wait).await {
                 Some(_admission) => {
                     links::record_sent(
                         &pool,
