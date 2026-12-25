@@ -1,0 +1,11 @@
+{
+  "scenario": "match-ranking",
+  "max_heap_fetch_percent": 0,
+  "p95_ms": {
+    "ranking_first_page": 150,
+    "ranking_next_page": 100,
+    "ranking_preview": 400,
+    "ranking_not_scored_page": 100,
+    "match_settings_save": 150
+  }
+}

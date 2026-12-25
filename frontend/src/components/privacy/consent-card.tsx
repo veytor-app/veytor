@@ -8,6 +8,7 @@ import { useTranslation } from "react-i18next";
 
 import { AuthNotice } from "@/components/auth/auth-card";
 import { Button } from "@/components/ui/button";
+import { assertOnline, isNotSent } from "@/lib/not-sent";
 import {
   type ApiPortalMe,
   type ConsentDecisionAction,
@@ -62,7 +63,10 @@ export function ConsentCard({
   const leavePortal = useLeavePortal(organizationSlug);
   const grants = useContext(PhoneReceipts);
   const mutation = useMutation({
-    mutationFn: (action: ConsentDecisionAction) => decideConsent(purpose, action, notice, sessionReference),
+    mutationFn: async (action: ConsentDecisionAction) => {
+      assertOnline();
+      return decideConsent(purpose, action, notice, sessionReference);
+    },
     onSuccess: async (result, action) => {
       if (phone) {
         const receipt = result.receipt;
@@ -100,6 +104,9 @@ export function ConsentCard({
       );
     },
     onError: (error, action) => {
+      if (isNotSent(error)) {
+        return;
+      }
       // Forget the stale overview after session expiry or replacement. Require a new overview
       // and a new decision before submitting any other change.
       if (isSignedOutOfPortal(error) || isPortalSessionChanged(error)) {
@@ -127,6 +134,9 @@ export function ConsentCard({
   const failure = (() => {
     if (!mutation.isError || isSignedOutOfPortal(mutation.error) || isPortalSessionChanged(mutation.error)) {
       return null;
+    }
+    if (isNotSent(mutation.error)) {
+      return { testId: `consent-error-${purpose}`, text: t("errors.notSent") };
     }
     if (isNoticeChanged(mutation.error)) {
       return { testId: `consent-notice-changed-${purpose}`, text: t("privacy.consents.noticeChanged") };

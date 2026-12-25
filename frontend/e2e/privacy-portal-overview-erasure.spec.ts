@@ -13,6 +13,7 @@ import { expect, test } from "./support/app-test";
 import { animationsFinished, findContrastFailures } from "./support/audits";
 import { useOwnClientAddress } from "./support/client-address";
 import { emailedPortalLink, messageCount } from "./support/mailpit";
+import { actOffline } from "./support/offline";
 import {
   answerTo,
   apiUrl,
@@ -364,9 +365,26 @@ test.describe("Privacy portal overview and erasure", () => {
     await app.expectGlobalCriteria("privacy.erase.title", { apiRequests: [...baseRequests, erasureUrl] });
     await screenshot(page, "privacy-erase-recent-sign-in");
 
+    // Offline, no link is asked for: the page says so and keeps the button.
+    let linkAttempts = 0;
+    page.on("request", (request) => {
+      if (request.url() === linksUrl && request.method() === "POST") linkAttempts += 1;
+    });
+    await page.context().setOffline(true);
+    await page.getByTestId("privacy-erase-new-link").click();
+    await expect(page.getByTestId("privacy-erase-link-offline")).toHaveText(app.t("privacy.request.offline"));
+    await expect(page.getByTestId("privacy-erase-link-sent")).toHaveCount(0);
+    await expect(page.getByTestId("privacy-erase-new-link")).toBeEnabled();
+    await screenshot(page, "privacy-erase-link-offline");
+    const reread = page.waitForResponse(apiUrl(app, "v1/portal/me"));
+    await page.context().setOffline(false);
+    await reread;
+    expect(linkAttempts).toBe(0);
+
     const linkRequest = page.waitForRequest((request) => request.url() === linksUrl);
     expect(await answerTo(page, "POST", linksUrl, () => page.getByTestId("privacy-erase-new-link").click())).toBe(202);
     expect((await linkRequest).postDataJSON()).toEqual({ organization_slug: slug, email });
+    expect(linkAttempts).toBe(1);
     await expect(page.getByTestId("privacy-erase-link-sent")).toContainText(app.t("privacy.erase.linkSentDescription"));
     // The new link arrives: the third email, after the notice and the first link.
     await emailedPortalLink(email, slug, 3);
@@ -771,6 +789,10 @@ test.describe("Privacy portal overview and erasure", () => {
     });
     await page.getByTestId("privacy-erase-open").click();
     await page.getByTestId("privacy-erase-start").click();
+    // Started offline, the erasure sends nothing and says so.
+    const confirm = () => page.getByTestId("privacy-erase-confirm").click();
+    await actOffline(page, confirm, page.getByTestId("privacy-erase-dialog-error"), app.t("errors.notSent"));
+    await expect(page.getByTestId("privacy-erase-unconfirmed")).toHaveCount(0);
     const lost = page.waitForEvent("requestfailed", (request) => request.url() === erasureUrl);
     await page.getByTestId("privacy-erase-confirm").click();
     await lost;
@@ -786,5 +808,7 @@ test.describe("Privacy portal overview and erasure", () => {
     await expect(page.getByText(app.t("privacy.erase.failed"))).toHaveCount(0);
     await app.expectGlobalCriteria("privacy.erase.title", { apiRequests: [...baseRequests, erasureUrl] });
     await screenshot(page, "privacy-erase-unconfirmed");
+    // A later offline attempt settles nothing about the lost one.
+    await actOffline(page, confirm, dialogError, app.t("privacy.erase.unconfirmedDialog"));
   });
 });

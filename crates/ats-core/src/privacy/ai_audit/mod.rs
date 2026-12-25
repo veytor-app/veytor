@@ -32,6 +32,8 @@ pub mod chain;
 use std::time::Duration;
 
 use jiff::Timestamp;
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
@@ -49,7 +51,6 @@ use crate::ids::{AiAuditEntryId, BusinessUnitId, CandidateId, ConsentId, Organiz
 use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject, TraceId};
 use crate::privacy::guard::{ConsentError, ConsentProof, require_active_consent};
 use crate::repo;
-use crate::repo::ai_audit::ListedRow;
 use crate::tenancy::TenantTx;
 
 /// The criteria and weights an evaluation used. They describe the job, not the person. Stored as
@@ -131,6 +132,9 @@ pub enum AppendError {
     /// without that key.
     #[error("the score outcome must be an object without `resume_parse_id`")]
     UnusableScoreOutcome,
+    /// A score records its criteria by ID: a name is recruiter text (spec §4).
+    #[error("the score weights must not name a criterion")]
+    NamedScoreCriterion,
     #[error(transparent)]
     Database(#[from] DbError),
 }
@@ -219,6 +223,9 @@ pub async fn append_score(
     proof
         .check(tx)
         .map_err(|_| AppendError::ProofFromAnotherTransaction)?;
+    if entry.weights.criteria.iter().any(|c| !c.name.is_empty()) {
+        return Err(AppendError::NamedScoreCriterion);
+    }
     let mut outcome = entry.outcome.clone();
     match outcome.as_object_mut() {
         Some(fields) if !fields.contains_key("resume_parse_id") => fields.insert(
@@ -669,14 +676,22 @@ pub struct AiAuditEntry {
 }
 
 impl AiAuditEntry {
-    pub(crate) fn from_row(row: ChainRow, has_payload: bool) -> Self {
+    /// The entry as a reader sees it. `criterion_names` is what the read selected with
+    /// `criterion_names!`.
+    pub(crate) fn from_row(
+        row: ChainRow,
+        has_payload: bool,
+        criterion_names: Option<&str>,
+    ) -> Self {
+        let mut weights = Weights::from_stored(&row.weights);
+        name_criteria(&mut weights, criterion_names);
         Self {
             id: AiAuditEntryId::from_uuid(row.id),
             business_unit_id: BusinessUnitId::from_uuid(row.business_unit_id),
             candidate_id: CandidateId::from_uuid(row.candidate_id),
             purpose: Purpose::parse(&row.purpose),
             consent_id: ConsentId::from_uuid(row.consent_id),
-            weights: Weights::from_stored(&row.weights),
+            weights,
             feature: row.feature,
             llm_purpose: row.llm_purpose,
             provider: row.provider,
@@ -730,6 +745,19 @@ impl AiAuditCursor {
     }
 }
 
+/// A row that records its criteria by ID shows each name while the erasable payload holds it,
+/// and the ID after erasure (ADR 0016 A6). The stored bytes do not change.
+fn name_criteria(weights: &mut Weights, names: Option<&str>) {
+    let names: BTreeMap<uuid::Uuid, String> = names
+        .and_then(|names| serde_json::from_str(names).ok())
+        .unwrap_or_default();
+    for criterion in &mut weights.criteria {
+        if let Some(id) = criterion.criterion_id.filter(|_| criterion.name.is_empty()) {
+            criterion.name = names.get(&id).cloned().unwrap_or_else(|| id.to_string());
+        }
+    }
+}
+
 /// Up to `limit` entries of the transaction's organization that match `filter`, newest first,
 /// before `after`.
 pub async fn list(
@@ -748,7 +776,13 @@ pub async fn list(
     .await?;
     Ok(rows
         .into_iter()
-        .map(|ListedRow { row, has_payload }| AiAuditEntry::from_row(row, has_payload))
+        .map(|listed| {
+            AiAuditEntry::from_row(
+                listed.row,
+                listed.has_payload,
+                listed.criterion_names.as_deref(),
+            )
+        })
         .collect())
 }
 

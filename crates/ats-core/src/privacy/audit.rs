@@ -97,6 +97,8 @@ pub enum AuditAction {
     MessagingAccountDisabled,
     /// A job's screening questions were saved (async screening spec §7.4).
     ScreeningQuestionsUpdated,
+    /// A job's match settings were saved (resume matching spec §7.5).
+    JobMatchSettingsUpdated,
     /// Staff started a screening session (async screening spec §7.5).
     ScreeningStarted,
     /// A screening session moved to another status (spec §6.1).
@@ -187,7 +189,7 @@ pub enum AuditAction {
 }
 
 impl AuditAction {
-    pub const ALL: [Self; 98] = [
+    pub const ALL: [Self; 99] = [
         Self::ScreeningCancelled,
         Self::ScreeningRecipientConfirmed,
         Self::CandidateCreated,
@@ -240,6 +242,7 @@ impl AuditAction {
         Self::MessagingAccountUpdated,
         Self::MessagingAccountDisabled,
         Self::ScreeningQuestionsUpdated,
+        Self::JobMatchSettingsUpdated,
         Self::ScreeningStarted,
         Self::ScreeningStatusChanged,
         Self::MessagingMessageSent,
@@ -341,6 +344,7 @@ impl AuditAction {
             Self::MessagingAccountUpdated => "messaging.account_updated",
             Self::MessagingAccountDisabled => "messaging.account_disabled",
             Self::ScreeningQuestionsUpdated => "screening.questions_updated",
+            Self::JobMatchSettingsUpdated => "job.match_settings_updated",
             Self::ScreeningStarted => "screening.started",
             Self::ScreeningStatusChanged => "screening.status_changed",
             Self::MessagingMessageSent => "messaging.message_sent",
@@ -706,6 +710,17 @@ pub struct DispatchedCall {
     pub attempt_key: String,
     /// The committed usage records of the requests sent, in dispatch order.
     pub usage_record_ids: Vec<Uuid>,
+    /// Set on the call of an evaluation, which has no parse of its own.
+    pub evaluation: Option<EvaluatedInputs>,
+}
+
+/// The application of an evaluation call and what it was computed from, as a digest: a failed
+/// call is shown only while the application still has the same inputs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EvaluatedInputs {
+    pub application_id: Uuid,
+    /// Lowercase hex SHA-256 over IDs and versions only.
+    pub inputs: String,
 }
 
 impl DispatchedCall {
@@ -713,6 +728,10 @@ impl DispatchedCall {
         details["parse_id"] = json!(self.parse_id);
         details["call_attempt_key"] = json!(self.attempt_key);
         details["usage_record_ids"] = json!(self.usage_record_ids);
+        if let Some(evaluation) = &self.evaluation {
+            details["application_id"] = json!(evaluation.application_id);
+            details["inputs"] = json!(evaluation.inputs);
+        }
     }
 }
 
@@ -735,6 +754,12 @@ pub enum AuditEvent {
     ScreeningQuestionsUpdated {
         job_id: JobId,
         questions: u64,
+    },
+    /// A job's match settings before and after a save: they describe the job, not a person.
+    JobMatchSettingsUpdated {
+        job_id: JobId,
+        old: serde_json::Value,
+        new: serde_json::Value,
     },
     /// Staff started a screening. `contact_permission` is the attested permission to message
     /// the number (basis, attesting principal, and text identity), never the number.
@@ -1249,6 +1274,7 @@ impl AuditEvent {
             Self::MessagingAccountUpdated { .. } => AuditAction::MessagingAccountUpdated,
             Self::MessagingAccountDisabled => AuditAction::MessagingAccountDisabled,
             Self::ScreeningQuestionsUpdated { .. } => AuditAction::ScreeningQuestionsUpdated,
+            Self::JobMatchSettingsUpdated { .. } => AuditAction::JobMatchSettingsUpdated,
             Self::ScreeningStarted { .. } => AuditAction::ScreeningStarted,
             Self::CareerSiteRevisionCreated { .. } => AuditAction::CareerSiteRevisionCreated,
             Self::CareerSitePublished { .. } => AuditAction::CareerSitePublished,
@@ -1376,6 +1402,9 @@ impl AuditEvent {
             Self::MessagingAccountUpdated { fields } => json!({ "fields": fields }),
             Self::ScreeningQuestionsUpdated { job_id, questions } => {
                 json!({ "job_id": job_id, "questions": questions })
+            }
+            Self::JobMatchSettingsUpdated { job_id, old, new } => {
+                json!({ "job_id": job_id, "old": old, "new": new })
             }
             Self::ScreeningStarted {
                 session_id,

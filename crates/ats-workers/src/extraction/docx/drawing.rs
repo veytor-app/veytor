@@ -35,8 +35,9 @@ pub(super) struct Anchor {
 }
 
 impl Anchor {
-    pub(super) fn level(self) -> Depth {
-        (if self.behind { 0 } else { 2 }, self.z)
+    /// `layers` is the first layer of the part it is in.
+    pub(super) fn level(self, layers: u8) -> Depth {
+        (layers + if self.behind { 0 } else { 2 }, self.z)
     }
 }
 

@@ -11,6 +11,7 @@ use std::sync::Arc;
 use jiff::Timestamp;
 use sqlx::PgPool;
 
+use crate::ai::EmbeddingSupport;
 use crate::ai::{
     BoxFuture, CredentialResolver, EndpointSource, EnvCredentialResolver, LlmError, ProviderConfig,
     ProviderKind,
@@ -485,6 +486,33 @@ impl CredentialResolver for DbCredentialResolver {
         organization_id: uuid::Uuid,
     ) -> BoxFuture<'_, Result<Option<ProviderConfig>, LlmError>> {
         Box::pin(self.resolve_stored(OrganizationId::from_uuid(organization_id)))
+    }
+
+    fn embedding_support<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        lock: bool,
+    ) -> BoxFuture<'a, Result<EmbeddingSupport, LlmError>> {
+        Box::pin(async move {
+            let stored = if lock {
+                repo::llm_credentials::get_for_share(tx).await?
+            } else {
+                repo::llm_credentials::get(tx).await?
+            };
+            let configured = stored.is_some()
+                || match &self.fallback {
+                    Some(env) => env.resolve(tx.organization_id().as_uuid()).await?.is_some(),
+                    None => false,
+                };
+            let effective = self
+                .effective_embedding(tx.organization_id(), stored)
+                .await?;
+            Ok(match effective {
+                Some(configuration) => EmbeddingSupport::Configured(configuration),
+                None if configured => EmbeddingSupport::Unsupported,
+                None => EmbeddingSupport::NotConfigured,
+            })
+        })
     }
 }
 

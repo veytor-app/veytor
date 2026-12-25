@@ -213,6 +213,7 @@ The migration adds a foreign key to `organizations(id)` on `organization_id` in 
 | `screening.manage` | unit | owner, admin; users only, never a key (async screening spec §7.1) |
 | `scorecards.read_all` | unit | owner, admin, recruiter, hiring_manager (users only) |
 | `career_site.manage` | unit | owner, admin, recruiter (users only, never a key; career site spec §7.1) |
+| `analytics.read` | unit | owner, admin, recruiter, hiring_manager |
 | `referrals.create` | unit | owner, admin, recruiter, hiring_manager, interviewer (users only, never a key; career site spec §7.1) |
 
 - The `jobs.*`, `candidates.*`, and `interviews.*` rows are reserved here so later epics enforce them without changing roles. A later epic may narrow a grant to "assigned only" (for example interviewers on their own interviews), and may add permissions through a change to this spec.
@@ -668,7 +669,7 @@ Depends on: S4.
 
 1. `/settings/team` lists users and pending invitations; an admin invites (email, organization role, business unit memberships), resends, revokes, edits roles and memberships, and deactivates or reactivates users. Owner-only actions are hidden for admins, and `client_reviewer` is not offered when `Me.edition` is `community`.
 2. `/auth/accept-invitation#token=…` reads the token from the fragment, sends it in the body of `POST /v1/invitations/lookup`, shows the organization name and email, takes a display name and password, and signs the user in. An invalid link shows a translated message with a link to sign-in.
-3. `/auth/forgot-password` takes organization and email, calls the API, and always shows the same confirmation; `/auth/reset-password#token=…` sets a new password and goes to sign-in.
+3. `/auth/forgot-password` takes organization and email, calls the API, and always shows the same confirmation for every request that was made (when the browser is already offline, the page says that nothing was sent, whatever the email); `/auth/reset-password#token=…` sets a new password and goes to sign-in.
 4. Playwright E2E (`frontend/e2e/team.spec.ts`), using Mailpit for the links: an owner invites a recruiter to one unit; the recruiter accepts, signs in, and sees only that unit in the switcher; a password reset round trip.
 5. Playwright E2E (`frontend/e2e/tenant-isolation.spec.ts`). **403 isolation** (roles and business units within one organization): the recruiter opening the other unit of the same organization sees the `403` page and the API answers `403`, and opening business unit settings shows the `403` page. **404 isolation** (another organization): a user of a second organization opening a unit ID of the first sees the not-found page and the API answers `404`. In `en-US` and `pt-BR`, Light and Dark.
 

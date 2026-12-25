@@ -1,6 +1,6 @@
 //! Offers and their approval gate (offers spec §7.2).
 
-use ats_core::auth::permissions::{BusinessUnitFilter, UnitPermission};
+use ats_core::auth::permissions::{OrgPermission, UnitPermission};
 use ats_core::extensions::pii::PiiField;
 use ats_core::ids::{
     ApiKeyId, ApplicationId, BusinessUnitId, JobId, JobOfferId, JobOpeningId, UserId,
@@ -10,6 +10,7 @@ use ats_core::offers::{
     self, Context, Decision, OfferError, OfferInput, OfferStatus, Submitter, dispatch,
 };
 use ats_core::privacy::audit::TraceId;
+use ats_core::repo;
 use ats_core::repo::candidates::CreatedBy;
 use ats_core::tenancy::TenantTx;
 use axum::extract::{Path, Query, State};
@@ -1014,22 +1015,24 @@ pub async fn list_my_offer_approvals(
         .as_deref()
         .map(|cursor| offers::parse_cursor(cursor).ok_or(ApiError::MalformedRequest))
         .transpose()?;
-    // The permissions of this request: a lowered role or a removed membership hides the offer.
-    let units = match ctx.visible_business_units() {
-        BusinessUnitFilter::All => None,
-        BusinessUnitFilter::Only(units) => Some(
-            units
-                .into_iter()
-                .filter(|unit| ctx.require_in(*unit, UnitPermission::OffersApprove).is_ok())
-                .collect(),
-        ),
-    };
     let mut tx = ctx.tenant_read_snapshot().await?;
+    // The permissions of this request: a lowered role or a removed membership hides the offer,
+    // and an archived unit is listed only for a caller who manages units (ADR 0003 §1).
+    let units = repo::business_units::list(
+        &mut tx,
+        &ctx.visible_business_units(),
+        ctx.permissions().has(OrgPermission::BusinessUnitsManage),
+    )
+    .await?
+    .into_iter()
+    .map(|unit| unit.id)
+    .filter(|&unit| ctx.require_in(unit, UnitPermission::OffersApprove).is_ok())
+    .collect();
     let page = offers::pending_for(
         &mut tx,
         &state.digest_keys,
         user,
-        units,
+        Some(units),
         after,
         DEFAULT_LIMIT as usize,
     )

@@ -9,6 +9,23 @@ import type { LiveEvent } from "./live";
 /** How many polls wait for a running refresh before one gives it up as hung and starts again. */
 export const HUNG_REFRESH_POLLS = 8;
 
+/** A read of the cards alone, for a score that no board event records. */
+const CARDS: LiveEvent = { kind: "cards_pending", id: "", data: null };
+
+/** The drawer shows a failed fit itself; only a lost session concerns the board. */
+const fitFailed = (error: unknown, key: readonly unknown[]) =>
+  key.at(-1) === "fit" && !(isApiError(error) && error.status === 401);
+
+/** Whether a loaded card still waits for its score. */
+export function hasPendingCard({ client, unit, job }: BoardTarget) {
+  return client
+    .getQueriesData<{ pages: { items: { fit?: { status: string } | null }[] }[] }>({
+      queryKey: [...pipelineKey(unit), "column", job],
+      type: "active",
+    })
+    .some(([, data]) => data?.pages.some((page) => page.items.some((card) => card.fit?.status === "pending")));
+}
+
 /** The board a refresh reads. */
 export type BoardTarget = { client: QueryClient; unit: string; job: string };
 
@@ -48,7 +65,8 @@ export function createBoardRefresh({
     const read = async (...key: string[]) => {
       const detail = key[0] === "application" || key[0] === "scorecards";
       try {
-        await refreshActive(client, [...prefix, ...key], detail && (!change || change.kind === "candidates_changed"));
+        const clear = detail && (!change || change.kind === "candidates_changed");
+        await refreshActive(client, [...prefix, ...key], clear, fitFailed);
       } catch (error) {
         // A reviewer may read this board without access to its feedback.
         if (key[0] !== "board" && isApiError(error) && [403, 404].includes(error.status)) return;
@@ -73,7 +91,8 @@ export function createBoardRefresh({
           for (const id of data.application_ids) {
             reads.push(read("application", id), read("scorecards", "application", id));
           }
-        } else {
+        } else if (change !== CARDS) {
+          // The open drawer follows its own pending score.
           reads.push(read("application"), read("scorecards", "application"));
         }
         await Promise.all(reads);
@@ -94,6 +113,15 @@ export function createBoardRefresh({
 
   return {
     refresh,
+
+    /** Reads the cards again. It never restarts a read that is running. */
+    cards(target: BoardTarget) {
+      const { client, unit, job } = target;
+      const reading = ["board", "column"].some((part) =>
+        client.isFetching({ queryKey: [...pipelineKey(unit), part, job] }),
+      );
+      return running || reading ? Promise.resolve() : refresh(target, CARDS);
+    },
 
     /** Forgets the running refresh and what waits for it: their results no longer count. */
     stop() {

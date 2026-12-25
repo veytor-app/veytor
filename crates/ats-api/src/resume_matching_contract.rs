@@ -1,6 +1,7 @@
 //! Resume parsing and match scoring contracts (resume-parsing-matching-and-explainability spec
 //! §§7.1, 7.4–7.6, 7.10). The operations listed in `ResumeMatchingContract` are published for clients
-//! before their handlers ship and are not served; the types of the served ones live here too.
+//! before their handlers ship and are not served; the types of the served ones live here too,
+//! among them the fit detail and the manual evaluation, served by `routes::fit`.
 //! The fit explanation types are the final shape of §§7.7–7.9, attached to `GET …/fit` now and
 //! null until explanations are served.
 
@@ -303,10 +304,15 @@ pub struct MatchSettings {
     pub weights: MatchWeightsBody,
     #[schema(minimum = 12, maximum = 60)]
     pub recency_window_months: u8,
-    /// Null leaves seniority out of the score.
-    #[serde(default)]
+    /// Null leaves seniority out of the score. The member is required, so that a write without
+    /// it does not clear the level.
+    #[serde(deserialize_with = "Option::deserialize")]
     #[schema(required = true)]
     pub seniority_level: Option<MatchSeniorityLevel>,
+    /// Whether candidates see their AI evaluation. A write that leaves it out, or sends null,
+    /// keeps the stored value. The ranking does not send it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub candidate_explanation_visible: Option<bool>,
 }
 
 #[derive(Clone, Deserialize, Serialize, ToSchema)]
@@ -334,7 +340,7 @@ pub struct JobMatchSettings {
     pub candidate_explanation_visible: bool,
 }
 
-#[derive(Clone, Deserialize, Serialize, ToSchema)]
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
 pub struct FitSummary {
     pub status: FitStatus,
     /// A decimal from 0.0 to 5.0, for example `3.5`.
@@ -551,18 +557,6 @@ pub struct PortalApplicationList {
 }
 
 #[utoipa::path(
-    get, path = "/v1/portal/applications", tag = "portal",
-    operation_id = "listPortalApplications",
-    description = "Resume matching contract preview. The signed-in candidate's applications. A phone session never gets an evaluation, and an unenrolled one gets no application.",
-    responses(
-        (status = 200, description = "Success.", body = PortalApplicationList),
-        (status = 401, description = "Unauthenticated: no portal session, or it expired or ended; or the request carries an `Authorization` header.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn list_portal_applications() {}
-
-#[utoipa::path(
     post, path = "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents/{document_id}/review", tag = "candidates",
     operation_id = "reviewCandidateDocument",
     description = "Resume matching contract preview. User session only. Requires candidates.manage, and applications.manage when the accept creates an application.",
@@ -605,99 +599,9 @@ fn review_document() {}
 #[allow(dead_code)] // OpenAPI declaration only.
 fn receive_inbound_email() {}
 
-#[utoipa::path(
-    get, path = "/v1/business-units/{business_unit_id}/jobs/{job_id}/match-settings", tag = "jobs",
-    operation_id = "getMatchSettings",
-    description = "Resume matching contract preview. Requires jobs.read.",
-    params(("business_unit_id" = String, Path, format = "uuid"), ("job_id" = String, Path, format = "uuid")),
-    responses(
-        (status = 200, description = "Success.", body = JobMatchSettings),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "Not found.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn get_match_settings() {}
-
-#[utoipa::path(
-    put, path = "/v1/business-units/{business_unit_id}/jobs/{job_id}/match-settings", tag = "jobs",
-    operation_id = "updateMatchSettings",
-    description = "Resume matching contract preview. Requires jobs.manage.",
-    params(("business_unit_id" = String, Path, format = "uuid"), ("job_id" = String, Path, format = "uuid")),
-    request_body = MatchSettings,
-    responses(
-        (status = 200, description = "Success.", body = JobMatchSettings),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "Not found.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Validation failed.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 503, description = "Retryable: service unavailable.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn update_match_settings() {}
-
-#[utoipa::path(
-    get, path = "/v1/business-units/{business_unit_id}/jobs/{job_id}/ranking", tag = "jobs",
-    operation_id = "getJobRanking",
-    description = "Resume matching contract preview. Requires applications.read.",
-    params(("business_unit_id" = String, Path, format = "uuid"), ("job_id" = String, Path, format = "uuid"), ("weights" = Option<String>, Query, description = "Preview weights `overall,recent,seniority`. Stores nothing."), ("stage_id" = Option<String>, Query, format = "uuid"), ("cursor" = Option<String>, Query), ("not_scored_cursor" = Option<String>, Query), ("limit" = Option<i32>, Query, minimum = 1, maximum = 100, description = "50 when absent.")),
-    responses(
-        (status = 200, description = "Success.", body = JobRanking),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "Not found.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Invalid preview weights.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn get_job_ranking() {}
-
-#[utoipa::path(
-    get, path = "/v1/business-units/{business_unit_id}/applications/{application_id}/fit", tag = "pipeline",
-    operation_id = "getApplicationFit",
-    description = "Resume matching contract preview. Requires applications.read.",
-    params(("business_unit_id" = String, Path, format = "uuid"), ("application_id" = String, Path, format = "uuid")),
-    responses(
-        (status = 200, description = "Success.", body = FitEvaluation),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "Not found.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn get_application_fit() {}
-
-#[utoipa::path(
-    post, path = "/v1/business-units/{business_unit_id}/applications/{application_id}/fit/evaluate", tag = "pipeline",
-    operation_id = "evaluateApplicationFit",
-    description = "Resume matching contract preview. Requires applications.manage.",
-    params(("business_unit_id" = String, Path, format = "uuid"), ("application_id" = String, Path, format = "uuid")),
-    responses(
-        (status = 202, description = "Queued."),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "Not found.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "Consent-required.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 503, description = "Retryable: service unavailable.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn evaluate_application_fit() {}
-
 #[derive(OpenApi)]
 #[openapi(
-    paths(
-        review_document,
-        receive_inbound_email,
-        get_match_settings,
-        update_match_settings,
-        get_job_ranking,
-        get_application_fit,
-        evaluate_application_fit,
-        list_portal_applications,
-    ),
+    paths(review_document, receive_inbound_email,),
     components(schemas(
         CandidateDocumentItem,
         ParsedProfile,

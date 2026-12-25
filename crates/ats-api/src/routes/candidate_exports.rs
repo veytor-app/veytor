@@ -25,7 +25,7 @@ use crate::auth::portal::PortalSession;
 use crate::auth::scope::BusinessUnitScope;
 use crate::error::{ApiError, FieldError, ProblemDetails};
 use crate::request_id::RequestId;
-use crate::resume_matching_contract::{ParsedProfile, ResumeWarning};
+use crate::resume_matching_contract::{ExplanationItem, FitTierName, ParsedProfile, ResumeWarning};
 use crate::routes::ai_audit_logs::WeightsBody;
 use crate::routes::auth::trace_id;
 use crate::routes::portal::PortalController;
@@ -56,6 +56,10 @@ pub struct CandidateExport {
     pub offers_note: Option<String>,
     pub screenings: Vec<ExportScreening>,
     pub resume_parses: Vec<ExportResumeParse>,
+    /// The match scores of the candidate's applications.
+    pub application_fit_evaluations: Vec<ExportFitEvaluation>,
+    /// The explanations of those match scores.
+    pub fit_explanations: Vec<ExportFitExplanation>,
     pub application_submissions: Vec<ExportSubmission>,
     /// `complete`, or `partial` when `omitted` or `offers_status` says that something was left out.
     pub status: String,
@@ -93,6 +97,54 @@ pub struct ExportResumeParse {
     pub profile: Option<ParsedProfile>,
     pub warnings: Vec<ResumeWarning>,
     pub hidden_text_removed: u32,
+}
+
+/// The stored match score of one application. Similarities and factors are per mille.
+#[derive(ToSchema)]
+pub struct ExportFitEvaluation {
+    #[schema(format = "uuid")]
+    pub application_id: String,
+    #[schema(format = "uuid")]
+    pub job_id: String,
+    pub score_100: u8,
+    pub tier: FitTierName,
+    pub overall_skill_sim: u16,
+    pub recent_skill_sim: u16,
+    /// Null when the job has no seniority level.
+    #[schema(required = true)]
+    pub seniority_fit: Option<u16>,
+    pub criteria: Vec<ExportFitCriterion>,
+    #[schema(format = "date-time")]
+    pub evaluated_at: String,
+}
+
+/// The stored explanation of one application's match score.
+#[derive(ToSchema)]
+pub struct ExportFitExplanation {
+    #[schema(format = "uuid")]
+    pub application_id: String,
+    pub items: Vec<ExplanationItem>,
+    /// Claimed quotes that were not found in their source.
+    pub downgraded_count: u32,
+    #[schema(format = "date-time")]
+    pub generated_at: String,
+}
+
+#[derive(ToSchema)]
+pub struct ExportFitCriterion {
+    #[schema(format = "uuid")]
+    pub criterion_id: String,
+    #[schema(required = true)]
+    pub name: Option<String>,
+    pub similarity: u16,
+    /// Null when the profile has no skill.
+    #[schema(required = true)]
+    pub best_skill: Option<String>,
+    #[schema(required = true)]
+    pub best_recent_skill: Option<String>,
+    #[schema(required = true)]
+    pub months_since_used: Option<u16>,
+    pub recency_factor: u16,
 }
 
 /// One screening session. An unverified recipient's entry has no `ai_review`, `questions`, or
@@ -168,8 +220,8 @@ pub struct ExportAnswer {
 
 #[derive(Clone, Deserialize, Serialize, ToSchema)]
 pub struct ExportOmission {
-    /// `application_submissions`, `resume_parses`, `ai_audit_entries` or
-    /// `application_fit_evaluations`.
+    /// `application_submissions`, `resume_parses`, `application_fit_evaluations` or
+    /// `ai_audit_entries`.
     pub section: String,
     pub count: u64,
     /// `confirmed_under_previous_address`.

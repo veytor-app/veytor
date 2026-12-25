@@ -2,6 +2,7 @@ import type { components } from "../src/lib/api-types.gen";
 import { accountFor, otherAccountFor } from "./support/accounts";
 import { type AppDriver, expect, test } from "./support/app-test";
 import { useOwnClientAddress } from "./support/client-address";
+import { actOffline } from "./support/offline";
 import { openCandidate } from "./support/open-candidate";
 import { phoneDeliveries } from "./support/phone-delivery";
 import { answerTo, apiUrl } from "./support/portal";
@@ -85,6 +86,10 @@ async function recoverPhone(
       expect(await answerTo(page, "POST", url, () => field("submit").click())).toBe(409);
       await expect(field("result")).toHaveText(app.t("privacy.staffPhone.changed"));
       return;
+    }
+    if (action === "confirm") {
+      await actOffline(page, () => field("submit").click(), field("error"), app.t("errors.notSent"));
+      await expect(field("submit")).toBeEnabled();
     }
     expect(await answerTo(page, "POST", url, () => field("submit").click())).toBe(action === "confirm" ? 200 : 202);
     await expect(field("result")).toHaveText(
@@ -181,6 +186,12 @@ test("staff record a phone erasure for a LinkedIn-only candidate and see its dea
     await expect(field("phone")).toHaveCount(0);
     await expect(field("identity")).not.toBeChecked();
     await field("identity").click();
+    await actOffline(
+      page,
+      () => field("submit").click(),
+      page.getByTestId("staff-record-error"),
+      app.t("errors.notSent"),
+    );
     const recorded = page.waitForResponse(apiUrl(app, `v1/business-units/${unit}/candidates/${id}/privacy-requests`));
     await field("submit").click();
     const response = await recorded;
@@ -219,6 +230,10 @@ test("staff record a phone erasure for a LinkedIn-only candidate and see its dea
     await expect(page.getByRole("dialog")).toHaveCSS("padding", "24px");
     await expect(page.getByRole("dialog")).toHaveCSS("row-gap", "16px");
     await page.screenshot({ path: test.info().outputPath("erasure-dialog.png"), animations: "disabled" });
+    const erase = () => page.getByTestId("request-complete-confirm").click();
+    await actOffline(page, erase, page.getByTestId("request-completion-result"), app.t("errors.notSent"));
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await page.getByTestId("request-complete").click();
     const erased = page.waitForResponse(apiUrl(app, `v1/business-units/${unit}/candidates/${id}/erasure`));
     await page.getByTestId("request-complete-confirm").click();
     const receipt = await erased;

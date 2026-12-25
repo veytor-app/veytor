@@ -9,6 +9,7 @@ import { useTranslation } from "react-i18next";
 import { useCountryName } from "@/components/business-units/use-country-name";
 import { CandidateApplicationsSection } from "@/components/pipeline/intake";
 import { MONO_CLASSES, USER_CONTENT, useFormatDate, useFormatDateTime } from "@/components/privacy/portal-format";
+import { ResumeSection } from "@/components/resumes/resume-section";
 import { NotFoundContent } from "@/components/shell/not-found-page";
 import { PageHeader } from "@/components/shell/page-header";
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
@@ -153,6 +154,9 @@ function UnitCandidatePage({ unit, candidateId }: { unit: MeBusinessUnit; candid
             ) : null}
           </Card>
         </div>
+        {live && hasUnitPermission(me, unit.id, "candidates.read") ? (
+          <ResumeSection key={candidate.data.id} unit={unit.id} candidateId={candidate.data.id} canManage={canManage} />
+        ) : null}
         <CandidateApplicationsSection unit={unit.id} candidate={candidate.data} />
         <CandidateDocumentsSection unit={unit.id} candidate={candidate.data.id} />
         <PrivacyRequestsSection unit={unit} candidate={candidate.data} />
@@ -392,11 +396,11 @@ function RequestsTable({
     <div className="bg-card overflow-x-auto rounded-md border">
       {result && (
         <p
-          role={result === "uncertain" ? "alert" : "status"}
+          role={result === "uncertain" || result === "notSent" ? "alert" : "status"}
           className="p-3 text-sm"
           data-testid="request-completion-result"
         >
-          {t(`privacy.staffRecord.${result}`)}
+          {t(result === "notSent" ? "errors.notSent" : `privacy.staffRecord.${result}`)}
         </p>
       )}
       <Table data-testid="candidate-requests-table">

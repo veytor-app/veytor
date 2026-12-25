@@ -154,6 +154,8 @@ all**: every search then uses the exact form, which is correct and slower.
 Before the first `ats-api migrate` that includes the talent pool, run as a superuser, connected to
 the `veytor` database:
 
+<!-- talent-index-role -->
+
 ```sql
 CREATE ROLE talvoro_index LOGIN PASSWORD 'change-me-as-well' NOSUPERUSER NOBYPASSRLS;
 GRANT talvoro_index TO talvoro_owner;
@@ -207,6 +209,29 @@ run it in an upgrade window too, as `talvoro_owner`:
 ALTER TABLE candidates ALTER COLUMN search_key
     SET EXPRESSION AS (public.talvoro_candidate_search_key(full_name, email));
 ```
+
+The analytics migration builds `stage_transitions_analytics_idx` with a plain `CREATE INDEX`,
+which blocks writes to `stage_transitions` (so every stage move) while it builds. For a large
+installation, create it by hand before deploying; the migration then finds it:
+
+```sql
+CREATE INDEX CONCURRENTLY IF NOT EXISTS stage_transitions_analytics_idx
+    ON stage_transitions (organization_id, business_unit_id, to_stage_id, moved_at)
+    INCLUDE (application_id, from_stage_id);
+```
+
+It also builds the partial index `candidates_anonymized_idx`, which holds the anonymized
+candidates only but blocks writes to `candidates` while it reads the table. The same applies:
+
+```sql
+CREATE INDEX CONCURRENTLY IF NOT EXISTS candidates_anonymized_idx
+    ON candidates (organization_id, business_unit_id, anonymized_at) INCLUDE (id)
+    WHERE anonymized_at IS NOT NULL;
+```
+
+The dashboards read the live tables. `ANALYTICS_STATEMENT_TIMEOUT_MS` (default `5000`, accepted
+`1000` to `30000`) is the ceiling on each of their statements; a statement that passes it
+answers a retryable `503` with `Retry-After: 5`.
 
 The first migration run of a version that adds the job queue index
 `underway.veytor_task_live_idx` builds it, which blocks writes to `underway.task`, and so the
@@ -2251,22 +2276,24 @@ short transactions, never while the lock is held (ADR 0007). Three rules follow 
 One API process opens three connection pools with the same `DATABASE_URL`:
 
 - the API's own, of `VEYTOR_DB_MAX_CONNECTIONS` (default 10);
-- the job workers', of 70;
+- the job workers', of 67;
 - one connection that polls for the live pipeline boards.
 
-The workers' pool keeps up to 60 connections while idle: two notification listeners for each job
-worker (up to 20 workers), and an advisory lock and a listener for each scheduler of a scheduled
-job (up to 10 schedulers). The other 10 serve the jobs that run. The workers have their
-own pool, so they never take a connection that the API's requests need, and its size does not
-follow `VEYTOR_DB_MAX_CONNECTIONS`.
+The workers' pool keeps up to 51 connections while idle: one notification listener for each job
+worker (up to 27 workers), and an advisory lock and a listener for each scheduler of a scheduled
+job (up to 12 schedulers). The other 16 serve the jobs that run, and 6 of them are sized for the
+match score jobs. The workers have their own pool, so they never take a connection that the API's
+requests need, and its size does not follow `VEYTOR_DB_MAX_CONNECTIONS`.
 
-One API process therefore opens up to `VEYTOR_DB_MAX_CONNECTIONS` + 71 connections: 81 with the
+One API process therefore opens up to `VEYTOR_DB_MAX_CONNECTIONS` + 68 connections: 78 with the
 default. Size the server's `max_connections` for that per API process, counting the old and the
 new processes together during a rolling deploy, plus your other clients (the owner role that
-migrates, backups, monitoring), plus the connections the server reserves for superusers
-(`superuser_reserved_connections`, 3 by default). For example, two API processes with the
-default pool, deployed one at a time, need 3 × 81 = 243 connections, plus the other clients,
-plus 3. That is more than PostgreSQL's usual `max_connections` of 100.
+migrates, backups, monitoring), plus the connections the server reserves
+(`superuser_reserved_connections`, 3 by default, and `reserved_connections`). For example, two
+API processes with the default pool, deployed one at a time, need 3 × 78 = 234 connections, plus
+the other clients, plus 3. That is more than PostgreSQL's usual `max_connections` of 100. A
+process whose pools can open more than the server gives an ordinary role logs one warning when it
+starts, with both numbers; it counts only itself.
 
 ## Stored stage counts of the pipeline board
 
@@ -2304,6 +2331,15 @@ FROM applications
 GROUP BY organization_id, business_unit_id, job_id, current_stage_id;
 COMMIT;
 ```
+
+## AI audit log: encoding version 2
+
+From this release, new rows of the AI audit log use encoding version 2. Existing rows stay as they
+are. An instance of an earlier release cannot read version 2 and reports such a row as
+`row_hash_mismatch`, although nothing was changed. On a row with no usage record, its reads,
+verification, and export fail instead. Stop every old instance before you start the new release,
+and run `POST /v1/ai-audit-logs/verify` or a compliance export only after all instances are
+upgraded.
 
 ## Checking an install
 

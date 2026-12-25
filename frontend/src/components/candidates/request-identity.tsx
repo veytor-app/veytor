@@ -17,6 +17,7 @@ import {
   PRIVACY_REQUESTS_QUERY_KEY,
   type PrivacyRequest,
 } from "@/lib/candidates";
+import { assertOnline, isNotSent } from "@/lib/not-sent";
 import { identityCheckBody } from "@/lib/recorded-request";
 import { bindToIdentity } from "@/lib/session";
 
@@ -32,6 +33,7 @@ export function RequestIdentity({ candidate, request }: { candidate: Candidate; 
     mutationFn: async (body: NonNullable<ReturnType<typeof identityCheckBody>>) => {
       const same = bindToIdentity();
       const { business_unit_id, id, candidate_id } = request;
+      assertOnline();
       try {
         await apiClient.POST("/v1/business-units/{business_unit_id}/privacy-requests/{id}/identity-check", {
           params: { path: { business_unit_id, id } },
@@ -122,7 +124,9 @@ export function RequestIdentity({ candidate, request }: { candidate: Candidate; 
                       ? "privacy.staffPhone.changed"
                       : unknown
                         ? "candidates.writeOutcomeUnknown"
-                        : "privacy.staffPhone.failed",
+                        : isNotSent(mutation.error)
+                          ? "errors.notSent"
+                          : "privacy.staffPhone.failed",
                   )}
                 </p>
               )}
