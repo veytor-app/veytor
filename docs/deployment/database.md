@@ -2391,6 +2391,27 @@ SMTP recipients may receive duplicates. Erasure skips pending and claimed runs. 
 that has already been handed to a provider cannot be recalled, and the audit trail records
 both successful sends and potentially incomplete delivery during erasure.
 
+## Re-scoring after a change of the match settings
+
+A save that changes how a job is scored re-scores every application of that job that has a score.
+The save itself answers at once, and the workers do the rest in the background. Until an
+application is scored again, the matches page counts it as pending and does not rank it.
+
+The time grows with the number of scored applications. Each API process re-scores two applications
+at a time. The volume run, on one machine with 4 CPUs that also ran PostgreSQL and the load
+generator, re-scored about 55 a second. These times are calculated from that rate:
+
+| Scored applications in the job | Until every score is current |
+| ---: | ---: |
+| 1,000 | about 20 seconds |
+| 10,000 | about 3 minutes |
+| 120,000 | about 35 minutes |
+
+Expect other times on other hardware. All organizations share the queue, so a change on a very
+large job can also delay the re-score of another job. Change the settings of a very large job when
+nobody needs its ranking for a while. Nothing has to be restarted or repaired while the scores
+settle.
+
 ## Rebuilding the ranking state
 
 `application_ranking_states` holds, per application, the facts the ranked list of a job reads
