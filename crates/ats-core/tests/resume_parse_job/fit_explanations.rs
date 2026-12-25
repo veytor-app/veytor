@@ -372,3 +372,63 @@ async fn another_business_unit_reads_and_writes_no_explanation() {
 
     assert_eq!(f.sql::<String>(snapshot).await, before);
 }
+
+#[tokio::test]
+async fn recovery_purges_an_explanation_whose_purge_used_up_its_attempts() {
+    for end in [ConsentAction::Withdrawn, ConsentAction::Expired] {
+        let (f, parse) = parsed(None).await;
+        let application = f.application().await;
+        f.store_succeeded(application, parse, [1; 32]).await;
+        f.recover(100).await;
+        assert!(f.queue.take_purges().is_empty(), "the grant is active");
+
+        // Only the explanation is left of the grant.
+        f.sql::<i64>(
+            "WITH c AS (UPDATE resume_parses SET status = 'awaiting_consent',
+                 source_text = NULL, source_text_sha256 = NULL, parsed_profile_json = NULL,
+                 consent_grant_id = NULL, completed_at = NULL RETURNING 1)
+             SELECT count(*) FROM c",
+        )
+        .await;
+        f.consent(end).await;
+
+        f.recover(100).await;
+        let purges = f.queue.take_purges();
+        assert_eq!(purges, [f.purge_input()], "{end:?}");
+        f.jobs.purge(purges[0]).await.expect("the purge");
+        let kept: i64 = f.sql("SELECT count(*) FROM fit_explanations").await;
+        assert_eq!(kept, 0, "{end:?}");
+    }
+}
+
+#[tokio::test]
+async fn an_explanation_without_a_grant_queues_no_purge() {
+    let (f, parse) = parsed(None).await;
+    let application = f.application().await;
+    let failed = ExplanationOutcome::Failed {
+        failure_code: "provider_error",
+    };
+    assert_eq!(
+        f.store(application, parse, [1; 32], ExplanationOutcome::Pending)
+            .await,
+        StoreResult::Stored
+    );
+    assert_eq!(
+        f.store(f.application().await, parse, [2; 32], failed).await,
+        StoreResult::Stored
+    );
+    f.sql::<i64>(
+        "WITH c AS (UPDATE resume_parses SET status = 'awaiting_consent', source_text = NULL,
+             source_text_sha256 = NULL, parsed_profile_json = NULL, consent_grant_id = NULL,
+             completed_at = NULL RETURNING 1)
+         SELECT count(*) FROM c",
+    )
+    .await;
+    f.consent(ConsentAction::Withdrawn).await;
+    for _ in 0..2 {
+        f.recover(100).await;
+        assert!(f.queue.take_purges().is_empty());
+    }
+    let kept: i64 = f.sql("SELECT count(*) FROM fit_explanations").await;
+    assert_eq!(kept, 2);
+}

@@ -26,8 +26,10 @@ use ats_core::privacy::erasure::{Erasure, Requester};
 use ats_core::privacy::guard::require_active_consent;
 use ats_core::privacy::registry::{self, CandidateRef};
 use ats_core::privacy::requests::RequestedBy;
-use ats_core::privacy::{ExportAudience, audit::Actor};
-use ats_core::queue::{ParseResumeInput, PurgeAiDerivedInput};
+use ats_core::privacy::{ExportAudience, audit::Actor, sweep};
+use ats_core::queue::{
+    PURGE_AI_DERIVED_QUEUE, ParseResumeInput, PurgeAiDerivedInput, RecoverResumesInput,
+};
 use ats_core::resumes::hooks::{Hooks, digest_known};
 use ats_core::resumes::job::{Extracted, ExtractionFailure, ResumeJobs, TextExtractor};
 use ats_core::resumes::{Extractor, PageSpan, fixtures};
@@ -236,6 +238,13 @@ impl Fixture {
     }
 
     async fn photo_from(&self, sender: Option<&str>) -> ParseResumeInput {
+        let document = self.photo_document(sender).await;
+        self.consent(ConsentAction::Granted).await;
+        self.eligible(document).await[0]
+    }
+
+    /// An accepted photo of a resume with no parse.
+    async fn photo_document(&self, sender: Option<&str>) -> Uuid {
         let document = self.document("%PDF-1.4 to be replaced", sender).await;
         let key =
             ObjectKey::for_organization(self.org.as_uuid(), "resumes", &Uuid::new_v4().to_string())
@@ -250,8 +259,7 @@ impl Fixture {
             .put(&key, PHOTO, ContentKind::Jpeg)
             .await
             .expect("store");
-        self.consent(ConsentAction::Granted).await;
-        self.eligible(document).await[0]
+        document
     }
 
     /// The warnings an export shows for the candidate's only parse.
@@ -562,6 +570,50 @@ async fn a_late_purge_resets_only_the_profile_of_an_old_grant() {
     f.jobs.purge(f.purge_input()).await.expect("the purge");
     assert_eq!(f.status().await, "awaiting_consent");
     assert!(f.queue.take_parses().is_empty());
+}
+
+/// Resume matching spec §7.11 and S1 criterion 8: the purge that the sweep queues for an
+/// expired grant deletes the profile.
+#[tokio::test]
+async fn an_expired_grant_ends_with_the_profile_deleted() {
+    let f = fixture().await;
+    let document = f.document(RESUME, None).await;
+    let day = Duration::from_secs(24 * 60 * 60);
+    append_consent(
+        &f.pool,
+        f.org,
+        f.unit,
+        f.candidate,
+        Purpose::AiScoring,
+        ConsentAction::Granted,
+        1,
+        Some(f.now + day * 30),
+        f.now,
+    )
+    .await;
+    let queued = f.eligible(document).await;
+    f.jobs.parse(queued[0]).await.expect("the job");
+    assert_eq!(f.status().await, "succeeded");
+
+    let erasure = Erasure::new(f.pool.clone(), testing::digest_keys());
+    sweep::sweep_organization(&erasure, f.org, f.now + day * 31)
+        .await
+        .expect("the sweep");
+    let input: serde_json::Value = sqlx::query_scalar(
+        "SELECT input -> 'step_input' FROM underway.task WHERE task_queue_name = $1",
+    )
+    .bind(PURGE_AI_DERIVED_QUEUE)
+    .fetch_one(&f.pool)
+    .await
+    .expect("one queued purge");
+    let input: PurgeAiDerivedInput = serde_json::from_value(input).expect("a purge input");
+
+    f.jobs.purge(input).await.expect("the purge");
+    let kept: i64 = f
+        .sql("SELECT count(*) FROM resume_parses WHERE parsed_profile_json IS NOT NULL")
+        .await;
+    assert_eq!(kept, 0);
+    assert_eq!(f.status().await, "awaiting_consent");
 }
 
 #[tokio::test]
@@ -1060,7 +1112,7 @@ async fn a_refusal_that_keeps_coming_back_ends_the_parse() {
     assert!(f.fake.requests().is_empty());
 }
 
-/// A photo whose OCR answer can never be stored.
+/// Refuses every finalization until the trigger `refuse_finalization` is dropped.
 async fn refuse_finalizations(f: &Fixture) {
     for statement in [
         "CREATE FUNCTION refuse_finalization() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -1851,4 +1903,236 @@ async fn a_parse_that_already_failed_is_not_set_to_wait_for_consent() {
     let input = f.eligible(document).await[0];
     f.jobs.parse(input).await.expect("the job");
     assert_eq!(f.status().await, "failed");
+}
+
+impl Fixture {
+    /// One whole run of `resumes.recover`, `limit` candidates per task. Returns the tasks run.
+    async fn recover(&self, limit: i64) -> usize {
+        let mut next = Some(RecoverResumesInput::default());
+        let mut tasks = 0;
+        while let Some(input) = next {
+            next = self
+                .jobs
+                .recover_batch(input, limit)
+                .await
+                .expect("recovery");
+            tasks += 1;
+            assert!(tasks < 20, "the run does not end");
+        }
+        tasks
+    }
+}
+
+#[tokio::test]
+async fn recovery_parses_a_document_that_has_no_parse_and_changes_nothing_the_second_time() {
+    let f = fixture().await;
+    f.document(RESUME, None).await;
+    // A document under an address the candidate does not hold is not eligible.
+    f.document(RESUME, Some("old@acme.test")).await;
+
+    f.recover(100).await;
+    assert_eq!(f.sql::<i64>("SELECT count(*) FROM resume_parses").await, 1);
+    assert!(f.queue.take_purges().is_empty());
+
+    // The job of the first run still waits, so the second run adds none.
+    f.recover(100).await;
+    assert_eq!(f.queue.take_parses().len(), 1);
+    assert_eq!(f.sql::<i64>("SELECT count(*) FROM resume_parses").await, 1);
+    assert!(f.fake.requests().is_empty(), "recovery calls no provider");
+}
+
+#[tokio::test]
+async fn recovery_parses_a_photo_that_has_no_parse() {
+    let f = fixture().await;
+    f.photo_document(None).await;
+    f.consent(ConsentAction::Granted).await;
+
+    for _ in 0..2 {
+        f.recover(100).await;
+    }
+
+    assert_eq!(f.queue.take_parses().len(), 1);
+    let parses: String = f
+        .sql("SELECT string_agg(status || ' ' || extractor, ',') FROM resume_parses")
+        .await;
+    assert_eq!(parses, "pending vision_ocr");
+}
+
+#[tokio::test]
+async fn recovery_queues_the_purge_again_after_its_attempts_are_used_up() {
+    let f = fixture().await;
+    let document = f.document(RESUME, None).await;
+    f.consent(ConsentAction::Granted).await;
+    let queued = f.eligible(document).await;
+    f.jobs.parse(queued[0]).await.expect("the job");
+    f.recover(100).await;
+    assert!(f.queue.take_purges().is_empty(), "the grant is active");
+
+    f.consent(ConsentAction::Withdrawn).await;
+    let input = PurgeAiDerivedInput {
+        organization_id: f.org.as_uuid(),
+        business_unit_id: f.unit.as_uuid(),
+        candidate_id: f.candidate.as_uuid(),
+    };
+    for statement in [
+        "CREATE FUNCTION refuse_reset() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN RAISE EXCEPTION 'refused'; END $$",
+        "CREATE TRIGGER refuse_reset BEFORE UPDATE ON resume_parses
+         FOR EACH ROW EXECUTE FUNCTION refuse_reset()",
+    ] {
+        sqlx::query(statement).execute(&f.pool).await.unwrap();
+    }
+    // The five tries of `purge_retry_policy`.
+    for _ in 0..5 {
+        assert!(f.jobs.purge(input).await.is_err());
+    }
+    sqlx::query("DROP TRIGGER refuse_reset ON resume_parses")
+        .execute(&f.pool)
+        .await
+        .unwrap();
+
+    f.recover(100).await;
+    let purges = f.queue.take_purges();
+    assert_eq!(purges, vec![input]);
+    f.jobs.purge(purges[0]).await.expect("the purge");
+    let kept: i64 = f
+        .sql("SELECT count(*) FROM resume_parses WHERE parsed_profile_json IS NOT NULL")
+        .await;
+    assert_eq!(kept, 0);
+    f.recover(100).await;
+    assert!(f.queue.take_purges().is_empty(), "nothing is left to purge");
+}
+
+#[tokio::test]
+async fn recovery_pages_through_every_candidate_of_every_organization() {
+    let mut f = fixture().await;
+    f.document(RESUME, None).await;
+    let first = (f.org, f.unit, f.candidate);
+    let owner = testing::insert_user(&f.pool, f.org, "two@acme.test", OrgRole::Owner, None).await;
+    f.candidate =
+        testing::insert_candidate(&f.pool, f.org, f.unit, owner, "Bia", "bia@acme.test", f.now)
+            .await;
+    f.document(RESUME, None).await;
+    (f.org, f.unit) = testing::create_organization(&f.pool, "globex").await;
+    let owner =
+        testing::insert_user(&f.pool, f.org, "owner@globex.test", OrgRole::Owner, None).await;
+    f.candidate = testing::insert_candidate(
+        &f.pool,
+        f.org,
+        f.unit,
+        owner,
+        "Caio",
+        "caio@globex.test",
+        f.now,
+    )
+    .await;
+    f.document(RESUME, None).await;
+
+    assert!(f.recover(1).await > 2, "one candidate per task");
+    let parses = f.queue.take_parses();
+    assert_eq!(parses.len(), 3);
+    let of = |org: OrganizationId| {
+        parses
+            .iter()
+            .filter(|parse| parse.organization_id == org.as_uuid())
+            .count()
+    };
+    assert_eq!((of(first.0), of(f.org)), (2, 1));
+}
+
+/// A confirmed Fast Apply resume from before the epic was deployed.
+#[tokio::test]
+async fn overlapping_recovery_runs_give_a_confirmed_fast_apply_resume_one_parse() {
+    let f = fixture().await;
+    let document = f.document(RESUME, None).await;
+    let _: Uuid = f
+        .sql("UPDATE candidate_documents SET channel = 'fast_apply' RETURNING id")
+        .await;
+    let owner = testing::insert_user(&f.pool, f.org, "hr@acme.test", OrgRole::Owner, None).await;
+    let seeded =
+        testing::pipeline::insert_application(&f.pool, f.org, f.unit, f.candidate, owner, f.now)
+            .await;
+    let (job, application) = (seeded.job_id, seeded.application_id);
+    let contact = hex::encode(
+        testing::digest_keys()
+            .proof_key_digest(f.org, ProofKind::Email, "ana@acme.test")
+            .to_array(),
+    );
+    let _: Uuid = f
+        .sql(&format!(
+            "INSERT INTO application_submissions (id, organization_id, business_unit_id, job_id,
+                 candidate_id, application_id, document_id, kind, reference, contact_key_kind,
+                 contact_key_digest, submitted_contact, upload, knockout_answers,
+                 knockout_flagged, privacy_notice, form_revision, source, pending_consents,
+                 confirmed_at, confirmed_via, created_at)
+             VALUES (gen_random_uuid(), '{}', '{}', '{job}', '{}', '{application}', '{document}',
+                 'initial', '0123ABCD', 'email', decode('{contact}', 'hex'), '{{}}', '{{}}',
+                 '[]', false, '{{}}', 'r1', 'career_site', '[]', now(), 'email_link', now())
+             RETURNING id",
+            f.org.as_uuid(),
+            f.unit.as_uuid(),
+            f.candidate.as_uuid(),
+        ))
+        .await;
+
+    tokio::join!(f.recover(100), f.recover(100));
+    let queued = f.queue.take_parses();
+    assert_eq!(queued.len(), 1);
+    assert_eq!(f.sql::<i64>("SELECT count(*) FROM resume_parses").await, 1);
+    // Without an active grant the job ends waiting, and nothing is sent.
+    f.jobs.parse(queued[0]).await.expect("the job");
+    assert_eq!(f.status().await, "awaiting_consent");
+    assert!(f.fake.requests().is_empty());
+}
+
+#[tokio::test]
+async fn recovery_runs_again_a_parse_whose_job_ended_and_left_it_pending() {
+    let f = fixture().await;
+    let document = f.document(RESUME, None).await;
+    f.consent(ConsentAction::Granted).await;
+    let input = f.eligible(document).await[0];
+    refuse_finalizations(&f).await;
+    f.jobs.parse(input).await.expect("the job");
+    assert_eq!(f.status().await, "pending");
+    sqlx::query("DROP TRIGGER refuse_finalization ON ai_call_finalizations")
+        .execute(&f.pool)
+        .await
+        .unwrap();
+
+    f.recover(100).await;
+    assert_eq!(f.queue.take_parses(), [input]);
+    f.jobs.parse(input).await.expect("the job");
+    assert_eq!(f.status().await, "succeeded");
+}
+
+#[tokio::test]
+async fn a_parse_that_can_never_be_finalized_ends_failed_after_the_fifth_claim() {
+    let f = fixture().await;
+    let document = f.document(RESUME, None).await;
+    f.consent(ConsentAction::Granted).await;
+    let mut queued = f.eligible(document).await;
+    refuse_finalizations(&f).await;
+    // One sweep a day, well past the five claims.
+    for _ in 0..8 {
+        for input in queued {
+            f.jobs.parse(input).await.expect("the job");
+        }
+        f.recover(100).await;
+        queued = f.queue.take_parses();
+    }
+    assert!(queued.is_empty(), "a failed parse stays untouched");
+    assert_eq!(f.fake.requests().len(), 5);
+    assert_eq!(f.status().await, "failed");
+}
+
+#[tokio::test]
+async fn recovery_queues_no_job_for_a_pending_parse_of_a_document_that_is_not_eligible() {
+    let f = fixture().await;
+    let document = f.document(RESUME, Some("ana@acme.test")).await;
+    assert_eq!(f.eligible(document).await.len(), 1);
+    let _: Uuid = f
+        .sql("UPDATE candidates SET email = 'new@acme.test' RETURNING id")
+        .await;
+    f.recover(100).await;
+    assert!(f.queue.take_parses().is_empty());
 }

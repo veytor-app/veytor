@@ -599,6 +599,7 @@ pub async fn confirm_portal_request(
 ) -> Result<Response, ApiError> {
     let ctx = session.admit(&state).await?;
     ctx.require_link_session()?;
+    state.erasure.prepare().await.map_err(ApiError::from)?;
     let mut tx = ctx.tenant_tx(PortalAccess::Write).await?;
     ctx.check_session_reference(body.session_reference.as_deref())?;
     confirmed(body.confirm)?;

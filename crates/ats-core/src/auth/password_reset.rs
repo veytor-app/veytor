@@ -305,7 +305,9 @@ pub async fn confirm(
         .map_err(|_| ConfirmError::Hashing)?
         .map_err(|_| ConfirmError::Hashing)?;
 
-    let mut tx = TenantTx::begin(pool, &TenantScope::new(organization_id)).await?;
+    // `READ COMMITTED` whatever the database's default: each revocation below must see the keys
+    // and sessions committed while this waited for the authorization lock.
+    let mut tx = TenantTx::begin_read_committed(pool, &TenantScope::new(organization_id)).await?;
     // The authorization lock is the first lock of this writer (ADR 0014 A1):
     // it serializes with a sign-in that holds the user row and with an
     // erasure's final phase, held through commit.
