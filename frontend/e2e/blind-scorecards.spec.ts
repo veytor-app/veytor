@@ -44,6 +44,7 @@ test("a blind scorecard unlocks the others' scorecards only after the reader sub
   const contexts = await Promise.all([
     browser.newContext({ baseURL: origin, colorScheme: appTheme }),
     browser.newContext({ baseURL: origin, colorScheme: appTheme }),
+    browser.newContext({ baseURL: origin, colorScheme: appTheme }),
   ]);
   try {
     const unit = await owner.createUnit(`Scorecards ${randomUUID().slice(0, 8)}`);
@@ -103,13 +104,15 @@ test("a blind scorecard unlocks the others' scorecards only after the reader sub
     await page.getByTestId(`panel-edit-${interview}`).click();
     await page.getByTestId(`panel-member-${interviewerA.id}`).click();
     await page.getByTestId(`panel-member-${interviewerB.id}`).click();
+    // The hiring manager is on the panel too: they reach the scorecard through the application drawer.
+    await page.getByTestId(`panel-member-${approver.id}`).click();
     await page.getByTestId("panel-editor-save").click();
     await expect(page.getByTestId("panel-editor-dialog")).toBeHidden();
     for (const user of [interviewerA, interviewerB]) {
       await expect(page.getByTestId(`scorecard-panel-member-${user.id}`)).toHaveAttribute("data-status", "requested");
     }
 
-    const [contextA, contextB] = contexts;
+    const [contextA, contextB, contextC] = contexts;
     const pageA = await contextA?.newPage();
     const pageB = await contextB?.newPage();
     if (!pageA || !pageB) throw new Error("The interviewer contexts have no page.");
@@ -178,6 +181,26 @@ test("a blind scorecard unlocks the others' scorecards only after the reader sub
       expect(body, "a response B received").not.toContain(secretNote);
       expect(body, "a response B received").not.toContain(secretRating);
     }
+
+    // In the drawer too, what was typed stays when another tab submitted first.
+    const drawer = await contextC?.newPage();
+    if (!drawer) throw new Error("The hiring manager's context has no page.");
+    await openAs(drawer, origin, approver, appLocale);
+    await drawer.goto(`${job.path}?application=${application.id}`);
+    await drawer.getByTestId(`scorecard-open-${interview}`).click();
+    await drawer.getByTestId("scorecard-recommendation-choice-no").click();
+    const drawerNote = `drawer-note-${randomUUID()}`;
+    await drawer.getByTestId("scorecard-notes-input").fill(drawerNote);
+    const elsewhere = await drawer.request.post(
+      `${unitUrl}/applications/${application.id}/stages/${interview}/scorecard`,
+      { headers, data: { ratings: [], recommendation: "yes" } },
+    );
+    expect(elsewhere.ok()).toBe(true);
+    await drawer.getByTestId("scorecard-submit").click();
+    await drawer.getByTestId("scorecard-confirm").click();
+    await expect(drawer.getByTestId(`scorecard-submission-${approver.id}`)).toBeVisible();
+    await expect(drawer.getByTestId("scorecard-unsaved")).toContainText(drawerNote);
+    await drawer.screenshot({ path: info.outputPath("scorecard-drawer-tab.png") });
 
     // B submits and sees A's scorecard at once, without a reload.
     let navigations = 0;
