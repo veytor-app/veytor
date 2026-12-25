@@ -4,7 +4,7 @@
 import type { Page } from "@playwright/test";
 
 import type { components } from "../../src/lib/api-types.gen";
-import { type JobMatchSettings, sameScoring } from "../../src/lib/match-ranking";
+import type { JobMatchSettings } from "../../src/lib/match-ranking";
 
 type Schema = components["schemas"];
 
@@ -181,7 +181,9 @@ export function resumeMatchingFixture() {
         // Left out or null, the visibility stays, as on the server.
         const candidate_explanation_visible =
           update.candidate_explanation_visible ?? stored.candidate_explanation_visible;
-        const moved = !sameScoring(stored, update);
+        const moved =
+          JSON.stringify([stored.weights, stored.recency_window_months, stored.seniority_level]) !==
+          JSON.stringify([update.weights, update.recency_window_months, update.seniority_level]);
         if (moved && expected_version !== undefined && expected_version !== stored.version) {
           return problem(409, "match-settings-changed");
         }

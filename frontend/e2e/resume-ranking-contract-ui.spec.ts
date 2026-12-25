@@ -400,11 +400,11 @@ function sentVersions(page: Page) {
   return versions;
 }
 
-scenario("keeps a colleague's save when a stale form is saved", async ({ page, appLocale }) => {
+scenario("keeps a colleague's save when a stale form is saved", async ({ page, appLocale }, testInfo) => {
   const fixture = await openMatches(page, appLocale);
   const versions = sentVersions(page);
   await page.getByTestId("match-weight-overall_skill").fill("50");
-  await page.getByTestId("match-weight-recent_skill").fill("35");
+  await page.getByTestId("match-weight-recent_skill").fill("30");
   await colleagueSaves(fixture, { recency_window_months: 24 });
 
   await page.getByTestId("match-settings-save").click();
@@ -417,13 +417,18 @@ scenario("keeps a colleague's save when a stale form is saved", async ({ page, a
   await expect(page.getByTestId("match-settings-saved")).toHaveCount(0);
   await expect(page.getByTestId("match-settings-error")).toHaveCount(0);
   expect(versions).toEqual([1]);
+  await page.screenshot({
+    path: testInfo.outputPath("match-settings-moved.png"),
+    animations: "disabled",
+    fullPage: true,
+  });
 
   await page.getByTestId("match-settings-save").click();
   await expect(page.getByTestId("match-settings-saved")).toBeVisible();
   await expect(page.getByTestId("match-settings-moved")).toHaveCount(0);
   expect(versions).toEqual([1, 2]);
   expect(await storedSettings(fixture)).toMatchObject({
-    weights: { overall_skill: 50, recent_skill: 35, seniority: 15 },
+    weights: { overall_skill: 50, recent_skill: 30, seniority: 20 },
     recency_window_months: 24,
   });
 });
