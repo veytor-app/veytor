@@ -1,4 +1,4 @@
-import { useContext } from "react";
+import { useContext, useState } from "react";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -8,7 +8,8 @@ import { useTranslation } from "react-i18next";
 
 import { AuthNotice } from "@/components/auth/auth-card";
 import { Button } from "@/components/ui/button";
-import { assertOnline, isNotSent } from "@/lib/not-sent";
+import { isCandidateWriteOutcomeUnknown } from "@/lib/candidates";
+import { isNotSent, onlineWrites } from "@/lib/not-sent";
 import {
   type ApiPortalMe,
   type ConsentDecisionAction,
@@ -61,11 +62,14 @@ export function ConsentCard({
   const queryClient = useQueryClient();
   const leavePortal = useLeavePortal(organizationSlug);
   const grants = useContext(PhoneReceipts);
+  // A decision whose answer was lost stays unknown, whatever a later offline attempt does.
+  const [writes] = useState<Record<ConsentDecisionAction, ReturnType<typeof onlineWrites>>>(() => ({
+    grant: onlineWrites(isCandidateWriteOutcomeUnknown),
+    withdraw: onlineWrites(isCandidateWriteOutcomeUnknown),
+  }));
   const mutation = useMutation({
-    mutationFn: async (action: ConsentDecisionAction) => {
-      assertOnline();
-      return decideConsent(purpose, action, notice, sessionReference);
-    },
+    mutationFn: (action: ConsentDecisionAction) =>
+      writes[action](() => decideConsent(purpose, action, notice, sessionReference)),
     onSuccess: async (result, action) => {
       if (phone) {
         const receipt = result.receipt;
@@ -136,7 +140,8 @@ export function ConsentCard({
     if (isErasureScheduled(mutation.error)) {
       return { testId: `consent-erasure-scheduled-${purpose}`, text: t("privacy.consents.erasureScheduled") };
     }
-    return { testId: `consent-error-${purpose}`, text: t("privacy.consents.failed") };
+    const key = isCandidateWriteOutcomeUnknown(mutation.error) ? "unconfirmed" : "failed";
+    return { testId: `consent-error-${purpose}`, text: t(`privacy.consents.${key}`) };
   })();
 
   return (

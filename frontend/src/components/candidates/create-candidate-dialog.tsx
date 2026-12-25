@@ -29,7 +29,7 @@ import {
   isCandidateWriteOutcomeUnknown,
   updateCandidate,
 } from "@/lib/candidates";
-import { assertOnline, isNotSent } from "@/lib/not-sent";
+import { isNotSent, onlineWrites } from "@/lib/not-sent";
 import { fieldErrorKey, serverErrorCodes } from "@/lib/server-errors";
 import { bindToIdentity } from "@/lib/session";
 
@@ -118,6 +118,8 @@ function CandidateForm({
   }));
   const form = useForm<CandidateValues>({ resolver: zodResolver(candidateSchema), defaultValues: defaults });
   const removingTaxId = form.watch("remove_tax_id");
+  // A candidate whose answer was lost stays unknown, whatever a later offline attempt does.
+  const [write] = useState(() => onlineWrites(isCandidateWriteOutcomeUnknown));
   const mutation = useMutation({
     mutationKey: candidate ? candidateWriteMutationKey(candidate.business_unit_id, candidate.id) : undefined,
     mutationFn: async ({
@@ -127,33 +129,34 @@ function CandidateForm({
       values: CandidateValues;
       identity: ReturnType<typeof bindToIdentity>;
     }) =>
-      identity(async () => {
-        assertOnline();
-        const phoneCountry = values.phone && values.phone_country_code ? values.phone_country_code : undefined;
-        const taxId =
-          taxKind && values.tax_id && !values.remove_tax_id ? { kind: taxKind, value: values.tax_id } : null;
-        if (!candidate) {
-          return createCandidate(queryClient, unit.id, {
-            full_name: values.full_name,
-            email: values.email || null,
-            phone: values.phone || null,
+      identity(() =>
+        write(async () => {
+          const phoneCountry = values.phone && values.phone_country_code ? values.phone_country_code : undefined;
+          const taxId =
+            taxKind && values.tax_id && !values.remove_tax_id ? { kind: taxKind, value: values.tax_id } : null;
+          if (!candidate) {
+            return createCandidate(queryClient, unit.id, {
+              full_name: values.full_name,
+              email: values.email || null,
+              phone: values.phone || null,
+              ...(phoneCountry ? { phone_country_code: phoneCountry } : {}),
+              ...(values.linkedin_url ? { linkedin_url: values.linkedin_url } : {}),
+              ...(taxId ? { tax_id: taxId } : {}),
+              locale: values.locale,
+            });
+          }
+          const changes = {
+            ...(values.full_name !== defaults.full_name ? { full_name: values.full_name } : {}),
+            ...(values.email !== defaults.email ? { email: values.email || null } : {}),
+            ...(values.phone !== defaults.phone ? { phone: values.phone || null } : {}),
             ...(phoneCountry ? { phone_country_code: phoneCountry } : {}),
-            ...(values.linkedin_url ? { linkedin_url: values.linkedin_url } : {}),
-            ...(taxId ? { tax_id: taxId } : {}),
-            locale: values.locale,
-          });
-        }
-        const changes = {
-          ...(values.full_name !== defaults.full_name ? { full_name: values.full_name } : {}),
-          ...(values.email !== defaults.email ? { email: values.email || null } : {}),
-          ...(values.phone !== defaults.phone ? { phone: values.phone || null } : {}),
-          ...(phoneCountry ? { phone_country_code: phoneCountry } : {}),
-          ...(values.linkedin_url !== defaults.linkedin_url ? { linkedin_url: values.linkedin_url || null } : {}),
-          ...(taxId || values.remove_tax_id ? { tax_id: taxId } : {}),
-          ...(values.locale !== defaults.locale ? { locale: values.locale } : {}),
-        };
-        if (Object.keys(changes).length) await updateCandidate(queryClient, candidate, changes);
-      }),
+            ...(values.linkedin_url !== defaults.linkedin_url ? { linkedin_url: values.linkedin_url || null } : {}),
+            ...(taxId || values.remove_tax_id ? { tax_id: taxId } : {}),
+            ...(values.locale !== defaults.locale ? { locale: values.locale } : {}),
+          };
+          if (Object.keys(changes).length) await updateCandidate(queryClient, candidate, changes);
+        }),
+      ),
     onSuccess: (created, { identity }) => {
       identity(() => {
         onClose();
@@ -206,9 +209,11 @@ function CandidateForm({
       ? t(IDENTITY_REQUIRED)
       : isNotSent(mutation.error)
         ? t("errors.notSent")
-        : mutation.isError && (!apiError || (!conflicts.length && !candidateFieldErrors(apiError).length))
-          ? t(`candidates.${mode}.failed`)
-          : null;
+        : !candidate && isCandidateWriteOutcomeUnknown(mutation.error)
+          ? t("candidates.create.unconfirmed")
+          : mutation.isError && (!apiError || (!conflicts.length && !candidateFieldErrors(apiError).length))
+            ? t(`candidates.${mode}.failed`)
+            : null;
   const errorText = (field: CandidateField) => {
     const message = errors[field]?.message;
     return message ? t(message as ParseKeys) : undefined;

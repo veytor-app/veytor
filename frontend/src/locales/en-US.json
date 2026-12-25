@@ -1004,7 +1004,8 @@
         "signOutFailed": "You could not be signed out. Try again.",
         "opening": "Opening your link",
         "openFailed": "The link could not be opened. Try again.",
-        "theOrganization": "the organization"
+        "theOrganization": "the organization",
+        "unconfirmed": "We could not confirm your application. It may already be sent. Try again in a few minutes."
       },
       "documents": {
         "title": "Documents",
@@ -1251,7 +1252,8 @@
         "phone": "This phone belongs to another candidate.",
         "linkedin_url": "This LinkedIn profile belongs to another candidate.",
         "tax_id": "This tax ID belongs to another candidate."
-      }
+      },
+      "unconfirmed": "We could not confirm that the candidate was added. Check the candidate list before you try again."
     },
     "detail": {
       "pageTitle": "Candidate",
@@ -1619,7 +1621,8 @@
       "unnamedMember": "Team member",
       "unavailableRecipient": "Unavailable recipient",
       "message": "Message (optional)",
-      "addAutomation": "Add automation"
+      "addAutomation": "Add automation",
+      "createUnconfirmed": "We could not confirm that the stage was created. Save again: it is created only once."
     },
     "search": {
       "label": "Search candidates",
@@ -3129,7 +3132,8 @@
         "withdrawn": "Withdrawn",
         "expired": "Expired",
         "none": "Not granted"
-      }
+      },
+      "unconfirmed": "We could not confirm your decision. It may already be saved. Try again."
     },
     "purposes": {
       "ai_scoring": {

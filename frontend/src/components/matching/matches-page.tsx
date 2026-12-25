@@ -101,7 +101,8 @@ function UnitMatches({ unit, job, view, changeView }: Props & { unit: string }) 
   const ranking = useQuery({ ...rankingQuery(unit, job, shown, preview), placeholderData: keepPreviousData });
   const unavailable = isRankingUnavailable(ranking.error);
   // A table read before the last save shows the old order, so a failed re-read is said.
-  const outdated = ranking.dataUpdatedAt < savedAt;
+  // An error kept from before the save says nothing about the read that follows it.
+  const outdated = ranking.dataUpdatedAt < savedAt && ranking.errorUpdatedAt >= savedAt;
   usePendingReads(unit, job, !unavailable && (ranking.data?.pending_count ?? 0) > 0);
 
   // A cursor belongs to the order it was read in, so new weights start at the first page.
