@@ -11,7 +11,6 @@ import { type ApiPortalMe, CONSENT_PURPOSES, linkSession, signOutOfPortal } from
 
 import { ApplicationsToConfirm } from "./applications-to-confirm";
 import { ConsentCard } from "./consent-card";
-import type { Erased } from "./erasure-receipt";
 import { NoticeText } from "./notice-text";
 import { PhoneFiling } from "./phone-filing";
 import { PhoneRequests } from "./phone-requests";
@@ -22,6 +21,7 @@ import { CodeHelp } from "./portal-phone";
 import { PortalRequests } from "./portal-requests";
 import { PortalRights } from "./portal-rights";
 import { PortalDetail, PortalSection } from "./portal-section";
+import type { ErasureConfirmation } from "./use-erasure-confirmation";
 
 /**
  * The portal home (`data-testid="privacy-portal"`, spec §7.3, §9 S4 AC 2): who the candidate is,
@@ -32,9 +32,9 @@ import { PortalDetail, PortalSection } from "./portal-section";
 export function PortalHome({
   organizationSlug,
   me,
-  onErased,
+  erasure,
 }: {
-  onErased: (value: Erased) => void;
+  erasure: ErasureConfirmation;
   organizationSlug: string;
   me: ApiPortalMe;
 }) {
@@ -87,7 +87,7 @@ export function PortalHome({
       </div>
 
       {me.signed_in_with === "email_link" ? (
-        <EmailOverview onErased={onErased} organizationSlug={organizationSlug} overview={me} />
+        <EmailOverview erasure={erasure} organizationSlug={organizationSlug} overview={me} />
       ) : (
         <div className="grid gap-4" data-testid="portal-phone-overview">
           <h2 className="font-display text-lg font-semibold" {...USER_CONTENT}>
@@ -154,9 +154,9 @@ export function PortalHome({
 function EmailOverview({
   organizationSlug,
   overview,
-  onErased,
+  erasure,
 }: {
-  onErased: (value: Erased) => void;
+  erasure: ErasureConfirmation;
   organizationSlug: string;
   overview: ApiPortalMe;
 }) {
@@ -268,7 +268,7 @@ function EmailOverview({
         key={`requests-${me.session_reference}`}
         organizationSlug={organizationSlug}
         me={me}
-        onErased={onErased}
+        erasure={erasure}
       />
       <PortalRights organizationSlug={organizationSlug} sessionReference={me.session_reference} />
     </>

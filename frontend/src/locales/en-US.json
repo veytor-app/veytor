@@ -3136,7 +3136,7 @@
       "linkConsumedTitle": "This link was used",
       "linkConsumedDescription": "The link was used, but we could not finish signing you in. It does not work again. Ask for a new one below.",
       "signedOut": "You signed out of the privacy portal.",
-      "sessionEnded": "Your privacy portal session ended. Ask for a new link to continue. Nothing was changed.",
+      "sessionEnded": "Your privacy portal session ended. Ask for a new link to continue.",
       "sessionChanged": "Your privacy portal session changed. Nothing was changed by your action. Load the current overview before making a new decision.",
       "refreshOverview": "Load current overview",
       "organizationMismatch": "This link is for another organization. Request a new sign-in link for this portal below."
