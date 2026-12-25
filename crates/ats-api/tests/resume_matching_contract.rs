@@ -12,12 +12,28 @@ fn document() -> Value {
 }
 
 #[test]
+fn the_fit_detail_and_the_manual_evaluation_are_served() {
+    let served = serde_json::to_value(openapi::served_document()).unwrap();
+    let fit = "/v1/business-units/{business_unit_id}/applications/{application_id}/fit";
+    for (path, method, status) in [
+        (fit.to_owned(), "get", "200"),
+        (format!("{fit}/evaluate"), "post", "202"),
+    ] {
+        let operation = &served["paths"][&path][method];
+        assert!(
+            operation["responses"][status].is_object(),
+            "{method} {path}"
+        );
+        assert!(operation["x-contract-only"].is_null(), "{method} {path}");
+    }
+}
+
+#[test]
 fn matching_operations_are_documented_without_being_served() {
     let doc = document();
     let served = serde_json::to_value(openapi::served_document()).unwrap();
     let unit = "/v1/business-units/{business_unit_id}";
     let candidate = format!("{unit}/candidates/{{candidate_id}}");
-    let application = format!("{unit}/applications/{{application_id}}");
     for (path, method, status) in [
         (
             format!("{candidate}/documents/{{document_id}}/review"),
@@ -25,8 +41,6 @@ fn matching_operations_are_documented_without_being_served() {
             "200",
         ),
         (format!("{unit}/inbound-email"), "post", "201"),
-        (format!("{application}/fit"), "get", "200"),
-        (format!("{application}/fit/evaluate"), "post", "202"),
     ] {
         let operation = &doc["paths"][&path][method];
         assert!(
