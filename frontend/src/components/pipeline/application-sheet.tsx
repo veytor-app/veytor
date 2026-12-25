@@ -178,7 +178,11 @@ function ApplicationDetails({ unit, job, id }: { unit: string; job: string; id: 
           </div>
           {/* The fit is derived from the candidate's data: an anonymized candidate has none. */}
           {!ready.candidate.anonymized && (
-            <FitBreakdown unit={unit} applicationId={id} canManage={hasUnitPermission(me, unit, "applications.manage")} />
+            <FitBreakdown
+              unit={unit}
+              applicationId={id}
+              canManage={hasUnitPermission(me, unit, "applications.manage")}
+            />
           )}
           {ready.intake && (
             <ApplicationIntakeSection intake={ready.intake} unit={unit} candidate={ready.candidate.id} />
