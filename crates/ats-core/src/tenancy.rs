@@ -242,6 +242,16 @@ impl TenantTx {
         self.organization_id
     }
 
+    /// Ends every later statement of this transaction that runs longer than `limit`, with
+    /// [`DbError::BudgetExceeded`].
+    pub async fn limit_statements(&mut self, limit: Duration) -> Result<(), DbError> {
+        sqlx::query("SELECT set_config('statement_timeout', $1, true)")
+            .bind(limit.as_millis().to_string())
+            .execute(&mut *self.tx.conn)
+            .await?;
+        Ok(())
+    }
+
     pub async fn commit(self) -> Result<(), DbError> {
         Ok(self.tx.commit().await?)
     }

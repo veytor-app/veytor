@@ -175,7 +175,10 @@ export function resumeMatchingFixture() {
         if (overall_skill + recent_skill + seniority !== 100) {
           return problem(422, "validation-failed");
         }
-        stored = { ...stored, ...update };
+        // Left out or null, the visibility stays, as on the server.
+        const candidate_explanation_visible =
+          update.candidate_explanation_visible ?? stored.candidate_explanation_visible;
+        stored = { ...stored, ...update, candidate_explanation_visible };
         return Response.json(stored);
       }
       case `GET ${unitPath}/applications/${ids.application}/fit`:
