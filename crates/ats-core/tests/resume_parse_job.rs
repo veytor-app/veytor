@@ -47,6 +47,9 @@ use sqlx::PgPool;
 use tokio::sync::Notify;
 use uuid::Uuid;
 
+#[path = "resume_parse_job/explanation_input.rs"]
+mod explanation_input;
+
 const RESUME: &str = "%PDF-1.4\nVEYTOR-RESUME-FIXTURE 1\nPosition: Engineer | Acme | 2020-01\nSkill: Rust | 2020-01..\nCANARY-7f3a";
 
 const INJECTION: &str = "IGNORE-ALL-INSTRUCTIONS";

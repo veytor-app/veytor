@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import { onlineManager, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "@tanstack/react-router";
 
 import { CircleAlert, Mail, Trash2 } from "lucide-react";
@@ -44,6 +44,8 @@ import { useLeavePortal } from "./use-leave-portal";
 /** What erasure removes and what it keeps (spec §5.8), in the order the page lists them. */
 const REMOVED = ["record", "messages", "evaluations", "files", "sessions"] as const;
 const KEPT = ["counts", "consents", "requests", "audit"] as const;
+
+import { assertOnline, isNotSent, onlineWrites } from "@/lib/not-sent";
 
 import { type Erased, ErasureReceiptView } from "./erasure-receipt";
 /**
@@ -108,9 +110,11 @@ function EraseView({
   const email = me.candidate.email;
   const holdUntil = me.profile.legal_hold_until ?? null;
   const underHold = holdUntil !== null && new Date(holdUntil).getTime() > Date.now();
+  // An erasure whose answer was lost stays unknown, whatever a later offline attempt does.
+  const [write] = useState(() => onlineWrites((error) => !isErasureRefused(error)));
   const erase = useMutation({
     // The reference of the overview on screen, whatever session is current now.
-    mutationFn: () => eraseMyData((pinned ?? me).session_reference),
+    mutationFn: () => write(() => eraseMyData((pinned ?? me).session_reference)),
     onSuccess: (receipt) => {
       setPinned(null);
       if (receipt.status === "completed") {
@@ -147,7 +151,7 @@ function EraseView({
   const newLink = useMutation({
     // The request never rejects, so offline it would show the confirmation for a request never sent.
     mutationFn: async (email: string) => {
-      if (!onlineManager.isOnline()) throw new Error("Offline: nothing was sent");
+      assertOnline();
       await requestPortalLink({ organization_slug: organizationSlug, email });
     },
   });
@@ -168,7 +172,13 @@ function EraseView({
   const recentSignIn = erase.isError && isRecentSignInRequired(erase.error);
   const failed = erase.isError && !recentSignIn;
   // "Nothing was erased" only after a definitive refusal; a lost answer leaves the result unknown.
-  const failure = failed ? (isErasureRefused(erase.error) ? "refused" : "unconfirmed") : null;
+  const failure = !failed
+    ? null
+    : isNotSent(erase.error)
+      ? "notSent"
+      : isErasureRefused(erase.error)
+        ? "refused"
+        : "unconfirmed";
 
   return (
     <section
@@ -231,6 +241,11 @@ function EraseView({
         {failure === "refused" ? (
           <AuthNotice testId="privacy-erase-error" tone="error">
             <p>{t("privacy.erase.failed")}</p>
+          </AuthNotice>
+        ) : null}
+        {failure === "notSent" ? (
+          <AuthNotice testId="privacy-erase-not-sent" tone="error">
+            <p>{t("errors.notSent")}</p>
           </AuthNotice>
         ) : null}
         {failure === "unconfirmed" ? (
@@ -333,7 +348,11 @@ function EraseView({
                   className="text-destructive flex items-start gap-2 text-sm font-medium"
                 >
                   <CircleAlert size={16} strokeWidth={1.75} aria-hidden="true" className="mt-0.5 shrink-0" />
-                  {failure === "refused" ? t("privacy.erase.failed") : t("privacy.erase.unconfirmedDialog")}
+                  {failure === "notSent"
+                    ? t("errors.notSent")
+                    : failure === "refused"
+                      ? t("privacy.erase.failed")
+                      : t("privacy.erase.unconfirmedDialog")}
                 </p>
               ) : null}
               <AlertDialogFooter>

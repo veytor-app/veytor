@@ -5,6 +5,8 @@
  */
 import { focusManager, mutationOptions, type QueryClient, type QueryKey, queryOptions } from "@tanstack/react-query";
 
+import { isNotSent, onlineWrites } from "@/lib/not-sent";
+
 import { ApiError, apiClient, isApiError } from "./api-client";
 import type { components } from "./api-types.gen";
 import { backgroundHeaders, liveReads, refreshActive } from "./background-reads";
@@ -138,10 +140,16 @@ export function parseAgain(unit: string, candidate: string, document: string) {
 
 // `always`: a write made offline fails at once. A paused one would be sent on reconnect, maybe after
 // the page was left, and start a parse that nobody asked for any more.
-export function uploadResumeMutation(unit: string, candidate: string, application?: string) {
+export function uploadResumeMutation(
+  unit: string,
+  candidate: string,
+  application?: string,
+  // A caller that keeps this keeps a lost upload unknown through a later offline attempt.
+  write = onlineWrites(isCandidateWriteOutcomeUnknown),
+) {
   return mutationOptions({
     networkMode: "always",
-    mutationFn: (file: File) => uploadResume(unit, candidate, file, application),
+    mutationFn: (file: File) => write(() => uploadResume(unit, candidate, file, application)),
   });
 }
 
@@ -153,6 +161,7 @@ export function parseAgainMutation(unit: string, candidate: string) {
 }
 
 export function uploadErrorKey(error: unknown) {
+  if (isNotSent(error)) return "errors.notSent";
   if (!isApiError(error)) return "candidates.resume.upload.failed";
   // The file may be stored: a second upload would store and parse it again.
   if (isCandidateWriteOutcomeUnknown(error)) return "candidates.resume.upload.unknownOutcome";

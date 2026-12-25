@@ -17,6 +17,7 @@ import {
   isCandidateWriteOutcomeUnknown,
   recordPrivacyNotice,
 } from "@/lib/candidates";
+import { assertOnline, isNotSent } from "@/lib/not-sent";
 import { fieldErrorKey, serverFieldErrors } from "@/lib/server-errors";
 
 const METHODS = ["in_person", "phone_call", "letter", "other"] as const;
@@ -101,7 +102,10 @@ function RecordNoticeForm({ candidate, owed, onClose }: { candidate: Candidate; 
   const [submitted, setSubmitted] = useState(false);
   const mutation = useMutation({
     mutationKey: candidateWriteMutationKey(candidate.business_unit_id, candidate.id),
-    mutationFn: () => recordPrivacyNotice(queryClient, candidate, { received_via: method, given_on: date }),
+    mutationFn: async () => {
+      assertOnline();
+      return recordPrivacyNotice(queryClient, candidate, { received_via: method, given_on: date });
+    },
     onSuccess: onClose,
   });
   const outcomeUnknown = isCandidateWriteOutcomeUnknown(mutation.error);
@@ -167,7 +171,13 @@ function RecordNoticeForm({ candidate, owed, onClose }: { candidate: Candidate; 
         </FieldShell>
         {mutation.isError && !fieldErrors.length ? (
           <p role="alert" className="text-destructive text-sm" data-testid="candidate-notice-error">
-            {t(outcomeUnknown ? "candidates.writeOutcomeUnknown" : "candidates.notice.failed")}
+            {t(
+              outcomeUnknown
+                ? "candidates.writeOutcomeUnknown"
+                : isNotSent(mutation.error)
+                  ? "errors.notSent"
+                  : "candidates.notice.failed",
+            )}
           </p>
         ) : null}
         <div className="flex justify-end gap-2">
