@@ -281,7 +281,8 @@ mod tests {
         let (gate, places) = (Arc::new(Semaphore::new(1)), Arc::new(Semaphore::new(1)));
         let held = gate.clone().try_acquire_owned().unwrap();
         let waiting = waiter(&gate, &places);
-        tokio::time::sleep(WAIT - Duration::from_millis(1)).await;
+        tokio::task::yield_now().await;
+        tokio::time::advance(WAIT - Duration::from_millis(1)).await;
         assert!(!waiting.is_finished());
         drop(held);
         let permit = waiting.await.unwrap();
