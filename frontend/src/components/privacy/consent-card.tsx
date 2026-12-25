@@ -19,13 +19,13 @@ import {
   isNoticeChanged,
   isPortalSessionChanged,
   isSignedOutOfPortal,
+  PORTAL_APPLICATIONS_QUERY_KEY,
   PORTAL_ME_QUERY_KEY,
   type PortalConsentState,
   type PortalNotice,
   portalReceiptQueryKey,
   refreshPhoneOverview,
 } from "@/lib/portal";
-import { PORTAL_APPLICATIONS_QUERY_KEY } from "@/lib/portal-applications";
 
 import { ReceiptDetails } from "./consent-receipt-page";
 import { ConsentStatusBadge } from "./consent-status-badge";
