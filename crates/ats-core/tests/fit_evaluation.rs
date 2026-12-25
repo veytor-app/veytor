@@ -43,6 +43,8 @@ mod explanation;
 
 #[path = "fit_evaluation/ranking_state.rs"]
 mod ranking_state;
+#[path = "fit_evaluation/refused_score.rs"]
+mod refused_score;
 
 /// A criterion name that must never reach the chain.
 const CANARY: &str = "kubernetes canary-7f3a";
