@@ -170,6 +170,7 @@ test.describe("Staff candidate and privacy pages", () => {
         calls.add(`v1/business-units/${unitId}/candidates/${candidateId}`);
         calls.add(`v1/business-units/${unitId}/candidates/${candidateId}/applications`);
         calls.add(`v1/business-units/${unitId}/candidates/${candidateId}/documents`);
+        calls.add(`v1/business-units/${unitId}/candidates/${candidateId}/resume-parses`);
 
         // AC 1: the candidate's page with their details, consent status, requests, and AI evaluations.
         const root = page.getByTestId("page-candidate");

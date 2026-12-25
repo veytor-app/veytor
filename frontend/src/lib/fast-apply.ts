@@ -2,7 +2,7 @@
  * The public Fast Apply calls (career site spec §7.6) and the rules the form checks before it
  * sends, mirroring the API's. The API stays the authority.
  */
-import { queryOptions } from "@tanstack/react-query";
+import { mutationOptions, queryOptions } from "@tanstack/react-query";
 
 import {
   type ApiClient,
@@ -325,11 +325,13 @@ export type CandidateDocument = components["schemas"]["CandidateDocumentItem"];
 
 export function candidateDocumentsQueryOptions(unit: string, candidate: string) {
   return queryOptions({
+    ...liveReads,
     queryKey: [...pipelineKey(unit), "documents", candidate],
-    queryFn: ({ signal }) =>
+    queryFn: (context) =>
       apiClient.GET("/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents", {
         params: { path: { business_unit_id: unit, candidate_id: candidate } },
-        signal,
+        signal: context.signal,
+        ...backgroundHeaders(context),
       }),
   });
 }
@@ -342,6 +344,15 @@ export function documentDownload(unit: string, candidate: string, document: stri
       params: { path: { business_unit_id: unit, candidate_id: candidate, document_id: document } },
     },
   );
+}
+
+// `always`: a click made offline fails at once. A paused one would be sent on reconnect, write the
+// audit entry and open the file when nobody asks for it any more.
+export function documentDownloadMutation(unit: string, candidate: string, document: string) {
+  return mutationOptions({
+    networkMode: "always",
+    mutationFn: () => documentDownload(unit, candidate, document),
+  });
 }
 
 /** The dropped and expired submissions of a job. It names no person (spec §7.6). */
