@@ -197,6 +197,28 @@ test("a lost answer to a save is unconfirmed, and the stored access is shown", a
   });
 });
 
+test("offline after a lost answer, a save says that nothing was sent", async ({ app, page }) => {
+  await withMember(app, async ({ member, unitA, openDialog }) => {
+    const sent = sentWrites(page, member.id);
+    await openDialog();
+    await loseNextAnswer(app, `v1/users/${member.id}/memberships`, "PUT");
+    await choose(page, `membership-role-${unitA}`, `membership-option-${unitA}-interviewer`);
+    await page.getByTestId("edit-access-submit").click();
+    await expect(page.getByTestId("edit-access-error")).toContainText(app.t("settings.team.editAccess.shown"));
+
+    await choose(page, `membership-role-${unitA}`, `membership-option-${unitA}-hiring_manager`);
+    await page.context().setOffline(true);
+    await page.getByTestId("edit-access-submit").click();
+    await expect(page.getByTestId("edit-access-error")).toHaveText(app.t("errors.notSent"));
+    await expect(page.getByTestId(`membership-role-${unitA}`)).toHaveText(
+      app.t("settings.roles.roleNames.hiring_manager"),
+    );
+    await expect(page.getByTestId("edit-access-submit")).toBeEnabled();
+    expect(sent).toHaveLength(1);
+    await page.context().setOffline(false);
+  });
+});
+
 test("after a role change, the memberships carry the version of its answer", async ({ app, page }) => {
   await withMember(app, async ({ colleague, member, unitA, openDialog, stored }) => {
     await colleague.write("patch", `/v1/users/${member.id}`, { org_role: "admin" });
