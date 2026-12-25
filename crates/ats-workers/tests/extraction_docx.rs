@@ -1854,3 +1854,33 @@ fn a_header_that_leaves_no_room_does_not_move_the_body() {
         assert_eq!(extraction.hidden_text_removed, 0);
     }
 }
+
+#[test]
+fn floating_content_of_a_footer_stays_on_the_page() {
+    let body = line("Ada Lovelace") + &section(&reference("footer", "default", "f"));
+    let lines = ["One", "Two", "Three", "Four", "Five", "Six"];
+    let framed: String = lines
+        .iter()
+        .map(|text| {
+            paragraph(&format!(
+                r#"<w:pPr><w:framePr w:x="200" w:y="200"/></w:pPr>{}"#,
+                run("", text)
+            ))
+        })
+        .collect();
+    let rows: String = lines
+        .iter()
+        .map(|text| format!("<w:tr><w:tc>{}</w:tc></w:tr>", line(text)))
+        .collect();
+    let table = format!(
+        r#"<w:tbl><w:tblPr><w:tblpPr w:tblpY="200"/></w:tblPr>{rows}</w:tbl>{}"#,
+        paragraph("")
+    );
+    for footer in [framed, table] {
+        let extraction = read_parts(&body, &[Part("f", "footer", "footer1.xml", footer)]);
+        for text in lines {
+            assert!(extraction.source_text.contains(text), "{text} is missing");
+        }
+        assert_eq!(extraction.hidden_text_removed, 0);
+    }
+}

@@ -312,6 +312,7 @@ impl Reader<'_> {
         let section = self.sections[part.section];
         let mut flow = Flow::part(section, part.number, section.header);
         flow.unplaced = !part.placed;
+        flow.floats_aside = true;
         self.lay_out(document.root_element(), &mut flow)?;
         let height = flow.y - section.header;
         // A header that leaves no room for the body does not move it: where Word puts the

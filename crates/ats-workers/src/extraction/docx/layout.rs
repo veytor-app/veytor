@@ -153,6 +153,9 @@ pub(super) struct Flow {
     pub(super) fill: Backing,
     /// The header, footer or note being laid out; `None` is the body.
     pub(super) part: Option<usize>,
+    /// Whether floating content leaves the text where it was, as in a header. A footer is
+    /// placed by its height, so there it counts.
+    pub(super) floats_aside: bool,
     /// The first layer of its shapes.
     pub(super) layers: u8,
     /// Whether the estimate has no place for it on a page.
@@ -175,6 +178,7 @@ impl Flow {
             boxed: false,
             fill: Backing::None,
             part: None,
+            floats_aside: false,
             layers: BODY_LAYERS,
             unplaced: false,
             concealed: false,

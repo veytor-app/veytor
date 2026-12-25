@@ -1291,10 +1291,10 @@ impl Reader<'_> {
         if depth > MAX_DEPTH {
             return Err(ExtractError::Unreadable);
         }
-        // Where the text stood before the positioned frames of a header or footer.
+        // Where the text stood before the positioned frames of a header.
         let mut beside = None;
         for node in elements(node) {
-            if flow.part.is_some() && is_w(node, "p") && is_positioned_frame(node) {
+            if flow.floats_aside && is_w(node, "p") && is_positioned_frame(node) {
                 beside.get_or_insert(flow.y);
             } else if let Some(y) = beside.take() {
                 flow.y = y;
@@ -1313,7 +1313,7 @@ impl Reader<'_> {
             } else if is_w(node, "tbl") {
                 let table = (self.table_style(node), 0);
                 let outer = self.table.replace(table);
-                let floating = flow.part.is_some()
+                let floating = flow.floats_aside
                     && child(node, "tblPr")
                         .is_some_and(|properties| child(properties, "tblpPr").is_some());
                 let y = flow.y;
