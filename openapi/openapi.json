@@ -2043,6 +2043,13 @@
             },
             "type": "array"
           },
+          "fit_explanations": {
+            "description": "The stored explanations of those scores.",
+            "items": {
+              "$ref": "#/components/schemas/ExportFitExplanation"
+            },
+            "type": "array"
+          },
           "format": {
             "description": "Always `talvoro.candidate-export`.",
             "type": "string"
@@ -2119,6 +2126,7 @@
           "screenings",
           "resume_parses",
           "application_fit_evaluations",
+          "fit_explanations",
           "application_submissions",
           "status",
           "omitted"
@@ -5581,6 +5589,37 @@
           "seniority_fit",
           "criteria",
           "evaluated_at"
+        ],
+        "type": "object"
+      },
+      "ExportFitExplanation": {
+        "description": "The stored explanation of one application's score.",
+        "properties": {
+          "application_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "downgraded_count": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "generated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ExplanationItem"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "application_id",
+          "items",
+          "downgraded_count",
+          "generated_at"
         ],
         "type": "object"
       },

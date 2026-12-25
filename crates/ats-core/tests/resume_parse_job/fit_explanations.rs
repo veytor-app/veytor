@@ -201,6 +201,7 @@ async fn the_export_holds_an_explanation_only_under_its_grant_and_address() {
                 keys: &testing::digest_keys(),
                 store: Some(f.store.as_ref()),
                 clock: f.jobs.clock.as_ref(),
+                share_grant: None,
             },
         )
         .await
