@@ -1319,7 +1319,11 @@ pub enum AuditEvent {
     },
     /// An MCP key was revoked; the subject is its user. `revoked_by` names the administrator
     /// when someone other than the user revoked it.
-    /// Never the comment.
+    McpKeyRevoked {
+        api_key_id: ApiKeyId,
+        revoked_by: Option<UserId>,
+    },
+    /// `/mcp` recorded a gate decision for a person to confirm. Never the comment.
     McpGateProposalCreated {
         proposal_id: McpGateProposalId,
         gate: Gate,
@@ -1327,10 +1331,6 @@ pub enum AuditEvent {
         decision: Decision,
         /// The MCP key that carried it; `None` for a playground session call.
         via_api_key_id: Option<ApiKeyId>,
-    },
-    McpKeyRevoked {
-        api_key_id: ApiKeyId,
-        revoked_by: Option<UserId>,
     },
     WebhookEndpointCreated,
     /// The names of the changed fields, never a value.

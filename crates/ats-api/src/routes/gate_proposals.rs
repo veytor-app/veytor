@@ -4,8 +4,9 @@
 //! decision to every rule of the REST route and records it without deciding. The person then
 //! confirms or cancels it here, with their own session.
 
+use ats_core::auth::OrgRole;
 use ats_core::gate_proposals::{self, Decision, NewProposal, Proposal, Status};
-use ats_core::ids::{JobApprovalId, JobId, McpGateProposalId};
+use ats_core::ids::{BusinessUnitId, JobApprovalId, JobId, McpGateProposalId};
 use ats_core::jobs::JobStatus;
 use ats_core::jobs::workflow::{self, WorkflowError};
 use ats_core::privacy::audit::{ProposalConfirmation, TraceId};
@@ -20,7 +21,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::app::AppState;
-use crate::auth::{AuthContext, BusinessUnitScope};
+use crate::auth::{AuthContext, BusinessUnitScope, scope};
 use crate::error::{ApiError, ProblemDetails};
 use crate::request_id::RequestId;
 use crate::routes::auth::trace_id;
@@ -50,12 +51,13 @@ pub struct Receipt {
 }
 
 /// Locks, in the order of ADR 0020 B1, what authenticated the `/mcp` call, and requires it to be
-/// live still: the MCP key or the session, and the active user.
+/// live still: the MCP key or the session, and the active user. Returns the user's organization
+/// role as locked.
 async fn require_live_caller(
     tx: &mut TenantTx,
     state: &AppState,
     ctx: &AuthContext,
-) -> Result<(), ApiError> {
+) -> Result<OrgRole, ApiError> {
     let user_id = ctx.user_id().ok_or(ApiError::Forbidden)?;
     let lock_timeout = state.lock_timeout;
     let db = |error| database_error(error, lock_timeout);
@@ -66,7 +68,7 @@ async fn require_live_caller(
     {
         return Err(ApiError::Unauthenticated);
     }
-    gate_proposals::share_active_user(tx, user_id)
+    let role = gate_proposals::share_active_user(tx, user_id)
         .await
         .map_err(db)?
         .ok_or(ApiError::Unauthenticated)?;
@@ -82,7 +84,23 @@ async fn require_live_caller(
     {
         return Err(ApiError::Unauthenticated);
     }
-    Ok(())
+    Ok(role)
+}
+
+/// The caller's scope of unit `id` as it stands under the authorization locks `tx` holds: the
+/// decision is never made on what the request arrived with (ADR 0007 §1, ADR 0020 B1).
+async fn locked_scope(
+    tx: &mut TenantTx,
+    ctx: &AuthContext,
+    role: OrgRole,
+    id: BusinessUnitId,
+) -> Result<BusinessUnitScope, ApiError> {
+    let user_id = ctx.user_id().ok_or(ApiError::Forbidden)?;
+    let memberships = repo::memberships::for_user(tx, user_id).await?;
+    let ctx = ctx.with_locked_access(role, memberships);
+    let unit = repo::business_units::get(tx, id).await?;
+    let business_unit = scope::resolve(ctx.permissions(), unit)?;
+    Ok(BusinessUnitScope { ctx, business_unit })
 }
 
 /// Records `decision` as the caller's pending proposal, when the REST approve or reject route
@@ -102,7 +120,9 @@ pub(crate) async fn propose_job_decision(
     repo::authorization::lock_user(&mut tx, user_id)
         .await
         .map_err(db)?;
-    require_live_caller(&mut tx, state, ctx).await?;
+    let role = require_live_caller(&mut tx, state, ctx).await?;
+    let scope = &locked_scope(&mut tx, ctx, role, scope.business_unit.id).await?;
+    let ctx = &scope.ctx;
     require_approve(&mut tx, scope, decision.job_id).await?;
     let approver = approver(scope)?;
     let request_id = None;
@@ -340,10 +360,9 @@ pub async fn confirm_gate_proposal(
             .map_err(db)?,
         None => true,
     };
-    let user_active = gate_proposals::share_active_user(&mut tx, user_id)
+    let role = gate_proposals::share_active_user(&mut tx, user_id)
         .await
-        .map_err(db)?
-        .is_some();
+        .map_err(db)?;
     if !gate_proposals::share_live_session(&mut tx, session_id, user_id, state.clock.as_ref())
         .await
         .map_err(db)?
@@ -358,9 +377,10 @@ pub async fn confirm_gate_proposal(
         // An expired proposal that is still stored as pending is closed here.
         return refuse(tx, &state, &proposal, proposal.status, code).await;
     }
-    if !key_live || !user_active {
+    let Some(role) = role.filter(|_| key_live) else {
         return refuse(tx, &state, &proposal, Status::Cancelled, "proposal-stale").await;
-    }
+    };
+    let scope = locked_scope(&mut tx, &ctx, role, proposal.business_unit_id).await?;
     require_approve(&mut tx, &scope, proposal.job_id).await?;
     let approver = approver(&scope)?;
     let mut job_context = context(&state, &request_id, &scope);
@@ -468,7 +488,12 @@ pub async fn cancel_gate_proposal(
         .await
         .map_err(db)?
         .ok_or(ApiError::NotFound)?;
-    gate_proposals::close(&mut tx, proposal.id, Status::Cancelled, state.clock.now())
+    // One that expired while still stored as pending is closed as what it is.
+    let status = match proposal.status {
+        Status::Expired => Status::Expired,
+        _ => Status::Cancelled,
+    };
+    gate_proposals::close(&mut tx, proposal.id, status, state.clock.now())
         .await
         .map_err(db)?;
     tx.commit().await?;
