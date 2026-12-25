@@ -228,6 +228,7 @@ test("staff record a phone erasure for a LinkedIn-only candidate and see its dea
     await page.screenshot({ path: test.info().outputPath("erasure-dialog.png"), animations: "disabled" });
     const erase = () => page.getByTestId("request-complete-confirm").click();
     await actOffline(page, erase, page.getByTestId("request-completion-result"), app.t("errors.notSent"));
+    await expect(page.getByRole("dialog")).toHaveCount(0);
     await page.getByTestId("request-complete").click();
     const erased = page.waitForResponse(apiUrl(app, `v1/business-units/${unit}/candidates/${id}/erasure`));
     await page.getByTestId("request-complete-confirm").click();

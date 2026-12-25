@@ -85,7 +85,6 @@ test("a create submitted offline is not sent again after reconnect", async ({ ac
         await page.getByTestId("mcp-key-password").fill(admin.password);
       };
       await fill();
-      app.monitor.expectFailedRequest(new URL("v1/me/mcp-keys", app.monitor.apiBase).toString());
       await context.setOffline(true);
       await page.getByTestId("mcp-key-create-submit").click();
       await expect(page.getByTestId("mcp-key-form-error")).toHaveText(app.t("errors.notSent"));
@@ -103,7 +102,6 @@ test("a create submitted offline is not sent again after reconnect", async ({ ac
 
     await test.step("a webhook endpoint", async () => {
       const answers = createdAnswers(page, "/v1/webhook-endpoints");
-      app.monitor.expectFailedRequest(new URL("v1/webhook-endpoints", app.monitor.apiBase).toString());
       await page.getByTestId("webhook-create-open").click();
       await page.getByTestId("webhook-url-input").fill(url);
       await context.setOffline(true);
@@ -332,32 +330,26 @@ test("an action confirmed while offline fails at once and is not sent later", as
 
     await test.step("a key rotation", async () => {
       await endpoint.getByTestId("webhook-rotate").click();
-      app.monitor.expectFailedRequest(
-        new URL(`v1/webhook-endpoints/${stored.id}/rotate-secret`, app.monitor.apiBase).toString(),
-      );
       // The redacting route sends from the test runner, which is never offline.
       await page.unrouteAll();
       await context.setOffline(true);
       await page.getByTestId("webhook-rotate-dialog-confirm").click();
-      await expect(page.getByTestId("webhook-rotate-dialog-error")).toHaveText(
-        app.t("settings.webhooks.errors.failed"),
-      );
+      await expect(page.getByTestId("webhook-rotate-dialog-error")).toHaveText(app.t("errors.notSent"));
       await page.getByTestId("webhook-rotate-dialog").screenshot({ path: testInfo.outputPath("offline-rotate.png") });
       await page.getByTestId("webhook-rotate-dialog-cancel").click();
       await redact(page, /\/rotate-secret$/, "secret");
       await context.setOffline(false);
       // A later write is answered, so a paused rotation would have been sent by now.
       await deleteEndpoint(page, url);
-      expect(rotations).toHaveLength(1);
+      expect(rotations).toHaveLength(0);
     });
 
     await test.step("a playground call that writes", async () => {
       await page.getByTestId("mcp-tool-ats_create_job_draft").click();
       await page.getByTestId("mcp-run").click();
-      app.monitor.expectFailedRequest(new URL("mcp", app.monitor.apiBase).toString());
       await context.setOffline(true);
       await page.getByTestId("mcp-run-dialog-confirm").click();
-      await expect(page.getByTestId("mcp-run-error")).toBeVisible();
+      await expect(page.getByTestId("mcp-run-error")).toHaveText(app.t("errors.notSent"));
       await context.setOffline(false);
     });
   } finally {
@@ -400,11 +392,10 @@ test("a webhook action started offline shows its error and is not sent later", a
       page.on("response", (response) => {
         if (response.request().method() === method && response.url() === address) answered += 1;
       });
-      app.monitor.expectFailedRequest(address);
       await context.setOffline(true);
       await act();
       const error = endpoint.getByTestId(errorTestId);
-      await expect(error).toHaveText(app.t("settings.webhooks.errors.failed"));
+      await expect(error).toHaveText(app.t("errors.notSent"));
       await error.screenshot({ path: testInfo.outputPath(`${errorTestId}-${method}.png`) });
       await context.setOffline(false);
       const answer = page.waitForResponse(
@@ -413,8 +404,8 @@ test("a webhook action started offline shows its error and is not sent later", a
       await act();
       expect((await answer).ok()).toBe(true);
       await expect(error).toHaveCount(0);
-      // The failed attempt and the new one: nothing was held back and sent on reconnect.
-      expect({ sent, answered }).toEqual({ sent: 2, answered: 1 });
+      // Only the new attempt: the offline one sent nothing, and nothing followed on reconnect.
+      expect({ sent, answered }).toEqual({ sent: 1, answered: 1 });
     };
 
     await test.step("switching the endpoint off", async () => {
