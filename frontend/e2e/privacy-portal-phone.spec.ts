@@ -568,6 +568,7 @@ for (const scenario of [
       await page.route(url("requests"), (route) => route.fulfill({ status: 201, json: {} }), { times: 1 });
       await page.getByTestId("phone-file-export").click();
       await expect(error).toHaveCount(0);
+      await expect(page.getByTestId("phone-file-erasure")).toBeEnabled();
       const erase = () => page.getByTestId("phone-file-erasure").click();
       await actOffline(page, erase, error, app.t("privacy.phone.fileError"));
     }
