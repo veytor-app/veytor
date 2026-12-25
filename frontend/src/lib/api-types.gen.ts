@@ -8349,7 +8349,8 @@ export interface components {
         SenderAuthentication: {
             authserv_id: string;
             dmarc: components["schemas"]["DmarcResult"];
-            header_from_domain: string;
+            /** @description The domain of the sender's address. Null for a viewer who does not see candidate PII. */
+            header_from_domain: string | null;
         };
         SeniorityLevelYears: {
             level: components["schemas"]["MatchSeniorityLevel"];

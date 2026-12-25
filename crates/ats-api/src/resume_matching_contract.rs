@@ -95,7 +95,9 @@ pub enum HiddenTextLimitCode {
 pub struct SenderAuthentication {
     pub authserv_id: String,
     pub dmarc: DmarcResult,
-    pub header_from_domain: String,
+    /// The domain of the sender's address. Null for a viewer who does not see candidate PII.
+    #[schema(required = true)]
+    pub header_from_domain: Option<String>,
 }
 
 #[derive(Clone, Deserialize, Serialize, ToSchema)]

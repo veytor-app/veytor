@@ -14257,7 +14257,11 @@
             "$ref": "#/components/schemas/DmarcResult"
           },
           "header_from_domain": {
-            "type": "string"
+            "description": "The domain of the sender's address. Null for a viewer who does not see candidate PII.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [

@@ -31,6 +31,7 @@ use crate::fast_apply_contract::{
     UpdateConfirmationEmails,
 };
 use crate::request_id::RequestId;
+use crate::resume_matching_contract::SenderAuthentication;
 use crate::routes::auth::trace_id;
 use crate::routes::files::StorageNotConfigured;
 use crate::routes::masking::PersonMasker;
@@ -245,8 +246,12 @@ pub(crate) fn document_item(
         sender_authentication: document
             .sender_authentication
             .as_deref()
-            .map(json_column)
-            .transpose()?,
+            .map(json_column::<SenderAuthentication>)
+            .transpose()?
+            .map(|sender| SenderAuthentication {
+                header_from_domain: sender.header_from_domain.filter(|_| named),
+                ..sender
+            }),
         posted_by: document.posted_by.as_deref().map(json_column).transpose()?,
         created_at: document.created_at.to_string(),
     })
