@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 
-import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
+import { onlineManager, useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { useTranslation } from "react-i18next";
 
@@ -17,7 +17,7 @@ import { saveJsonFile } from "@/lib/download";
 import { erasureOutcome, matchesStaffExport } from "@/lib/recorded-request";
 import { bindToIdentity } from "@/lib/session";
 
-export type Completion = "completed" | "scheduled" | "downloaded" | "uncertain";
+export type Completion = "completed" | "scheduled" | "downloaded" | "uncertain" | "notSent";
 
 export function RequestCompletion({
   request,
@@ -32,12 +32,19 @@ export function RequestCompletion({
   const { business_unit_id, candidate_id, id, kind } = request;
   const mutationKey = candidateWriteMutationKey(business_unit_id, candidate_id);
   const writing = useIsMutating({ mutationKey }) > 0;
+  // A completion whose outcome nobody knows stays unknown through a later offline attempt.
+  const lost = useRef(false);
   const mutation = useMutation({
     mutationKey,
     retry: false,
     mutationFn: async () => {
       const same = bindToIdentity();
       const params = { path: { business_unit_id, candidate_id } };
+      if (!onlineManager.isOnline()) {
+        same(() => onResult(lost.current ? "uncertain" : "notSent"));
+        setOpen(false);
+        return;
+      }
       try {
         if (kind === "export") {
           const file = await apiClient.POST("/v1/business-units/{business_unit_id}/candidates/{candidate_id}/export", {
@@ -54,9 +61,12 @@ export function RequestCompletion({
             "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/erasure",
             { params, body: { confirm: true } },
           );
-          same(() => onResult(erasureOutcome(receipt, id)));
+          const outcome = erasureOutcome(receipt, id);
+          lost.current = outcome === "uncertain";
+          same(() => onResult(outcome));
         }
       } catch {
+        lost.current = true;
         same(() => onResult("uncertain"));
       } finally {
         setOpen(false);

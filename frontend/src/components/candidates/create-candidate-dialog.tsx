@@ -29,6 +29,7 @@ import {
   isCandidateWriteOutcomeUnknown,
   updateCandidate,
 } from "@/lib/candidates";
+import { assertOnline, isNotSent } from "@/lib/not-sent";
 import { fieldErrorKey, serverErrorCodes } from "@/lib/server-errors";
 import { bindToIdentity } from "@/lib/session";
 
@@ -127,6 +128,7 @@ function CandidateForm({
       identity: ReturnType<typeof bindToIdentity>;
     }) =>
       identity(async () => {
+        assertOnline();
         const phoneCountry = values.phone && values.phone_country_code ? values.phone_country_code : undefined;
         const taxId =
           taxKind && values.tax_id && !values.remove_tax_id ? { kind: taxKind, value: values.tax_id } : null;
@@ -202,9 +204,11 @@ function CandidateForm({
     ? t("candidates.writeOutcomeUnknown")
     : errors.root?.identity
       ? t(IDENTITY_REQUIRED)
-      : mutation.isError && (!apiError || (!conflicts.length && !candidateFieldErrors(apiError).length))
-        ? t(`candidates.${mode}.failed`)
-        : null;
+      : isNotSent(mutation.error)
+        ? t("errors.notSent")
+        : mutation.isError && (!apiError || (!conflicts.length && !candidateFieldErrors(apiError).length))
+          ? t(`candidates.${mode}.failed`)
+          : null;
   const errorText = (field: CandidateField) => {
     const message = errors[field]?.message;
     return message ? t(message as ParseKeys) : undefined;

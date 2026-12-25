@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 
 import { useMutation } from "@tanstack/react-query";
 
@@ -14,6 +14,8 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { isCandidateWriteOutcomeUnknown } from "@/lib/candidates";
+import { isNotSent, onlineWrites } from "@/lib/not-sent";
 
 import { ErrorText } from "./shared";
 
@@ -38,8 +40,10 @@ export function ConfirmAction({ request, onClose }: { request: ConfirmRequest | 
 
 function Content({ request, onClose }: { request: ConfirmRequest; onClose: () => void }) {
   const { t } = useTranslation();
+  // An action whose outcome is unknown keeps its message through a later offline attempt.
+  const [write] = useState(() => onlineWrites(isCandidateWriteOutcomeUnknown));
   const mutation = useMutation({
-    mutationFn: request.run,
+    mutationFn: () => write(request.run),
     onSuccess: onClose,
     // Offline, fail at once: a paused rotation would be sent later, and its one-time secret lost.
     networkMode: "always",
@@ -52,7 +56,9 @@ function Content({ request, onClose }: { request: ConfirmRequest; onClose: () =>
         <AlertDialogDescription>{request.description}</AlertDialogDescription>
       </AlertDialogHeader>
       {mutation.isError ? (
-        <ErrorText testId={`${request.testId}-error`}>{request.errorMessage(mutation.error)}</ErrorText>
+        <ErrorText testId={`${request.testId}-error`}>
+          {isNotSent(mutation.error) ? t("errors.notSent") : request.errorMessage(mutation.error)}
+        </ErrorText>
       ) : null}
       <AlertDialogFooter>
         <AlertDialogCancel data-testid={`${request.testId}-cancel`}>{t("settings.mcp.cancel")}</AlertDialogCancel>

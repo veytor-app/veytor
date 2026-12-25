@@ -2696,6 +2696,7 @@
     }
   },
   "errors": {
+    "notSent": "You are offline, so nothing was sent. Try again when you are back online.",
     "notFound": {
       "title": "Page not found",
       "description": "This page does not exist or was moved.",
