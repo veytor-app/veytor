@@ -348,7 +348,7 @@ function SourceText({
       at = to;
       // A span that the citation cuts in two is one target: its first piece.
       const head = span.start >= first;
-      const inner = spans.slice(order + 1).filter((other) => other.end <= to);
+      const inner = spans.slice(order + 1).filter((other) => Math.min(other.end, last) <= to);
       return (
         <span key={span.index}>
           {before}
