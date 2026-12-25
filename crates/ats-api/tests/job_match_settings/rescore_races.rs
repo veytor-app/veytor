@@ -859,3 +859,112 @@ async fn a_second_change_stops_the_first_scan_before_it_starts_and_while_it_runs
         assert_eq!(resolver.reads.load(Ordering::SeqCst), reads);
     }
 }
+
+/// A run whose recovery asked three times, with every evaluation refused, and gave up.
+async fn gave_up() -> Scored {
+    let f = lost_children().await;
+    for _ in 0..3 {
+        pass(&f).await;
+        f.queue.take_evaluations();
+    }
+    assert_eq!(f.run_row().await["incomplete_reason"], "attempts_exhausted");
+    f
+}
+
+/// The hourly sweep of the organization.
+async fn hourly(f: &Scored) {
+    let organization_id = f.rescores().await[0].organization_id;
+    let input = RescoreOrganizationInput {
+        organization_id,
+        target: None,
+    };
+    rescore_organization(&f.jobs, input)
+        .await
+        .expect("the hourly sweep");
+}
+
+#[tokio::test]
+async fn the_hourly_sweep_scores_what_a_recovery_gave_up_on() {
+    let f = gave_up().await;
+    let run = f.run_row().await;
+    hourly(&f).await;
+    f.evaluate_queued().await;
+    assert_eq!(f.counts().await, (2, 0));
+    assert_eq!(f.run_row().await, run);
+    assert_eq!(f.number(ATTEMPTS).await, 6);
+}
+
+#[tokio::test]
+async fn the_hourly_sweep_scores_what_a_run_that_never_settled_left() {
+    let f = lost_children().await;
+    f.queue.allow_rescores(Some(0));
+    for _ in 0..3 {
+        let due = f.due().await;
+        assert!(recover(&f.jobs, due[0]).await.is_err());
+    }
+    let due = f.due().await;
+    recover(&f.jobs, due[0]).await.expect("the pass");
+    assert_eq!(f.run_row().await["incomplete_reason"], "settlement_failed");
+    f.queue.allow_rescores(None);
+
+    hourly(&f).await;
+    f.evaluate_queued().await;
+    assert_eq!(f.counts().await, (2, 0));
+}
+
+#[tokio::test]
+async fn the_hourly_sweep_leaves_a_run_under_recovery_alone() {
+    let f = lost_children().await;
+    pass(&f).await;
+    f.queue.take_evaluations();
+    hourly(&f).await;
+    assert!(f.queue.take_evaluations().is_empty());
+}
+
+#[tokio::test]
+async fn the_hourly_sweep_leaves_a_live_task_of_an_ended_run_alone() {
+    let f = gave_up().await;
+    let (_, waiting) = candidate_of(&f, "ana@example.com").await;
+    let (_, other) = candidate_of(&f, "bia@example.com").await;
+    execute(
+        &f.app.pool,
+        "INSERT INTO underway.task_queue (name) VALUES ('fit.evaluate_application')
+         ON CONFLICT (name) DO NOTHING",
+    )
+    .await;
+    let organization = f.rescores().await[0].organization_id;
+    execute(
+        &f.app.pool,
+        &format!(
+            "INSERT INTO underway.task (id, task_queue_name, input, state)
+             VALUES (gen_random_uuid(), 'fit.evaluate_application', jsonb_build_object(
+                 'step_input', jsonb_build_object('organization_id', '{organization}'::uuid,
+                 'application_id', '{waiting}'::uuid)), 'pending')"
+        ),
+    )
+    .await;
+    hourly(&f).await;
+    assert_eq!(applications(&f.queue.take_evaluations()), [other]);
+}
+
+/// A paid call that failed is left to staff.
+#[tokio::test]
+async fn the_hourly_sweep_leaves_a_recorded_failure_of_an_ended_run_alone() {
+    let f = gave_up().await;
+    let (candidate, failed) = candidate_of(&f, "ana@example.com").await;
+    let (_, other) = candidate_of(&f, "bia@example.com").await;
+    execute(
+        &f.app.pool,
+        &format!("DELETE FROM candidate_skill_embeddings WHERE candidate_id = '{candidate}'"),
+    )
+    .await;
+    f.fake
+        .script_embed_failure(LlmError::ProviderRejected { status: 400 });
+    let run = f.rescores().await[0];
+    f.jobs
+        .evaluate(evaluation(&f, &run, failed))
+        .await
+        .expect("the job");
+    hourly(&f).await;
+    assert_eq!(applications(&f.queue.take_evaluations()), [other]);
+}

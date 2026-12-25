@@ -1,4 +1,4 @@
-import { QueryClient, QueryObserver } from "@tanstack/react-query";
+import { InfiniteQueryObserver, QueryClient, QueryObserver } from "@tanstack/react-query";
 
 import { describe, expect, it } from "vitest";
 
@@ -25,8 +25,10 @@ import {
   PORTAL_ME_QUERY_KEY,
   type PortalMe,
   PortalSessionReplaced,
+  portalEvaluationsQueryKey,
   recordPortalConsent,
   refreshPhoneOverview,
+  signOutOfPortal,
 } from "./portal";
 
 function problem(type: string, status: number) {
@@ -345,6 +347,61 @@ it("drops the applications list at the end of a session, without reading it agai
     unsubscribe();
     client.clear();
   }
+});
+
+describe("sign-out with reads in flight", () => {
+  /** The older evaluations with one page read and the next one in flight, never answered. */
+  async function readingNextPage() {
+    const client = new QueryClient();
+    const signals: AbortSignal[] = [];
+    const observer = new InfiniteQueryObserver(client, {
+      queryKey: portalEvaluationsQueryKey("shown", "first"),
+      initialPageParam: "first",
+      getNextPageParam: (_page: string, pages: string[]) => `after-${pages.length}`,
+      queryFn: ({ pageParam, signal }) => {
+        signals.push(signal);
+        return signals.length === 2 ? new Promise<string>(() => {}) : Promise.resolve(pageParam as string);
+      },
+      enabled: false,
+      retry: false,
+    });
+    const unsubscribe = observer.subscribe(() => {});
+    await observer.fetchNextPage();
+    void observer.fetchNextPage();
+    const close = () => {
+      unsubscribe();
+      client.clear();
+    };
+    return { client, observer, signals, close };
+  }
+
+  it("cancels them before it ends the session", async () => {
+    const { client, signals, close } = await readingNextPage();
+    let cancelled: boolean | undefined;
+    const api = {
+      DELETE: async () => {
+        cancelled = signals[1]?.aborted;
+      },
+    } as unknown as ApiClient;
+    try {
+      await signOutOfPortal(client, api);
+      expect(cancelled).toBe(true);
+      expect(signals).toHaveLength(2);
+    } finally {
+      close();
+    }
+  });
+
+  it("reads the next page again when the sign-out fails", async () => {
+    const { client, observer, close } = await readingNextPage();
+    const api = { DELETE: () => Promise.reject(new Error("offline")) } as unknown as ApiClient;
+    try {
+      await expect(signOutOfPortal(client, api)).rejects.toThrow("offline");
+      await expect.poll(() => observer.getCurrentResult().data?.pages).toEqual(["first", "after-1"]);
+    } finally {
+      close();
+    }
+  });
 });
 
 describe("a consent decision written into the overview", () => {
