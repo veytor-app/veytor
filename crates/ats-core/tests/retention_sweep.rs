@@ -15,6 +15,7 @@ use ats_core::privacy::erasure::{ErasureStatus, Requester};
 use ats_core::privacy::jobs::{self, DELETE_OBJECTS_JOB};
 use ats_core::privacy::registry::CandidateRef;
 use ats_core::privacy::sweep::{self, SweepReport};
+use ats_core::queue::PURGE_AI_DERIVED_QUEUE;
 use ats_core::repo;
 use ats_core::storage::ObjectStore;
 use ats_core::testing::ai_feature::append_consent;
@@ -160,6 +161,67 @@ async fn erase(
         .unwrap();
     tx.commit().await.unwrap();
     receipt
+}
+
+/// Resume matching spec §7.11: expiry purges like a withdrawal. Only the `ai_scoring` expiry
+/// queues the purge, with the five tries of the purge queue, and only once.
+#[tokio::test]
+async fn an_expired_ai_scoring_grant_queues_the_purge_of_ai_derived_data() {
+    let (_db, pool, root) = database().await;
+    let world = World::new(&pool, "expiry-purge", root).await;
+    let t0 = start();
+    let far = t0 + days(3650);
+    let scored = plain_candidate(&world, world.eu, t0, far).await;
+    let pooled = plain_candidate(&world, world.eu, t0, far).await;
+    grant(&world, world.eu, pooled, t0, t0 + days(30)).await;
+    append_consent(
+        &pool,
+        world.org,
+        world.eu,
+        scored,
+        Purpose::AiScoring,
+        ConsentAction::Granted,
+        1,
+        Some(t0 + days(30)),
+        t0,
+    )
+    .await;
+    let queued = || async {
+        sqlx::query_as::<_, (String, i32)>(
+            "SELECT input -> 'step_input' ->> 'candidate_id', (retry_policy).max_attempts
+             FROM underway.task WHERE task_queue_name = $1",
+        )
+        .bind(PURGE_AI_DERIVED_QUEUE)
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+    };
+
+    sweep_at(&world, t0 + days(29)).await;
+    assert!(queued().await.is_empty());
+    // A sweep that rolls back enqueues nothing: the commit is refused.
+    for statement in [
+        "CREATE FUNCTION refuse_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN RAISE EXCEPTION 'refused'; END $$",
+        "CREATE CONSTRAINT TRIGGER refuse_commit AFTER INSERT ON privacy_consents
+         DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION refuse_commit()",
+    ] {
+        sqlx::query(statement).execute(&pool).await.unwrap();
+    }
+    assert!(
+        sweep::sweep_organization(&world.erasure, world.org, t0 + days(31))
+            .await
+            .is_err()
+    );
+    assert!(queued().await.is_empty());
+    sqlx::query("DROP TRIGGER refuse_commit ON privacy_consents")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(sweep_at(&world, t0 + days(31)).await.expired_grants, 2);
+    assert_eq!(queued().await, vec![(scored.as_uuid().to_string(), 5)]);
+    sweep_at(&world, t0 + days(31)).await;
+    assert_eq!(queued().await.len(), 1);
 }
 
 /// AC 6, consent expiry: an `expired` row only for a grant past its `expires_at` that is still

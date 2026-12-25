@@ -2661,6 +2661,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "fit_explanations": [],
 <   "format": "talvoro.candidate-export",
 <   "generated_at": "<timestamp>",
+<   "inbound_email_receipts": [],
 <   "offers": [],
 <   "offers_status": "complete",
 <   "omitted": [],
@@ -2740,6 +2741,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "fit_explanations": [],
 <   "format": "talvoro.candidate-export",
 <   "generated_at": "<timestamp>",
+<   "inbound_email_receipts": [],
 <   "offers": [],
 <   "offers_status": "complete",
 <   "omitted": [],
@@ -3009,6 +3011,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <       "role": "recruiter"
 <     },
 <     "id": "<id-53>",
+<     "inbound_email_relay": false,
 <     "last_used_at": null,
 <     "name": "Edition parity",
 <     "revoked_at": null
@@ -3038,6 +3041,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <       "role": "admin"
 <     },
 <     "id": "<id-54>",
+<     "inbound_email_relay": false,
 <     "last_used_at": null,
 <     "name": "Parity admin key",
 <     "revoked_at": null
@@ -3713,11 +3717,13 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "intake": null,
 <   "job_id": "<id-56>",
 <   "masked_fields": [],
+<   "resume_document_id": null,
 <   "revision": 0,
 <   "scorecards": {
 <     "requested": 0,
 <     "submitted": 0
 <   },
+<   "source": "staff",
 <   "stage_entered_at": "<timestamp>",
 <   "stage_id": "<id-61>",
 <   "unconfirmed": false
@@ -3888,11 +3894,13 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "intake": null,
 <   "job_id": "<id-56>",
 <   "masked_fields": [],
+<   "resume_document_id": null,
 <   "revision": 1,
 <   "scorecards": {
 <     "requested": 0,
 <     "submitted": 0
 <   },
+<   "source": "staff",
 <   "stage_entered_at": "<timestamp>",
 <   "stage_id": "<id-62>",
 <   "unconfirmed": false
@@ -5768,11 +5776,13 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "intake": null,
 <   "job_id": "<id-86>",
 <   "masked_fields": [],
+<   "resume_document_id": null,
 <   "revision": 0,
 <   "scorecards": {
 <     "requested": 0,
 <     "submitted": 0
 <   },
+<   "source": "staff",
 <   "stage_entered_at": "<timestamp>",
 <   "stage_id": "<id-96>",
 <   "unconfirmed": false

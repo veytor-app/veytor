@@ -10,6 +10,7 @@ import type { Page } from "@playwright/test";
 
 import { type AppDriver, expect, test } from "./support/app-test";
 import { holdRequest } from "./support/held-request";
+import { actOffline } from "./support/offline";
 import { openJob } from "./support/pipeline-job";
 import { MEMBER_PASSWORD, OwnerApi, signInAs } from "./support/team-api";
 import { randomUUID } from "node:crypto";
@@ -80,6 +81,9 @@ test("a recruiter creates an MCP key and runs the job tools in the playground", 
       await expect(page.getByTestId("field-mcp-key-password-error")).toHaveText(
         app.t("settings.mcp.keys.errors.wrongPassword"),
       );
+      const createKey = () => page.getByTestId("mcp-key-create-submit").click();
+      await page.getByTestId("mcp-key-password").fill(MEMBER_PASSWORD);
+      await actOffline(page, createKey, page.getByTestId("mcp-key-form-error"), app.t("errors.notSent"));
       await page.getByTestId("mcp-key-password").fill(MEMBER_PASSWORD);
       await page.getByTestId("mcp-key-create-submit").click();
       await expect(page.getByTestId("mcp-key-created-value")).toHaveValue(REDACTED_KEY);
@@ -95,6 +99,20 @@ test("a recruiter creates an MCP key and runs the job tools in the playground", 
       await expect(page.getByTestId("mcp-result")).toContainText("Pipeline test role");
       await expect(page.getByTestId("mcp-rpc-request")).toContainText("tools/call");
       await expect(page.getByTestId("mcp-rpc-response")).toContainText('"jsonrpc": "2.0"');
+    });
+
+    await test.step("a lost call stays unknown through a refusal and an offline attempt", async () => {
+      const url = new URL("mcp", app.monitor.apiBase).toString();
+      const error = page.getByTestId("mcp-run-error");
+      app.monitor.expectFailedRequest(url);
+      await page.route(url, (route) => route.abort("connectionreset"), { times: 1 });
+      await runTool(app, false);
+      await expect(error).toHaveText(app.t("settings.mcp.playground.runFailed"));
+      app.monitor.expectErrorResponse({ url, status: 429 });
+      await page.route(url, (route) => route.fulfill({ status: 429, json: { status: 429 } }), { times: 1 });
+      await runTool(app, false);
+      await expect(error).not.toHaveText(app.t("settings.mcp.playground.runFailed"));
+      await actOffline(page, () => runTool(app, false), error, app.t("settings.mcp.playground.runFailed"));
     });
 
     const title = `Playground role ${randomUUID().slice(0, 8)}`;

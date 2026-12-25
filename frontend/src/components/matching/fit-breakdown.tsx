@@ -14,6 +14,7 @@ import { evaluateFit, FIT_POLL_MS, type FitEvaluation, fitKey, fitQuery, WEIGHT_
 import { pipelineKey } from "@/lib/pipeline/api";
 
 import { FitBadge, MicroBar } from "./fit-badge";
+import { FitExplanation } from "./fit-explanation";
 
 const SUBSCORES = {
   overall_skill: "overall_skill_sim",
@@ -30,38 +31,52 @@ const answerOf = (fit: FitEvaluation | undefined) => fit && `${fit.status}|${fit
 /** The fit of one application in its drawer (spec §9 S5 AC 6). */
 export function FitBreakdown({
   unit,
+  candidateId,
   applicationId,
   canManage,
+  canReadCandidate,
 }: {
   unit: string;
+  candidateId: string;
   applicationId: string;
   canManage: boolean;
+  canReadCandidate: boolean;
 }) {
   const { t } = useTranslation();
   const client = useQueryClient();
   const fit = useQuery(fitQuery(unit, applicationId));
   const answer = answerOf(fit.data);
+  // A board refresh resets the fit before it reads it again, and a read can fail. The last
+  // explanation stays mounted, hidden, so a resume opened from a citation stays open. A refused read
+  // removes it: this viewer may no longer see it.
+  const refused = isApiError(fit.error) && [401, 403, 404].includes(fit.error.status);
+  const [last, setLast] = useState(fit.data);
+  const latest = refused ? undefined : fit.isError ? last : (fit.data ?? last);
+  if (latest !== last) setLast(latest);
+  const cited = refused ? undefined : (fit.data ?? last);
   // The answer at the time of "Score again". The request only enqueues, so the drawer reads until it changes.
   const [requestedFrom, setRequestedFrom] = useState<string | null>(null);
   const awaiting = requestedFrom !== null && answer === requestedFrom;
+  // Outside the effect: a board poll resets the fit, which restarts the effect but not the count.
+  const requestedReads = useRef(0);
   const evaluate = useMutation({
     mutationFn: () => evaluateFit(unit, applicationId),
     onSuccess: () => {
+      requestedReads.current = 0;
       setRequestedFrom(answer ?? null);
       return client.invalidateQueries({ queryKey: pipelineKey(unit) });
     },
   });
 
   // Automatic reads go through `refreshActive`, which marks them so they never extend the session.
-  const pending = fit.data?.status === "pending";
+  // The explanation is written after the score, so it can still be pending on a scored fit.
+  const pending = fit.data?.status === "pending" || fit.data?.explanation?.status === "pending";
   useEffect(() => {
     if (!pending && !awaiting) return;
-    let reads = 0;
     const timer = setInterval(() => {
       const key = fitKey(unit, applicationId);
       if (client.isFetching({ queryKey: key })) return;
-      reads += 1;
-      if (awaiting && reads >= REQUESTED_READS) setRequestedFrom(null);
+      if (awaiting && ++requestedReads.current >= REQUESTED_READS) setRequestedFrom(null);
       void refreshActive(client, key).catch(() => undefined);
     }, FIT_POLL_MS);
     return () => clearInterval(timer);
@@ -125,6 +140,17 @@ export function FitBreakdown({
       ) : (
         <Breakdown fit={fit.data} />
       )}
+      {cited?.explanation ? (
+        <div hidden={!fit.data || fit.isError}>
+          <FitExplanation
+            unit={unit}
+            candidateId={candidateId}
+            fit={cited}
+            explanation={cited.explanation}
+            canReadResume={canReadCandidate}
+          />
+        </div>
+      ) : null}
     </section>
   );
 }

@@ -37,7 +37,13 @@ export function backgroundHeaders({ client, queryKey }: { client: QueryClient; q
   return meta === automatic || meta === nextPage ? { headers: { "X-Talvoro-Background": "1" } } : {};
 }
 
-export function refreshActive(client: QueryClient, queryKey: QueryKey, clear = false) {
+export function refreshActive(
+  client: QueryClient,
+  queryKey: QueryKey,
+  clear = false,
+  /** A failure it accepts stays with its own query, which shows it, and does not fail the refresh. */
+  ignore?: (error: unknown, key: QueryKey) => boolean,
+) {
   client.removeQueries({ type: "inactive", queryKey });
   return Promise.all(
     client
@@ -48,9 +54,23 @@ export function refreshActive(client: QueryClient, queryKey: QueryKey, clear = f
         // cancelRefetch alone joins a pending first GET with no cached data.
         if (clear) query.reset();
         else if (query.state.data === undefined) void query.cancel({ silent: true });
-        return query.fetch(undefined, { meta: automatic, cancelRefetch: true });
+        return query.fetch(undefined, { meta: automatic, cancelRefetch: true }).catch((error: unknown) => {
+          if (!ignore?.(error, query.queryKey)) throw error;
+        });
       }),
   );
+}
+
+/**
+ * Starts the first read of a view that nobody asked for, such as the one the app moves to when
+ * access to the shown one is lost. The view's observer joins this read instead of sending its own.
+ */
+export function readInBackground<T, E, D, K extends QueryKey>(
+  client: QueryClient,
+  options: FetchQueryOptions<T, E, D, K>,
+) {
+  const query = client.getQueryCache().build(client, options);
+  void query.fetch(undefined, { meta: automatic }).catch(() => undefined);
 }
 
 // Keyed by the fetch in flight, so a read that replaces it can still be followed up.

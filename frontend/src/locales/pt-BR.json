@@ -278,6 +278,7 @@
     "settingsLicense": "Licença",
     "settingsMcp": "MCP e webhooks",
     "referrals": "Indicações",
+    "analytics": "Indicadores",
     "offers": "Ofertas"
   },
   "shell": {
@@ -759,7 +760,8 @@
         "period": "Período",
         "periodNone": "Escolha um período",
         "description": "Descrição da vaga",
-        "descriptionHint": "Texto simples. Deixe uma linha em branco entre parágrafos e comece uma linha com hífen e espaço para um item de lista."
+        "descriptionHint": "Texto simples. Deixe uma linha em branco entre parágrafos e comece uma linha com hífen e espaço para um item de lista.",
+        "postalCode": "CEP ou código postal"
       },
       "openings": {
         "targetStartDate": "Posição {{number}}: data de início prevista",
@@ -1024,7 +1026,8 @@
           "talent_rediscovery": "Redescoberta de talentos",
           "career_site": "Site de carreiras",
           "job_board": "Portal de vagas",
-          "referral": "Indicação"
+          "referral": "Indicação",
+          "email": "E-mail"
         },
         "kinds": {
           "initial": "Primeiro envio",
@@ -1118,7 +1121,86 @@
         "none": "Nenhum"
       },
       "consent": "Consentimento de IA",
-      "consentShort": "Consent. IA"
+      "consentShort": "Consent. IA",
+      "explanation": {
+        "title": "Explicação",
+        "pending": "Escrevendo a explicação. Isso pode levar um momento.",
+        "failed": "Não foi possível escrever a explicação.",
+        "empty": "A explicação não tem critérios.",
+        "dimensions": {
+          "skill_relevance": "Relevância de competências",
+          "experience_relevance": "Relevância da experiência"
+        },
+        "polarity": {
+          "supporting": "Favorável",
+          "contradicting": "Contrário",
+          "missing": "Ausente",
+          "unverified": "Não verificado"
+        },
+        "masked": "A afirmação está oculta para o seu perfil.",
+        "notFound": "Não encontrado no currículo",
+        "cite": "Mostrar no currículo, página {{page}}: {{criterion}}",
+        "source": "Escrito por IA:"
+      },
+      "pageTitle": "Aderência",
+      "title": "Aderência",
+      "description": "Candidaturas ordenadas pela nota de aderência. O quadro do funil mantém a própria ordem.",
+      "back": "Voltar à vaga",
+      "stage": "Etapa",
+      "allStages": "Todas as etapas",
+      "preview": "Prévia. Nada foi salvo.",
+      "pendingCount_one": "{{count}} nota pendente",
+      "pendingCount_other": "{{count}} notas pendentes",
+      "loading": "Carregando resultados",
+      "loadFailed": "Não foi possível carregar os resultados.",
+      "empty": "Nenhuma candidatura com nota.",
+      "notScoredNote": "Estas candidaturas não têm nota. Elas não são classificadas como baixas.",
+      "columns": {
+        "candidate": "Candidato",
+        "stage": "Etapa",
+        "score": "Nota"
+      },
+      "pages": {
+        "label": "Páginas de resultados",
+        "first": "Primeira página",
+        "next": "Próxima página",
+        "nextNotScored": "Mais sem nota"
+      },
+      "levels": {
+        "none": "Não definido",
+        "entry": "Iniciante",
+        "junior": "Júnior",
+        "mid": "Pleno",
+        "senior": "Sênior",
+        "lead": "Liderança"
+      },
+      "settings": {
+        "title": "Configurações de aderência",
+        "loading": "Carregando configurações",
+        "loadFailed": "Não foi possível carregar as configurações.",
+        "readOnly": "Você pode ver estas configurações, mas não alterá-las.",
+        "total": "Soma",
+        "normalize": "Normalizar para 100",
+        "noActiveComponent": "Dê um peso maior que 0 às competências ou defina um nível de senioridade. Caso contrário, nada pode ser pontuado.",
+        "previewNeedsSavedLevel": "Salve para ver a ordem com este nível de senioridade.",
+        "previewNormalized": "Os pesos precisam somar 100 para salvar. Prévia calculada como {{weights}}.",
+        "recency": "Janela de recência (meses)",
+        "recencyRange": "Informe um número inteiro de {{min}} a {{max}}.",
+        "seniority": "Nível de senioridade",
+        "save": "Salvar",
+        "reset": "Redefinir",
+        "saved": "Salvo. As notas estão sendo atualizadas.",
+        "saveFailed": "Não foi possível salvar as configurações."
+      },
+      "help": {
+        "title": "Como a nota funciona",
+        "formula": "A nota é a média ponderada de competências gerais, competências recentes e senioridade, de 0,0 a 5,0 em passos de 0,5. Um componente que não se aplica fica de fora.",
+        "recency": "Uma competência usada dentro da janela de recência vale integralmente nas competências recentes; depois disso, o valor diminui.",
+        "similarity": "Critérios e competências são comparados pelo significado. Similaridade de {{floor}} ou menos não é correspondência; {{ceiling}} ou mais é correspondência total.",
+        "seniority": "A senioridade compara os anos de experiência com o mínimo do nível escolhido. Mais experiência nunca reduz o valor.",
+        "level": "Nível",
+        "minYears": "Anos mínimos"
+      }
     }
   },
   "candidates": {
@@ -1153,7 +1235,8 @@
         "phoneCountry": "Código do país do telefone",
         "phoneCountryHint": "Para números locais, informe o código de país de duas letras. País padrão: {{country}}.",
         "cpf": "CPF",
-        "ssn": "Número de seguridade social (SSN)"
+        "ssn": "Número de seguridade social (SSN)",
+        "postalCode": "CEP ou código postal"
       },
       "submit": "Adicionar candidato",
       "cancel": "Cancelar",
@@ -1191,7 +1274,8 @@
         "retentionUntil": "Mantido até",
         "id": "ID do candidato",
         "linkedin_url": "Perfil do LinkedIn",
-        "tax_id": "Identificação fiscal da pessoa"
+        "tax_id": "Identificação fiscal da pessoa",
+        "postalCode": "CEP ou código postal"
       },
       "consentTitle": "Consentimento",
       "consentDescription": "Só o candidato dá ou retira o consentimento, no portal de privacidade.",
@@ -1409,7 +1493,48 @@
           "description": "Seu perfil de acesso não permite ver o perfil extraído."
         },
         "consent": "Consentimento de IA"
-      }
+      },
+      "others": "Esta candidatura não tem currículo próprio. Estes são os outros currículos da pessoa.",
+      "choice": "Currículo desta candidatura",
+      "choosePlaceholder": "Escolha um currículo",
+      "unread": "Este currículo ainda não foi lido.",
+      "selectIneligible": "Este arquivo não pode ser o currículo desta candidatura: ele não foi confirmado ou chegou por um endereço que a pessoa não usa mais.",
+      "selectFailed": "O currículo não foi alterado. Tente novamente."
+    },
+    "documentReview": {
+      "waiting": "Aguardando revisão",
+      "channel": "Recebido por",
+      "channels": {
+        "staff_upload": "Envio da equipe",
+        "api_upload": "Envio por API",
+        "fast_apply": "Formulário de candidatura",
+        "inbound_email": "E-mail"
+      },
+      "postedBy": "Enviado por",
+      "posters": {
+        "user": "Pessoa da equipe",
+        "api_key": "Chave de API"
+      },
+      "sender": "Remetente",
+      "authenticated": "Autenticado pelo relay de e-mail (DMARC aprovado):",
+      "notAuthenticated": "Não autenticado. Nenhum relay de e-mail confirmou esta mensagem.",
+      "job": "Vaga solicitada",
+      "createsApplication": "Ao aceitar, a candidatura para esta vaga é criada, ou o arquivo é adicionado à que já existe.",
+      "needsApplications": "Aceitar criaria uma candidatura, por isso também é preciso ter permissão para gerenciar candidaturas.",
+      "accept": "Aceitar",
+      "acceptAndApply": "Aceitar e criar candidatura",
+      "reject": "Recusar",
+      "rejectDialog": {
+        "title": "Recusar este documento?",
+        "description": "O arquivo é excluído e nenhuma candidatura é criada. Não é possível desfazer.",
+        "cancel": "Cancelar",
+        "confirm": "Recusar e excluir"
+      },
+      "jobClosed": "Não aceito: a vaga não está aberta. O documento continua aqui; você pode recusá-lo.",
+      "pipelineNotReady": "Não aceito: o processo da vaga não tem etapa ativa. Adicione uma e aceite novamente.",
+      "alreadyReviewed": "Este documento já foi revisado.",
+      "forbidden": "Você não tem permissão para esta decisão.",
+      "failed": "A decisão não foi salva. Tente novamente."
     }
   },
   "pipeline": {
@@ -2617,6 +2742,7 @@
     }
   },
   "errors": {
+    "notSent": "Você está offline, por isso nada foi enviado. Tente novamente quando estiver online.",
     "notFound": {
       "title": "Página não encontrada",
       "description": "Esta página não existe ou foi movida.",
@@ -2848,6 +2974,9 @@
         "start_date_required": "Informe a data de início.",
         "term_missing_from_letter": "A carta não mostra uma das condições da oferta. Adicione o campo automático correspondente.",
         "unknown_placeholder": "A carta tem um campo automático desconhecido."
+      },
+      "postal_code": {
+        "invalid": "Informe um código postal válido."
       }
     }
   },
@@ -3121,7 +3250,8 @@
       "submit": "Enviar solicitação",
       "submitting": "Enviando…",
       "checkRequests": "Conferir as suas solicitações",
-      "sendAgain": "Enviar de novo"
+      "sendAgain": "Enviar de novo",
+      "applicationEvaluation": "A avaliação da sua candidatura"
     },
     "requestPage": {
       "title": "Sua solicitação",
@@ -3223,6 +3353,31 @@
         "description": "Remova os seus dados pessoais desta organização. Explicamos o que é removido e o que é mantido, e pedimos a sua confirmação, antes de qualquer ação.",
         "action": "Ver a exclusão"
       }
+    },
+    "applications": {
+      "title": "Suas candidaturas",
+      "description": "Suas candidaturas e, quando a organização mostra, o que a IA encontrou no seu currículo para os critérios de cada vaga. A IA nunca decide sozinha.",
+      "phoneDescription": "As vagas a que você se candidatou.",
+      "loading": "Carregando suas candidaturas",
+      "loadFailed": "Não foi possível carregar suas candidaturas.",
+      "empty": "Nenhuma candidatura sua está registrada aqui.",
+      "signInByEmail": "Suas candidaturas aparecem depois que você entra por um link enviado por e-mail.",
+      "partial": "Uma avaliação por IA não é exibida porque vem de um documento enviado com um e-mail ou telefone que você não usa mais.",
+      "evaluationTitle": "Avaliação por IA",
+      "evaluatedOn": "Avaliado em",
+      "quote": "Do seu currículo",
+      "requestReview": "Pedir revisão humana",
+      "reviewRequest": "Pedido de revisão humana",
+      "dimensions": {
+        "skill_relevance": "Habilidades",
+        "experience_relevance": "Experiência"
+      },
+      "polarities": {
+        "supporting": "Atende a este critério",
+        "contradicting": "Pesa contra este critério",
+        "missing": "Não aparece no seu currículo",
+        "unverified": "Não encontrado no currículo"
+      }
     }
   },
   "referrals": {
@@ -3247,6 +3402,137 @@
     "empty": {
       "title": "Nenhum link de indicação ainda",
       "description": "Abra uma vaga publicada e escolha Obter link de indicação."
+    }
+  },
+  "analytics": {
+    "description": "Como a contratação está no período e as candidaturas por trás de cada número.",
+    "dashboards": "Painéis",
+    "tabs": {
+      "executive": "Executivo",
+      "jobs_funnel": "Vagas e funil",
+      "sourcing": "Atração",
+      "talent_privacy": "Banco de talentos e privacidade"
+    },
+    "period": "Período",
+    "days": "{{days}} dias",
+    "custom": "Intervalo personalizado",
+    "from": "De",
+    "to": "Até",
+    "apply": "Aplicar",
+    "unlistedJob": "Vaga selecionada (fora desta lista)",
+    "periodProblem": {
+      "incomplete": "Informe as duas datas.",
+      "order": "A data final não pode ser anterior à inicial.",
+      "outOfRange": "Escolha datas entre 2000 e hoje.",
+      "tooLong": "Escolha no máximo 366 dias."
+    },
+    "allUnits": "Todas as unidades de negócio",
+    "unitCount_one": "{{count}} unidade de negócio",
+    "unitCount_other": "{{count}} unidades de negócio",
+    "organizationWide": "Abrange toda a organização.",
+    "job": "Vaga",
+    "allJobs": "Todas as vagas",
+    "updatedAt": "Atualizado em",
+    "stale": "A última atualização falhou. Estes números não estão atualizados.",
+    "loading": "Carregando painel",
+    "loadFailed": "Não foi possível carregar o painel.",
+    "listFailed": "Não foi possível carregar a lista.",
+    "retry": "Tentar novamente",
+    "clearFilters": "Limpar filtros de vaga e unidade",
+    "noValue": "Sem dados neste período",
+    "ratio": "{{numerator}} de {{denominator}}",
+    "backlogWarning": "Este valor deveria ser zero. Verifique se as tarefas em segundo plano estão em execução.",
+    "median": "Mediana",
+    "mean": "Média",
+    "sample": "Contabilizados",
+    "showTable": "Mostrar como tabela",
+    "showChart": "Mostrar como gráfico",
+    "passthrough": "Avançaram para a próxima etapa",
+    "stage": "Etapa",
+    "openList": "{{column}} em {{row}}: {{count}}. Mostrar a lista.",
+    "emptyRows": "Nada para mostrar neste período.",
+    "week": "Semana de",
+    "weekValue": "Semana de {{week}}: {{value}}",
+    "partialWeekValue": "Semana de {{week}} (parcial): {{value}}",
+    "partial": "parcial",
+    "partialNote": "Uma barra tracejada é uma semana apenas em parte dentro do período.",
+    "peak": "Maior semana: {{value}}",
+    "close": "Fechar",
+    "total": "Candidaturas:",
+    "emptyList": "Nenhuma candidatura.",
+    "loadMore": "Carregar mais",
+    "measureGroup": "Quais candidaturas",
+    "measures": {
+      "reached": "Chegaram",
+      "moved_on": "Avançaram",
+      "did_not_move_on": "Não avançaram",
+      "applications": "Candidaturas",
+      "reached_interview": "Chegaram à entrevista",
+      "hires": "Contratações"
+    },
+    "widgets": {
+      "open_jobs": "Vagas abertas",
+      "applications_received": "Candidaturas recebidas",
+      "hires": "Contratações",
+      "time_to_hire": "Tempo até a contratação",
+      "time_to_fill": "Tempo de preenchimento",
+      "funnel": "Funil de contratação",
+      "applications_per_week": "Candidaturas por semana",
+      "hires_per_week": "Contratações por semana",
+      "jobs": "Vagas",
+      "sources": "Origens",
+      "hires_by_source": "Contratações por origem",
+      "talent_pool_size": "Banco de talentos",
+      "consents": "Consentimentos",
+      "privacy_requests": "Solicitações de privacidade",
+      "legal_holds": "Exclusões em retenção legal",
+      "anonymized": "Candidatos anonimizados",
+      "retention_backlog": "Após o prazo de retenção",
+      "object_deletion_backlog": "Arquivos aguardando exclusão"
+    },
+    "columns": {
+      "job": "Vaga",
+      "source": "Origem",
+      "purpose": "Finalidade",
+      "request": "Solicitação",
+      "status": "Situação",
+      "applications": "Candidaturas",
+      "reached": "Chegaram",
+      "reached_interview": "Chegaram à entrevista",
+      "passthrough_to_interview": "Chegaram à entrevista (%)",
+      "hires": "Contratações",
+      "conversion_rate": "Conversão",
+      "share_of_hires": "Participação nas contratações",
+      "time_to_fill": "Tempo de preenchimento (mediana)",
+      "open_openings": "Posições abertas",
+      "active": "Ativos",
+      "granted": "Concedidos",
+      "withdrawn": "Retirados",
+      "expired": "Expirados",
+      "opened": "Abertas",
+      "completed": "Concluídas",
+      "open": "Em aberto",
+      "overdue": "Atrasadas",
+      "on_time_rate": "No prazo"
+    },
+    "sources": {
+      "staff": "Adicionada pela equipe",
+      "career_site": "Site de carreiras",
+      "job_board": "Portal de vagas",
+      "referral": "Indicação",
+      "email": "E-mail",
+      "talent_rediscovery": "Redescoberta de talentos"
+    },
+    "purposes": {
+      "ai_scoring": "Avaliação por IA",
+      "interview_recording": "Gravação de entrevista",
+      "talent_pool": "Banco de talentos"
+    },
+    "requestKinds": {
+      "export": "Exportação de dados",
+      "erasure": "Exclusão",
+      "human_review": "Revisão humana",
+      "dispute": "Contestação"
     }
   },
   "offers": {

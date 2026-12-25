@@ -15,6 +15,7 @@ use axum::http::HeaderMap;
 use axum::http::header::{CACHE_CONTROL, CONTENT_DISPOSITION};
 use axum::response::IntoResponse;
 use axum::{Extension, Json};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use utoipa::ToSchema;
 
@@ -24,7 +25,9 @@ use crate::auth::portal::PortalSession;
 use crate::auth::scope::BusinessUnitScope;
 use crate::error::{ApiError, FieldError, ProblemDetails};
 use crate::request_id::RequestId;
-use crate::resume_matching_contract::{ExplanationItem, FitTierName, ParsedProfile, ResumeWarning};
+use crate::resume_matching_contract::{
+    ExplanationItem, FitTierName, ParsedProfile, ResumeWarning, SenderAuthentication,
+};
 use crate::routes::ai_audit_logs::WeightsBody;
 use crate::routes::auth::trace_id;
 use crate::routes::portal::PortalController;
@@ -55,6 +58,7 @@ pub struct CandidateExport {
     pub offers_note: Option<String>,
     pub screenings: Vec<ExportScreening>,
     pub resume_parses: Vec<ExportResumeParse>,
+    pub inbound_email_receipts: Vec<ExportInboundEmail>,
     /// The match scores of the candidate's applications.
     pub application_fit_evaluations: Vec<ExportFitEvaluation>,
     /// The explanations of those match scores.
@@ -96,6 +100,25 @@ pub struct ExportResumeParse {
     pub profile: Option<ParsedProfile>,
     pub warnings: Vec<ResumeWarning>,
     pub hidden_text_removed: u32,
+}
+
+/// One mailed-in message stored for the candidate.
+#[derive(ToSchema)]
+pub struct ExportInboundEmail {
+    #[schema(format = "uuid")]
+    pub id: String,
+    /// The job the message's address was for.
+    #[schema(required = true, format = "uuid")]
+    pub job_id: Option<String>,
+    /// Whether this message created the candidate.
+    pub candidate_created: bool,
+    #[schema(format = "date-time")]
+    pub created_at: String,
+    /// What the mail relay reported; null when a person or another key posted the message.
+    #[schema(required = true)]
+    pub sender_authentication: Option<SenderAuthentication>,
+    #[schema(value_type = Vec<String>)]
+    pub document_ids: Vec<uuid::Uuid>,
 }
 
 /// The stored match score of one application. Similarities and factors are per mille.
@@ -217,10 +240,10 @@ pub struct ExportAnswer {
     pub answer: String,
 }
 
-#[derive(ToSchema)]
+#[derive(Clone, Deserialize, Serialize, ToSchema)]
 pub struct ExportOmission {
-    /// `application_submissions`, `resume_parses`, `application_fit_evaluations` or
-    /// `ai_audit_entries`.
+    /// `application_submissions`, `candidate_documents`, `resume_parses`,
+    /// `application_fit_evaluations` or `ai_audit_entries`.
     pub section: String,
     pub count: u64,
     /// `confirmed_under_previous_address`.

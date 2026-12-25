@@ -17,7 +17,8 @@ use crate::api::{ApiProcess, ApiSettings};
 use crate::budgets::Budgets;
 use crate::cpu::Snapshot;
 use crate::report::{Report, Runner, SlowestStatement, Tally, evaluate};
-use crate::scenario::{analytics, pipeline_board};
+use crate::scenario::{analytics, match_ranking, pipeline_board};
+use ats_core::candidates::identity::DigestKeys;
 
 /// The command line of a run.
 #[derive(Debug, Clone)]
@@ -46,12 +47,16 @@ impl Options {
         }
         let scenario = args.next().ok_or("name a scenario")?.clone();
         let mut options = Self {
+            operations: if scenario == match_ranking::NAME {
+                match_ranking::DEFAULT_OPERATIONS
+            } else {
+                pipeline_board::DEFAULT_OPERATIONS
+            },
             scenario,
             api_binary: env("ATS_LOAD_API_BIN").unwrap_or_default(),
             database_url: env("DATABASE_URL").unwrap_or_default(),
             report_path: None,
             summary_path: None,
-            operations: pipeline_board::DEFAULT_OPERATIONS,
             sessions: pipeline_board::DEFAULT_SESSIONS,
             seed: Self::DEFAULT_SEED,
             listen_addr: "127.0.0.1:8181".to_owned(),
@@ -93,22 +98,23 @@ impl Options {
 /// Runs the scenario and returns its report. `Err` is a failure of the harness itself (the API
 /// does not start, the database refuses the seed); a missed budget is a report that did not pass.
 pub async fn run(options: Options) -> Result<Report, String> {
-    let budgets = Budgets::parse(match options.scenario.as_str() {
-        pipeline_board::NAME => pipeline_board::BUDGETS_JSON,
-        analytics::NAME => analytics::BUDGETS_JSON,
+    let (budgets, env): (_, &[(&str, &str)]) = match options.scenario.as_str() {
+        pipeline_board::NAME => (pipeline_board::BUDGETS_JSON, &[]),
+        match_ranking::NAME => (match_ranking::BUDGETS_JSON, &match_ranking::API_ENV),
+        analytics::NAME => (analytics::BUDGETS_JSON, &[]),
         other => return Err(format!("unknown scenario {other}")),
-    })?;
+    };
+    let budgets = Budgets::parse(budgets)?;
     // A key for this run only: nothing it protects outlives the throwaway database.
     let digest_key = {
         let mut bytes = Uuid::new_v4().as_bytes().to_vec();
         bytes.extend_from_slice(Uuid::new_v4().as_bytes());
         base64::engine::general_purpose::STANDARD.encode(bytes)
     };
-    // The analytics run keeps the API's log next to its report: a failed run explains itself.
+    // Every run keeps the API's log next to its report: a failed run explains itself.
     let log_path = options
         .report_path
         .as_deref()
-        .filter(|_| options.scenario == analytics::NAME)
         .map(|report| Path::new(report).with_file_name("api.log"));
     if let Some(path) = &log_path {
         // Each process of the run appends: start from an empty file.
@@ -121,10 +127,13 @@ pub async fn run(options: Options) -> Result<Report, String> {
         listen_addr: &options.listen_addr,
         db_connections: options.db_connections,
         identity_digest_key: &digest_key,
+        env,
         log_path: log_path.as_deref(),
     };
     let mut api = ApiProcess::start(&settings, Duration::from_secs(300))?;
-    let outcome = if options.scenario == analytics::NAME {
+    let outcome = if options.scenario == match_ranking::NAME {
+        measure_ranking(&options, &budgets, &mut api, &settings).await
+    } else if options.scenario == analytics::NAME {
         measure_analytics(&options, &budgets, &mut api, &settings).await
     } else {
         measure(&options, &budgets, &mut api, &settings).await
@@ -140,6 +149,102 @@ pub async fn run(options: Options) -> Result<Report, String> {
             .map_err(|error| format!("cannot write {path}: {error}"))?;
     }
     Ok(report)
+}
+
+/// One phase per operation, each with its own API process and log (scenario README).
+async fn measure_ranking(
+    options: &Options,
+    budgets: &Budgets,
+    api: &mut ApiProcess,
+    settings: &ApiSettings<'_>,
+) -> Result<Report, String> {
+    let connect_options = PgConnectOptions::from_str(&options.database_url)
+        .map_err(|_| "DATABASE_URL is not a PostgreSQL URL".to_owned())?;
+    let mut connection = PgConnection::connect_with(&connect_options)
+        .await
+        .map_err(|error| format!("cannot connect to the database: {error}"))?;
+    // The API stored the check value of this run's key when it started.
+    let pool = sqlx::PgPool::connect_with(connect_options.clone())
+        .await
+        .map_err(|error| format!("cannot connect to the database: {error}"))?;
+    let keys = DigestKeys::load_with(&pool, |name| {
+        (name == "IDENTITY_DIGEST_KEY").then(|| settings.identity_digest_key.to_owned())
+    })
+    .await
+    .map_err(|error| error.to_string())?;
+    match_ranking::seed(&mut connection, &keys).await?;
+    let key = ApiKeyToken::generate();
+    pipeline_board::issue_key(&mut connection, &key).await?;
+    let dataset = match_ranking::Dataset::load(&mut connection).await?;
+    api.stop();
+
+    let share = options.operations / match_ranking::OPERATIONS.len() as u64;
+    let base = format!("http://{}", options.listen_addr);
+    let runner = Runner::detect();
+    let (mut results, mut failures) = (Vec::new(), Vec::new());
+    let mut elapsed = 0.0;
+    let mut cpu = None;
+    for spec in &match_ranking::OPERATIONS {
+        // The save makes every stored score stale, so the scored rows are compared before it.
+        if spec.name == "match_settings_save" {
+            failures.extend(
+                match_ranking::check_states(&pool, &keys, key.expose(), &dataset, true).await?,
+            );
+        }
+        let mut phase = ApiProcess::start(settings, Duration::from_secs(300))?;
+        let before = Snapshot::take(phase.pid());
+        let started = Instant::now();
+        let tally = match_ranking::drive(
+            &dataset,
+            &base,
+            key.expose(),
+            spec.name,
+            options.sessions,
+            share,
+        )
+        .await?;
+        let took = started.elapsed().as_secs_f64();
+        // The report shows the CPU of the slowest phase.
+        let used = Snapshot::take(phase.pid()).since(&before, took, runner.cpus);
+        if took > elapsed {
+            (elapsed, cpu) = (took, Some(used));
+        }
+        let only = Budgets {
+            p95_ms: budgets
+                .p95_ms
+                .iter()
+                .filter(|(name, _)| *name == spec.name)
+                .map(|(name, budget)| (name.clone(), *budget))
+                .collect(),
+            ..budgets.clone()
+        };
+        let (result, failed) = evaluate(std::slice::from_ref(spec), &only, &phase.stop(), &tally);
+        results.extend(result);
+        failures.extend(failed);
+        failures.extend(tally.samples.iter().map(|s| format!("error sample: {s}")));
+    }
+    let mut workers = ApiProcess::start(settings, Duration::from_secs(300))?;
+    match match_ranking::fan_out_finished(&mut connection, dataset.job).await {
+        Ok(took) => eprintln!("fan-out finished after {:.1} s", took.as_secs_f64()),
+        Err(failure) => failures.push(failure),
+    }
+    workers.stop();
+    failures
+        .extend(match_ranking::check_states(&pool, &keys, key.expose(), &dataset, false).await?);
+    Ok(Report {
+        scenario: options.scenario.clone(),
+        runner,
+        seed: options.seed,
+        sessions: options.sessions,
+        operations: options.operations,
+        elapsed_secs: elapsed,
+        results,
+        heap_fetches: Vec::new(),
+        cpu: cpu.ok_or("no phase ran")?,
+        slowest_statement: None,
+        passed: failures.is_empty(),
+        failures,
+    })
 }
 
 async fn measure(

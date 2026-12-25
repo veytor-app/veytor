@@ -13,6 +13,8 @@ import {
   resumeImageQuery,
   resumeParseQuery,
   resumeParsesQuery,
+  reviewDocumentMutation,
+  selectResumeDocumentMutation,
   uploadErrorKey,
   uploadResume,
   uploadResumeMutation,
@@ -148,11 +150,14 @@ describe("resume writes made offline", () => {
   const file = new File(["resume"], "resume.pdf");
 
   it.each([
-    ["an upload", uploadResumeMutation("unit", "candidate"), file],
-    ["Parse again", parseAgainMutation("unit", "candidate"), "document"],
-    ["Download", documentDownloadMutation("unit", "candidate", "document"), undefined],
-  ])("fails %s at once instead of sending it on reconnect", async (_name, options, input) => {
+    ["an upload", uploadResumeMutation("unit", "candidate"), file, 0],
+    ["Parse again", parseAgainMutation("unit", "candidate"), "document", 1],
+    ["Download", documentDownloadMutation("unit", "candidate", "document"), undefined, 1],
+    ["a review decision", reviewDocumentMutation("unit", "candidate", "document"), "accept", 0],
+    ["a resume choice", selectResumeDocumentMutation("unit", "application"), "document", 0],
+  ])("fails %s at once instead of sending it on reconnect", async (_name, options, input, attempts) => {
     const post = vi.spyOn(apiClient, "POST").mockRejectedValue(new TypeError("offline"));
+    const put = vi.spyOn(apiClient, "PUT").mockRejectedValue(new TypeError("offline"));
     const client = new QueryClient();
     client.mount();
     onlineManager.setOnline(false);
@@ -163,7 +168,7 @@ describe("resume writes made offline", () => {
     expect(await sent).toBe("failed");
     onlineManager.setOnline(true);
     await client.resumePausedMutations();
-    expect(post).toHaveBeenCalledTimes(1);
+    expect(post.mock.calls.length + put.mock.calls.length).toBe(attempts);
     client.unmount();
     client.clear();
   });

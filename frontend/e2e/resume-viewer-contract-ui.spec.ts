@@ -8,6 +8,7 @@ import type { AppOptions } from "./support/app-test";
 import { fastApplyIntake, fastApplyFixtureIds as ids } from "./support/fast-apply";
 import { chooseLocale } from "./support/locale";
 import { translate } from "./support/locale-bundles";
+import { actOffline } from "./support/offline";
 import { installPipelineFixture, pipelineFixtureIds as pipeline, pipelineFixture } from "./support/pipeline";
 
 type Schema = components["schemas"];
@@ -60,6 +61,7 @@ const photo = (canDownload: boolean): Schema["CandidateDocumentItem"] => ({
   review_status: "accepted",
   sender_authentication: null,
   posted_by: null,
+  requested_job: null,
   created_at: at,
 });
 
@@ -289,7 +291,12 @@ scenario("the application drawer shows the application's own resume", async ({ p
   await page.route("**/candidates/*/documents", (route) =>
     route.fulfill({ json: { items: documents } satisfies Schema["CandidateDocumentList"] }),
   );
-  await installPipelineFixture(page, pipelineFixture(1));
+  const answer = pipelineFixture(1);
+  await installPipelineFixture(page, async (request) => {
+    const response = await answer(request);
+    if (!new URL(request.url).pathname.endsWith(`/applications/${pipeline.application}`)) return response;
+    return Response.json({ ...(await response.json()), resume_document_id: ids.document });
+  });
   await parses(page, [clean, warned], newerParse);
   // The drawer covers the language menu, so the choice comes first.
   await page.goto(`/jobs/${pipeline.job}/pipeline`);
@@ -436,14 +443,61 @@ scenario(
     await expect(page.getByTestId("resume-latest")).toBeVisible();
     await localize(page, appLocale);
     const before = reads;
-    await page.getByTestId("resume-file").setInputFiles({
-      name: "resume.pdf",
-      mimeType: "application/pdf",
-      buffer: Buffer.from("%PDF-1.4"),
-    });
+    const upload = () =>
+      page.getByTestId("resume-file").setInputFiles({
+        name: "resume.pdf",
+        mimeType: "application/pdf",
+        buffer: Buffer.from("%PDF-1.4"),
+      });
+    const failure = page.getByTestId("resume-upload-error");
+    await actOffline(page, upload, failure, translate(appLocale, "errors.notSent"));
+    await upload();
     await expect(page.getByTestId("resume-upload-error")).toHaveText(
       translate(appLocale, "candidates.resume.upload.unknownOutcome"),
     );
     await expect.poll(() => reads).toBeGreaterThan(before);
+    // A later offline attempt settles nothing about the lost one.
+    await actOffline(page, upload, failure, translate(appLocale, "candidates.resume.upload.unknownOutcome"));
   },
 );
+
+scenario("a reload of the open drawer reads the documents as background only", async ({ page }) => {
+  await staff(page, pipeline.businessUnit, true);
+  // Recorded where the app calls `fetch`: whether a read that a later one aborts still reaches
+  // the network is a race, so counting requests would pass by chance.
+  await page.addInitScript(() => {
+    const send = window.fetch;
+    const reads: (string | null)[] = [];
+    Object.assign(window, { documentReads: reads });
+    window.fetch = (input, init) => {
+      if (input instanceof Request && new URL(input.url).pathname.endsWith("/documents")) {
+        reads.push(input.headers.get("x-talvoro-background"));
+      }
+      return send(input, init);
+    };
+  });
+  const reads = () => page.evaluate(() => (window as unknown as { documentReads: (string | null)[] }).documentReads);
+  let applications = 0;
+  const answer = pipelineFixture(1);
+  await installPipelineFixture(page, async (request) => {
+    const response = await answer(request);
+    if (!new URL(request.url).pathname.endsWith(`/applications/${pipeline.application}`)) return response;
+    applications += 1;
+    const intake: Schema["ApplicationIntake"] = fastApplyIntake;
+    return Response.json({ ...(await response.json()), intake });
+  });
+  await page.clock.install();
+  await page.goto(`/jobs/${pipeline.job}/pipeline?application=${pipeline.application}`);
+  const download = page.getByTestId("application-intake").getByTestId(`document-download-${ids.document}`);
+  await expect(download).toBeVisible();
+  // The fixture ends the event stream, so the poll loads the application again, with no event.
+  // One jump past 30 seconds runs that poll once, when the documents are already stale.
+  const opened = (await reads()).length;
+  const before = applications;
+  await page.clock.fastForward(31_000);
+  await expect.poll(() => applications).toBeGreaterThan(before);
+  // The resume section reads again after the reload, so any read on mount comes before this one.
+  await expect.poll(async () => (await reads()).slice(opened)).toContain("1");
+  await expect(download).toBeVisible();
+  expect((await reads()).slice(1).filter((header) => header !== "1")).toEqual([]);
+});

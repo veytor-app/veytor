@@ -683,7 +683,7 @@ Depends on: S2, ATS-001 S6 (merged), ADR 0004 (merged).
 
 Depends on: S3, ATS-001 S7 (the fragment-token page pattern).
 
-1. `/privacy/{organization_slug}` asks for an email and always shows the same confirmation; `/privacy/{organization_slug}/open#token=…` reads the token from the fragment and signs in; an invalid link shows a translated message with the request form.
+1. `/privacy/{organization_slug}` asks for an email and always shows the same confirmation for every request that was made (when the browser is already offline, the page says that nothing was sent, whatever the email); `/privacy/{organization_slug}/open#token=…` reads the token from the fragment and signs in; an invalid link shows a translated message with the request form.
 2. The portal home (`data-testid="privacy-portal"`) shows the controller, the privacy notice, and one card per purpose with its notice, status, and a grant or withdraw action; a receipt view per consent.
 3. Portal pages use the auth layout, not the app shell, and follow the design tokens.
 4. Playwright E2E (`frontend/e2e/privacy-portal-consent.spec.ts`), with the magic link read from Mailpit: request a link, open it, grant `ai_scoring`, see the receipt, withdraw it, sign out; in `en-US` and `pt-BR`, Light and Dark.

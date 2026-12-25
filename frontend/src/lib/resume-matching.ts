@@ -5,6 +5,8 @@
  */
 import { focusManager, mutationOptions, type QueryClient, type QueryKey, queryOptions } from "@tanstack/react-query";
 
+import { assertOnline, isNotSent, onlineWrites } from "@/lib/not-sent";
+
 import { ApiError, apiClient, isApiError } from "./api-client";
 import type { components } from "./api-types.gen";
 import { backgroundHeaders, liveReads, refreshActive } from "./background-reads";
@@ -138,10 +140,16 @@ export function parseAgain(unit: string, candidate: string, document: string) {
 
 // `always`: a write made offline fails at once. A paused one would be sent on reconnect, maybe after
 // the page was left, and start a parse that nobody asked for any more.
-export function uploadResumeMutation(unit: string, candidate: string, application?: string) {
+export function uploadResumeMutation(
+  unit: string,
+  candidate: string,
+  application?: string,
+  // A caller that keeps this keeps a lost upload unknown through a later offline attempt.
+  write = onlineWrites(isCandidateWriteOutcomeUnknown),
+) {
   return mutationOptions({
     networkMode: "always",
-    mutationFn: (file: File) => uploadResume(unit, candidate, file, application),
+    mutationFn: (file: File) => write(() => uploadResume(unit, candidate, file, application)),
   });
 }
 
@@ -153,6 +161,7 @@ export function parseAgainMutation(unit: string, candidate: string) {
 }
 
 export function uploadErrorKey(error: unknown) {
+  if (isNotSent(error)) return "errors.notSent";
   if (!isApiError(error)) return "candidates.resume.upload.failed";
   // The file may be stored: a second upload would store and parse it again.
   if (isCandidateWriteOutcomeUnknown(error)) return "candidates.resume.upload.unknownOutcome";
@@ -160,4 +169,50 @@ export function uploadErrorKey(error: unknown) {
   if (error.type.endsWith(":unsupported-file")) return "candidates.resume.upload.unsupported";
   if (error.status === 410) return "candidates.resume.upload.anonymized";
   return "candidates.resume.upload.failed";
+}
+
+export type ReviewDecision = components["schemas"]["DocumentReviewDecision"];
+
+/** A staff member's decision on a document that waits for review (spec §7.1). */
+export function reviewDocumentMutation(unit: string, candidate: string, document: string) {
+  return mutationOptions({
+    networkMode: "always",
+    mutationFn: async (decision: ReviewDecision) => {
+      assertOnline();
+      await apiClient.POST(
+        "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents/{document_id}/review",
+        { params: { path: { ...candidatePath(unit, candidate), document_id: document } }, body: { decision } },
+      );
+      return decision;
+    },
+  });
+}
+
+export function selectResumeDocumentMutation(unit: string, application: string) {
+  return mutationOptions({
+    networkMode: "always",
+    mutationFn: async (document: string) => {
+      assertOnline();
+      return apiClient.PUT("/v1/business-units/{business_unit_id}/applications/{application_id}/resume-document", {
+        params: { path: { business_unit_id: unit, application_id: application } },
+        body: { document_id: document },
+      });
+    },
+  });
+}
+
+export function selectResumeErrorKey(error: unknown) {
+  if (isNotSent(error)) return "errors.notSent";
+  if (isApiError(error) && error.status === 422) return "candidates.resume.selectIneligible";
+  return "candidates.resume.selectFailed";
+}
+
+export function reviewErrorKey(error: unknown) {
+  if (isNotSent(error)) return "errors.notSent";
+  if (!isApiError(error)) return "candidates.documentReview.failed";
+  if (error.type.endsWith(":job-state-conflict")) return "candidates.documentReview.jobClosed";
+  if (error.type.endsWith(":pipeline-not-ready")) return "candidates.documentReview.pipelineNotReady";
+  if (error.status === 409 || error.status === 404) return "candidates.documentReview.alreadyReviewed";
+  if (error.status === 403) return "candidates.documentReview.forbidden";
+  return "candidates.documentReview.failed";
 }

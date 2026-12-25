@@ -40,7 +40,7 @@ use crate::routes::auth::trace_id;
 use crate::routes::files::StorageNotConfigured;
 use crate::routes::masking::PersonMasker;
 use crate::routes::privacy_requests::no_store;
-use crate::routes::staff_intake::{document_item, masker, sees_documents};
+use crate::routes::staff_intake::{document_item, masker, reads_jobs, sees_documents};
 
 /// The file limit and the multipart framing around it.
 pub(crate) const MAX_UPLOAD_BODY_BYTES: usize = 11 * 1024 * 1024;
@@ -281,6 +281,7 @@ pub async fn upload_candidate_document(
             application,
             channel,
             review_status,
+            sender_key_digest: None,
             orphan_id: staged.orphan_id,
             object_key: &staged.object_key,
             content_kind,
@@ -319,7 +320,7 @@ pub async fn upload_candidate_document(
     let named = sees_documents(&masker(&state, &scope));
     Ok((
         StatusCode::CREATED,
-        no_store(document_item(document, named)?),
+        no_store(document_item(document, named, reads_jobs(&scope))?),
     ))
 }
 

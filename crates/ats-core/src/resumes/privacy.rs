@@ -1,9 +1,8 @@
 //! The candidate data registry's claim on the parsing and matching tables. Erasure deletes the
-//! parses, embeddings, evaluations and explanations; export gives each parse's profile and
-//! warnings, each score and each explanation. Embeddings are not exported: they are numbers
-//! derived from the skills the profile already lists. Everything about inbound email receipts
-//! comes with the slice that writes them. Until then it fails closed: a candidate with such a row
-//! gets an error, never an export or erasure that silently skips it.
+//! parses, embeddings, evaluations, explanations and inbound email receipts; export gives each
+//! parse's profile and warnings, each score, each explanation and each receipt. Embeddings are not
+//! exported: they are numbers derived from the skills the profile already lists. The stored ranking
+//! state is not exported: it holds copies of exported data only.
 //!
 //! An export leaves out, and counts, every parse and score of a document that came under an address the
 //! candidate no longer holds. What a consent covers is given only under the grant active now,
@@ -11,7 +10,10 @@
 
 use std::collections::HashSet;
 
+use crate::ids::BusinessUnitId;
+use crate::ids::CandidateId;
 use futures_util::future::BoxFuture;
+use jiff::Timestamp;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
@@ -38,17 +40,27 @@ pub(crate) struct ResumeMatching;
 
 /// In order: the applications stop referring to a document, which the providers after this one
 /// delete and no foreign key action releases; then the rows that refer to a parse, then the parses.
-const ERASE: [&str; 5] = [
+const ERASE: [&str; 8] = [
+    "DELETE FROM inbound_email_receipts
+     WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3",
     "UPDATE applications SET resume_document_id = NULL
      WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
        AND resume_document_id IS NOT NULL",
     "DELETE FROM fit_explanations
      WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3",
+    // The applications stay, so no cascade removes their recovery attempts.
+    "DELETE FROM job_rescore_recovery_attempts t
+     WHERE /*tenant*/t.organization_id = $1 AND t.business_unit_id = $2
+       AND t.application_id IN (SELECT a.id FROM applications a
+         WHERE a.organization_id = $1 AND a.business_unit_id = $2 AND a.candidate_id = $3)",
     "DELETE FROM application_fit_evaluations
      WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3",
     "DELETE FROM candidate_skill_embeddings
      WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3",
     "DELETE FROM resume_parses
+     WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3",
+    // Last: the deletes above write blank rows, and so does the anonymization that follows.
+    "DELETE FROM application_ranking_states
      WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3",
 ];
 
@@ -70,6 +82,22 @@ LEFT JOIN application_submissions s
   AND s.document_id = d.id
 WHERE /*tenant*/p.organization_id = $1 AND p.business_unit_id = $2 AND p.candidate_id = $3
 ORDER BY p.created_at, p.id";
+
+/// A receipt says nothing of the message but where it went and what the relay reported. It names
+/// only the documents still stored under the address `$4`, the current email's digest: with no
+/// current email it names none.
+const RECEIPTS: &str = "\
+SELECT r.id, r.job_id, r.candidate_created,
+    ARRAY(SELECT d.id FROM candidate_documents d
+          WHERE d.organization_id = r.organization_id AND d.business_unit_id = r.business_unit_id
+            AND d.candidate_id = r.candidate_id AND d.id = ANY(r.document_ids)
+            AND d.sender_key_digest = $4
+          ORDER BY array_position(r.document_ids, d.id)) AS document_ids,
+    r.sender_authentication::text AS sender_authentication,
+    (extract(epoch FROM r.created_at) * 1000000)::bigint AS created_at
+FROM inbound_email_receipts r
+WHERE /*tenant*/r.organization_id = $1 AND r.business_unit_id = $2 AND r.candidate_id = $3
+ORDER BY r.created_at, r.id";
 
 /// Each succeeded explanation with the address its parse's document came under, and whether it
 /// is of the grant active at `$4`.
@@ -121,6 +149,31 @@ async fn export_explanations(
         }
     }
     Ok((explanations, withheld))
+}
+
+/// The applications whose stored explanation cites a document that came under an address the
+/// candidate no longer holds.
+pub(crate) async fn previous_address_explanations(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+    current: &CurrentKeys,
+    now: Timestamp,
+) -> Result<HashSet<Uuid>, DbError> {
+    let rows = sqlx::query(&tenant_sql(EXPLANATIONS))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(candidate.as_uuid())
+        .bind(now.as_microsecond() as f64)
+        .fetch_all(tx.conn())
+        .await?;
+    let mut applications = HashSet::new();
+    for row in &rows {
+        if !under_current_key(row, current)? {
+            applications.insert(row.try_get("application_id")?);
+        }
+    }
+    Ok(applications)
 }
 
 /// The AI audit entries of the candidate's parses, with the address each parse's document came
@@ -282,6 +335,37 @@ fn typed_column<T: DeserializeOwned>(row: &PgRow, column: &str) -> Result<T, DbE
         .map_err(|_| DbError::Query("a stored resume column does not parse".into()))
 }
 
+async fn receipts(
+    tx: &mut TenantTx,
+    candidate: &CandidateRef,
+    current: &CurrentKeys,
+) -> Result<Value, DbError> {
+    let rows = sqlx::query(&tenant_sql(RECEIPTS))
+        .bind(tx.organization_id().as_uuid())
+        .bind(candidate.business_unit_id.as_uuid())
+        .bind(candidate.candidate_id.as_uuid())
+        .bind(
+            current
+                .of_kind(ProofKind::Email)
+                .map(|digest| digest.to_vec()),
+        )
+        .fetch_all(tx.conn())
+        .await?;
+    rows.iter()
+        .map(|row| {
+            Ok(json!({
+                "id": row.try_get::<Uuid, _>("id")?,
+                "job_id": row.try_get::<Option<Uuid>, _>("job_id")?,
+                "candidate_created": row.try_get::<bool, _>("candidate_created")?,
+                "created_at": repo::from_micros(row.try_get("created_at")?).to_string(),
+                "sender_authentication": json_column(row, "sender_authentication")?,
+                "document_ids": row.try_get::<Vec<Uuid>, _>("document_ids")?,
+            }))
+        })
+        .collect::<Result<_, DbError>>()
+        .map(Value::Array)
+}
+
 /// Whether the document a parse read came under a key the candidate still holds. A staff or API
 /// upload carries no address.
 fn under_current_key(row: &PgRow, current: &CurrentKeys) -> Result<bool, DbError> {
@@ -366,6 +450,10 @@ async fn export(
             Value::Array(evaluations),
         ),
         ("fit_explanations".into(), Value::Array(explanations)),
+        (
+            "inbound_email_receipts".into(),
+            receipts(tx, candidate, current).await?,
+        ),
         ("omitted".into(), Value::Array(omitted)),
     ]))
 }
@@ -376,6 +464,8 @@ impl CandidateDataProvider for ResumeMatching {
             "resume_parses",
             "candidate_skill_embeddings",
             "application_fit_evaluations",
+            "job_rescore_recovery_attempts",
+            "application_ranking_states",
             "fit_explanations",
             "inbound_email_receipts",
         ]
@@ -388,10 +478,7 @@ impl CandidateDataProvider for ResumeMatching {
         _audience: &'a ExportAudience,
         current: &'a CurrentKeys,
     ) -> BoxFuture<'a, Result<ExportSection, PrivacyError>> {
-        Box::pin(async move {
-            refuse_receipts(tx, candidate).await?;
-            Ok(export(tx, candidate, current).await?)
-        })
+        Box::pin(async move { Ok(export(tx, candidate, current).await?) })
     }
 
     fn erase<'a>(
@@ -401,7 +488,6 @@ impl CandidateDataProvider for ResumeMatching {
         _current: &'a CurrentKeys,
     ) -> BoxFuture<'a, Result<Vec<ObjectKey>, PrivacyError>> {
         Box::pin(async move {
-            refuse_receipts(tx, candidate).await?;
             for statement in ERASE {
                 sqlx::query(&tenant_sql(statement))
                     .bind(tx.organization_id().as_uuid())
@@ -414,22 +500,4 @@ impl CandidateDataProvider for ResumeMatching {
             Ok(Vec::new())
         })
     }
-}
-
-async fn refuse_receipts(tx: &mut TenantTx, candidate: &CandidateRef) -> Result<(), PrivacyError> {
-    let held: bool = sqlx::query_scalar(&tenant_sql(
-        "SELECT EXISTS (SELECT 1 FROM inbound_email_receipts
-                        WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2
-                          AND candidate_id = $3)",
-    ))
-    .bind(tx.organization_id().as_uuid())
-    .bind(candidate.business_unit_id.as_uuid())
-    .bind(candidate.candidate_id.as_uuid())
-    .fetch_one(tx.conn())
-    .await
-    .map_err(DbError::from)?;
-    if held {
-        return Err(DbError::Query("inbound email receipts have no erasure yet".into()).into());
-    }
-    Ok(())
 }

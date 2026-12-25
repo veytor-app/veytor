@@ -6,6 +6,7 @@ use std::io::{Read, Write};
 use std::net::{Shutdown, TcpStream};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -55,6 +56,8 @@ struct Proxy {
 struct ProxyState {
     down: bool,
     open: Vec<Stream>,
+    /// While set, a connection that releases an advisory lock goes silent, and is reported here.
+    stalls: Option<mpsc::UnboundedSender<()>>,
 }
 
 /// Either kind of connection to PostgreSQL.
@@ -145,8 +148,14 @@ impl Proxy {
                 let server = Stream::upstream(&upstream);
                 state.open.push(client.try_clone());
                 state.open.push(server.try_clone());
-                pipe(client.try_clone(), server.try_clone());
-                pipe(server, client);
+                let silent = Arc::new(AtomicBool::new(false));
+                pipe_to_server(
+                    client.try_clone(),
+                    server.try_clone(),
+                    silent.clone(),
+                    shared.clone(),
+                );
+                pipe_to_client(server, client, silent);
             }
         });
         Self {
@@ -176,6 +185,18 @@ impl Proxy {
         }
     }
 
+    /// From now on, a connection that releases an advisory lock carries nothing more in either
+    /// direction, and stays open until the client closes it.
+    fn stall_releases(&self) -> mpsc::UnboundedReceiver<()> {
+        let (stalled, reported) = mpsc::unbounded_channel();
+        self.state.lock().expect("proxy state").stalls = Some(stalled);
+        reported
+    }
+
+    fn answer_releases(&self) {
+        self.state.lock().expect("proxy state").stalls = None;
+    }
+
     async fn restore_after_refusing(&mut self, connections: usize) {
         for _ in 0..connections {
             tokio::time::timeout(WAIT, self.refused.recv())
@@ -193,9 +214,39 @@ impl Drop for Proxy {
     }
 }
 
-fn pipe(mut from: Stream, mut to: Stream) {
+fn pipe_to_server(
+    mut from: Stream,
+    mut to: Stream,
+    silent: Arc<AtomicBool>,
+    state: Arc<Mutex<ProxyState>>,
+) {
     std::thread::spawn(move || {
-        let _ = std::io::copy(&mut from, &mut to);
+        let mut buffer = [0; 8192];
+        while let Ok(read @ 1..) = from.read(&mut buffer) {
+            let bytes = &buffer[..read];
+            let release = b"pg_advisory_unlock";
+            if bytes.windows(release.len()).any(|window| window == release)
+                && let Some(stalls) = &state.lock().expect("proxy state").stalls
+                && !silent.swap(true, Ordering::SeqCst)
+            {
+                let _ = stalls.send(());
+            }
+            if !silent.load(Ordering::SeqCst) && to.write_all(bytes).is_err() {
+                break;
+            }
+        }
+        to.close();
+    });
+}
+
+fn pipe_to_client(mut from: Stream, mut to: Stream, silent: Arc<AtomicBool>) {
+    std::thread::spawn(move || {
+        let mut buffer = [0; 8192];
+        while let Ok(read @ 1..) = from.read(&mut buffer) {
+            if !silent.load(Ordering::SeqCst) && to.write_all(&buffer[..read]).is_err() {
+                break;
+            }
+        }
         to.close();
     });
 }
@@ -368,6 +419,43 @@ async fn a_scheduler_that_ran_through_an_outage_enqueues_again() {
     let _ = workers.shutdown().await;
 }
 
+#[tokio::test]
+async fn a_scheduler_whose_lock_release_never_answers_is_replaced() {
+    let fixture = Fixture::create().await;
+    notify_added_tasks(&fixture.pool).await;
+    let mut added = fixture.listen("test_task_added").await;
+    let proxy = Proxy::start(fixture.db.connect_options());
+    let mut settings = WorkerSettings::new(testing::digest_keys());
+    settings.retention_sweep = EVERY_SECOND.parse().expect("schedule");
+    settings.restart.renew = Duration::from_secs(3);
+    settings.restart.halt = Duration::from_secs(1);
+    settings.restart.standby = Duration::from_millis(100);
+    let workers = Workers::start_with(proxy.pool(&fixture.db), settings)
+        .await
+        .expect("start workers");
+    common::done_of(&mut added, RETENTION_SWEEP_JOB).await;
+    let schedulers = workers
+        .jobs()
+        .iter()
+        .filter(|(_, scheduled)| *scheduled)
+        .count();
+
+    let mut stalled = proxy.stall_releases();
+    // Every scheduler holds its lock on a connection that will never answer its release.
+    for _ in 0..schedulers {
+        tokio::time::timeout(WAIT, stalled.recv())
+            .await
+            .expect("every scheduler is renewed")
+            .expect("proxy thread");
+    }
+    proxy.answer_releases();
+
+    // Only a replacement can enqueue now, once the old connection is closed and its lock free.
+    let mut added = fixture.listen("test_task_added").await;
+    common::done_of(&mut added, RETENTION_SWEEP_JOB).await;
+    workers.shutdown().await.expect("shutdown");
+}
+
 /// Notifies `test_task_added` for every task enqueued from now on.
 async fn notify_added_tasks(pool: &PgPool) {
     sqlx::raw_sql(
@@ -415,6 +503,7 @@ async fn every_started_job_is_supervised_with_its_scheduler() {
         digest_keys: testing::digest_keys(),
         lock_timeout: WAIT,
         monotonic: Arc::new(std::time::Instant::now),
+        clock: fixture.clock.clone(),
     });
     settings.resumes = Some(ResumeSettings {
         gateway: fake_gateway(Arc::new(FakeProvider::new()), fixture.clock.clone())

@@ -12,6 +12,7 @@ description = "The shared volume harness: seeds a profile in SQL, drives the bui
 [dependencies]
 ats-core = { path = "../ats-core", version = "0.1.0" }
 base64 = "0.22"
+jiff = "0.1"
 reqwest = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

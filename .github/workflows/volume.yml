@@ -55,7 +55,9 @@ jobs:
             -c "CREATE ROLE talvoro_app LOGIN PASSWORD 'veytor-app-ci-throwaway' NOSUPERUSER NOBYPASSRLS" \
             -c 'CREATE ROLE talvoro_search_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT BYPASSRLS' \
             -c 'GRANT talvoro_search_owner TO talvoro_app WITH INHERIT FALSE, SET TRUE' \
-            -c 'ALTER DATABASE talvoro_test OWNER TO talvoro_app'
+            -c 'ALTER DATABASE talvoro_test OWNER TO talvoro_app' \
+            -c 'CREATE DATABASE match_ranking OWNER talvoro_app'
+          psql -v ON_ERROR_STOP=1 -d match_ranking -c 'CREATE EXTENSION IF NOT EXISTS vector'
       # Pinned by commit, so the toolchain is named here instead of by the ref.
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
@@ -88,12 +90,25 @@ jobs:
           target/release/ats-load run pipeline-board \
             --report "$RUNNER_TEMP/volume/pipeline-board.json" \
             --summary "$RUNNER_TEMP/volume/pipeline-board.md"
+      # A second, empty database: each scenario seeds its own.
+      - name: Run the match ranking scenario
+        if: ${{ !cancelled() }}
+        env:
+          ATS_LOAD_RUNNER: GitHub-hosted ${{ runner.name }}
+          ATS_LOAD_API_BIN: target/release/ats-api
+        run: |
+          mkdir -p "$RUNNER_TEMP/volume"
+          DATABASE_URL="${DATABASE_URL%/*}/match_ranking" target/release/ats-load run match-ranking \
+            --report "$RUNNER_TEMP/volume/match-ranking.json" \
+            --summary "$RUNNER_TEMP/volume/match-ranking.md"
       - name: Show the report
         if: ${{ always() }}
         run: |
-          if [ -f "$RUNNER_TEMP/volume/pipeline-board.md" ]; then
-            cat "$RUNNER_TEMP/volume/pipeline-board.md" >> "$GITHUB_STEP_SUMMARY"
-          fi
+          for report in "$RUNNER_TEMP"/volume/*.md; do
+            if [ -f "$report" ]; then
+              cat "$report" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
       - name: Upload the report
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

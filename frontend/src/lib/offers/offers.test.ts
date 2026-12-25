@@ -1,11 +1,18 @@
-import { onlineManager } from "@tanstack/react-query";
+import { InfiniteQueryObserver, onlineManager, QueryClient, QueryObserver } from "@tanstack/react-query";
 
 import { describe, expect, it, vi } from "vitest";
 
 import { ApiError, apiClient } from "@/lib/api-client";
 import ptBR from "@/locales/pt-BR.json";
 
-import { type Offer, runOfferAction } from "./api";
+import {
+  applicationOffersQuery,
+  membersQuery,
+  myApprovalsQuery,
+  type Offer,
+  runOfferAction,
+  unitOffersQuery,
+} from "./api";
 import { offerErrorKey, offerErrorWait } from "./errors";
 import { type OfferForm, offerBody, offerPatch } from "./form";
 import { letterBlocks, missingTerms, previewLetter } from "./letter";
@@ -177,3 +184,29 @@ it.each(["send", "resend", "share"] as const)(
     }
   },
 );
+
+describe("the offer reads", () => {
+  it.each([
+    ["an application's offers", QueryObserver, applicationOffersQuery("unit", "application")],
+    ["a unit's offers", InfiniteQueryObserver, unitOffersQuery("unit", undefined)],
+    ["the approvals", InfiniteQueryObserver, myApprovalsQuery("user")],
+    ["the members", QueryObserver, membersQuery("unit")],
+  ])("marks %s read on reconnect as background, so it keeps no session alive", async (_name, Observer, options) => {
+    const get = vi.spyOn(apiClient, "GET").mockResolvedValue({ items: [] } as never);
+    const client = new QueryClient();
+    client.mount();
+    const stop = new (Observer as typeof QueryObserver)(client, { ...options, staleTime: 0 } as never).subscribe(
+      () => {},
+    );
+    await vi.waitFor(() => expect(client.isFetching()).toBe(0));
+    onlineManager.setOnline(false);
+    onlineManager.setOnline(true);
+    await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+    const headers = get.mock.calls.map((call) => (call[1] as { headers?: unknown }).headers);
+    expect(headers).toEqual([undefined, { "X-Talvoro-Background": "1" }]);
+    stop();
+    client.unmount();
+    client.clear();
+    get.mockRestore();
+  });
+});

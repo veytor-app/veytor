@@ -210,8 +210,10 @@ function ApplicationDetails({ unit, job, id }: { unit: string; job: string; id: 
           <FitBreakdown
             key={id}
             unit={unit}
+            candidateId={kept}
             applicationId={id}
             canManage={hasUnitPermission(me, unit, "applications.manage")}
+            canReadCandidate={hasUnitPermission(me, unit, "candidates.read")}
           />
         </div>
       )}
@@ -219,6 +221,13 @@ function ApplicationDetails({ unit, job, id }: { unit: string; job: string; id: 
         <>
           {ready.intake && (
             <ApplicationIntakeSection intake={ready.intake} unit={unit} candidate={ready.candidate.id} />
+          )}
+          {/* A mailed-in resume leaves no submission, so the application states its source itself. */}
+          {!ready.intake && ready.source === "email" && (
+            <p className="text-sm" data-testid="application-source">
+              <span className="text-muted-foreground">{t("jobs.fastApply.intake.source")}: </span>
+              {t("jobs.fastApply.intake.sources.email")}
+            </p>
           )}
         </>
       )}
@@ -230,6 +239,8 @@ function ApplicationDetails({ unit, job, id }: { unit: string; job: string; id: 
             unit={unit}
             candidateId={candidate}
             applicationId={id}
+            resumeDocumentId={application.data?.resume_document_id}
+            canSelect={hasUnitPermission(me, unit, "applications.manage")}
             canManage={hasUnitPermission(me, unit, "candidates.manage")}
             reloading={application.isPending}
           />

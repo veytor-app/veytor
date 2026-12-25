@@ -779,7 +779,12 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Resume matching contract preview. User session only. Requires candidates.manage, and applications.manage when the accept creates an application. */
+        /**
+         * Accept or reject a resume that waits for review.
+         * @description Requires `candidates.manage` and a signed-in user: an API key gets `403`. Accepting a mailed-in
+         *     document whose message named a job also creates the application, which requires
+         *     `applications.manage`, or links the one the candidate has.
+         */
         post: operations["reviewCandidateDocument"];
         delete?: never;
         options?: never;
@@ -1081,7 +1086,12 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Resume matching contract preview. Requires candidates.manage, or the unit's inbound relay key. */
+        /**
+         * Receive a mailed-in message.
+         * @description For the unit's inbound relay key, or a caller with `candidates.manage`. Every attached resume
+         *     waits for a person's review, and no application is created. The relay key's message must carry
+         *     its server's `Authentication-Results` as the first header field, with an aligned DMARC pass.
+         */
         post: operations["receiveInboundEmail"];
         delete?: never;
         options?: never;
@@ -1292,9 +1302,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Resume matching contract preview. Requires jobs.read. */
+        /** @description The job's match settings. Requires jobs.read. */
         get: operations["getMatchSettings"];
-        /** @description Resume matching contract preview. Requires jobs.manage. */
+        /** @description Replace the job's match settings. A change to the scoring settings scores its applications again; candidate_explanation_visible alone does not, and stays as stored when left out. Requires jobs.manage. */
         put: operations["updateMatchSettings"];
         post?: never;
         delete?: never;
@@ -1438,7 +1448,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Resume matching contract preview. Requires applications.read. */
+        /** @description The job's applications ranked by score, with those not scored listed apart. `weights` previews a ranking and stores nothing. Requires applications.read. */
         get: operations["getJobRanking"];
         put?: never;
         post?: never;
@@ -2814,6 +2824,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/portal/applications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The signed-in candidate's applications, newest first.
+         * @description A phone session never gets an evaluation, and an unenrolled one gets no application. An
+         *     evaluation is the explanation of the fit in plain language, without a score or a rank.
+         */
+        get: operations["listPortalApplications"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/portal/capabilities": {
         parameters: {
             query?: never;
@@ -3887,6 +3918,8 @@ export interface components {
             grant: components["schemas"]["ApiKeyGrantBody"];
             /** Format: uuid */
             id: string;
+            /** @description The unit's inbound relay key: it can post mailed-in messages and nothing else. */
+            inbound_email_relay: boolean;
             /**
              * Format: date-time
              * @description Recorded at most once per minute; `null` until the key is first used.
@@ -4085,7 +4118,7 @@ export interface components {
             stages: components["schemas"]["StageScorecards"][];
         };
         /** @enum {string} */
-        ApplicationSource: "staff" | "talent_rediscovery" | "career_site" | "job_board" | "referral";
+        ApplicationSource: "staff" | "talent_rediscovery" | "career_site" | "job_board" | "referral" | "email";
         /** @enum {string} */
         ApplicationSubmissionKind: "initial" | "resubmission";
         ApplicationTaxIdField: {
@@ -4440,6 +4473,7 @@ export interface components {
             id: string;
             kind: components["schemas"]["CandidateDocumentKind"];
             posted_by: null | components["schemas"]["PostingPrincipal"];
+            requested_job: null | components["schemas"]["RequestedJobReference"];
             review_status: components["schemas"]["ResumeDocumentReviewStatus"];
             sender_authentication: null | components["schemas"]["SenderAuthentication"];
             /** Format: int64 */
@@ -4473,6 +4507,7 @@ export interface components {
             format: string;
             /** Format: date-time */
             generated_at: string;
+            inbound_email_receipts: components["schemas"]["ExportInboundEmail"][];
             /** @description The offers sent to the candidate's current contact. */
             offers: components["schemas"]["ExportOffer"][];
             /** @description Present only when `offers_status` is `partial`. */
@@ -5022,6 +5057,12 @@ export interface components {
              */
             expires_at?: string | null;
             grant: components["schemas"]["CreateApiKeyGrant"];
+            /**
+             * @description Makes this the unit's inbound relay key, which holds no permission and reaches only
+             *     `POST …/inbound-email`. Needs a business unit grant; one unit has at most one that is not
+             *     revoked.
+             */
+            inbound_email_relay?: boolean;
             /**
              * @description 1 to 80 characters after trimming, unique among the organization's keys that are not
              *     revoked.
@@ -5659,6 +5700,22 @@ export interface components {
             generated_at: string;
             items: components["schemas"]["ExplanationItem"][];
         };
+        /** @description One mailed-in message stored for the candidate. */
+        ExportInboundEmail: {
+            /** @description Whether this message created the candidate. */
+            candidate_created: boolean;
+            /** Format: date-time */
+            created_at: string;
+            document_ids: string[];
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: uuid
+             * @description The job the message's address was for.
+             */
+            job_id: string | null;
+            sender_authentication: null | components["schemas"]["SenderAuthentication"];
+        };
         ExportMetadata: {
             /** Format: int32 */
             format_version: number;
@@ -5692,8 +5749,8 @@ export interface components {
             /** @description `confirmed_under_previous_address`. */
             reason: string;
             /**
-             * @description `application_submissions`, `resume_parses`, `application_fit_evaluations` or
-             *     `ai_audit_entries`.
+             * @description `application_submissions`, `candidate_documents`, `resume_parses`,
+             *     `application_fit_evaluations` or `ai_audit_entries`.
              */
             section: string;
         };
@@ -6387,6 +6444,11 @@ export interface components {
         /** @enum {string} */
         MatchSeniorityLevel: "entry" | "junior" | "mid" | "senior" | "lead";
         MatchSettings: {
+            /**
+             * @description Whether candidates see their AI evaluation. A write that leaves it out, or sends null,
+             *     keeps the stored value. The ranking does not send it.
+             */
+            candidate_explanation_visible?: boolean | null;
             /** Format: int32 */
             recency_window_months: number;
             seniority_level: null | components["schemas"]["MatchSeniorityLevel"];
@@ -7118,6 +7180,14 @@ export interface components {
             history: components["schemas"]["PipelineTransition"][];
             intake: null | components["schemas"]["ApplicationIntake"];
             masked_fields: string[];
+            /**
+             * Format: uuid
+             * @description The resume document in effect: the selected one while it is eligible, else the newest
+             *     eligible one. Null when the application has none.
+             */
+            resume_document_id: string | null;
+            /** @description Where the application came from, also without submissions. */
+            source: components["schemas"]["ApplicationSource"];
         };
         PipelineApplicationCard: {
             /** @description The resume document of the application has an authenticity warning. */
@@ -7286,6 +7356,26 @@ export interface components {
             provider: string;
             purpose: components["schemas"]["PurposeBody"];
         };
+        PortalApplication: {
+            business_unit_name: string;
+            /** Format: date-time */
+            created_at: string;
+            evaluation: null | components["schemas"]["PortalEvaluation"];
+            /** Format: uuid */
+            id: string;
+            job: components["schemas"]["PortalApplicationJob"];
+        };
+        PortalApplicationJob: {
+            title: string;
+        };
+        PortalApplicationList: {
+            items: components["schemas"]["PortalApplication"][];
+            omitted: components["schemas"]["ExportOmission"][];
+            /** @description `partial` when `omitted` says that an evaluation was left out. */
+            status: components["schemas"]["PortalApplicationsStatus"];
+        };
+        /** @enum {string} */
+        PortalApplicationsStatus: "complete" | "partial";
         /** @description The candidate's own record. */
         PortalCandidateBody: {
             /** @description `null` for a candidate who holds no email. */
@@ -7384,6 +7474,31 @@ export interface components {
             confirm: boolean;
             /** @description Reference from the displayed overview; required after session authentication. */
             session_reference: string;
+        };
+        PortalEvaluation: {
+            /** Format: uuid */
+            ai_audit_entry_id: string;
+            criteria: components["schemas"]["PortalEvaluationCriterion"][];
+            /** Format: date-time */
+            evaluated_at: string;
+            human_review: null | components["schemas"]["PortalEvaluationReview"];
+        };
+        /** @description One criterion in plain language. Never a score, a weight, or a rank. */
+        PortalEvaluationCriterion: {
+            dimension: components["schemas"]["ExplanationDimension"];
+            name: string;
+            /** @description `unverified` marks a downgraded item: the statement was not found in the resume. */
+            polarity: components["schemas"]["ExplanationPolarity"];
+            /** @description The resume's own words, only when the quote is verified or relocated. */
+            quote: string | null;
+            statement: string;
+        };
+        /** @description The human review request filed on an evaluation. */
+        PortalEvaluationReview: {
+            /** Format: uuid */
+            request_id: string;
+            /** @description Awaiting identity check, open, scheduled, completed, or rejected. */
+            status: string;
         };
         /** @description A magic link request. */
         PortalLinkRequest: {
@@ -7983,6 +8098,11 @@ export interface components {
             id: string;
             name: string | null;
         };
+        RequestedJobReference: {
+            /** Format: uuid */
+            id: string;
+            title: string;
+        };
         /** @description The job's weighted criteria. */
         RequirementsBody: {
             criteria: components["schemas"]["CriterionBody"][];
@@ -8510,7 +8630,8 @@ export interface components {
         SenderAuthentication: {
             authserv_id: string;
             dmarc: components["schemas"]["DmarcResult"];
-            header_from_domain: string;
+            /** @description The domain of the sender's address. Null for a viewer who does not see candidate PII. */
+            header_from_domain: string | null;
         };
         SeniorityLevelYears: {
             level: components["schemas"]["MatchSeniorityLevel"];
@@ -12587,6 +12708,15 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description Malformed request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
             /** @description Unauthenticated. */
             401: {
                 headers: {
@@ -14114,7 +14244,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Job-state-conflict or pipeline-not-ready. */
+            /** @description Job-state-conflict, pipeline-not-ready, or a different message under this Message-ID. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -15843,6 +15973,15 @@ export interface operations {
                     "application/json": components["schemas"]["JobRanking"];
                 };
             };
+            /** @description Malformed cursor or identifier. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
             /** @description Unauthenticated. */
             401: {
                 headers: {
@@ -15870,7 +16009,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Invalid preview weights. */
+            /** @description Invalid preview weights or page size. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -15882,6 +16021,17 @@ export interface operations {
             /** @description Internal Error: the server could not complete the request. */
             500: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The ranking could not be read in time; retry. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -21740,6 +21890,53 @@ export interface operations {
             };
         };
     };
+    listPortalApplications: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The candidate's applications. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PortalApplicationList"];
+                };
+            };
+            /** @description Unauthenticated: no portal session, or it expired or ended; or the request carries an `Authorization` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable: the candidate's record stayed locked by another change, or too many portal requests are in progress. Nothing was done; retry the request. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     getPortalCapabilities: {
         parameters: {
             query: {
@@ -22218,7 +22415,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Service Unavailable: the candidate's record stayed locked by another change, or too many portal requests are in progress. Nothing was done; retry the request. */
+            /** @description Service Unavailable. For `service-unavailable` the candidate's record stayed locked by another change, or too many portal requests are in progress: nothing was done; retry the request. For `outcome-unknown` the connection was lost while saving: the decision may be saved. Do not repeat the request blindly; read the current consent state (`GET /v1/portal/me`) and decide again. */
             503: {
                 headers: {
                     [name: string]: unknown;

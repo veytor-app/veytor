@@ -571,6 +571,17 @@ fn pipeline_plans(
             Some(json!({"document_id": "00000000-0000-0000-0000-000000000000"})),
             UnitPermission::CandidatesManage,
         ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents/{document_id}/review",
+        ) => (
+            "POST",
+            format!(
+                "/candidates/{candidate}/documents/00000000-0000-0000-0000-000000000000/review"
+            ),
+            Some(json!({"decision": "reject"})),
+            UnitPermission::CandidatesManage,
+        ),
         ("get", "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents") => (
             "GET",
             format!("/candidates/{candidate}/documents"),
@@ -1111,6 +1122,17 @@ fn plans(
         ("get", "/v1/business-units/{business_unit_id}/members") => {
             per_foreign("GET", "/members", None)
         }
+        ("post", "/v1/business-units/{business_unit_id}/inbound-email") => {
+            per_foreign("POST", "/inbound-email", None)
+        }
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents/{document_id}/review",
+        ) => per_candidate(
+            "POST",
+            "/documents/00000000-0000-0000-0000-000000000000/review",
+            Some(json!({ "decision": "reject" })),
+        ),
         ("get", "/v1/business-units/{business_unit_id}/candidates") => {
             let mut plans = per_foreign("GET", "/candidates", None);
             plans.push(Plan::foreign(
@@ -1666,6 +1688,9 @@ fn plans(
         )],
         // A staff session is not a portal session: `401`, whatever the IDs.
         ("get", "/v1/portal/me") => vec![Plan::own("GET", "/v1/portal/me", None)],
+        ("get", "/v1/portal/applications") => {
+            vec![Plan::own("GET", "/v1/portal/applications", None)]
+        }
         ("put", "/v1/portal/consents/{purpose}") => vec![Plan::own(
             "PUT",
             "/v1/portal/consents/ai_scoring",
@@ -1791,6 +1816,22 @@ fn plans(
                 body,
             ));
             plans
+        }
+        // The match settings and the ranked list (resume matching spec §§7.5, 7.6) of the foreign
+        // job IDs of every kind.
+        ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/match-settings") => {
+            per_job("GET", "/match-settings", None)
+        }
+        ("put", "/v1/business-units/{business_unit_id}/jobs/{job_id}/match-settings") => per_job(
+            "PUT",
+            "/match-settings",
+            Some(json!({
+                "weights": { "overall_skill": 50, "recent_skill": 30, "seniority": 20 },
+                "recency_window_months": 24, "seniority_level": null,
+            })),
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/ranking") => {
+            per_job("GET", "/ranking", None)
         }
         // Screening sessions (spec §7.5): foreign units, and under a unit where the caller holds
         // the permission, the other organization's application or session.
@@ -2102,6 +2143,9 @@ fn portal_plans(
             vec![Plan::own("DELETE", "/v1/portal/sessions/current", None)]
         }
         ("get", "/v1/portal/me") => vec![Plan::own("GET", "/v1/portal/me", None)],
+        ("get", "/v1/portal/applications") => {
+            vec![Plan::own("GET", "/v1/portal/applications", None)]
+        }
         // A grant, a withdrawal, and a stale notice: only the caller's ledger changes.
         ("put", "/v1/portal/consents/{purpose}") => ["grant", "withdraw"]
             .into_iter()
@@ -2539,6 +2583,7 @@ fn key_open(method: &str, path: &str) -> bool {
             | ("get", "/v1/portal/capabilities")
             | ("delete", "/v1/portal/sessions/current")
             | ("get", "/v1/portal/me")
+            | ("get", "/v1/portal/applications")
             | ("put", "/v1/portal/consents/{purpose}")
             | ("get", "/v1/portal/consents/receipts/{consent_id}")
             | ("get", "/v1/portal/export")
