@@ -14,6 +14,7 @@ import { evaluateFit, FIT_POLL_MS, type FitEvaluation, fitKey, fitQuery, WEIGHT_
 import { pipelineKey } from "@/lib/pipeline/api";
 
 import { FitBadge, MicroBar } from "./fit-badge";
+import { FitExplanation } from "./fit-explanation";
 
 const SUBSCORES = {
   overall_skill: "overall_skill_sim",
@@ -30,10 +31,12 @@ const answerOf = (fit: FitEvaluation | undefined) => fit && `${fit.status}|${fit
 /** The fit of one application in its drawer (spec §9 S5 AC 6). */
 export function FitBreakdown({
   unit,
+  candidateId,
   applicationId,
   canManage,
 }: {
   unit: string;
+  candidateId: string;
   applicationId: string;
   canManage: boolean;
 }) {
@@ -41,6 +44,11 @@ export function FitBreakdown({
   const client = useQueryClient();
   const fit = useQuery(fitQuery(unit, applicationId));
   const answer = answerOf(fit.data);
+  // A board refresh resets the fit before it reads it again. The last explanation stays mounted,
+  // hidden, so a resume opened from a citation stays open.
+  const [last, setLast] = useState(fit.data);
+  if (fit.data && fit.data !== last) setLast(fit.data);
+  const cited = fit.data ?? (fit.isPending ? last : undefined);
   // The answer at the time of "Score again". The request only enqueues, so the drawer reads until it changes.
   const [requestedFrom, setRequestedFrom] = useState<string | null>(null);
   const awaiting = requestedFrom !== null && answer === requestedFrom;
@@ -56,7 +64,8 @@ export function FitBreakdown({
   });
 
   // Automatic reads go through `refreshActive`, which marks them so they never extend the session.
-  const pending = fit.data?.status === "pending";
+  // The explanation is written after the score, so it can still be pending on a scored fit.
+  const pending = fit.data?.status === "pending" || fit.data?.explanation?.status === "pending";
   useEffect(() => {
     if (!pending && !awaiting) return;
     const timer = setInterval(() => {
@@ -126,6 +135,11 @@ export function FitBreakdown({
       ) : (
         <Breakdown fit={fit.data} />
       )}
+      {cited?.explanation ? (
+        <div hidden={!fit.data}>
+          <FitExplanation unit={unit} candidateId={candidateId} fit={cited} explanation={cited.explanation} />
+        </div>
+      ) : null}
     </section>
   );
 }
