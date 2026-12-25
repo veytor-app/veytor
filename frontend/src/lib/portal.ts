@@ -129,6 +129,10 @@ export const portalClient = createApiClient({ baseUrl: import.meta.env.VITE_API_
 
 /** The signed-in candidate's overview. Its key is the same for every organization slug. */
 export const PORTAL_ME_QUERY_KEY = ["portal", "me"] as const;
+/** The applications that wait for the candidate's confirmation, one query per session. */
+export const PORTAL_SUBMISSIONS_QUERY_KEY = ["portal", "application-submissions"] as const;
+/** The evaluations older than the overview's, one query per session and cursor. */
+export const PORTAL_EVALUATIONS_QUERY_KEY = ["portal", "evaluations"] as const;
 
 /**
  * Under the overview's key, so invalidating or resetting the overview reaches the applications too.
@@ -351,7 +355,7 @@ export function lastPortalMe(
 export class PortalSessionReplaced extends Error {}
 
 export function portalEvaluationsQueryKey(sessionReference: string, cursor: string | null) {
-  return ["portal", "evaluations", sessionReference, cursor] as const;
+  return [...PORTAL_EVALUATIONS_QUERY_KEY, sessionReference, cursor] as const;
 }
 
 /**
@@ -503,7 +507,7 @@ export function fetchPortalExport(
  * The keys of the reads the portal home starts. The applications are under the overview's key;
  * the two others are the applications to confirm and the older evaluations.
  */
-const PORTAL_HOME_READ_KEYS = [PORTAL_ME_QUERY_KEY, ["portal", "application-submissions"], ["portal", "evaluations"]];
+const PORTAL_HOME_READ_KEYS = [PORTAL_ME_QUERY_KEY, PORTAL_SUBMISSIONS_QUERY_KEY, PORTAL_EVALUATIONS_QUERY_KEY];
 
 /**
  * Cancels the portal home's reads in flight. Returns how to run them again: each with its own
@@ -547,7 +551,7 @@ export async function signOutOfPortal(queryClient: QueryClient, client: ApiClien
 export function endPortalSession(queryClient: QueryClient): void {
   queryClient.removeQueries({ queryKey: ["portal", "receipt"] });
   queryClient.removeQueries({ queryKey: ["portal", "request"] });
-  queryClient.removeQueries({ queryKey: ["portal", "evaluations"] });
+  queryClient.removeQueries({ queryKey: PORTAL_EVALUATIONS_QUERY_KEY });
   // Removed, not reset with the overview: a reset reads an applications list that is still on
   // screen again, with the session that just ended.
   queryClient.removeQueries({ queryKey: PORTAL_APPLICATIONS_QUERY_KEY });
