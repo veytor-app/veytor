@@ -50,7 +50,7 @@ fn canonical_with_origin(submitted: &str) -> Canonical {
             .char_indices()
             .filter(|(_, c)| !canonical_text_is_empty(*c))
             .map(|(at, c)| at + c.len_utf8())
-            .last()
+            .next_back()
             .unwrap_or_default();
         origin.extend(std::iter::repeat_n(
             cluster.start..cluster.start + visible,
