@@ -111,21 +111,33 @@ function BusinessUnitForm({ unit, onDone }: { unit: BusinessUnit | null; onDone:
   const unconfirmedName = useRef<string | null>(null);
   const retried = (name: string) => !editing && unconfirmedName.current === name.toLowerCase();
 
-  const save = (values: BusinessUnitFormValues) => {
+  // Members of an edit whose answer was lost: the server may hold them, so they go again.
+  const unconfirmedMembers = useRef(new Set<keyof UpdateBusinessUnit>());
+
+  const save = async (values: BusinessUnitFormValues) => {
     const taxId = taxIdKind && values.tax_id !== "" ? values.tax_id : null;
     if (!unit) {
       return createBusinessUnit(queryClient, { ...values, tax_id: taxId });
     }
     // Only what changed, so an untouched tax ID is not sent again.
+    const send = (name: keyof UpdateBusinessUnit & keyof BusinessUnitFormValues) =>
+      dirtyFields[name] || unconfirmedMembers.current.has(name);
     const changes: UpdateBusinessUnit = {
-      ...(dirtyFields.name ? { name: values.name } : {}),
-      ...(dirtyFields.country_code ? { country_code: values.country_code } : {}),
-      ...(dirtyFields.tax_id || dirtyFields.country_code ? { tax_id: taxId } : {}),
-      ...(dirtyFields.currency_code ? { currency_code: values.currency_code } : {}),
-      ...(dirtyFields.distance_unit ? { distance_unit: values.distance_unit } : {}),
-      ...(dirtyFields.is_external_client ? { is_external_client: values.is_external_client } : {}),
+      ...(send("name") ? { name: values.name } : {}),
+      ...(send("country_code") ? { country_code: values.country_code } : {}),
+      ...(send("tax_id") || dirtyFields.country_code ? { tax_id: taxId } : {}),
+      ...(send("currency_code") ? { currency_code: values.currency_code } : {}),
+      ...(send("distance_unit") ? { distance_unit: values.distance_unit } : {}),
+      ...(send("is_external_client") ? { is_external_client: values.is_external_client } : {}),
     };
-    return updateBusinessUnit(queryClient, unit.id, changes);
+    try {
+      return await updateBusinessUnit(queryClient, unit.id, changes);
+    } catch (error) {
+      if (isCandidateWriteOutcomeUnknown(error)) {
+        for (const name of Object.keys(changes)) unconfirmedMembers.current.add(name as keyof UpdateBusinessUnit);
+      }
+      throw error;
+    }
   };
 
   const mutation = useMutation({

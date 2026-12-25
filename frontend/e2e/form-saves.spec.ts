@@ -184,6 +184,54 @@ test("a lost answer to a new business unit is not reported as a failure", async 
   await expect(page.getByTestId("field-name-error")).toHaveCount(0);
 });
 
+test("a value put back after a lost openings save is sent again", async ({ app, page }) => {
+  await withColleague(app, async (colleague) => {
+    const { jobs } = await recruiterUnit(app, colleague);
+    const { id } = await colleague.write<Schema["JobBody"]>("post", `/${jobs}`, { title: unique("Openings") });
+    const openings = async () => (await colleague.read<Schema["JobBody"]>(`/${jobs}/${id}`)).openings;
+    await app.open(`/jobs/${id}`);
+    await page.getByTestId("job-opening-add").click();
+
+    await loseNextAnswer(app, apiUrl(app, `${jobs}/${id}/openings`), "PUT");
+    await page.getByTestId("job-save").click();
+    await expect(page.getByTestId("job-save-error")).toBeVisible();
+    expect(await openings()).toHaveLength(2);
+
+    await page.getByTestId("job-opening-1-remove").click();
+    await page.getByTestId("job-save").click();
+    await expect(page.getByTestId("job-save-status")).toBeVisible();
+    expect(await openings()).toHaveLength(1);
+  });
+});
+
+test("a value put back after a lost business unit save is sent again", async ({ app, page }) => {
+  await withColleague(app, async (colleague) => {
+    const name = unique("Rename");
+    const id = await colleague.createUnit(name);
+    const url = apiUrl(app, `v1/business-units/${id}`);
+    const stored = async () => (await colleague.read<Schema["BusinessUnitBody"]>(`/v1/business-units/${id}`)).name;
+    try {
+      await app.open("/settings/business-units");
+      await page.getByTestId(`business-unit-row-${id}`).getByTestId("business-unit-edit").click();
+      await page.getByTestId("field-name").fill(`${name} renamed`);
+
+      await loseNextAnswer(app, url, "PATCH");
+      await page.getByTestId("business-unit-submit").click();
+      await expect(page.getByTestId("business-unit-form-error")).toHaveText(
+        app.t("settings.businessUnits.errors.unconfirmed"),
+      );
+      expect(await stored()).toBe(`${name} renamed`);
+
+      await page.getByTestId("field-name").fill(name);
+      await page.getByTestId("business-unit-submit").click();
+      await expect(page.getByTestId("business-unit-dialog")).toHaveCount(0);
+      expect(await stored()).toBe(name);
+    } finally {
+      await colleague.archiveUnit(id);
+    }
+  });
+});
+
 test("a lost answer to a new job says that the job may already exist", async ({ app, page }, testInfo) => {
   await withColleague(app, async (colleague) => {
     const { jobs } = await recruiterUnit(app, colleague);
