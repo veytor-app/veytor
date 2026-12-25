@@ -1071,6 +1071,54 @@
         "saveFailed": "The limit could not be saved."
       },
       "languageFailed": "The form could not be loaded in this language. What you entered is kept."
+    },
+    "matching": {
+      "retry": "Try again",
+      "pending": "Pending",
+      "notScored": "Not scored",
+      "tiers": {
+        "high": "High match",
+        "medium": "Medium match",
+        "low": "Low match"
+      },
+      "reasons": {
+        "no_consent": "No AI consent",
+        "no_resume": "No resume",
+        "parse_pending": "Resume is being parsed",
+        "parse_failed": "Resume parsing failed",
+        "no_criteria": "The job has no criteria",
+        "no_active_component": "No weighted component applies",
+        "stale": "Out of date, scoring again",
+        "ai_not_configured": "No AI provider is configured",
+        "capability_unsupported": "The AI provider cannot score",
+        "evaluation_failed": "Scoring failed"
+      },
+      "components": {
+        "overall_skill": "Overall skills",
+        "recent_skill": "Recent skills",
+        "seniority": "Seniority"
+      },
+      "breakdown": {
+        "title": "Match fit",
+        "loading": "Loading match fit",
+        "loadFailed": "The match fit could not be loaded.",
+        "evaluate": "Score again",
+        "evaluateFailed": "Scoring could not be started.",
+        "requested": "Scoring requested. This can take a moment.",
+        "consentRequired": "The candidate has not consented to AI scoring.",
+        "weight": "weight {{weight}}",
+        "unused": "Not used",
+        "mustHave": "Must have",
+        "similarity": "Similarity",
+        "bestSkill": "Best skill",
+        "bestRecentSkill": "Best recent skill",
+        "monthsSinceUse": "Months since use",
+        "recencyFactor": "Recency factor",
+        "distance": "Distance",
+        "none": "None"
+      },
+      "consent": "AI consent",
+      "consentShort": "AI consent"
     }
   },
   "candidates": {
@@ -1835,6 +1883,9 @@
         },
         "messaging": {
           "manage": "Manage messaging accounts"
+        },
+        "analytics": {
+          "read": "View recruiting dashboards"
         },
         "screening": {
           "read": "View screening sessions",

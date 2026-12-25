@@ -12,12 +12,28 @@ fn document() -> Value {
 }
 
 #[test]
+fn the_fit_detail_and_the_manual_evaluation_are_served() {
+    let served = serde_json::to_value(openapi::served_document()).unwrap();
+    let fit = "/v1/business-units/{business_unit_id}/applications/{application_id}/fit";
+    for (path, method, status) in [
+        (fit.to_owned(), "get", "200"),
+        (format!("{fit}/evaluate"), "post", "202"),
+    ] {
+        let operation = &served["paths"][&path][method];
+        assert!(
+            operation["responses"][status].is_object(),
+            "{method} {path}"
+        );
+        assert!(operation["x-contract-only"].is_null(), "{method} {path}");
+    }
+}
+
+#[test]
 fn matching_operations_are_documented_without_being_served() {
     let doc = document();
     let served = serde_json::to_value(openapi::served_document()).unwrap();
     let unit = "/v1/business-units/{business_unit_id}";
     let candidate = format!("{unit}/candidates/{{candidate_id}}");
-    let application = format!("{unit}/applications/{{application_id}}");
     let job = format!("{unit}/jobs/{{job_id}}");
     for (path, method, status) in [
         (
@@ -29,8 +45,6 @@ fn matching_operations_are_documented_without_being_served() {
         (format!("{job}/match-settings"), "get", "200"),
         (format!("{job}/match-settings"), "put", "200"),
         (format!("{job}/ranking"), "get", "200"),
-        (format!("{application}/fit"), "get", "200"),
-        (format!("{application}/fit/evaluate"), "post", "202"),
     ] {
         let operation = &doc["paths"][&path][method];
         assert!(
@@ -111,4 +125,50 @@ fn write_bodies_reject_unknown_members() {
     assert!(serde_json::from_value::<contract::MatchSettings>(settings).is_err());
     let review = json!({ "decision": "accept", "application_id": "x" });
     assert!(serde_json::from_value::<contract::ReviewResumeDocument>(review).is_err());
+}
+
+/// What `ats_core::fit` stores is what the public type reads and writes back.
+#[test]
+fn the_stored_explanation_items_have_the_shape_of_the_public_types() {
+    use ats_api::resume_matching_contract::{ExplanationItem, ExplanationStatus};
+    use ats_core::fit;
+
+    let citations = [
+        None,
+        Some(fit::Citation::Resume {
+            page: 1,
+            start: 2,
+            end: 20,
+            quote: "quote".to_owned(),
+        }),
+        Some(fit::Citation::Transcript {
+            start_ms: 1,
+            end_ms: 2,
+            quote: "quote".to_owned(),
+        }),
+    ];
+    for citation in citations {
+        for &dimension in fit::ExplanationDimension::ALL {
+            for &polarity in fit::ExplanationPolarity::ALL {
+                for &evidence in fit::ExplanationEvidence::ALL {
+                    let stored = serde_json::to_value(fit::ExplanationItem {
+                        criterion_id: uuid::Uuid::nil(),
+                        dimension,
+                        polarity,
+                        statement: "statement".to_owned(),
+                        evidence,
+                        citation: citation.clone(),
+                    })
+                    .unwrap();
+                    let public: ExplanationItem = serde_json::from_value(stored.clone()).unwrap();
+                    assert_eq!(serde_json::to_value(public).unwrap(), stored);
+                }
+            }
+        }
+    }
+    for &status in fit::ExplanationStatus::ALL {
+        let public: ExplanationStatus =
+            serde_json::from_value(serde_json::json!(status.as_str())).unwrap();
+        assert_eq!(serde_json::to_value(public).unwrap(), status.as_str());
+    }
 }

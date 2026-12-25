@@ -1071,6 +1071,54 @@
         "saveFailed": "Não foi possível salvar o limite."
       },
       "languageFailed": "Não foi possível carregar o formulário neste idioma. O que você preencheu foi mantido."
+    },
+    "matching": {
+      "retry": "Tentar novamente",
+      "pending": "Pendente",
+      "notScored": "Sem nota",
+      "tiers": {
+        "high": "Aderência alta",
+        "medium": "Aderência média",
+        "low": "Aderência baixa"
+      },
+      "reasons": {
+        "no_consent": "Sem consentimento de IA",
+        "no_resume": "Sem currículo",
+        "parse_pending": "Currículo em análise",
+        "parse_failed": "Falha na análise do currículo",
+        "no_criteria": "A vaga não tem critérios",
+        "no_active_component": "Nenhum componente com peso se aplica",
+        "stale": "Desatualizada, recalculando",
+        "ai_not_configured": "Nenhum provedor de IA está configurado",
+        "capability_unsupported": "O provedor de IA não consegue avaliar",
+        "evaluation_failed": "Falha na avaliação"
+      },
+      "components": {
+        "overall_skill": "Competências gerais",
+        "recent_skill": "Competências recentes",
+        "seniority": "Senioridade"
+      },
+      "breakdown": {
+        "title": "Aderência à vaga",
+        "loading": "Carregando aderência",
+        "loadFailed": "Não foi possível carregar a aderência.",
+        "evaluate": "Avaliar novamente",
+        "evaluateFailed": "Não foi possível iniciar a avaliação.",
+        "requested": "Pontuação solicitada. Isso pode levar um instante.",
+        "consentRequired": "O candidato não consentiu com a avaliação por IA.",
+        "weight": "peso {{weight}}",
+        "unused": "Não usado",
+        "mustHave": "Obrigatório",
+        "similarity": "Similaridade",
+        "bestSkill": "Melhor competência",
+        "bestRecentSkill": "Melhor competência recente",
+        "monthsSinceUse": "Meses sem uso",
+        "recencyFactor": "Fator de recência",
+        "distance": "Distância",
+        "none": "Nenhum"
+      },
+      "consent": "Consentimento de IA",
+      "consentShort": "Consent. IA"
     }
   },
   "candidates": {
@@ -1835,6 +1883,9 @@
         },
         "messaging": {
           "manage": "Gerenciar contas de mensagens"
+        },
+        "analytics": {
+          "read": "Ver painéis de recrutamento"
         },
         "screening": {
           "read": "Ver sessões de triagem",

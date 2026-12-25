@@ -11,7 +11,9 @@ use std::fmt;
 
 use uuid::Uuid;
 
-use crate::ai::{BoxFuture, Embeddings, JsonSchema, LlmError, ProviderKind, TokenUsage};
+use crate::ai::{
+    BoxFuture, Embeddings, JsonSchema, LlmError, ProviderKind, TokenUsage, UntrustedImage,
+};
 use crate::db::DbError;
 use crate::privacy::ai_inputs::CandidateAiInput;
 use crate::privacy::guard::{ConsentProof, ConsentTicket};
@@ -24,6 +26,8 @@ pub struct CandidateRequest {
     pub instructions: String,
     /// The candidate data, each read with a proof of the ticket's consent.
     pub inputs: Vec<CandidateAiInput>,
+    /// At most one image of the candidate, with the document the call reads it from.
+    pub image: Option<CandidateImage>,
     /// The JSON Schema the answer must satisfy.
     pub schema: JsonSchema,
     pub max_output_tokens: u32,
@@ -34,9 +38,18 @@ impl fmt::Debug for CandidateRequest {
         f.debug_struct("CandidateRequest")
             .field("instructions_chars", &self.instructions.chars().count())
             .field("inputs", &self.inputs)
+            .field("image", &self.image)
             .field("max_output_tokens", &self.max_output_tokens)
             .finish_non_exhaustive()
     }
+}
+
+/// The image input of a call, and the document the caller means to read. The gateway refuses an
+/// image of another document, candidate, organization, or consent than the call's.
+#[derive(Debug, Clone)]
+pub struct CandidateImage {
+    pub image: UntrustedImage,
+    pub source_document: Uuid,
 }
 
 /// Why a completion over candidate data failed.

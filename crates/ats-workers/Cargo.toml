@@ -44,6 +44,7 @@ sqlx = { workspace = true }
 thiserror = { workspace = true }
 underway = { workspace = true }
 uuid = { workspace = true }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 
 # The extraction child's isolation (ADR 0016 A1): Landlock (MIT OR Apache-2.0), seccomp
 # (Apache-2.0 OR BSD-3-Clause), and the resource limits and descriptor calls.
@@ -55,6 +56,7 @@ seccompiler = "0.5"
 
 [dev-dependencies]
 tempfile = "3"
+sha2 = "0.10"
 ats-workers = { path = ".", version = "0.1.0", features = ["test-support"] }
 tokio = { workspace = true, features = ["test-util"] }
 ats-core = { path = "../ats-core", version = "0.1.0", features = ["test-support"] }

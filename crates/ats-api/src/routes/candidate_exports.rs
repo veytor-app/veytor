@@ -24,8 +24,7 @@ use crate::auth::portal::PortalSession;
 use crate::auth::scope::BusinessUnitScope;
 use crate::error::{ApiError, FieldError, ProblemDetails};
 use crate::request_id::RequestId;
-use crate::resume_matching_contract::FitTierName;
-use crate::resume_matching_contract::{ParsedProfile, ResumeWarning};
+use crate::resume_matching_contract::{ExplanationItem, FitTierName, ParsedProfile, ResumeWarning};
 use crate::routes::ai_audit_logs::WeightsBody;
 use crate::routes::auth::trace_id;
 use crate::routes::portal::PortalController;
@@ -58,6 +57,8 @@ pub struct CandidateExport {
     pub resume_parses: Vec<ExportResumeParse>,
     /// The match scores of the candidate's applications.
     pub application_fit_evaluations: Vec<ExportFitEvaluation>,
+    /// The explanations of those match scores.
+    pub fit_explanations: Vec<ExportFitExplanation>,
     pub application_submissions: Vec<ExportSubmission>,
     /// `complete`, or `partial` when `omitted` or `offers_status` says that something was left out.
     pub status: String,
@@ -114,6 +115,18 @@ pub struct ExportFitEvaluation {
     pub criteria: Vec<ExportFitCriterion>,
     #[schema(format = "date-time")]
     pub evaluated_at: String,
+}
+
+/// The stored explanation of one application's match score.
+#[derive(ToSchema)]
+pub struct ExportFitExplanation {
+    #[schema(format = "uuid")]
+    pub application_id: String,
+    pub items: Vec<ExplanationItem>,
+    /// Claimed quotes that were not found in their source.
+    pub downgraded_count: u32,
+    #[schema(format = "date-time")]
+    pub generated_at: String,
 }
 
 #[derive(ToSchema)]

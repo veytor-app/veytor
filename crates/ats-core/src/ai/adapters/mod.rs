@@ -17,6 +17,7 @@ pub mod gemini;
 pub mod ollama;
 pub mod openai;
 
+use crate::ai::provider::ProviderRequest;
 use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
@@ -447,6 +448,16 @@ pub fn default_base_url(kind: ProviderKind) -> Option<&'static str> {
         ProviderKind::Ollama => Some(ollama::DEFAULT_BASE_URL),
         ProviderKind::Fake => None,
     }
+}
+
+/// The answer of an adapter without image input, given before any network call (spec §7.2).
+pub(crate) fn refuse_image(request: &ProviderRequest) -> Result<(), LlmError> {
+    if request.image.is_some() {
+        return Err(LlmError::Unsupported {
+            capability: "vision",
+        });
+    }
+    Ok(())
 }
 
 #[cfg(test)]

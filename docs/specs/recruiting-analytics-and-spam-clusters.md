@@ -147,7 +147,7 @@ Append-only (`talvoro_append_only()`), one row per review.
 ### 6.1 Period, units, and freshness
 
 - **Period.** `from` and `to` are dates (`YYYY-MM-DD`), inclusive, in UTC: the period is `[from 00:00:00Z, (to + 1 day) 00:00:00Z)`. Default: the last 90 days ending today. At most 366 days (`422 analytics-period-invalid`). Weekly series use ISO weeks (Monday start, UTC); a partial first or last week is shown as partial.
-- **Units.** `business_unit_id` may be repeated. Without it, the dashboard covers every unit where the caller holds `analytics.read`; naming a unit where the caller does not hold it answers `403`. An organization without such a unit answers `403`.
+- **Units.** `business_unit_id` may be repeated. Without it, the dashboard covers every unit where the caller holds `analytics.read`; naming a unit where the caller does not hold it answers `403`, except for an API key bound to one unit that names another, which answers `404` (multi-tenant spec §7.2). An organization without such a unit answers `403`. An archived unit is covered only for a caller who holds `business_units.manage`: for anyone else the default leaves it out, and naming it answers `404`. `talent_privacy` covers the whole organization, archived units included.
 - **Freshness.** Every response carries `as_of`, the database time of its snapshot. There is no cache, materialized view, or precomputed table: a dashboard request reads the live tables (A1). The pages refetch every 60 seconds while visible and when the window regains focus (§9, S4). This is what "real-time" means in this epic.
 - **Anonymized candidates count.** Erasure keeps the rows every count depends on (consent spec §5.8, ATS-015 §7.13); dashboards count them like any other and never show their names (§7.9).
 - **Current stage positions.** Funnels order stages by their current `position`. A stage reordered later changes how earlier history reads; an archived stage keeps its position and counts where it stands.
@@ -155,7 +155,7 @@ Append-only (`talvoro_append_only()`), one row per review.
 ### 6.2 Arithmetic and rounding
 
 - Durations are computed in whole seconds (`floor` of the `timestamptz` difference) and converted to days (÷ 86,400) or hours (÷ 3,600) only at the end.
-- A **mean** is the exact quotient of the sum and the count. A **median** of an even count is the mean of the two middle values (PostgreSQL `percentile_cont(0.5)` on `numeric`).
+- A **mean** is the exact quotient of the sum and the count. A **median** of an even count is the mean of the two middle values, taken exactly from the sorted values (not `percentile_cont`, which computes in floating point; ADR 0021 A2).
 - A **rate** is `numerator × 100 ÷ denominator`.
 - Every result is rounded **once**, to 2 decimals, **half away from zero**. PostgreSQL computes in `numeric`; the reference fold computes in integers (`i128`) and rational halves; neither side uses floating point (A2). A value with a zero denominator or an empty set is `null`, never `0`.
 
@@ -286,17 +286,17 @@ S1 delivers the whole `Widget` schema and the four dashboards of S1; S2 adds the
 
 ### 7.8 Talent Pool & Privacy Health (CE, S1)
 
-Organization-wide (candidates and the consent ledger are organization-level). Needs `privacy.read`.
+Organization-wide: candidates and the consent ledger belong to business units, and the dashboard covers every unit of the organization. Needs `privacy.read`, an organization permission.
 
 | Key | Kind | Definition |
 | :--- | :--- | :--- |
-| `talent_pool_size` | kpi | Candidates not anonymized for whom both `talent_pool` and `ai_scoring` are **active** at `as_of` by the shared active-consent predicate, the SQL function `talvoro_consent_active(candidate_id, purpose, grant_id, at)` of ATS-007 C5 (the latest row is a grant, not past `expires_at`, and its notice version at least the Country Pack's minimum). A grant on an older notice version does not count (the ATS-007 definition of the talent pool). |
+| `talent_pool_size` | kpi | Candidates not anonymized for whom both `talent_pool` and `ai_scoring` are **active** at `as_of` by the shared active-consent predicate (ADR 0012 §5, which answers ATS-007 C5), read through its set-based form `veytor_active_consents(p_org, p_units, p_at)`, which applies each candidate's own unit (the latest row is a grant, not past `expires_at`, and its notice version at least the Country Pack's minimum). A grant on an older notice version does not count (the ATS-007 definition of the talent pool). |
 | `consents` | breakdown | Per purpose (`ai_scoring`, `interview_recording`, `talent_pool`): `active` at `as_of` by the same predicate (so a grant on a notice version below the pack's minimum is not active), and `granted`, `withdrawn`, `expired` rows with `occurred_at` in the period. |
 | `privacy_requests` | breakdown | Per kind (`export`, `erasure`, `human_review`, `dispute`): `opened` and `completed` in the period, `open` at `as_of`, `overdue` (`open` with `due_at < as_of`), `on_time_rate` (completed in the period with `completed_at ≤ due_at`). |
 | `legal_holds` | kpi | Erasure requests with `status = 'scheduled'` at `as_of` (consent spec §7.6). |
 | `anonymized` | kpi | Candidates with `anonymized_at` in the period. |
 | `retention_backlog` | kpi | Candidates not anonymized whose `retention_until < as_of − 1 day`: the retention sweeper should keep it at 0; a non-zero value is shown as a warning. |
-| `object_deletion_backlog` | kpi | `object_deletions` rows older than 24 hours at `as_of` (consent spec §5.7.1); a non-zero value is shown as a warning. |
+| `object_deletion_backlog` | kpi | `object_deletions` rows due (`due_at`) more than 24 hours before `as_of` (consent spec §5.7.1; a scheduled deletion that is not yet due is no backlog); a non-zero value is shown as a warning. |
 
 ### 7.9 Drill-down (CE, S1; offer funnel and job boards S2)
 
@@ -429,7 +429,7 @@ Depends on: ATS-004 S1, ATS-003 S3. Delivers the dashboard contract that S4 buil
 4. `GET /v1/analytics/drilldown` for every drillable widget of these dashboards (§7.9): `total` equal to the bar for the same filters (one test per drillable widget), `PiiMasker` on names (test with a masked viewer and an anonymized candidate), keyset paging with ties, `403` for a unit without `applications.read`.
 5. **`ReferenceNaiveAnalyticsFold`** (A2): a pure Rust fold over typed rows that computes every metric of S1's dashboards; the **differential proptest** of §10 over generated histories (backward moves, skipped stages, custom and archived stages, reordered stages, reopened openings, jobs without approval rows, anonymized candidates, consents with expiry and with a grant on a notice version below the pack's minimum, overdue requests, values exactly on period edges) asserts that every value matches to 2 decimal places.
 6. The **funnel proptest** of §10.
-7. **Performance:** each S1 dashboard and a drill-down page meet the budgets of §10 on the pipeline volume dataset; the board's own budgets still hold while 5 sessions read dashboards (the shared volume harness gains the scenario).
+7. **Performance:** each S1 dashboard and a drill-down page, measured alone, meet the budgets of §10 on the pipeline volume dataset. The shared volume harness gains the scenario in which 5 sessions read dashboards during the board's load; in that run the slowest analytics statement shows a clear margin to the 5-second statement timeout, which is not raised. The board's own budgets in that run are not a condition of S1. They stay a v1 release criterion, delivered with the pipeline's stored stage counts: the board's own budgets still hold while 5 sessions read dashboards, with 50 sessions and no think time, and no `503`.
 8. Cross-tenant proptest over the new routes (another organization's job or unit: `404`; a unit of the caller's organization without the permission: `403`); route coverage.
 
 ### S2. Interviews & SLA and Offers dashboards, offer acceptance, and job board attribution (backend and frontend; full gate)
@@ -491,7 +491,7 @@ Gate mode: every slice runs the full gate. A slice without pages still changes `
 - **`proptest`, SimHash and Hamming thresholds** (S3): `d(a, a) = 0`, `d(a, b) = d(b, a)`, `0 ≤ d ≤ 64`; every pair with `d ≤ 3` shares a band, so the indexed search finds it; changing case, whitespace, emails, URLs, and phone numbers leaves the fingerprint unchanged; a pair with `d ≤ 3` from three candidates always forms one cluster, and a pair with `d ≥ 4` and no other edge never does; the same inputs in the same order give the same clusters.
 - **Differential test** (S1, S2): generated histories are written to PostgreSQL and folded by `ReferenceNaiveAnalyticsFold`; every metric of every dashboard matches to 2 decimal places, `null` included; failing cases shrink to a minimal history.
 - **Cross-tenant `proptest`** (S1 to S3).
-- **Performance** (S1, S2), on the pipeline spec's reference dataset (§7.9 there) with a period of 366 days and every unit: each dashboard read p95 ≤ 1,000 ms measured alone; a drill-down page p95 ≤ 300 ms; the board's budgets still met while 5 sessions read dashboards in a closed loop.
+- **Performance** (S1, S2), on the pipeline spec's reference dataset (§7.9 there) with a period of 366 days and every unit: each dashboard read p95 ≤ 1,000 ms measured alone; a drill-down page p95 ≤ 300 ms; the board's budgets still met while 5 sessions read dashboards in a closed loop (a v1 release criterion, not a condition of S1; see S1 criterion 7).
 - **Playwright E2E**, each in `en-US` and `pt-BR`, Light and Dark: **deterministic KPIs and funnel drill-down** (S4, extended by S2); **the spam cluster banner and the bulk review** (S5).
 
 | Slice | `FEATURE_MAP.md` row (Feature) | E2E spec or test command | Gate mode |
