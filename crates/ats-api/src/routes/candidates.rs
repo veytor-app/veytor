@@ -727,9 +727,10 @@ fn send_phone_notice(
 
 /// Dispatches an attempt for a router running without the durable workers (in-process tests).
 /// The serving application enqueues the attempt in the candidate's transaction.
-fn send_notice(
+pub(crate) fn send_notice(
     state: &AppState,
-    scope: &BusinessUnitScope,
+    organization: ats_core::ids::OrganizationId,
+    unit: ats_core::ids::BusinessUnitId,
     candidate: CandidateId,
     attempt: Option<uuid::Uuid>,
     request_id: &Option<Extension<RequestId>>,
@@ -740,7 +741,6 @@ fn send_notice(
     let (Some(attempt), Some(dispatcher)) = (attempt, state.notice_dispatcher()) else {
         return;
     };
-    let (organization, unit) = (scope.ctx.organization_id, scope.business_unit.id);
     let trace = TraceId::parse(trace_id(request_id));
     state.background.spawn(async move {
         let outcome = dispatcher
@@ -756,7 +756,7 @@ fn send_notice(
     });
 }
 
-async fn enqueue_notice(
+pub(crate) async fn enqueue_notice(
     state: &AppState,
     tx: &mut TenantTx,
     unit: ats_core::ids::BusinessUnitId,
@@ -1050,7 +1050,14 @@ pub async fn create_candidate(
         business_unit_id = %scope.business_unit.id,
         "candidate created"
     );
-    send_notice(&state, &scope, candidate.id, attempt, &request_id);
+    send_notice(
+        &state,
+        scope.ctx.organization_id,
+        scope.business_unit.id,
+        candidate.id,
+        attempt,
+        &request_id,
+    );
     send_phone_notice(&state, scope.ctx.organization_id, candidate.id);
     let consents = summary_of(&summaries, candidate.id);
     let body = body(&scope, &state, candidate, consents, &HashMap::new());
@@ -1569,7 +1576,14 @@ pub async fn update_candidate(
     let resumes =
         candidate_summaries(&mut tx, &state, unit, std::slice::from_ref(&candidate)).await?;
     tx.commit().await.map_err(ApiError::commit_failed)?;
-    send_notice(&state, &scope, id, attempt, &request_id);
+    send_notice(
+        &state,
+        scope.ctx.organization_id,
+        scope.business_unit.id,
+        id,
+        attempt,
+        &request_id,
+    );
     send_phone_notice(&state, scope.ctx.organization_id, id);
     send_key_notices(&state, scope.ctx.organization_id, key_notices);
     tracing::info!(candidate_id = %id, business_unit_id = %unit, "candidate updated");

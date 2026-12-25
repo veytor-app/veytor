@@ -281,6 +281,7 @@ pub async fn upload_candidate_document(
             application,
             channel,
             review_status,
+            sender_key_digest: None,
             orphan_id: staged.orphan_id,
             object_key: &staged.object_key,
             content_kind,

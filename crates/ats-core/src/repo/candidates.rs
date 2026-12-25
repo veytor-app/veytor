@@ -31,6 +31,16 @@ pub enum CreatedBy {
 }
 
 impl CreatedBy {
+    /// The same principal as the compliance audit trail names it.
+    pub(crate) fn actor(self) -> crate::privacy::audit::Actor {
+        use crate::privacy::audit::Actor;
+        match self {
+            Self::User(id) => Actor::User(id),
+            Self::ApiKey(id) => Actor::ApiKey(id),
+            Self::Candidate(id) => Actor::Candidate(id),
+        }
+    }
+
     pub(crate) fn to_json(self) -> String {
         match self {
             Self::User(id) => json!({ "kind": "user", "id": id }),

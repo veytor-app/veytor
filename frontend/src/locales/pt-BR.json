@@ -1025,7 +1025,8 @@
           "talent_rediscovery": "Redescoberta de talentos",
           "career_site": "Site de carreiras",
           "job_board": "Portal de vagas",
-          "referral": "Indicação"
+          "referral": "Indicação",
+          "email": "E-mail"
         },
         "kinds": {
           "initial": "Primeiro envio",
