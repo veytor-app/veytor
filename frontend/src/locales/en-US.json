@@ -1910,7 +1910,8 @@
         "changed": "Someone else changed this person's access in the meantime, so your change was not applied in full.",
         "unconfirmed": "We could not confirm that the change was saved.",
         "unread": "The access stored now could not be loaded.",
-        "shown": "The access stored now is shown: check it before you save again."
+        "shown": "The access stored now is shown: check it before you save again.",
+        "gone": "This person is no longer in the list."
       },
       "deactivateDialog": {
         "title": "Deactivate {{name}}?",

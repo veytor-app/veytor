@@ -28,8 +28,12 @@ import { isApiError, isWriteOutcomeUnknown } from "@/lib/api-client";
 import { pipelineKey } from "@/lib/pipeline/api";
 import {
   type ApplicationScorecards,
+  differs,
   mergeStages,
+  NOT_ASSESSED,
   type PanelMember,
+  type RatingChoice,
+  type RatingDraft,
   RECOMMENDATIONS,
   type Recommendation,
   type ScorecardAttribute,
@@ -38,17 +42,14 @@ import {
   scorecardsKey,
   scorecardsQuery,
   submitScorecard,
+  typedAttributes,
   type VisibleSubmission,
 } from "@/lib/pipeline/scorecards";
 
 import { scorecardError } from "./labels";
 
-const NOT_ASSESSED = "not_assessed";
 const RATING_NOTE_LIMIT = 1000;
 const NOTES_LIMIT = 10000;
-
-type Choice = Recommendation | typeof NOT_ASSESSED;
-type Draft = { rating: Choice | undefined; note: string };
 
 export function ScorecardSheet({
   unit,
@@ -285,21 +286,6 @@ function SubmissionCard({ submission }: { submission: VisibleSubmission }) {
   );
 }
 
-const chosen = (rating: Choice | undefined) => (rating && rating !== NOT_ASSESSED ? rating : null);
-
-/** Whether something was typed here that the stored scorecard does not hold. */
-function differs(draft: ScorecardDraft, stored: VisibleSubmission) {
-  if (draft.recommendation && draft.recommendation !== stored.recommendation) return true;
-  if (draft.notes.trim() && draft.notes.trim() !== stored.notes) return true;
-  return Object.entries(draft.drafts).some(([id, { rating, note }]) => {
-    const saved = stored.ratings.find(({ attribute_id }) => attribute_id === id);
-    return (
-      (chosen(rating) !== null && chosen(rating) !== saved?.rating) ||
-      (note.trim() !== "" && note.trim() !== saved?.note)
-    );
-  });
-}
-
 /** What was typed after, or beside, the scorecard that is stored: shown so that it can be copied. */
 function UnsavedDraft({ draft, attributes }: { draft: ScorecardDraft; attributes: ScorecardAttribute[] }) {
   const { t } = useTranslation();
@@ -312,7 +298,7 @@ function UnsavedDraft({ draft, attributes }: { draft: ScorecardDraft; attributes
         </p>
       )}
       <ul className="space-y-1">
-        {attributes.map(({ id, name }) => {
+        {typedAttributes(attributes, draft.drafts).map(({ id, name }) => {
           const typed = draft.drafts[id];
           if (!typed) return null;
           return (
@@ -348,11 +334,11 @@ function ChoiceGroup({
 }: {
   legend: string;
   name: string;
-  value: Choice | undefined;
-  options: Choice[];
+  value: RatingChoice | undefined;
+  options: RatingChoice[];
   disabled: boolean;
   testId: string;
-  onChange: (value: Choice) => void;
+  onChange: (value: RatingChoice) => void;
 }) {
   const { t } = useTranslation();
   return (
@@ -385,7 +371,7 @@ function ChoiceGroup({
 // owns this state and is keyed by viewer, organization, unit and application.
 export function useScorecardDraft() {
   const [open, setOpen] = useState<string>();
-  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  const [drafts, setDrafts] = useState<Record<string, RatingDraft>>({});
   const [recommendation, setRecommendation] = useState<Recommendation>();
   const [notes, setNotes] = useState("");
   return { open, setOpen, drafts, setDrafts, recommendation, setRecommendation, notes, setNotes };
@@ -441,8 +427,8 @@ function ScorecardForm({
       }
     },
   });
-  const change = (id: string, patch: Partial<Draft>) =>
-    setDrafts((previous) => ({ ...previous, [id]: { rating: undefined, note: "", ...previous[id], ...patch } }));
+  const change = ({ id, name }: ScorecardAttribute, patch: Partial<RatingDraft>) =>
+    setDrafts((previous) => ({ ...previous, [id]: { rating: undefined, note: "", ...previous[id], name, ...patch } }));
   const busy = mutation.isPending;
   return (
     <form
@@ -463,7 +449,7 @@ function ScorecardForm({
             options={[...RECOMMENDATIONS, NOT_ASSESSED]}
             disabled={busy}
             testId={`scorecard-rating-${attribute.id}`}
-            onChange={(rating) => change(attribute.id, { rating })}
+            onChange={(rating) => change(attribute, { rating })}
           />
           {attribute.description && (
             <p className="text-muted-foreground text-xs break-words">
@@ -477,7 +463,7 @@ function ScorecardForm({
             maxLength={RATING_NOTE_LIMIT}
             disabled={busy}
             value={drafts[attribute.id]?.note ?? ""}
-            onChange={(event) => change(attribute.id, { note: event.target.value })}
+            onChange={(event) => change(attribute, { note: event.target.value })}
           />
         </div>
       ))}

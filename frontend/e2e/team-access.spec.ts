@@ -197,6 +197,29 @@ test("a lost answer to a save is unconfirmed, and the stored access is shown", a
   });
 });
 
+test("a person missing from the new read is reported as gone, and Save is off", async ({ app, page }, testInfo) => {
+  await withMember(app, async ({ member, unitA, openDialog }) => {
+    await openDialog();
+    await page.route(
+      (url) => url.pathname.endsWith("/v1/users"),
+      async (route) => {
+        const response = await route.fetch();
+        const { users } = (await response.json()) as components["schemas"]["UserList"];
+        await route.fulfill({ response, json: { users: users.filter((user) => user.id !== member.id) } });
+      },
+    );
+    await loseNextAnswer(app, `v1/users/${member.id}/memberships`, "PUT");
+    await choose(page, `membership-role-${unitA}`, `membership-option-${unitA}-interviewer`);
+    await page.getByTestId("edit-access-submit").click();
+
+    await expect(page.getByTestId("edit-access-error")).toHaveText(
+      `${app.t("settings.team.editAccess.unconfirmed")} ${app.t("settings.team.editAccess.gone")}`,
+    );
+    await expect(page.getByTestId("edit-access-submit")).toBeDisabled();
+    await screenshot(page, testInfo, "access-person-gone");
+  });
+});
+
 test("offline after a lost answer, a save says that nothing was sent", async ({ app, page }) => {
   await withMember(app, async ({ member, unitA, openDialog }) => {
     const sent = sentWrites(page, member.id);

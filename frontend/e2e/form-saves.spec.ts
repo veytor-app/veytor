@@ -430,6 +430,32 @@ test("a currency chosen for a job without a salary is not reported as saved", as
   });
 });
 
+test("a currency saved with another change to a job without a salary is not reported as saved", async ({
+  app,
+  page,
+}, testInfo) => {
+  await withColleague(app, async (colleague) => {
+    const { jobs } = await recruiterUnit(app, colleague);
+    const { id } = await colleague.write<Schema["JobBody"]>("post", `/${jobs}`, {
+      title: unique("Currency and title"),
+    });
+    await app.open(`/jobs/${id}`);
+    await choose(page, "field-job-currency", "job-currency-option-EUR");
+    const title = unique("Renamed");
+    await page.getByTestId("field-job-title").fill(title);
+    await page.getByTestId("job-save").click();
+
+    await expect(page.getByTestId("field-job-currency-error")).toHaveText(
+      app.t("jobs.editor.errors.currencyNeedsSalary"),
+    );
+    await expect(page.getByTestId("field-job-currency")).toHaveText("EUR");
+    await expect(page.getByTestId("field-job-title")).toHaveValue(title);
+    await expect(page.getByTestId("job-save-status")).toHaveCount(0);
+    expect((await colleague.read<Schema["JobBody"]>(`/${jobs}/${id}`)).title).toBe(title);
+    await screenshot(page, testInfo, "job-currency-with-other-change");
+  });
+});
+
 test("a lost answer to a webhook edit is not reported as a failure", async ({ app, page }, testInfo) => {
   await withColleague(app, async (colleague) => {
     const run = randomUUID().slice(0, 8);

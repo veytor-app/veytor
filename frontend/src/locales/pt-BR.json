@@ -1910,7 +1910,8 @@
         "changed": "Outra pessoa alterou o acesso desta pessoa nesse meio-tempo, por isso sua alteração não foi aplicada por completo.",
         "unconfirmed": "Não foi possível confirmar se a alteração foi salva.",
         "unread": "Não foi possível carregar o acesso salvo agora.",
-        "shown": "O acesso salvo agora está sendo exibido: confira antes de salvar novamente."
+        "shown": "O acesso salvo agora está sendo exibido: confira antes de salvar novamente.",
+        "gone": "Esta pessoa não está mais na lista."
       },
       "deactivateDialog": {
         "title": "Desativar {{name}}?",

@@ -90,6 +90,13 @@ export function JobEditor({ businessUnitId, job, unitCurrency, transitioning, wo
   // Set when parts of an AI proposal went into the form; cleared by the next save.
   const [aiApplied, setAiApplied] = useState(false);
 
+  // A job without a salary stores no currency, so this choice stays in the form, unsaved.
+  function keepUnsavedCurrency(currency: string) {
+    setSavedAt(null);
+    form.setValue("currency", currency, { shouldDirty: true });
+    form.setError("currency", { type: "manual", message: "jobs.editor.errors.currencyNeedsSalary" });
+  }
+
   const mutation = useMutation({
     mutationFn: async (values: JobFormValues) => {
       const content = updateJobBody(values, baseline, unconfirmed.current);
@@ -112,12 +119,16 @@ export function JobEditor({ businessUnitId, job, unitCurrency, transitioning, wo
     onSuccess: (saved, values) => {
       unconfirmed.current.clear();
       openingsUnconfirmed.current = false;
-      // Without a salary the job body states no currency: keep the one the person chose.
-      const next = jobFormValues(saved, saved.salary ? unitCurrency : values.currency);
+      // Without a salary the job body states no currency: the job keeps the one it had.
+      const next = jobFormValues(saved, saved.salary ? unitCurrency : baseline.currency);
       setBaseline(next);
       form.reset(next);
-      setSavedAt(saved.updated_at);
       setAiApplied(false);
+      if (!saved.salary && values.currency !== next.currency) {
+        keepUnsavedCurrency(values.currency);
+        return;
+      }
+      setSavedAt(saved.updated_at);
     },
     onError: (error) => {
       if (!(error instanceof JobSaveError) || !isApiError(error.cause)) {
@@ -158,10 +169,8 @@ export function JobEditor({ businessUnitId, job, unitCurrency, transitioning, wo
       const content = updateJobBody(values, baseline, unconfirmed.current);
       if (Object.keys(content).length === 0 && !openingsBody(values, baseline, openingsUnconfirmed.current)) {
         mutation.reset();
-        // A job without a salary stores no currency, so this choice stays in the form, unsaved.
         if (values.currency !== baseline.currency) {
-          setSavedAt(null);
-          form.setError("currency", { type: "manual", message: "jobs.editor.errors.currencyNeedsSalary" });
+          keepUnsavedCurrency(values.currency);
           return;
         }
         // Nothing to send: the form goes back to the values it started from.
