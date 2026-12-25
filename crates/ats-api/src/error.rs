@@ -177,6 +177,10 @@ pub enum ApiError {
     /// submitted value.
     #[error("conflict")]
     Conflict { detail: &'static str },
+    /// A user write named an access version that is no longer the stored one (spec §7.5). It
+    /// carries nothing about the other change.
+    #[error("user access changed")]
+    UserAccessChanged,
     /// Another candidate of the business unit that is not anonymized holds a key of the write
     /// (ADR 0010 section 3). `conflicts` lists only the keys the caller may see.
     #[error("candidate key held")]
@@ -259,6 +263,12 @@ pub enum ApiError {
     ScreeningSessionActive { session_id: uuid::Uuid },
     #[error("screening is not configured")]
     ScreeningNotConfigured,
+    /// A save of the LLM configuration replaces a state its caller has not seen.
+    #[error("the LLM configuration changed since the caller read it")]
+    LlmCredentialsChanged,
+    /// A save of the OIDC configuration replaces a state its caller has not seen.
+    #[error("the OIDC configuration changed since the caller read it")]
+    SsoConfigurationChanged,
     /// A messaging webhook that does not authenticate (async screening spec §7.6).
     #[error("webhook signature invalid")]
     WebhookSignatureInvalid,
@@ -429,6 +439,7 @@ impl ApiError {
             Self::EnterpriseFeature => &ENTERPRISE_FEATURE,
             Self::InvalidToken => &INVALID_TOKEN,
             Self::Conflict { .. } => &CONFLICT,
+            Self::UserAccessChanged => &USER_ACCESS_CHANGED,
             Self::CandidateKeyHeld { .. } => &CANDIDATE_KEY_HELD,
             Self::PipelineConflict { .. } => &PIPELINE_CONFLICT,
             Self::NotAPanelist => &NOT_A_PANELIST,
@@ -442,6 +453,8 @@ impl ApiError {
             Self::MessagingChannelUnavailable { .. } => &MESSAGING_CHANNEL_UNAVAILABLE,
             Self::ScreeningSessionActive { .. } => &SCREENING_SESSION_ACTIVE,
             Self::ScreeningNotConfigured => &SCREENING_NOT_CONFIGURED,
+            Self::LlmCredentialsChanged => &LLM_CREDENTIALS_CHANGED,
+            Self::SsoConfigurationChanged => &SSO_CONFIGURATION_CHANGED,
             Self::WebhookSignatureInvalid => &WEBHOOK_SIGNATURE_INVALID,
             Self::NoticeChanged => &NOTICE_CHANGED,
             Self::FormChanged => &FORM_CHANGED,
@@ -730,6 +743,8 @@ kinds! {
         "The link is not valid. It may have expired, been used, or been replaced by a newer one.";
     CONFLICT: "conflict", CONFLICT, "Conflict",
         "The request conflicts with the current state of the resource.";
+    USER_ACCESS_CHANGED: "user-access-changed", CONFLICT, "User Access Changed",
+        "This user's access is not what you last read. Read the user again before you save.";
     CANDIDATE_KEY_HELD: "candidate-key-held", CONFLICT, "Candidate Key Held",
         "Another candidate of this business unit who is not anonymized holds one of the keys of this request.";
     NOT_A_PANELIST: "not-a-panelist", FORBIDDEN, "Not a Panelist",
@@ -756,6 +771,10 @@ kinds! {
         "This application already has an open screening session.";
     SCREENING_NOT_CONFIGURED: "screening-not-configured", CONFLICT, "Screening Not Configured",
         "This job has no screening questions, or the messaging account has no opening template.";
+    LLM_CREDENTIALS_CHANGED: "llm-credentials-changed", CONFLICT, "LLM Credentials Changed",
+        "The configuration changed since you read it. Load it again and save.";
+    SSO_CONFIGURATION_CHANGED: "sso-configuration-changed", CONFLICT, "SSO Configuration Changed",
+        "The configuration changed since you read it. Load it again and save.";
     WEBHOOK_SIGNATURE_INVALID: "webhook-signature-invalid", UNAUTHORIZED, "Webhook Signature Invalid",
         "The webhook is not authenticated.";
     FORM_CHANGED: "form-changed", CONFLICT, "Form Changed",

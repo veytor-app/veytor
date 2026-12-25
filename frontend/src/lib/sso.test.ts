@@ -20,6 +20,7 @@ function stored(overrides: Partial<SsoConfiguration> = {}): SsoConfiguration {
     redirect_uri: "https://app.example.com/v1/auth/sso/callback",
     updated_at: "2026-12-01T10:00:00Z",
     updated_by: "00000000-0000-0000-0000-000000000001",
+    version: "0".repeat(64),
     ...overrides,
   };
 }
