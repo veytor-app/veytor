@@ -695,7 +695,11 @@ for (const scenario of [
       const erase = async () => {
         await confirm.click();
         await page.getByTestId("privacy-confirm-erase").click();
+        // A dialog opened again while it closes comes back under its own overlay.
+        await expect(page.getByRole("alertdialog")).toHaveCount(0);
       };
+      // Offline only once the button is there: the answer to the session read can arrive before the page shows it.
+      await expect(confirm).toBeVisible();
       await actOffline(page, erase, error, app.t("errors.notSent"));
       app.monitor.expectFailedRequest(endpoint);
       await page.route(endpoint, (route) => route.abort("connectionreset"), { times: 1 });
