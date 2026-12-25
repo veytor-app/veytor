@@ -211,6 +211,7 @@ describe("email-link confirmation", () => {
     application_submissions: [{ reference: "A1B2C3" }],
     resume_parses: [{ status: "awaiting_consent" }],
     application_fit_evaluations: [{ score_100: 70 }],
+    fit_explanations: [{ downgraded_count: 0 }],
     status: "partial",
     omitted: [{ section: "application_submissions", count: 1, reason: "confirmed_under_previous_address" }],
   };

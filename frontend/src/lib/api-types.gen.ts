@@ -4399,6 +4399,8 @@ export interface components {
             consents: components["schemas"]["ExportConsent"][];
             controller: components["schemas"]["PortalController"];
             files: components["schemas"]["ExportFile"][];
+            /** @description The explanations of those match scores. */
+            fit_explanations: components["schemas"]["ExportFitExplanation"][];
             /** @description Always `talvoro.candidate-export`. */
             format: string;
             /** Format: date-time */
@@ -5537,6 +5539,19 @@ export interface components {
              */
             seniority_fit: number | null;
             tier: components["schemas"]["FitTierName"];
+        };
+        /** @description The stored explanation of one application's match score. */
+        ExportFitExplanation: {
+            /** Format: uuid */
+            application_id: string;
+            /**
+             * Format: int32
+             * @description Claimed quotes that were not found in their source.
+             */
+            downgraded_count: number;
+            /** Format: date-time */
+            generated_at: string;
+            items: components["schemas"]["ExplanationItem"][];
         };
         ExportMetadata: {
             /** Format: int32 */

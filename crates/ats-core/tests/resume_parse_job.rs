@@ -92,6 +92,9 @@ struct Fixture {
     now: Timestamp,
 }
 
+#[path = "resume_parse_job/fit_explanations.rs"]
+mod fit_explanations;
+
 async fn fixture() -> Fixture {
     let database = TestDatabase::create().await;
     let pool = db::connect(&database.settings()).await.expect("connect");
