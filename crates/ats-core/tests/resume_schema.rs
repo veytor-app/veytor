@@ -81,7 +81,7 @@ INSERT INTO job_rescore_recovery_attempts (organization_id, business_unit_id, jo
 SELECT org, unit, job, 0, 2, application, sha256('evidence'), 1 FROM p";
 
 /// In an order that satisfies the foreign keys.
-const ROWS: [(&str, &str); 10] = [
+const ROWS: [(&str, &str); 11] = [
     ("candidate_documents", DOCUMENT),
     ("resume_parses", PARSE),
     ("candidate_skill_embeddings", SKILL_EMBEDDING),

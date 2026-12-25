@@ -226,6 +226,7 @@ impl Fixture {
             gateway: self.jobs.gateway.clone(),
             queue: self.jobs.queue.clone(),
             extractor: Arc::new(NoText),
+            images: Arc::new(NoImage),
             store: Some(Arc::new(LocalFsObjectStore::new(
                 files.path().to_owned(),
                 Secret::new(vec![7; 32]),

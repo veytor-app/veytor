@@ -111,11 +111,10 @@ pub async fn run(options: Options) -> Result<Report, String> {
         bytes.extend_from_slice(Uuid::new_v4().as_bytes());
         base64::engine::general_purpose::STANDARD.encode(bytes)
     };
-    // The analytics run keeps the API's log next to its report: a failed run explains itself.
+    // Every run keeps the API's log next to its report: a failed run explains itself.
     let log_path = options
         .report_path
         .as_deref()
-        .filter(|_| options.scenario == analytics::NAME)
         .map(|report| Path::new(report).with_file_name("api.log"));
     if let Some(path) = &log_path {
         // Each process of the run appends: start from an empty file.
