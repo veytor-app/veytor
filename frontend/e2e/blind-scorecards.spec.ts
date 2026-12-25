@@ -203,9 +203,9 @@ test("a blind scorecard unlocks the others' scorecards only after the reader sub
       },
     );
     expect(elsewhere.status(), await elsewhere.text()).toBe(201);
-    await drawer.getByTestId("scorecard-submit").click();
-    await drawer.getByTestId("scorecard-confirm").click();
+    // The pipeline is live: the drawer reads the other submission on its own, and the form gives way to it.
     await expect(drawer.getByTestId(`scorecard-submission-${approver.id}`)).toBeVisible();
+    await expect(drawer.getByTestId("scorecard-submit")).toHaveCount(0);
     await expect(drawer.getByTestId("scorecard-unsaved")).toContainText(drawerNote);
     await drawer.screenshot({ path: info.outputPath("scorecard-drawer-tab.png") });
 
