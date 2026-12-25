@@ -3,14 +3,15 @@
  * §7.6). The ranking is AI-derived from candidate data, so it is never fresh: a consent withdrawn
  * in the portal must show on the next visit.
  */
-import { queryOptions } from "@tanstack/react-query";
+import { type Query, type QueryKey, queryOptions } from "@tanstack/react-query";
 
 import { apiClient, isApiError } from "./api-client";
 import type { components } from "./api-types.gen";
-import { backgroundHeaders, liveReads } from "./background-reads";
+import { backgroundHeaders, backgroundRefetch, liveReads } from "./background-reads";
 import { normalizeWeights, WEIGHT_TOTAL } from "./jobs/weights";
 import { WEIGHT_KEYS } from "./matching-fit";
 import { pipelineKey } from "./pipeline/api";
+import { shouldRetryQuery } from "./query-client";
 
 type Schema = components["schemas"];
 export type JobRanking = Schema["JobRanking"];
@@ -48,12 +49,24 @@ const jobPath = (unit: string, job: string) => ({ business_unit_id: unit, job_id
 export const rankingKey = (unit: string, job: string) => [...pipelineKey(unit), "ranking", job] as const;
 export const matchSettingsKey = (unit: string, job: string) => [...pipelineKey(unit), "match-settings", job] as const;
 
+/**
+ * A `503` means the read ran into the API's time limit. Each new try would start the same slow
+ * read again, so only the person asks for one.
+ */
+export const isRankingUnavailable = (error: unknown) => isApiError(error) && error.status === 503;
+
+function readUnlessUnavailable<T, E, D, K extends QueryKey>(query: Query<T, E, D, K>) {
+  return !isRankingUnavailable(query.state.error) && backgroundRefetch(query);
+}
+
 export function rankingQuery(unit: string, job: string, view: RankingView, preview?: MatchWeights) {
   const weights = preview ? WEIGHT_KEYS.map((key) => preview[key]).join(",") : undefined;
   return queryOptions({
-    ...liveReads,
     queryKey: [...rankingKey(unit, job), view, weights ?? null],
     staleTime: 0,
+    retry: (failures, error) => !isRankingUnavailable(error) && shouldRetryQuery(failures, error),
+    refetchOnWindowFocus: readUnlessUnavailable,
+    refetchOnReconnect: readUnlessUnavailable,
     queryFn: async (context) => {
       try {
         return await apiClient.GET("/v1/business-units/{business_unit_id}/jobs/{job_id}/ranking", {

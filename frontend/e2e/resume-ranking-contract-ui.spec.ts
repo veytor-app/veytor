@@ -231,6 +231,27 @@ for (const status of [403, 404]) {
   });
 }
 
+scenario("stops reading after a 503 until Retry", async ({ page, appLocale }) => {
+  let reads = 0;
+  await openMatches(page, appLocale);
+  await page.route(
+    ({ pathname }) => pathname.endsWith(rankingPath),
+    (route) => {
+      reads += 1;
+      return reads === 2
+        ? route.fulfill({ status: 503, json: {} })
+        : route.fulfill({ json: { ...rankingFixture, pending_count: reads === 1 ? 1 : 0 } });
+    },
+  );
+  await page.getByTestId("match-weight-recent_skill").fill("70");
+  await expect(page.getByTestId("matches-error")).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId("matches-table")).toBeVisible();
+  expect(reads).toBe(2);
+  await page.getByTestId("matches-error-retry").click();
+  await expect(page.getByTestId("matches-error")).toHaveCount(0);
+  expect(reads).toBe(3);
+});
+
 scenario("shows the settings read only without jobs.manage", async ({ page, appLocale }) => {
   await openMatches(page, appLocale, false);
   await expect(page.getByTestId("match-settings-read-only")).toBeVisible();

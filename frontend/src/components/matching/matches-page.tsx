@@ -22,6 +22,7 @@ import { refreshActive } from "@/lib/background-reads";
 import { jobQueryOptions } from "@/lib/jobs/api";
 import {
   hasActiveComponent,
+  isRankingUnavailable,
   type MatchWeights,
   matchSettingsQuery,
   previewWeights,
@@ -95,7 +96,8 @@ function UnitMatches({ unit, job, view, changeView }: Props & { unit: string }) 
     }
   };
   const ranking = useQuery({ ...rankingQuery(unit, job, shown, preview), placeholderData: keepPreviousData });
-  usePendingReads(unit, job, (ranking.data?.pending_count ?? 0) > 0);
+  const unavailable = isRankingUnavailable(ranking.error);
+  usePendingReads(unit, job, !unavailable && (ranking.data?.pending_count ?? 0) > 0);
 
   // A cursor belongs to the order it was read in, so new weights start at the first page.
   const changeDraft = (weights: MatchWeights | null) => {
@@ -150,7 +152,17 @@ function UnitMatches({ unit, job, view, changeView }: Props & { unit: string }) 
               </p>
             ) : null}
           </div>
-          {/* A failed background read keeps the table that is already on the screen. */}
+          {/* A failed background read keeps the table that is already on the screen. After a
+              `503` nothing reads again by itself, so the error and its retry show above it. */}
+          {ranking.isError && (!ranking.data || unavailable) ? (
+            <QueryError
+              error={ranking.error}
+              testId="matches-error"
+              message={t("jobs.matching.loadFailed")}
+              retryLabel={t("jobs.matching.retry")}
+              onRetry={() => void ranking.refetch()}
+            />
+          ) : null}
           {ranking.data ? (
             <Ranking
               data={ranking.data}
@@ -164,15 +176,7 @@ function UnitMatches({ unit, job, view, changeView }: Props & { unit: string }) 
               view={shown}
               changeView={move}
             />
-          ) : ranking.isError ? (
-            <QueryError
-              error={ranking.error}
-              testId="matches-error"
-              message={t("jobs.matching.loadFailed")}
-              retryLabel={t("jobs.matching.retry")}
-              onRetry={() => void ranking.refetch()}
-            />
-          ) : (
+          ) : ranking.isError ? null : (
             <QueryLoading testId="matches-loading" label={t("jobs.matching.loading")} />
           )}
         </div>
