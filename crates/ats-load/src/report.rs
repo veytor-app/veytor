@@ -109,6 +109,8 @@ pub struct Report {
     pub slowest_statement: Option<SlowestStatement>,
     /// Where the time of each operation goes, when the scenario measures it.
     pub probes: Vec<crate::probe::Probe>,
+    /// Who held the locks the paced save of `match-ranking` waited for.
+    pub blocking: Vec<crate::locks::Edge>,
     /// The paced pass as the people saw it, from the planned start of a request. Not judged.
     pub paced: Vec<crate::paced::Paced>,
     /// The pass without a pause. Its latencies are not judged.
@@ -327,6 +329,7 @@ impl Report {
             }
         }
         out.push_str(&crate::probe::markdown(&self.probes));
+        out.push_str(&crate::locks::markdown(&self.blocking));
         if !self.failures.is_empty() {
             let _ = writeln!(out, "\nFailures:");
             for failure in &self.failures {

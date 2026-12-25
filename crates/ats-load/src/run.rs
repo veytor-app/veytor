@@ -16,6 +16,7 @@ use uuid::Uuid;
 use crate::api::{ApiProcess, ApiSettings, RequestLine};
 use crate::budgets::Budgets;
 use crate::cpu::{CpuTime, Snapshot};
+use crate::locks;
 use crate::paced::{self, Paced};
 use crate::probe::{Probe, Sampler};
 use crate::report::{
@@ -38,6 +39,10 @@ pub struct Options {
     pub seed: u64,
     pub listen_addr: String,
     pub db_connections: u32,
+    /// `match-ranking` only: run just the paced pass of this operation.
+    pub only: Option<String>,
+    /// `match-ranking` only: the tasks the paced save enqueues wait a day, so none runs.
+    pub hold_tasks: bool,
 }
 
 impl Options {
@@ -66,6 +71,8 @@ impl Options {
             seed: Self::DEFAULT_SEED,
             listen_addr: "127.0.0.1:8181".to_owned(),
             db_connections: 20,
+            only: None,
+            hold_tasks: false,
         };
         while let Some(flag) = args.next() {
             let value = args.next().ok_or_else(|| format!("{flag} needs a value"))?;
@@ -84,6 +91,8 @@ impl Options {
                 "--seed" => options.seed = number(value)?,
                 "--listen-addr" => options.listen_addr = value.clone(),
                 "--db-connections" => options.db_connections = number(value)? as u32,
+                "--only" => options.only = Some(value.clone()),
+                "--hold-tasks" => options.hold_tasks = value == "on",
                 _ => return Err(format!("unknown flag {flag}")),
             }
         }
@@ -203,7 +212,15 @@ async fn measure_ranking(
     let (mut paced_rows, mut without_pause) = (Vec::new(), Vec::new());
     let mut elapsed = 0.0;
     let mut cpu = None;
+    let mut blocking = Vec::new();
     for spec in &match_ranking::OPERATIONS {
+        if options
+            .only
+            .as_deref()
+            .is_some_and(|only| only != spec.name)
+        {
+            continue;
+        }
         let save = spec.name == "match_settings_save";
         let only = Budgets {
             p95_ms: budgets
@@ -215,7 +232,9 @@ async fn measure_ranking(
             ..budgets.clone()
         };
         let specs = std::slice::from_ref(spec);
-        if save {
+        if options.only.is_some() {
+            // Only the paced pass below.
+        } else if save {
             // The save makes every stored score stale, so the scored rows are compared, and the
             // reads right after a criteria edit are measured, before it.
             failures.extend(
@@ -239,7 +258,20 @@ async fn measure_ranking(
             probes.push(pass.probe);
         }
         // The paced pass, which the budgets judge.
+        if save && options.hold_tasks {
+            match_ranking::hold_tasks(&pool).await?;
+        }
+        let locks = match save {
+            true => Some(locks::Sampler::start(&connect_options).await?),
+            false => None,
+        };
         let pass = load.paced(spec.name, share).await?;
+        if let Some(locks) = locks {
+            blocking = locks.stop().await?;
+        }
+        if save && options.hold_tasks {
+            match_ranking::release_tasks(&pool).await?;
+        }
         let (result, failed) = evaluate(specs, &only, &pass.requests, &pass.tally);
         results.extend(result);
         failures.extend(failed);
@@ -247,6 +279,11 @@ async fn measure_ranking(
         paced_rows.extend(pass.rows);
         if save {
             match_ranking::drop_tasks(&pool).await?;
+        }
+        if options.only.is_some() {
+            // No pass without a pause ran: the report has no CPU table of one.
+            (elapsed, cpu) = (0.0, Some(Vec::new()));
+            continue;
         }
         // The pass without a pause: information, apart from its errors.
         let pass = load
@@ -269,8 +306,11 @@ async fn measure_ranking(
             match_ranking::drop_tasks(&pool).await?;
         }
     }
-    failures
-        .extend(match_ranking::check_states(&pool, &keys, key.expose(), &dataset, false).await?);
+    if options.only.is_none() {
+        failures.extend(
+            match_ranking::check_states(&pool, &keys, key.expose(), &dataset, false).await?,
+        );
+    }
     Ok(Report {
         scenario: options.scenario.clone(),
         runner: load.runner,
@@ -283,6 +323,7 @@ async fn measure_ranking(
         cpu: cpu.ok_or("no phase ran")?,
         slowest_statement: None,
         probes,
+        blocking,
         paced: paced_rows,
         without_pause,
         passed: failures.is_empty(),
@@ -521,6 +562,7 @@ async fn measure(
         cpu,
         slowest_statement: None,
         probes: Vec::new(),
+        blocking: Vec::new(),
         paced: rows,
         without_pause,
         passed: failures.is_empty(),
@@ -688,6 +730,7 @@ async fn measure_analytics(
         cpu: Vec::new(),
         slowest_statement,
         probes: Vec::new(),
+        blocking: Vec::new(),
         paced: paced_rows,
         without_pause: Vec::new(),
         passed: failures.is_empty(),

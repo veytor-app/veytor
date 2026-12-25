@@ -60,6 +60,17 @@ reported and not judged. Its errors still fail the run.
 The report also times each request of the paced pass from its planned start, as the client saw it,
 so that a late answer does not hide the wait of the next one. That time is not judged.
 
+## Lock waits of the settings save
+
+While the paced `match_settings_save` of `match-ranking` runs, a sampler looks every 20 ms for
+backends that wait for a lock and records who blocks them (`pg_blocking_pids`): the row waited for,
+both statements, and the age of the blocker's transaction. Two flags narrow a local measurement,
+and a run that uses them is not the scenario:
+
+- `--only <operation>` runs just the paced pass of one `match-ranking` operation.
+- `--hold-tasks on` delays every task the paced save enqueues by a day, with a trigger in the
+  throwaway database, so the save runs as it ships while no worker takes its tasks.
+
 ## Adding a scenario
 
 1. `scenarios/<name>/seed.sql`, `budgets.json`, and a `README.md` that states the dataset, the load

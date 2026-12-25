@@ -89,6 +89,32 @@ pub async fn drop_tasks(pool: &PgPool) -> Result<(), String> {
     Ok(())
 }
 
+/// Makes every task enqueued from here on wait a day, inside the throwaway database, so the
+/// code of a request stays as it is and no worker takes its task.
+pub async fn hold_tasks(pool: &PgPool) -> Result<(), String> {
+    for statement in [
+        "CREATE FUNCTION public.ats_load_hold() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN NEW.delay := interval '1 day'; RETURN NEW; END $$",
+        "CREATE TRIGGER ats_load_hold BEFORE INSERT ON underway.task
+         FOR EACH ROW EXECUTE FUNCTION public.ats_load_hold()",
+    ] {
+        sqlx::query(statement)
+            .execute(pool)
+            .await
+            .map_err(|error| format!("cannot hold the background tasks: {error}"))?;
+    }
+    Ok(())
+}
+
+/// Ends [`hold_tasks`].
+pub async fn release_tasks(pool: &PgPool) -> Result<(), String> {
+    sqlx::query("DROP FUNCTION public.ats_load_hold() CASCADE")
+        .execute(pool)
+        .await
+        .map_err(|error| format!("cannot release the background tasks: {error}"))?;
+    Ok(())
+}
+
 /// In the order they run.
 pub const OPERATIONS: [OperationSpec; 8] = [
     OperationSpec {

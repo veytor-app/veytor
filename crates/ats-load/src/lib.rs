@@ -8,6 +8,7 @@
 pub mod api;
 pub mod budgets;
 pub mod cpu;
+pub mod locks;
 pub mod paced;
 pub mod probe;
 pub mod report;
