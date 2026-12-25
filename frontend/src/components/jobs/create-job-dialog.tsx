@@ -1,3 +1,5 @@
+import { useState } from "react";
+
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 
@@ -13,7 +15,9 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { isApiError } from "@/lib/api-client";
-import { createJob, jobFieldErrors } from "@/lib/jobs/api";
+import { isCandidateWriteOutcomeUnknown } from "@/lib/candidates";
+import { createJob, JOBS_QUERY_KEY, jobFieldErrors } from "@/lib/jobs/api";
+import { isNotSent, onlineWrites } from "@/lib/not-sent";
 import { fieldErrorKey } from "@/lib/server-errors";
 
 const createJobSchema = z.object({
@@ -52,10 +56,14 @@ function CreateJobForm({ businessUnitId, onCancel }: { businessUnitId: string; o
   const navigate = useNavigate();
   const form = useForm<CreateJobValues>({ resolver: zodResolver(createJobSchema), defaultValues: { title: "" } });
 
+  const [write] = useState(() => onlineWrites(isCandidateWriteOutcomeUnknown));
   const mutation = useMutation({
-    mutationFn: (values: CreateJobValues) => createJob(queryClient, businessUnitId, values.title.trim()),
+    mutationFn: (values: CreateJobValues) => write(() => createJob(queryClient, businessUnitId, values.title.trim())),
     onSuccess: (job) => void navigate({ to: "/jobs/$jobId", params: { jobId: job.id } }),
     onError: (error) => {
+      if (isCandidateWriteOutcomeUnknown(error)) {
+        void queryClient.invalidateQueries({ queryKey: [...JOBS_QUERY_KEY, businessUnitId, "list"] });
+      }
       const [titleError] = isApiError(error) ? jobFieldErrors(error).filter(({ path }) => path === "title") : [];
       if (titleError) {
         form.setError("title", { type: "server", message: fieldErrorKey(i18n, titleError.code) });
@@ -64,10 +72,12 @@ function CreateJobForm({ businessUnitId, onCancel }: { businessUnitId: string; o
     },
   });
   const titleError = form.formState.errors.title?.message;
-  const generalError =
-    mutation.isError && !(isApiError(mutation.error) && jobFieldErrors(mutation.error).length > 0)
-      ? t("jobs.create.failed")
-      : null;
+  const generalError = (() => {
+    const { error } = mutation;
+    if (!mutation.isError || (isApiError(error) && jobFieldErrors(error).length > 0)) return null;
+    if (isNotSent(error)) return t("errors.notSent");
+    return t(isCandidateWriteOutcomeUnknown(error) ? "jobs.create.unconfirmed" : "jobs.create.failed");
+  })();
 
   return (
     <DialogContent data-testid="job-create-dialog">
