@@ -851,8 +851,11 @@ test.describe("Privacy portal overview and erasure", () => {
     await app.expectGlobalCriteria("privacy.erase.title", { apiRequests: [...baseRequests, erasureUrl] });
   });
 
-  for (const outcome of ["completed", "lost"] as const) {
-    test(`an overview 401 during a pending erasure leaves the page waiting for its ${outcome} answer`, async ({
+  for (const { outcome, trigger } of [
+    { outcome: "completed", trigger: "reconnect" },
+    { outcome: "lost", trigger: "focus" },
+  ] as const) {
+    test(`an overview 401 during a pending erasure leaves the page waiting for its ${outcome} answer (${trigger})`, async ({
       app,
       page,
       account,
@@ -872,10 +875,23 @@ test.describe("Privacy portal overview and erasure", () => {
         await release.opened;
         await (outcome === "lost" ? route.abort("connectionclosed") : route.fulfill({ response }));
       });
+      // A reconnect's read is sent before the erasure and answered after the API has run it.
+      const answer = latch();
+      if (trigger === "reconnect") {
+        await page.route(meUrl, async (route) => {
+          await answer.opened;
+          await route.continue();
+        });
+        const read = page.waitForRequest(meUrl);
+        await page.context().setOffline(true);
+        await page.context().setOffline(false);
+        await read;
+      }
       await page.getByTestId("privacy-erase-confirm").click();
       await erased.opened;
       app.monitor.expectErrorResponse({ url: meUrl, status: 401 });
-      expect(await answerTo(page, "GET", meUrl, () => focusAgain(page))).toBe(401);
+      const readAfterErasure = trigger === "reconnect" ? async () => answer.open() : () => focusAgain(page);
+      expect(await answerTo(page, "GET", meUrl, readAfterErasure)).toBe(401);
 
       await expect(page.getByTestId("privacy-erase-waiting")).toContainText(app.t("privacy.erase.erasing"));
       await expect(page.getByText(app.t("privacy.request.sessionEnded"))).toHaveCount(0);

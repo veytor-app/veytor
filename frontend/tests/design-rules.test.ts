@@ -263,6 +263,7 @@ const USER_CONTENT_FILES = [
   "src/components/privacy/consent-receipt-page.tsx",
   "src/components/privacy/erase-page.tsx",
   "src/components/privacy/erasure-receipt.tsx",
+  "src/components/privacy/erasure-states.tsx",
   "src/components/privacy/notice-text.tsx",
   "src/components/privacy/phone-requests.tsx",
   "src/components/privacy/portal-applications.tsx",
