@@ -151,6 +151,9 @@ test("recruiters intake and move applications, manage stages, and reconcile stal
     await page.getByTestId("field-candidate-email").fill(uniqueEmail(account, "pipeline-new"));
     await page.getByTestId("candidate-create-submit").click();
     await expect(applied.getByText("Morgan Example", { exact: true })).toBeVisible();
+    // A card that just arrived says so in words, never as zero hours.
+    await expect(applied.getByText(app.t("pipeline.underAnHour"), { exact: true })).toHaveCount(2);
+    await page.screenshot({ path: info.outputPath("pipeline-new-arrivals.png") });
 
     const boardResponse = await page.request.get(`${job.url}/pipeline`);
     expect(boardResponse.status()).toBe(200);

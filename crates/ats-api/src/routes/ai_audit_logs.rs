@@ -37,6 +37,11 @@ pub const MAX_LIMIT: u32 = 100;
 /// One criterion of an evaluation and its relative weight.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct WeightedCriterionBody {
+    /// The criterion's ID on an entry that records it by ID; null on one that recorded only a
+    /// name.
+    #[schema(value_type = Option<String>, format = "uuid")]
+    pub criterion_id: Option<Uuid>,
+    /// The job's name for the criterion. The ID once the evaluation was erased.
     pub name: String,
     pub weight: u32,
 }
@@ -119,6 +124,7 @@ impl From<AiAuditEntry> for AiAuditLogEntry {
                     .criteria
                     .into_iter()
                     .map(|criterion| WeightedCriterionBody {
+                        criterion_id: criterion.criterion_id,
                         name: criterion.name,
                         weight: criterion.weight,
                     })

@@ -79,6 +79,10 @@ impl ApiProcess {
                 "PIPELINE_CURSOR_KEY",
                 ats_core::auth::sessions::SessionToken::generate().cookie_value(),
             )
+            .env(
+                "OFFER_LINK_KEY",
+                ats_core::auth::sessions::SessionToken::generate().cookie_value(),
+            )
             .env("NO_COLOR", "1")
             .envs(settings.env.iter().copied())
             .stdin(Stdio::null())

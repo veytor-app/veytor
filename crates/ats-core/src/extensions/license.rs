@@ -151,6 +151,11 @@ impl LicenseStatus {
         }
     }
 
+    /// The instant the status was read at.
+    pub fn at(&self) -> Timestamp {
+        self.at
+    }
+
     /// `enterprise` only while the license is valid (spec §6.4).
     pub fn effective_edition(&self) -> Edition {
         match self.state {
@@ -198,6 +203,10 @@ pub trait LicenseGate: fmt::Debug + Send + Sync {
         self.status(organization, now).allows(feature)
     }
 
+    /// Whether any organization of the install has a valid license at `now`. It names none
+    /// (spec §6.4, `GET /v1/edition`).
+    fn any_valid(&self, now: Timestamp) -> bool;
+
     /// Logs what was read at startup (spec §6.6).
     fn log_startup_events(&self);
 }
@@ -207,6 +216,10 @@ pub trait LicenseGate: fmt::Debug + Send + Sync {
 pub struct CommunityLicenseGate;
 
 impl LicenseGate for CommunityLicenseGate {
+    fn any_valid(&self, _now: Timestamp) -> bool {
+        false
+    }
+
     fn status(&self, _: OrganizationId, now: Timestamp) -> LicenseStatus {
         LicenseStatus::community_build(now)
     }

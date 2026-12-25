@@ -23,6 +23,7 @@ use ats_core::extensions::sso::{
     AuthorizationEndpoint, CodeExchange, DiscoveryError, DiscoveryMode, ExchangeError, SsoProvider,
     VerifiedIdentity,
 };
+use ats_core::ids::OrganizationId;
 use jiff::Timestamp;
 use openidconnect::core::{
     CoreClientAuthMethod, CoreIdTokenVerifier, CoreJsonWebKeySet, CoreJwsSigningAlgorithm,
@@ -664,6 +665,10 @@ impl SsoProvider for OidcProvider {
                 "SSO_ALLOW_PRIVATE_ISSUERS is enabled: SSO issuers may name private addresses. Use it only for local development."
             );
         }
+    }
+
+    fn available(&self, _organization: OrganizationId, _now: Timestamp) -> bool {
+        true
     }
 
     fn discover<'a>(

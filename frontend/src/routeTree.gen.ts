@@ -26,6 +26,7 @@ import { Route as AuthForgotPasswordRouteImport } from './routes/auth/forgot-pas
 import { Route as AuthResetPasswordRouteImport } from './routes/auth/reset-password'
 import { Route as AuthSignInRouteImport } from './routes/auth/sign-in'
 import { Route as CareersOrganizationSlugRouteImport } from './routes/careers/$organizationSlug'
+import { Route as OfferOpenRouteImport } from './routes/offer/open'
 import { Route as PrivacyOrganizationSlugRouteImport } from './routes/privacy/$organizationSlug'
 import { Route as AppBusinessUnitsBusinessUnitIdRouteImport } from './routes/_app/business-units/$businessUnitId'
 import { Route as AppCandidatesIndexRouteImport } from './routes/_app/candidates/index'
@@ -141,6 +142,11 @@ const AuthSignInRoute = AuthSignInRouteImport.update({
 const CareersOrganizationSlugRoute = CareersOrganizationSlugRouteImport.update({
   id: '/careers/$organizationSlug',
   path: '/careers/$organizationSlug',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const OfferOpenRoute = OfferOpenRouteImport.update({
+  id: '/offer/open',
+  path: '/offer/open',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PrivacyOrganizationSlugRoute = PrivacyOrganizationSlugRouteImport.update({
@@ -337,6 +343,7 @@ export interface FileRoutesByFullPath {
   '/auth/reset-password': typeof AuthResetPasswordRoute
   '/auth/sign-in': typeof AuthSignInRoute
   '/careers/$organizationSlug': typeof CareersOrganizationSlugRouteWithChildren
+  '/offer/open': typeof OfferOpenRoute
   '/privacy/$organizationSlug': typeof PrivacyOrganizationSlugRouteWithChildren
   '/auth/': typeof AuthIndexRoute
   '/business-units/$businessUnitId': typeof AppBusinessUnitsBusinessUnitIdRoute
@@ -383,6 +390,7 @@ export interface FileRoutesByTo {
   '/auth/forgot-password': typeof AuthForgotPasswordRoute
   '/auth/reset-password': typeof AuthResetPasswordRoute
   '/auth/sign-in': typeof AuthSignInRoute
+  '/offer/open': typeof OfferOpenRoute
   '/': typeof AppIndexRoute
   '/auth': typeof AuthIndexRoute
   '/business-units/$businessUnitId': typeof AppBusinessUnitsBusinessUnitIdRoute
@@ -434,6 +442,7 @@ export interface FileRoutesById {
   '/auth/reset-password': typeof AuthResetPasswordRoute
   '/auth/sign-in': typeof AuthSignInRoute
   '/careers/$organizationSlug': typeof CareersOrganizationSlugRouteWithChildren
+  '/offer/open': typeof OfferOpenRoute
   '/privacy/$organizationSlug': typeof PrivacyOrganizationSlugRouteWithChildren
   '/_app/': typeof AppIndexRoute
   '/auth/': typeof AuthIndexRoute
@@ -487,6 +496,7 @@ export interface FileRouteTypes {
     | '/auth/reset-password'
     | '/auth/sign-in'
     | '/careers/$organizationSlug'
+    | '/offer/open'
     | '/privacy/$organizationSlug'
     | '/auth/'
     | '/business-units/$businessUnitId'
@@ -533,6 +543,7 @@ export interface FileRouteTypes {
     | '/auth/forgot-password'
     | '/auth/reset-password'
     | '/auth/sign-in'
+    | '/offer/open'
     | '/'
     | '/auth'
     | '/business-units/$businessUnitId'
@@ -583,6 +594,7 @@ export interface FileRouteTypes {
     | '/auth/reset-password'
     | '/auth/sign-in'
     | '/careers/$organizationSlug'
+    | '/offer/open'
     | '/privacy/$organizationSlug'
     | '/_app/'
     | '/auth/'
@@ -623,6 +635,7 @@ export interface RootRouteChildren {
   AppRoute: typeof AppRouteWithChildren
   AuthRoute: typeof AuthRouteWithChildren
   CareersOrganizationSlugRoute: typeof CareersOrganizationSlugRouteWithChildren
+  OfferOpenRoute: typeof OfferOpenRoute
   PrivacyOrganizationSlugRoute: typeof PrivacyOrganizationSlugRouteWithChildren
 }
 
@@ -745,6 +758,13 @@ declare module '@tanstack/react-router' {
       path: '/careers/$organizationSlug'
       fullPath: '/careers/$organizationSlug'
       preLoaderRoute: typeof CareersOrganizationSlugRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/offer/open': {
+      id: '/offer/open'
+      path: '/offer/open'
+      fullPath: '/offer/open'
+      preLoaderRoute: typeof OfferOpenRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/privacy/$organizationSlug': {
@@ -1123,6 +1143,7 @@ const rootRouteChildren: RootRouteChildren = {
   AppRoute: AppRouteWithChildren,
   AuthRoute: AuthRouteWithChildren,
   CareersOrganizationSlugRoute: CareersOrganizationSlugRouteWithChildren,
+  OfferOpenRoute: OfferOpenRoute,
   PrivacyOrganizationSlugRoute: PrivacyOrganizationSlugRouteWithChildren,
 }
 export const routeTree = rootRouteImport

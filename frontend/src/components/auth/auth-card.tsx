@@ -6,7 +6,7 @@ type AuthCardProps = {
   testId: string;
   title: string;
   description: string;
-  children: ReactNode;
+  children?: ReactNode;
   footer?: ReactNode;
 };
 

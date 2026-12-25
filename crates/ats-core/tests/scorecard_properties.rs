@@ -355,8 +355,7 @@ proptest! {
                         let moved = applications::move_stage(&mut tx, world.unit, Move {
                             job: None, to_stage: world.stages[stage],
                             items: vec![MoveItem { application: world.application, from_stage: world.stages[current], expected_revision: revision }],
-                            moved_by: CreatedBy::User(world.owner), trace_id: None, at: at(),
-                        }, &world.queue).await;
+                            moved_by: CreatedBy::User(world.owner), trace_id: None, at: at(), candidate_message_provenance: None }, &world.queue).await;
                         if erased {
                             assert!(matches!(moved, Err(applications::ApplicationError::Anonymized)));
                         } else {

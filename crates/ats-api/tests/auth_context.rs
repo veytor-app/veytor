@@ -43,8 +43,10 @@ fn expect(held: bool) -> Result<(), AuthError> {
 async fn require_and_require_in_follow_every_row_of_the_matrix() {
     let app = common::AuthApp::new().await;
     common::assert_rls_applies(&app.pool).await;
+    // The matrix covers `client_reviewer`, which is inert without `white_label_rpo`.
     let state = AppState::new(app.pool.clone(), ats_core::testing::digest_keys())
-        .with_clock(Arc::new(ManualClock::new(common::start_time())));
+        .with_clock(Arc::new(ManualClock::new(common::start_time())))
+        .with_extensions(common::white_label_extensions());
     let (organization, unit) = testing::create_organization(&app.pool, "acme").await;
     let other = testing::create_business_unit(&app.pool, organization, "other").await;
     testing::set_business_unit_state(&app.pool, unit, false, true).await;

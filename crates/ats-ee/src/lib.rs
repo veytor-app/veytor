@@ -4,12 +4,14 @@
 //! depends on this one (ADR 0003 §5).
 
 pub mod compliance;
+pub mod gated;
 pub mod license;
 pub mod pii;
 pub mod sso;
 
 use std::sync::Arc;
 
+use ats_core::extensions::license::LicenseGate;
 use ats_core::extensions::{Edition, Extensions};
 use ats_core::secret::Secret;
 
@@ -23,16 +25,31 @@ pub fn extensions(trusted: &[license::PublicKey]) -> Result<Extensions, sso::Sso
             .map(|value| value.to_string_lossy().into_owned())
             .unwrap_or_default(),
     );
+    extensions_with_keys(trusted, keys.expose())
+}
+
+/// [`extensions`] with `keys`, as `VEYTOR_LICENSE_KEY` holds them, instead of the variable.
+pub fn extensions_with_keys(
+    trusted: &[license::PublicKey],
+    keys: &str,
+) -> Result<Extensions, sso::SsoSetupError> {
+    let license: Arc<dyn LicenseGate> =
+        Arc::new(license::gate::EnterpriseLicenseGate::new(keys, trusted));
     Ok(Extensions {
         edition: Edition::Enterprise,
         pii_masker: Arc::new(pii::ExternalClientMasker),
-        compliance_exporter: Arc::new(compliance::EnterpriseExporter::from_env()),
-        sso_provider: Some(Arc::new(sso::OidcProvider::from_env()?)),
-        code_channel: Arc::new(ats_core::identity::UnavailableCodeChannel),
-        license: Arc::new(license::gate::EnterpriseLicenseGate::new(
-            keys.expose(),
-            trusted,
+        compliance_exporter: Arc::new(gated::Licensed::new(
+            compliance::EnterpriseExporter::from_env(),
+            license.clone(),
         )),
+        sso_provider: Some(Arc::new(gated::Licensed::new(
+            sso::OidcProvider::from_env()?,
+            license.clone(),
+        ))),
+        code_channel: Arc::new(ats_core::identity::UnavailableCodeChannel),
+        // The Enterprise launch comes with the onboarding checklists (offers spec S3).
+        onboarding: Arc::new(ats_core::extensions::onboarding::CommunityOnboarding),
+        license,
     })
 }
 

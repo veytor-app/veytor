@@ -285,6 +285,10 @@ pub struct PipelineApplicationCard {
     pub fit: crate::resume_matching_contract::FitSummary,
     pub unconfirmed: bool,
     pub confirmed_after_move: bool,
+    /// The resume document of the application has an authenticity warning.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub authenticity_warning: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
@@ -382,6 +386,8 @@ pub enum PipelineAutomationOutcome {
     CandidateErased,
     NoEmail,
     NoRecipient,
+    /// The offer was signed through a shared link.
+    SharedRecord,
     SendFailed,
 }
 

@@ -15,6 +15,34 @@ use crate::tenancy::{SystemTx, TenantTx};
 
 /// Snapshot each automation of each transition while the stage is locked. Each recipient gets its
 /// own run.
+/// Ends the candidate emails of `transitions` that must never reach the mailbox: the offer was
+/// signed through a shared link (offers spec §7.8).
+pub(crate) async fn skip_shared(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    transitions: &[StageTransitionId],
+    at: Timestamp,
+) -> Result<(), DbError> {
+    const SKIP: &str = "
+UPDATE stage_automation_runs
+SET status = 'skipped', outcome_code = 'shared_record', completed_at = to_timestamp($4::float8 / 1000000)
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND transition_id = ANY($3)
+  AND automation_json ->> 'type' = 'send_candidate_email' AND status = 'pending'";
+    sqlx::query(&tenant_sql(SKIP))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(
+            transitions
+                .iter()
+                .map(|id| id.as_uuid())
+                .collect::<Vec<_>>(),
+        )
+        .bind(micros(at))
+        .execute(tx.conn())
+        .await?;
+    Ok(())
+}
+
 pub(crate) async fn insert(
     tx: &mut TenantTx,
     unit: BusinessUnitId,

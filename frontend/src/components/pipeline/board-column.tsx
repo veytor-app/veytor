@@ -4,7 +4,7 @@ import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 
 import { useDraggable, useDroppable } from "@dnd-kit/core";
-import { ArrowRightLeft, GripVertical } from "lucide-react";
+import { ArrowRightLeft, GripVertical, TriangleAlert } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { USER_CONTENT } from "@/components/jobs/user-content";
@@ -320,6 +320,17 @@ function ApplicationCard({
         >
           <bdi {...USER_CONTENT}>{name}</bdi>
         </button>
+        {card.authenticity_warning && (
+          <span
+            role="img"
+            aria-label={t("pipeline.authenticityWarning")}
+            title={t("pipeline.authenticityWarning")}
+            className="text-warning shrink-0"
+            data-testid={`pipeline-warning-${card.id}`}
+          >
+            <TriangleAlert size={16} strokeWidth={1.75} aria-hidden />
+          </span>
+        )}
         {canMove && (
           <Button
             type="button"
@@ -343,7 +354,9 @@ function ApplicationCard({
       <CardFit fit={card.fit} id={card.id} />
       <div className="flex items-center justify-between gap-1">
         <time dateTime={card.stage_entered_at} className="text-muted-foreground font-mono text-xs tabular-nums">
-          {relative.format(hours >= 24 ? -Math.floor(hours / 24) : -hours, hours >= 24 ? "day" : "hour")}
+          {hours === 0
+            ? t("pipeline.underAnHour")
+            : relative.format(hours >= 24 ? -Math.floor(hours / 24) : -hours, hours >= 24 ? "day" : "hour")}
         </time>
         {canMove && (
           <DropdownMenu>
