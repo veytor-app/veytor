@@ -1053,7 +1053,8 @@ pub enum AuditEvent {
     },
     CandidatePhoneEnrolled {
         received_via: ReceivedVia,
-        /// The date staff entered; `None` when the statement carries none.
+        /// The date staff entered; `None` only for the identity check of a waiting request,
+        /// whose statement carries none.
         received_on: Option<Date>,
     },
     /// Staff sent a recovery code to the candidate's phone (ADR 0010 section 5). Never the number,
@@ -1177,6 +1178,7 @@ pub enum AuditEvent {
         request_id: Uuid,
         kind: RequestKind,
         received_via: ReceivedVia,
+        received_on: Date,
     },
     PrivacyRequestIdentityChecked {
         request_id: Uuid,
@@ -1914,10 +1916,12 @@ impl AuditEvent {
                 request_id,
                 kind,
                 received_via,
+                received_on,
             } => json!({
                 "request_id": request_id,
                 "kind": kind.as_str(),
                 "received_via": received_via.as_str(),
+                "received_on": received_on.to_string(),
                 "requested_by": "staff",
                 "identity_checked": true,
             }),
@@ -2230,7 +2234,7 @@ mod tests {
                     to: Timestamp::from_second(i64::from(version)).unwrap(),
                 },
                 AuditEvent::PrivacyRequestCreated { request_id: Uuid::new_v4() },
-                AuditEvent::PrivacyRequestRecorded { request_id: Uuid::new_v4(), kind: RequestKind::Erasure, received_via: ReceivedVia::Letter },
+                AuditEvent::PrivacyRequestRecorded { request_id: Uuid::new_v4(), kind: RequestKind::Erasure, received_via: ReceivedVia::Letter, received_on: Date::constant(2026, 3, 2) },
                 AuditEvent::PrivacyRequestIdentityChecked { request_id: Uuid::new_v4(), via: IdentityConfirmedVia::StaffCheck },
                 AuditEvent::PrivacyRequestResolved { request_id: Uuid::new_v4() },
                 AuditEvent::ConsentWithdrawnByStaff { purpose, consent_id: ConsentId::new(), notice_version: version, received_via: ReceivedVia::InPerson, received_on: Date::constant(2026, 3, 2) },
