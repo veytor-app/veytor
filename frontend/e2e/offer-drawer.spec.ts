@@ -46,7 +46,12 @@ function offer(status: Offer["status"]): Offer {
     letter_sha256: null,
     link_delivery: null,
     pay_findings: [],
-    recipient: { has_email: true, email: "candidate@example.test", changed_since_submission: false, tag: null },
+    recipient: {
+      has_email: true,
+      email: "candidate@example.test",
+      changed_since_submission: false,
+      tag: "synthetic-tag",
+    },
     rendered_letter: null,
     salary_period: "year",
     sent_at: null,
@@ -321,6 +326,64 @@ for (const { action, status } of openOnOldRevision) {
     expect(sent).toEqual([action === "reject" ? { revision: 2, comment: "Still too low" } : {}]);
   });
 }
+
+test("Approve takes one click while the revision is the one on screen", async ({ page }) => {
+  const drawer = await openDrawer(page, "pending_approver");
+  const sent: unknown[] = [];
+  await page.route(`**/offers/${offerId}/approve`, (route) => {
+    sent.push(route.request().postDataJSON());
+    return route.fulfill({ json: offer("pending_approver") });
+  });
+  drawer.server.offerReads = [];
+  await drawer.poll("current");
+  await expect.poll(() => drawer.server.offerReads.length).toBeGreaterThan(0);
+  await expect(page.getByTestId("offer-approve-revised")).toHaveCount(0);
+  await page.getByTestId("offer-approve").click();
+  await expect.poll(() => sent).toEqual([{ revision: 1, recipient_tag: "synthetic-tag" }]);
+});
+
+test("Approve waits for each new revision to be acknowledged", async ({ page }) => {
+  const drawer = await openDrawer(page, "pending_approver");
+  const sent: unknown[] = [];
+  await page.route(`**/offers/${offerId}/approve`, (route) => {
+    sent.push(route.request().postDataJSON());
+    return route.fulfill({ json: offer("pending_approver") });
+  });
+  const approve = page.getByTestId("offer-approve");
+  for (const revision of [2, 3]) {
+    // A colleague recalls, edits and submits the same offer again.
+    drawer.server.revision = revision;
+    await drawer.poll("current");
+    await expect(page.getByTestId("offer-approve-revised")).toContainText(String(revision));
+    await expect(approve).toBeDisabled();
+    await page.getByTestId("offer-approve-acknowledge").click();
+    await expect(page.getByTestId("offer-approve-revised")).toHaveCount(0);
+    await expect(approve).toBeEnabled();
+  }
+  expect(sent).toEqual([]);
+  await approve.click();
+  await expect.poll(() => sent).toEqual([{ revision: 3, recipient_tag: "synthetic-tag" }]);
+});
+
+test("an offer withdrawn and then replaced keeps a typed rejection and cannot send it", async ({ page }) => {
+  const drawer = await openDrawer(page, "pending_approver");
+  const comment = page.getByTestId("offer-reject-comment");
+  await page.getByTestId("offer-reject").click();
+  await comment.fill("The salary is too low");
+
+  drawer.server.status = "withdrawn";
+  await drawer.poll("current");
+  await expect(page.getByTestId("offer-status")).toHaveAttribute("data-status", "withdrawn");
+  // The new offer arrives in a later read.
+  drawer.server.replacement = true;
+  await drawer.poll("current");
+
+  await expect(page.getByTestId("offer-replaced")).toBeVisible();
+  await expect(comment).toHaveValue("The salary is too low");
+  await expect(page.getByTestId("offer-confirm-submit")).toBeDisabled();
+  await page.getByTestId("offer-confirm-cancel").click();
+  await expect(page.getByTestId("offer-summary")).toHaveAttribute("data-offer", replacementId);
+});
 
 test("a replaced offer with nothing open gives way at once", async ({ page }) => {
   const drawer = await openDrawer(page, "sent_to_candidate");

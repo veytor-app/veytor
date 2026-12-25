@@ -60,6 +60,9 @@ export function OfferActions({
   // The revision the confirm dialog was opened on: the one its user has read.
   const [openedOn, setOpenedOn] = useState(offer.revision);
   const revised = confirm !== undefined && offer.revision !== openedOn;
+  // The revision Approve would send: the one that was on screen first, or the one acknowledged since.
+  const [seen, setSeen] = useState(offer.revision);
+  const unread = offer.revision !== seen;
   const [editing, setEditing] = useState(false);
   const [link, setLink] = useState<string>();
   const shareButton = useRef<HTMLButtonElement>(null);
@@ -149,6 +152,16 @@ export function OfferActions({
           {t("offers.recipient.changed")}
         </p>
       ) : null}
+      {canApprove && !changed && offer.recipient.tag && unread ? (
+        <div className="bg-card space-y-2 rounded-md border p-3 text-sm">
+          <p role="alert" data-testid="offer-approve-revised" className="text-destructive font-medium">
+            {t("offers.approveRevised.message", { revision: offer.revision })}
+          </p>
+          <Button variant="outline" data-testid="offer-approve-acknowledge" onClick={() => setSeen(offer.revision)}>
+            {t("offers.approveRevised.acknowledge", { revision: offer.revision })}
+          </Button>
+        </div>
+      ) : null}
       {action.isError && confirm === undefined ? (
         <div role="alert" data-testid="offer-action-error" className="text-destructive space-y-1 text-sm font-medium">
           <p>
@@ -195,7 +208,7 @@ export function OfferActions({
         ) : null}
         {canApprove && !changed && offer.recipient.tag ? (
           <Button
-            disabled={action.isPending}
+            disabled={unread || action.isPending}
             data-testid="offer-approve"
             onClick={() => action.mutate({ action: "approve", recipientTag: offer.recipient.tag ?? "" })}
           >
