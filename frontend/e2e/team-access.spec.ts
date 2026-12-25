@@ -1,9 +1,8 @@
 /**
- * The Edit access dialog against two admins (multi-tenant workspaces spec §7.5): a save made from an
- * out-of-date dialog is refused and shows what is stored, so what a colleague removed stays removed
- * and what they added stays; and a lost answer is reported as unconfirmed, never as "nothing
- * changed". The colleague is a second signed-in session. A lost answer is one the server stored and
- * the browser never got. Runs in every project: `en-US` and `pt-BR`, Light and Dark.
+ * The Edit access dialog with a second signed-in session (multi-tenant workspaces spec §7.5): an
+ * out-of-date save is refused and the stored access is shown, and a lost answer is reported as
+ * unconfirmed. A lost answer is one the server stored and the browser never got. Runs in every
+ * project: `en-US` and `pt-BR`, Light and Dark.
  */
 import type { Page, TestInfo } from "@playwright/test";
 
@@ -114,7 +113,7 @@ async function withMember(app: AppDriver, run: (scenario: Scenario) => Promise<v
 
 const units = (user: User) => user.memberships.map((m) => `${m.business_unit_id}:${m.role}`).sort();
 
-test("access a colleague removed stays removed", async ({ app, page }, testInfo) => {
+test("an out-of-date save is refused and the stored access is shown", async ({ app, page }, testInfo) => {
   await withMember(app, async ({ member, unitA, unitB, openDialog, stored, colleagueSets }) => {
     const opened = (await stored()).access_version;
     const sent = sentWrites(page, member.id);
@@ -136,7 +135,7 @@ test("access a colleague removed stays removed", async ({ app, page }, testInfo)
     expect(sent).toHaveLength(1);
     expect(sent[0]?.version, "the version the dialog was opened with").toBe(opened);
     expect((await stored()).memberships).toEqual([]);
-    // The stored access is shown: the removed role is not preselected.
+    // The form now holds the stored access.
     const noAccess = app.t("settings.team.memberships.noAccess");
     await expect(page.getByTestId(`membership-role-${unitA}`)).toHaveText(noAccess);
     await expect(page.getByTestId(`membership-role-${unitB}`)).toHaveText(noAccess);
@@ -151,7 +150,7 @@ test("access a colleague removed stays removed", async ({ app, page }, testInfo)
   });
 });
 
-test("access a colleague added stays", async ({ app, page }) => {
+test("a save after the refusal starts from the stored access", async ({ app, page }) => {
   await withMember(app, async ({ unitA, unitB, openDialog, stored, colleagueSets }) => {
     app.monitor.expectErrorResponse({ url: /\/memberships\?expected_access_version=/, status: 409 });
     await openDialog();
