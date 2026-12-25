@@ -103,6 +103,24 @@ async fn a_relayed_message_waits_for_review_and_a_retry_changes_nothing() {
     assert_eq!(leaks, 0);
 }
 
+// The ranked list reads this answer, and leaves out a document that has none (ADR 0016 A11).
+#[tokio::test]
+async fn a_mailed_document_is_stored_as_under_the_current_address() {
+    let f = fixture().await;
+    let relay = f.key("relay", true).await;
+
+    for id in ["1@x", "2@x"] {
+        ok(&f
+            .deliver(&relay, Some(&f.job), verified("ana@example.com", id))
+            .await);
+    }
+
+    let current = f
+        .scalar("SELECT count(*) FROM candidate_documents WHERE under_previous_address IS FALSE")
+        .await;
+    assert_eq!(current, 2);
+}
+
 #[tokio::test]
 async fn an_unverified_sender_stores_nothing() {
     let f = fixture().await;
