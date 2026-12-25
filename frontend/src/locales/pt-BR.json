@@ -2682,6 +2682,7 @@
     }
   },
   "errors": {
+    "notSent": "Você está offline, por isso nada foi enviado. Tente novamente quando estiver online.",
     "notFound": {
       "title": "Página não encontrada",
       "description": "Esta página não existe ou foi movida.",

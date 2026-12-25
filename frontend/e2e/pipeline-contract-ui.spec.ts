@@ -4,6 +4,7 @@ import type { components } from "../src/lib/api-types.gen";
 import type { AppOptions } from "./support/app-test";
 import { chooseLocale } from "./support/locale";
 import { translate } from "./support/locale-bundles";
+import { actOffline } from "./support/offline";
 import { CARD_HEIGHT, pipelineFixtureIds as ids, installPipelineFixture, pipelineFixture } from "./support/pipeline";
 
 const scenario = test.extend<AppOptions>({
@@ -124,6 +125,8 @@ scenario(
     await page.getByTestId("pipeline-stage-name").fill("Technical test");
     await page.getByTestId("pipeline-stage-after").click();
     await page.getByTestId(`pipeline-stage-after-${ids.screening}`).click();
+    const addStage = () => page.getByTestId("pipeline-stage-save").click();
+    await actOffline(page, addStage, page.getByTestId("pipeline-stage-error"), translate(appLocale, "errors.notSent"));
     await page.getByTestId("pipeline-stage-save").click();
     const stage = page.getByTestId(/^pipeline-stage-[0-9a-f-]+$/).filter({ hasText: "Technical test" });
     await expect(stage).toBeVisible();
