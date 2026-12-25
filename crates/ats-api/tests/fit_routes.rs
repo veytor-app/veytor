@@ -486,7 +486,7 @@ async fn a_masked_viewer_sees_no_skill_name_and_no_distance() {
     assert!(!body.to_string().contains("Cooking"));
     let item = &body["explanation"]["items"][0];
     assert_eq!(item["polarity"], "supporting", "{body}");
-    assert_eq!(item["statement"], "");
+    assert!(item["statement"].is_null(), "{body}");
     assert!(item["citation"].is_null());
     assert!(!body.to_string().contains("services team"));
 }

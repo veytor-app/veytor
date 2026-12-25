@@ -1,6 +1,8 @@
 //! `explain_application_fit_job` (resume matching spec §§7.7, 7.9) with scripted answers.
 //! Interleavings are held by the provider's gates, never by time.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use ats_core::ai::FakeStep;
 use ats_core::fit::read::{Explanation, explanation};
 use ats_core::fit::{ExplanationEvidence, ExplanationPolarity, ExplanationStatus};
@@ -376,26 +378,179 @@ async fn an_older_parse_never_replaces_or_deletes_the_newer_explanation() {
 
 #[tokio::test]
 async fn a_retried_finalization_leaves_one_record_of_the_explanation() {
-    for branch in ["stored", "failed"] {
+    for branch in ["stored", "failed", "superseded", "consent changed"] {
         let mut f = fixture().await;
         f.jobs.lock_timeout = Duration::from_millis(500);
         f.scored().await;
-        if branch == "stored" {
-            f.fake.script(FakeStep::Respond(one_real_quote()));
-        } else {
-            for _ in 0..4 {
-                f.fake.script(FakeStep::Fail(LlmError::ProviderUnavailable));
+        let (started, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+        match branch {
+            "stored" => f.fake.script(FakeStep::Respond(one_real_quote())),
+            "failed" => {
+                for _ in 0..4 {
+                    f.fake.script(FakeStep::Fail(LlmError::ProviderUnavailable));
+                }
             }
+            _ => f.fake.script(FakeStep::Gated {
+                output: one_real_quote(),
+                started: started.clone(),
+                release: release.clone(),
+            }),
         }
-        f.against_a_lock(&locked_application(&f), async {}, None, f.explain())
-            .await;
-        let expected = if branch == "stored" {
-            (1, 0, 0)
-        } else {
-            (0, 1, 0)
+        let held = matches!(branch, "superseded" | "consent changed");
+        let meanwhile = async {
+            if branch == "superseded" {
+                started.notified().await;
+                f.run(&format!(
+                    "UPDATE jobs SET title = 'Another title' WHERE id = '{}'",
+                    f.job
+                ))
+                .await;
+            } else if branch == "consent changed" {
+                started.notified().await;
+                f.grant(ConsentAction::Withdrawn).await;
+            }
+        };
+        f.against_a_lock(
+            &locked_application(&f),
+            meanwhile,
+            held.then(|| release.clone()),
+            f.explain(),
+        )
+        .await;
+        let expected = match branch {
+            "stored" => (1, 0, 0),
+            "failed" => (0, 1, 0),
+            "superseded" => (0, 0, 1),
+            _ => (0, 0, 0),
         };
         assert_eq!(f.explain_outcomes().await, expected, "{branch}");
+        let consent = i64::from(branch == "consent changed");
+        assert_eq!(
+            f.events("ai.discarded_consent_changed").await,
+            consent,
+            "{branch}"
+        );
     }
+}
+
+#[tokio::test]
+async fn a_job_edit_that_commits_during_the_finalization_discards_the_answer() {
+    let f = fixture().await;
+    f.scored().await;
+    f.queue.take_explanations();
+    let (started, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    f.fake.script(FakeStep::Gated {
+        output: one_real_quote(),
+        started: started.clone(),
+        release: release.clone(),
+    });
+    let finished = AtomicBool::new(false);
+    let run = async {
+        f.explain().await;
+        finished.store(true, Ordering::SeqCst);
+    };
+    tokio::join!(run, async {
+        started.notified().await;
+        let mut edit = f.pool.begin().await.unwrap();
+        sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+            .execute(&mut *edit)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE jobs SET description = 'A new description' WHERE id = $1")
+            .bind(f.job)
+            .execute(&mut *edit)
+            .await
+            .unwrap();
+        release.notify_one();
+        // Commit once the database reports that the finalization waits for the job. A run that
+        // ends without waiting fails the assertions below.
+        while !finished.load(Ordering::SeqCst) {
+            let waiting: i64 = f
+                .sql(
+                    "SELECT count(*) FROM pg_stat_activity
+                     WHERE datname = current_database() AND wait_event_type = 'Lock'",
+                )
+                .await;
+            if waiting > 0 {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        edit.commit().await.unwrap();
+    });
+    assert_eq!(f.explain_outcomes().await, (0, 0, 1));
+    assert_eq!(f.count("fit_explanations").await, 0);
+    assert_eq!(f.queue.take_explanations().len(), 1);
+}
+
+#[tokio::test]
+async fn no_second_request_is_sent_once_the_inputs_changed() {
+    let f = fixture().await;
+    f.scored().await;
+    // An answer outside the schema, which the gateway would otherwise ask for again.
+    let outside_the_schema = json!({ "items": [], "score": 5 }).to_string();
+    f.explain_while(outside_the_schema, async {
+        f.run(&format!(
+            "UPDATE jobs SET title = 'Another title' WHERE id = '{}'",
+            f.job
+        ))
+        .await;
+    })
+    .await;
+    assert_eq!(f.explain_requests(), 1);
+    assert_eq!(f.explain_outcomes().await, (0, 0, 1));
+    let listed: i32 = f
+        .sql(
+            "SELECT jsonb_array_length(details -> 'usage_record_ids') FROM audit_logs
+             WHERE action = 'ai.discarded_superseded'",
+        )
+        .await;
+    assert_eq!(listed, 1);
+}
+
+#[tokio::test]
+async fn changed_criteria_are_explained_again_only_after_the_approval() {
+    let f = fixture().await;
+    let (grant, document, _) = f.scored().await;
+    f.fake.script(FakeStep::Respond(one_real_quote()));
+    f.explain().await;
+    let input_hash = "SELECT input_hash FROM fit_explanations";
+    let before: Vec<u8> = f.sql(input_hash).await;
+
+    f.run(&format!(
+        "UPDATE jobs SET status = 'draft' WHERE id = '{}'",
+        f.job
+    ))
+    .await;
+    f.criteria(&[("Go", 100)]).await;
+    let parsed = f.parse(document, grant, &["Go"]).await;
+    f.text(parsed, RESUME).await;
+    let input = ReevaluateFitInput {
+        organization_id: f.org.as_uuid(),
+        business_unit_id: f.unit.as_uuid(),
+        job_id: f.job,
+    };
+    f.jobs.reevaluate(input).await.expect("the job");
+    f.drain().await;
+    f.explain().await;
+    assert_eq!(f.explain_requests(), 1);
+    assert!(
+        f.read_explanation()
+            .await
+            .is_none_or(|found| found.items.is_empty())
+    );
+
+    f.open_job().await;
+    f.jobs.reevaluate(input).await.expect("the job");
+    f.drain().await;
+    let found = f.read_explanation().await.expect("pending");
+    assert_eq!(found.status, ExplanationStatus::Pending);
+    assert!(found.items.is_empty());
+    f.fake.script(FakeStep::Respond(one_real_quote()));
+    f.explain().await;
+    assert_eq!(f.status().await, Some(ExplanationStatus::Succeeded));
+    let after: Vec<u8> = f.sql(input_hash).await;
+    assert_ne!(before, after);
 }
 
 #[tokio::test]
@@ -424,9 +579,15 @@ async fn an_audit_read_names_the_explained_criteria_until_the_payload_is_erased(
 #[tokio::test]
 async fn before_the_late_purge_a_new_grant_reads_and_sends_nothing_of_the_old_one() {
     let f = fixture().await;
-    f.scored().await;
+    let (_, _, parse) = f.scored().await;
+    // The text of an OCR parse is AI output of its grant.
+    f.run(&format!(
+        "UPDATE resume_parses SET extractor = 'vision_ocr' WHERE id = '{parse}'"
+    ))
+    .await;
     f.fake.script(FakeStep::Respond(one_real_quote()));
     f.explain().await;
+    assert_eq!(f.explain_requests(), 1);
     f.grant(ConsentAction::Withdrawn).await;
     f.grant(ConsentAction::Granted).await;
 

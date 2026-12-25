@@ -244,27 +244,21 @@ fn application_id(raw: &str) -> Result<Uuid, ApiError> {
 /// A statement and a quote are free text about the resume, so a caller who may not see all of it
 /// gets neither.
 fn explained(stored: read::Explanation, reveals_resume: bool) -> Result<FitExplanation, ApiError> {
-    let items = stored
-        .items
-        .into_iter()
-        .map(|mut item| {
-            if !reveals_resume {
-                item.statement.clear();
-                item.citation = None;
-            }
-            item
-        })
-        .collect::<Vec<_>>();
-    serde_json::to_value(serde_json::json!({
+    let mut body = serde_json::json!({
         "status": stored.status,
-        "items": items,
+        "items": stored.items,
         "downgraded_count": stored.downgraded_count,
         "generated_at": stored.generated_at.map(|at| at.to_string()),
         "provider": stored.provider,
         "model": stored.model,
-    }))
-    .and_then(serde_json::from_value)
-    .map_err(ApiError::internal)
+    });
+    if !reveals_resume && let Some(items) = body["items"].as_array_mut() {
+        for item in items {
+            item["statement"] = serde_json::Value::Null;
+            item["citation"] = serde_json::Value::Null;
+        }
+    }
+    serde_json::from_value(body).map_err(ApiError::internal)
 }
 
 /// The stored settings under the names of the contract, which are the stored ones.
