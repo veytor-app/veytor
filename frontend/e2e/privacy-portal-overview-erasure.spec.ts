@@ -832,7 +832,6 @@ test.describe("Privacy portal overview and erasure", () => {
     );
     await expect(page.getByTestId("privacy-erase-error")).toHaveCount(0);
     await expect(page.getByText(app.t("privacy.erase.failed"))).toHaveCount(0);
-    await app.expectGlobalCriteria("privacy.erase.title", { apiRequests: [...baseRequests, erasureUrl] });
     await screenshot(page, "privacy-erase-unconfirmed");
     // A later offline attempt settles nothing about the lost one.
     await actOffline(page, confirm, dialogError, app.t("privacy.erase.unconfirmedDialog"));
@@ -848,6 +847,8 @@ test.describe("Privacy portal overview and erasure", () => {
     await expect(page.getByTestId("privacy-erase-dialog")).toHaveCount(0);
     await expect(page.getByTestId("privacy-erase-unconfirmed")).toContainText(app.t("privacy.erase.unconfirmedTitle"));
     await expect(page.getByText(app.t("privacy.request.sessionEnded"))).toHaveCount(0);
+    // Checked here: the held overview read keeps the network busy until it is released.
+    await app.expectGlobalCriteria("privacy.erase.title", { apiRequests: [...baseRequests, erasureUrl] });
   });
 
   for (const outcome of ["completed", "lost"] as const) {

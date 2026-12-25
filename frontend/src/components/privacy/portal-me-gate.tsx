@@ -38,7 +38,8 @@ export function PortalMeGate({
   /** The page's `data-testid` while it loads or fails. */
   testId: string;
   title: string;
-  held?: { session: string; fallback: ReactNode } | null;
+  /** `onlySignedOut`: another session's overview shows as usual, instead of `fallback`. */
+  held?: { session: string; fallback: ReactNode; onlySignedOut?: boolean } | null;
   children: (me: PortalMe) => ReactNode;
 }) {
   const { t } = useTranslation();
@@ -51,7 +52,8 @@ export function PortalMeGate({
     !!held &&
     (lost ||
       signedOut ||
-      (!!shown &&
+      (!held.onlySignedOut &&
+        !!shown &&
         (shown.session_reference !== held.session ||
           shown.signed_in_with !== "email_link" ||
           !isRecordedForAddress(organizationSlug, shown.controller))));

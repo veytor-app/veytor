@@ -65,7 +65,8 @@ export function ErasePage() {
   // The overview an open confirmation started with. It lives above the overview gate: a page that
   // is replaced while another session takes over still knows which session the action began in.
   const [pinned, setPinned] = useState<PortalMe | null>(null);
-  const [scheduled, setScheduled] = useState<ErasureReceipt | null>(null);
+  // The scheduled erasure this page was answered with, and the session it belongs to.
+  const [scheduled, setScheduled] = useState<Scheduled | null>(null);
   // An attempt's answer was lost: it may have erased the data and ended the session.
   const [lostAttempt, setLostAttempt] = useState(false);
   // A later attempt answered that the session is over: nothing more can be learned here.
@@ -77,7 +78,7 @@ export function ErasePage() {
   const erase = useMutation({
     // The reference of the overview the person confirmed, whatever session is current now.
     mutationFn: ({ session }: Attempt) => write(() => eraseMyData(session)),
-    onSuccess: (receipt, { organizationName }) => {
+    onSuccess: (receipt, { session, organizationName }) => {
       setPinned(null);
       setLostAttempt(false);
       if (receipt.status === "completed") {
@@ -86,7 +87,7 @@ export function ErasePage() {
         setErased({ receipt, organizationName });
         return;
       }
-      setScheduled(receipt);
+      setScheduled({ receipt, session });
       // Every consent was withdrawn and the request is listed: the overview loads again.
       void queryClient.invalidateQueries({ queryKey: PORTAL_ME_QUERY_KEY });
     },
@@ -114,16 +115,6 @@ export function ErasePage() {
   if (erased) {
     return <ErasureReceiptView organizationSlug={organizationSlug} erased={erased} />;
   }
-  // The date is the request's own `execute_after`, never a copy of the hold's end.
-  if (scheduled) {
-    return (
-      <ErasureScheduledView
-        organizationSlug={organizationSlug}
-        requestId={scheduled.request_id}
-        known={{ executeAfter: scheduled.execute_after ?? null }}
-      />
-    );
-  }
   if (ended) {
     return <ErasureUnknownView organizationSlug={organizationSlug} />;
   }
@@ -134,16 +125,23 @@ export function ErasePage() {
       testId="page-privacy-erase"
       title={t("privacy.erase.title")}
       held={
-        unsettled && erase.variables
+        scheduled
           ? {
-              session: erase.variables.session,
-              fallback: lostAttempt ? (
-                <ErasureUnknownView organizationSlug={organizationSlug} />
-              ) : (
-                <ErasureWaitingView />
-              ),
+              session: scheduled.session,
+              // Another session's overview is its own page; only a session that ended is replaced.
+              onlySignedOut: true,
+              fallback: <ScheduledAnswer organizationSlug={organizationSlug} scheduled={scheduled} />,
             }
-          : null
+          : unsettled && erase.variables
+            ? {
+                session: erase.variables.session,
+                fallback: lostAttempt ? (
+                  <ErasureUnknownView organizationSlug={organizationSlug} />
+                ) : (
+                  <ErasureWaitingView />
+                ),
+              }
+            : null
       }
     >
       {(me) => (
@@ -155,6 +153,8 @@ export function ErasePage() {
           pinned={pinned}
           setPinned={setPinned}
           erase={erase}
+          scheduled={scheduled}
+          forgetScheduled={() => setScheduled(null)}
         />
       )}
     </PortalMeGate>
@@ -164,12 +164,27 @@ export function ErasePage() {
 /** One confirmed erasure: the session it was confirmed in, and the name its receipt shows. */
 type Attempt = { session: string; organizationName: string };
 
+type Scheduled = { receipt: ErasureReceipt; session: string };
+
+/** The date is the request's own `execute_after`, never a copy of the hold's end. */
+function ScheduledAnswer({ organizationSlug, scheduled }: { organizationSlug: string; scheduled: Scheduled }) {
+  return (
+    <ErasureScheduledView
+      organizationSlug={organizationSlug}
+      requestId={scheduled.receipt.request_id}
+      known={{ executeAfter: scheduled.receipt.execute_after ?? null }}
+    />
+  );
+}
+
 function EraseView({
   organizationSlug,
   me,
   pinned,
   setPinned,
   erase,
+  scheduled,
+  forgetScheduled,
 }: {
   organizationSlug: string;
   me: PortalMe;
@@ -177,6 +192,8 @@ function EraseView({
   pinned: PortalMe | null;
   setPinned: (pinned: PortalMe | null) => void;
   erase: UseMutationResult<ErasureReceipt, Error, Attempt>;
+  scheduled: Scheduled | null;
+  forgetScheduled: () => void;
 }) {
   const { t } = useTranslation();
   const leavePortal = useLeavePortal(organizationSlug);
@@ -204,6 +221,17 @@ function EraseView({
     },
   });
 
+  // Another candidate's session: the earlier result must not come back when this one ends.
+  const replacedSchedule = scheduled !== null && scheduled.session !== me.session_reference;
+  useEffect(() => {
+    if (replacedSchedule) {
+      forgetScheduled();
+    }
+  }, [replacedSchedule, forgetScheduled]);
+
+  if (scheduled && !replacedSchedule) {
+    return <ScheduledAnswer organizationSlug={organizationSlug} scheduled={scheduled} />;
+  }
   const pending = me.requests.find((request) => request.kind === "erasure" && request.status === "scheduled");
   if (pending) {
     return <ErasureScheduledView organizationSlug={organizationSlug} requestId={pending.id} known={null} />;

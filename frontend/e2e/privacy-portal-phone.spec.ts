@@ -679,10 +679,14 @@ for (const scenario of [
       if (scenario === "held-scheduled") {
         // Another session takes over: the confirmation is cancelled and its overview is gone.
         const release = latch();
-        await page.route(endpoint, async (route) => {
-          await release.opened;
-          await route.abort("aborted");
-        });
+        await page.route(
+          endpoint,
+          async (route) => {
+            await release.opened;
+            await route.abort("aborted");
+          },
+          { times: 1 },
+        );
         const cancelled = page.waitForEvent("requestfailed", (r) => r.url() === endpoint);
         app.monitor.expectFailedRequest(endpoint);
         await erase();
@@ -690,7 +694,6 @@ for (const scenario of [
         await focusAgain();
         expect((await cancelled).failure()?.errorText).toContain("ABORTED");
         release.open();
-        await page.unroute(endpoint);
         await expect(confirm).toBeEnabled();
         await expect(page.getByTestId("privacy-confirm-error")).toHaveCount(0);
 
@@ -754,6 +757,8 @@ for (const scenario of [
 
       proceed.open();
       await committed.opened;
+      // The focus also reads the submissions to confirm, with the session the erasure ended.
+      app.monitor.expectErrorResponse({ url: url("application-submissions"), status: 401 });
       app.monitor.expectErrorResponse({ url: url("me"), status: 401 });
       expect(await answerTo(page, "GET", url("me"), focusAgain)).toBe(401);
       await expect(page.getByTestId("privacy-erase-waiting")).toBeVisible();
