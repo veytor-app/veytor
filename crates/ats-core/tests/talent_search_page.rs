@@ -142,6 +142,13 @@ async fn a_page_records_one_entry_per_candidate_and_no_text_of_the_search() {
     .fetch_all(&mut *tx)
     .await
     .expect("entries");
+    let mut input_digests: Vec<String> =
+        sqlx::query_scalar("SELECT input_digest::text FROM ai_scoring_audit_logs")
+            .fetch_all(&mut *tx)
+            .await
+            .expect("digests");
+    input_digests.dedup();
+    assert_eq!(input_digests.len(), 2, "two entries share no input digest");
     let mut request_ids = Vec::new();
     for row in &rows {
         assert_eq!(row.get::<String, _>("feature"), "talent.search");
@@ -167,6 +174,12 @@ async fn a_page_records_one_entry_per_candidate_and_no_text_of_the_search() {
     assert_eq!(details["total"], 3);
     assert_eq!(details["candidate_ids"].as_array().map(Vec::len), Some(2));
     assert!(!details.to_string().contains("canaryword"));
+    for id in &request_ids {
+        assert!(
+            !details.to_string().contains(id),
+            "the row names no entry's request"
+        );
+    }
 }
 
 #[tokio::test]

@@ -467,6 +467,17 @@ impl TalentSearch {
 
         record(&mut tx, prepared, ranked.total, &hits, &proofs, now).await?;
         tx.commit().await?;
+        for (branch, rows) in [
+            ("semantic", ranked.semantic_matches),
+            ("text", ranked.text_matches),
+        ] {
+            tracing::info!(
+                metric = "talent_search_branch_rows",
+                branch,
+                rows,
+                "the size of a talent search branch"
+            );
+        }
 
         let semantic = match (&prepared.screened.embed_text, &prepared.embedding) {
             (None, _) => SemanticUse::NotRequested,

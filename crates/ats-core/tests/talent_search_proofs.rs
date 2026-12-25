@@ -1,0 +1,370 @@
+//! What a search never does, whatever it is asked (spec §9 S1 items 3 and 7): send or keep a key
+//! or a number of its text, build a page from a dropped row, or page one
+//! candidate twice.
+
+mod talent_world;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use ats_core::ai::{
+    EnvCredentialResolver, FakeProvider, GatewaySettings, InMemoryUsageStore, LlmGateway,
+    ManualClock,
+};
+use ats_core::country_packs::{CountryCode, Purpose};
+use ats_core::cursor::Sealer;
+use ats_core::geo::FixturePostalGeocoder;
+use ats_core::ids::{BusinessUnitId, CandidateId, UserId};
+use ats_core::llm_credentials::{CredentialsFallback, DbCredentialResolver};
+use ats_core::privacy::audit::Actor;
+use ats_core::privacy::consents::ConsentAction;
+use ats_core::talent::jobs::TalentAi;
+use ats_core::talent::page::{Page, PageRequest, SearchError, SearchFilter, TalentSearch};
+use ats_core::talent::query_embedding::QueryEmbeddings;
+use ats_core::talent::settings::SearchSettings;
+use ats_core::testing;
+use sha2::{Digest as _, Sha256};
+use sqlx::{Postgres, Transaction};
+use talent_world::{Profile, World, now, world};
+use uuid::Uuid;
+
+fn search(w: &World, fake: &Arc<FakeProvider>) -> TalentSearch {
+    let env = EnvCredentialResolver::from_lookup(|name| match name {
+        "LLM_PROVIDER" => Some("fake".to_owned()),
+        "LLM_MODEL" => Some("fake-model".to_owned()),
+        "LLM_EMBEDDING_MODEL" => Some("fake-embed".to_owned()),
+        _ => None,
+    })
+    .expect("a fake provider");
+    let credentials = Arc::new(
+        DbCredentialResolver::new(w.pool.clone(), None)
+            .with_fallback(CredentialsFallback::Env, env),
+    );
+    let clock = Arc::new(ManualClock::new(now()));
+    let gateway = LlmGateway::new(
+        GatewaySettings::default(),
+        credentials.clone(),
+        Arc::new(InMemoryUsageStore::default()),
+        clock.clone(),
+    )
+    .with_provider(fake.clone())
+    .with_authorization_pool(w.pool.clone());
+    TalentSearch {
+        pool: w.pool.clone(),
+        embeddings: QueryEmbeddings {
+            pool: w.pool.clone(),
+            ai: Some(TalentAi {
+                gateway,
+                credentials,
+            }),
+            lock_timeout: Duration::from_secs(30),
+        },
+        geocoder: Arc::new(FixturePostalGeocoder),
+        settings: SearchSettings {
+            sealer: Sealer::new(&[7; 32], None),
+            ..SearchSettings::ephemeral()
+        },
+        clock,
+        lock_timeout: Duration::from_secs(30),
+    }
+}
+
+/// Who asks, and with what.
+struct Ask<'a> {
+    text: &'a str,
+    filter: SearchFilter,
+    cursor: Option<&'a str>,
+    limit: u32,
+    unit: BusinessUnitId,
+    user: UserId,
+}
+
+fn ask<'a>(w: &World, text: &'a str) -> Ask<'a> {
+    Ask {
+        text,
+        filter: SearchFilter::default(),
+        cursor: None,
+        limit: 25,
+        unit: w.unit,
+        user: w.owner,
+    }
+}
+
+async fn run(w: &World, service: &TalentSearch, ask: Ask<'_>) -> Result<Page, SearchError> {
+    service
+        .search(PageRequest {
+            organization_id: w.org,
+            business_unit_id: ask.unit,
+            country: CountryCode::parse("BR").expect("a country"),
+            actor: Actor::User(ask.user),
+            semantic_text: ask.text,
+            filter: &ask.filter,
+            cursor: ask.cursor,
+            limit: ask.limit,
+            request_id: Uuid::new_v4().to_string(),
+            trace_id: None,
+        })
+        .await
+}
+
+fn shown(page: &Page) -> Vec<CandidateId> {
+    page.hits.iter().map(|hit| hit.candidate_id).collect()
+}
+
+async fn count(w: &World, table: &str) -> i64 {
+    let mut tx = w.raw().await;
+    let sql = format!("SELECT count(*) FROM {table}");
+    sqlx::query_scalar(&sql)
+        .fetch_one(&mut *tx)
+        .await
+        .expect("a count")
+}
+
+async fn engineer(w: &World, months: i32) -> CandidateId {
+    w.profile(Profile {
+        words: "rust engineer",
+        months,
+        ..Profile::default()
+    })
+    .await
+}
+
+#[tokio::test]
+async fn a_key_among_other_words_reaches_no_provider_and_writes_nothing() {
+    let w = world().await;
+    engineer(&w, 12).await;
+    let fake = Arc::new(FakeProvider::new());
+    let service = search(&w, &fake);
+
+    for key in [
+        "jane@example.test",
+        "https://www.linkedin.com/in/jane-doe",
+        "529.982.247-25",
+        "+55 11 98765-4321",
+        "11987654321",
+        "jane\u{200b}@exam\u{ad}ple.test",
+        "+55 11 9876\u{2060}5-4321",
+        "５２９.９８２.２４７-２５",
+    ] {
+        let text = format!("senior developer {key} in the north");
+        let refused = run(&w, &service, ask(&w, &text)).await;
+        assert!(matches!(refused, Err(SearchError::IdentityKey(_))), "{key}");
+        let mut chip = ask(&w, "developer");
+        chip.filter.skills = vec![text.clone()];
+        let refused = run(&w, &service, chip).await;
+        assert!(matches!(refused, Err(SearchError::IdentityKey(_))), "{key}");
+    }
+    for blocked in ["developer, male only", "desenvolvedor, somente homens"] {
+        let refused = run(&w, &service, ask(&w, blocked)).await;
+        assert!(matches!(refused, Err(SearchError::Blocked(_))), "{blocked}");
+    }
+
+    assert!(fake.embed_requests().is_empty());
+    for table in [
+        "talent_query_embeddings",
+        "ai_scoring_audit_logs",
+        "audit_logs WHERE action = 'talent_pool.searched'",
+    ] {
+        assert_eq!(count(&w, table).await, 0, "{table}");
+    }
+}
+
+#[tokio::test]
+async fn a_short_number_and_a_decimal_are_neither_sent_nor_digested() {
+    let w = world().await;
+    for (text, reduced_without) in [("java developer 4321", "4321"), ("java level 1,5", "1,5")] {
+        let fake = Arc::new(FakeProvider::new());
+        run(&w, &search(&w, &fake), ask(&w, text))
+            .await
+            .expect("accepted");
+
+        let sent = fake.embed_requests();
+        assert_eq!(sent.len(), 1);
+        let input = format!("{:?}", sent[0].inputs);
+        assert!(input.contains("java"), "{input}");
+        assert!(
+            !input.contains(reduced_without) && !input.chars().any(|c| c.is_ascii_digit()),
+            "{input}"
+        );
+        let mut tx = w.raw().await;
+        let holding: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM talent_query_embeddings WHERE text_digest = $1",
+        )
+        .bind(Sha256::digest(text.as_bytes()).to_vec())
+        .fetch_one(&mut *tx)
+        .await
+        .expect("a count");
+        assert_eq!(holding, 0);
+    }
+    assert_eq!(count(&w, "talent_query_embeddings").await, 2);
+}
+
+/// A transaction that holds a candidate's row, so the guard of a page waits for it.
+async fn hold(w: &World, candidate: CandidateId) -> (Transaction<'static, Postgres>, i32) {
+    let mut tx = w.raw().await;
+    sqlx::query("SELECT 1 FROM candidates WHERE id = $1 FOR NO KEY UPDATE")
+        .bind(candidate.as_uuid())
+        .execute(&mut *tx)
+        .await
+        .expect("a lock");
+    let backend = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *tx)
+        .await
+        .expect("a backend");
+    (tx, backend)
+}
+
+/// Withdraws the candidate's consent once the search waits for this holder, then releases.
+async fn withdraw_when_awaited(
+    w: &World,
+    candidate: CandidateId,
+    (mut tx, backend): (Transaction<'static, Postgres>, i32),
+) {
+    loop {
+        let awaited: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)))",
+        )
+        .bind(backend)
+        .fetch_one(&w.pool)
+        .await
+        .expect("activity");
+        if awaited {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    sqlx::query(
+        "INSERT INTO privacy_consents
+         SELECT (jsonb_populate_record(g, jsonb_build_object('id', gen_random_uuid(),
+             'action', 'withdrawn', 'expires_at', NULL,
+             'occurred_at', g.occurred_at + interval '1 second'))).*
+         FROM privacy_consents g WHERE g.candidate_id = $1 AND g.purpose = 'ai_scoring'",
+    )
+    .bind(candidate.as_uuid())
+    .execute(&mut *tx)
+    .await
+    .expect("a withdrawal");
+    tx.commit().await.expect("release");
+}
+
+#[tokio::test]
+async fn a_page_whose_every_attempt_drops_a_row_answers_busy_and_writes_nothing() {
+    let w = world().await;
+    let mut candidates = Vec::new();
+    for months in 12..16 {
+        candidates.push(engineer(&w, months).await);
+    }
+    // The guard locks in ascending ID order.
+    candidates.sort_by_key(|id| id.as_uuid());
+    let first = hold(&w, candidates[0]).await;
+    let second = hold(&w, candidates[1]).await;
+    let third = hold(&w, candidates[2]).await;
+    let fake = Arc::new(FakeProvider::new());
+    let service = search(&w, &fake);
+
+    let withdrawals = async {
+        withdraw_when_awaited(&w, candidates[0], first).await;
+        withdraw_when_awaited(&w, candidates[1], second).await;
+        withdraw_when_awaited(&w, candidates[2], third).await;
+    };
+    let (refused, ()) = tokio::join!(run(&w, &service, ask(&w, "engineer")), withdrawals);
+
+    assert!(matches!(refused, Err(SearchError::Busy)));
+    assert_eq!(count(&w, "ai_scoring_audit_logs").await, 0);
+    assert_eq!(
+        count(&w, "audit_logs WHERE action = 'talent_pool.searched'").await,
+        0
+    );
+    let page = run(&w, &service, ask(&w, "engineer"))
+        .await
+        .expect("a page once the withdrawals have passed");
+    assert_eq!(shown(&page), [candidates[3]]);
+}
+
+#[tokio::test]
+async fn pages_of_a_filter_only_search_follow_the_live_result_after_the_cursor() {
+    let w = world().await;
+    let mut tied = Vec::new();
+    for _ in 0..4 {
+        tied.push(engineer(&w, 24).await);
+    }
+    tied.sort_by_key(|id| id.as_uuid());
+    let fake = Arc::new(FakeProvider::new());
+    let service = search(&w, &fake);
+    let by_filter = |cursor| {
+        let mut request = ask(&w, "");
+        request.filter.min_years = Some(1);
+        request.cursor = cursor;
+        request.limit = 2;
+        request
+    };
+
+    let first = run(&w, &service, by_filter(None)).await.expect("page 1");
+    let cursor = first.next_cursor.as_deref().expect("a next page");
+    // Ties on experience are ordered by ID across the page boundary.
+    assert_eq!(shown(&first), tied[..2]);
+    w.consent(tied[0], Purpose::TalentPool, ConsentAction::Withdrawn)
+        .await;
+    let ahead = engineer(&w, 120).await;
+    let second = run(&w, &service, by_filter(Some(cursor)))
+        .await
+        .expect("page 2");
+
+    assert_eq!(shown(&second), tied[2..]);
+    assert_eq!(second.next_cursor, None);
+    assert!(!shown(&second).contains(&ahead));
+    let again = run(&w, &service, by_filter(None)).await.expect("page 1");
+    assert_eq!(shown(&again), [ahead, tied[1]]);
+}
+
+#[tokio::test]
+async fn a_cursor_opens_for_one_user_unit_filter_and_key() {
+    let w = world().await;
+    for months in 12..15 {
+        engineer(&w, months).await;
+    }
+    let fake = Arc::new(FakeProvider::new());
+    let service = search(&w, &fake);
+    let paged = |cursor| {
+        let mut request = ask(&w, "engineer");
+        request.cursor = cursor;
+        request.limit = 2;
+        request
+    };
+    let first = run(&w, &service, paged(None)).await.expect("page 1");
+    let cursor = first.next_cursor.expect("a next page");
+
+    let other_user = testing::insert_user(
+        &w.pool,
+        w.org,
+        "b@acme.test",
+        ats_core::auth::OrgRole::Owner,
+        None,
+    )
+    .await;
+    let other_unit = testing::create_business_unit(&w.pool, w.org, "other").await;
+    let mut altered = cursor.clone();
+    let last = altered.remove(altered.len() / 2);
+    altered.insert(altered.len() / 2, if last == 'A' { 'B' } else { 'A' });
+    let mut refusals = vec![
+        paged(Some(&cursor)),
+        paged(Some(&cursor)),
+        paged(Some(&cursor)),
+    ];
+    refusals[0].user = other_user;
+    refusals[1].unit = other_unit;
+    refusals[2].filter.min_years = Some(1);
+    refusals.push(paged(Some(&altered)));
+    for request in refusals {
+        let refused = run(&w, &service, request).await;
+        assert!(matches!(refused, Err(SearchError::Cursor)));
+    }
+
+    let mut rotated = search(&w, &fake);
+    rotated.settings.sealer = Sealer::new(&[8; 32], None);
+    let refused = run(&w, &rotated, paged(Some(&cursor))).await;
+    assert!(matches!(refused, Err(SearchError::Cursor)));
+    rotated.settings.sealer = Sealer::new(&[8; 32], Some(&[7; 32]));
+    let second = run(&w, &rotated, paged(Some(&cursor))).await;
+    assert_eq!(second.expect("page 2").hits.len(), 1);
+}

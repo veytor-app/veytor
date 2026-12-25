@@ -371,3 +371,36 @@ async fn the_entries_of_a_search_show_their_ranking_settings_and_none_of_its_wor
         assert!(!export.text.contains("max_years"));
     }
 }
+
+#[tokio::test]
+async fn an_unset_contact_key_is_null_and_not_masked() {
+    let (app, acme) = pool_of(1).await;
+    let mut tx = app.pool.begin().await.expect("begin");
+    sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+        .execute(&mut *tx)
+        .await
+        .expect("system access");
+    sqlx::query(
+        "UPDATE candidates SET email = NULL, linkedin_url = 'https://www.linkedin.com/in/ana'",
+    )
+    .execute(&mut *tx)
+    .await
+    .expect("a LinkedIn URL only");
+    tx.commit().await.expect("commit");
+
+    let response = search(
+        &app,
+        &acme,
+        &acme.owner_token,
+        json!({ "semantic_text": "engineer", "filter": {} }),
+    )
+    .await;
+
+    assert_eq!(response.status, 200, "{}", response.text);
+    let candidate = &response.json()["items"][0]["candidate"];
+    assert_eq!(candidate["email"], Value::Null);
+    assert_eq!(candidate["phone"], Value::Null);
+    assert_eq!(candidate["linkedin_url"], "https://www.linkedin.com/in/ana");
+    assert_eq!(candidate["masked_fields"], json!([]));
+    assert!(candidate.get("tax_id").is_none());
+}
