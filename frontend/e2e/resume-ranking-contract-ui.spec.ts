@@ -183,6 +183,7 @@ scenario("says why weights with no active component cannot rank", async ({ page,
   // A total other than 100 is normalized, which gives the skills some weight again.
   await page.getByTestId("match-weight-seniority").fill("30");
   await expect(page.getByTestId("matches-preview")).toHaveCount(0);
+  await page.getByTestId("match-weight-seniority").fill("100");
   await expect(page.getByTestId("match-no-active-component")).toHaveText(
     translate(appLocale, "jobs.matching.settings.noActiveComponent"),
   );
