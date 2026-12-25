@@ -134,7 +134,6 @@ function problem(status: number, type: string): Response {
 
 export function resumeMatchingFixture() {
   let stored: JobMatchSettings = {
-    version: 1,
     ...settings,
     similarity: { floor: 0.3, ceiling: 0.85 },
     seniority_levels: [

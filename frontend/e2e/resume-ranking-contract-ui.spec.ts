@@ -473,7 +473,7 @@ const isSettings = ({ pathname }: URL) => pathname.endsWith(settingsPath);
 const settingsUrl = `https://fixture.test/v1/business-units/${ids.businessUnit}${settingsPath}`;
 
 const storedSettings = async (fixture: Fixture) =>
-  (await (await fixture(new Request(settingsUrl))).json()) as Schema["JobMatchSettings"] & { version: number };
+  (await (await fixture(new Request(settingsUrl))).json()) as Schema["JobMatchSettings"];
 
 /** A colleague's save, which this page has not read. */
 async function colleagueSaves(fixture: Fixture, change: Partial<Schema["MatchSettings"]>) {
@@ -671,8 +671,7 @@ scenario("keeps the saved visibility when an older read answers late", async ({ 
   let saved: Record<string, unknown> | undefined;
   let held: { request: Request; answer: () => Promise<void> } | undefined;
   let holding = true;
-  const stored: Schema["JobMatchSettings"] & { version: number } = {
-    version: 1,
+  const stored: Schema["JobMatchSettings"] = {
     ...rankingFixture.settings,
     similarity: { floor: 0.3, ceiling: 0.85 },
     seniority_levels: [],

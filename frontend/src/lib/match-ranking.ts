@@ -16,9 +16,7 @@ import { shouldRetryQuery } from "./query-client";
 
 type Schema = components["schemas"];
 export type JobRanking = Schema["JobRanking"];
-// `version`, `expected_version` and the 409 are part of the published contract (spec §7.5) that the
-// generated types do not carry yet.
-export type JobMatchSettings = Schema["JobMatchSettings"] & { version: number };
+export type JobMatchSettings = Schema["JobMatchSettings"];
 export type MatchSettings = Schema["MatchSettings"];
 export type MatchWeights = MatchSettings["weights"];
 
@@ -125,10 +123,10 @@ export function rankingQuery(unit: string, job: string, view: RankingView, previ
 }
 
 const readMatchSettings = async (unit: string, job: string, init?: { signal?: AbortSignal; headers?: HeadersInit }) =>
-  (await apiClient.GET("/v1/business-units/{business_unit_id}/jobs/{job_id}/match-settings", {
+  apiClient.GET("/v1/business-units/{business_unit_id}/jobs/{job_id}/match-settings", {
     params: { path: jobPath(unit, job) },
     ...init,
-  })) as unknown as JobMatchSettings;
+  });
 
 /** A visibility save that was sent and may have been stored: no answer, a timeout, or a `5xx`. */
 export class UnconfirmedSaveError extends Error {
@@ -178,13 +176,9 @@ export function matchSettingsQuery(unit: string, job: string) {
 /** One scope per job, so that the saves of its settings run one after the other. */
 export const matchSettingsScope = (job: string) => ({ id: `match-settings-${job}` });
 
-export async function saveMatchSettings(
-  unit: string,
-  job: string,
-  body: MatchSettings & { expected_version?: number },
-) {
-  return (await apiClient.PUT("/v1/business-units/{business_unit_id}/jobs/{job_id}/match-settings", {
+export async function saveMatchSettings(unit: string, job: string, body: Schema["MatchSettingsUpdate"]) {
+  return apiClient.PUT("/v1/business-units/{business_unit_id}/jobs/{job_id}/match-settings", {
     params: { path: jobPath(unit, job) },
     body,
-  })) as unknown as JobMatchSettings;
+  });
 }
