@@ -155,7 +155,7 @@ function UnitCandidatePage({ unit, candidateId }: { unit: MeBusinessUnit; candid
           </Card>
         </div>
         {live && hasUnitPermission(me, unit.id, "candidates.read") ? (
-          <ResumeSection unit={unit.id} candidateId={candidate.data.id} canManage={canManage} />
+          <ResumeSection key={candidate.data.id} unit={unit.id} candidateId={candidate.data.id} canManage={canManage} />
         ) : null}
         <CandidateApplicationsSection unit={unit.id} candidate={candidate.data} />
         <CandidateDocumentsSection unit={unit.id} candidate={candidate.data.id} />
