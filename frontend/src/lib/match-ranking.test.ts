@@ -1,9 +1,10 @@
-import { QueryClient, QueryObserver } from "@tanstack/react-query";
+import { focusManager, onlineManager, QueryClient, QueryObserver } from "@tanstack/react-query";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { refreshActive } from "./background-reads";
 import { normalizeMatchWeights, previewWeights, rankingKey, rankingQuery } from "./match-ranking";
+import { createQueryClient } from "./query-client";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -62,5 +63,30 @@ describe("rankingQuery", () => {
     expect(observer.getCurrentResult().isError).toBe(true);
     expect(observer.getCurrentResult().data).toBeUndefined();
     expect(client.getQueryData(other.queryKey)).toBeUndefined();
+  });
+
+  it("sends one request for a 503, and none on focus or reconnect", async () => {
+    let requests = 0;
+    vi.stubGlobal("location", new URL("http://localhost/"));
+    vi.stubGlobal("fetch", async () => {
+      requests += 1;
+      return Response.json({}, { status: 503 });
+    });
+    const client = createQueryClient();
+    client.mount();
+    const options = rankingQuery("unit", "job", {});
+    const observer = new QueryObserver(client, { ...options, retryDelay: 0 });
+    const unsubscribe = observer.subscribe(() => undefined);
+    await vi.waitFor(() => expect(observer.getCurrentResult().isError).toBe(true));
+    focusManager.setFocused(false);
+    focusManager.setFocused(true);
+    onlineManager.setOnline(false);
+    onlineManager.setOnline(true);
+    await vi.waitFor(() => expect(client.isFetching()).toBe(0));
+    unsubscribe();
+    client.unmount();
+    focusManager.setFocused(undefined);
+
+    expect(requests).toBe(1);
   });
 });
