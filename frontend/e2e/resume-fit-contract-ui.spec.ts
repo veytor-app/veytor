@@ -264,12 +264,16 @@ const quietStream = () => {
   } as unknown as typeof EventSource;
 };
 
-scenario("reads the board again while a card is Pending, and stops after", async ({ page }) => {
+scenario("reads the board again while a card is Pending, and stops after", async ({ page, appLocale }) => {
   await page.clock.install();
   await page.addInitScript(quietStream);
   const pending: Schema["FitSummary"] = { ...pendingCard, status: "pending", reason: "parse_pending" };
   let stored = false;
   await openBoard(page, evaluation, () => (stored ? scored : pending));
+  if (appLocale !== "en-US") {
+    await chooseLocale(page, appLocale);
+    await expect(page.locator("html")).toHaveAttribute("lang", appLocale);
+  }
   const marks: (string | undefined)[] = [];
   page.on("request", (request) => {
     if (new URL(request.url()).pathname.endsWith("/pipeline")) marks.push(request.headers()["x-talvoro-background"]);

@@ -64,6 +64,15 @@ test("staff create candidates without email, resolve key conflicts, and record a
   expect(writes).toHaveLength(0);
   await page.getByTestId("field-candidate-phone").fill("202-555-0123");
   await page.getByTestId("field-candidate-phone-country").fill("US");
+  // Started offline, nothing is sent. A lost answer then stays unconfirmed through an offline try.
+  const createError = page.getByTestId("candidate-create-error");
+  const add = () => submit.click();
+  await actOffline(page, add, createError, app.t("errors.notSent"));
+  app.monitor.expectFailedRequest(createUrl);
+  await page.route(createUrl, (route) => route.abort("connectionclosed"), { times: 1 });
+  await add();
+  await expect(createError).toHaveText(app.t("candidates.create.unconfirmed"));
+  await actOffline(page, add, createError, app.t("candidates.create.unconfirmed"));
   await submit.click();
   const phoneId = await createdId();
   await expect(page.getByTestId("candidate-phone")).toHaveText(phone);

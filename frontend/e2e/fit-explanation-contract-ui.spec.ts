@@ -246,10 +246,14 @@ scenario("marks every warning, also one inside an earlier one or before a citati
   await openDrawer(page, appLocale, () => fitWith(explanation));
   const quote = sourceText.indexOf(first);
   // Each later span lies inside the first one or starts inside it, and all start before the quote.
+  // The last three overlap one another: the third's own piece starts where the first one ends.
   const spans = [
-    [quote - 20, quote + 5],
-    [quote - 18, quote - 15],
-    [quote - 10, quote + 10],
+    [quote - 20, quote + 5, quote - 20, quote],
+    [quote - 18, quote - 15, quote - 18, quote - 15],
+    [quote - 10, quote + 10, quote - 10, quote],
+    [quote - 60, quote - 50, quote - 60, quote - 50],
+    [quote - 55, quote - 45, quote - 55, quote - 45],
+    [quote - 52, quote - 48, quote - 50, quote - 48],
   ] as const;
   await page.route(
     (url) => url.pathname.endsWith(`/resume-parses/${resumeMatchingFixtureIds.parse}`),
@@ -273,12 +277,12 @@ scenario("marks every warning, also one inside an earlier one or before a citati
   );
   await page.getByTestId(`fit-explanation-cite-${skill(1)}`).click();
   await expectCited(page, first);
-  for (const [index, [start, end]] of spans.entries()) {
+  for (const [index, [, , from, to]] of spans.entries()) {
     await page.getByTestId(`resume-viewer-warning-go-${index}`).click();
     const mark = page.getByTestId(`resume-viewer-span-${index}`);
     await expect(mark).toBeFocused();
     // A span that the citation cuts is found at its first piece.
-    await expect(mark).toHaveText(sourceText.slice(start, Math.min(end, quote)), { useInnerText: false });
+    await expect(mark).toHaveText(sourceText.slice(from, to), { useInnerText: false });
   }
 });
 
