@@ -23,7 +23,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { isApiError } from "@/lib/api-client";
+import { isApiError, isWriteOutcomeUnknown } from "@/lib/api-client";
 import { countriesQueryOptions } from "@/lib/business-units";
 import { isCandidateWriteOutcomeUnknown } from "@/lib/candidates";
 import {
@@ -146,6 +146,9 @@ export function JobEditor({ businessUnitId, job, unitCurrency, transitioning, wo
     if (isApiError(cause) && error instanceof JobSaveError && jobFieldErrors(cause, error.step).length > 0) {
       return t("jobs.editor.errors.invalid");
     }
+    if (isWriteOutcomeUnknown(cause)) {
+      return t("jobs.editor.errors.unconfirmed");
+    }
     return t("jobs.editor.errors.failed");
   })();
 
@@ -154,8 +157,14 @@ export function JobEditor({ businessUnitId, job, unitCurrency, transitioning, wo
       if (transitioning || mutation.isPending) return;
       const content = updateJobBody(values, baseline, unconfirmed.current);
       if (Object.keys(content).length === 0 && !openingsBody(values, baseline, openingsUnconfirmed.current)) {
-        // Nothing to send: the form goes back to the values it started from.
         mutation.reset();
+        // A job without a salary stores no currency, so this choice stays in the form, unsaved.
+        if (values.currency !== baseline.currency) {
+          setSavedAt(null);
+          form.setError("currency", { type: "manual", message: "jobs.editor.errors.currencyNeedsSalary" });
+          return;
+        }
+        // Nothing to send: the form goes back to the values it started from.
         form.reset(baseline);
         setSavedAt(job.updated_at);
         return;

@@ -73,7 +73,8 @@ export function ResetPasswordPage() {
       title={t("auth.resetPassword.title")}
       description={t("auth.resetPassword.description")}
       footer={
-        unconfirmed ? null : (
+        // Only while the notice below carries its own sign-in link.
+        failed && unconfirmed ? null : (
           <AuthLink to="/auth/sign-in" testId="auth-link-sign-in">
             {t("auth.resetPassword.backToSignIn")}
           </AuthLink>
