@@ -117,6 +117,11 @@ test provider and is not for production.
 
 `LLM_BASE_URL` optionally replaces the provider's endpoint with another `http` or `https` URL.
 
+`LLM_REQUEST_TIMEOUT_SECS` (default `60`) is how long one request to the provider may take, for
+every organization. A call can make up to six requests with waits between them, and a background
+task is stopped after 15 minutes. With a value above about `100`, one call with all its retries can
+outlast that limit.
+
 With these variables, a change of provider account behind the same provider, endpoint, and model
 label is not detected. An organization that needs it detected stores its own configuration.
 
@@ -193,6 +198,14 @@ started with another one for the reasons above.
 Before you start a version that requires them, set [`IDENTITY_DIGEST_KEY`](#identity-digest-key),
 [`PIPELINE_CURSOR_KEY`](#pipeline-cursor-key), and [`OFFER_LINK_KEY`](#offer-link-key). An
 installation that lacks one of them does not start. See also the upgrade notes in [database.md](database.md).
+
+The first daily `resumes.recover` run after the upgrade (04:00 UTC) queues every accepted resume
+that has no parse, photos included. A Fast Apply resume counts once its submission is confirmed,
+and a resume that came under an email address or phone number the candidate no longer has is left
+out. Each queued resume whose candidate has an active `ai_scoring` consent is sent to the
+organization's LLM provider, which charges for it: one AI call for a PDF or DOCX, and two for a
+photo (the text, then the profile). A retry or the repair of an invalid answer adds requests. A
+resume without that consent is not sent; it waits for a consent.
 
 The migration `20261225000000_candidate_identity_keys.sql`:
 
