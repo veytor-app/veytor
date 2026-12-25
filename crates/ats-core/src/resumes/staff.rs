@@ -531,6 +531,17 @@ pub async fn warned_applications(
     now: Timestamp,
 ) -> Result<HashSet<Uuid>, DbError> {
     let documents = application_documents(tx, keys, unit, applications).await?;
+    warned_documents(tx, unit, &documents, now).await
+}
+
+/// [`warned_applications`] for a caller that has read the applications' documents
+/// ([`application_documents`]).
+pub async fn warned_documents(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    documents: &HashMap<Uuid, Uuid>,
+    now: Timestamp,
+) -> Result<HashSet<Uuid>, DbError> {
     if documents.is_empty() {
         return Ok(HashSet::new());
     }
@@ -554,9 +565,9 @@ pub async fn warned_applications(
         }
     }
     Ok(documents
-        .into_iter()
+        .iter()
         .filter(|(_, document)| flagged.contains(document))
-        .map(|(application, _)| application)
+        .map(|(application, _)| *application)
         .collect())
 }
 

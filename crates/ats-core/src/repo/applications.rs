@@ -1,5 +1,7 @@
 //! Application and transition storage, scoped to a tenant and business unit.
 
+use std::collections::HashMap;
+
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use jiff::Timestamp;
 use serde_json::Value;
@@ -107,6 +109,22 @@ const GET_CARD: &str = concat!(
                           (a.organization_id, a.business_unit_id, a.candidate_id)
      WHERE /*tenant*/a.organization_id = $1 AND a.business_unit_id = $2 AND a.id = $3"
 );
+const GET_CARDS: &str = concat!(
+    "SELECT ",
+    card_columns!(),
+    "
+     FROM applications a
+     JOIN candidates c ON (c.organization_id, c.business_unit_id, c.id) =
+                          (a.organization_id, a.business_unit_id, a.candidate_id)
+     WHERE /*tenant*/a.organization_id = $1 AND a.business_unit_id = $2 AND a.id = ANY($3)"
+);
+const HISTORIES: &str = "
+SELECT application_id, id, from_stage_id, to_stage_id, moved_by, bulk_move_id,
+       (extract(epoch FROM moved_at) * 1000000)::bigint AS moved_at
+FROM stage_transitions
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND job_id = ANY($3)
+  AND application_id = ANY($4)
+ORDER BY application_id, moved_at DESC, id DESC";
 const HISTORY: &str = "
 SELECT id, from_stage_id, to_stage_id, moved_by, bulk_move_id,
        (extract(epoch FROM moved_at) * 1000000)::bigint AS moved_at
@@ -278,20 +296,66 @@ pub async fn get_card(
         .await?)
 }
 
-pub async fn source(
+/// The cards of those of `applications` that are of the unit, in one statement, in no order.
+pub async fn get_cards(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
-    application: Uuid,
-) -> Result<Option<String>, DbError> {
-    Ok(sqlx::query_scalar(&tenant_sql(
-        "SELECT source FROM applications
-         WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3",
+    applications: &[Uuid],
+) -> Result<Vec<Card>, DbError> {
+    Ok(sqlx::query_as(&tenant_sql(GET_CARDS))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(applications)
+        .fetch_all(tx.conn())
+        .await?)
+}
+
+/// The source of each of `applications` that is of the unit.
+pub async fn sources(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    applications: &[Uuid],
+) -> Result<HashMap<Uuid, String>, DbError> {
+    let rows: Vec<(Uuid, String)> = sqlx::query_as(&tenant_sql(
+        "SELECT id, source FROM applications
+         WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = ANY($3)",
     ))
     .bind(tx.organization_id().as_uuid())
     .bind(unit.as_uuid())
-    .bind(application)
-    .fetch_optional(tx.conn())
-    .await?)
+    .bind(applications)
+    .fetch_all(tx.conn())
+    .await?;
+    Ok(rows.into_iter().collect())
+}
+
+/// [`history`] of each of `applications`, whose jobs are `jobs`.
+pub async fn histories(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    jobs: &[Uuid],
+    applications: &[Uuid],
+) -> Result<HashMap<Uuid, Vec<Transition>>, DbError> {
+    #[derive(sqlx::FromRow)]
+    struct Row {
+        application_id: Uuid,
+        #[sqlx(flatten)]
+        transition: Transition,
+    }
+    let rows: Vec<Row> = sqlx::query_as(&tenant_sql(HISTORIES))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(jobs)
+        .bind(applications)
+        .fetch_all(tx.conn())
+        .await?;
+    let mut histories: HashMap<Uuid, Vec<Transition>> = HashMap::new();
+    for row in rows {
+        histories
+            .entry(row.application_id)
+            .or_default()
+            .push(row.transition);
+    }
+    Ok(histories)
 }
 
 pub async fn history(

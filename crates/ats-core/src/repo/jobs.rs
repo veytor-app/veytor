@@ -117,6 +117,14 @@ FROM jobs
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3"
 );
 
+const GET_MANY: &str = concat!(
+    "SELECT ",
+    columns!(),
+    "
+FROM jobs
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = ANY($3)"
+);
+
 /// [`GET`], locking the row: every change to a job or its openings locks it first (ADR 0005 §1,
 /// lock order).
 const GET_FOR_UPDATE: &str = concat!(
@@ -238,7 +246,8 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND job_id = $3
 
 /// The queries of this module. The REL-01 test runs each of them through this module's
 /// functions and proves they filter on both the organization and the unit.
-pub const UNIT_QUERIES: [&str; 10] = [
+pub const UNIT_QUERIES: [&str; 11] = [
+    GET_MANY,
     GET,
     GET_FOR_UPDATE,
     LIST,
@@ -347,6 +356,22 @@ pub async fn get(
     id: JobId,
 ) -> Result<Option<Job>, DbError> {
     fetch_one(tx, GET, unit, id).await
+}
+
+/// The jobs of `ids` that are of the unit, in one statement, in no order.
+pub async fn get_many(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    ids: &[Uuid],
+) -> Result<Vec<Job>, DbError> {
+    let organization_id = tx.organization_id();
+    let rows = sqlx::query(&tenant_sql(GET_MANY))
+        .bind(organization_id.as_uuid())
+        .bind(unit.as_uuid())
+        .bind(ids)
+        .fetch_all(tx.conn())
+        .await?;
+    rows.into_iter().map(read).collect()
 }
 
 /// [`get`], locking the job's row until the transaction ends.
