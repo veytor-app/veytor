@@ -348,12 +348,14 @@ impl WorkerSettings {
 }
 
 /// The connections the started jobs hold while idle: two notification listeners per job's
-/// worker (up to 26 jobs), and an advisory lock and a listener per scheduler of a scheduled job (11).
-pub const IDLE_CONNECTIONS: u32 = 2 * 26 + 2 * 11;
+/// worker (up to 27 jobs), and an advisory lock and a listener per scheduler of a scheduled job (11).
+pub const IDLE_CONNECTIONS: u32 = 2 * 27 + 2 * 11;
 
 /// The connections the fit jobs hold while all their tasks run, two for each task.
-const FIT_CONNECTIONS: u32 =
-    2 * (resume_jobs::EVALUATION_CONCURRENCY + resume_jobs::REEVALUATION_CONCURRENCY) as u32;
+const FIT_CONNECTIONS: u32 = 2
+    * (resume_jobs::EVALUATION_CONCURRENCY
+        + resume_jobs::EXPLANATION_CONCURRENCY
+        + resume_jobs::REEVALUATION_CONCURRENCY) as u32;
 
 /// The size of the workers' own pool: the idle connections, as many again as the API's default
 /// pool for the tasks that run, and those of the fit jobs, so they take none from the others.

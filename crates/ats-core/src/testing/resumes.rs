@@ -7,8 +7,8 @@ use uuid::Uuid;
 
 use crate::candidates::identity::DigestKeys;
 use crate::queue::{
-    EVALUATE_FIT_QUEUE, Enqueued, EvaluateFitInput, PURGE_AI_DERIVED_QUEUE, ParseResumeInput,
-    PurgeAiDerivedInput, ReevaluateFitInput, ResumeQueue,
+    EVALUATE_FIT_QUEUE, Enqueued, EvaluateFitInput, ExplainFitInput, PURGE_AI_DERIVED_QUEUE,
+    ParseResumeInput, PurgeAiDerivedInput, ReevaluateFitInput, ResumeQueue,
 };
 use crate::resumes::hooks::Hooks;
 
@@ -29,6 +29,7 @@ pub struct RecordingResumeQueue {
     purges: Arc<Mutex<Vec<PurgeAiDerivedInput>>>,
     evaluations: Arc<Mutex<Vec<EvaluateFitInput>>>,
     reevaluations: Arc<Mutex<Vec<ReevaluateFitInput>>>,
+    explanations: Arc<Mutex<Vec<ExplainFitInput>>>,
 }
 
 impl RecordingResumeQueue {
@@ -45,6 +46,11 @@ impl RecordingResumeQueue {
     /// Takes the evaluations enqueued since the last call.
     pub fn take_evaluations(&self) -> Vec<EvaluateFitInput> {
         std::mem::take(&mut self.evaluations.lock().expect("the evaluations"))
+    }
+
+    /// Takes the explanations enqueued since the last call.
+    pub fn take_explanations(&self) -> Vec<ExplainFitInput> {
+        std::mem::take(&mut self.explanations.lock().expect("the explanations"))
     }
 
     /// Takes the re-evaluations enqueued since the last call.
@@ -99,6 +105,20 @@ impl ResumeQueue for RecordingResumeQueue {
             self.reevaluations
                 .lock()
                 .expect("the re-evaluations")
+                .push(*input);
+            Ok(())
+        })
+    }
+
+    fn explain_fit<'a>(
+        &'a self,
+        _connection: &'a mut PgConnection,
+        input: &'a ExplainFitInput,
+    ) -> Enqueued<'a> {
+        Box::pin(async move {
+            self.explanations
+                .lock()
+                .expect("the explanations")
                 .push(*input);
             Ok(())
         })

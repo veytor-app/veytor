@@ -406,6 +406,8 @@ pub enum Citation {
     },
 }
 
+/// One statement about one criterion. A citation says where its quote was found in the resume,
+/// never that the quote supports the statement.
 #[derive(Clone, Deserialize, Serialize, ToSchema)]
 pub struct ExplanationItem {
     #[schema(value_type = String, format = "uuid")]

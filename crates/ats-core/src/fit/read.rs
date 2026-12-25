@@ -13,7 +13,10 @@ use sqlx::postgres::PgRow;
 use uuid::Uuid;
 
 use super::score::criteria_digest;
-use super::{CriterionDetail, FitTier, MatchSettings};
+use super::{
+    CriterionDetail, ExplanationItem, ExplanationStatus, FitTier, MatchSettings,
+    current_explanation, current_explanation_input,
+};
 use crate::ai::EmbeddingSupport;
 use crate::candidates::identity::DigestKeys;
 use crate::db::DbError;
@@ -647,4 +650,101 @@ async fn scored(
         ai_audit_entry_id: row.try_get("ai_audit_entry_id")?,
         evaluated_at: from_micros(row.try_get("evaluated_at")?),
     })
+}
+
+/// Whether the call for these inputs ended with no result.
+const EXPLANATION_FAILED: &str = "\
+SELECT EXISTS (SELECT 1 FROM audit_logs
+    WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2
+      AND subject ->> 'kind' = 'candidate' AND subject ->> 'id' = $3::uuid::text
+      AND action = 'ai.failed_after_call' AND details ->> 'application_id' = $4::uuid::text
+      AND details ->> 'inputs' = $5)";
+
+const EXPLAINED_BY: &str = "\
+SELECT provider, model FROM ai_scoring_audit_logs
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3";
+
+/// The explanation of an application, as a read shows it. The statements and quotes are
+/// candidate PII.
+#[derive(Clone)]
+pub struct Explanation {
+    pub status: ExplanationStatus,
+    pub items: Vec<ExplanationItem>,
+    pub downgraded_count: u32,
+    pub generated_at: Option<Timestamp>,
+    pub provider: Option<String>,
+    pub model: Option<String>,
+}
+
+/// The explanation of the application's current inputs, under the active grant (§§7.7, 7.9).
+/// With none stored, a scored application's is `pending`, or `failed` when its call ended with no
+/// result. A stale one is never returned. Call it in the transaction of [`detail`], whose
+/// candidate lock keeps one grant for both.
+pub async fn explanation(
+    tx: &mut TenantTx,
+    keys: &DigestKeys,
+    unit: BusinessUnitId,
+    application: Uuid,
+    standing: Standing,
+    now: Timestamp,
+) -> Result<Option<Explanation>, DbError> {
+    let Some(subject) = subjects(tx, keys, unit, &[application], now).await?.pop() else {
+        return Ok(None);
+    };
+    let Some((parse, _)) = subject.eligible() else {
+        return Ok(None);
+    };
+    let Some(current) = current_explanation_input(tx, keys, unit, application).await? else {
+        return Ok(None);
+    };
+    if current.resume_parse_id != parse {
+        return Ok(None);
+    }
+    let organization = tx.organization_id().as_uuid();
+    if let Some(stored) =
+        current_explanation(tx, unit, application, &current.input_hash, now).await?
+    {
+        let by = match stored.ai_audit_entry_id {
+            Some(entry) => {
+                sqlx::query(&tenant_sql(EXPLAINED_BY))
+                    .bind(organization)
+                    .bind(unit.as_uuid())
+                    .bind(entry)
+                    .fetch_optional(tx.conn())
+                    .await?
+            }
+            None => None,
+        };
+        return Ok(Some(Explanation {
+            status: stored.status,
+            items: stored.items,
+            downgraded_count: stored.downgraded_count,
+            generated_at: stored.completed_at,
+            provider: by.as_ref().map(|row| row.try_get("provider")).transpose()?,
+            model: by.as_ref().map(|row| row.try_get("model")).transpose()?,
+        }));
+    }
+    if !matches!(standing, Standing::Scored { .. }) {
+        return Ok(None);
+    }
+    let failed: bool = sqlx::query_scalar(&tenant_sql(EXPLANATION_FAILED))
+        .bind(organization)
+        .bind(unit.as_uuid())
+        .bind(subject.candidate)
+        .bind(application)
+        .bind(hex::encode(current.input_hash))
+        .fetch_one(tx.conn())
+        .await?;
+    Ok(Some(Explanation {
+        status: if failed {
+            ExplanationStatus::Failed
+        } else {
+            ExplanationStatus::Pending
+        },
+        items: Vec::new(),
+        downgraded_count: 0,
+        generated_at: None,
+        provider: None,
+        model: None,
+    }))
 }

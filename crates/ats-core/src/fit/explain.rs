@@ -12,6 +12,8 @@ use uuid::Uuid;
 
 use super::explanation::{Citation, ExplanationDimension, ExplanationEvidence, ExplanationItem};
 use super::verify::{Claim, ClaimedPolarity, Source, verify_claim};
+// Part of the input hash: a change of the instructions or the schema changes it.
+pub use super::PROMPT_VERSION;
 use crate::jobs::Criterion;
 use crate::privacy::ai_audit::{WeightedCriterion, Weights};
 use crate::resumes::PageSpan;
@@ -20,8 +22,6 @@ pub mod fixtures;
 
 /// The gateway purpose of the call, and the feature of its audit row.
 pub const PURPOSE_EXPLAIN: &str = "fit.explain";
-/// Part of the input hash: a change of the instructions or the schema changes it.
-pub const PROMPT_VERSION: &str = "fit.explain/1";
 pub const MAX_OUTPUT_TOKENS: u32 = 4_000;
 const MAX_ITEMS: usize = 10;
 
@@ -86,12 +86,12 @@ pub fn schema() -> Value {
 }
 
 /// An answer that satisfies [`schema`]. It holds candidate data, so it has no `Debug`.
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct Answer {
     items: Vec<AnswerItem>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct AnswerItem {
     criterion_id: Uuid,
     dimension: ExplanationDimension,

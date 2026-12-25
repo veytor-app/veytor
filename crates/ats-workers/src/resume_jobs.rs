@@ -11,8 +11,9 @@ use ats_core::ai::{BoxFuture, LlmGateway};
 use ats_core::db::DbError;
 use ats_core::fit::job::FitJobs;
 use ats_core::queue::{
-    EVALUATE_FIT_QUEUE, Enqueued, EvaluateFitInput, PARSE_RESUME_QUEUE, PURGE_AI_DERIVED_QUEUE,
-    ParseResumeInput, PurgeAiDerivedInput, REEVALUATE_FIT_QUEUE, ReevaluateFitInput, ResumeQueue,
+    EVALUATE_FIT_QUEUE, EXPLAIN_FIT_QUEUE, Enqueued, EvaluateFitInput, ExplainFitInput,
+    PARSE_RESUME_QUEUE, PURGE_AI_DERIVED_QUEUE, ParseResumeInput, PurgeAiDerivedInput,
+    REEVALUATE_FIT_QUEUE, ReevaluateFitInput, ResumeQueue,
 };
 use ats_core::resumes::job::{Extracted, ExtractionFailure, ResumeJobs, TextExtractor};
 use ats_core::resumes::{Extractor, ParseFailureCode};
@@ -46,6 +47,10 @@ pub struct ResumeSettings {
 /// The evaluations a process runs at once. Like a parse, each holds two connections of the
 /// workers' pool across its provider call, and the two limits share the pool's spare ones.
 pub const EVALUATION_CONCURRENCY: usize = 2;
+
+/// The explanations a process runs at once: one, so that two tasks of one application do not
+/// both pay for the call.
+pub const EXPLANATION_CONCURRENCY: usize = 1;
 
 /// The re-evaluations of a job a process runs at once.
 pub const REEVALUATION_CONCURRENCY: usize = 1;
@@ -130,6 +135,7 @@ pub struct ResumeQueues {
     purge: Job<PurgeAiDerivedInput, ()>,
     evaluate: Job<EvaluateFitInput, ()>,
     reevaluate: Job<ReevaluateFitInput, ()>,
+    explain: Job<ExplainFitInput, ()>,
 }
 
 /// The queue never gives up on a parse: a host or storage outage lasts as long as it lasts, and
@@ -188,6 +194,13 @@ impl ResumeQueues {
             .step(|_, _: ReevaluateFitInput| async move { To::done() })
             .retry_policy(fit_retry_policy())
             .name(REEVALUATE_FIT_QUEUE)
+            .pool(pool.clone())
+            .build()
+            .await?;
+        let explain = Job::builder()
+            .step(|_, _: ExplainFitInput| async move { To::done() })
+            .retry_policy(fit_retry_policy())
+            .name(EXPLAIN_FIT_QUEUE)
             .pool(pool)
             .build()
             .await?;
@@ -196,6 +209,7 @@ impl ResumeQueues {
             purge,
             evaluate,
             reevaluate,
+            explain,
         })
     }
 }
@@ -260,6 +274,20 @@ impl ResumeQueue for ResumeQueues {
             Ok(())
         })
     }
+
+    fn explain_fit<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        input: &'a ExplainFitInput,
+    ) -> Enqueued<'a> {
+        Box::pin(async move {
+            self.explain
+                .enqueue_using(connection, input)
+                .await
+                .map_err(queue_error)?;
+            Ok(())
+        })
+    }
 }
 
 /// The step error is logged, so it is fixed text.
@@ -274,6 +302,7 @@ pub struct ResumeWorkers {
     purge: Job<PurgeAiDerivedInput, ()>,
     evaluate: Job<EvaluateFitInput, ()>,
     reevaluate: Job<ReevaluateFitInput, ()>,
+    explain: Job<ExplainFitInput, ()>,
 }
 
 impl ResumeWorkers {
@@ -327,6 +356,22 @@ impl ResumeWorkers {
             .pool(pool.clone())
             .build()
             .await?;
+        let step = fit.clone();
+        let explain = Job::builder()
+            .step(move |_, input: ExplainFitInput| {
+                let fit = step.clone();
+                async move {
+                    fit.explain(input)
+                        .await
+                        .map_err(|error| underway::task::Error::Retryable(error.to_string()))?;
+                    To::done()
+                }
+            })
+            .retry_policy(fit_retry_policy())
+            .name(EXPLAIN_FIT_QUEUE)
+            .pool(pool.clone())
+            .build()
+            .await?;
         let reevaluate = Job::builder()
             .step(move |_, input: ReevaluateFitInput| {
                 let fit = fit.clone();
@@ -348,6 +393,7 @@ impl ResumeWorkers {
             purge,
             evaluate,
             reevaluate,
+            explain,
         })
     }
 
@@ -356,6 +402,7 @@ impl ResumeWorkers {
         supervisor.add_capped(PARSE_RESUME_QUEUE, &self.parse, PARSE_CONCURRENCY);
         supervisor.add_capped(PURGE_AI_DERIVED_QUEUE, &self.purge, PURGE_CONCURRENCY);
         supervisor.add_capped(EVALUATE_FIT_QUEUE, &self.evaluate, EVALUATION_CONCURRENCY);
+        supervisor.add_capped(EXPLAIN_FIT_QUEUE, &self.explain, EXPLANATION_CONCURRENCY);
         supervisor.add_capped(
             REEVALUATE_FIT_QUEUE,
             &self.reevaluate,

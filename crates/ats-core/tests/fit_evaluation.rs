@@ -37,6 +37,9 @@ use sqlx::PgPool;
 use tokio::sync::Notify;
 use uuid::Uuid;
 
+#[path = "fit_evaluation/explanation.rs"]
+mod explanation;
+
 /// A criterion name that must never reach the chain.
 const CANARY: &str = "kubernetes canary-7f3a";
 
