@@ -617,6 +617,10 @@ fn live_board_requires_a_cursor_key_before_serving() {
             "IDENTITY_DIGEST_KEY",
             ats_core::testing::TEST_IDENTITY_DIGEST_KEY,
         )
+        .env(
+            "TALENT_SEARCH_CURSOR_KEY",
+            ats_core::testing::TEST_TALENT_SEARCH_CURSOR_KEY,
+        )
         .arg("serve")
         .output()
         .unwrap();
@@ -633,6 +637,9 @@ fn a_missing_or_short_offer_link_key_stops_the_start() {
             "DATABASE_URL" => Some("postgres://localhost/veytor".to_owned()),
             "PIPELINE_CURSOR_KEY" => Some(ats_core::testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
             "OFFER_LINK_KEY" => raw.map(str::to_owned),
+            "TALENT_SEARCH_CURSOR_KEY" => {
+                Some(ats_core::testing::TEST_TALENT_SEARCH_CURSOR_KEY.to_owned())
+            }
             _ => None,
         })
     };
