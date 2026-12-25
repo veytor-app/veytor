@@ -946,6 +946,7 @@
         "closed": "Esta vaga não aceita mais candidaturas.",
         "csrf": "A página não conseguiu enviar a candidatura. Recarregue e tente de novo.",
         "unavailable": "Sua candidatura não foi enviada. Tente novamente em alguns minutos.",
+        "offline": "Você está offline, por isso sua candidatura não foi enviada. Envie novamente quando estiver online.",
         "unknownOutcome": "Não sabemos se sua candidatura foi enviada. Verifique se a mensagem de confirmação chegou antes de enviar novamente."
       },
       "receipt": {
@@ -2517,6 +2518,7 @@
       "submit": "Enviar link de redefinição",
       "backToSignIn": "Voltar para o login",
       "submitting": "Enviando…",
+      "offline": "Você está offline, por isso nada foi enviado. Tente novamente quando estiver online.",
       "sentTitle": "Confira seu e-mail",
       "sentDescription": "Se esta organização tiver uma conta ativa com esse e-mail, enviamos a ela um link para definir uma nova senha. O link vale por uma hora."
     },
@@ -2938,6 +2940,7 @@
       "sentDescription": "Se esta organização tiver uma candidatura com esse e-mail, enviamos para ele um link do portal de privacidade. O link funciona uma vez, por 24 horas.",
       "invalidLinkTitle": "Este link não funciona",
       "invalidLinkDescription": "O link está incompleto, expirou ou já foi usado. Peça um novo abaixo.",
+      "offline": "Você está offline, por isso nada foi enviado. Tente novamente quando estiver online.",
       "linkConsumedTitle": "Este link já foi usado",
       "linkConsumedDescription": "O link foi usado, mas não conseguimos concluir o seu acesso. Ele não funciona de novo. Peça um novo abaixo.",
       "signedOut": "Você saiu do portal de privacidade.",

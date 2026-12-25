@@ -343,6 +343,63 @@ describe("candidate writes", () => {
     },
   );
 
+  it.each(writes)("fails an offline $name at once and reads the candidate after reconnect", async (write) => {
+    const cache = new QueryClient();
+    cache.mount();
+    const { client, requests } = recordingClient((request) => {
+      if (request.method !== "GET") throw new TypeError("Failed to fetch");
+      return json(write.result);
+    });
+    const options = candidateQueryOptions(UNIT, CANDIDATE, client);
+    cache.setQueryData(options.queryKey, original);
+    const reads = () => requests.filter(({ method }) => method === "GET").length;
+    onlineManager.setOnline(false);
+    try {
+      await expect(write.run(cache, client)).rejects.toMatchObject({ status: 0 });
+      expect(reads()).toBe(0);
+
+      onlineManager.setOnline(true);
+      await expect.poll(() => cache.getQueryData(options.queryKey)).toEqual(write.result);
+      expect(reads()).toBe(1);
+      expect(requests.filter(({ method }) => method === write.method)).toHaveLength(1);
+    } finally {
+      onlineManager.setOnline(true);
+      cache.unmount();
+      cache.clear();
+    }
+  });
+
+  it.each(writes)("keeps the candidate on screen through a second offline $name", async (write) => {
+    const cache = new QueryClient();
+    cache.mount();
+    const { client, requests } = recordingClient((request) => {
+      if (request.method !== "GET") throw new TypeError("Failed to fetch");
+      return json(write.result);
+    });
+    const options = candidateQueryOptions(UNIT, CANDIDATE, client);
+    cache.setQueryData(options.queryKey, original);
+    const observer = new QueryObserver(cache, { ...options, staleTime: Infinity });
+    const leave = observer.subscribe(() => {});
+    const reads = () => requests.filter(({ method }) => method === "GET").length;
+    onlineManager.setOnline(false);
+    try {
+      await expect(write.run(cache, client)).rejects.toMatchObject({ status: 0 });
+      await expect(write.run(cache, client)).rejects.toMatchObject({ status: 0 });
+      // Let the superseded recovery finish before looking at the page's query.
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(observer.getCurrentResult()).toMatchObject({ status: "success", data: original });
+
+      onlineManager.setOnline(true);
+      await expect.poll(() => observer.getCurrentResult().data).toEqual(write.result);
+      expect(reads()).toBe(1);
+    } finally {
+      onlineManager.setOnline(true);
+      leave();
+      cache.unmount();
+      cache.clear();
+    }
+  });
+
   it.each(writes)("reconciles an unknown $name outcome from a fresh GET", async ({ result, method, run }) => {
     const cache = new QueryClient();
     const error = { type: "urn:talvoro:problem:outcome-unknown", status: 503, title: "Outcome unknown" };

@@ -946,6 +946,7 @@
         "closed": "This job no longer accepts applications.",
         "csrf": "The page could not send your application. Reload it and try again.",
         "unavailable": "Your application was not sent. Try again in a few minutes.",
+        "offline": "You are offline, so your application was not sent. Send it again when you are back online.",
         "unknownOutcome": "We do not know whether your application was sent. Check for the confirmation message before you send it again."
       },
       "receipt": {
@@ -2517,6 +2518,7 @@
       "submit": "Send reset link",
       "backToSignIn": "Back to sign in",
       "submitting": "Sending…",
+      "offline": "You are offline, so nothing was sent. Try again when you are back online.",
       "sentTitle": "Check your email",
       "sentDescription": "If this organization has an active account with that email, we sent it a link to set a new password. The link works for one hour."
     },
@@ -2938,6 +2940,7 @@
       "sentDescription": "If this organization holds an application with that email, we sent it a link to its privacy portal. The link works once, for 24 hours.",
       "invalidLinkTitle": "This link does not work",
       "invalidLinkDescription": "The link is incomplete, has expired, or was already used. Ask for a new one below.",
+      "offline": "You are offline, so nothing was sent. Try again when you are back online.",
       "linkConsumedTitle": "This link was used",
       "linkConsumedDescription": "The link was used, but we could not finish signing you in. It does not work again. Ask for a new one below.",
       "signedOut": "You signed out of the privacy portal.",
