@@ -93,7 +93,7 @@ pub struct PortalContext {
     pool: PgPool,
     clock: Arc<dyn Clock>,
     // Hold admission through the guarded handler transaction as well as authentication.
-    _admission: Arc<OwnedSemaphorePermit>,
+    admission: Option<Arc<OwnedSemaphorePermit>>,
 }
 
 impl fmt::Debug for PortalContext {
@@ -121,6 +121,12 @@ where
 }
 
 impl PortalContext {
+    /// Gives the admission back, for a response that outlives the handler's transaction: a slow
+    /// client must not hold it. Later transactions take their own.
+    pub(crate) fn release_admission(&mut self) {
+        self.admission = None;
+    }
+
     /// Check the reference from the displayed overview after revalidating the principal
     /// under the candidate lock, before any action effects.
     pub fn check_session_reference(&self, reference: Option<&str>) -> Result<(), ApiError> {
@@ -222,7 +228,7 @@ async fn authenticate_token(
         principal,
         pool: state.pool.clone(),
         clock: state.clock.clone(),
-        _admission: Arc::new(admission),
+        admission: Some(Arc::new(admission)),
     }))
 }
 

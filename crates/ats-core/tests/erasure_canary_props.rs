@@ -25,7 +25,6 @@ use ats_core::db;
 use ats_core::privacy::audit::Actor;
 use ats_core::privacy::erasure::{ErasureStatus, Requester};
 use ats_core::privacy::registry::{self, CandidateRef};
-use ats_core::privacy::requests::RequestedBy;
 use ats_core::privacy::sweep;
 use ats_core::testing::{self, TestDatabase};
 use erasure_support::{Seeded, World, dump_database, system_execute};
@@ -179,22 +178,24 @@ async fn run_case(harness: &Harness, plans: Vec<Plan>, case: usize) {
             continue;
         }
         let mut tx = testing::tenant_tx(pool, world.org).await;
-        let document = registry::export(
+        let document = testing::export_document(
             &mut tx,
             &CandidateRef {
                 business_unit_id: candidate.unit,
                 candidate_id: candidate.id,
                 at: after_hold,
             },
-            &audience,
-            RequestedBy::Staff,
-            Actor::User(world.owner),
-            ats_core::privacy::registry::ExportFor::NewRequest,
-            None,
+            &ats_core::privacy::export::Caller {
+                audience: &audience,
+                actor: Actor::User(world.owner),
+                trace_id: None,
+            },
+            ats_core::privacy::export::ExportFor::NewRequest,
             &registry::ExportContext {
                 keys: &ats_core::testing::digest_keys(),
                 store: None,
                 clock: &ats_core::ai::SystemClock,
+                white_label_rpo: false,
                 share_grant: None,
             },
         )

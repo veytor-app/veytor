@@ -759,7 +759,7 @@ async fn the_ai_audit_chain_verifies_after_erasures_and_counts_erased_entries() 
     );
     let mut tx = testing::tenant_tx(&app.pool, org.id).await;
     assert_eq!(
-        repo::ai_audit::for_candidate(&mut tx, org.unit, first)
+        repo::ai_audit::for_candidate(&mut tx, org.unit, first, None, 100)
             .await
             .unwrap()
             .len(),

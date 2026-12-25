@@ -672,6 +672,7 @@ WITH kinds (kind, ordinal) AS (
                AND completed_at <= to_timestamp($5::float8 / 1000000) AS completed_in_period
     FROM privacy_requests
     WHERE /*tenant*/organization_id = $1 AND business_unit_id = ANY($2)
+        AND (status <> 'open' OR origin IS DISTINCT FROM 'portal_export')
 ), counted AS (
     SELECT kind,
            count(*) FILTER (WHERE opened_in_period) AS opened,

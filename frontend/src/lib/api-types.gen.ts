@@ -2767,6 +2767,26 @@ export interface paths {
         patch: operations["updateOrganization"];
         trace?: never;
     };
+    "/v1/portal/ai-evaluations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the signed-in candidate's AI evaluations, newest first.
+         * @description Needs a portal session opened by an email link: a phone session reads no evaluation.
+         */
+        get: operations["listPortalAiEvaluations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/portal/application-confirmations": {
         parameters: {
             query?: never;
@@ -3031,7 +3051,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Download the signed-in candidate's own data as JSON. */
+        /**
+         * Download the signed-in candidate's own data as JSON.
+         * @description The document is streamed: when the session ends or the candidate is erased on the way, the
+         *     body stops unclosed and is not valid JSON. A repeat in the same session is the same request.
+         */
         get: operations["downloadPortalExport"];
         put?: never;
         post?: never;
@@ -3137,7 +3161,8 @@ export interface paths {
         /**
          * Confirm a request that was filed in a phone session.
          * @description Needs a portal session opened by an email link of the same candidate. An export downloads in
-         *     this session as `GET /v1/portal/export` does; an erasure runs under the 15-minute rule of
+         *     this session as `GET /v1/portal/export` does, and this session may repeat it for 24 hours after it
+         *     completed; an erasure runs under the 15-minute rule of
          *     `POST /v1/portal/erasure` and answers its receipt. Writes `privacy_request.identity_checked`
          *     with `identity_confirmed_via: email_link`.
          */
@@ -7360,6 +7385,12 @@ export interface components {
             provider: string;
             purpose: components["schemas"]["PurposeBody"];
         };
+        PortalAiEvaluationList: {
+            /** @description Newest first. */
+            items: components["schemas"]["PortalAiEvaluation"][];
+            /** @description `null` on the last page. */
+            next_cursor?: string | null;
+        };
         PortalApplication: {
             business_unit_name: string;
             /** Format: date-time */
@@ -7519,6 +7550,11 @@ export interface components {
         PortalMe: {
             /** @description The AI evaluations of the candidate's data, newest first. `null` in a phone session. */
             ai_evaluations?: components["schemas"]["PortalAiEvaluation"][] | null;
+            /**
+             * @description Passed to `GET /v1/portal/ai-evaluations` to read the evaluations older than the latest
+             *     50 above. `null` when there are none, and in a phone session.
+             */
+            ai_evaluations_next_cursor?: string | null;
             /** @description Whether the portal should offer the consent grant now. */
             can_grant_consent: boolean;
             candidate?: null | components["schemas"]["PortalCandidateBody"];
@@ -21693,6 +21729,76 @@ export interface operations {
             };
         };
     };
+    listPortalAiEvaluations: {
+        parameters: {
+            query?: {
+                /** @description `next_cursor` of the page before, or `ai_evaluations_next_cursor` of the overview. */
+                cursor?: string;
+                /** @description 1 to 100; 50 without it. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the candidate's AI evaluations. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PortalAiEvaluationList"];
+                };
+            };
+            /** @description Malformed Request: the cursor or the limit is not valid. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A valid portal session is required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Identity Check Required: the session was opened by a phone code. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable: the candidate's record stayed locked by another change, or too many portal requests are in progress. Nothing was done; retry the request. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     redeemApplicationConfirmation: {
         parameters: {
             query?: never;
@@ -22941,7 +23047,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Portal Session Changed; or Conflict: the request is not waiting for an identity check. */
+            /** @description Portal Session Changed; or Conflict: the request is not waiting for an identity check, or its export is no longer open to this session. */
             409: {
                 headers: {
                     [name: string]: unknown;

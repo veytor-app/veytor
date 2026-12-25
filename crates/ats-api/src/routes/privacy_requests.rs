@@ -431,8 +431,8 @@ pub async fn create_portal_request(
         return Ok((StatusCode::OK, no_store(portal_body(stored, now, phone))).into_response());
     }
     if waits {
-        // One erasure request exists per candidate, and a second export while one waits or is
-        // open adds nothing: the person gets the request that exists.
+        // One erasure request exists per candidate, and a second export adds nothing while one
+        // waits for an identity check or for the organization: the person gets that request.
         let existing = store::list(
             &mut tx,
             store::Filter {
@@ -446,11 +446,12 @@ pub async fn create_portal_request(
         .await?
         .into_iter()
         .find(|request| {
+            // An open export with neither field set is an unfinished download.
             kind == RequestKind::Erasure
-                || matches!(
-                    request.status,
-                    RequestStatus::AwaitingIdentityCheck | RequestStatus::Open
-                )
+                || request.status == RequestStatus::AwaitingIdentityCheck
+                || (request.status == RequestStatus::Open
+                    && (request.intake.received_via.is_some()
+                        || request.intake.identity_confirmed_via.is_some()))
         });
         if let Some(existing) = existing {
             let now = state.clock.now();

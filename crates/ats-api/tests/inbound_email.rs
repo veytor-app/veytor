@@ -16,8 +16,8 @@ use ats_core::extensions::pii::{FieldView, PiiField, PiiMasker, Viewer};
 use ats_core::ids::{BusinessUnitId, CandidateId};
 use ats_core::privacy::ExportAudience;
 use ats_core::privacy::audit::Actor;
+use ats_core::privacy::export;
 use ats_core::privacy::registry::{self, CandidateRef};
-use ats_core::privacy::requests::RequestedBy;
 use ats_core::storage::{
     ContentKind, DEFAULT_MAX_OBJECT_BYTES, ErasureReceipt, LocalFsObjectStore, ObjectContent,
     ObjectKey, ObjectStore, SignedUrl, StorageError, StoredObject,
@@ -853,11 +853,7 @@ async fn exports(f: &Fixture, candidate: &str, email: Option<&str>) -> (Vec<Stri
         .1
         .unwrap();
     let user = staff.user_id();
-    let mut audiences = vec![(
-        ExportAudience::Staff(staff),
-        RequestedBy::Staff,
-        Actor::User(user),
-    )];
+    let mut audiences = vec![(ExportAudience::Staff(staff), Actor::User(user))];
     if let Some(email) = email {
         let (_, token) = ats_core::testing::insert_portal_session(
             &f.app.pool,
@@ -873,28 +869,26 @@ async fn exports(f: &Fixture, candidate: &str, email: Option<&str>) -> (Vec<Stri
                 .await
                 .unwrap()
                 .expect("a portal session");
-        audiences.push((
-            ExportAudience::Candidate(principal),
-            RequestedBy::Candidate,
-            Actor::Candidate(id),
-        ));
+        audiences.push((ExportAudience::Candidate(principal), Actor::Candidate(id)));
     }
     let mut texts = Vec::new();
-    for (audience, requester, actor) in audiences {
+    for (audience, actor) in audiences {
         let mut tx = testing::tenant_tx(&f.app.pool, f.organization).await;
-        let exported = registry::export(
+        let exported = testing::export_document(
             &mut tx,
             &CandidateRef {
                 business_unit_id: unit,
                 candidate_id: id,
                 at: f.app.clock.now(),
             },
-            &audience,
-            requester,
-            actor,
-            registry::ExportFor::NewRequest,
-            None,
+            &export::Caller {
+                audience: &audience,
+                actor,
+                trace_id: None,
+            },
+            export::ExportFor::NewRequest,
             &registry::ExportContext {
+                white_label_rpo: false,
                 keys: &keys,
                 store: Some(&store),
                 clock: f.app.clock.as_ref(),

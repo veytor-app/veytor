@@ -19,8 +19,8 @@ use ats_core::fit::read::{self, Reason, Standing};
 use ats_core::ids::{BusinessUnitId, CandidateId, OrganizationId, UserId};
 use ats_core::privacy::ai_audit::{self, AiAuditFilter};
 use ats_core::privacy::consents::ConsentAction;
+use ats_core::privacy::export;
 use ats_core::privacy::registry::{self, CandidateRef};
-use ats_core::privacy::requests::RequestedBy;
 use ats_core::privacy::{ExportAudience, audit::Actor};
 use ats_core::queue::{EvaluateFitInput, ReevaluateFitInput};
 use ats_core::resumes::job::{Extracted, ExtractionFailure, ResumeJobs, TextExtractor};
@@ -906,19 +906,21 @@ impl Fixture {
                 .expect("stored");
         }
         let mut tx = testing::tenant_tx(&self.pool, self.org).await;
-        let exported = registry::export(
+        let exported = testing::export_document(
             &mut tx,
             &CandidateRef {
                 business_unit_id: self.unit,
                 candidate_id: self.candidate,
                 at: self.now,
             },
-            &ExportAudience::Staff(staff),
-            RequestedBy::Staff,
-            Actor::User(self.owner),
-            registry::ExportFor::NewRequest,
-            None,
+            &export::Caller {
+                audience: &ExportAudience::Staff(staff),
+                actor: Actor::User(self.owner),
+                trace_id: None,
+            },
+            export::ExportFor::NewRequest,
             &registry::ExportContext {
+                white_label_rpo: false,
                 share_grant: None,
                 keys: &testing::digest_keys(),
                 store: Some(&store as &dyn ObjectStore),
