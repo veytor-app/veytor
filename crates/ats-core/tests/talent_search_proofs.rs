@@ -1,6 +1,6 @@
 //! What a search never does, whatever it is asked (spec §9 S1 items 3 and 7): send or keep a key
-//! or a number of its text, build a page from a dropped row, or page one
-//! candidate twice.
+//! or a number of its text, build a page from a dropped row, page one
+//! candidate twice, or cross an organization.
 
 mod talent_world;
 
@@ -11,8 +11,10 @@ use ats_core::ai::{
     EnvCredentialResolver, FakeProvider, GatewaySettings, InMemoryUsageStore, LlmGateway,
     ManualClock,
 };
+use ats_core::auth::OrgRole;
 use ats_core::country_packs::{CountryCode, Purpose};
 use ats_core::cursor::Sealer;
+use ats_core::db;
 use ats_core::geo::FixturePostalGeocoder;
 use ats_core::ids::{BusinessUnitId, CandidateId, UserId};
 use ats_core::llm_credentials::{CredentialsFallback, DbCredentialResolver};
@@ -22,7 +24,9 @@ use ats_core::talent::jobs::TalentAi;
 use ats_core::talent::page::{Page, PageRequest, SearchError, SearchFilter, TalentSearch};
 use ats_core::talent::query_embedding::QueryEmbeddings;
 use ats_core::talent::settings::SearchSettings;
-use ats_core::testing;
+use ats_core::testing::{self, TestDatabase};
+use proptest::prelude::*;
+use proptest::test_runner::{Config, TestRunner};
 use sha2::{Digest as _, Sha256};
 use sqlx::{Postgres, Transaction};
 use talent_world::{Profile, World, now, world};
@@ -367,4 +371,102 @@ async fn a_cursor_opens_for_one_user_unit_filter_and_key() {
     rotated.settings.sealer = Sealer::new(&[8; 32], Some(&[7; 32]));
     let second = run(&w, &rotated, paged(Some(&cursor))).await;
     assert_eq!(second.expect("page 2").hits.len(), 1);
+}
+
+/// Each organization's pool size, who asks, whose unit the request names, and the text.
+fn tenants() -> impl Strategy<Value = (Vec<usize>, usize, usize, &'static str)> {
+    (
+        prop::collection::vec(0usize..4, 2..=3),
+        0usize..3,
+        0usize..3,
+        prop::sample::select(vec!["engineer", "rust engineer"]),
+    )
+        .prop_map(|(sizes, asking, named, text)| {
+            let orgs = sizes.len();
+            (sizes, asking % orgs, named % orgs, text)
+        })
+}
+
+#[test]
+fn a_search_reads_and_writes_only_its_own_organization() {
+    let runtime = tokio::runtime::Runtime::new().expect("a runtime");
+    let test_db = runtime.block_on(TestDatabase::create());
+    let pool = runtime.block_on(async {
+        let pool = db::connect(&test_db.settings()).await.expect("connect");
+        db::migrate(&pool).await.expect("migrate");
+        pool
+    });
+    let mut runner = TestRunner::new(Config {
+        cases: 24,
+        failure_persistence: None,
+        ..Config::default()
+    });
+    runner
+        .run(&tenants(), |(sizes, asking, named, text)| {
+            runtime.block_on(async {
+                let mut orgs = Vec::new();
+                for size in sizes {
+                    let slug = format!("org-{}", Uuid::new_v4().simple());
+                    let (org, unit) = testing::create_organization(&pool, &slug).await;
+                    let email = format!("owner@{slug}.test");
+                    let owner =
+                        testing::insert_user(&pool, org, &email, OrgRole::Owner, None).await;
+                    let w = World::attach(pool.clone(), org, unit, owner, now());
+                    let mut own = Vec::new();
+                    for _ in 0..size {
+                        own.push(engineer(&w, 12).await);
+                    }
+                    orgs.push((w, own));
+                }
+                let (w, own) = &orgs[asking];
+                let mut request = ask(w, text);
+                request.unit = orgs[named].0.unit;
+                let page = run(w, &search(w, &Arc::new(FakeProvider::new())), request).await;
+
+                let mut expected = if named == asking {
+                    own.clone()
+                } else {
+                    Vec::new()
+                };
+                let (mut found, total) = match page {
+                    Ok(page) => (shown(&page), page.total),
+                    // Another organization's unit may be refused outright.
+                    Err(_) if named != asking => (Vec::new(), 0),
+                    Err(error) => panic!("a search of one's own unit: {error:?}"),
+                };
+                found.sort_by_key(|id| id.as_uuid());
+                expected.sort_by_key(|id| id.as_uuid());
+                assert_eq!(total, u32::try_from(expected.len()).expect("a total"));
+                assert_eq!(found, expected);
+
+                let mut tx = w.raw().await;
+                for (index, (other, _)) in orgs.iter().enumerate() {
+                    for table in [
+                        "ai_scoring_audit_logs",
+                        "talent_query_embeddings",
+                        "audit_logs",
+                    ] {
+                        if index == asking {
+                            continue;
+                        }
+                        let sql = format!(
+                            "SELECT count(*) FROM {table} WHERE organization_id = $1{}",
+                            if table == "audit_logs" {
+                                " AND action = 'talent_pool.searched'"
+                            } else {
+                                ""
+                            }
+                        );
+                        let rows: i64 = sqlx::query_scalar(&sql)
+                            .bind(other.org.as_uuid())
+                            .fetch_one(&mut *tx)
+                            .await
+                            .expect("a count");
+                        assert_eq!(rows, 0, "{table}");
+                    }
+                }
+            });
+            Ok(())
+        })
+        .expect("no cross-tenant access");
 }
