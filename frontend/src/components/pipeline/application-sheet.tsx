@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -7,6 +7,7 @@ import { useTranslation } from "react-i18next";
 import { USER_CONTENT } from "@/components/jobs/user-content";
 import { OfferSection } from "@/components/offers/offer-section";
 import { useFormatDateTime } from "@/components/privacy/portal-format";
+import { ResumeSection } from "@/components/resumes/resume-section";
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { hasUnitPermission, useMe } from "@/lib/access";
@@ -144,27 +145,35 @@ function ApplicationDetails({ unit, job, id }: { unit: string; job: string; id: 
   // dialogs and lose what was typed, and a share link that is shown only once.
   const offers = confirmed && !lost && (!erased || wiped);
 
-  let status: ReactNode;
-  if (application.isPending || (valid && stages.isPending)) {
-    status = <QueryLoading testId="pipeline-application-loading" label={t("pipeline.loading")} />;
-  } else if (application.isError || stages.isError) {
-    const failed = application.isError ? application : stages;
-    status = (
-      <QueryError
-        error={failed.error}
-        testId="pipeline-application-error"
-        message={pipelineError(t, failed.error)}
-        retryLabel={t("pipeline.retry")}
-        onRetry={() => void failed.refetch()}
-      />
-    );
-  } else if (!application.data || !valid) {
-    status = (
-      <p className="px-4" role="alert">
-        {t("pipeline.applicationUnavailable")}
-      </p>
-    );
-  }
+  // The resume section stays mounted while the application is loaded again, as the stages and
+  // scorecards reads do: mounting it again would read without the background marker and close an
+  // open viewer.
+  const current = valid && !application.data?.candidate.anonymized ? application.data?.candidate.id : undefined;
+  const [remembered, setRemembered] = useState(current);
+  useEffect(() => {
+    if (application.data) setRemembered(current);
+  }, [application.data, current]);
+  const gone = [application.error, stages.error].some((error) => error && !shouldRetryQuery(0, error));
+  const kept = application.data ? current : recovering ? remembered : undefined;
+  const candidate = gone || !hasUnitPermission(me, unit, "candidates.read") ? undefined : kept;
+  const loading = application.isPending || (valid && stages.isPending);
+  const failed = application.isError ? application : stages.isError ? stages : undefined;
+  const ready = !loading && !failed && valid ? application.data : undefined;
+  const status = loading ? (
+    <QueryLoading testId="pipeline-application-loading" label={t("pipeline.loading")} />
+  ) : failed ? (
+    <QueryError
+      error={failed.error}
+      testId="pipeline-application-error"
+      message={pipelineError(t, failed.error)}
+      retryLabel={t("pipeline.retry")}
+      onRetry={() => void failed.refetch()}
+    />
+  ) : !ready ? (
+    <p className="px-4" role="alert">
+      {t("pipeline.applicationUnavailable")}
+    </p>
+  ) : null;
   const name = (stage: string) =>
     stageName(
       t,
@@ -172,66 +181,73 @@ function ApplicationDetails({ unit, job, id }: { unit: string; job: string; id: 
     );
   // Each child keeps its place while the application reloads, so React keeps the offer section.
   return (
-    <div className="space-y-5 pb-4">
-      {status ??
-        (application.data && (
-          <div className="space-y-5 px-4">
-            <div>
-              <h3 className="font-display text-lg font-semibold break-words">
-                <bdi {...USER_CONTENT}>{cardName(t, application.data)}</bdi>
-              </h3>
-              <p className="text-muted-foreground text-sm" data-testid="pipeline-application-stage">
-                {t("pipeline.currentStage", { stage: name(application.data.stage_id) })}
-              </p>
-            </div>
-            {application.data.intake && (
-              <ApplicationIntakeSection
-                intake={application.data.intake}
-                unit={unit}
-                candidate={application.data.candidate.id}
-              />
-            )}
-            <div>
-              <h3 className="font-display mb-2 text-sm font-semibold">{t("pipeline.history")}</h3>
-              <ol className="bg-card divide-y rounded-md border">
-                {application.data.history.map((entry) => (
-                  <li key={entry.id} className="flex flex-col gap-1 p-3 text-sm" data-testid="pipeline-history-entry">
-                    <span>
-                      {entry.from_stage_id
-                        ? t("pipeline.historyMove", { from: name(entry.from_stage_id), to: name(entry.to_stage_id) })
-                        : t("pipeline.historyCreated", { to: name(entry.to_stage_id) })}
-                    </span>
-                    <time dateTime={entry.moved_at} className="text-muted-foreground font-mono text-xs tabular-nums">
-                      {formatDate(entry.moved_at)}
-                    </time>
-                  </li>
-                ))}
-              </ol>
-            </div>
-            <AutomationRuns
-              runs={application.data.automation_runs}
-              history={application.data.history}
-              stageName={name}
-            />
+    <div className={ready ? "space-y-5 px-4 pb-4" : undefined}>
+      {status}
+      {ready && (
+        <>
+          <div>
+            <h3 className="font-display text-lg font-semibold break-words">
+              <bdi {...USER_CONTENT}>{cardName(t, ready)}</bdi>
+            </h3>
+            <p className="text-muted-foreground text-sm" data-testid="pipeline-application-stage">
+              {t("pipeline.currentStage", { stage: name(ready.stage_id) })}
+            </p>
           </div>
-        ))}
+          {ready.intake && (
+            <ApplicationIntakeSection intake={ready.intake} unit={unit} candidate={ready.candidate.id} />
+          )}
+        </>
+      )}
+      {/* The resume is the candidate's data: an erased candidate has none. */}
+      {candidate && (
+        <div hidden={!ready}>
+          <ResumeSection
+            key={candidate}
+            unit={unit}
+            candidateId={candidate}
+            applicationId={id}
+            canManage={hasUnitPermission(me, unit, "candidates.manage")}
+            reloading={application.isPending}
+          />
+        </div>
+      )}
+      {ready && (
+        <>
+          <div>
+            <h3 className="font-display mb-2 text-sm font-semibold">{t("pipeline.history")}</h3>
+            <ol className="bg-card divide-y rounded-md border">
+              {ready.history.map((entry) => (
+                <li key={entry.id} className="flex flex-col gap-1 p-3 text-sm" data-testid="pipeline-history-entry">
+                  <span>
+                    {entry.from_stage_id
+                      ? t("pipeline.historyMove", { from: name(entry.from_stage_id), to: name(entry.to_stage_id) })
+                      : t("pipeline.historyCreated", { to: name(entry.to_stage_id) })}
+                  </span>
+                  <time dateTime={entry.moved_at} className="text-muted-foreground font-mono text-xs tabular-nums">
+                    {formatDate(entry.moved_at)}
+                  </time>
+                </li>
+              ))}
+            </ol>
+          </div>
+          <AutomationRuns runs={ready.automation_runs} history={ready.history} stageName={name} />
+        </>
+      )}
       {offers && (
-        <div className="px-4 empty:hidden">
+        <div className={ready ? "empty:hidden" : "px-4 empty:hidden"}>
           <OfferSection unit={unit} job={job} applicationId={id} />
         </div>
       )}
-      {!status && (
-        <div className="px-4 empty:hidden">
-          <DrawerDraft.Provider value={draft}>
-            <ApplicationScorecardsSection
-              scorecards={scorecards.isSuccess ? scorecards.data : undefined}
-              unit={unit}
-              applicationId={id}
-              canManage={hasUnitPermission(me, unit, "applications.manage")}
-              stageName={name}
-            />
-          </DrawerDraft.Provider>
-        </div>
+      {ready && (
+        <DrawerDraft.Provider value={draft}>
+          <ApplicationScorecardsSection
+            scorecards={scorecards.isSuccess ? scorecards.data : undefined}
+            unit={unit}
+            applicationId={id}
+            canManage={hasUnitPermission(me, unit, "applications.manage")}
+            stageName={name}
+          />
+        </DrawerDraft.Provider>
       )}
     </div>
   );

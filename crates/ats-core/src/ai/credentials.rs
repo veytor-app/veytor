@@ -11,6 +11,8 @@ use crate::ai::provider::{LlmProvider, ProviderKind};
 use crate::ai::{BoxFuture, LlmError};
 use crate::config::{ConfigError, env_lookup, lookup_var, parse_base_url, require_var};
 use crate::secret::Secret;
+use crate::talent::EmbeddingConfiguration;
+use crate::tenancy::TenantTx;
 
 /// Where a provider configuration's `base_url` came from. The egress policy
 /// (`LLM_PRIVATE_ENDPOINTS`) is decided by this source, never by comparing URLs.
@@ -55,6 +57,33 @@ pub trait CredentialResolver: Send + Sync {
         &self,
         organization_id: Uuid,
     ) -> BoxFuture<'_, Result<Option<ProviderConfig>, LlmError>>;
+
+    /// Whether the organization of `tx` can embed now, and under which configuration. With
+    /// `lock`, no change of a stored configuration commits before `tx` ends (ADR 0012
+    /// section 1).
+    fn embedding_support<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        lock: bool,
+    ) -> BoxFuture<'a, Result<EmbeddingSupport, LlmError>> {
+        let _ = lock;
+        Box::pin(async move {
+            Ok(match self.resolve(tx.organization_id().as_uuid()).await? {
+                None => EmbeddingSupport::NotConfigured,
+                Some(config) => EmbeddingConfiguration::of(&config)
+                    .map_or(EmbeddingSupport::Unsupported, EmbeddingSupport::Configured),
+            })
+        })
+    }
+}
+
+/// What [`CredentialResolver::embedding_support`] answers.
+#[derive(Debug, Clone)]
+pub enum EmbeddingSupport {
+    Configured(EmbeddingConfiguration),
+    /// A provider is configured, with no embedding model.
+    Unsupported,
+    NotConfigured,
 }
 
 /// One configuration for every organization, read once from the environment:

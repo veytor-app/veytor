@@ -32,7 +32,7 @@ LIMIT 1";
 /// Whether the document of `row` came under an address the candidate still holds. `row` gives
 /// `channel`, `sender_key_digest`, `contact_key_kind` and `contact_key_digest`. A channel that
 /// proves its sender by a session stores no address, so it always passes.
-pub(super) fn under_current_key(
+pub(crate) fn under_current_key(
     keys: &DigestKeys,
     organization: OrganizationId,
     email: Option<&str>,

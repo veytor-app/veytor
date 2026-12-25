@@ -988,39 +988,8 @@ async fn stored_rows(pool: &PgPool, org: OrganizationId) -> Value {
 
 /// Appends a row as the version 1 writer does.
 async fn append_v1(w: &World, consent: ConsentId) {
-    let mut tx = testing::tenant_tx(&w.pool, w.org).await;
-    let head = repo::ai_audit::lock_head(&mut tx).await.unwrap();
-    let id = AiAuditEntryId::new();
-    let (salt, outcome) = ([9; 32], r#"{"score":80}"#);
-    let mut row = ChainRow {
-        id: id.as_uuid(),
-        organization_id: w.org.as_uuid(),
-        business_unit_id: w.unit.as_uuid(),
-        candidate_id: w.candidate.as_uuid(),
-        purpose: "ai_scoring".to_owned(),
-        consent_id: consent.as_uuid(),
-        feature: "resume.parse".to_owned(),
-        llm_purpose: "resume.extract".to_owned(),
-        provider: "fake".to_owned(),
-        model: "fake-model".to_owned(),
-        prompt_version: "1".to_owned(),
-        weights: r#"{"criteria":[{"name":"rust","weight":3}]}"#.to_owned(),
-        input_digest: [7; 32],
-        payload_digest: ai_audit::keyed_digest(&salt, outcome.as_bytes()),
-        usage_record_id: Some(uuid::Uuid::new_v4()),
-        request_id: String::new(),
-        occurred_at_micros: w.clock.now().as_microsecond(),
-        chain_version: 1,
-        chain_seq: head.chain_seq + 1,
-        prev_hash: head.row_hash,
-        row_hash: [0; 32],
-    };
-    row.row_hash = row.compute_hash().unwrap();
-    repo::ai_audit::append(&mut tx, &row).await.unwrap();
-    repo::ai_audit::insert_payload(&mut tx, w.unit, w.candidate, id, outcome, &salt)
-        .await
-        .unwrap();
-    tx.commit().await.unwrap();
+    ai_feature::append_version_1_row(&w.pool, w.org, w.unit, w.candidate, consent, w.clock.now())
+        .await;
 }
 
 /// Records a score computed from stored embeddings.

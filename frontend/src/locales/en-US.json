@@ -1261,6 +1261,106 @@
       "date": "Date given",
       "save": "Save record",
       "failed": "The delivery could not be recorded. Check the current notice status before trying again."
+    },
+    "resume": {
+      "title": "Resume",
+      "loading": "Loading resume",
+      "loadFailed": "The resume could not be loaded.",
+      "retry": "Try again",
+      "empty": "No resume has been read for this candidate.",
+      "view": "View resume",
+      "parseAgain": "Parse again",
+      "parseAgainFailed": "The resume could not be queued for parsing.",
+      "parseAgainIneligible": "This document can no longer be parsed.",
+      "upload": {
+        "action": "Upload resume",
+        "uploading": "Uploading…",
+        "failed": "The resume could not be uploaded.",
+        "unsupported": "Upload a PDF, DOCX, JPEG, or PNG file.",
+        "tooLarge": "The file is larger than 10 MB.",
+        "anonymized": "This candidate was anonymized, so no file can be added.",
+        "unknownOutcome": "We do not know whether the resume was uploaded. Check the resume here before you upload it again."
+      },
+      "status": {
+        "pending": "Parsing",
+        "awaiting_consent": "Waiting for AI consent",
+        "succeeded": "Parsed",
+        "failed": "Parsing failed"
+      },
+      "failures": {
+        "no_text_layer": "The file has no text layer.",
+        "unreadable": "The file could not be read.",
+        "too_large": "The document is too long to parse.",
+        "no_text": "No text was found in the file.",
+        "invalid_profile": "A valid profile could not be built from the text.",
+        "ai_not_configured": "No AI provider is configured.",
+        "capability_unsupported": "The configured AI provider cannot read this file type.",
+        "provider_error": "The AI provider returned an error."
+      },
+      "warnings": {
+        "title": "Authenticity warnings",
+        "review": "Review these signals yourself. They never reject or move an application.",
+        "count_one": "{{count}} authenticity warning",
+        "count_other": "{{count}} authenticity warnings",
+        "hiddenRemoved": "Hidden text removed",
+        "excerpt": "Excerpt",
+        "removedCount_one": "{{count}} hidden character was removed from the text.",
+        "removedCount_other": "{{count}} hidden characters were removed from the text.",
+        "codes": {
+          "hidden_text": "Hidden text",
+          "prompt_injection": "Instructions aimed at AI",
+          "hidden_text_unchecked": "Hidden text could not be fully checked",
+          "delimiter_spoofing": "Imitation of system delimiters"
+        },
+        "limits": {
+          "multi_shape_cover": "Text covered by several shapes",
+          "composite_clip": "Combined clipping areas",
+          "non_uniform_background": "Uneven background",
+          "soft_mask": "Soft mask",
+          "group_alpha": "Group transparency",
+          "blend_mode": "Blend mode",
+          "annotation_over_text": "Annotation over text",
+          "empty_glyph": "Empty characters",
+          "type3_no_paint": "Font that draws nothing",
+          "unverified_encoding": "Unverified character encoding",
+          "picture_background": "Picture behind the text",
+          "vml_shape": "Legacy drawing shape",
+          "embedded_font": "Embedded font",
+          "unplaced_line": "Line with no position",
+          "unread_construct": "Formatting we could not check",
+          "photo": "Photo of a document"
+        }
+      },
+      "viewer": {
+        "title": "Resume",
+        "description": "Extracted text, warnings, and profile.",
+        "close": "Close",
+        "page": "Page {{page}}",
+        "imageAlt": "Photo of the resume",
+        "imageFailed": "The image could not be loaded.",
+        "noText": "No text is available for this resume.",
+        "masked": "Your role cannot see the resume text."
+      },
+      "profile": {
+        "title": "Parsed profile",
+        "positions": "Positions",
+        "skills": "Skills",
+        "languages": "Languages",
+        "present": "Present",
+        "noConsent": {
+          "title": "No AI consent",
+          "description": "The text is shown, but no profile is built or shown without the candidate's consent to AI scoring."
+        },
+        "noProfile": {
+          "title": "No profile yet",
+          "description": "A profile appears when parsing succeeds."
+        },
+        "masked": {
+          "title": "Profile hidden",
+          "description": "Your role cannot see the parsed profile."
+        },
+        "consent": "AI consent"
+      }
     }
   },
   "pipeline": {
@@ -1496,7 +1596,8 @@
         "remove": "Remove"
       }
     },
-    "underAnHour": "less than an hour ago"
+    "underAnHour": "less than an hour ago",
+    "authenticityWarning": "Resume authenticity warning. Review it yourself."
   },
   "interviews": {
     "description": "The scorecards you are asked to fill in, and the ones you submitted.",
