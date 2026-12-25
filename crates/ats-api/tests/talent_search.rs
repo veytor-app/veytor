@@ -438,10 +438,10 @@ async fn a_restricted_viewer_gets_no_contact_no_skills_and_no_distance() {
     let (app, acme) = pool_of(1).await;
     let mut tx = app.pool.begin().await.expect("begin");
     system_access(&mut tx).await;
-    sqlx::query("UPDATE candidates SET phone = '+14155550100'")
+    sqlx::query("UPDATE candidates SET linkedin_url = 'https://www.linkedin.com/in/ana'")
         .execute(&mut *tx)
         .await
-        .expect("a phone");
+        .expect("a profile URL");
     sqlx::query(
         "UPDATE talent_profiles SET country_code = 'US', latitude = 37.78, longitude = -122.41,
              location_source = 'candidate'",
@@ -457,10 +457,10 @@ async fn a_restricted_viewer_gets_no_contact_no_skills_and_no_distance() {
     assert_eq!(response.status, 200, "{}", response.text);
     let item = &response.json()["items"][0];
     assert_eq!(item["candidate"]["email"], Value::Null);
-    assert_eq!(item["candidate"]["phone"], Value::Null);
+    assert_eq!(item["candidate"]["linkedin_url"], Value::Null);
     assert_eq!(
         item["candidate"]["masked_fields"],
-        json!(["email", "phone"])
+        json!(["email", "linkedin_url"])
     );
     let justification = &item["justification"];
     for member in ["matched_skills", "distance", "preferences"] {
@@ -470,7 +470,7 @@ async fn a_restricted_viewer_gets_no_contact_no_skills_and_no_distance() {
         justification["masked_fields"],
         json!(["matched_skills", "distance", "preferences"])
     );
-    assert!(!response.text.contains("4155550100") && !response.text.contains("@acme.test"));
+    assert!(!response.text.contains("linkedin.com") && !response.text.contains("@acme.test"));
 }
 
 fn placed_body() -> Value {
