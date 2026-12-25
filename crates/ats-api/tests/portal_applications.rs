@@ -737,6 +737,7 @@ async fn the_visibility_setting_hides_and_shows_the_stored_explanation() {
     let body = body.as_object_mut().expect("the settings");
     body.remove("similarity");
     body.remove("seniority_levels");
+    body.remove("version");
 
     for visible in [true, false, true] {
         body.insert("candidate_explanation_visible".to_owned(), json!(visible));
