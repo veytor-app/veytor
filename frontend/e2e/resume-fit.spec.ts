@@ -83,7 +83,7 @@ test("a consented application shows its score on the card and one without consen
       await expect(app.page.getByTestId(`application-fit-${component}`)).toBeVisible();
     }
     await expect(app.page.getByTestId(/^application-fit-criterion-/)).toContainText("Engineering");
-    await app.page.screenshot({ path: testInfo.outputPath("resume-fit-drawer.png") });
+    await app.page.screenshot({ path: testInfo.outputPath("resume-fit-drawer.png"), animations: "disabled" });
     expect(visitor.errors).toEqual([]);
   } finally {
     await visitor.close();

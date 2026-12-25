@@ -209,6 +209,7 @@ function ApplicationDetails({ unit, job, id }: { unit: string; job: string; id: 
             candidateId={kept}
             applicationId={id}
             canManage={hasUnitPermission(me, unit, "applications.manage")}
+            canReadCandidate={hasUnitPermission(me, unit, "candidates.read")}
           />
         </div>
       )}
