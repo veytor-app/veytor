@@ -400,7 +400,8 @@ impl Erasure {
                             DbError::Query("an open erasure changed under its lock".into())
                         })?;
                 note_phone_submissions(tx, reference, request.id).await?;
-                withdraw_active_consents(tx, reference, &requester, trace_id.clone()).await?;
+                self.withdraw_under_hold(tx, reference, &requester, trace_id.clone())
+                    .await?;
                 audit(
                     tx,
                     reference,
@@ -446,7 +447,8 @@ impl Erasure {
         repo::privacy_requests::insert(tx, &request).await?;
         if let Some(hold_until) = hold {
             note_phone_submissions(tx, reference, request.id).await?;
-            withdraw_active_consents(tx, reference, &requester, trace_id.clone()).await?;
+            self.withdraw_under_hold(tx, reference, &requester, trace_id.clone())
+                .await?;
             audit(
                 tx,
                 reference,
@@ -465,6 +467,25 @@ impl Erasure {
             .execute(tx, reference, &request, &requester, &candidate, trace_id)
             .await?;
         Ok(ErasureReceipt::of(&completed)?)
+    }
+
+    /// The withdrawals of an erasure that waits for a legal hold. The data stays until then,
+    /// except what the `ai_scoring` consent covered: that is purged, and open boards read again,
+    /// as after any withdrawal.
+    async fn withdraw_under_hold(
+        &self,
+        tx: &mut TenantTx,
+        reference: &CandidateRef,
+        requester: &Requester,
+        trace_id: Option<TraceId>,
+    ) -> Result<(), PrivacyError> {
+        let withdrawn = withdraw_active_consents(tx, reference, requester, trace_id).await?;
+        if withdrawn.contains(&Purpose::AiScoring) {
+            let (unit, candidate) = (reference.business_unit_id, reference.candidate_id);
+            self.enqueue_purge(tx, unit, candidate).await?;
+            crate::pipeline::events::record_candidates_changed(tx, unit, candidate).await?;
+        }
+        Ok(())
     }
 
     /// Steps 2 to 5 of ADR 0004 §7 for a request that exists: the providers' erase, the
@@ -566,16 +587,18 @@ async fn note_phone_submissions(
 }
 
 /// Writes a `withdrawn` row for every pair whose latest row is a grant that has not expired, with
-/// the grant's notice and source (ADR 0004 §7 step 3). The caller holds the candidate's row.
+/// the grant's notice and source (ADR 0004 §7 step 3), and returns those purposes. The caller
+/// holds the candidate's row.
 async fn withdraw_active_consents(
     tx: &mut TenantTx,
     reference: &CandidateRef,
     requester: &Requester,
     trace_id: Option<TraceId>,
-) -> Result<(), DbError> {
+) -> Result<Vec<Purpose>, DbError> {
     let unit = reference.business_unit_id;
     let candidate = reference.candidate_id;
     let now = reference.at;
+    let mut withdrawn = Vec::new();
     let (session, evidence) = match requester {
         Requester::Candidate {
             session_id,
@@ -623,8 +646,9 @@ async fn withdraw_active_consents(
             },
         )
         .await?;
+        withdrawn.push(purpose);
     }
-    Ok(())
+    Ok(withdrawn)
 }
 
 async fn audit(

@@ -531,9 +531,11 @@ enum End {
     Portal,
     Staff,
     Expiry,
+    /// An erasure that a legal hold defers.
+    HeldErasure,
 }
 
-const ENDS: [End; 3] = [End::Portal, End::Staff, End::Expiry];
+const ENDS: [End; 4] = [End::Portal, End::Staff, End::Expiry, End::HeldErasure];
 
 /// The grant of an expiring fixture.
 const LIFETIME: Duration = Duration::from_secs(60);
@@ -602,7 +604,27 @@ impl Fixture {
                     .await
                     .is_ok()
             }
+            End::HeldErasure => {
+                let uri = format!(
+                    "/v1/business-units/{}/candidates/{}/erasure",
+                    self.org.unit, self.candidate
+                );
+                let response = call(
+                    &self.router,
+                    "POST",
+                    &uri,
+                    &self.org.owner_token,
+                    Some(json!({ "confirm": true })),
+                )
+                .await;
+                response.status.is_success() && response.json()["status"] == "scheduled"
+            }
         }
+    }
+
+    async fn queued_purges(&self) -> i64 {
+        self.count("underway.task WHERE task_queue_name = 'resumes.purge_ai_derived'")
+            .await
     }
 
     /// A second job with an application of the candidate.
@@ -676,7 +698,21 @@ async fn the_end_of_the_scoring_consent_tells_every_open_board() {
         assert_eq!(f.changed(job, application).await, 1, "{end:?}");
         assert_eq!(f.all_changed().await, 2, "{end:?}");
         assert!(f.card_fit().await["score"].is_null(), "{end:?}");
+        if matches!(end, End::HeldErasure) {
+            assert_eq!(f.queued_purges().await, 1);
+        }
     }
+}
+
+#[tokio::test]
+async fn a_held_erasure_without_a_scoring_grant_queues_no_purge_and_writes_no_event() {
+    let f = fixture().await;
+    f.consent(ConsentAction::Withdrawn).await;
+
+    assert!(f.end(End::HeldErasure, Purpose::AiScoring).await);
+
+    assert_eq!(f.queued_purges().await, 0);
+    assert_eq!(f.all_changed().await, 0);
 }
 
 #[tokio::test]
@@ -701,7 +737,8 @@ async fn a_rolled_back_end_of_consent_leaves_no_event() {
 
 #[tokio::test]
 async fn a_grant_and_the_end_of_another_purpose_write_no_event() {
-    for end in ENDS {
+    // An erasure withdraws every purpose, so it has its own test below.
+    for end in [End::Portal, End::Staff, End::Expiry] {
         let f = fixture().await;
         let expires = f.app.clock.now() + LIFETIME;
         f.decision(Purpose::TalentPool, ConsentAction::Granted, Some(expires))

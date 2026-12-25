@@ -235,6 +235,13 @@ impl Fixture {
     }
 
     async fn photo_from(&self, sender: Option<&str>) -> ParseResumeInput {
+        let document = self.photo_document(sender).await;
+        self.consent(ConsentAction::Granted).await;
+        self.eligible(document).await[0]
+    }
+
+    /// An accepted photo of a resume with no parse.
+    async fn photo_document(&self, sender: Option<&str>) -> Uuid {
         let document = self.document("%PDF-1.4 to be replaced", sender).await;
         let key =
             ObjectKey::for_organization(self.org.as_uuid(), "resumes", &Uuid::new_v4().to_string())
@@ -249,8 +256,7 @@ impl Fixture {
             .put(&key, PHOTO, ContentKind::Jpeg)
             .await
             .expect("store");
-        self.consent(ConsentAction::Granted).await;
-        self.eligible(document).await[0]
+        document
     }
 
     /// The warnings an export shows for the candidate's only parse.
@@ -1930,6 +1936,23 @@ async fn recovery_parses_a_document_that_has_no_parse_and_changes_nothing_the_se
     assert_eq!(f.queue.take_parses().len(), 1);
     assert_eq!(f.sql::<i64>("SELECT count(*) FROM resume_parses").await, 1);
     assert!(f.fake.requests().is_empty(), "recovery calls no provider");
+}
+
+#[tokio::test]
+async fn recovery_parses_a_photo_that_has_no_parse() {
+    let f = fixture().await;
+    f.photo_document(None).await;
+    f.consent(ConsentAction::Granted).await;
+
+    for _ in 0..2 {
+        f.recover(100).await;
+    }
+
+    assert_eq!(f.queue.take_parses().len(), 1);
+    let parses: String = f
+        .sql("SELECT string_agg(status || ' ' || extractor, ',') FROM resume_parses")
+        .await;
+    assert_eq!(parses, "pending vision_ocr");
 }
 
 #[tokio::test]

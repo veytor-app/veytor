@@ -42,7 +42,6 @@ WHERE /*tenant*/c.organization_id = $1 AND ($2::uuid IS NULL OR c.id > $2)
                WHERE d.organization_id = c.organization_id AND d.business_unit_id = c.business_unit_id
                  AND d.candidate_id = c.id
                  AND d.kind = 'resume' AND d.review_status = 'accepted'
-                 AND d.content_kind IN ('pdf', 'docx')
                  AND NOT EXISTS (SELECT 1 FROM resume_parses p
                                  WHERE p.organization_id = d.organization_id
                                    AND p.business_unit_id = d.business_unit_id
