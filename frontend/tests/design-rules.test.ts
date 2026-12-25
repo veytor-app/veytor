@@ -193,6 +193,10 @@ describe("design rules", () => {
  */
 const USER_CONTENT_FILES = [
   "src/components/ai-settings/ai-settings-page.tsx",
+  "src/components/analytics/analytics-page.tsx",
+  "src/components/analytics/drilldown-dialog.tsx",
+  "src/components/analytics/filters.tsx",
+  "src/components/analytics/widgets.tsx",
   "src/components/api-keys/api-keys-page.tsx",
   "src/components/api-keys/create-api-key-dialog.tsx",
   "src/components/auth/accept-invitation-page.tsx",
