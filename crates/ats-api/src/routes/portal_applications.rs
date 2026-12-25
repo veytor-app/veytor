@@ -18,6 +18,7 @@ use crate::resume_matching_contract::{
     PortalEvaluationReview,
 };
 use crate::routes::candidate_exports::ExportOmission;
+use crate::routes::fit::embedding_support;
 
 /// The signed-in candidate's applications, newest first.
 ///
@@ -40,7 +41,8 @@ pub async fn list_portal_applications(
 ) -> Result<Json<PortalApplicationList>, ApiError> {
     let ctx = session.admit(&state).await?;
     let mut tx = ctx.tenant_tx(PortalAccess::Read).await?;
-    let list = applications::applications(&mut tx, &ctx.principal, state.clock.now())
+    let support = embedding_support(&mut tx, &state).await?;
+    let list = applications::applications(&mut tx, &ctx.principal, &support, state.clock.now())
         .await?
         .ok_or(ApiError::Unauthenticated)?;
     tx.commit().await?;

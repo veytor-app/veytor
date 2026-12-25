@@ -92,6 +92,8 @@ fn application_history_and_masked_candidate_round_trip_in_both_editions() {
         "unconfirmed": false,
         "confirmed_after_move": false,
         "authenticity_warning": true,
+        "source": "staff",
+        "resume_document_id": null,
         "intake": null,
         "distance": null,
         "masked_fields": [],

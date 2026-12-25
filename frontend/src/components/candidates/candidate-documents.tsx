@@ -1,3 +1,5 @@
+import { useEffect, useRef, useState } from "react";
+
 import { useMutation, useQuery } from "@tanstack/react-query";
 
 import { Download } from "lucide-react";
@@ -8,6 +10,8 @@ import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { Button } from "@/components/ui/button";
 import { hasUnitPermission, useMe } from "@/lib/access";
 import { candidateDocumentsQueryOptions, documentDownloadMutation } from "@/lib/fast-apply";
+
+import { DocumentReview } from "./document-review";
 
 export function DocumentDownload({
   unit,
@@ -70,10 +74,31 @@ export function CandidateDocumentsSection({ unit, candidate }: { unit: string; c
 function CandidateDocuments({ unit, candidate }: { unit: string; candidate: string }) {
   const { t } = useTranslation();
   const format = useFormatDate();
+  const me = useMe();
+  const canReview = hasUnitPermission(me, unit, "candidates.manage");
+  const canCreateApplications = hasUnitPermission(me, unit, "applications.manage");
   const documents = useQuery(candidateDocumentsQueryOptions(unit, candidate));
+  // A decision removes its buttons, so focus moves to the section's heading once they are gone.
+  const heading = useRef<HTMLHeadingElement>(null);
+  const [decided, setDecided] = useState<string | null>(null);
+  const waiting = documents.data?.items.some(
+    ({ id, review_status }) => id === decided && review_status === "pending_review",
+  );
+  useEffect(() => {
+    if (decided === null || waiting) return;
+    heading.current?.focus();
+    setDecided(null);
+  }, [decided, waiting]);
   return (
     <section className="bg-card grid gap-3 rounded-md border p-4" data-testid="candidate-documents">
-      <h2 className="font-display text-base font-semibold">{t("jobs.fastApply.documents.title")}</h2>
+      <h2
+        ref={heading}
+        tabIndex={-1}
+        className="font-display focus-visible:ring-ring rounded-sm text-base font-semibold outline-none focus-visible:ring-2"
+        data-testid="candidate-documents-title"
+      >
+        {t("jobs.fastApply.documents.title")}
+      </h2>
       {documents.isPending && (
         <QueryLoading testId="candidate-documents-loading" label={t("jobs.fastApply.documents.loading")} />
       )}
@@ -104,6 +129,16 @@ function CandidateDocuments({ unit, candidate }: { unit: string; candidate: stri
                   </time>
                 </span>
                 {item.can_download && <DocumentDownload unit={unit} candidate={candidate} document={item.id} />}
+                {item.review_status === "pending_review" && (
+                  <DocumentReview
+                    unit={unit}
+                    candidate={candidate}
+                    document={item}
+                    canReview={canReview}
+                    canCreateApplications={canCreateApplications}
+                    onDecided={() => setDecided(item.id)}
+                  />
+                )}
               </li>
             ))}
           </ul>

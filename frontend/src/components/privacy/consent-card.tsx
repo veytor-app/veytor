@@ -19,6 +19,7 @@ import {
   isNoticeChanged,
   isPortalSessionChanged,
   isSignedOutOfPortal,
+  PORTAL_APPLICATIONS_QUERY_KEY,
   PORTAL_ME_QUERY_KEY,
   type PortalConsentState,
   type PortalNotice,
@@ -115,6 +116,13 @@ export function ConsentCard({
       // A changed notice: the overview loads again, with the current notice.
       if (isNoticeChanged(error) || (phone && action === "grant")) {
         void queryClient.invalidateQueries({ queryKey: PORTAL_ME_QUERY_KEY });
+      }
+    },
+    // A withdrawal hides the evaluations, also when its reply was lost. A reset, not an
+    // invalidation: what was on screen goes at once, even when the next read fails.
+    onSettled: (_result, error) => {
+      if (!isSignedOutOfPortal(error) && !isPortalSessionChanged(error)) {
+        void queryClient.resetQueries({ queryKey: PORTAL_APPLICATIONS_QUERY_KEY });
       }
     },
   });

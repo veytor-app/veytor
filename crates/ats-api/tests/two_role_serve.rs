@@ -13,10 +13,12 @@ use ats_core::auth::bootstrap::{BootstrapInput, bootstrap};
 use ats_core::auth::password::Argon2Passwords;
 use ats_core::privacy::jobs as privacy;
 use ats_core::queue::{
-    EVALUATE_FIT_QUEUE, EvaluateFitInput, MessageDeliveryInput, OfferEmailInput,
-    PARSE_RESUME_QUEUE, PURGE_AI_DERIVED_QUEUE, ParseResumeInput, PurgeAiDerivedInput,
-    RECOVER_RESUMES_QUEUE, REEVALUATE_FIT_QUEUE, RecoverResumesInput, ReevaluateFitInput,
-    ScreeningTurnInput, StageEntryInput,
+    EVALUATE_FIT_QUEUE, EXPLAIN_FIT_QUEUE, EvaluateFitInput, ExplainFitInput, MessageDeliveryInput,
+    OfferEmailInput, PARSE_RESUME_QUEUE, PURGE_AI_DERIVED_QUEUE, ParseResumeInput,
+    PurgeAiDerivedInput, RECOVER_RESCORE_QUEUE, RECOVER_RESUMES_QUEUE, REEVALUATE_FIT_QUEUE,
+    RESCORE_APPLICATION_QUEUE, RESCORE_JOB_QUEUE, RESCORE_ORGANIZATION_QUEUE, RecoverResumesInput,
+    ReevaluateFitInput, RescoreJobInput, RescoreOrganizationInput, ScreeningTurnInput,
+    StageEntryInput,
 };
 use ats_core::secret::Secret;
 use ats_core::testing::{self, TestDatabase};
@@ -102,6 +104,14 @@ fn queue_inputs() -> BTreeMap<&'static str, Value> {
             })),
         ),
         (
+            EXPLAIN_FIT_QUEUE,
+            value(serde_json::to_value(ExplainFitInput {
+                organization_id: org,
+                business_unit_id: id,
+                application_id: id,
+            })),
+        ),
+        (
             EVALUATE_FIT_QUEUE,
             value(serde_json::to_value(EvaluateFitInput {
                 organization_id: org,
@@ -115,6 +125,42 @@ fn queue_inputs() -> BTreeMap<&'static str, Value> {
                 organization_id: org,
                 business_unit_id: id,
                 job_id: id,
+            })),
+        ),
+        (
+            RESCORE_JOB_QUEUE,
+            value(serde_json::to_value(RescoreJobInput {
+                organization_id: org,
+                business_unit_id: id,
+                job_id: id,
+                calibration_version: 1,
+                match_settings_version: 1,
+            })),
+        ),
+        (
+            RECOVER_RESCORE_QUEUE,
+            value(serde_json::to_value(RescoreJobInput {
+                organization_id: org,
+                business_unit_id: id,
+                job_id: id,
+                calibration_version: 1,
+                match_settings_version: 1,
+            })),
+        ),
+        (
+            RESCORE_APPLICATION_QUEUE,
+            value(serde_json::to_value(EvaluateFitInput {
+                organization_id: org,
+                business_unit_id: id,
+                application_id: id,
+            })),
+        ),
+        // The target, when a stored change sets one, is a digest of the configuration.
+        (
+            RESCORE_ORGANIZATION_QUEUE,
+            value(serde_json::to_value(RescoreOrganizationInput {
+                organization_id: org,
+                target: None,
             })),
         ),
         (
@@ -165,6 +211,7 @@ fn queue_inputs() -> BTreeMap<&'static str, Value> {
         ats_workers::PURGE_RATE_WINDOWS_JOB,
         ats_workers::PIPELINE_EVENTS_SWEEP_JOB,
         ats_workers::PIPELINE_COUNTS_FOLD_JOB,
+        ats_workers::RECORD_ADDRESSES_JOB,
         privacy::RETENTION_SWEEP_JOB,
         privacy::ENQUEUE_DUE_DELETIONS_JOB,
         ats_workers::screening::EXPIRE_SWEEP_JOB,
@@ -174,6 +221,8 @@ fn queue_inputs() -> BTreeMap<&'static str, Value> {
         ats_workers::webhooks::RETENTION_JOB,
         "pipeline.stage_entry_recovery",
         ats_workers::offers::RECOVERY_JOB,
+        "fit.reconcile_rescore_runs",
+        "fit.reconcile_embedding_digests",
     ] {
         inputs.insert(queue, empty());
     }

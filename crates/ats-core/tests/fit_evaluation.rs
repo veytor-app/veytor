@@ -5,7 +5,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use ats_core::ai::{BoxFuture, ImageFailure, ImageFormat, ImageSanitizer};
+use ats_core::ai::{BoxFuture, CredentialResolver, ImageFailure, ImageFormat, ImageSanitizer};
 use ats_core::ai::{
     EmbedStep, EndpointSource, FakeProvider, GatewaySettings, InMemoryUsageStore, LlmError,
     LlmGateway, ManualClock, ProviderConfig, ProviderKind, StaticCredentialResolver,
@@ -37,6 +37,12 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use tokio::sync::Notify;
 use uuid::Uuid;
+
+#[path = "fit_evaluation/explanation.rs"]
+mod explanation;
+
+#[path = "fit_evaluation/ranking_state.rs"]
+mod ranking_state;
 
 /// A criterion name that must never reach the chain.
 const CANARY: &str = "kubernetes canary-7f3a";
@@ -72,7 +78,7 @@ fn gateway(
     pool: &PgPool,
     fake: Arc<FakeProvider>,
     clock: Arc<ManualClock>,
-    resolver: StaticCredentialResolver,
+    resolver: impl CredentialResolver + 'static,
 ) -> LlmGateway {
     let settings = GatewaySettings {
         rate_per_minute: u32::MAX,
@@ -242,6 +248,10 @@ impl Fixture {
             key = self.object_key(id),
         ))
         .await;
+        // As the intake of a document with an address does.
+        if sender.is_some() {
+            self.record_addresses().await;
+        }
         id
     }
 
@@ -1159,6 +1169,7 @@ impl Fixture {
             self.application,
         ))
         .await;
+        self.record_addresses().await;
     }
 
     async fn evaluation_row(&self) -> String {

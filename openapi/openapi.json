@@ -2043,6 +2043,17 @@
               }
             ]
           },
+          "requested_job": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RequestedJobReference",
+                "description": "The job a mailed-in document's message asked for. Null without one, and for a caller\nwithout `jobs.read` in the business unit."
+              }
+            ]
+          },
           "review_status": {
             "$ref": "#/components/schemas/ResumeDocumentReviewStatus"
           },
@@ -2084,6 +2095,7 @@
           "review_status",
           "sender_authentication",
           "posted_by",
+          "requested_job",
           "created_at"
         ],
         "type": "object"
@@ -5407,6 +5419,7 @@
         "type": "string"
       },
       "ExplanationItem": {
+        "description": "One statement about one criterion. A citation says where its quote was found in the resume,\nnever that the quote supports the statement.",
         "properties": {
           "citation": {
             "oneOf": [
@@ -10536,12 +10549,26 @@
                   "type": "string"
                 },
                 "type": "array"
+              },
+              "resume_document_id": {
+                "description": "The resume document in effect: the selected one while it is eligible, else the newest\neligible one. Null when the application has none.",
+                "format": "uuid",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "source": {
+                "$ref": "#/components/schemas/ApplicationSource",
+                "description": "Where the application came from, also without submissions."
               }
             },
             "required": [
               "history",
               "automation_runs",
               "intake",
+              "source",
+              "resume_document_id",
               "distance",
               "masked_fields"
             ],
@@ -13215,6 +13242,22 @@
           "id",
           "default_key",
           "name"
+        ],
+        "type": "object"
+      },
+      "RequestedJobReference": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title"
         ],
         "type": "object"
       },
@@ -34692,7 +34735,7 @@
                 }
               }
             },
-            "description": "Service Unavailable: the candidate's record stayed locked by another change, or too many portal requests are in progress. Nothing was done; retry the request."
+            "description": "Service Unavailable. For `service-unavailable` the candidate's record stayed locked by another change, or too many portal requests are in progress: nothing was done; retry the request. For `outcome-unknown` the connection was lost while saving: the decision may be saved. Do not repeat the request blindly; read the current consent state (`GET /v1/portal/me`) and decide again."
           }
         },
         "summary": "Grant or withdraw consent.",

@@ -6,11 +6,12 @@ mod common;
 
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::sync::Notify;
 
 use ats_api::app::{AppState, LayerConfig};
 use ats_core::ai::{
-    Clock, EndpointSource, FakeProvider, GatewaySettings, InMemoryUsageStore, LlmGateway,
-    ProviderConfig, ProviderKind, StaticCredentialResolver,
+    Clock, EmbedStep, EndpointSource, FakeProvider, FakeStep, GatewaySettings, InMemoryUsageStore,
+    LlmGateway, ProviderConfig, ProviderKind, StaticCredentialResolver,
 };
 use ats_core::country_packs::Purpose;
 use ats_core::extensions::Extensions;
@@ -20,7 +21,7 @@ use ats_core::ids::{BusinessUnitId, CandidateId};
 use ats_core::privacy::consents::ConsentAction;
 use ats_core::privacy::erasure::Erasure;
 use ats_core::privacy::sweep::sweep_organization;
-use ats_core::queue::EvaluateFitInput;
+use ats_core::queue::{EvaluateFitInput, ExplainFitInput, ResumeQueue};
 use ats_core::secret::Secret;
 use ats_core::testing::resumes::RecordingResumeQueue;
 use ats_core::testing::{self, ai_feature::append_consent};
@@ -232,21 +233,59 @@ impl Fixture {
     }
 
     async fn evaluate(&self) {
+        self.evaluate_with(Arc::new(RecordingResumeQueue::default()))
+            .await;
+    }
+
+    async fn evaluate_with(&self, queue: Arc<dyn ResumeQueue>) {
+        self.jobs_with(queue)
+            .evaluate(EvaluateFitInput {
+                organization_id: self.org.id.as_uuid(),
+                business_unit_id: self.org.unit.as_uuid(),
+                application_id: self.application,
+            })
+            .await
+            .expect("the job");
+    }
+
+    /// Runs `explain_application_fit_job` with an answer that quotes the resume.
+    async fn explain(&self) {
+        const LINE: &str = "Led the Rust services team.";
+        self.run(&format!(
+            "UPDATE resume_parses SET source_text = '{LINE}',
+                 source_text_sha256 = sha256(convert_to('{LINE}', 'UTF8')) WHERE id = '{}'",
+            self.parse
+        ))
+        .await;
+        let citation = json!({ "source_type": "resume", "page": 1, "start": 0, "end": 0,
+            "quote": LINE });
+        let answer = json!({ "items": [{ "criterion_id": Uuid::from_u128(1),
+            "dimension": "skill_relevance", "polarity": "supporting",
+            "statement": "Led a team.", "citation": citation }] });
+        self.fake.script(FakeStep::Respond(answer.to_string()));
+        self.jobs()
+            .explain(ExplainFitInput {
+                organization_id: self.org.id.as_uuid(),
+                business_unit_id: self.org.unit.as_uuid(),
+                application_id: self.application,
+            })
+            .await
+            .expect("the job");
+    }
+
+    fn jobs(&self) -> FitJobs {
+        self.jobs_with(Arc::new(RecordingResumeQueue::default()))
+    }
+
+    fn jobs_with(&self, queue: Arc<dyn ResumeQueue>) -> FitJobs {
         FitJobs {
             pool: self.app.pool.clone(),
             keys: testing::digest_keys(),
             gateway: gateway(&self.app, self.fake.clone(), "fake-embed"),
-            queue: Arc::new(RecordingResumeQueue::default()),
+            queue,
             clock: self.app.clock.clone(),
             lock_timeout: Duration::from_secs(10),
         }
-        .evaluate(EvaluateFitInput {
-            organization_id: self.org.id.as_uuid(),
-            business_unit_id: self.org.unit.as_uuid(),
-            application_id: self.application,
-        })
-        .await
-        .expect("the job");
     }
 
     fn path(&self, unit: BusinessUnitId, application: Uuid) -> String {
@@ -327,7 +366,19 @@ async fn a_current_evaluation_answers_every_member() {
     assert!(body["ai_audit_entry_id"].is_string());
     assert!(body["evaluated_at"].is_string());
     assert_eq!(body["distance"]["source"], "candidate", "{body}");
-    assert!(body["explanation"].is_null());
+    assert_eq!(body["explanation"]["status"], "pending", "{body}");
+
+    f.explain().await;
+    let explanation = f.get().await["explanation"].clone();
+    assert_eq!(explanation["status"], "succeeded", "{explanation}");
+    assert_eq!(explanation["downgraded_count"], 0);
+    assert_eq!(explanation["provider"], "fake");
+    assert!(explanation["model"].is_string() && explanation["generated_at"].is_string());
+    assert_eq!(explanation["items"][0]["statement"], "Led a team.");
+    assert_eq!(
+        explanation["items"][0]["citation"]["quote"],
+        "Led the Rust services team."
+    );
 }
 
 #[tokio::test]
@@ -445,6 +496,7 @@ impl PiiMasker for HideAll {
 async fn a_masked_viewer_sees_no_skill_name_and_no_distance() {
     let f = fixture().await;
     f.evaluate().await;
+    f.explain().await;
     let mut extensions = Extensions::community();
     extensions.pii_masker = Arc::new(HideAll);
     let mut state = AppState::new(f.app.pool.clone(), testing::digest_keys())
@@ -461,6 +513,65 @@ async fn a_masked_viewer_sees_no_skill_name_and_no_distance() {
     assert!(body["criteria"][0]["best_recent_skill"].is_null());
     assert!(body["distance"].is_null());
     assert!(!body.to_string().contains("Cooking"));
+    let item = &body["explanation"]["items"][0];
+    assert_eq!(item["polarity"], "supporting", "{body}");
+    assert!(item["statement"].is_null(), "{body}");
+    assert!(item["citation"].is_null());
+    assert!(!body.to_string().contains("services team"));
+}
+
+#[tokio::test]
+async fn two_requests_at_once_leave_one_task_and_pay_once() {
+    let f = fixture().await;
+    let (first, second) = tokio::join!(
+        f.post(f.org.unit, f.application),
+        f.post(f.org.unit, f.application)
+    );
+    assert_eq!((first.status.as_u16(), second.status.as_u16()), (202, 202));
+    assert_eq!(f.tasks().await, 1);
+    f.evaluate().await;
+    let candidate_requests = f
+        .fake
+        .embed_requests()
+        .iter()
+        .filter(|request| {
+            request
+                .inputs
+                .iter()
+                .any(|input| input.to_lowercase().contains("cooking"))
+        })
+        .count();
+    assert_eq!(candidate_requests, 1);
+
+    // Once that task has ended, a request queues a new one.
+    f.run("UPDATE underway.task SET state = 'succeeded' WHERE task_queue_name = 'fit.evaluate_application'")
+        .await;
+    assert_eq!(f.post(f.org.unit, f.application).await.status, 202);
+    assert_eq!(f.tasks().await, 2);
+}
+
+/// The running task holds the request's key, so what it asks for itself takes none.
+#[tokio::test]
+async fn a_superseded_run_still_queues_its_follow_up_while_the_requested_task_runs() {
+    let f = fixture().await;
+    assert_eq!(f.post(f.org.unit, f.application).await.status, 202);
+    f.run("UPDATE underway.task SET state = 'in_progress' WHERE task_queue_name = 'fit.evaluate_application'")
+        .await;
+    let (started, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    f.fake.script_embed(EmbedStep::Gated {
+        started: started.clone(),
+        release: release.clone(),
+    });
+    let queues = ats_workers::resume_jobs::ResumeQueues::build(f.app.pool.clone())
+        .await
+        .expect("the queues");
+    let change = async {
+        started.notified().await;
+        f.criteria(&[("Go", 100, true)]).await;
+        release.notify_one();
+    };
+    tokio::join!(f.evaluate_with(Arc::new(queues)), change);
+    assert_eq!(f.tasks().await, 2);
 }
 
 #[tokio::test]

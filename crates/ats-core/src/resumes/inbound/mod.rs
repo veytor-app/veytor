@@ -15,6 +15,7 @@ use uuid::Uuid;
 
 use self::message::{Inbound, VerifiedSender};
 use super::hooks::Hooks;
+use super::location::record_addresses;
 use super::staff::{self, NewDocument, UploadError};
 use super::{DocumentChannel, ReviewStatus};
 use crate::candidates::identity::ProofKind;
@@ -382,6 +383,7 @@ pub async fn receive(
         })?;
         documents.push(document.id.as_uuid());
     }
+    record_addresses(tx, intake.hooks.keys, unit, candidate).await?;
 
     let receipt = InboundEmailReceiptId::new();
     let sender = delivery

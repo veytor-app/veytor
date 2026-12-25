@@ -64,13 +64,13 @@ macro_rules! row_columns {
     };
 }
 
-/// The erasable names of a `fit.score` entry `l`'s criteria, by ID, as stored JSON. Every read
+/// The erasable names of a `fit.score` or `fit.explain` entry `l`'s criteria, by ID, as stored JSON. Every read
 /// that shows weights selects it, for [`crate::privacy::ai_audit::AiAuditEntry`].
 macro_rules! criterion_names {
     () => {
         "(SELECT (p.outcome::jsonb -> 'criteria')::text FROM ai_audit_payloads p
         WHERE p.organization_id = l.organization_id AND p.entry_id = l.id
-          AND l.feature = 'fit.score') AS criterion_names"
+          AND l.feature IN ('fit.score', 'fit.explain')) AS criterion_names"
     };
 }
 pub(crate) use criterion_names;
