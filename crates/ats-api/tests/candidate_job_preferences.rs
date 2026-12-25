@@ -288,6 +288,40 @@ async fn each_bad_value_is_refused_with_its_code_and_stores_nothing() {
 }
 
 #[tokio::test]
+async fn an_object_with_a_missing_member_is_refused_and_erases_nothing() {
+    let org = Org::new().await;
+    let created = org
+        .created(
+            org.us_unit,
+            json!({ "full_name": "Bo", "email": "bo@example.com", "job_preferences": stated() }),
+        )
+        .await;
+    let path = uri(org.us_unit, &created);
+
+    for partial in [
+        json!({ "contract_types": ["full_time"] }),
+        json!({ "desired_pay": stated()["desired_pay"] }),
+        json!({}),
+    ] {
+        let response = org
+            .call(
+                &org.owner,
+                "PATCH",
+                &path,
+                Some(json!({ "job_preferences": partial })),
+            )
+            .await;
+        assert_eq!(response.status, 422, "{partial}: {}", response.text);
+        assert_eq!(
+            org.get(&path).await["job_preferences"],
+            stated(),
+            "{partial}"
+        );
+    }
+    assert!(org.update_audits().await.is_empty());
+}
+
+#[tokio::test]
 async fn preferences_set_through_the_api_are_in_the_export() {
     let org = Org::new().await;
     let created = org

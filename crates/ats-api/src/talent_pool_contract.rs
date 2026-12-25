@@ -318,10 +318,10 @@ pub struct DesiredPay {
 #[derive(Clone, Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct JobPreferences {
-    #[serde(default)]
+    // Both members are required: a write replaces the object, so a missing one would erase data.
+    #[serde(deserialize_with = "Option::deserialize")]
     #[schema(required = true)]
     pub desired_pay: Option<DesiredPay>,
-    #[serde(default)]
     #[schema(required = true, max_items = 10)]
     pub contract_types: Vec<String>,
 }
