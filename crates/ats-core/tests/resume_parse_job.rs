@@ -1489,6 +1489,20 @@ async fn a_photo_is_transcribed_and_then_parsed() {
 }
 
 #[tokio::test]
+async fn a_mailed_photo_is_read() {
+    let f = fixture().await;
+    let input = f.photo_from(Some("ana@acme.test")).await;
+    f.fake.script(transcript("Engineer at Acme"));
+    f.fake.script(FakeStep::Respond(PROFILE.to_owned()));
+    f.jobs.parse(input).await.expect("the job");
+
+    assert_eq!(f.status().await, "succeeded");
+    assert!(f.fake.requests()[0].image.is_some());
+    let text: String = f.sql("SELECT source_text FROM resume_parses").await;
+    assert_eq!(text, "Engineer at Acme");
+}
+
+#[tokio::test]
 async fn a_withdrawal_hides_and_then_clears_what_the_photo_said() {
     let f = fixture().await;
     let input = f.photo().await;

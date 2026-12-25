@@ -1,14 +1,12 @@
 //! Resume parsing and match scoring contracts (resume-parsing-matching-and-explainability spec
-//! §§7.1, 7.4–7.6, 7.10). The operations listed in `ResumeMatchingContract` are published for clients
-//! before their handlers ship and are not served; the types of the served ones live here too,
-//! among them the fit detail and the manual evaluation, served by `routes::fit`.
+//! §§7.1, 7.4–7.6, 7.10). Every operation is served by its route module; the public types they
+//! share live here, among them the fit detail and the manual evaluation, served by `routes::fit`.
 //! The fit explanation types are the final shape of §§7.7–7.9, served on `GET …/fit`.
 
 use serde::{Deserialize, Serialize};
 use utoipa::{OpenApi, ToSchema};
 use uuid::Uuid;
 
-use crate::error::ProblemDetails;
 use crate::fast_apply_contract::CandidateDocumentItem;
 use crate::pipeline_contract::PipelineCandidate;
 use crate::routes::candidate_exports::ExportOmission;
@@ -97,7 +95,9 @@ pub enum HiddenTextLimitCode {
 pub struct SenderAuthentication {
     pub authserv_id: String,
     pub dmarc: DmarcResult,
-    pub header_from_domain: String,
+    /// The domain of the sender's address. Null for a viewer who does not see candidate PII.
+    #[schema(required = true)]
+    pub header_from_domain: Option<String>,
 }
 
 #[derive(Clone, Deserialize, Serialize, ToSchema)]
@@ -557,81 +557,22 @@ pub struct PortalApplicationList {
     pub omitted: Vec<ExportOmission>,
 }
 
-#[utoipa::path(
-    post, path = "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents/{document_id}/review", tag = "candidates",
-    operation_id = "reviewCandidateDocument",
-    description = "Resume matching contract preview. User session only. Requires candidates.manage, and applications.manage when the accept creates an application.",
-    params(("business_unit_id" = String, Path, format = "uuid"), ("candidate_id" = String, Path, format = "uuid"), ("document_id" = String, Path, format = "uuid")),
-    request_body = ReviewResumeDocument,
-    responses(
-        (status = 200, description = "Accepted.", body = CandidateDocumentItem),
-        (status = 204, description = "Rejected."),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "Not found.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "Conflict, job-state-conflict, or pipeline-not-ready.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 410, description = "Candidate anonymized.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Validation failed.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 503, description = "Retryable: service unavailable.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn review_document() {}
-
-#[utoipa::path(
-    post, path = "/v1/business-units/{business_unit_id}/inbound-email", tag = "candidates",
-    operation_id = "receiveInboundEmail",
-    description = "Resume matching contract preview. Requires candidates.manage, or the unit's inbound relay key.",
-    params(("business_unit_id" = String, Path, format = "uuid"), ("job_id" = Option<String>, Query, format = "uuid", description = "The job the address is for.")),
-    request_body(content = String, content_type = "message/rfc822", description = "The message, at most 25 MiB."),
-    responses(
-        (status = 201, description = "Stored for review.", body = InboundEmailResult),
-        (status = 200, description = "The earlier result of the same receipt key.", body = InboundEmailResult),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "Not found.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "Job-state-conflict or pipeline-not-ready.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 413, description = "Payload too large.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Unsupported-file or validation-failed.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 429, description = "Rate limited.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = String, description = "When the client may retry."))),
-        (status = 503, description = "Retryable: service unavailable.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn receive_inbound_email() {}
-
 #[derive(OpenApi)]
-#[openapi(
-    paths(review_document, receive_inbound_email,),
-    components(schemas(
-        CandidateDocumentItem,
-        ParsedProfile,
-        CandidateResumeSummary,
-        MatchSettings,
-        FitSummary,
-        FitEvaluation,
-        FitExplanation,
-        ExplanationItem,
-        Citation,
-        Distance,
-    ))
-)]
+#[openapi(components(schemas(
+    CandidateDocumentItem,
+    ParsedProfile,
+    CandidateResumeSummary,
+    MatchSettings,
+    FitSummary,
+    FitEvaluation,
+    FitExplanation,
+    ExplanationItem,
+    Citation,
+    Distance,
+)))]
 struct ResumeMatchingContract;
 
-/// Adds the unserved operations, marked `x-contract-only`, and the shared schemas.
+/// Adds the shared schemas. Every operation of this contract is served.
 pub(crate) fn add_to(document: &mut utoipa::openapi::OpenApi) {
-    let mut preview = ResumeMatchingContract::openapi();
-    for path in preview.paths.paths.values_mut() {
-        for operation in [&mut path.get, &mut path.put, &mut path.post]
-            .into_iter()
-            .flatten()
-        {
-            operation.extensions = Some(
-                [("x-contract-only", serde_json::Value::Bool(true))]
-                    .into_iter()
-                    .collect(),
-            );
-        }
-    }
-    document.merge(preview);
+    document.merge(ResumeMatchingContract::openapi());
 }

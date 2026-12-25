@@ -468,6 +468,16 @@ pub const SWITCH_EXCLUSIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "post",
+        "/v1/business-units/{business_unit_id}/inbound-email",
+        "Takes a raw message and object storage: the operations pass covers foreign IDs as the unit, inbound_email a foreign job and its writes.",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents/{document_id}/review",
+        "Needs a document waiting for review: the operations pass covers foreign IDs, inbound_email its writes.",
+    ),
+    (
+        "post",
         "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents/{document_id}/download",
         "Writes one audit row for a document only a confirmation creates: fast_apply_apply covers it, the isolation pass its foreign IDs.",
     ),

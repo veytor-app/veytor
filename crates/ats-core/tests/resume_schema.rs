@@ -494,17 +494,13 @@ async fn an_export_or_erasure_fails_closed_while_nothing_handles_a_parsing_recor
         let export = provider
             .export(&mut tx, &reference, &audience, &current)
             .await;
-        // Only the receipts of inbound email have no export yet.
-        assert_eq!(
-            matches!(export, Err(registry::PrivacyError::Database(_))),
-            *table == "inbound_email_receipts",
+        // Every table of the provider has an export, so none fails closed.
+        assert!(
+            !matches!(export, Err(registry::PrivacyError::Database(_))),
             "{table}"
         );
-        // Only the receipts of inbound email have no erasure yet.
-        let erase = provider.erase(&mut tx, &reference, &current).await;
-        assert_eq!(
-            matches!(erase, Err(registry::PrivacyError::Database(_))),
-            *table == "inbound_email_receipts",
+        assert!(
+            provider.erase(&mut tx, &reference, &current).await.is_ok(),
             "{table}"
         );
     }
@@ -516,9 +512,7 @@ async fn erasure_releases_a_selected_resume_document_and_deletes_the_parsing_rec
     let t = tenant(&pool, "erased").await;
     let mut tx = scoped(&pool, t.org).await;
     for (table, sql) in ROWS {
-        if table != "inbound_email_receipts" {
-            assert_eq!(run(&mut tx, sql, t.ids).await.unwrap(), 1, "{table}");
-        }
+        assert_eq!(run(&mut tx, sql, t.ids).await.unwrap(), 1, "{table}");
     }
     let selected = sqlx::query(
         "UPDATE applications SET resume_document_id = (SELECT id FROM candidate_documents)",
@@ -551,6 +545,7 @@ async fn erasure_releases_a_selected_resume_document_and_deletes_the_parsing_rec
         "candidate_skill_embeddings",
         "application_fit_evaluations",
         "fit_explanations",
+        "inbound_email_receipts",
     ] {
         let left: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM {table}"))
             .fetch_one(&mut *tx)

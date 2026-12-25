@@ -1,0 +1,122 @@
+/**
+ * The ranked applications of a job and its match settings (resume parsing and matching spec §7.5,
+ * §7.6). The ranking is AI-derived from candidate data, so it is never fresh: a consent withdrawn
+ * in the portal must show on the next visit.
+ */
+import { type Query, type QueryKey, queryOptions } from "@tanstack/react-query";
+
+import { apiClient, isApiError } from "./api-client";
+import type { components } from "./api-types.gen";
+import { backgroundHeaders, backgroundRefetch, liveReads } from "./background-reads";
+import { normalizeWeights, WEIGHT_TOTAL } from "./jobs/weights";
+import { WEIGHT_KEYS } from "./matching-fit";
+import { pipelineKey } from "./pipeline/api";
+import { shouldRetryQuery } from "./query-client";
+
+type Schema = components["schemas"];
+export type JobRanking = Schema["JobRanking"];
+export type JobMatchSettings = Schema["JobMatchSettings"];
+export type MatchSettings = Schema["MatchSettings"];
+export type MatchWeights = MatchSettings["weights"];
+
+export const RECENCY_WINDOW = { min: 12, max: 60 } as const;
+
+export type RankingView = {
+  stage?: string | undefined;
+  cursor?: string | undefined;
+  unscored?: string | undefined;
+};
+
+export const weightsTotal = (weights: MatchWeights) => WEIGHT_KEYS.reduce((sum, key) => sum + weights[key], 0);
+
+/** The API's `normalize_weights` over the three match weights (spec §6.6). */
+export function normalizeMatchWeights(weights: MatchWeights): MatchWeights {
+  const [overall_skill = 0, recent_skill = 0, seniority = 0] = normalizeWeights(WEIGHT_KEYS.map((key) => weights[key]));
+  return { overall_skill, recent_skill, seniority };
+}
+
+/** Seniority counts only with a level, so without one a skill weight must be above 0. */
+export const hasActiveComponent = (weights: MatchWeights, level: MatchSettings["seniority_level"]) =>
+  weights.overall_skill > 0 || weights.recent_skill > 0 || (weights.seniority > 0 && level !== null);
+
+/** The ranking previews only weights that total 100, so an unfinished edit is previewed normalized. */
+export const previewWeights = (weights: MatchWeights) =>
+  weightsTotal(weights) === WEIGHT_TOTAL ? weights : normalizeMatchWeights(weights);
+
+const jobPath = (unit: string, job: string) => ({ business_unit_id: unit, job_id: job });
+
+/** Under the pipeline's key, so what changes the board's cards also refreshes these. */
+export const rankingKey = (unit: string, job: string) => [...pipelineKey(unit), "ranking", job] as const;
+export const matchSettingsKey = (unit: string, job: string) => [...pipelineKey(unit), "match-settings", job] as const;
+
+/**
+ * A `503` means the read ran into the API's time limit. Each new try would start the same slow
+ * read again, so only the person asks for one.
+ */
+export const isRankingUnavailable = (error: unknown) => isApiError(error) && error.status === 503;
+
+function readUnlessUnavailable<T, E, D, K extends QueryKey>(query: Query<T, E, D, K>) {
+  return !isRankingUnavailable(query.state.error) && backgroundRefetch(query);
+}
+
+export function rankingQuery(unit: string, job: string, view: RankingView, preview?: MatchWeights) {
+  const weights = preview ? WEIGHT_KEYS.map((key) => preview[key]).join(",") : undefined;
+  return queryOptions({
+    queryKey: [...rankingKey(unit, job), view, weights ?? null],
+    staleTime: 0,
+    retry: (failures, error) => !isRankingUnavailable(error) && shouldRetryQuery(failures, error),
+    refetchOnWindowFocus: readUnlessUnavailable,
+    refetchOnReconnect: readUnlessUnavailable,
+    queryFn: async (context) => {
+      try {
+        return await apiClient.GET("/v1/business-units/{business_unit_id}/jobs/{job_id}/ranking", {
+          params: {
+            path: jobPath(unit, job),
+            query: {
+              ...(weights ? { weights } : {}),
+              ...(view.stage ? { stage_id: view.stage } : {}),
+              ...(view.cursor ? { cursor: view.cursor } : {}),
+              ...(view.unscored ? { not_scored_cursor: view.unscored } : {}),
+            },
+          },
+          signal: context.signal,
+          ...backgroundHeaders(context),
+        });
+      } catch (error) {
+        // A refusal drops every view of this job's ranking, so that neither a later failure nor
+        // another page or stage can put names and scores back on screen.
+        if (isApiError(error) && [401, 403, 404].includes(error.status)) {
+          const queryKey = rankingKey(unit, job);
+          // Cleared before the removal: an observer that keeps the previous data still reads it
+          // from a removed query.
+          for (const query of context.client.getQueryCache().findAll({ queryKey })) {
+            query.setState({ data: undefined });
+          }
+          context.client.removeQueries({ queryKey, type: "inactive" });
+        }
+        throw error;
+      }
+    },
+  });
+}
+
+export function matchSettingsQuery(unit: string, job: string) {
+  return queryOptions({
+    ...liveReads,
+    queryKey: matchSettingsKey(unit, job),
+    staleTime: 0,
+    queryFn: (context) =>
+      apiClient.GET("/v1/business-units/{business_unit_id}/jobs/{job_id}/match-settings", {
+        params: { path: jobPath(unit, job) },
+        signal: context.signal,
+        ...backgroundHeaders(context),
+      }),
+  });
+}
+
+export function saveMatchSettings(unit: string, job: string, body: MatchSettings) {
+  return apiClient.PUT("/v1/business-units/{business_unit_id}/jobs/{job_id}/match-settings", {
+    params: { path: jobPath(unit, job) },
+    body,
+  });
+}
