@@ -588,7 +588,9 @@ async fn portal_session_authentication_leaves_pool_capacity_for_unrelated_reques
     settings.max_connections = 2;
     let pool = ats_core::db::connect(&settings).await.unwrap();
     let router = ats_api::app::router(
-        common::state(pool).with_clock(app.clock.clone()),
+        common::state(pool)
+            .with_clock(app.clock.clone())
+            .with_portal_wait(Duration::from_millis(50)),
         ats_api::app::LayerConfig::default(),
     );
     let mut writer = testing::tenant_tx(&app.pool, acme.id).await;
@@ -749,7 +751,16 @@ async fn redemption_preserves_pool_capacity_and_does_not_spend_the_link_on_timeo
     let mut settings = app.test_db.settings();
     settings.max_connections = 2;
     let pool = ats_core::db::connect(&settings).await.unwrap();
-    let router = common::auth_router(&pool, app.clock.clone(), app.passwords.clone(), Vec::new());
+    let router = ats_api::app::router(
+        common::state(pool)
+            .with_clock(app.clock.clone())
+            .with_auth(ats_api::app::AuthConfig {
+                public_origin: Some(common::ORIGIN.to_owned()),
+                ..ats_api::app::AuthConfig::default()
+            })
+            .with_portal_wait(Duration::from_millis(50)),
+        ats_api::app::LayerConfig::default(),
+    );
     let mut writer = testing::tenant_tx(&app.pool, acme.id).await;
     testing::try_execute(
         &mut writer,

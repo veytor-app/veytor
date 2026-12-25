@@ -27,6 +27,7 @@ import {
   isPortalSessionChanged,
   isRecentSignInRequired,
   isSignedOutOfPortal,
+  PORTAL_APPLICATIONS_QUERY_KEY,
   PORTAL_ME_QUERY_KEY,
   type PortalMe,
 } from "@/lib/portal";
@@ -73,9 +74,16 @@ export function PortalConfirmation({
         pending.current = controller;
         const { signal } = controller;
         const reference = me.session_reference;
+        // A scheduled or unconfirmed erasure may have withdrawn consent. A reset, not an
+        // invalidation: the evaluations on screen go at once, even when the next read fails.
+        const hideEvaluations = () => {
+          if (kind === "erasure") void client.resetQueries({ queryKey: PORTAL_APPLICATIONS_QUERY_KEY });
+        };
+        let accepted = false;
         try {
           const outcome = await confirmPortalRequest(id, kind, reference, signal);
           signal.throwIfAborted();
+          accepted = true;
           // Immediate erasure revokes this session, so a second overview cannot authenticate.
           if (outcome.kind === "erasure" && outcome.receipt.status === "completed") {
             clearPortalSessionRecord();
@@ -91,11 +99,15 @@ export function PortalConfirmation({
           }
           if (outcome.kind === "export") saveJsonFile(outcome.file.data, outcome.file.fileName);
           client.setQueryData(PORTAL_ME_QUERY_KEY, current);
+          hideEvaluations();
         } catch (error) {
           if (signal.aborted) return;
           if (isPortalSessionChanged(error)) leave("session-changed");
           else if (isSignedOutOfPortal(error)) leave("session-ended");
-          else throw error;
+          else {
+            if (accepted || !isErasureRefused(error)) hideEvaluations();
+            throw error;
+          }
         } finally {
           pending.current = null;
         }
