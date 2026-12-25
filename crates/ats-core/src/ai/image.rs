@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use crate::ai::BoxFuture;
 use crate::ids::{CandidateId, ConsentId, OrganizationId};
-use crate::storage::{ObjectKey, ObjectStore};
+use crate::storage::{ObjectKey, ObjectStore, StorageError};
 
 /// The largest image the gateway sends.
 pub const MAX_IMAGE_BYTES: usize = 10 * 1024 * 1024;
@@ -89,7 +89,16 @@ impl ProvenImage {
         if !key.belongs_to(self.organization_id.as_uuid()) {
             return Err(ImageFailure::Operator);
         }
-        let content = store.get(&key).await.map_err(|_| ImageFailure::Operator)?;
+        let content = store.get(&key).await.map_err(|error| {
+            // Retried all the same, as a missing document is: an operator has to look.
+            if error == StorageError::NotFound {
+                tracing::error!(
+                    document_id = %self.document_id,
+                    "the stored file of a resume is missing"
+                );
+            }
+            ImageFailure::Operator
+        })?;
         let format = ImageFormat::of_magic(&content.bytes).ok_or(ImageFailure::Unreadable)?;
         let bytes = sanitizer.sanitize(format, &content.bytes).await?;
         if bytes.len() > MAX_IMAGE_BYTES {

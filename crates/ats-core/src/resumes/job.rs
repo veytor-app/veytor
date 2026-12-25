@@ -9,6 +9,7 @@ use serde_json::json;
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
+use crate::ai::gateway::CONTROL_CHARACTER;
 use crate::ai::{
     AiCallContext, AttemptCheck, AttemptRefusal, BoxFuture, CandidateCallError,
     CandidateCompletion, CandidateImage, CandidateRequest, Clock, ImageFailure, ImageSanitizer,
@@ -74,7 +75,7 @@ fn printable<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String
         .chars()
         .any(|c| c.is_control() && !matches!(c, '\t' | '\n' | '\r'))
     {
-        return Err(serde::de::Error::custom("a control character"));
+        return Err(serde::de::Error::custom(CONTROL_CHARACTER));
     }
     Ok(text)
 }

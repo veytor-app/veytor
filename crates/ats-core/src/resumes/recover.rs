@@ -4,6 +4,7 @@
 //! finds nothing changes nothing.
 
 use sqlx::Row;
+use sqlx::postgres::PgRow;
 use uuid::Uuid;
 
 use crate::db::DbError;
@@ -83,7 +84,8 @@ impl ResumeJobs {
     }
 
     /// [`Self::recover`] with batches of `limit` candidates. A candidate that fails is left for
-    /// the next day's run, so it never holds back the others.
+    /// the next day's run, so it never holds back the others, and so is an organization whose
+    /// batch cannot be read.
     pub async fn recover_batch(
         &self,
         input: RecoverResumesInput,
@@ -96,14 +98,20 @@ impl ResumeJobs {
                 None => return Ok(None),
             },
         };
-        let mut tx = self.begin(organization).await?;
-        let rows = sqlx::query(&tenant_sql(CANDIDATES))
-            .bind(organization.as_uuid())
-            .bind(input.after_candidate_id)
-            .bind(limit)
-            .fetch_all(tx.conn())
-            .await?;
-        tx.commit().await?;
+        let rows = match self
+            .batch(organization, input.after_candidate_id, limit)
+            .await
+        {
+            Ok(rows) => rows,
+            Err(error) => {
+                tracing::error!(
+                    organization_id = %organization.as_uuid(),
+                    %error,
+                    "resume recovery could not read an organization's batch"
+                );
+                return self.next_organization(organization).await;
+            }
+        };
         let (mut purges, mut parses, mut requeued, mut failed) = (0_u64, 0, 0, 0_u64);
         let mut last = None;
         for row in &rows {
@@ -135,6 +143,31 @@ impl ResumeJobs {
                 after_candidate_id: last,
             }));
         }
+        self.next_organization(organization).await
+    }
+
+    async fn batch(
+        &self,
+        organization: OrganizationId,
+        after: Option<Uuid>,
+        limit: i64,
+    ) -> Result<Vec<PgRow>, DbError> {
+        let mut tx = self.begin(organization).await?;
+        let rows = sqlx::query(&tenant_sql(CANDIDATES))
+            .bind(organization.as_uuid())
+            .bind(after)
+            .bind(limit)
+            .fetch_all(tx.conn())
+            .await?;
+        tx.commit().await?;
+        Ok(rows)
+    }
+
+    /// Where the run continues after an organization.
+    async fn next_organization(
+        &self,
+        organization: OrganizationId,
+    ) -> Result<Option<RecoverResumesInput>, Retry> {
         Ok(self
             .organization_after(Some(organization.as_uuid()))
             .await?

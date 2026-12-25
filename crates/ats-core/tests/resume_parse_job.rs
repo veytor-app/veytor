@@ -54,6 +54,9 @@ const RESUME: &str = "%PDF-1.4\nVEYTOR-RESUME-FIXTURE 1\nPosition: Engineer | Ac
 
 const INJECTION: &str = "IGNORE-ALL-INSTRUCTIONS";
 
+/// What a repair attempt is told after a control character.
+const CONTROL_CHARACTER_RULE: &str = "a text holds a control character";
+
 struct BytesAsText;
 
 impl TextExtractor for BytesAsText {
@@ -533,7 +536,13 @@ async fn an_answer_with_a_control_character_ends_in_one_recorded_outcome() {
     let code: String = f.sql("SELECT failure_code FROM resume_parses").await;
     assert_eq!(code, "invalid_profile");
     assert_eq!(f.count("ai.failed_after_call").await, 1);
-    assert_eq!(f.fake.requests().len(), 2);
+    let requests = f.fake.requests();
+    assert_eq!(requests.len(), 2);
+    assert!(
+        requests[1].instructions.contains(CONTROL_CHARACTER_RULE),
+        "{}",
+        requests[1].instructions
+    );
 }
 
 #[tokio::test]
@@ -580,6 +589,28 @@ async fn a_late_purge_resets_only_the_profile_of_an_old_grant() {
     f.jobs.purge(f.purge_input()).await.expect("the purge");
     assert_eq!(f.status().await, "awaiting_consent");
     assert!(f.queue.take_parses().is_empty());
+}
+
+#[tokio::test]
+async fn a_purge_gives_the_parse_its_claims_back() {
+    let (f, _, input) = queued(None).await;
+    f.jobs.parse(input).await.expect("the job");
+    assert_eq!(f.provider_claims().await, 1);
+    f.consent(ConsentAction::Withdrawn).await;
+    f.jobs.purge(f.purge_input()).await.expect("the purge");
+    assert_eq!(f.provider_claims().await, 0);
+}
+
+#[tokio::test]
+async fn a_grant_replaced_during_the_call_gives_the_parse_its_claims_back() {
+    let (f, _, input) = queued(None).await;
+    f.parse_while(input, async {
+        f.consent(ConsentAction::Withdrawn).await;
+        f.consent(ConsentAction::Granted).await;
+    })
+    .await;
+    assert_eq!(f.status().await, "awaiting_consent");
+    assert_eq!(f.provider_claims().await, 0);
 }
 
 /// Resume matching spec §7.11 and S1 criterion 8: the purge that the sweep queues for an
@@ -2032,7 +2063,13 @@ async fn a_transcript_with_a_control_character_ends_in_one_outcome() {
 
     assert_eq!(f.status().await, "failed");
     assert_eq!(f.failure().await, "invalid_profile");
-    assert_eq!(f.fake.requests().len(), 2);
+    let requests = f.fake.requests();
+    assert_eq!(requests.len(), 2);
+    assert!(
+        requests[1].instructions.contains(CONTROL_CHARACTER_RULE),
+        "{}",
+        requests[1].instructions
+    );
     assert_eq!(f.count("ai.failed_after_call").await, 1);
     assert!(f.failed_details().await.contains("resume.ocr:1"));
 }
@@ -2059,6 +2096,35 @@ async fn a_missing_stored_file_is_reported_to_the_operator() {
     let logged = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
     assert!(logged.contains("ERROR"), "{logged}");
     assert!(logged.contains("the stored file of a resume is missing"));
+}
+
+#[tokio::test]
+async fn a_missing_stored_photo_is_reported_to_the_operator() {
+    let mut f = fixture().await;
+    let input = f.photo().await;
+    let files = tempfile::tempdir().expect("a directory");
+    f.jobs.store = Some(Arc::new(LocalFsObjectStore::new(
+        files.path().to_owned(),
+        Secret::new(vec![7; 32]),
+        1 << 20,
+        f.jobs.clock.clone(),
+    )));
+    let log = CapturedLogs::default();
+    let writer = log.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(move || writer.clone())
+        .with_ansi(false)
+        .finish();
+    let guard = tracing::subscriber::set_default(subscriber);
+    assert!(f.jobs.parse(input).await.is_err());
+    drop(guard);
+    let logged = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+    assert!(logged.contains("ERROR"), "{logged}");
+    assert!(logged.contains("the stored file of a resume is missing"));
+    for personal in ["ana@acme.test", "Ana Souza", "resumes/"] {
+        assert!(!logged.contains(personal), "{logged}");
+    }
+    assert_eq!(f.provider_claims().await, 0);
 }
 
 /// Ends the parse while its document is being read, as a step that fails it before the consent
@@ -2233,6 +2299,57 @@ async fn recovery_pages_through_every_candidate_of_every_organization() {
             .count()
     };
     assert_eq!((of(first.0), of(f.org)), (2, 1));
+}
+
+#[tokio::test]
+async fn recovery_goes_on_after_an_organization_whose_batch_fails() {
+    let mut f = fixture().await;
+    f.document(RESUME, None).await;
+    let first = f.org;
+    (f.org, f.unit) = testing::create_organization(&f.pool, "globex").await;
+    let owner =
+        testing::insert_user(&f.pool, f.org, "owner@globex.test", OrgRole::Owner, None).await;
+    f.candidate = testing::insert_candidate(
+        &f.pool,
+        f.org,
+        f.unit,
+        owner,
+        "Caio",
+        "caio@globex.test",
+        f.now,
+    )
+    .await;
+    f.document(RESUME, None).await;
+    // The run visits organizations in ID order: the one that fails is the first of the two.
+    let (failing, other) = if first.as_uuid() < f.org.as_uuid() {
+        (first, f.org)
+    } else {
+        (f.org, first)
+    };
+    // Reading a candidate of that organization divides by zero, every time.
+    let policy = format!(
+        "CREATE POLICY refuse_batch ON candidates AS RESTRICTIVE FOR SELECT USING (
+             CASE WHEN organization_id = '{}' THEN 1 / (length(full_name) * 0) = 1 ELSE true END)",
+        failing.as_uuid()
+    );
+    sqlx::query(&policy).execute(&f.pool).await.unwrap();
+    let log = CapturedLogs::default();
+    let writer = log.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(move || writer.clone())
+        .with_ansi(false)
+        .finish();
+    let guard = tracing::subscriber::set_default(subscriber);
+
+    f.recover(100).await;
+
+    drop(guard);
+    let parses = f.queue.take_parses();
+    assert_eq!(parses.len(), 1);
+    assert_eq!(parses[0].organization_id, other.as_uuid());
+    let logged = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+    assert!(logged.contains("ERROR"), "{logged}");
+    assert!(logged.contains(&failing.as_uuid().to_string()), "{logged}");
 }
 
 /// A confirmed Fast Apply resume from before the epic was deployed.
