@@ -428,8 +428,8 @@ pub async fn create_portal_request(
             });
         }
         let now = state.clock.now();
-        let withheld = overview::withheld(&mut tx, &ctx.principal, now).await?;
-        if withheld.requests.contains(&stored.id) {
+        let withheld = overview::withheld_requests(&mut tx, &ctx.principal, now).await?;
+        if withheld.contains(&stored.id) {
             return Err(ApiError::NotFound);
         }
         tx.commit().await.map_err(ApiError::commit_failed)?;
@@ -474,10 +474,13 @@ pub async fn create_portal_request(
             )]));
         }
         if !store::evaluation_exists(&mut tx, unit, candidate_id, evaluation).await?
-            || overview::withheld(&mut tx, &ctx.principal, state.clock.now())
-                .await?
-                .entries
-                .contains(&evaluation.as_uuid())
+            || overview::under_previous_address(
+                &mut tx,
+                &ctx.principal,
+                state.clock.now(),
+                evaluation.as_uuid(),
+            )
+            .await?
         {
             return Err(ApiError::NotFound);
         }
@@ -579,8 +582,9 @@ pub async fn get_portal_request(
     )
     .await?
     .ok_or(ApiError::NotFound)?;
-    let withheld = overview::withheld(&mut tx, &ctx.principal, state.clock.now()).await?;
-    if withheld.requests.contains(&request.id) {
+    let now = state.clock.now();
+    let withheld = overview::withheld_requests(&mut tx, &ctx.principal, now).await?;
+    if withheld.contains(&request.id) {
         return Err(ApiError::NotFound);
     }
     let phone = ctx.principal.proof.is_phone();

@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use ats_core::ai::EmbeddingSupport;
+use ats_core::ai::LlmError;
 use ats_core::auth::permissions::UnitPermission;
 use ats_core::calibration::rescore;
 use ats_core::db::DbError;
@@ -346,7 +347,10 @@ pub async fn get_job_ranking(
         Some(gateway) => gateway
             .embedding_support(&mut tx, false)
             .await
-            .map_err(|error| ApiError::Internal(Box::new(error)))?,
+            .map_err(|error| match error {
+                LlmError::Storage(error) => ranking_error(error),
+                error => ApiError::Internal(Box::new(error)),
+            })?,
         None => EmbeddingSupport::NotConfigured,
     };
     let ranked = ranking::ranking(

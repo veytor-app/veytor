@@ -694,3 +694,44 @@ async fn a_session_of_another_organization_reads_none_of_these_applications() {
     assert_eq!(response.status, 200, "{}", response.text);
     assert_eq!(response.json()["items"], json!([]));
 }
+
+/// The job's setting alone shows and hides the stored explanation: it changes nothing stored.
+#[tokio::test]
+async fn the_visibility_setting_hides_and_shows_the_stored_explanation() {
+    let f = fixture().await;
+    let explanations = testing::snapshot(&f.app.pool, "fit_explanations").await;
+    assert!(!explanations.is_empty());
+    let settings = format!(
+        "/v1/business-units/{}/jobs/{}/match-settings",
+        f.org.unit, f.job
+    );
+    let cookie = f.link().await;
+    let mut body = common::call(&f.router, "GET", &settings, &f.org.owner_token, None)
+        .await
+        .json();
+    let body = body.as_object_mut().expect("the settings");
+    body.remove("similarity");
+    body.remove("seniority_levels");
+
+    for visible in [true, false, true] {
+        body.insert("candidate_explanation_visible".to_owned(), json!(visible));
+        let saved = common::call(
+            &f.router,
+            "PUT",
+            &settings,
+            &f.org.owner_token,
+            Some(Value::Object(body.clone())),
+        )
+        .await;
+        assert_eq!(saved.status, 200, "{}", saved.text);
+        let list = f.read(&cookie).await;
+        assert_eq!(list.status, 200, "{}", list.text);
+        let evaluation = &list.json()["items"][0]["evaluation"];
+        assert_eq!(!evaluation.is_null(), visible, "{}", list.text);
+    }
+
+    assert_eq!(
+        testing::snapshot(&f.app.pool, "fit_explanations").await,
+        explanations
+    );
+}

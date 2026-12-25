@@ -352,14 +352,13 @@ pub async fn export_document(
 pub const SCORE_ENTRIES: &str = crate::resumes::privacy::SCORE_ENTRIES;
 
 /// The plan of `query`, run with the organization, the unit, the candidate and then `numbers` as
-/// its parameters, followed by the entry IDs `without` when the query takes them, as JSON text.
+/// its parameters, as JSON text.
 pub async fn explain_candidate_read(
     tx: &mut crate::tenancy::TenantTx,
     query: &str,
     unit: crate::ids::BusinessUnitId,
     candidate: crate::ids::CandidateId,
     numbers: &[i64],
-    without: Option<&[uuid::Uuid]>,
 ) -> String {
     let sql = format!("EXPLAIN (ANALYZE, FORMAT JSON) {query}");
     let organization = tx.organization_id();
@@ -369,9 +368,6 @@ pub async fn explain_candidate_read(
         .bind(candidate.as_uuid());
     for number in numbers {
         statement = statement.bind(*number);
-    }
-    if let Some(without) = without {
-        statement = statement.bind(without);
     }
     statement
         .fetch_one(tx.conn())

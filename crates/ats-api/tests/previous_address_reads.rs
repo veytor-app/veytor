@@ -223,16 +223,60 @@ impl World {
     }
 
     async fn exports(&self, session: &str) -> [Value; 2] {
-        let portal = self.get(session, "/v1/portal/export").await;
+        let (_files, router) = common::router_with_stored_files(&self.app).await;
+        let portal = portal_call(&router, "GET", "/v1/portal/export", session, None).await;
         assert_eq!(portal.status, 200, "{}", portal.text);
         let path = format!(
             "/v1/business-units/{}/candidates/{}/export",
             self.org.unit, self.candidate
         );
-        let staff = call(&self.app.router, "POST", &path, &self.org.owner_token, None).await;
+        let staff = call(&router, "POST", &path, &self.org.owner_token, None).await;
         assert_eq!(staff.status, 200, "{}", staff.text);
         [portal.json(), staff.json()]
     }
+}
+
+/// Entries are checked page by page, so a long run of them under a previous address neither
+/// shortens a page of the evaluations nor ends the list early.
+#[tokio::test]
+async fn a_long_run_of_previous_entries_does_not_shorten_the_evaluation_pages() {
+    let w = World::new("previous-pages").await;
+    let oldest = w.evaluation("Name: Ana Example").await;
+    let first = w.evaluation("MARKER-first").await;
+    w.came_under(first, OLD).await;
+    // More than one scan page, all of the parse of that document.
+    for attempt in 0..60 {
+        let entry = w.evaluation("MARKER").await;
+        w.execute(&format!(
+            "INSERT INTO ai_call_finalizations (organization_id, subject_kind, subject_id,
+                 call_attempt_key, ai_audit_entry_id, created_at)
+             SELECT organization_id, subject_kind, subject_id, 'more:{attempt}', '{}', now()
+             FROM ai_call_finalizations WHERE call_attempt_key = 'parse:1'",
+            entry.as_uuid()
+        ))
+        .await;
+    }
+    let newest = w.evaluation("Name: Ana Example").await;
+    w.correct_email(NEW).await;
+    let session = w.sign_in().await;
+
+    let me = w.get(&session, "/v1/portal/me").await;
+    assert_eq!(me.status, 200, "{}", me.text);
+    let evaluations = me.json()["ai_evaluations"].clone();
+    assert_eq!(evaluations.as_array().unwrap().len(), 2, "{evaluations}");
+    assert_eq!(me.json()["ai_evaluations_next"], Value::Null);
+
+    let page = w.get(&session, "/v1/portal/ai-evaluations?limit=1").await;
+    assert_eq!(page.json()["items"][0]["id"], newest.to_string());
+    let cursor = page.json()["next_cursor"].as_str().unwrap().to_owned();
+    let page = w
+        .get(
+            &session,
+            &format!("/v1/portal/ai-evaluations?limit=1&cursor={cursor}"),
+        )
+        .await;
+    assert_eq!(page.json()["items"][0]["id"], oldest.to_string());
+    assert_eq!(page.json()["next_cursor"], Value::Null);
 }
 
 fn listed(requests: &Value, id: &str) -> bool {

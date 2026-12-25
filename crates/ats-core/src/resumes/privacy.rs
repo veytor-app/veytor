@@ -192,8 +192,9 @@ LEFT JOIN application_submissions s
 WHERE /*tenant*/f.organization_id = $1 AND p.business_unit_id = $2 AND p.candidate_id = $3
   AND f.subject_kind = 'resume_parse' AND f.ai_audit_entry_id = ANY($4)";
 
-/// The AI audit entries of the candidate's scores, which name their parse in the erasable
-/// payload: a score from stored vectors has no finalization row (resume matching spec A6).
+/// The AI audit entries of the candidate's scores and explanations (`fit.score`, `fit.explain`),
+/// which name their parse in the erasable payload: a score from stored vectors has no
+/// finalization row (resume matching spec A6).
 pub(crate) const SCORE_ENTRIES: &str = "\
 SELECT y.entry_id AS ai_audit_entry_id, d.channel, d.sender_key_digest, s.contact_key_kind,
     s.contact_key_digest
@@ -242,28 +243,26 @@ FROM privacy_requests
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
   AND kind IN ('human_review', 'dispute')";
 
-/// What neither the candidate nor their export reads. Staff read all of it.
-#[derive(Debug, Default)]
-pub struct Withheld {
-    /// AI audit entries: [`previous_address_entries`].
-    pub entries: HashSet<Uuid>,
-    /// Requests on one of those entries, and requests filed in the portal by a session that
-    /// proved a key the candidate no longer holds, or that stored none.
-    pub requests: HashSet<Uuid>,
-}
-
-pub(crate) async fn withheld(
+/// The review and dispute requests that neither the candidate nor their export reads: those on
+/// an entry of [`previous_address_entries`], and those filed in the portal by a session that
+/// proved a key the candidate no longer holds, or that stored none. Staff read all of them.
+pub(crate) async fn withheld_requests(
     tx: &mut TenantTx,
     candidate: &CandidateRef,
     current: &CurrentKeys,
-) -> Result<Withheld, DbError> {
-    let entries = previous_address_entries(tx, candidate, current).await?;
+) -> Result<HashSet<Uuid>, DbError> {
     let rows = sqlx::query(&tenant_sql(REVIEW_REQUESTS))
         .bind(tx.organization_id().as_uuid())
         .bind(candidate.business_unit_id.as_uuid())
         .bind(candidate.candidate_id.as_uuid())
         .fetch_all(tx.conn())
         .await?;
+    let named = rows
+        .iter()
+        .map(|row| row.try_get::<Option<Uuid>, _>("ai_audit_entry_id"))
+        .collect::<Result<Vec<_>, _>>()?;
+    let named: Vec<Uuid> = named.into_iter().flatten().collect();
+    let entries = previous_address_entries(tx, candidate, current, &named).await?;
     let mut requests = HashSet::new();
     for row in &rows {
         let on_previous = row
@@ -284,7 +283,7 @@ pub(crate) async fn withheld(
             requests.insert(row.try_get("id")?);
         }
     }
-    Ok(Withheld { entries, requests })
+    Ok(requests)
 }
 
 /// Whether the candidate still holds the key of `kind` with `digest`.

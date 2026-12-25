@@ -2,7 +2,7 @@
 //! `PortalMe`): their record, the controller, the effective profile's deadlines and dates, the
 //! notices in their locale, and the state of each consent.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use jiff::Timestamp;
 use uuid::Uuid;
@@ -14,8 +14,7 @@ use crate::country_packs::{
 };
 use crate::db::DbError;
 use crate::portal::{PortalPrincipal, ProofGrade, portal_path};
-use crate::privacy::ai_audit::EvaluationCursor;
-use crate::privacy::ai_audit::{self, AiEvaluationSummary};
+use crate::privacy::ai_audit::{self, AiEvaluationSummary, EvaluationCursor, EvaluationPage};
 use crate::privacy::audit::ReceivedVia;
 use crate::privacy::consents::ConsentState;
 use crate::privacy::registry::{CandidateRef, CurrentKeys};
@@ -27,7 +26,6 @@ use crate::repo::organizations::Organization;
 use crate::repo::phone_state::GrantRefusal;
 use crate::repo::privacy_requests;
 use crate::resumes;
-pub use crate::resumes::privacy::Withheld;
 use crate::tenancy::TenantTx;
 
 /// How many AI evaluations the overview holds; the older ones are read page by page.
@@ -192,12 +190,12 @@ pub struct PortalOverview {
     pub requests: Vec<RequestSummary>,
 }
 
-/// What the principal's candidate does not read at `now`, by the keys they hold.
-pub async fn withheld(
+/// The principal's candidate at `now`, with the keys they hold.
+async fn reader(
     tx: &mut TenantTx,
     principal: &PortalPrincipal,
     now: Timestamp,
-) -> Result<Withheld, DbError> {
+) -> Result<(CandidateRef, CurrentKeys), DbError> {
     let candidate =
         repo::candidates::get(tx, principal.business_unit_id, principal.candidate_id).await?;
     let contact = candidate.as_ref();
@@ -212,7 +210,75 @@ pub async fn withheld(
         candidate_id: principal.candidate_id,
         at: now,
     };
-    resumes::privacy::withheld(tx, &reference, &current).await
+    Ok((reference, current))
+}
+
+/// The review and dispute requests the principal's candidate does not read at `now`.
+pub async fn withheld_requests(
+    tx: &mut TenantTx,
+    principal: &PortalPrincipal,
+    now: Timestamp,
+) -> Result<HashSet<Uuid>, DbError> {
+    let (reference, current) = reader(tx, principal, now).await?;
+    resumes::privacy::withheld_requests(tx, &reference, &current).await
+}
+
+/// Whether `entry` is tied to a document under an address the candidate no longer holds.
+pub async fn under_previous_address(
+    tx: &mut TenantTx,
+    principal: &PortalPrincipal,
+    now: Timestamp,
+    entry: Uuid,
+) -> Result<bool, DbError> {
+    let (reference, current) = reader(tx, principal, now).await?;
+    let previous =
+        resumes::privacy::previous_address_entries(tx, &reference, &current, &[entry]).await?;
+    Ok(previous.contains(&entry))
+}
+
+/// Up to `limit` AI evaluations the principal's candidate reads at `now`, after `after`, newest
+/// first. It reads the history page by page until it has one more than `limit`, so entries under
+/// a previous address shorten no page.
+pub async fn evaluations(
+    tx: &mut TenantTx,
+    principal: &PortalPrincipal,
+    now: Timestamp,
+    after: Option<EvaluationCursor>,
+    limit: u32,
+) -> Result<EvaluationPage, DbError> {
+    let (reference, current) = reader(tx, principal, now).await?;
+    let wanted = limit as usize;
+    let mut after = after;
+    let mut items: Vec<AiEvaluationSummary> = Vec::new();
+    loop {
+        let page = ai_audit::for_candidate(
+            tx,
+            principal.business_unit_id,
+            principal.candidate_id,
+            after,
+            (limit + 1).max(LATEST_EVALUATIONS),
+        )
+        .await?;
+        let ids: Vec<Uuid> = page.items.iter().map(|item| item.id.as_uuid()).collect();
+        let previous =
+            resumes::privacy::previous_address_entries(tx, &reference, &current, &ids).await?;
+        items.extend(
+            page.items
+                .into_iter()
+                .filter(|item| !previous.contains(&item.id.as_uuid())),
+        );
+        after = page.next;
+        if items.len() > wanted || after.is_none() {
+            break;
+        }
+    }
+    let more = items.len() > wanted;
+    items.truncate(wanted);
+    let next = items.last().filter(|_| more).map(|last| EvaluationCursor {
+        occurred_at_micros: last.occurred_at.as_microsecond(),
+        id: last.id.as_uuid(),
+    });
+    Ok(EvaluationPage { items, next })
 }
 
 /// The overview of the principal's candidate at `now`, with links under `public_origin`.
@@ -303,19 +369,11 @@ pub async fn overview(
         );
         consents.insert(purpose, state);
     }
-    let withheld = withheld(tx, principal, now).await?;
+    let withheld = withheld_requests(tx, principal, now).await?;
     let (ai_evaluations, ai_evaluations_next) = match phone_proof {
         Some(_) => (None, None),
         None => {
-            let page = ai_audit::for_candidate(
-                tx,
-                principal.business_unit_id,
-                principal.candidate_id,
-                None,
-                LATEST_EVALUATIONS,
-                &withheld.entries,
-            )
-            .await?;
+            let page = evaluations(tx, principal, now, None, LATEST_EVALUATIONS).await?;
             (Some(page.items), page.next)
         }
     };
@@ -330,7 +388,7 @@ pub async fn overview(
     )
     .await?
     .into_iter()
-    .filter(|request| !withheld.requests.contains(&request.id))
+    .filter(|request| !withheld.contains(&request.id))
     .map(|request| RequestSummary {
         id: request.id,
         kind: request.kind,

@@ -395,9 +395,8 @@ impl CandidateDataProvider for Requests {
                 candidate: Some(reference.candidate_id),
                 ..Default::default()
             };
-            let withheld = crate::resumes::privacy::withheld(tx, reference, current)
-                .await?
-                .requests;
+            let withheld =
+                crate::resumes::privacy::withheld_requests(tx, reference, current).await?;
             // The answer itself stays on the candidate-authenticated request endpoint.
             let requests: Vec<_> = repo::privacy_requests::list(tx, filter, reference.at)
                 .await?
