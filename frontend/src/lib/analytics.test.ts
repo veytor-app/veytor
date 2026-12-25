@@ -1,6 +1,18 @@
-import { describe, expect, it } from "vitest";
+import { InfiniteQueryObserver, QueryClient } from "@tanstack/react-query";
 
-import { analyticsSearchSchema, dashboardFilters, formatDecimal, periodProblem, periodRange } from "./analytics";
+import { describe, expect, it, vi } from "vitest";
+
+import {
+  analyticsSearchSchema,
+  dashboardFilters,
+  drilldownKey,
+  drilldownQuery,
+  formatDecimal,
+  periodProblem,
+  periodRange,
+} from "./analytics";
+import { apiClient } from "./api-client";
+import { refreshActive } from "./background-reads";
 
 const UNIT = "0190f5a0-0000-7000-8000-000000000001";
 
@@ -53,5 +65,35 @@ describe("formatDecimal", () => {
     expect(formatDecimal("en-US", "90071992547409.93", "count")).toBe("90,071,992,547,409.93");
     expect(formatDecimal("en-US", "66.67", "percent")).toBe("66.67%");
     expect(formatDecimal("pt-BR", "1234.50", "count")).toBe("1.234,50");
+  });
+});
+
+describe("drill-down reads", () => {
+  it("marks only the repeated reads, and drops the rows once nobody shows them", async () => {
+    const marks: unknown[] = [];
+    const get = vi.spyOn(apiClient, "GET").mockImplementation(async (_path, options) => {
+      marks.push((options as { headers?: unknown }).headers);
+      return { items: [], total: 0, next_cursor: "next" } as never;
+    });
+    const client = new QueryClient();
+    const observer = new InfiniteQueryObserver(
+      client,
+      drilldownQuery(
+        "user",
+        { dashboard: "executive", widget: "funnel", bar: "interview", measure: "reached" },
+        { from: "2026-01-01", to: "2026-01-31" },
+        {},
+      ),
+    );
+    const stop = observer.subscribe(() => {});
+    await vi.waitFor(() => expect(observer.getCurrentResult().isSuccess).toBe(true));
+    await observer.fetchNextPage();
+    await refreshActive(client, drilldownKey);
+    const marked = { "X-Talvoro-Background": "1" };
+    expect(marks).toEqual([undefined, undefined, marked, marked]);
+    stop();
+    await vi.waitFor(() => expect(client.getQueryCache().findAll({ queryKey: drilldownKey })).toEqual([]));
+    get.mockRestore();
+    client.clear();
   });
 });
