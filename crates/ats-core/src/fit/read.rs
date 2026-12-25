@@ -9,16 +9,19 @@ use std::collections::{HashMap, HashSet};
 use jiff::Timestamp;
 use sha2::{Digest, Sha256};
 use sqlx::Row;
+use sqlx::postgres::PgRow;
 use uuid::Uuid;
 
 use super::score::criteria_digest;
-use super::{FitTier, MatchSettings};
+use super::{CriterionDetail, FitTier, MatchSettings};
 use crate::ai::EmbeddingSupport;
 use crate::candidates::identity::DigestKeys;
 use crate::db::DbError;
-use crate::ids::BusinessUnitId;
+use crate::ids::{BusinessUnitId, CandidateId};
 use crate::jobs::{Criterion, Requirements};
-use crate::repo::tenant_sql;
+use crate::repo::ai_audit::lock_candidate;
+use crate::repo::{from_micros, tenant_sql};
+use crate::resumes::ParsedProfile;
 use crate::resumes::location::under_current_key;
 use crate::tenancy::TenantTx;
 
@@ -75,6 +78,26 @@ SELECT e.application_id, e.resume_parse_id, e.settings_version, e.criteria_diges
    LIMIT 1) AS dimensions
 FROM application_fit_evaluations e
 WHERE /*tenant*/e.organization_id = $1 AND e.business_unit_id = $2 AND e.application_id = ANY($3)";
+
+/// The stored evaluation of one application, locked against its replacement until the read ends.
+const DETAIL: &str = "\
+SELECT e.application_id, e.resume_parse_id, e.settings_version, e.criteria_digest,
+  e.consent_grant_id, e.config_digest, e.score_halves, e.tier, e.revision,
+  (SELECT v.dimensions FROM job_criterion_embeddings v
+   WHERE v.organization_id = e.organization_id AND v.business_unit_id = e.business_unit_id
+     AND v.job_id = e.job_id AND v.config_digest = e.config_digest
+   LIMIT 1) AS dimensions,
+  e.overall_skill_sim, e.recent_skill_sim, e.seniority_fit, e.fit_raw,
+  e.settings::text AS settings, e.criteria_details::text AS details, e.ai_audit_entry_id,
+  (extract(epoch FROM e.evaluated_at) * 1000000)::bigint AS evaluated_at
+FROM application_fit_evaluations e
+WHERE /*tenant*/e.organization_id = $1 AND e.business_unit_id = $2 AND e.application_id = $3
+FOR SHARE OF e";
+
+const PROFILE: &str = "\
+SELECT parsed_profile_json::text AS profile
+FROM resume_parses
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3";
 
 /// The evaluations whose candidate call ended with no result, by the inputs it had.
 const FAILURES: &str = "\
@@ -323,29 +346,28 @@ pub(crate) async fn evaluations(
         .bind(applications)
         .fetch_all(tx.conn())
         .await?;
-    rows.iter()
-        .map(|row| {
-            let tier = FitTier::parse(row.try_get("tier")?)
-                .ok_or_else(|| DbError::Query("a stored tier is not known".into()))?;
-            Ok((
-                row.try_get("application_id")?,
-                Evaluation {
-                    resume_parse_id: row.try_get("resume_parse_id")?,
-                    settings_version: row.try_get("settings_version")?,
-                    criteria_digest: row.try_get("criteria_digest")?,
-                    consent_grant_id: row.try_get("consent_grant_id")?,
-                    config_digest: row.try_get("config_digest")?,
-                    score_halves: u8::try_from(row.try_get::<i32, _>("score_halves")?)
-                        .unwrap_or_default(),
-                    tier,
-                    revision: row.try_get("revision")?,
-                    dimensions: row
-                        .try_get::<Option<i32>, _>("dimensions")?
-                        .and_then(|dimensions| usize::try_from(dimensions).ok()),
-                },
-            ))
-        })
-        .collect()
+    rows.iter().map(evaluation).collect()
+}
+
+fn evaluation(row: &PgRow) -> Result<(Uuid, Evaluation), DbError> {
+    let tier = FitTier::parse(row.try_get("tier")?)
+        .ok_or_else(|| DbError::Query("a stored tier is not known".into()))?;
+    Ok((
+        row.try_get("application_id")?,
+        Evaluation {
+            resume_parse_id: row.try_get("resume_parse_id")?,
+            settings_version: row.try_get("settings_version")?,
+            criteria_digest: row.try_get("criteria_digest")?,
+            consent_grant_id: row.try_get("consent_grant_id")?,
+            config_digest: row.try_get("config_digest")?,
+            score_halves: u8::try_from(row.try_get::<i32, _>("score_halves")?).unwrap_or_default(),
+            tier,
+            revision: row.try_get("revision")?,
+            dimensions: row
+                .try_get::<Option<i32>, _>("dimensions")?
+                .and_then(|dimensions| usize::try_from(dimensions).ok()),
+        },
+    ))
 }
 
 /// Why an application has no score to show (§7.6).
@@ -433,6 +455,17 @@ pub async fn standings(
     let job_ids: Vec<Uuid> = subjects.iter().map(|subject| subject.job).collect();
     let jobs = jobs(tx, unit, &job_ids).await?;
     let evaluations = evaluations(tx, unit, applications).await?;
+    of_each(tx, unit, support, &subjects, &jobs, &evaluations).await
+}
+
+async fn of_each(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    support: &EmbeddingSupport,
+    subjects: &[Subject],
+    jobs: &HashMap<Uuid, JobFacts>,
+    evaluations: &HashMap<Uuid, Evaluation>,
+) -> Result<HashMap<Uuid, Standing>, DbError> {
     // Only an application that could be shown as failed costs the audit trail's read.
     let unscored: Vec<&Subject> = subjects
         .iter()
@@ -473,4 +506,145 @@ pub async fn standings(
             ))
         })
         .collect())
+}
+
+/// One criterion of a current evaluation, with the names the job and the parse hold for it.
+/// Similarity and the recency factor are per mille.
+#[derive(Clone)]
+pub struct ScoredCriterion {
+    pub criterion_id: Uuid,
+    pub name: String,
+    pub weight: u8,
+    pub must_have: bool,
+    pub similarity: u16,
+    /// Candidate PII: resume text.
+    pub best_skill: Option<String>,
+    /// Candidate PII: resume text.
+    pub best_recent_skill: Option<String>,
+    pub months_since_used: Option<u16>,
+    pub recency_factor: u16,
+}
+
+/// What a current evaluation stored.
+#[derive(Clone)]
+pub struct Scored {
+    pub overall_skill_sim: u16,
+    pub recent_skill_sim: u16,
+    pub seniority_fit: Option<u16>,
+    pub fit_raw: u16,
+    pub settings: MatchSettings,
+    /// In the order of the job's criteria.
+    pub criteria: Vec<ScoredCriterion>,
+    pub resume_parse_id: Uuid,
+    pub ai_audit_entry_id: Option<Uuid>,
+    pub evaluated_at: Timestamp,
+}
+
+/// The standing of one application of `candidate`, with its evaluation only when that is current.
+/// `None` when there is nothing to read: the candidate is anonymized or not of the unit.
+///
+/// The candidate is locked first, `FOR SHARE`, as the consent guard does: a withdrawal, a new
+/// grant and the purge wait for this transaction, so all it reads belongs to one grant.
+pub async fn detail(
+    tx: &mut TenantTx,
+    keys: &DigestKeys,
+    support: &EmbeddingSupport,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+    application: Uuid,
+    now: Timestamp,
+) -> Result<Option<(Standing, Option<Scored>)>, DbError> {
+    if lock_candidate(tx, unit, candidate).await?.is_none() {
+        return Ok(None);
+    }
+    let subjects = subjects(tx, keys, unit, &[application], now).await?;
+    let Some(subject) = subjects.first() else {
+        return Ok(None);
+    };
+    let jobs = jobs(tx, unit, &[subject.job]).await?;
+    let Some(job) = jobs.get(&subject.job) else {
+        return Ok(None);
+    };
+    let row = sqlx::query(&tenant_sql(DETAIL))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(application)
+        .fetch_optional(tx.conn())
+        .await?;
+    let evaluations: HashMap<Uuid, Evaluation> =
+        row.iter().map(evaluation).collect::<Result<_, _>>()?;
+    let standing = of_each(tx, unit, support, &subjects, &jobs, &evaluations)
+        .await?
+        .remove(&application);
+    let Some(standing) = standing else {
+        return Ok(None);
+    };
+    let scored = match row {
+        Some(row) if matches!(standing, Standing::Scored { .. }) => {
+            Some(scored(tx, unit, job, &row).await?)
+        }
+        _ => None,
+    };
+    Ok(Some((standing, scored)))
+}
+
+async fn scored(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    job: &JobFacts,
+    row: &PgRow,
+) -> Result<Scored, DbError> {
+    let invalid = |_| DbError::Query("a stored evaluation does not parse".into());
+    let per_mille = |value: i32| {
+        u16::try_from(value).map_err(|_| DbError::Query("a stored score is out of range".into()))
+    };
+    let resume_parse_id: Uuid = row.try_get("resume_parse_id")?;
+    let profile: String = sqlx::query_scalar(&tenant_sql(PROFILE))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(resume_parse_id)
+        .fetch_one(tx.conn())
+        .await?;
+    let profile: ParsedProfile = serde_json::from_str(&profile).map_err(invalid)?;
+    let skill = |index: Option<u16>| {
+        index
+            .and_then(|index| profile.skills.get(usize::from(index)))
+            .map(|skill| skill.name.clone())
+    };
+    let details: Vec<CriterionDetail> =
+        serde_json::from_str(row.try_get("details")?).map_err(invalid)?;
+    let criteria = job
+        .criteria
+        .iter()
+        .filter_map(|criterion| {
+            let detail = details
+                .iter()
+                .find(|detail| detail.criterion_id == criterion.id)?;
+            Some(ScoredCriterion {
+                criterion_id: criterion.id,
+                name: criterion.name.clone(),
+                weight: criterion.weight,
+                must_have: criterion.must_have,
+                similarity: detail.similarity,
+                best_skill: skill(detail.best_skill_index),
+                best_recent_skill: skill(detail.best_recent_skill_index),
+                months_since_used: detail.months_since_used,
+                recency_factor: detail.recency_factor,
+            })
+        })
+        .collect();
+    Ok(Scored {
+        overall_skill_sim: per_mille(row.try_get("overall_skill_sim")?)?,
+        recent_skill_sim: per_mille(row.try_get("recent_skill_sim")?)?,
+        seniority_fit: row
+            .try_get::<Option<i32>, _>("seniority_fit")?
+            .map(per_mille)
+            .transpose()?,
+        fit_raw: per_mille(row.try_get("fit_raw")?)?,
+        settings: serde_json::from_str(row.try_get("settings")?).map_err(invalid)?,
+        criteria,
+        resume_parse_id,
+        ai_audit_entry_id: row.try_get("ai_audit_entry_id")?,
+        evaluated_at: from_micros(row.try_get("evaluated_at")?),
+    })
 }

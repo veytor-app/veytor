@@ -1,7 +1,6 @@
 //! What both extractors give, and the character rules of every format (spec §6.2).
 
-use ats_core::ai::sanitize::is_removed;
-use ats_core::resumes::authenticity::{self, Inspected};
+use ats_core::resumes::authenticity::{self, Inspected, is_invisible};
 use ats_core::resumes::{AuthenticityWarning, HiddenTextLimit, PageSpan};
 use serde::{Deserialize, Serialize};
 
@@ -147,27 +146,4 @@ impl Collector {
             Ok(self.extraction)
         }
     }
-}
-
-/// The sanitizer's set, tag characters, the invisible operators, and a variation selector that
-/// does not follow an emoji.
-fn is_invisible(c: char, previous: Option<char>) -> bool {
-    match c {
-        '\u{2061}'..='\u{2064}' | '\u{E0000}'..='\u{E007F}' => true,
-        '\u{FE00}'..='\u{FE0F}' | '\u{E0100}'..='\u{E01EF}' => {
-            !previous.is_some_and(takes_selector)
-        }
-        _ => is_removed(c),
-    }
-}
-
-/// Whether `c` can start an emoji presentation sequence.
-fn takes_selector(c: char) -> bool {
-    matches!(
-        c,
-        '#' | '*' | '0'..='9' | '©' | '®' | '‼' | '⁉' | '™' | 'ℹ'
-            | '\u{2190}'..='\u{2BFF}'
-            | '\u{3030}' | '\u{303D}' | '\u{3297}' | '\u{3299}'
-            | '\u{1F000}'..='\u{1FAFF}'
-    )
 }

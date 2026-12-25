@@ -132,6 +132,9 @@ pub enum AppendError {
     /// without that key.
     #[error("the score outcome must be an object without `resume_parse_id`")]
     UnusableScoreOutcome,
+    /// A score records its criteria by ID: a name is recruiter text (spec §4).
+    #[error("the score weights must not name a criterion")]
+    NamedScoreCriterion,
     #[error(transparent)]
     Database(#[from] DbError),
 }
@@ -220,6 +223,9 @@ pub async fn append_score(
     proof
         .check(tx)
         .map_err(|_| AppendError::ProofFromAnotherTransaction)?;
+    if entry.weights.criteria.iter().any(|c| !c.name.is_empty()) {
+        return Err(AppendError::NamedScoreCriterion);
+    }
     let mut outcome = entry.outcome.clone();
     match outcome.as_object_mut() {
         Some(fields) if !fields.contains_key("resume_parse_id") => fields.insert(

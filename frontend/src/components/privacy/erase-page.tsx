@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { onlineManager, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "@tanstack/react-router";
 
 import { CircleAlert, Mail, Trash2 } from "lucide-react";
@@ -145,7 +145,11 @@ function EraseView({
     leavePortal("session-changed");
   }, [sessionChanged, setPinned, leavePortal]);
   const newLink = useMutation({
-    mutationFn: (email: string) => requestPortalLink({ organization_slug: organizationSlug, email }),
+    // The request never rejects, so offline it would show the confirmation for a request never sent.
+    mutationFn: async (email: string) => {
+      if (!onlineManager.isOnline()) throw new Error("Offline: nothing was sent");
+      await requestPortalLink({ organization_slug: organizationSlug, email });
+    },
   });
 
   const pending = me.requests.find((request) => request.kind === "erasure" && request.status === "scheduled");
@@ -245,6 +249,13 @@ function EraseView({
                 {t("privacy.erase.unconfirmedCheck")}
               </Link>
             </p>
+          </AuthNotice>
+        ) : null}
+      </div>
+      <div className="empty:hidden" role="alert">
+        {newLink.isError ? (
+          <AuthNotice testId="privacy-erase-link-offline" tone="error">
+            <p>{t("privacy.request.offline")}</p>
           </AuthNotice>
         ) : null}
       </div>

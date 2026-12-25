@@ -28,9 +28,9 @@ use utoipa_axum::router::UtoipaMethodRouterExt;
 use crate::error::{PROBLEM_JSON, ProblemDetails};
 use crate::health;
 use crate::routes::{
-    ai_audit_logs, api_keys, application_submissions, audit_logs, auth, business_units,
+    ai_audit_logs, analytics, api_keys, application_submissions, audit_logs, auth, business_units,
     candidate_exports, candidates, career_site, code_channel, compliance_exports, countries,
-    erasure, fast_apply, files, invitations, job_workflow, jobs, license, llm_credentials,
+    erasure, fast_apply, files, fit, invitations, job_workflow, jobs, license, llm_credentials,
     match_settings, mcp_keys, messaging_accounts, offer_page, offers, organization, password_reset,
     phone_enrollment, pipeline, portal, portal_codes, privacy_requests, public_jobs,
     recorded_requests, recovery_code, referral_links, resumes, roles, scorecards,
@@ -125,6 +125,8 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(candidates::record_privacy_notice))
         .routes(routes!(phone_enrollment::enroll_candidate_phone))
         .routes(routes!(recovery_code::send_candidate_recovery_code))
+        .routes(routes!(analytics::get_analytics_dashboard))
+        .routes(routes!(analytics::get_analytics_drilldown))
         .routes(routes!(jobs::list_jobs, jobs::create_job))
         .routes(routes!(jobs::get_job, jobs::update_job))
         .routes(routes!(
@@ -145,6 +147,8 @@ fn documented_routes() -> OpenApiRouter<AppState> {
             pipeline::create_pipeline_application
         ))
         .routes(routes!(pipeline::get_pipeline_application))
+        .routes(routes!(fit::get_application_fit))
+        .routes(routes!(fit::evaluate_application_fit))
         .routes(routes!(pipeline::list_candidate_applications))
         .routes(routes!(pipeline::move_pipeline_application))
         .routes(routes!(pipeline::move_pipeline_applications))
