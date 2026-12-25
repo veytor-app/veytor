@@ -212,7 +212,9 @@ function ProposalRow({
     } catch (error) {
       const failure = isNotSent(error) ? "retry" : proposalFailure(error);
       if (failure === "retry") throw error;
-      if (failure !== "unknown" && CLOSING_REFUSALS.has(failure)) decided.add(proposal.id);
+      // A lost confirmation may have decided it, so a later expiry must not say that nothing was.
+      const closed = failure === "unknown" ? done !== null : CLOSING_REFUSALS.has(failure);
+      if (closed) decided.add(proposal.id);
       notify(
         proposal.id,
         failure === "unknown"

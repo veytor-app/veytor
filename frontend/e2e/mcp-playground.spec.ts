@@ -408,6 +408,37 @@ test("a proposed job approval waits for the person, who confirms or cancels it",
       expect(readsAfterExpiry).toEqual(["1"]);
     });
 
+    await test.step("an expiry after a lost confirmation does not say that nothing was decided", async () => {
+      await page.unrouteAll({ behavior: "wait" });
+      const id = randomUUID();
+      const expiresAt = Date.now() + 10_000;
+      const lost = {
+        id,
+        gate: "job_approval",
+        subject_id: confirmed.id,
+        business_unit_id: unit,
+        decision: "approve",
+        comment: null,
+        via_key_prefix: null,
+        expires_at: new Date(expiresAt).toISOString(),
+        status: "pending",
+      };
+      await page.route(/\/v1\/me\/gate-proposals(\?.*)?$/, (route) =>
+        route.fulfill({ json: { items: Date.now() < expiresAt ? [lost] : [], next_cursor: null } }),
+      );
+      const url = new URL(`v1/me/gate-proposals/${id}/confirm`, app.monitor.apiBase).toString();
+      app.monitor.expectFailedRequest(url);
+      await page.route(url, (route) => route.abort("connectionreset"), { times: 1 });
+      await page.reload();
+      await row(confirmed.title).getByTestId("mcp-decision-confirm").click();
+      await page.getByTestId("mcp-decision-dialog-confirm").click();
+      const unconfirmed = app.t("settings.mcp.decisions.unconfirmed", { name: confirmed.title });
+      await expect(page.getByTestId("mcp-decision-notice")).toHaveText(unconfirmed);
+      await expect(rows).toHaveCount(0, { timeout: 20_000 });
+      await expect(page.getByTestId("mcp-decisions-empty")).toBeVisible();
+      await expect(page.getByTestId("mcp-decision-notice")).toHaveText(unconfirmed);
+    });
+
     await test.step("a list that cannot be read offers to retry", async () => {
       await page.unrouteAll({ behavior: "wait" });
       const url = new URL("v1/me/gate-proposals", app.monitor.apiBase).toString();
