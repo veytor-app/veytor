@@ -19,11 +19,12 @@ use super::query_embedding::{QueryEmbedding, QueryEmbeddings, QueryRequest};
 use super::search::{
     self, Filters, PayCeiling, QueryVector, RRF_K, RankedCandidate, SearchQuery, SortKey,
 };
+use super::settings::SearchSettings;
 use super::skills::{skill_key, skill_keys_of};
 use crate::ai::clock::{self, Clock};
 use crate::auth::password_reset::take_window;
 use crate::country_packs::{CountryCode, DistanceUnit, Purpose};
-use crate::cursor::{SealFailed, Sealer};
+use crate::cursor::SealFailed;
 use crate::db::DbError;
 use crate::geo::{LatLon, PostalGeocoder, distance};
 use crate::ids::{BusinessUnitId, CandidateId, OrganizationId};
@@ -245,11 +246,9 @@ pub struct TalentSearch {
     pub pool: PgPool,
     pub embeddings: QueryEmbeddings,
     pub geocoder: Arc<dyn PostalGeocoder>,
-    pub sealer: Sealer,
+    pub settings: SearchSettings,
     pub clock: Arc<dyn Clock>,
     pub lock_timeout: Duration,
-    /// `TALENT_AI_AUDIT_ENTRIES_PER_MINUTE_PER_ORG`.
-    pub audit_entries_per_minute: u32,
 }
 
 /// What every attempt of one request shares.
@@ -317,11 +316,17 @@ impl TalentSearch {
             &self.pool,
             request.organization_id,
             request.limit,
-            self.audit_entries_per_minute,
+            self.settings.audit_entries_per_minute,
             self.clock.now(),
         )
         .await?
-        .map_err(SearchError::RateLimited)?;
+        .map_err(|wait| {
+            tracing::info!(
+                metric = "talent_search_audit_budget_rejected_total",
+                "a talent search was refused by its organization's audit budget"
+            );
+            SearchError::RateLimited(wait)
+        })?;
 
         let prepared = Prepared {
             request: &request,
@@ -355,6 +360,7 @@ impl TalentSearch {
 
     fn open(&self, value: &str, associated: &[u8]) -> Result<SortKey, SearchError> {
         let plaintext = self
+            .settings
             .sealer
             .open(value, associated)
             .ok_or(SearchError::Cursor)?;
@@ -373,7 +379,7 @@ impl TalentSearch {
             candidate: key.candidate_id.as_uuid(),
         })
         .to_string();
-        Ok(self.sealer.seal(plaintext.as_bytes(), associated)?)
+        Ok(self.settings.sealer.seal(plaintext.as_bytes(), associated)?)
     }
 
     /// One guarded transaction. `None` when its guard dropped a row: it wrote nothing.
@@ -388,6 +394,10 @@ impl TalentSearch {
             self.lock_timeout,
         )
         .await?;
+        sqlx::query("SELECT set_config('statement_timeout', $1, true)")
+            .bind(self.settings.statement_timeout.as_millis().to_string())
+            .execute(tx.conn())
+            .await?;
         let ranked = search::ranked(
             &mut tx,
             &SearchQuery {
@@ -430,6 +440,10 @@ impl TalentSearch {
         for row in selected {
             let candidate = row.key.candidate_id;
             let Some(proof) = guard(&mut tx, unit, row, now).await? else {
+                tracing::info!(
+                    metric = "talent_search_attempt_dropped_total",
+                    "a talent search page is computed again: a consent changed"
+                );
                 return Ok(None);
             };
             proofs.insert(candidate, proof);

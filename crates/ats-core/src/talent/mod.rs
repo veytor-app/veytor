@@ -16,6 +16,7 @@ pub mod query_embedding;
 pub mod queue;
 pub mod sanitize;
 pub mod search;
+pub mod settings;
 mod skills;
 mod text;
 

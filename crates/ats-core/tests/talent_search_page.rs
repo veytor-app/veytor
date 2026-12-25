@@ -9,6 +9,7 @@ use std::time::Duration;
 use ats_core::ai::ManualClock;
 use ats_core::country_packs::CountryCode;
 use ats_core::cursor::Sealer;
+use ats_core::talent::settings::SearchSettings;
 use ats_core::geo::FixturePostalGeocoder;
 use ats_core::ids::CandidateId;
 use ats_core::privacy::audit::Actor;
@@ -36,10 +37,12 @@ fn search(w: &World) -> TalentSearch {
             lock_timeout: Duration::from_secs(5),
         },
         geocoder: Arc::new(FixturePostalGeocoder),
-        sealer: Sealer::new(&[7; 32], None),
+        settings: SearchSettings {
+            sealer: Sealer::new(&[7; 32], None),
+            ..SearchSettings::ephemeral()
+        },
         clock: Arc::new(ManualClock::new(now())),
         lock_timeout: Duration::from_secs(5),
-        audit_entries_per_minute: 6_000,
     }
 }
 
@@ -235,7 +238,7 @@ async fn over_the_organization_budget_nothing_is_written() {
     let w = world().await;
     engineers(&w, 1).await;
     let mut service = search(&w);
-    service.audit_entries_per_minute = 200;
+    service.settings.audit_entries_per_minute = 200;
     let filter = SearchFilter::default();
 
     service
@@ -319,4 +322,26 @@ async fn a_consent_withdrawn_while_the_page_is_guarded_leaves_no_trace_of_the_ca
     assert!(!shown(&found).contains(&leaving));
     assert_eq!(found.hits[0].rank, 1);
     assert_eq!(written(&w).await, (3, 2));
+}
+
+#[tokio::test]
+async fn a_statement_over_its_time_is_cancelled_and_writes_nothing() {
+    let w = world().await;
+    engineers(&w, 1).await;
+    let mut blocker = w.raw().await;
+    sqlx::query("LOCK TABLE talent_profiles IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *blocker)
+        .await
+        .expect("lock");
+    let mut service = search(&w);
+    service.lock_timeout = Duration::from_secs(60);
+    service.settings.statement_timeout = Duration::from_millis(200);
+
+    let refused = service
+        .search(request(&w, "engineer", &SearchFilter::default(), None, 2))
+        .await;
+    blocker.rollback().await.expect("rollback");
+
+    assert!(matches!(refused, Err(SearchError::Database(_))));
+    assert_eq!(written(&w).await, (0, 0));
 }
