@@ -1795,3 +1795,62 @@ fn a_header_line_covered_before_a_section_break_is_kept() {
     let continuous = read(r#"<w:type w:val="continuous"/>"#);
     assert!(!continuous.source_text.contains("Ada Lovelace"));
 }
+
+#[test]
+fn a_section_the_body_walk_skips_shows_no_header() {
+    let unread = section_end(&reference("header", "default", "u"));
+    let body = |skipped: &str| {
+        skipped.to_owned() + &line("Body") + &section(&reference("header", "default", "h"))
+    };
+    let parts = [
+        Part("h", "header", "header1.xml", line("Current")),
+        Part("u", "header", "header2.xml", line("Unseen")),
+    ];
+    let fallback = format!(
+        r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice Requires="wps">{}</mc:Choice><mc:Fallback>{unread}</mc:Fallback></mc:AlternateContent>"#,
+        line("Choice")
+    );
+    let ignorable = format!(
+        r#"<x:gone xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:x="urn:example:newer" mc:Ignorable="x">{unread}</x:gone>"#
+    );
+    let boxed = paragraph(&anchored(
+        0,
+        (0, 3000),
+        (6000, 1000),
+        &format!(
+            r#"<wps:wsp><wps:spPr/><wps:txbx><w:txbxContent>{unread}</w:txbxContent></wps:txbx><wps:bodyPr/></wps:wsp>"#
+        ),
+    ));
+    for skipped in [fallback, ignorable, boxed] {
+        let extraction = read_parts(&body(&skipped), &parts);
+        assert!(extraction.source_text.starts_with("Current\n"));
+        assert!(!extraction.source_text.contains("Unseen"));
+    }
+}
+
+#[test]
+fn a_header_that_leaves_no_room_does_not_move_the_body() {
+    let body = line("Ada Lovelace") + &section(&reference("header", "default", "h"));
+    let row = |properties: &str| {
+        format!(
+            r#"<w:tbl><w:tblPr>{properties}</w:tblPr><w:tr><w:trPr><w:trHeight w:val="15200" w:hRule="exact"/></w:trPr><w:tc>{}</w:tc></w:tr></w:tbl>"#,
+            line("Sidebar")
+        )
+    };
+    let read = |header: String| read_parts(&body, &[Part("h", "header", "header1.xml", header)]);
+    let tall = read(row(""));
+    assert_eq!(tall.source_text, "Sidebar\nAda Lovelace");
+    assert_eq!(tall.hidden_text_removed, 0);
+    assert!(codes(&tall).contains(&HiddenTextLimit::UnplacedLine));
+
+    // What floats beside the text makes a header no taller, nor moves the text after it.
+    let frame = paragraph(&format!(
+        r#"<w:pPr><w:framePr w:x="200" w:y="200"/><w:spacing w:after="15200"/></w:pPr>{}"#,
+        run("", "Sidebar")
+    ));
+    for floating in [row(r#"<w:tblpPr w:tblpY="200"/>"#), frame] {
+        let extraction = read(floating + &line("Contact"));
+        assert_eq!(extraction.source_text, "Sidebar\nContact\nAda Lovelace");
+        assert_eq!(extraction.hidden_text_removed, 0);
+    }
+}

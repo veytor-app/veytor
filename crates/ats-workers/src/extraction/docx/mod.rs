@@ -262,12 +262,10 @@ fn sections<'a, 'input>(body: Node<'a, 'input>) -> (Vec<Section>, Vec<Sheet<'a>>
         section.start = section.top;
         section
     };
-    let (mut sections, mut sheets): (Vec<_>, Vec<_>) = body
-        .descendants()
-        // The properties a tracked change replaced are not those of any section.
-        .filter(|node| {
-            is_w(*node, "sectPr") && !node.ancestors().any(|node| is_w(node, "sectPrChange"))
-        })
+    let mut found = Vec::new();
+    section_properties(body, 0, &mut found);
+    let (mut sections, mut sheets): (Vec<_>, Vec<_>) = found
+        .into_iter()
         .map(|node| (read(node), Sheet::read(node)))
         .unzip();
     if sections.is_empty() {
@@ -275,6 +273,46 @@ fn sections<'a, 'input>(body: Node<'a, 'input>) -> (Vec<Section>, Vec<Sheet<'a>>
         sheets.push(Sheet::default());
     }
     (sections, sheets)
+}
+
+/// The section properties the body walk passes, in order: those that end a paragraph, and the
+/// last section's at the end of the body. What the walk skips, as an unread branch of alternate
+/// content or a text box, holds no section.
+fn section_properties<'a, 'input>(
+    node: Node<'a, 'input>,
+    depth: usize,
+    found: &mut Vec<Node<'a, 'input>>,
+) {
+    // The walk refuses a document nested deeper.
+    if depth > MAX_DEPTH {
+        return;
+    }
+    for node in elements(node) {
+        if is_w(node, "p") {
+            found.extend(child(node, "pPr").and_then(|properties| child(properties, "sectPr")));
+        } else if is_w(node, "sectPr") {
+            if depth == 0 {
+                found.push(node);
+            }
+        } else if is_w(node, "tr") {
+            for cell in cells(node) {
+                section_properties(cell, depth + 1, found);
+            }
+        } else {
+            section_properties(node, depth + 1, found);
+        }
+    }
+}
+
+/// Whether a paragraph is in a frame placed by coordinates.
+fn is_positioned_frame(paragraph: Node<'_, '_>) -> bool {
+    child(paragraph, "pPr")
+        .and_then(|properties| child(properties, "framePr"))
+        .is_some_and(|frame| {
+            ["x", "y", "xAlign", "yAlign"]
+                .iter()
+                .any(|name| value(frame, name).is_some())
+        })
 }
 
 /// The second pass: with every line and shape placed, judges what lies under and over each
@@ -1253,7 +1291,14 @@ impl Reader<'_> {
         if depth > MAX_DEPTH {
             return Err(ExtractError::Unreadable);
         }
+        // Where the text stood before the positioned frames of a header or footer.
+        let mut beside = None;
         for node in elements(node) {
+            if flow.part.is_some() && is_w(node, "p") && is_positioned_frame(node) {
+                beside.get_or_insert(flow.y);
+            } else if let Some(y) = beside.take() {
+                flow.y = y;
+            }
             if is_pattern(node) {
                 note(&mut self.unchecked, HiddenTextLimit::PictureBackground);
             }
@@ -1268,11 +1313,21 @@ impl Reader<'_> {
             } else if is_w(node, "tbl") {
                 let table = (self.table_style(node), 0);
                 let outer = self.table.replace(table);
+                let floating = flow.part.is_some()
+                    && child(node, "tblPr")
+                        .is_some_and(|properties| child(properties, "tblpPr").is_some());
+                let y = flow.y;
                 self.blocks(node, flow, cell, depth + 1)?;
+                if floating {
+                    flow.y = y;
+                }
                 self.table = outer;
             } else {
                 self.blocks(node, flow, cell, depth + 1)?;
             }
+        }
+        if let Some(y) = beside {
+            flow.y = y;
         }
         Ok(())
     }
@@ -1414,11 +1469,7 @@ impl Reader<'_> {
                 note(&mut self.unchecked, HiddenTextLimit::PictureBackground);
             }
             // A frame placed by coordinates is not where the flow puts it.
-            if child(properties, "framePr").is_some_and(|frame| {
-                ["x", "y", "xAlign", "yAlign"]
-                    .iter()
-                    .any(|name| value(frame, name).is_some())
-            }) {
+            if is_positioned_frame(node) {
                 note(&mut self.unchecked, HiddenTextLimit::UnplacedLine);
             }
         }

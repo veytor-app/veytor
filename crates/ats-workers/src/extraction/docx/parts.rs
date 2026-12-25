@@ -8,7 +8,7 @@ use roxmltree::Node;
 use super::compat::elements;
 use super::layout::{Flow, Rect, Section};
 use super::package::{Package, Relationship, part_of, target};
-use super::{ExtractError, Reader, child, is_on, is_w, parse, value};
+use super::{ExtractError, HiddenTextLimit, Reader, child, is_on, is_w, note, parse, value};
 
 /// The namespaces of `r:id`, transitional and strict.
 const RELATIONSHIPS: [&str; 2] = [
@@ -21,6 +21,9 @@ const TYPES: [&str; 3] = ["first", "default", "even"];
 const FIRST: usize = 0;
 const DEFAULT: usize = 1;
 const EVEN: usize = 2;
+
+/// The least height, in twips, a header may leave between it and the bottom margin.
+const MIN_BODY_ROOM: f64 = 1440.0;
 
 /// What a section says of its headers and footers.
 #[derive(Default)]
@@ -311,9 +314,19 @@ impl Reader<'_> {
         flow.unplaced = !part.placed;
         self.lay_out(document.root_element(), &mut flow)?;
         let height = flow.y - section.header;
-        let start = |section: Section| match section.overlapped {
-            true => section.top,
-            false => section.top.max(section.header + height),
+        // A header that leaves no room for the body does not move it: where Word puts the
+        // body then is not known.
+        let mut no_room = false;
+        let mut start = |section: Section| {
+            if section.overlapped {
+                return section.top;
+            }
+            let below = section.top.max(section.header + height);
+            if below > section.height - section.bottom - MIN_BODY_ROOM {
+                no_room = true;
+                return section.top;
+            }
+            below
         };
         for &(number, of) in &part.heads {
             let section = &mut self.sections[number];
@@ -323,7 +336,11 @@ impl Reader<'_> {
                 section.start = start(*section);
             }
         }
-        Ok(part.placed.then(|| start(self.sections[0])))
+        let first = part.placed.then(|| start(self.sections[0]));
+        if no_room {
+            note(&mut self.unchecked, HiddenTextLimit::UnplacedLine);
+        }
+        Ok(first)
     }
 
     /// Lays out a footer. A placed one ends at its distance above the bottom edge, so it is
