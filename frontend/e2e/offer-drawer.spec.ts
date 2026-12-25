@@ -59,10 +59,11 @@ function offer(status: Offer["status"]): Offer {
 }
 
 async function openDrawer(page: Page, status: Offer["status"]) {
-  const state: { reload: Reload; held: (() => void)[]; reads: number; failures: number } = {
+  const state: { reload: Reload; held: (() => void)[]; reads: number; unanswered: number; failures: number } = {
     reload: "current",
     held: [],
     reads: 0,
+    unanswered: 0,
     failures: 0,
   };
   const me: Schema["Me"] = {
@@ -91,9 +92,8 @@ async function openDrawer(page: Page, status: Offer["status"]) {
   await page.route("**/v1/me", (route) => route.fulfill({ json: me }));
   await page.route("**/readyz", (route) => route.fulfill({ json: { status: "ready", checks: [] } }));
   const fetch = pipelineFixture();
-  await installPipelineFixture(page, async (request) => {
-    if (!new URL(request.url).pathname.endsWith(`/applications/${ids.application}`)) return fetch(request);
-    state.reads += 1;
+  /** The application read, answered as the test's reload says. */
+  async function readApplication(request: Request) {
     if (state.reload === "held") await new Promise<void>((resolve) => state.held.push(resolve));
     if (state.reload === "failing") {
       state.failures += 1;
@@ -107,6 +107,16 @@ async function openDrawer(page: Page, status: Offer["status"]) {
       ...application,
       candidate: { id: ids.candidate, full_name: null, email: null, anonymized: true },
     });
+  }
+  await installPipelineFixture(page, async (request) => {
+    if (!new URL(request.url).pathname.endsWith(`/applications/${ids.application}`)) return fetch(request);
+    state.reads += 1;
+    state.unanswered += 1;
+    try {
+      return await readApplication(request);
+    } finally {
+      state.unanswered -= 1;
+    }
   });
   await page.route(`**/applications/${ids.application}/offers`, (route) =>
     // After an erasure the offers cannot be read again, so anything still shown comes from before it.
@@ -142,12 +152,18 @@ async function openDrawer(page: Page, status: Offer["status"]) {
   async function failReload(start: () => unknown) {
     const before = state.failures;
     await start();
-    // The clock moves for the retry delays only: the next poll starts the read again and hides the error.
+    // The clock moves for the retry delays only, and stands while a read waits for its answer:
+    // the next poll starts the read again and hides the error.
     await expect
-      .poll(async () => {
-        if (state.failures - before < failedReadAttempts) await page.clock.fastForward(1_000);
-        return state.failures - before;
-      })
+      .poll(
+        async () => {
+          if (state.failures - before < failedReadAttempts && state.unanswered === 0) {
+            await page.clock.fastForward(1_000);
+          }
+          return state.failures - before;
+        },
+        { intervals: [100] },
+      )
       .toBeGreaterThanOrEqual(failedReadAttempts);
     await expect(page.getByTestId("pipeline-application-error")).toBeVisible();
   }
