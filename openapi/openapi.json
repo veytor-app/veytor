@@ -37387,6 +37387,16 @@
             },
             "description": "The user with the new memberships."
           },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed Request: a query parameter has the wrong value."
+          },
           "401": {
             "content": {
               "application/problem+json": {

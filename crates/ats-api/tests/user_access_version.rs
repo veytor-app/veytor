@@ -4,6 +4,7 @@
 mod common;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use ats_core::auth::OrgRole;
 use ats_core::auth::permissions::BusinessUnitRole;
@@ -370,4 +371,88 @@ async fn a_refused_write_logs_no_change_event() {
     assert_problem(&patched, 409, "user-access-changed");
     let logged = logs.contents();
     assert!(!logged.contains("team.user."), "{logged}");
+}
+
+#[tokio::test]
+async fn a_stale_write_is_refused_before_the_set_is_validated() {
+    let t = team().await;
+    testing::set_business_unit_state(&t.app.pool, t.second_unit, true, false).await;
+    let set = t.one(t.second_unit, "recruiter");
+    let unversioned = t.put(&t.admin_token, t.member, None, set.clone()).await;
+    assert_eq!(error_codes(&unversioned), ["memberships.archived_unit"]);
+
+    let stale = "0".repeat(64);
+    let response = t.put(&t.admin_token, t.member, Some(&stale), set).await;
+    assert_problem(&response, 409, "user-access-changed");
+}
+
+/// The refusal comes after the credential check, so the use of the credential is recorded
+/// (spec §7.1 step 4).
+#[tokio::test]
+async fn a_refused_write_still_records_the_use_of_the_credential() {
+    let t = team().await;
+    let key = common::call(
+        &t.app.router,
+        "POST",
+        "/v1/api-keys",
+        &t.acme.owner_token,
+        Some(json!({ "name": "CI", "grant": { "role": "admin" } })),
+    )
+    .await;
+    assert_eq!(key.status, 201, "{}", key.text);
+    let key = key.json()["key"].as_str().expect("a key").to_owned();
+    let stale = "0".repeat(64);
+    let writes = [
+        (
+            "PUT",
+            format!(
+                "/v1/users/{}/memberships?expected_access_version={stale}",
+                t.member
+            ),
+            json!([]),
+        ),
+        (
+            "PATCH",
+            format!("/v1/users/{}", t.member),
+            json!({ "expected_access_version": stale }),
+        ),
+    ];
+
+    for (step, (method, uri, body)) in (1..).zip(writes) {
+        // Far enough apart for each extension to be due.
+        t.app
+            .clock
+            .set(common::start_time() + Duration::from_secs(600 * step));
+        let sessions = testing::snapshot(&t.app.pool, "sessions").await;
+        let response = common::call(
+            &t.app.router,
+            method,
+            &uri,
+            &t.admin_token,
+            Some(body.clone()),
+        )
+        .await;
+        assert_problem(&response, 409, "user-access-changed");
+        assert_ne!(
+            testing::snapshot(&t.app.pool, "sessions").await,
+            sessions,
+            "{method}: the session's activity"
+        );
+
+        let keys = testing::snapshot(&t.app.pool, "api_keys").await;
+        let request = axum::http::Request::builder()
+            .method(method)
+            .uri(&uri)
+            .header("authorization", format!("Bearer {key}"))
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(body.to_string()))
+            .expect("a request");
+        let response = common::send(&t.app.router, request).await;
+        assert_problem(&response, 409, "user-access-changed");
+        assert_ne!(
+            testing::snapshot(&t.app.pool, "api_keys").await,
+            keys,
+            "{method}: the key's last use"
+        );
+    }
 }
