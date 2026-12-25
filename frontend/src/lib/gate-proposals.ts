@@ -34,6 +34,18 @@ export function gateProposalsQueryOptions(client: ApiClient = apiClient) {
 }
 
 /**
+ * The proposals that the server holds as expired, by its own clock. The first page is enough: it is
+ * newest first and every proposal lives equally long. Nobody asks for this read.
+ */
+export async function expiredGateProposalIds(client: ApiClient = apiClient): Promise<Set<string>> {
+  const page = await client.GET("/v1/me/gate-proposals", {
+    params: { query: { status: "expired" } },
+    headers: { "X-Talvoro-Background": "1" },
+  });
+  return new Set(page.items.map((item) => item.id));
+}
+
+/**
  * The subject of a proposal, by gate: the one place that knows what `subject_id` names. A gate that
  * is not listed shows without a subject name.
  */

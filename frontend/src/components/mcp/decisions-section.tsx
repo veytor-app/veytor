@@ -14,6 +14,7 @@ import { refreshActive } from "@/lib/background-reads";
 import {
   cancelGateProposal,
   confirmGateProposal,
+  expiredGateProposalIds,
   GATE_PROPOSALS_QUERY_KEY,
   GATE_SUBJECTS,
   type GateProposal,
@@ -69,6 +70,7 @@ function useRefusalText() {
 /** "Decisions waiting for you" (spec §9 S5 item 6). */
 export function DecisionsSection() {
   const { t } = useTranslation();
+  const refusalText = useRefusalText();
   const queryClient = useQueryClient();
   const proposals = useInfiniteQuery(gateProposalsQueryOptions());
   const [notices, setNotices] = useState<Notice[]>([]);
@@ -93,28 +95,41 @@ export function DecisionsSection() {
     [],
   );
 
-  // A row that left the list without this view deciding it. The list does not say why.
+  // A row that left the list without this view deciding it. The list does not say why, and this
+  // computer's clock cannot: the server says whether it expired.
   useEffect(() => {
     if (!proposals.data) return;
     const current = proposals.data.pages.flatMap((page) => page.items);
-    for (const gone of leftProposals(shown.current, current, proposals.hasNextPage)) {
-      if (decided.current.has(gone.id)) continue;
-      const text = t("settings.mcp.decisions.left", {
-        proposal: t(`settings.mcp.decisions.proposal.${gone.decision === "reject" ? "reject" : "approve"}`, {
-          name: subjectName(queryClient, gone),
-        }),
-      });
-      setNotices((notices) =>
-        notices.some((notice) => notice.id === gone.id && notice.explains)
-          ? notices
-          : [
-              ...notices.filter((notice) => notice.id !== gone.id),
-              { id: gone.id, text, problem: false, explains: true },
-            ],
-      );
-    }
+    const gone = leftProposals(shown.current, current, proposals.hasNextPage)
+      .filter((item) => !decided.current.has(item.id))
+      // The name is read now: the cache may drop it while the server answers.
+      .map((proposal) => ({ proposal, name: subjectName(queryClient, proposal) }));
     shown.current = current;
-  }, [proposals.data, proposals.hasNextPage, queryClient, t]);
+    if (gone.length === 0) return;
+    void expiredGateProposalIds()
+      .catch(() => new Set<string>())
+      .then((expired) => {
+        setNotices((notices) =>
+          gone.reduce((result, { proposal, name }) => {
+            const { id } = proposal;
+            // This view may have decided it, or said why, while the server answered.
+            if (decided.current.has(id) || result.some((notice) => notice.id === id && notice.explains)) return result;
+            const problem = expired.has(id);
+            const text = problem
+              ? refusalText("expired", proposal, name)
+              : t("settings.mcp.decisions.left", {
+                  proposal: t(
+                    `settings.mcp.decisions.proposal.${proposal.decision === "reject" ? "reject" : "approve"}`,
+                    {
+                      name,
+                    },
+                  ),
+                });
+            return [...result.filter((notice) => notice.id !== id), { id, text, problem, explains: true }];
+          }, notices),
+        );
+      });
+  }, [proposals.data, proposals.hasNextPage, queryClient, refusalText, t]);
 
   // Reads again when a proposal on screen expires. Nobody asked for this read, so it must not
   // extend the session. Its failure shows with the query.
