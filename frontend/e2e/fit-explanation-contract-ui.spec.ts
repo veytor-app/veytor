@@ -297,3 +297,37 @@ scenario("keeps a cited resume open while the board reads the application again"
   await expect(page.getByTestId("pipeline-application-loading")).toHaveCount(0);
   await expectCited(page, first);
 });
+
+const newParse = "30000000-0000-4000-8000-000000000001";
+
+for (const [change, parseId] of [
+  ["another parse", newParse],
+  ["no parse", null],
+] as const) {
+  scenario(`keeps the mark on the cited text when the fit moves to ${change}`, async ({ page, appLocale }) => {
+    await page.clock.install();
+    let moved = false;
+    await openDrawer(page, appLocale, () =>
+      moved
+        ? { ...fitWith({ ...explanation, status: "pending", items: [] }), resume_parse_id: parseId }
+        : fitWith(explanation),
+    );
+    // Other text at the same offsets.
+    await page.route(
+      (url) => url.pathname.endsWith(`/resume-parses/${newParse}`),
+      (route) =>
+        route.fulfill({ json: { ...parse, id: newParse, source_text: sourceText.replaceAll("Rust", "Java") } }),
+    );
+    await page.getByTestId(`fit-explanation-cite-${skill(1)}`).click();
+    await expectCited(page, first);
+
+    moved = true;
+    await expect
+      .poll(async () => {
+        await page.clock.runFor(5_000);
+        return page.getByTestId("fit-explanation-pending").count();
+      })
+      .toBe(1);
+    await expectCited(page, first);
+  });
+}

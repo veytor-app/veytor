@@ -40,7 +40,8 @@ export function FitExplanation({
   explanation: Explanation;
 }) {
   const { t } = useTranslation();
-  const [cited, setCited] = useState<CitationSpan | null>(null);
+  // The offsets hold only in the parse they were cited from: a new scoring parse must not move under them.
+  const [cited, setCited] = useState<{ parseId: string; span: CitationSpan } | null>(null);
   const [open, setOpen] = useState(false);
   const tag = useRef<HTMLButtonElement | null>(null);
   const names = new Map(fit.criteria.map((criterion) => [criterion.criterion_id, criterion.name]));
@@ -75,7 +76,7 @@ export function FitExplanation({
                   {group.map((item) => {
                     const Icon = POLARITY_ICONS[item.polarity];
                     const name = names.get(item.criterion_id);
-                    const span = parseId === null ? null : spanOf(item);
+                    const span = spanOf(item);
                     const key = `${dimension}-${item.criterion_id}`;
                     return (
                       <li key={key} className="space-y-1.5 py-2 text-sm" data-testid={`fit-explanation-item-${key}`}>
@@ -95,7 +96,7 @@ export function FitExplanation({
                             {item.statement}
                           </p>
                         )}
-                        {span ? (
+                        {span && parseId !== null ? (
                           <Button
                             size="sm"
                             variant="outline"
@@ -107,7 +108,7 @@ export function FitExplanation({
                             })}
                             onClick={(event) => {
                               tag.current = event.currentTarget;
-                              setCited(span);
+                              setCited({ parseId, span });
                               setOpen(true);
                             }}
                             data-testid={`fit-explanation-cite-${key}`}
@@ -135,12 +136,12 @@ export function FitExplanation({
           ) : null}
         </div>
       )}
-      {parseId !== null && cited ? (
+      {cited ? (
         <ResumeViewer
           unit={unit}
           candidateId={candidateId}
-          parseId={parseId}
-          citation={cited}
+          parseId={cited.parseId}
+          citation={cited.span}
           returnFocus={tag}
           open={open}
           onOpenChange={setOpen}
