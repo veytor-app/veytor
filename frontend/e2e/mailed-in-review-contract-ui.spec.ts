@@ -194,6 +194,18 @@ scenario("the reject dialog gives focus back to the Reject button", async ({ pag
   await expect(reject).toBeFocused();
 });
 
+scenario("a masked sender domain leaves no separator behind", async ({ page, appLocale }) => {
+  await candidatePage(page, []);
+  await documents(page, [
+    { ...pending, sender_authentication: { dmarc: "pass", authserv_id: "mx.example.test", header_from_domain: null } },
+  ]);
+  await page.goto(`/candidates/${ids.candidate}`);
+  await localize(page, appLocale);
+  await expect(page.getByTestId(`${review}-sender`).locator("dd")).toHaveText(
+    `${translate(appLocale, "candidates.documentReview.authenticated")} mx.example.test`,
+  );
+});
+
 // A rejected document leaves the list; an accepted one stays.
 for (const [decision, after] of [
   ["accept", [{ ...pending, review_status: "accepted" as const }]],
