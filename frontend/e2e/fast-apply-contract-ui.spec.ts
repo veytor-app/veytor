@@ -15,6 +15,7 @@ import {
 } from "./support/fast-apply";
 import { chooseLocale } from "./support/locale";
 import { translate } from "./support/locale-bundles";
+import { actOffline } from "./support/offline";
 import { installPipelineFixture, pipelineFixtureIds as pipeline, pipelineFixture } from "./support/pipeline";
 
 const scenario = test.extend<AppOptions>({
@@ -168,6 +169,13 @@ scenario("shows the new consent state in the portal after a confirmation", async
   await page.goto(`/privacy/${ids.organizationSlug}`);
   const card = page.getByTestId("consent-card-ai_scoring");
   await expect(card).toHaveAttribute("data-status", "none");
+  const confirmSubmission = () => page.getByTestId(`submission-confirm-${ids.submission}`).click();
+  await actOffline(
+    page,
+    confirmSubmission,
+    page.getByTestId("submission-error"),
+    translate(appLocale, "errors.notSent"),
+  );
   await page.getByTestId(`submission-confirm-${ids.submission}`).click();
   await expect(page.getByTestId("confirmation-consent-granted")).toBeVisible();
   await expect(card).toHaveAttribute("data-status", "active");
@@ -347,6 +355,19 @@ scenario(
     expect(sent).toBe(1);
   },
 );
+
+scenario("keeps a lost submission unknown through an offline attempt", async ({ page, appLocale }) => {
+  await openForm(page, appLocale);
+  await fill(page);
+  await page.getByTestId("apply-email").fill("candidate@example.test");
+  await page.route("**/applications", (route) => route.abort("connectionreset"), { times: 1 });
+  const submit = () => page.getByTestId("apply-submit").click();
+  const error = page.getByTestId("apply-error");
+  const unknown = translate(appLocale, "jobs.fastApply.errors.unknownOutcome");
+  await submit();
+  await expect(error).toHaveText(unknown);
+  await actOffline(page, submit, error, unknown);
+});
 
 for (const written of ["2024", "true", "1e5", "12345678901234567890"]) {
   scenario(`sends the attribution as the link writes it: ${written}`, async ({ page }) => {

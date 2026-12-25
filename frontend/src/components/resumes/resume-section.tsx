@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { isApiError } from "@/lib/api-client";
 import { isCandidateWriteOutcomeUnknown } from "@/lib/candidates";
 import { candidateDocumentsQueryOptions } from "@/lib/fast-apply";
+import { onlineWrites } from "@/lib/not-sent";
 import { pipelineKey } from "@/lib/pipeline/api";
 import {
   parseAgainMutation,
@@ -70,8 +71,9 @@ export function ResumeSection({
       client.invalidateQueries({ queryKey: resumeKey(unit, candidateId) }),
       client.invalidateQueries({ queryKey: pipelineKey(unit) }),
     ]);
+  const [write] = useState(() => onlineWrites(isCandidateWriteOutcomeUnknown));
   const upload = useMutation({
-    ...uploadResumeMutation(unit, candidateId, applicationId),
+    ...uploadResumeMutation(unit, candidateId, applicationId, write),
     onSuccess: refresh,
     onError: (error) => (isCandidateWriteOutcomeUnknown(error) ? refresh() : undefined),
   });
