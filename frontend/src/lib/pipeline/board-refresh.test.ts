@@ -2,6 +2,9 @@ import { QueryClient, QueryObserver } from "@tanstack/react-query";
 
 import { afterEach, expect, it, vi } from "vitest";
 
+import { apiClient } from "@/lib/api-client";
+import { applicationOffersQuery } from "@/lib/offers/api";
+
 import { pipelineKey } from "./api";
 import { createBoardRefresh, HUNG_REFRESH_POLLS } from "./board-refresh";
 import type { LiveEvent } from "./live";
@@ -125,3 +128,23 @@ it("queues one more read for a stream error during a refresh, without restarting
   await done;
   expect(board.started()).toBe(2);
 });
+
+it.each(["applications_moved", "candidates_changed", "resync"])(
+  "reads an open application's offers again as a background read on %s",
+  async (kind) => {
+    const get = vi.spyOn(apiClient, "GET").mockResolvedValue({ items: [] } as never);
+    const client = new QueryClient();
+    clients.push(client);
+    const observer = new QueryObserver(client, applicationOffersQuery("unit", "a"));
+    observer.subscribe(() => {});
+    await vi.waitFor(() => expect(client.isFetching()).toBe(0));
+    get.mockClear();
+
+    const reads = createBoardRefresh({ onRead: vi.fn(), onFailed: vi.fn(), onDenied: vi.fn() });
+    await reads.refresh({ client, unit: "unit", job: "job" }, kind === "resync" ? undefined : { ...moved, kind });
+
+    await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(1));
+    expect(get.mock.calls[0]?.[1]).toMatchObject({ headers: { "X-Talvoro-Background": "1" } });
+    get.mockRestore();
+  },
+);

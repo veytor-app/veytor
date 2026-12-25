@@ -1418,6 +1418,7 @@
     },
     "error": {
       "generic": "The pipeline request failed. Please try again.",
+      "offerLive": "Nothing was moved: a live offer holds an application in this move. Withdraw the offer first, then move again.",
       "stageConflict": "Someone moved an application before your change. The move was canceled.",
       "pipelineConflict": "The stage change conflicts with the current pipeline.",
       "refreshBoard": "The board could not refresh. Retry before moving more applications.",
@@ -3379,7 +3380,7 @@
         "skipped": "The receipt was not sent."
       },
       "sharedEarlier": "Shared by link.",
-      "contactChanged": "The candidate's contact changed after the approval. A link made before that change no longer works. If you have not resent or shared the offer since the change, do it now."
+      "contactChanged": "The candidate's contact changed after the approval. A link made before that change no longer works. If nobody has resent or shared the offer since the change, do it now."
     },
     "answer": {
       "signedBy": "Signed by",

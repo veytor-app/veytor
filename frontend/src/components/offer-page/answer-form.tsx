@@ -102,6 +102,8 @@ export function AnswerForm({
         onProblem("rateLimited");
       } else if (isApiError(error) && status === 422 && error.errors?.some((f) => f.pointer === "/signature_name")) {
         setNameRefused(true);
+        // The refused name says nothing about an earlier answer that may be recorded.
+        if (unconfirmed.current) onProblem("unconfirmed");
       } else if (status === 0 && offline.current) {
         onProblem(offline.current);
       } else {

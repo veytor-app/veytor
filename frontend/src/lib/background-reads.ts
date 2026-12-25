@@ -1,4 +1,10 @@
-import { isCancelledError, type Query, type QueryClient, type QueryKey } from "@tanstack/react-query";
+import {
+  type FetchQueryOptions,
+  isCancelledError,
+  type Query,
+  type QueryClient,
+  type QueryKey,
+} from "@tanstack/react-query";
 
 // TanStack stores this object by identity for one fetch, including its retries
 // and every page of an infinite refetch. A user fetch gets its own metadata.
@@ -6,6 +12,18 @@ const automatic = Object.freeze({});
 const nextPage = { fetchMore: { direction: "forward" as const } };
 
 export const liveReads = { refetchOnWindowFocus: backgroundRefetch, refetchOnReconnect: backgroundRefetch };
+
+/**
+ * Starts a marked read ahead of an observer that the app itself mounts again; the observer joins
+ * the read in flight instead of starting an unmarked one.
+ */
+export function startBackgroundRead<T, E, D, K extends QueryKey>(
+  client: QueryClient,
+  options: FetchQueryOptions<T, E, D, K>,
+) {
+  const query = client.getQueryCache().build(client, client.defaultQueryOptions(options));
+  void query.fetch(undefined, { meta: automatic }).catch(() => undefined);
+}
 
 export function loadVisiblePage(client: QueryClient, queryKey: QueryKey) {
   const query = client.getQueryCache().find({ queryKey, exact: true });

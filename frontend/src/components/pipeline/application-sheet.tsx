@@ -12,7 +12,7 @@ import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { hasUnitPermission, useMe } from "@/lib/access";
 import { isApiError } from "@/lib/api-client";
-import { refreshActive } from "@/lib/background-reads";
+import { refreshActive, startBackgroundRead } from "@/lib/background-reads";
 import { applicationOffersQuery } from "@/lib/offers/api";
 import { applicationQuery, pipelineKey, stagesQuery } from "@/lib/pipeline/api";
 import { scorecardsQuery } from "@/lib/pipeline/scorecards";
@@ -139,8 +139,12 @@ function ApplicationDetails({ unit, job, id }: { unit: string; job: string; id: 
     if (lost || (erased && !wiped)) {
       client.removeQueries({ queryKey: applicationOffersQuery(unit, id).queryKey });
     }
+    // The section mounts again below: that read is the app's, not the user's.
+    if (erased && !wiped && !lost && confirmed && hasUnitPermission(me, unit, "offers.read")) {
+      startBackgroundRead(client, applicationOffersQuery(unit, id));
+    }
     if (erased) setWiped(true);
-  }, [client, unit, id, lost, erased, wiped]);
+  }, [client, me, unit, id, lost, erased, wiped, confirmed]);
   // A reload of the same application must not unmount the offer section: it would close its
   // dialogs and lose what was typed, and a share link that is shown only once.
   const offers = confirmed && !lost && (!erased || wiped);

@@ -149,3 +149,12 @@ describe("letter preview", () => {
     ]);
   });
 });
+
+describe("an action without a response", () => {
+  const unanswered = new ApiError({ type: "about:blank", title: "Network request failed", status: 0 });
+
+  it("says for a send, resend or share that the outcome is not known", () => {
+    expect(offerErrorKey(unanswered, { unanswered: true })).toBe("offers.errors.outcomeUnknown");
+    expect(offerErrorKey(unanswered)).toBe("offers.errors.generic");
+  });
+});

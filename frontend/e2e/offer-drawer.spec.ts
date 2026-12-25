@@ -58,6 +58,8 @@ function offer(status: Offer["status"]): Offer {
 
 async function openDrawer(page: Page, status: Offer["status"]) {
   const state: { reload: Reload; held: (() => void)[]; reads: number } = { reload: "current", held: [], reads: 0 };
+  // What the API answers for the offer now, and whether each read of it was marked as background.
+  const server = { status, offerReads: [] as boolean[] };
   const me: Schema["Me"] = {
     business_units: [
       {
@@ -98,12 +100,13 @@ async function openDrawer(page: Page, status: Offer["status"]) {
       candidate: { id: ids.candidate, full_name: null, email: null, anonymized: true },
     });
   });
-  await page.route(`**/applications/${ids.application}/offers`, (route) =>
+  await page.route(`**/applications/${ids.application}/offers`, (route) => {
+    server.offerReads.push(route.request().headers()["x-talvoro-background"] === "1");
     // After an erasure the offers cannot be read again, so anything still shown comes from before it.
-    state.reload === "erased"
+    return state.reload === "erased"
       ? route.fulfill({ status: 500, json: { status: 500 } })
-      : route.fulfill({ json: { items: [offer(status)] } }),
-  );
+      : route.fulfill({ json: { items: [offer(server.status)] } });
+  });
   await page.route(`**/offers/${offerId}/share`, (route) => route.fulfill({ json: { url: link } }));
   await page.clock.install();
   await page.goto(`/jobs/${ids.job}/pipeline?application=${ids.application}`);
@@ -146,7 +149,7 @@ async function openDrawer(page: Page, status: Offer["status"]) {
     await check();
   }
 
-  return { poll, surviveReload };
+  return { poll, surviveReload, server };
 }
 
 test("a reload of the application keeps the confirm dialog", async ({ page }) => {
@@ -171,6 +174,17 @@ test("a reload of the application keeps the share link", async ({ page }) => {
   await drawer.surviveReload(() => expect(page.getByTestId("offer-share-url")).toHaveValue(link));
 });
 
+test("a live refresh reads the offer again and keeps the confirm dialog", async ({ page }) => {
+  const drawer = await openDrawer(page, "sent_to_candidate");
+  await page.getByTestId("offer-withdraw").click();
+  drawer.server.status = "accepted";
+  drawer.server.offerReads = [];
+  await drawer.poll("current");
+  await expect(page.getByTestId("offer-status")).toHaveAttribute("data-status", "accepted");
+  await expect(page.getByTestId("offer-confirm")).toBeVisible();
+  expect(drawer.server.offerReads).not.toContain(false);
+});
+
 test("the offer is not shown while the application cannot be read again", async ({ page }) => {
   const drawer = await openDrawer(page, "sent_to_candidate");
   // The candidate may have been erased since the last read, so the letter must not stay up.
@@ -192,9 +206,11 @@ for (const reload of ["erased", "gone"] as const) {
     await page.getByTestId("offer-share").click();
     await page.getByTestId("offer-confirm-submit").click();
     await expect(page.getByTestId("offer-share-url")).toHaveValue(link);
+    drawer.server.offerReads = [];
     await drawer.poll(reload);
     await expect(page.getByTestId("offer-share-dialog")).toHaveCount(0);
     await expect(page.getByTestId("offer-summary")).toHaveCount(0);
+    expect(drawer.server.offerReads).not.toContain(false);
   });
 
   test(`a reload that finds the candidate ${reload} closes the editor and drops the offer`, async ({ page }) => {
