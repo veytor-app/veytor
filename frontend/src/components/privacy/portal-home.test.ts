@@ -43,7 +43,7 @@ describe.each(["en-US", "pt-BR"] as const)("phone session home in %s", (locale) 
         createElement(
           I18nextProvider,
           { i18n },
-          createElement(PortalHome, { organizationSlug: "north", me, onErased: () => {} }),
+          createElement(PortalHome, { organizationSlug: "north", me, readAt: 0, onErased: () => {} }),
         ),
       ),
     );

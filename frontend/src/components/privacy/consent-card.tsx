@@ -44,7 +44,8 @@ const decisionWrites = (): Record<ConsentDecisionAction, ReturnType<typeof onlin
  * One consent purpose in the portal (spec §7.4, §9 S4 AC 2): its notice, its status, and one
  * action. Granting sends the version and hash of the notice shown here; withdrawing is one click
  * too, with no reason asked. A notice that changed since the page loaded is reloaded, and the
- * candidate grants again after reading it.
+ * candidate grants again after reading it. After a decision whose answer was lost, the overview is
+ * read again and no decision is offered until that read arrives.
  */
 export function ConsentCard({
   organizationSlug,
@@ -53,6 +54,7 @@ export function ConsentCard({
   notice,
   noticeLocale,
   sessionReference,
+  readAt,
   phone,
 }: {
   organizationSlug: string;
@@ -61,6 +63,8 @@ export function ConsentCard({
   notice: PortalNotice;
   noticeLocale: string;
   sessionReference: string;
+  /** When the overview that gives `state` was read. */
+  readAt: number;
   phone?: { canGrant: boolean };
 }) {
   const { t } = useTranslation();
@@ -71,6 +75,9 @@ export function ConsentCard({
   // A decision whose answer was lost stays unknown, whatever a later offline attempt does,
   // until a decision succeeds: that settles the state of the consent.
   const [writes, setWrites] = useState(decisionWrites);
+  // The read that was on screen when an answer was lost: a decision needs a newer one.
+  const [lostRead, setLostRead] = useState<number | null>(null);
+  const unread = lostRead !== null && readAt <= lostRead;
   const mutation = useMutation({
     mutationFn: (action: ConsentDecisionAction) =>
       writes[action](() => decideConsent(purpose, action, notice, sessionReference)),
@@ -121,6 +128,14 @@ export function ConsentCard({
         leavePortal(isPortalSessionChanged(error) ? "session-changed" : "session-ended");
         return;
       }
+      // The decision may be saved, and another session may have changed it since.
+      if (isCandidateWriteOutcomeUnknown(error)) {
+        setLostRead(readAt);
+        void (phone
+          ? refreshPhoneOverview(queryClient)
+          : queryClient.invalidateQueries({ queryKey: PORTAL_ME_QUERY_KEY }));
+        return;
+      }
       // A changed notice: the overview loads again, with the current notice.
       if (isNoticeChanged(error) || (phone && action === "grant")) {
         void queryClient.invalidateQueries({ queryKey: PORTAL_ME_QUERY_KEY });
@@ -129,7 +144,7 @@ export function ConsentCard({
     // A withdrawal hides the evaluations, also when its reply was lost. A reset, not an
     // invalidation: what was on screen goes at once, even when the next read fails.
     onSettled: (_result, error) => {
-      if (!isSignedOutOfPortal(error) && !isPortalSessionChanged(error)) {
+      if (!isNotSent(error) && !isSignedOutOfPortal(error) && !isPortalSessionChanged(error)) {
         void queryClient.resetQueries({ queryKey: PORTAL_APPLICATIONS_QUERY_KEY });
       }
     },
@@ -234,7 +249,7 @@ export function ConsentCard({
           <Button
             variant={active ? "outline" : "default"}
             data-testid={`consent-${action}-${purpose}`}
-            disabled={mutation.isPending}
+            disabled={mutation.isPending || unread}
             onClick={() => mutation.mutate(action)}
             aria-describedby={`consent-${purpose}-title`}
           >

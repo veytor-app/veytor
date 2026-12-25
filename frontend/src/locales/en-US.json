@@ -3133,7 +3133,7 @@
         "expired": "Expired",
         "none": "Not granted"
       },
-      "unconfirmed": "We could not confirm your decision. It may already be saved. Try again."
+      "unconfirmed": "We could not confirm your decision. It may already be saved. Check the status shown here before you choose again."
     },
     "purposes": {
       "ai_scoring": {

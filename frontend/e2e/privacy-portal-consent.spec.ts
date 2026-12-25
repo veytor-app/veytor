@@ -305,6 +305,8 @@ test.describe("Privacy portal consent", () => {
     const consentError = page.getByTestId("consent-error-ai_scoring");
     await lostWithdraw();
     await expect(consentError).toContainText(app.t("privacy.consents.unconfirmed"));
+    // The overview is read again before a decision is offered.
+    await expect(aiCard.getByTestId("consent-withdraw-ai_scoring")).toBeEnabled();
     await actOffline(page, lostWithdraw, consentError, app.t("privacy.consents.unconfirmed"));
     // A decision that succeeds settles it: the next offline withdrawal was never sent.
     app.monitor.expectFailedRequest(consentUrl);
