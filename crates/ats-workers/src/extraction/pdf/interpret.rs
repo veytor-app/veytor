@@ -48,6 +48,8 @@ pub(super) struct Glyph {
     pub(super) disagrees: bool,
     /// Its paint is not read, so contrast is not judged.
     pub(super) unread: bool,
+    /// Its place is not known, so no rule that needs one hides it.
+    pub(super) unplaced: bool,
     pub(super) limits: Vec<HiddenTextLimit>,
 }
 
@@ -173,17 +175,21 @@ struct State {
 struct TextMatrices {
     text: Matrix,
     line: Matrix,
+    /// Text was placed with an unknown advance since the line matrix was last set.
+    adrift: bool,
 }
 
 impl TextMatrices {
     const IDENTITY: Self = Self {
         text: Matrix::IDENTITY,
         line: Matrix::IDENTITY,
+        adrift: false,
     };
 
     fn next_line(&mut self, x: f64, y: f64) {
         self.line = Matrix::translation(x, y).then(self.line);
         self.text = self.line;
+        self.adrift = false;
     }
 }
 
@@ -455,7 +461,14 @@ impl<'a> Reader<'a> {
             let subtype = self.get(annotation, b"Subtype").and_then(name);
             let Some(stream) = normal else {
                 // A viewer may draw it itself, over what the page holds.
-                let quiet = matches!(subtype, Some(b"Link" | b"Popup" | b"Text" | b"Widget"));
+                // A form field is drawn only when it has a background to paint.
+                let quiet = match subtype {
+                    Some(b"Link" | b"Popup" | b"Text") => true,
+                    Some(b"Widget") => self
+                        .dictionary(annotation, b"MK")
+                        .is_none_or(|looks| !looks.has(b"BG")),
+                    _ => false,
+                };
                 let area = Path::of_quad(Matrix::IDENTITY.quad(left, bottom, right, top));
                 if !quiet
                     && flags & (HIDDEN | NO_VIEW) == 0
@@ -492,6 +505,13 @@ impl<'a> Reader<'a> {
             }
         }
         Ok(())
+    }
+
+    /// Whether an image is a stencil mask, whose unpainted samples show what is under it.
+    fn is_stencil(&self, image: &'a Dictionary) -> bool {
+        [b"ImageMask".as_slice(), b"IM"]
+            .into_iter()
+            .any(|key| matches!(self.get(image, key), Some(Object::Boolean(true))))
     }
 
     /// Draws a form `XObject`: its matrix, its box as a clipping path, its own resources.
@@ -926,7 +946,11 @@ impl<'a> Reader<'a> {
                 // An inline image.
                 "BI" => {
                     let area = Path::of_quad(state.ctm.quad(0.0, 0.0, 1.0, 1.0));
-                    self.fill(area, &state, (None, state.fill_alpha), false, false)?;
+                    let stencil = operands
+                        .first()
+                        .and_then(|image| image.as_stream().ok())
+                        .is_some_and(|image| self.is_stencil(&image.dict));
+                    self.fill(area, &state, (None, state.fill_alpha), stencil, false)?;
                 }
                 "Do" => {
                     let object = operands
@@ -948,7 +972,9 @@ impl<'a> Reader<'a> {
                             let off = stream.dict.get(b"OC").is_ok_and(|oc| self.is_off(oc));
                             if !off {
                                 let area = Path::of_quad(state.ctm.quad(0.0, 0.0, 1.0, 1.0));
-                                let masked = stream.dict.has(b"SMask") || stream.dict.has(b"Mask");
+                                let masked = stream.dict.has(b"SMask")
+                                    || stream.dict.has(b"Mask")
+                                    || self.is_stencil(&stream.dict);
                                 self.fill(area, &state, (None, state.fill_alpha), masked, false)?;
                             }
                         }
@@ -1008,6 +1034,7 @@ impl<'a> Reader<'a> {
                     if let Ok(matrix) = <[f64; 6]>::try_from(values) {
                         matrices.line = Matrix(matrix);
                         matrices.text = matrices.line;
+                        matrices.adrift = false;
                     }
                 }
                 "T*" => matrices.next_line(0.0, -state.leading),
@@ -1071,6 +1098,8 @@ impl<'a> Reader<'a> {
             };
             let advance = width + (state.character_spacing + word) * scale;
             matrices.text = Matrix::translation(advance, 0.0).then(matrices.text);
+            let unplaced = shape.unplaced || matrices.adrift;
+            matrices.adrift |= shape.unplaced;
 
             let count = shape.text.chars().count();
             if count == 0 {
@@ -1122,6 +1151,10 @@ impl<'a> Reader<'a> {
                     note(&mut limits, limit);
                 }
             }
+            // A glyph kept without the place rules is never kept without saying so.
+            if unplaced && !limits.contains(&HiddenTextLimit::UnverifiedEncoding) {
+                note(&mut limits, HiddenTextLimit::UnreadConstruct);
+            }
             let mut clipped = false;
             let mut relevant = 0;
             let mut composite = false;
@@ -1139,7 +1172,7 @@ impl<'a> Reader<'a> {
                     clipped = true;
                 }
             }
-            if composite || relevant > 1 {
+            if !unplaced && (composite || relevant > 1) {
                 note(&mut limits, HiddenTextLimit::CompositeClip);
             }
             let unpainted = paints.iter().all(|paint| paint.alpha < MIN_OPACITY);
@@ -1148,8 +1181,7 @@ impl<'a> Reader<'a> {
                 || unpainted
                 || small
                 || narrow
-                || clipped
-                || self.crop.coverage(&quad) == Coverage::Outside;
+                || (!unplaced && (clipped || self.crop.coverage(&quad) == Coverage::Outside));
             let origin = base.apply(0.0, state.rise);
             let end = base.apply(advance, state.rise);
             let direction = if along > 0.0 {
@@ -1170,6 +1202,7 @@ impl<'a> Reader<'a> {
                 hidden,
                 disagrees: shape.disagrees,
                 unread: shape.unread,
+                unplaced,
                 limits,
             });
         }

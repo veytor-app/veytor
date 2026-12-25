@@ -35,7 +35,12 @@ export async function createActiveUnit(app: AppDriver, owner: OwnerApi): Promise
 export type OpenJob = { id: string; title: string; question: string };
 
 /** A job open for applications, with one knockout question whose disqualifying answer is "no". */
-export async function createOpenJob(app: AppDriver, unit: string, title: string): Promise<OpenJob> {
+export async function createOpenJob(
+  app: AppDriver,
+  unit: string,
+  title: string,
+  criteria: { name: string; weight: number }[] = [{ name: "Engineering", weight: 100 }],
+): Promise<OpenJob> {
   const headers = { Origin: app.monitor.appOrigin };
   const jobs = api(app, `v1/business-units/${unit}/jobs`);
   const created = await app.page.request.post(jobs, { headers, data: { title } });
@@ -50,7 +55,7 @@ export async function createOpenJob(app: AppDriver, unit: string, title: string)
     salary_min_cents: SALARY.min * 100,
     salary_max_cents: SALARY.max * 100,
     salary_period: "year",
-    requirements_json: { criteria: [{ name: "Engineering", weight: 100 }] },
+    requirements_json: { criteria },
     knockout_questions: [{ question, disqualifying_answer: "no" }],
   };
   expect((await app.page.request.patch(`${jobs}/${id}`, { headers, data })).status(), "complete the job").toBe(200);
@@ -143,11 +148,23 @@ export async function expectJobPosting(page: Page, job: OpenJob): Promise<void> 
 export type Applicant = { name: string; contact: { email: string } | { phone: string } };
 
 /**
- * Fills and sends the form from the job page, ticking no consent. Answers the knockout question
- * with "no". Fails when opening the form to the confirmation page takes 60 seconds or more.
+ * Fills and sends the form from the job page. Answers the knockout question
+ * with "no". Sends a photo of a resume and ticks no consent unless told otherwise. Fails when opening the form to the confirmation page takes 60 seconds or more.
  */
-export async function fastApply(page: Page, app: AppDriver, applicant: Applicant): Promise<void> {
-  const resume = await photoResume(page, applicant.name);
+export async function fastApply(
+  page: Page,
+  app: AppDriver,
+  applicant: Applicant,
+  {
+    resume: document,
+    aiScoring = false,
+  }: { resume?: { name: string; mimeType: string; buffer: Buffer }; aiScoring?: boolean } = {},
+): Promise<void> {
+  const file = document ?? {
+    name: "resume.jpg",
+    mimeType: "image/jpeg",
+    buffer: await photoResume(page, applicant.name),
+  };
   const started = Date.now();
   await page.getByTestId("careers-apply").click();
   await expect(page.getByTestId("apply-form")).toBeVisible();
@@ -158,10 +175,11 @@ export async function fastApply(page: Page, app: AppDriver, applicant: Applicant
   } else {
     await page.getByTestId("apply-email").fill(applicant.contact.email);
   }
-  await page.getByTestId("apply-resume").setInputFiles({ name: "resume.jpg", mimeType: "image/jpeg", buffer: resume });
+  await page.getByTestId("apply-resume").setInputFiles(file);
   await page.getByTestId(/^apply-question-.+-no$/).check();
   await expect(page.getByTestId("apply-consent-ai_scoring")).not.toBeChecked();
   await expect(page.getByTestId("apply-consent-talent_pool")).not.toBeChecked();
+  if (aiScoring) await page.getByTestId("apply-consent-ai_scoring").check();
   await page.getByTestId("apply-submit").click();
   await expect(page.getByTestId("apply-reference")).toBeVisible();
   const elapsed = Date.now() - started;

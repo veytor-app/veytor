@@ -18,7 +18,7 @@ use ats_core::testing;
 use ats_core::testing::resumes::queued_purges;
 use common::AuthApp;
 use common::portal::{correct_email_during, create_candidate, portal_call};
-use common::team::{Org, assert_problem, org};
+use common::team::{CommitFault, Org, assert_problem, org};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -378,4 +378,75 @@ async fn overview_reference_is_stable_and_changes_after_a_new_sign_in() {
     let next = portal_call(&p.app.router, "GET", "/v1/portal/me", &replacement, None).await;
     assert_eq!(next.status, 200);
     assert_ne!(next.json()["session_reference"], reference);
+}
+
+#[tokio::test]
+async fn a_grant_with_a_lost_acknowledgment_reports_an_unknown_outcome() {
+    let p = portal().await;
+    let notice = p.notice("ai_scoring").await;
+    // The proxy loses the acknowledgment of the transaction that writes the ledger, not of the
+    // session's admission before it.
+    let fault = CommitFault::targeted(&p.app, "INSERT INTO privacy_consents", false, None).await;
+    fault.arm();
+    let lost = portal_call(
+        &fault.router,
+        "PUT",
+        "/v1/portal/consents/ai_scoring",
+        &p.cookie,
+        Some(json!({
+            "action": "grant",
+            "notice_version": notice.0,
+            "notice_sha256": notice.1,
+        })),
+    )
+    .await;
+    assert!(fault.spent());
+    assert_problem(&lost, 503, "outcome-unknown");
+    assert!(!lost.headers.contains_key("retry-after"));
+    assert_eq!(p.me().await["consents"]["ai_scoring"]["status"], "active");
+
+    // The candidate withdraws in another session. Nothing asks the first client to send its
+    // grant again, so the withdrawal stands.
+    let other = session(&p.app, &p.acme, p.candidate, common::start_time()).await;
+    let withdrawn = portal_call(
+        &p.app.router,
+        "PUT",
+        "/v1/portal/consents/ai_scoring",
+        &other,
+        Some(json!({
+            "action": "withdraw",
+            "notice_version": notice.0,
+            "notice_sha256": notice.1,
+        })),
+    )
+    .await;
+    assert_eq!(withdrawn.status, 200, "{}", withdrawn.text);
+    assert_eq!(
+        p.me().await["consents"]["ai_scoring"]["status"],
+        "withdrawn"
+    );
+    assert_eq!(p.ledger().await.len(), 2);
+    assert_eq!(p.trail("consent.granted").await.len(), 1);
+    assert_eq!(p.trail("consent.withdrawn").await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_consent_decision_that_times_out_on_the_candidate_lock_writes_nothing() {
+    let p = portal().await;
+    let notice = p.notice("ai_scoring").await;
+    let mut holder = testing::tenant_tx(&p.app.pool, p.acme.id).await;
+    testing::try_execute(
+        &mut holder,
+        "SELECT 1 FROM candidates WHERE organization_id = $1 AND id = $2 FOR UPDATE",
+        p.acme.id.as_uuid(),
+        p.candidate.as_uuid(),
+    )
+    .await
+    .expect("lock the candidate");
+
+    let refused = p.decide("ai_scoring", "grant", &notice).await;
+    assert_problem(&refused, 503, "service-unavailable");
+    holder.commit().await.unwrap();
+    assert!(p.ledger().await.is_empty());
+    assert!(p.trail("consent.granted").await.is_empty());
 }

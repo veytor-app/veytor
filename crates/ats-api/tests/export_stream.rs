@@ -367,6 +367,75 @@ async fn a_long_history_is_exported_whole_and_read_by_its_indexes() {
     assert!(plan.contains("\"Actual Rows\":3"), "{plan}");
     assert!(plan.contains("ai_audit_payloads_pkey"), "{plan}");
     assert!(!plan.contains("\"Sort\""), "{plan}");
+
+    // The score entries of a previous address are asked for by page.
+    let mut tx = testing::tenant_tx(&w.app.pool, w.org.id).await;
+    let page = repo::export_requests::page(&mut tx, w.org.unit, w.id, 0, high, PAGE as i64)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let ids: Vec<String> = page
+        .iter()
+        .map(|(row, _)| format!("'{}'", row.id))
+        .collect();
+    let ids = format!("ARRAY[{}]::uuid[]", ids.join(","));
+    let plan = explain(&testing::SCORE_ENTRIES.replace("$4", &ids), &[]).await;
+    assert!(plan.contains("ai_audit_payloads_pkey"), "{plan}");
+    assert!(!plan.contains("ai_audit_payloads_candidate_idx"), "{plan}");
+}
+
+fn omission(section: &str) -> Value {
+    json!({ "section": section, "count": 1, "reason": "confirmed_under_previous_address" })
+}
+
+/// The parse whose document came under an address the candidate no longer holds is named by one
+/// score entry of the second page.
+#[tokio::test]
+async fn a_score_of_a_previous_address_on_a_later_page_is_withheld_once() {
+    let w = world(PAGE + 100).await;
+    let (document, parse) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
+    let (organization, unit, candidate) =
+        (w.org.id.as_uuid(), w.org.unit.as_uuid(), w.id.as_uuid());
+    w.sql(&format!(
+        "INSERT INTO candidate_documents (id, organization_id, business_unit_id, candidate_id,
+             kind, object_key, content_kind, size_bytes, sha256, created_at, channel,
+             review_status, sender_key_digest)
+         VALUES ('{document}', '{organization}', '{unit}', '{candidate}', 'resume',
+             'org/{organization}/resumes/{document}', 'pdf', 10, repeat('a', 64),
+             clock_timestamp(), 'inbound_email', 'accepted', sha256('former'))"
+    ))
+    .await;
+    w.sql(&format!(
+        "INSERT INTO resume_parses (id, organization_id, business_unit_id, candidate_id,
+             document_id, status, extractor, parser_version, source_text, source_text_sha256,
+             parsed_profile_json, consent_grant_id, received_on, created_at, completed_at)
+         SELECT '{parse}', '{organization}', '{unit}', '{candidate}', '{document}', 'succeeded',
+             'pdf_text', 'rp1', 'text', sha256('text'), '{{}}'::jsonb, id, '2026-12-01',
+             clock_timestamp(), clock_timestamp()
+         FROM privacy_consents LIMIT 1"
+    ))
+    .await;
+    w.sql(&format!(
+        "UPDATE ai_audit_payloads SET outcome =
+             jsonb_set(outcome::jsonb, '{{resume_parse_id}}', to_jsonb('{parse}'::text))::text
+         WHERE entry_id = (SELECT id FROM ai_scoring_audit_logs ORDER BY chain_seq
+             OFFSET {PAGE} + 10 LIMIT 1)"
+    ))
+    .await;
+
+    let (document, _) = w.portal_download().await.finish().await;
+    assert_eq!(
+        document["ai_evaluations"].as_array().unwrap().len(),
+        PAGE + 99
+    );
+    assert_eq!(
+        document["omitted"],
+        json!([
+            omission("resume_parses"),
+            omission("candidate_documents"),
+            omission("ai_audit_entries"),
+        ])
+    );
 }
 
 #[tokio::test]
@@ -611,6 +680,7 @@ impl World {
                 store: None,
                 clock: self.app.clock.as_ref(),
                 white_label_rpo: false,
+                share_grant: None,
             },
         )
         .await
@@ -633,6 +703,7 @@ impl World {
                 store: None,
                 clock: self.app.clock.as_ref(),
                 white_label_rpo: false,
+                share_grant: None,
             },
         )
         .await
@@ -665,6 +736,7 @@ impl World {
             store: None,
             clock: self.app.clock.as_ref(),
             white_label_rpo: false,
+            share_grant: None,
         };
         let mut tx = testing::tenant_tx(&self.app.pool, self.org.id).await;
         let pid = testing::backend_pid(&mut tx).await;
@@ -1052,6 +1124,34 @@ impl World {
                 .sum(),
         )
     }
+
+    /// The export requests the Talent & Privacy dashboard counts as opened and as open.
+    async fn dashboard_exports(&self) -> (i64, i64) {
+        let response = call(
+            &self.app.router,
+            "GET",
+            "/v1/analytics/dashboards/talent_privacy",
+            &self.org.owner_token,
+            None,
+        )
+        .await;
+        assert_eq!(response.status, 200, "{}", response.text);
+        let body = response.json();
+        let row = body["widgets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|widget| widget["key"] == "privacy_requests")
+            .unwrap_or_else(|| panic!("{body}"))["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["key"] == "export")
+            .unwrap()
+            .clone();
+        let count = |key: &str| row["values"][key].as_i64().unwrap();
+        (count("opened"), count("open"))
+    }
 }
 
 #[tokio::test]
@@ -1086,6 +1186,7 @@ async fn an_unfinished_portal_download_is_in_no_list_or_report_and_swallows_no_f
     assert_eq!(w.reported().await, (0, 0));
     let me = portal_call(&w.app.router, "GET", "/v1/portal/me", &w.cookie, None).await;
     assert_eq!(me.json()["requests"], json!([]));
+    assert_eq!(w.dashboard_exports().await, (0, 0));
 
     let filed = w.file_by_phone().await;
     assert_eq!(filed.status, 201, "{}", filed.text);

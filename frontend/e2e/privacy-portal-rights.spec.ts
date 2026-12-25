@@ -12,16 +12,17 @@ import type { Page, Request } from "@playwright/test";
 import { expect, test } from "./support/app-test";
 import { useOwnClientAddress } from "./support/client-address";
 import { messageCount, waitForMessages } from "./support/mailpit";
+import { actOffline } from "./support/offline";
 import {
   answerTo,
   apiUrl,
   capabilitiesUrl,
   type PortalMe,
+  portalHomeUrls,
   replacePortalSession,
   screenshot,
   signInToPortal,
   signOutElsewhere,
-  submissionsUrl,
 } from "./support/portal";
 import { OwnerApi } from "./support/team-api";
 import { randomUUID } from "node:crypto";
@@ -93,7 +94,7 @@ test.describe("Privacy portal export", () => {
     const exportUrl = apiUrl(app, "v1/portal/export");
     const baseRequests = [
       capabilitiesUrl(app, account.organizationSlug),
-      submissionsUrl(app),
+      ...portalHomeUrls(app),
       meUrl,
       apiUrl(app, "v1/portal/links"),
       apiUrl(app, "v1/portal/sessions"),
@@ -147,6 +148,24 @@ test.describe("Privacy portal export", () => {
     await screenshot(page, "privacy-export-downloaded");
   });
 
+  test("a portal link asked for offline fails at once and can be asked again", async ({ app, page, account }) => {
+    await useOwnClientAddress(page);
+    app.monitor.expectErrorResponse({ url: apiUrl(app, "v1/portal/me"), status: 401 });
+    await app.open(`/privacy/${account.organizationSlug}`, { layout: "auth" });
+    await page.getByTestId("field-email").fill("nobody@example.test");
+    await page.context().setOffline(true);
+    await page.getByTestId("privacy-request-submit").click();
+    await expect(page.getByTestId("privacy-request-offline")).toHaveText(app.t("privacy.request.offline"));
+    await screenshot(page, "privacy-request-offline");
+    // Reconnecting reads the overview again; the form keeps what was typed.
+    const reread = page.waitForResponse(apiUrl(app, "v1/portal/me"));
+    await page.context().setOffline(false);
+    await reread;
+    await expect(page.getByTestId("field-email")).toHaveValue("nobody@example.test");
+    await page.getByTestId("privacy-request-submit").click();
+    await expect(page.getByTestId("privacy-request-confirmation")).toBeVisible();
+  });
+
   test("an offline export cannot start after leaving the overview and reconnecting", async ({ app, page, account }) => {
     await useOwnClientAddress(page);
     await signInToPortal(app, account);
@@ -161,14 +180,17 @@ test.describe("Privacy portal export", () => {
 
     await page.context().setOffline(true);
     await download.click();
-    await expect(download).toBeDisabled();
+    await expect(page.getByTestId("privacy-export-error")).toHaveText(app.t("errors.notSent"));
+    await screenshot(page, "privacy-export-offline");
+    // The browser reports the attempt that failed offline; nothing else may follow it.
+    const attempted = [...watched.references];
     await review.click();
     await expect(download).toHaveCount(0);
     const overview = page.waitForResponse(apiUrl(app, "v1/portal/me"));
     await page.context().setOffline(false);
     expect((await overview).status()).toBe(200);
     await expect(page.getByTestId("privacy-review-form")).toBeVisible();
-    expect(watched.references).toEqual([]);
+    expect(watched.references).toEqual(attempted);
     expect(watched.downloads).toEqual([]);
   });
 
@@ -231,7 +253,7 @@ test.describe("Privacy portal export", () => {
     const exportUrl = apiUrl(app, "v1/portal/export");
     const baseRequests = [
       capabilitiesUrl(app, account.organizationSlug),
-      submissionsUrl(app),
+      ...portalHomeUrls(app),
       meUrl,
       apiUrl(app, "v1/portal/links"),
       apiUrl(app, "v1/portal/sessions"),
@@ -269,7 +291,7 @@ test.describe("Privacy portal export", () => {
     const exportUrl = apiUrl(app, "v1/portal/export");
     const baseRequests = [
       capabilitiesUrl(app, account.organizationSlug),
-      submissionsUrl(app),
+      ...portalHomeUrls(app),
       meUrl,
       apiUrl(app, "v1/portal/links"),
       apiUrl(app, "v1/portal/sessions"),
@@ -337,7 +359,7 @@ test.describe("Privacy portal rights: review and dispute", () => {
     const requestsUrl = apiUrl(app, "v1/portal/requests");
     const baseRequests = [
       capabilitiesUrl(app, account.organizationSlug),
-      submissionsUrl(app),
+      ...portalHomeUrls(app),
       meUrl,
       apiUrl(app, "v1/portal/links"),
       apiUrl(app, "v1/portal/sessions"),
@@ -368,6 +390,10 @@ test.describe("Privacy portal rights: review and dispute", () => {
 
     const message = `Please have a person look at my application ${randomUUID().slice(0, 8)}.`;
     await form.getByTestId("field-review-message").fill(message);
+    // Offline, nothing is sent and the form stays open.
+    const send = () => page.getByTestId("privacy-review-submit").click();
+    await actOffline(page, send, page.getByTestId("privacy-review-error"), app.t("errors.notSent"));
+    await expect(form).not.toHaveAttribute("data-locked", "true");
     const created = page.waitForResponse((response) => response.url() === requestsUrl);
     await page.getByTestId("privacy-review-submit").click();
     const createdResponse = await created;
@@ -450,7 +476,7 @@ test.describe("Privacy portal rights: review and dispute", () => {
     const requestsUrl = apiUrl(app, "v1/portal/requests");
     const baseRequests = [
       capabilitiesUrl(app, account.organizationSlug),
-      submissionsUrl(app),
+      ...portalHomeUrls(app),
       meUrl,
       apiUrl(app, "v1/portal/links"),
       apiUrl(app, "v1/portal/sessions"),
@@ -496,6 +522,7 @@ test.describe("Privacy portal rights: review and dispute", () => {
     );
     await app.expectGlobalCriteria("privacy.review.title", { apiRequests: [...baseRequests, requestsUrl] });
     await screenshot(page, "privacy-review-unconfirmed");
+    await actOffline(page, () => submit.click(), notice, app.t("privacy.review.unconfirmed"));
 
     // The same submission again: the API answers `200` with the request it stored the first time.
     const replay = page.waitForResponse((response) => response.url() === requestsUrl);
@@ -675,7 +702,7 @@ test.describe("Privacy portal rights: review and dispute", () => {
       const requestsUrl = apiUrl(app, "v1/portal/requests");
       const baseRequests = [
         capabilitiesUrl(app, account.organizationSlug),
-        submissionsUrl(app),
+        ...portalHomeUrls(app),
         meUrl,
         apiUrl(app, "v1/portal/links"),
         apiUrl(app, "v1/portal/sessions"),
@@ -740,7 +767,7 @@ test.describe("Privacy portal rights: review and dispute", () => {
     const requestsUrl = apiUrl(app, "v1/portal/requests");
     const baseRequests = [
       capabilitiesUrl(app, account.organizationSlug),
-      submissionsUrl(app),
+      ...portalHomeUrls(app),
       meUrl,
       apiUrl(app, "v1/portal/links"),
       apiUrl(app, "v1/portal/sessions"),

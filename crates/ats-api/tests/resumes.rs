@@ -366,6 +366,8 @@ async fn an_api_key_upload_waits_for_review_and_a_key_selects_nothing() {
     assert_eq!(document["review_status"], "pending_review");
     assert_eq!(document["application_id"], application.as_str());
     assert_eq!(f.count("resume_parses").await, 0);
+    let read = format!("{}/applications/{application}", f.unit_path());
+    assert_eq!(f.get(&read).await["resume_document_id"], Value::Null);
     let candidate = f.get(&person.base).await;
     assert_eq!(candidate["resume"]["pending_review_count"], 1);
 
@@ -400,6 +402,28 @@ async fn an_api_key_upload_waits_for_review_and_a_key_selects_nothing() {
 }
 
 #[tokio::test]
+async fn an_accepted_api_upload_is_the_resume_of_its_application() {
+    let f = fixture().await;
+    let person = f.person("ana@example.com").await;
+    let application = f.application(&f.job, &person).await;
+    let key = f.api_key().await;
+    let uri = format!("{}/documents", person.base);
+    let request = multipart(&uri, Who::Key(&key), "cv.pdf", PDF, Some(&application));
+    let document = ok(send(&f.router, request).await);
+    let grant = f.grant(&person).await;
+
+    let review = format!("{uri}/{}/review", document["id"].as_str().unwrap());
+    let body = json!({ "decision": "accept" });
+    let accepted = ok(call(&f.router, "POST", &review, &f.owner, Some(body)).await);
+
+    assert_eq!(accepted["review_status"], "accepted");
+    assert_eq!(accepted["application_id"], application.as_str());
+    // The application reads its resume's warnings, so it is this document.
+    f.succeed(&document["id"], "pdf_text", grant).await;
+    assert!(f.warned(&application).await);
+}
+
+#[tokio::test]
 async fn only_staff_selection_changes_which_resume_an_application_has() {
     let f = fixture().await;
     let person = f.person("ana@example.com").await;
@@ -412,6 +436,10 @@ async fn only_staff_selection_changes_which_resume_an_application_has() {
     .await;
     let a = f.application(&f.job, &person).await;
     let b = f.application(&second_job, &person).await;
+    let of = |application: &str| format!("{}/applications/{application}", f.unit_path());
+    let none = f.get(&of(&a)).await;
+    assert_eq!(none["resume_document_id"], Value::Null);
+    assert_eq!(none["source"], "staff");
     f.upload(&person, Some(&a)).await;
     let second = f.upload(&person, Some(&b)).await;
     let grant = f.grant(&person).await;
@@ -425,9 +453,18 @@ async fn only_staff_selection_changes_which_resume_an_application_has() {
 
     let events = "SELECT count(*)::text FROM pipeline_events WHERE kind = 'candidates_changed'";
     let before: u32 = f.scalar(events).await.parse().unwrap();
+    let evaluations = format!(
+        "SELECT count(*)::text FROM underway.task
+         WHERE task_queue_name = 'fit.evaluate_application'
+           AND convert_from(input::text::bytea, 'UTF8') LIKE '%{a}%'"
+    );
+    let queued: u32 = f.scalar(&evaluations).await.parse().unwrap();
     let selected = f.select(&a, &second["id"]).await;
     assert_eq!(selected.status, 200, "{}", selected.text);
     assert_eq!(selected.json()["authenticity_warning"], true);
+    assert_eq!(selected.json()["resume_document_id"], second["id"]);
+    // The score is of the chosen document, so it is computed again.
+    assert_eq!(f.scalar(&evaluations).await, (queued + 1).to_string());
     // One per job of the candidate, so open boards refetch.
     assert_eq!(f.scalar(events).await, (before + 2).to_string());
     let cards = f.get(&format!("{}/applications", person.base)).await;
@@ -490,6 +527,8 @@ async fn an_unconfirmed_or_previous_address_document_is_not_eligible() {
             "document_id.not_eligible",
         );
     }
+    let read = format!("{}/applications/{application}", f.unit_path());
+    assert_eq!(f.get(&read).await["resume_document_id"], Value::Null);
 }
 
 #[tokio::test]
@@ -670,4 +709,10 @@ async fn an_export_holds_the_file_staff_uploaded() {
     let files = export["files"].as_array().unwrap();
     assert_eq!(files.len(), 1, "{export}");
     assert_eq!(files[0]["submission_confirmed_at"], Value::Null);
+    // The portal refuses a document with a section the contract does not declare.
+    let contract: Value = serde_json::from_str(&ats_api::openapi::to_json()).unwrap();
+    let declared = &contract["components"]["schemas"]["CandidateExport"]["properties"];
+    for section in export.as_object().unwrap().keys() {
+        assert!(!declared[section].is_null(), "undeclared section {section}");
+    }
 }

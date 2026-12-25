@@ -12,10 +12,11 @@
  *   are never fresh: every visit to a page asks the API again (`ALWAYS_STALE`), instead of showing
  *   a consent or a request list up to 30 seconds old.
  */
-import { type QueryClient, queryOptions } from "@tanstack/react-query";
+import { onlineManager, type QueryClient, queryOptions } from "@tanstack/react-query";
 
 import { type ApiClient, type ApiError, apiClient, INVALID_RESPONSE_TYPE, isApiError } from "./api-client";
 import type { components } from "./api-types.gen";
+import { backgroundHeaders, liveReads } from "./background-reads";
 import { serverFieldErrors } from "./server-errors";
 import { bindToIdentity } from "./session";
 
@@ -109,10 +110,12 @@ export function candidateQueryOptions(businessUnitId: string, candidateId: strin
   return queryOptions({
     queryKey: [...CANDIDATES_QUERY_KEY, businessUnitId, "candidate", candidateId],
     ...ALWAYS_STALE,
-    queryFn: ({ signal }) =>
+    ...liveReads,
+    queryFn: (context) =>
       client.GET("/v1/business-units/{business_unit_id}/candidates/{candidate_id}", {
         params: { path: { business_unit_id: businessUnitId, candidate_id: candidateId } },
-        signal,
+        signal: context.signal,
+        ...backgroundHeaders(context),
       }),
   });
 }
@@ -176,6 +179,9 @@ export function isCandidateWriteOutcomeUnknown(error: unknown): boolean {
   );
 }
 
+/** The newest write that took over each candidate's detail query. */
+const detailOwners = new WeakMap<object, symbol>();
+
 async function writeCandidate(
   queryClient: QueryClient,
   candidate: Candidate,
@@ -191,33 +197,48 @@ async function writeCandidate(
     await sameIdentity(() => queryClient.cancelQueries({ queryKey: listKey, exact: true }));
     await sameIdentity(() => queryClient.invalidateQueries({ queryKey: listKey, exact: true }));
   }
+  /** Claims the detail query; the answer is `false` once a later write has claimed it. */
+  function claimDetail() {
+    const query = queryClient.getQueryCache().build(queryClient, { queryKey: detail.queryKey });
+    const claim = Symbol();
+    detailOwners.set(query, claim);
+    return () => detailOwners.get(query) === claim;
+  }
+  async function readAgain() {
+    const isNewest = claimDetail();
+    await sameIdentity(() => queryClient.cancelQueries({ queryKey: detail.queryKey }));
+    // Mark the pre-write snapshot invalid before fetching. Only a successful read
+    // clears this flag, even if cancellation resolves with the reverted cached data.
+    await sameIdentity(() => queryClient.invalidateQueries({ queryKey: detail.queryKey, refetchType: "none" }));
+    try {
+      await sameIdentity(() => queryClient.fetchQuery(detail));
+    } catch {
+      // A failed read leaves the query in its error state for the page to display.
+    } finally {
+      await sameIdentity(() => {
+        const state = queryClient.getQueryState(detail.queryKey);
+        // A later write cancels this read and takes over. Resetting then would blank the page.
+        if (isNewest() && state?.status === "success" && state.isInvalidated) {
+          // Navigation restored the pre-write snapshot. Returning staff must load
+          // current data before either write form becomes available again.
+          return queryClient.resetQueries({ queryKey: detail.queryKey, exact: true });
+        }
+      });
+      await refreshList();
+    }
+  }
   let updated: Candidate;
   try {
     updated = await write();
   } catch (error) {
     if (isCandidateWriteOutcomeUnknown(error) || (reconcileConflict && isApiError(error) && error.status === 409)) {
-      await sameIdentity(() => queryClient.cancelQueries({ queryKey: detail.queryKey }));
-      // Mark the pre-write snapshot invalid before fetching. Only a successful read
-      // clears this flag, even if cancellation resolves with the reverted cached data.
-      await sameIdentity(() => queryClient.invalidateQueries({ queryKey: detail.queryKey, refetchType: "none" }));
-      try {
-        await sameIdentity(() => queryClient.fetchQuery(detail));
-      } catch {
-        // A failed read leaves the query in its error state for the page to display.
-      } finally {
-        await sameIdentity(() => {
-          const state = queryClient.getQueryState(detail.queryKey);
-          if (state?.status === "success" && state.isInvalidated) {
-            // Navigation restored the pre-write snapshot. Returning staff must load
-            // current data before either write form becomes available again.
-            return queryClient.resetQueries({ queryKey: detail.queryKey, exact: true });
-          }
-        });
-        await refreshList();
-      }
+      const read = readAgain();
+      // Offline, the read waits for the reconnect. The error must not wait with it.
+      if (onlineManager.isOnline()) await read;
     }
     throw error;
   }
+  claimDetail();
   await sameIdentity(() => queryClient.cancelQueries({ queryKey: detail.queryKey }));
   sameIdentity(() => queryClient.setQueryData(detail.queryKey, updated));
   await Promise.all([sameIdentity(() => queryClient.invalidateQueries({ queryKey: detail.queryKey })), refreshList()]);
@@ -237,10 +258,12 @@ export function unitPrivacyRequestsQueryOptions(businessUnitId: string, client: 
   return queryOptions({
     queryKey: [...PRIVACY_REQUESTS_QUERY_KEY, "unit", businessUnitId],
     ...ALWAYS_STALE,
-    queryFn: ({ signal }) =>
+    ...liveReads,
+    queryFn: (context) =>
       client.GET("/v1/business-units/{business_unit_id}/privacy-requests", {
         params: { path: { business_unit_id: businessUnitId } },
-        signal,
+        signal: context.signal,
+        ...backgroundHeaders(context),
       }),
   });
 }
@@ -263,7 +286,8 @@ export function candidateAiAuditQueryOptions(
   return queryOptions({
     queryKey: [...AI_AUDIT_QUERY_KEY, businessUnitId, candidateId],
     ...ALWAYS_STALE,
-    queryFn: async ({ signal }) => ({
+    ...liveReads,
+    queryFn: async (context) => ({
       items: await allPages((cursor) =>
         client.GET("/v1/ai-audit-logs", {
           params: {
@@ -274,7 +298,8 @@ export function candidateAiAuditQueryOptions(
               ...(cursor ? { cursor } : {}),
             },
           },
-          signal,
+          signal: context.signal,
+          ...backgroundHeaders(context),
         }),
       ),
     }),
@@ -305,7 +330,7 @@ export async function resolveReview(
   return resolved;
 }
 
-const CANDIDATE_FIELDS = ["full_name", ...CANDIDATE_KEYS, "phone_country_code", "locale"] as const;
+const CANDIDATE_FIELDS = ["full_name", ...CANDIDATE_KEYS, "phone_country_code", "postal_code", "locale"] as const;
 export type CandidateField = (typeof CANDIDATE_FIELDS)[number];
 
 export function candidateFieldErrors(error: ApiError) {

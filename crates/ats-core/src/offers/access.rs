@@ -18,9 +18,11 @@ use crate::ai::{Clock, clock};
 use crate::auth::password_reset::take_window;
 use crate::auth::throttle::ip_key;
 use crate::candidates::identity::DigestKeys;
-use crate::country_packs::{CountryPackRegistry, Disclosure, NoticeLocale, current_disclosure};
+use crate::country_packs::{
+    CountryPackRegistry, Disclosure, NoticeLocale, current_disclosure, disclosure,
+};
 use crate::db::DbError;
-use crate::ids::{BusinessUnitId, CandidateId, JobId, JobOfferId, OrganizationId};
+use crate::ids::{ApplicationId, BusinessUnitId, CandidateId, JobId, JobOfferId, OrganizationId};
 use crate::jobs::JobLanguage;
 use crate::privacy::audit::{Actor, AuditAction, AuditEvent, NewAuditEntry, Subject};
 use crate::repo::{self, candidates::Candidate, from_micros, record_query, tenant_sql};
@@ -40,9 +42,9 @@ pub const OFFER_LIMIT: i32 = 300;
 /// System scope: the organization of one offer, and nothing else about it.
 const ORGANIZATION_OF_OFFER: &str = "SELECT organization_id FROM job_offers WHERE id = $1";
 
-/// Which unit and candidate to lock. Both are immutable.
+/// Which unit, candidate and application to lock. All are immutable.
 const SUBJECT: &str = "\
-SELECT business_unit_id, candidate_id FROM job_offers
+SELECT business_unit_id, candidate_id, application_id FROM job_offers
 WHERE /*tenant*/organization_id = $1 AND id = $2";
 
 const VIEWED: &str = "\
@@ -58,15 +60,43 @@ pub struct Keys<'a> {
 }
 
 /// One verified link, for one request.
-struct OfferContext {
-    organization: OrganizationId,
-    unit: BusinessUnitId,
-    candidate: Candidate,
-    row: Row,
+pub(super) struct OfferContext {
+    pub organization: OrganizationId,
+    pub unit: BusinessUnitId,
+    pub candidate: Candidate,
+    pub row: Row,
+    answered_at: Option<Timestamp>,
 }
 
-/// An offer that can be read and answered.
+impl OfferContext {
+    /// Whether the read window of an answered offer still holds at `now`.
+    pub(super) fn readable_at(&self, now: Timestamp) -> bool {
+        self.answered_at
+            .is_none_or(|at| now <= clock::add(at, READ_WINDOW))
+    }
+}
+
+/// Which locks a request needs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Purpose {
+    Read,
+    /// The candidate and the application `FOR UPDATE`: the request answers the offer.
+    Answer,
+}
+
+/// How long an answered offer stays readable through its link.
+const READ_WINDOW: Duration = Duration::from_secs(30 * 24 * 3600);
+
+/// The candidate's own answer.
+pub struct Answered {
+    pub at: Timestamp,
+    pub signature_name: Option<String>,
+}
+
+/// An offer that can be read: one to answer, or an answered one inside its read window.
 pub struct OpenOffer {
+    pub status: OfferStatus,
+    pub answer: Option<Answered>,
     pub organization_name: String,
     pub organization_slug: String,
     pub business_unit_name: String,
@@ -147,7 +177,10 @@ pub async fn take_offer(
     take(pool, key, OFFER_LIMIT, Duration::from_secs(3600), now).await
 }
 
-async fn organization_of(pool: &PgPool, offer: JobOfferId) -> Result<Option<Uuid>, DbError> {
+pub(super) async fn organization_of(
+    pool: &PgPool,
+    offer: JobOfferId,
+) -> Result<Option<Uuid>, DbError> {
     let mut tx = SystemTx::begin(pool).await?;
     record_query(ORGANIZATION_OF_OFFER);
     let organization = sqlx::query_scalar(ORGANIZATION_OF_OFFER)
@@ -159,26 +192,36 @@ async fn organization_of(pool: &PgPool, offer: JobOfferId) -> Result<Option<Uuid
 }
 
 /// Checks the link's offer against what is true now, under the candidate lock and then the
-/// offer's.
-async fn verify(
+/// offer's. A withdrawn offer passes only for an answer, which then conflicts. It reads no clock:
+/// the caller takes its one reading after its last lock, and asks `readable_at` with it.
+pub(super) async fn verify(
     tx: &mut TenantTx,
     keys: &Keys<'_>,
     link: OfferLink,
+    purpose: Purpose,
 ) -> Result<Option<OfferContext>, DbError> {
     let organization = tx.organization_id();
-    let subject: Option<(Uuid, Uuid)> = sqlx::query_as(&tenant_sql(SUBJECT))
+    let subject: Option<(Uuid, Uuid, Uuid)> = sqlx::query_as(&tenant_sql(SUBJECT))
         .bind(organization.as_uuid())
         .bind(link.offer_id.as_uuid())
         .fetch_optional(tx.conn())
         .await?;
-    let Some((unit, candidate)) = subject else {
+    let Some((unit, candidate, application)) = subject else {
         return Ok(None);
     };
     let unit = BusinessUnitId::from_uuid(unit);
     let candidate = CandidateId::from_uuid(candidate);
-    let Some(candidate) = repo::candidates::get_for_share(tx, unit, candidate).await? else {
+    let candidate = match purpose {
+        Purpose::Read => repo::candidates::get_for_share(tx, unit, candidate).await?,
+        Purpose::Answer => repo::candidates::get_for_update(tx, unit, candidate).await?,
+    };
+    let Some(candidate) = candidate else {
         return Ok(None);
     };
+    if purpose == Purpose::Answer {
+        let application = ApplicationId::from_uuid(application);
+        repository::lock_application_for_update(tx, unit, application).await?;
+    }
     // The lock also makes `offer.viewed` once per version.
     let Some(row) = repository::get(tx, unit, link.offer_id, true).await? else {
         return Ok(None);
@@ -195,8 +238,24 @@ async fn verify(
         .recipient_email_sha256
         .as_deref()
         .is_some_and(|digest| bool::from(digest.as_bytes().ct_eq(binding.as_bytes())));
-    // The signed copy of an answered offer comes with the accept and the decline.
-    if !bound || row.status()? != OfferStatus::SentToCandidate {
+    if !bound {
+        return Ok(None);
+    }
+    let mut answered_at = None;
+    let allowed = match row.status()? {
+        OfferStatus::SentToCandidate => true,
+        OfferStatus::Accepted | OfferStatus::Declined => {
+            answered_at = repository::answers(tx, &[row.id])
+                .await?
+                .pop()
+                .map(|answer| from_micros(answer.answered_at));
+            answered_at.is_some()
+        }
+        // Only a sent offer has a link, so this one was withdrawn after the send.
+        OfferStatus::Withdrawn => purpose == Purpose::Answer,
+        _ => false,
+    };
+    if !allowed {
         return Ok(None);
     }
     Ok(Some(OfferContext {
@@ -204,6 +263,7 @@ async fn verify(
         unit,
         candidate,
         row,
+        answered_at,
     }))
 }
 
@@ -221,10 +281,14 @@ pub async fn current(
     };
     let scope = TenantScope::new(OrganizationId::from_uuid(organization));
     let mut tx = TenantTx::begin_guarded(pool, &scope, lock_timeout).await?;
-    let Some(context) = verify(&mut tx, keys, link).await? else {
+    let Some(context) = verify(&mut tx, keys, link, Purpose::Read).await? else {
         return Ok(None);
     };
-    let read = read(&mut tx, &context, clock.now()).await?;
+    let now = clock.now();
+    if !context.readable_at(now) {
+        return Ok(None);
+    }
+    let read = read(&mut tx, &context, now).await?;
     tx.commit().await?;
     Ok(Some(read))
 }
@@ -233,7 +297,37 @@ fn missing(what: &'static str) -> DbError {
     DbError::Query(format!("an offer read found no {what}").into())
 }
 
-async fn read(
+/// The disclosure an accepted offer signed, when it still reads back byte for byte.
+pub(super) async fn signed_disclosure(
+    tx: &mut TenantTx,
+    row: &Row,
+) -> Result<Option<&'static Disclosure>, DbError> {
+    let Some(answer) = repository::answers(tx, &[row.id]).await?.pop() else {
+        return Ok(None);
+    };
+    let pack = CountryPackRegistry::packs()
+        .iter()
+        .map(|pack| pack.id())
+        .find(|id| answer.signed_disclosure_pack.as_deref() == Some(&id.to_string()));
+    let locale = NoticeLocale::ALL
+        .into_iter()
+        .find(|locale| answer.signed_disclosure_locale.as_deref() == Some(locale.as_str()));
+    let (Some(pack), Some(version), Some(locale)) = (
+        pack,
+        answer
+            .signed_disclosure_version
+            .and_then(|version| u32::try_from(version).ok()),
+        locale,
+    ) else {
+        return Ok(None);
+    };
+    Ok(disclosure(pack, version, locale).filter(|text| {
+        answer.signed_disclosure_sha256.as_deref()
+            == Some(Sha256::digest(text.text.as_bytes()).as_slice())
+    }))
+}
+
+pub(super) async fn read(
     tx: &mut TenantTx,
     context: &OfferContext,
     now: Timestamp,
@@ -246,7 +340,10 @@ async fn read(
     let organization = repo::organizations::current(tx)
         .await?
         .ok_or_else(|| missing("organization"))?;
-    if now >= expires_at {
+    let status = row.status()?;
+    let answer = repository::answers(tx, &[row.id]).await?.pop();
+    // An answered offer was answered before it expired, and keeps its copy.
+    if status == OfferStatus::SentToCandidate && now >= expires_at {
         return Ok(Current::Expired(ExpiredOffer {
             organization_name: organization.name,
             organization_slug: organization.slug,
@@ -259,9 +356,21 @@ async fn read(
         .ok_or_else(|| missing("unit"))?;
     let pack = CountryPackRegistry::for_country(job.content.location.country).id();
     let locale: NoticeLocale = context.candidate.locale;
-    let disclosure =
-        current_disclosure(pack, locale).ok_or_else(|| missing("disclosure of the pack"))?;
+    let disclosure = if status == OfferStatus::Accepted {
+        let Some(signed) = signed_disclosure(tx, row).await? else {
+            tracing::error!(offer_id = %row.id, "a signed disclosure does not read back");
+            return Err(missing("signed disclosure"));
+        };
+        signed
+    } else {
+        current_disclosure(pack, locale).ok_or_else(|| missing("disclosure of the pack"))?
+    };
     let open = OpenOffer {
+        status,
+        answer: answer.map(|answer| Answered {
+            at: from_micros(answer.answered_at),
+            signature_name: answer.signature_name,
+        }),
         business_unit_name: unit
             .branding_config
             .display_name

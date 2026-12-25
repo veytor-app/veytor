@@ -151,10 +151,22 @@ impl Drop for TestDatabase {
 /// Drops a database that `FORCE` refused to drop.
 ///
 /// It first stops new connections, so a pool cannot reconnect, then ends the sessions of every
-/// role whose privileges this role has, such as a login role a test created. An autovacuum worker
-/// has no role and stays: a plain DROP asks it to exit and waits for it on the server. A database
-/// that is already gone is not an error.
+/// role whose privileges this role has, such as a login role a test created. A role created
+/// without inheritance, on which this role has the admin option, is granted to it first. An
+/// autovacuum worker has no role and stays: a plain DROP asks it to exit and waits for it on the
+/// server. While a session is left, it tries again for up to a minute. A database that is already
+/// gone is not an error.
 async fn drop_without_force(conn: &mut PgConnection, name: &str) -> Result<(), sqlx::Error> {
+    drop_within(conn, name, Duration::from_secs(60)).await
+}
+
+/// [`drop_without_force`] with its total limit.
+async fn drop_within(
+    conn: &mut PgConnection,
+    name: &str,
+    limit: Duration,
+) -> Result<(), sqlx::Error> {
+    let deadline = Instant::now() + limit;
     let closed = conn
         .execute(format!(r#"ALTER DATABASE "{name}" WITH ALLOW_CONNECTIONS false"#).as_str())
         .await;
@@ -165,17 +177,82 @@ async fn drop_without_force(conn: &mut PgConnection, name: &str) -> Result<(), s
             other?;
         }
     }
+    loop {
+        end_sessions(conn, name, deadline).await?;
+        let dropped = conn
+            .execute(format!(r#"DROP DATABASE IF EXISTS "{name}""#).as_str())
+            .await;
+        match dropped {
+            // 55006: a session is still using the database. The server has waited before it
+            // answers this, so the next round does not spin.
+            Err(sqlx::Error::Database(err)) if err.code().as_deref() == Some("55006") => {
+                if Instant::now() >= deadline {
+                    let sessions = sessions(conn, name).await?;
+                    return Err(sqlx::Error::Protocol(format!(
+                        "{}; sessions left: {sessions}",
+                        err.message()
+                    )));
+                }
+            }
+            other => {
+                other?;
+                return Ok(());
+            }
+        }
+    }
+}
+
+/// Ends the sessions in `name` and waits, up to `deadline`, for their backends to exit.
+///
+/// The admin option is read from the direct grant that creating a role gives: `pg_has_role` also
+/// reports one that only `SET ROLE` would reach, and the GRANT is then refused.
+async fn end_sessions(
+    conn: &mut PgConnection,
+    name: &str,
+    deadline: Instant,
+) -> Result<(), sqlx::Error> {
+    let grants: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT format('GRANT %I TO CURRENT_USER WITH INHERIT TRUE', usename)
+         FROM pg_stat_activity
+         WHERE datname = $1 AND usesysid IS NOT NULL
+           AND NOT pg_has_role(current_user, usesysid, 'USAGE')
+           AND EXISTS (SELECT 1 FROM pg_auth_members m
+                       WHERE m.roleid = usesysid AND m.member = current_user::regrole
+                         AND m.admin_option)",
+    )
+    .bind(name)
+    .fetch_all(&mut *conn)
+    .await?;
+    for grant in grants {
+        conn.execute(grant.as_str()).await?;
+    }
+    // A timeout of zero would not wait at all.
+    let wait = deadline.saturating_duration_since(Instant::now());
+    let wait = i64::try_from(wait.as_millis()).unwrap_or(i64::MAX).max(1);
     sqlx::query(
-        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+        "SELECT pg_terminate_backend(pid, $2) FROM pg_stat_activity
          WHERE datname = $1 AND pg_has_role(current_user, usesysid, 'USAGE')
            AND pid <> pg_backend_pid()",
     )
     .bind(name)
-    .execute(&mut *conn)
+    .bind(wait)
+    .execute(conn)
     .await?;
-    conn.execute(format!(r#"DROP DATABASE IF EXISTS "{name}""#).as_str())
-        .await?;
     Ok(())
+}
+
+/// The sessions in `name`, for the message of a drop that gave up.
+async fn sessions(conn: &mut PgConnection, name: &str) -> Result<String, sqlx::Error> {
+    let sessions: Vec<String> = sqlx::query_scalar(
+        "SELECT format('pid %s, role %s, state %s, wait event %s, query %s', pid,
+                       coalesce(usename, '-'), coalesce(state, '-'),
+                       coalesce(wait_event, '-'), coalesce(query, '-'))
+         FROM pg_stat_activity WHERE datname = $1 ORDER BY pid",
+    )
+    .bind(name)
+    .fetch_all(conn)
+    .await?;
+    Ok(sessions.join(" | "))
 }
 
 /// Vacuums and analyzes `table` until every page is marked all-visible, which the plan tests need
@@ -271,6 +348,9 @@ pub async fn export_document(
     Ok(document.into())
 }
 
+/// The export's read of the score entries under a previous address, for its plan.
+pub const SCORE_ENTRIES: &str = crate::resumes::privacy::SCORE_ENTRIES;
+
 /// The plan of `query`, run with the organization, the unit, the candidate and then `numbers` as
 /// its parameters, followed by the entry IDs `without` when the query takes them, as JSON text.
 pub async fn explain_candidate_read(
@@ -308,7 +388,8 @@ mod tests {
     use std::time::Duration;
 
     use super::{
-        TestDatabase, drop_without_force, replace_database, vacuum_until_all_visible, visible_pages,
+        TestDatabase, drop_within, drop_without_force, replace_database, vacuum_until_all_visible,
+        visible_pages,
     };
 
     /// Drops the login role of a test, also when the test fails. Declared before the test
@@ -391,6 +472,124 @@ mod tests {
         drop_without_force(&mut admin, database.name())
             .await
             .expect("a database that is already gone is not an error");
+        admin.close().await.unwrap();
+    }
+
+    /// Creates a login role over `admin` and returns its password.
+    async fn create_login(admin: &mut PgConnection, role: &str, attributes: &str) -> String {
+        let password = uuid::Uuid::new_v4().simple().to_string();
+        admin
+            .execute(
+                format!(
+                    r#"CREATE ROLE "{role}" LOGIN PASSWORD '{password}' NOSUPERUSER NOBYPASSRLS {attributes}"#
+                )
+                .as_str(),
+            )
+            .await
+            .expect("the role has CREATEROLE");
+        password
+    }
+
+    fn role_name() -> String {
+        format!("teardown_{}", uuid::Uuid::new_v4().simple())
+    }
+
+    async fn database_count(admin: &mut PgConnection, name: &str) -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM pg_database WHERE datname = $1")
+            .bind(name)
+            .fetch_one(admin)
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_drop_without_force_ends_the_sessions_of_a_role_it_does_not_inherit() {
+        let role = role_name();
+        let _guard;
+        let database = TestDatabase::create().await;
+        let mut admin = PgConnection::connect_with(&database.admin)
+            .await
+            .expect("connect as the test role");
+        let password = create_login(&mut admin, &role, "").await;
+        _guard = RoleGuard {
+            admin: database.admin.clone(),
+            role: role.clone(),
+        };
+        let _session = PgConnection::connect_with(
+            &database
+                .connect_options()
+                .username(&role)
+                .password(&password),
+        )
+        .await
+        .expect("connect as the new role");
+
+        drop_without_force(&mut admin, database.name())
+            .await
+            .expect("drop the database while the role holds a session");
+
+        assert_eq!(database_count(&mut admin, database.name()).await, 0);
+        admin.close().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_drop_without_force_names_the_session_that_outlasts_the_limit() {
+        // The test role has no admin option on a role that another role created, so it may
+        // neither inherit it nor end its session.
+        let (creator, role) = (role_name(), role_name());
+        let (_creator_guard, _guard);
+        let database = TestDatabase::create().await;
+        let mut admin = PgConnection::connect_with(&database.admin)
+            .await
+            .expect("connect as the test role");
+        let creator_password = create_login(&mut admin, &creator, "CREATEROLE").await;
+        _creator_guard = RoleGuard {
+            admin: database.admin.clone(),
+            role: creator.clone(),
+        };
+        let creator_options = database
+            .admin
+            .clone()
+            .username(&creator)
+            .password(&creator_password);
+        let mut as_creator = PgConnection::connect_with(&creator_options)
+            .await
+            .expect("connect as the creating role");
+        let password = create_login(&mut as_creator, &role, "").await;
+        as_creator.close().await.unwrap();
+        _guard = RoleGuard {
+            admin: creator_options,
+            role: role.clone(),
+        };
+        let mut session = PgConnection::connect_with(
+            &database
+                .connect_options()
+                .username(&role)
+                .password(&password),
+        )
+        .await
+        .expect("connect as the new role");
+        let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+            .fetch_one(&mut session)
+            .await
+            .unwrap();
+
+        let error = drop_within(&mut admin, database.name(), Duration::from_secs(1))
+            .await
+            .expect_err("the session cannot be ended")
+            .to_string();
+
+        for part in [
+            format!("pid {pid}"),
+            format!("role {role}"),
+            "state ".to_owned(),
+            "wait event ".to_owned(),
+            "query ".to_owned(),
+        ] {
+            assert!(error.contains(&part), "{part:?} is not in: {error}");
+        }
+        assert_eq!(database_count(&mut admin, database.name()).await, 1);
+        session.close().await.unwrap();
         admin.close().await.unwrap();
     }
 

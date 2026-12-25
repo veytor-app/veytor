@@ -41,6 +41,9 @@ enum Requirement {
     /// A permission in the unit of the path, through `BusinessUnitScope` (an archived unit is
     /// `404` without `business_units.manage`).
     Unit(UnitPermission),
+    /// An organization-level read of the units where the caller holds the permission: `403`
+    /// exactly when the caller holds it in none.
+    AnyUnit(UnitPermission),
     /// Archived or unreadable units are hidden even from stream subscribers.
     LiveBoard,
     /// A permission in the unit of the path whose operation changes a job's status (job
@@ -361,6 +364,21 @@ fn requirement(
             Some(json!({})),
         ),
         ("get", "/v1/offers/current") => (Nothing, "GET", "/v1/offers/current", None),
+        ("post", "/v1/offers/current/accept") => (
+            Nothing,
+            "POST",
+            "/v1/offers/current/accept",
+            Some(json!({
+                "signature_name": "Nobody", "letter_sha256": "x", "disclosure_version": 1,
+                "disclosure_sha256": "x", "agree_to_electronic_signature": true,
+            })),
+        ),
+        ("post", "/v1/offers/current/decline") => (
+            Nothing,
+            "POST",
+            "/v1/offers/current/decline",
+            Some(json!({ "reason": "other" })),
+        ),
         ("get", "/v1/me/offer-approvals") => (Nothing, "GET", "/v1/me/offer-approvals", None),
         // Career site spec §7.3 to §7.5: users with `career_site.manage` only.
         ("get", "/v1/business-units/{business_unit_id}/career-site") => (
@@ -632,6 +650,21 @@ fn requirement(
                 ),
             )
         }
+        ("get", "/v1/business-units/{business_unit_id}/applications/{application_id}/fit") => (
+            Unit(UnitPermission::ApplicationsRead),
+            "GET",
+            "/v1/business-units/{u}/applications/{pa}/fit",
+            None,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/fit/evaluate",
+        ) => (
+            UnitTransition(UnitPermission::ApplicationsManage),
+            "POST",
+            "/v1/business-units/{u}/applications/{pa}/fit/evaluate",
+            None,
+        ),
         ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/referral-links") => (
             Unit(UnitPermission::ReferralsCreate),
             "POST",
@@ -834,6 +867,7 @@ fn requirement(
         ),
         ("get", "/v1/portal/me") => (Nothing, "GET", "/v1/portal/me", None),
         ("get", "/v1/portal/ai-evaluations") => (Nothing, "GET", "/v1/portal/ai-evaluations", None),
+        ("get", "/v1/portal/applications") => (Nothing, "GET", "/v1/portal/applications", None),
         ("put", "/v1/portal/consents/{purpose}") => (
             Nothing,
             "PUT",
@@ -923,6 +957,27 @@ fn requirement(
             Organization(OrgPermission::MessagingManage),
             "POST",
             "/v1/messaging/accounts/{account}/disable",
+            None,
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/match-settings") => (
+            Unit(UnitPermission::JobsRead),
+            "GET",
+            "/v1/business-units/{u}/jobs/{j}/match-settings",
+            None,
+        ),
+        ("put", "/v1/business-units/{business_unit_id}/jobs/{job_id}/match-settings") => (
+            Unit(UnitPermission::JobsManage),
+            "PUT",
+            "/v1/business-units/{u}/jobs/{j}/match-settings",
+            Some(json!({
+                "weights": { "overall_skill": 50, "recent_skill": 30, "seniority": 20 },
+                "recency_window_months": 24, "seniority_level": null,
+            })),
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/ranking") => (
+            Unit(UnitPermission::ApplicationsRead),
+            "GET",
+            "/v1/business-units/{u}/jobs/{j}/ranking",
             None,
         ),
         ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/screening-questions") => (
@@ -1135,6 +1190,21 @@ fn requirement(
             "/v1/business-units/{u}/candidates/{c}/resume-parses",
             Some(json!({"document_id": "00000000-0000-0000-0000-000000000000"})),
         ),
+        ("post", "/v1/business-units/{business_unit_id}/inbound-email") => (
+            Unit(UnitPermission::CandidatesManage),
+            "POST",
+            "/v1/business-units/{u}/inbound-email",
+            None,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents/{document_id}/review",
+        ) => (
+            Unit(UnitPermission::CandidatesManage),
+            "POST",
+            "/v1/business-units/{u}/candidates/{c}/documents/00000000-0000-0000-0000-000000000000/review",
+            Some(json!({"decision": "reject"})),
+        ),
         ("get", "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents") => (
             Unit(UnitPermission::CandidatesRead),
             "GET",
@@ -1197,6 +1267,18 @@ fn requirement(
             "POST",
             "/v1/portal/requests/{review}/confirm",
             Some(json!({ "confirm": true })),
+        ),
+        ("get", "/v1/analytics/dashboards/{dashboard}") => (
+            AnyUnit(UnitPermission::AnalyticsRead),
+            "GET",
+            "/v1/analytics/dashboards/executive",
+            None,
+        ),
+        ("get", "/v1/analytics/drilldown") => (
+            AnyUnit(UnitPermission::AnalyticsRead),
+            "GET",
+            "/v1/analytics/drilldown?dashboard=executive&widget=funnel&bar=applied",
+            None,
         ),
         ("get", "/v1/api-keys") => (
             Organization(OrgPermission::ApiKeysManage),
@@ -1371,6 +1453,101 @@ fn the_enterprise_operations_are_exactly_the_annotated_ones() {
         })
         .collect();
     assert_eq!(annotated, refused);
+}
+
+/// The inbound relay key reaches one operation (resume matching spec §7.4; ADR 0016 A7). Every
+/// other one refuses it, or ignores it as it ignores a request with no credential, and nothing
+/// changes.
+#[tokio::test]
+async fn the_relay_key_reaches_one_operation() {
+    let app = common::AuthApp::new().await;
+    let org = common::team::org(&app, "acme").await;
+    let unit = org.unit.to_string();
+    let key = common::call(
+        &app.router,
+        "POST",
+        "/v1/api-keys",
+        &org.owner_token,
+        Some(json!({
+            "name": "relay",
+            "grant": { "role": "recruiter", "business_unit_id": unit },
+            "inbound_email_relay": true,
+        })),
+    )
+    .await;
+    assert_eq!(key.status, 201, "{}", key.text);
+    let key = key.json()["key"].as_str().unwrap().to_owned();
+    let before = stored(&app.pool).await;
+    let nil = uuid::Uuid::nil().to_string();
+
+    for (method, path) in documented_operations() {
+        if path.ends_with("/inbound-email") {
+            continue;
+        }
+        let (_, method, uri, body) = requirement(method, &path).expect("a requirement");
+        let uri = ["{c}", "{rev}", "{target}", "{inv}", "{revoked}", "{key}"]
+            .iter()
+            .fold(uri.replace("{u}", &unit).replace("{k}", "1"), |uri, id| {
+                uri.replace(id, &nil)
+            });
+        let send = |bearer: Option<&str>| {
+            let mut request = axum::http::Request::builder().method(method).uri(&uri);
+            if let Some(key) = bearer {
+                request = request.header("authorization", format!("Bearer {key}"));
+            }
+            let body = body.as_ref().map_or_else(axum::body::Body::empty, |body| {
+                request.headers_mut().unwrap().insert(
+                    "content-type",
+                    axum::http::HeaderValue::from_static("application/json"),
+                );
+                axum::body::Body::from(body.to_string())
+            });
+            let request = common::from_peer(request.body(body).unwrap(), common::PEER);
+            common::send(&app.router, request)
+        };
+        let anonymous = send(None).await;
+        let relayed = send(Some(&key)).await;
+        assert!(
+            relayed.status == 403
+                || relayed.status == anonymous.status
+                // The portal refuses any request that carries an `Authorization` header.
+                || (path.starts_with("/v1/portal/") && relayed.status == 401),
+            "{method} {path}: {} without a credential, {} with the relay key: {}",
+            anonymous.status,
+            relayed.status,
+            relayed.text
+        );
+    }
+    assert_eq!(stored(&app.pool).await, before);
+}
+
+/// A digest of the rows a request could have changed.
+async fn stored(pool: &sqlx::PgPool) -> Vec<String> {
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let mut digests = Vec::new();
+    for table in [
+        "organizations",
+        "business_units",
+        "users",
+        "candidates",
+        "jobs",
+        "applications",
+        "candidate_documents",
+        "inbound_email_receipts",
+    ] {
+        let sql = format!(
+            "SELECT COALESCE(md5(string_agg(t::text, ',' ORDER BY t::text)), '') FROM {table} t"
+        );
+        digests.push(sqlx::query_scalar(&sql).fetch_one(&mut *tx).await.unwrap());
+    }
+    let keys = "SELECT md5(string_agg(concat_ws(',', id, name, revoked_at, inbound_email_relay), ';' ORDER BY id)) FROM api_keys";
+    digests.push(sqlx::query_scalar(keys).fetch_one(&mut *tx).await.unwrap());
+    tx.commit().await.unwrap();
+    digests
 }
 
 #[derive(Debug, Clone)]
@@ -1689,21 +1866,22 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
             "{verb} {uri} as {:?} with {:?} (unit archived: {archived}): {} {}",
             user.role, user.memberships, response.status, diagnostic
         );
-        // A membership in an archived unit gives no organization permission of its own.
+        // A membership in an archived unit counts neither for an organization permission of its
+        // own nor for "a permission in some unit".
+        let active: Vec<BusinessUnitRole> = user
+            .memberships
+            .iter()
+            .filter(|(id, _)| {
+                if **id == unit.id {
+                    !archived
+                } else {
+                    tenant.units.iter().any(|u| u.id == **id && !u.archived)
+                }
+            })
+            .map(|(_, role)| *role)
+            .collect();
         let holds = |permission| {
             if permission == OrgPermission::McpKeysManageOwn {
-                let active: Vec<BusinessUnitRole> = user
-                    .memberships
-                    .iter()
-                    .filter(|(id, _)| {
-                        if **id == unit.id {
-                            !archived
-                        } else {
-                            tenant.units.iter().any(|u| u.id == **id && !u.archived)
-                        }
-                    })
-                    .map(|(_, role)| *role)
-                    .collect();
                 spec_matrix::user_holds(user.role, &active, permission)
             } else {
                 holds(permission)
@@ -1732,6 +1910,13 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                     "urn:talvoro:problem:forbidden"
                 };
                 assert_eq!(response.json()["type"], expected, "{what}");
+            }
+            Requirement::AnyUnit(permission) => {
+                let allowed = spec_matrix::user_holds_in(user.role, None, permission)
+                    || active
+                        .iter()
+                        .any(|role| spec_matrix::user_holds_in(user.role, Some(*role), permission));
+                assert_eq!(response.status, if allowed { 200 } else { 403 }, "{what}");
             }
             Requirement::LiveBoard => {
                 let allowed =
@@ -1775,7 +1960,8 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                             // The matrix names no stored document.
                             (
                                 "POST",
-                                "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents/{document_id}/download",
+                                "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents/{document_id}/download"
+                                | "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents/{document_id}/review",
                             ) => 404,
                             // The matrix sends no file, and names no stored document or parse.
                             (
@@ -1790,6 +1976,8 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                                 "PUT",
                                 "/v1/business-units/{business_unit_id}/applications/{application_id}/resume-document",
                             ) => 422,
+                            // The matrix sends no message.
+                            ("POST", "/v1/business-units/{business_unit_id}/inbound-email") => 422,
                             (
                                 "GET",
                                 "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/resume-parses/{parse_id}",

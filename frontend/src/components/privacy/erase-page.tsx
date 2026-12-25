@@ -45,6 +45,8 @@ import { useLeavePortal } from "./use-leave-portal";
 const REMOVED = ["record", "messages", "evaluations", "files", "sessions"] as const;
 const KEPT = ["counts", "consents", "requests", "audit"] as const;
 
+import { assertOnline, isNotSent, onlineWrites } from "@/lib/not-sent";
+
 import { type Erased, ErasureReceiptView } from "./erasure-receipt";
 /**
  * `/privacy/{organization_slug}/erase` (spec §7.6, §9 S8 AC 2, R2): what erasure removes and keeps,
@@ -108,9 +110,11 @@ function EraseView({
   const email = me.candidate.email;
   const holdUntil = me.profile.legal_hold_until ?? null;
   const underHold = holdUntil !== null && new Date(holdUntil).getTime() > Date.now();
+  // An erasure whose answer was lost stays unknown, whatever a later offline attempt does.
+  const [write] = useState(() => onlineWrites((error) => !isErasureRefused(error)));
   const erase = useMutation({
     // The reference of the overview on screen, whatever session is current now.
-    mutationFn: () => eraseMyData((pinned ?? me).session_reference),
+    mutationFn: () => write(() => eraseMyData((pinned ?? me).session_reference)),
     onSuccess: (receipt) => {
       setPinned(null);
       if (receipt.status === "completed") {
@@ -145,7 +149,11 @@ function EraseView({
     leavePortal("session-changed");
   }, [sessionChanged, setPinned, leavePortal]);
   const newLink = useMutation({
-    mutationFn: (email: string) => requestPortalLink({ organization_slug: organizationSlug, email }),
+    // The request never rejects, so offline it would show the confirmation for a request never sent.
+    mutationFn: async (email: string) => {
+      assertOnline();
+      await requestPortalLink({ organization_slug: organizationSlug, email });
+    },
   });
 
   const pending = me.requests.find((request) => request.kind === "erasure" && request.status === "scheduled");
@@ -164,7 +172,13 @@ function EraseView({
   const recentSignIn = erase.isError && isRecentSignInRequired(erase.error);
   const failed = erase.isError && !recentSignIn;
   // "Nothing was erased" only after a definitive refusal; a lost answer leaves the result unknown.
-  const failure = failed ? (isErasureRefused(erase.error) ? "refused" : "unconfirmed") : null;
+  const failure = !failed
+    ? null
+    : isNotSent(erase.error)
+      ? "notSent"
+      : isErasureRefused(erase.error)
+        ? "refused"
+        : "unconfirmed";
 
   return (
     <section
@@ -229,6 +243,11 @@ function EraseView({
             <p>{t("privacy.erase.failed")}</p>
           </AuthNotice>
         ) : null}
+        {failure === "notSent" ? (
+          <AuthNotice testId="privacy-erase-not-sent" tone="error">
+            <p>{t("errors.notSent")}</p>
+          </AuthNotice>
+        ) : null}
         {failure === "unconfirmed" ? (
           <AuthNotice testId="privacy-erase-unconfirmed" tone="error">
             <p className="font-medium">{t("privacy.erase.unconfirmedTitle")}</p>
@@ -245,6 +264,13 @@ function EraseView({
                 {t("privacy.erase.unconfirmedCheck")}
               </Link>
             </p>
+          </AuthNotice>
+        ) : null}
+      </div>
+      <div className="empty:hidden" role="alert">
+        {newLink.isError ? (
+          <AuthNotice testId="privacy-erase-link-offline" tone="error">
+            <p>{t("privacy.request.offline")}</p>
           </AuthNotice>
         ) : null}
       </div>
@@ -322,7 +348,11 @@ function EraseView({
                   className="text-destructive flex items-start gap-2 text-sm font-medium"
                 >
                   <CircleAlert size={16} strokeWidth={1.75} aria-hidden="true" className="mt-0.5 shrink-0" />
-                  {failure === "refused" ? t("privacy.erase.failed") : t("privacy.erase.unconfirmedDialog")}
+                  {failure === "notSent"
+                    ? t("errors.notSent")
+                    : failure === "refused"
+                      ? t("privacy.erase.failed")
+                      : t("privacy.erase.unconfirmedDialog")}
                 </p>
               ) : null}
               <AlertDialogFooter>

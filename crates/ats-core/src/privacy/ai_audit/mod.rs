@@ -33,6 +33,8 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use jiff::Timestamp;
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
@@ -42,8 +44,8 @@ pub use chain::{
     BrokenReason, CHAIN_VERSION, ChainHead, ChainReport, ChainRow, canonical_inputs, keyed_digest,
 };
 
-use crate::ai::CandidateCompletion;
 use crate::ai::clock;
+use crate::ai::{CandidateCompletion, CandidateEmbeddings, ProviderKind};
 use crate::auth::password_reset::{WINDOW, take_window, window_start};
 use crate::country_packs::Purpose;
 use crate::db::DbError;
@@ -51,7 +53,6 @@ use crate::ids::{AiAuditEntryId, BusinessUnitId, CandidateId, ConsentId, Organiz
 use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject, TraceId};
 use crate::privacy::guard::{ConsentError, ConsentProof, require_active_consent};
 use crate::repo;
-use crate::repo::ai_audit::ListedRow;
 use crate::tenancy::TenantTx;
 
 /// The criteria and weights an evaluation used. They describe the job, not the person. Stored as
@@ -60,12 +61,36 @@ use crate::tenancy::TenantTx;
 pub struct Weights {
     #[serde(default)]
     pub criteria: Vec<WeightedCriterion>,
+    /// The match settings of a score (ADR 0016 A6).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub components: Option<ScoreComponents>,
+}
+
+/// The numeric match settings a score was computed under (resume parsing spec §6.6).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScoreComponents {
+    #[serde(default)]
+    pub overall_skill: u32,
+    #[serde(default)]
+    pub recent_skill: u32,
+    #[serde(default)]
+    pub seniority: u32,
+    #[serde(default)]
+    pub recency_window_months: u32,
+    /// The minimum years of the seniority level, `None` when no level is set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seniority_min_years: Option<u32>,
 }
 
 /// One criterion and its relative weight.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WeightedCriterion {
-    #[serde(default)]
+    /// Recorded in place of the name by `fit.score` and `fit.explain`, which keep recruiter text
+    /// out of the chain (resume parsing spec §4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub criterion_id: Option<uuid::Uuid>,
+    /// Empty, and not stored, on a row that records the criterion by ID.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub name: String,
     #[serde(default)]
     pub weight: u32,
@@ -105,6 +130,13 @@ pub enum AppendError {
     /// The completion was made under another consent, candidate, or organization than the proof.
     #[error("the completion was not made under this consent")]
     NotThisConsent,
+    /// `append_score` writes `resume_parse_id` into the outcome, so the outcome must be an object
+    /// without that key.
+    #[error("the score outcome must be an object without `resume_parse_id`")]
+    UnusableScoreOutcome,
+    /// A score records its criteria by ID: a name is recruiter text (spec §4).
+    #[error("the score weights must not name a criterion")]
+    NamedScoreCriterion,
     #[error(transparent)]
     Database(#[from] DbError),
 }
@@ -134,6 +166,137 @@ pub async fn append<T>(
     if !proof.matches(&entry.completion.ticket) {
         return Err(AppendError::NotThisConsent);
     }
+    let completion = entry.completion;
+    let parts = RowParts {
+        feature: entry.feature,
+        llm_purpose: completion.llm_purpose,
+        provider: completion.provider,
+        model: &completion.model,
+        prompt_version: entry.prompt_version,
+        weights: entry.weights,
+        inputs: &completion.inputs.0,
+        usage_record_id: Some(completion.usage_record_id),
+        request_id: &completion.request_id,
+        outcome: entry.outcome,
+    };
+    Ok(append_row(tx, proof, parts, now).await?)
+}
+
+/// Where the embeddings of a score came from (ADR 0016 A6).
+#[derive(Debug, Clone, Copy)]
+pub enum ScoreEmbeddings<'a> {
+    /// This evaluation sent candidate data to the provider: the row records that call.
+    Sent(&'a CandidateEmbeddings),
+    /// Every candidate vector was already stored (a re-score, or another application of the same
+    /// candidate): no candidate request and no usage record. The provider and model are those
+    /// stored with the vectors used.
+    Stored {
+        provider: ProviderKind,
+        model: &'a str,
+        /// What the score was computed from, label and text, for the input digest.
+        inputs: &'a [(&'a str, &'a str)],
+        request_id: &'a str,
+    },
+}
+
+/// A score to record. It is the only entry that can lack a usage record.
+#[derive(Debug)]
+pub struct NewScoreEntry<'a> {
+    pub embeddings: ScoreEmbeddings<'a>,
+    pub prompt_version: &'static str,
+    /// Criterion IDs, weights, and match settings only: no recruiter text.
+    pub weights: &'a Weights,
+    /// The parse the score was computed from. A score from stored embeddings has no
+    /// finalization row, so the payload is its only lasting link to the parse. It is erased
+    /// with the payload, which the chained digest covers until then.
+    pub resume_parse_id: uuid::Uuid,
+    /// An object without a `resume_parse_id` key: `append_score` adds it.
+    pub outcome: &'a serde_json::Value,
+}
+
+/// [`append`] for a `fit.score`. A call this evaluation made must have been made under
+/// `proof`'s consent.
+pub async fn append_score(
+    tx: &mut TenantTx,
+    proof: &ConsentProof,
+    entry: NewScoreEntry<'_>,
+    now: Timestamp,
+) -> Result<AiAuditEntryId, AppendError> {
+    proof
+        .check(tx)
+        .map_err(|_| AppendError::ProofFromAnotherTransaction)?;
+    if entry.weights.criteria.iter().any(|c| !c.name.is_empty()) {
+        return Err(AppendError::NamedScoreCriterion);
+    }
+    let mut outcome = entry.outcome.clone();
+    match outcome.as_object_mut() {
+        Some(fields) if !fields.contains_key("resume_parse_id") => fields.insert(
+            "resume_parse_id".to_owned(),
+            entry.resume_parse_id.to_string().into(),
+        ),
+        _ => return Err(AppendError::UnusableScoreOutcome),
+    };
+    let canonical;
+    let (llm_purpose, provider, model, inputs, usage_record_id, request_id) = match entry.embeddings
+    {
+        ScoreEmbeddings::Sent(sent) => {
+            if !proof.matches(&sent.ticket) {
+                return Err(AppendError::NotThisConsent);
+            }
+            (
+                sent.llm_purpose,
+                sent.embeddings.provider,
+                sent.embeddings.model.as_str(),
+                &sent.inputs.0,
+                Some(sent.usage_record_id),
+                sent.request_id.as_str(),
+            )
+        }
+        ScoreEmbeddings::Stored {
+            provider,
+            model,
+            inputs,
+            request_id,
+        } => {
+            canonical = canonical_inputs(inputs.iter().copied());
+            ("fit.embed", provider, model, &canonical, None, request_id)
+        }
+    };
+    let parts = RowParts {
+        feature: "fit.score",
+        llm_purpose,
+        provider,
+        model,
+        prompt_version: entry.prompt_version,
+        weights: entry.weights,
+        inputs,
+        usage_record_id,
+        request_id,
+        outcome: &outcome,
+    };
+    Ok(append_row(tx, proof, parts, now).await?)
+}
+
+/// What a row records besides its consent and its place in the chain.
+struct RowParts<'a> {
+    feature: &'static str,
+    llm_purpose: &'static str,
+    provider: ProviderKind,
+    model: &'a str,
+    prompt_version: &'static str,
+    weights: &'a Weights,
+    inputs: &'a [u8],
+    usage_record_id: Option<uuid::Uuid>,
+    request_id: &'a str,
+    outcome: &'a serde_json::Value,
+}
+
+async fn append_row(
+    tx: &mut TenantTx,
+    proof: &ConsentProof,
+    entry: RowParts<'_>,
+    now: Timestamp,
+) -> Result<AiAuditEntryId, DbError> {
     let head = repo::ai_audit::lock_head(tx).await?;
     let id = AiAuditEntryId::new();
     let salt = random_salt();
@@ -146,15 +309,15 @@ pub async fn append<T>(
         purpose: proof.purpose().as_str().to_owned(),
         consent_id: proof.consent_id().as_uuid(),
         feature: entry.feature.to_owned(),
-        llm_purpose: entry.completion.llm_purpose.to_owned(),
-        provider: entry.completion.provider.as_str().to_owned(),
-        model: entry.completion.model.clone(),
+        llm_purpose: entry.llm_purpose.to_owned(),
+        provider: entry.provider.as_str().to_owned(),
+        model: entry.model.to_owned(),
         prompt_version: entry.prompt_version.to_owned(),
         weights: entry.weights.to_stored(),
-        input_digest: keyed_digest(&salt, &entry.completion.inputs.0),
+        input_digest: keyed_digest(&salt, entry.inputs),
         payload_digest: keyed_digest(&salt, outcome.as_bytes()),
-        usage_record_id: entry.completion.usage_record_id,
-        request_id: TraceId::parse(&entry.completion.request_id)
+        usage_record_id: entry.usage_record_id,
+        request_id: TraceId::parse(entry.request_id)
             .map(|id| id.as_str().to_owned())
             .unwrap_or_default(),
         occurred_at_micros: now.as_microsecond(),
@@ -503,7 +666,7 @@ pub struct AiAuditEntry {
     /// Comparison only (decision B3).
     pub input_digest: [u8; 32],
     pub payload_digest: [u8; 32],
-    pub usage_record_id: uuid::Uuid,
+    pub usage_record_id: Option<uuid::Uuid>,
     pub request_id: String,
     pub occurred_at: Timestamp,
     pub chain_version: i32,
@@ -515,14 +678,22 @@ pub struct AiAuditEntry {
 }
 
 impl AiAuditEntry {
-    pub(crate) fn from_row(row: ChainRow, has_payload: bool) -> Self {
+    /// The entry as a reader sees it. `criterion_names` is what the read selected with
+    /// `criterion_names!`.
+    pub(crate) fn from_row(
+        row: ChainRow,
+        has_payload: bool,
+        criterion_names: Option<&str>,
+    ) -> Self {
+        let mut weights = Weights::from_stored(&row.weights);
+        name_criteria(&mut weights, criterion_names);
         Self {
             id: AiAuditEntryId::from_uuid(row.id),
             business_unit_id: BusinessUnitId::from_uuid(row.business_unit_id),
             candidate_id: CandidateId::from_uuid(row.candidate_id),
             purpose: Purpose::parse(&row.purpose),
             consent_id: ConsentId::from_uuid(row.consent_id),
-            weights: Weights::from_stored(&row.weights),
+            weights,
             feature: row.feature,
             llm_purpose: row.llm_purpose,
             provider: row.provider,
@@ -576,6 +747,19 @@ impl AiAuditCursor {
     }
 }
 
+/// A row that records its criteria by ID shows each name while the erasable payload holds it,
+/// and the ID after erasure (ADR 0016 A6). The stored bytes do not change.
+fn name_criteria(weights: &mut Weights, names: Option<&str>) {
+    let names: BTreeMap<uuid::Uuid, String> = names
+        .and_then(|names| serde_json::from_str(names).ok())
+        .unwrap_or_default();
+    for criterion in &mut weights.criteria {
+        if let Some(id) = criterion.criterion_id.filter(|_| criterion.name.is_empty()) {
+            criterion.name = names.get(&id).cloned().unwrap_or_else(|| id.to_string());
+        }
+    }
+}
+
 /// Up to `limit` entries of the transaction's organization that match `filter`, newest first,
 /// before `after`.
 pub async fn list(
@@ -594,7 +778,13 @@ pub async fn list(
     .await?;
     Ok(rows
         .into_iter()
-        .map(|ListedRow { row, has_payload }| AiAuditEntry::from_row(row, has_payload))
+        .map(|listed| {
+            AiAuditEntry::from_row(
+                listed.row,
+                listed.has_payload,
+                listed.criterion_names.as_deref(),
+            )
+        })
         .collect())
 }
 
@@ -702,7 +892,9 @@ mod tests {
     #[test]
     fn weights_round_trip_and_read_leniently() {
         let weights = Weights {
+            components: None,
             criteria: vec![WeightedCriterion {
+                criterion_id: None,
                 name: "rust".to_owned(),
                 weight: 3,
             }],
@@ -711,7 +903,9 @@ mod tests {
         assert_eq!(
             Weights::from_stored(r#"{"criteria":[{"name":"x"}],"later":1}"#),
             Weights {
+                components: None,
                 criteria: vec![WeightedCriterion {
+                    criterion_id: None,
                     name: "x".to_owned(),
                     weight: 0
                 }]
