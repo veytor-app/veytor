@@ -19,7 +19,13 @@ export function backgroundHeaders({ client, queryKey }: { client: QueryClient; q
   return meta === automatic || meta === nextPage ? { headers: { "X-Talvoro-Background": "1" } } : {};
 }
 
-export function refreshActive(client: QueryClient, queryKey: QueryKey, clear = false) {
+export function refreshActive(
+  client: QueryClient,
+  queryKey: QueryKey,
+  clear = false,
+  /** A failure it accepts stays with its own query, which shows it, and does not fail the refresh. */
+  ignore?: (error: unknown, key: QueryKey) => boolean,
+) {
   client.removeQueries({ type: "inactive", queryKey });
   return Promise.all(
     client
@@ -30,7 +36,9 @@ export function refreshActive(client: QueryClient, queryKey: QueryKey, clear = f
         // cancelRefetch alone joins a pending first GET with no cached data.
         if (clear) query.reset();
         else if (query.state.data === undefined) void query.cancel({ silent: true });
-        return query.fetch(undefined, { meta: automatic, cancelRefetch: true });
+        return query.fetch(undefined, { meta: automatic, cancelRefetch: true }).catch((error: unknown) => {
+          if (!ignore?.(error, query.queryKey)) throw error;
+        });
       }),
   );
 }

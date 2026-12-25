@@ -44,9 +44,12 @@ export function FitBreakdown({
   // The answer at the time of "Score again". The request only enqueues, so the drawer reads until it changes.
   const [requestedFrom, setRequestedFrom] = useState<string | null>(null);
   const awaiting = requestedFrom !== null && answer === requestedFrom;
+  // Outside the effect: a board poll resets the fit, which restarts the effect but not the count.
+  const requestedReads = useRef(0);
   const evaluate = useMutation({
     mutationFn: () => evaluateFit(unit, applicationId),
     onSuccess: () => {
+      requestedReads.current = 0;
       setRequestedFrom(answer ?? null);
       return client.invalidateQueries({ queryKey: pipelineKey(unit) });
     },
@@ -56,12 +59,10 @@ export function FitBreakdown({
   const pending = fit.data?.status === "pending";
   useEffect(() => {
     if (!pending && !awaiting) return;
-    let reads = 0;
     const timer = setInterval(() => {
       const key = fitKey(unit, applicationId);
       if (client.isFetching({ queryKey: key })) return;
-      reads += 1;
-      if (awaiting && reads >= REQUESTED_READS) setRequestedFrom(null);
+      if (awaiting && ++requestedReads.current >= REQUESTED_READS) setRequestedFrom(null);
       void refreshActive(client, key).catch(() => undefined);
     }, FIT_POLL_MS);
     return () => clearInterval(timer);
