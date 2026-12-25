@@ -2611,6 +2611,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 < 200 application/json
 < {
 <   "ai_evaluations": [],
+<   "application_fit_evaluations": [],
 <   "application_submissions": [],
 <   "applications": [],
 <   "candidate": {
@@ -2688,6 +2689,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 < 200 application/json
 < {
 <   "ai_evaluations": [],
+<   "application_fit_evaluations": [],
 <   "application_submissions": [],
 <   "applications": [],
 <   "candidate": {
@@ -3661,6 +3663,13 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "confirmed_after_move": false,
 <   "created_at": "<timestamp>",
 <   "distance": null,
+<   "fit": {
+<     "reason": "no_consent",
+<     "score": null,
+<     "score_100": null,
+<     "status": "not_scored",
+<     "tier": null
+<   },
 <   "history": [
 <     {
 <       "bulk_move_id": null,
@@ -3818,6 +3827,13 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "confirmed_after_move": false,
 <   "created_at": "<timestamp>",
 <   "distance": null,
+<   "fit": {
+<     "reason": "no_consent",
+<     "score": null,
+<     "score_100": null,
+<     "status": "not_scored",
+<     "tier": null
+<   },
 <   "history": [
 <     {
 <       "bulk_move_id": null,
@@ -5702,6 +5718,13 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "confirmed_after_move": false,
 <   "created_at": "<timestamp>",
 <   "distance": null,
+<   "fit": {
+<     "reason": "no_consent",
+<     "score": null,
+<     "score_100": null,
+<     "status": "not_scored",
+<     "tier": null
+<   },
 <   "history": [
 <     {
 <       "bulk_move_id": null,

@@ -706,6 +706,17 @@ pub struct DispatchedCall {
     pub attempt_key: String,
     /// The committed usage records of the requests sent, in dispatch order.
     pub usage_record_ids: Vec<Uuid>,
+    /// Set on the call of an evaluation, which has no parse of its own.
+    pub evaluation: Option<EvaluatedInputs>,
+}
+
+/// The application of an evaluation call and what it was computed from, as a digest: a failed
+/// call is shown only while the application still has the same inputs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EvaluatedInputs {
+    pub application_id: Uuid,
+    /// Lowercase hex SHA-256 over IDs and versions only.
+    pub inputs: String,
 }
 
 impl DispatchedCall {
@@ -713,6 +724,10 @@ impl DispatchedCall {
         details["parse_id"] = json!(self.parse_id);
         details["call_attempt_key"] = json!(self.attempt_key);
         details["usage_record_ids"] = json!(self.usage_record_ids);
+        if let Some(evaluation) = &self.evaluation {
+            details["application_id"] = json!(evaluation.application_id);
+            details["inputs"] = json!(evaluation.inputs);
+        }
     }
 }
 

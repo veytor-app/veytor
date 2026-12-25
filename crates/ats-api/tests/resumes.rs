@@ -425,9 +425,17 @@ async fn only_staff_selection_changes_which_resume_an_application_has() {
 
     let events = "SELECT count(*)::text FROM pipeline_events WHERE kind = 'candidates_changed'";
     let before: u32 = f.scalar(events).await.parse().unwrap();
+    let evaluations = format!(
+        "SELECT count(*)::text FROM underway.task
+         WHERE task_queue_name = 'fit.evaluate_application'
+           AND convert_from(input::text::bytea, 'UTF8') LIKE '%{a}%'"
+    );
+    let queued: u32 = f.scalar(&evaluations).await.parse().unwrap();
     let selected = f.select(&a, &second["id"]).await;
     assert_eq!(selected.status, 200, "{}", selected.text);
     assert_eq!(selected.json()["authenticity_warning"], true);
+    // The score is of the chosen document, so it is computed again.
+    assert_eq!(f.scalar(&evaluations).await, (queued + 1).to_string());
     // One per job of the candidate, so open boards refetch.
     assert_eq!(f.scalar(events).await, (before + 2).to_string());
     let cards = f.get(&format!("{}/applications", person.base)).await;
@@ -670,4 +678,10 @@ async fn an_export_holds_the_file_staff_uploaded() {
     let files = export["files"].as_array().unwrap();
     assert_eq!(files.len(), 1, "{export}");
     assert_eq!(files[0]["submission_confirmed_at"], Value::Null);
+    // The portal refuses a document with a section the contract does not declare.
+    let contract: Value = serde_json::from_str(&ats_api::openapi::to_json()).unwrap();
+    let declared = &contract["components"]["schemas"]["CandidateExport"]["properties"];
+    for section in export.as_object().unwrap().keys() {
+        assert!(!declared[section].is_null(), "undeclared section {section}");
+    }
 }
