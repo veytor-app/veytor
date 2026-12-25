@@ -286,7 +286,7 @@ impl Hooks<'_> {
             }
         }
         self.evaluate_applications(tx, unit, candidate).await?;
-        self.consent_withdrawn(tx, unit, candidate).await
+        self.purge(tx, unit, candidate).await
     }
 
     /// A grant of `ai_scoring` (§7.11): runs every `awaiting_consent` parse of an eligible
@@ -308,11 +308,24 @@ impl Hooks<'_> {
             }
         }
         self.evaluate_applications(tx, unit, candidate).await?;
-        self.consent_withdrawn(tx, unit, candidate).await
+        self.purge(tx, unit, candidate).await
     }
 
-    /// A withdrawal of `ai_scoring` (§7.11): enqueues the purge.
+    /// A withdrawal of `ai_scoring` (§7.11): enqueues the purge and tells every open board to
+    /// refetch the candidate's cards, which no longer have a score (pipeline spec §7.10). The
+    /// caller holds the candidate's row.
     pub async fn consent_withdrawn(
+        &self,
+        tx: &mut TenantTx,
+        unit: BusinessUnitId,
+        candidate: CandidateId,
+    ) -> Result<(), DbError> {
+        self.purge(tx, unit, candidate).await?;
+        crate::pipeline::events::record_candidates_changed(tx, unit, candidate).await
+    }
+
+    /// Enqueues the purge of what is bound to a grant no longer active.
+    pub(crate) async fn purge(
         &self,
         tx: &mut TenantTx,
         unit: BusinessUnitId,

@@ -34,6 +34,10 @@ WHERE /*tenant*/c.organization_id = $1 AND ($2::uuid IS NULL OR c.id > $2)
     OR EXISTS (SELECT 1 FROM application_fit_evaluations e
                WHERE e.organization_id = c.organization_id AND e.business_unit_id = c.business_unit_id
                  AND e.candidate_id = c.id)
+    OR EXISTS (SELECT 1 FROM fit_explanations x
+               WHERE x.organization_id = c.organization_id AND x.business_unit_id = c.business_unit_id
+                 AND x.candidate_id = c.id
+                 AND x.consent_grant_id IS NOT NULL)
     OR EXISTS (SELECT 1 FROM candidate_documents d
                WHERE d.organization_id = c.organization_id AND d.business_unit_id = c.business_unit_id
                  AND d.candidate_id = c.id
@@ -57,7 +61,11 @@ SELECT EXISTS (SELECT 1 FROM resume_parses
                  AND candidate_id = $3 AND consent_grant_id IS DISTINCT FROM $4)
     OR EXISTS (SELECT 1 FROM application_fit_evaluations
                WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2
-                 AND candidate_id = $3 AND consent_grant_id IS DISTINCT FROM $4)";
+                 AND candidate_id = $3 AND consent_grant_id IS DISTINCT FROM $4)
+    OR EXISTS (SELECT 1 FROM fit_explanations
+               WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2
+                 AND candidate_id = $3 AND consent_grant_id IS NOT NULL
+                 AND consent_grant_id IS DISTINCT FROM $4)";
 
 /// What one candidate needed.
 struct Repaired {
@@ -181,7 +189,7 @@ impl ResumeJobs {
             .await?;
         let hooks = self.hooks();
         if repaired.purge {
-            hooks.consent_withdrawn(&mut tx, unit, candidate).await?;
+            hooks.purge(&mut tx, unit, candidate).await?;
         }
         repaired.parses = hooks.repair_parses(&mut tx, &holder, now).await?;
         tx.commit().await?;

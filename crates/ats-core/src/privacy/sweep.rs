@@ -243,6 +243,7 @@ async fn expire_candidate_grants(
         // Expiry purges like a withdrawal (resume matching spec §7.11).
         if purpose == Purpose::AiScoring {
             erasure.enqueue_purge(tx, unit, candidate).await?;
+            crate::pipeline::events::record_candidates_changed(tx, unit, candidate).await?;
         }
         written += 1;
     }
