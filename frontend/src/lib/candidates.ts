@@ -16,6 +16,7 @@ import { onlineManager, type QueryClient, queryOptions } from "@tanstack/react-q
 
 import { type ApiClient, type ApiError, apiClient, INVALID_RESPONSE_TYPE, isApiError } from "./api-client";
 import type { components } from "./api-types.gen";
+import { backgroundHeaders, liveReads } from "./background-reads";
 import { serverFieldErrors } from "./server-errors";
 import { bindToIdentity } from "./session";
 
@@ -109,10 +110,12 @@ export function candidateQueryOptions(businessUnitId: string, candidateId: strin
   return queryOptions({
     queryKey: [...CANDIDATES_QUERY_KEY, businessUnitId, "candidate", candidateId],
     ...ALWAYS_STALE,
-    queryFn: ({ signal }) =>
+    ...liveReads,
+    queryFn: (context) =>
       client.GET("/v1/business-units/{business_unit_id}/candidates/{candidate_id}", {
         params: { path: { business_unit_id: businessUnitId, candidate_id: candidateId } },
-        signal,
+        signal: context.signal,
+        ...backgroundHeaders(context),
       }),
   });
 }
@@ -255,10 +258,12 @@ export function unitPrivacyRequestsQueryOptions(businessUnitId: string, client: 
   return queryOptions({
     queryKey: [...PRIVACY_REQUESTS_QUERY_KEY, "unit", businessUnitId],
     ...ALWAYS_STALE,
-    queryFn: ({ signal }) =>
+    ...liveReads,
+    queryFn: (context) =>
       client.GET("/v1/business-units/{business_unit_id}/privacy-requests", {
         params: { path: { business_unit_id: businessUnitId } },
-        signal,
+        signal: context.signal,
+        ...backgroundHeaders(context),
       }),
   });
 }
@@ -281,7 +286,8 @@ export function candidateAiAuditQueryOptions(
   return queryOptions({
     queryKey: [...AI_AUDIT_QUERY_KEY, businessUnitId, candidateId],
     ...ALWAYS_STALE,
-    queryFn: async ({ signal }) => ({
+    ...liveReads,
+    queryFn: async (context) => ({
       items: await allPages((cursor) =>
         client.GET("/v1/ai-audit-logs", {
           params: {
@@ -292,7 +298,8 @@ export function candidateAiAuditQueryOptions(
               ...(cursor ? { cursor } : {}),
             },
           },
-          signal,
+          signal: context.signal,
+          ...backgroundHeaders(context),
         }),
       ),
     }),

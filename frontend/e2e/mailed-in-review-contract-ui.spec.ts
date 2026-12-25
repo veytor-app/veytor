@@ -194,6 +194,28 @@ scenario("the reject dialog gives focus back to the Reject button", async ({ pag
   await expect(reject).toBeFocused();
 });
 
+// A rejected document leaves the list; an accepted one stays.
+for (const [decision, after] of [
+  ["accept", [{ ...pending, review_status: "accepted" as const }]],
+  ["reject", []],
+] as const) {
+  scenario(`after ${decision}, focus moves to the documents heading`, async ({ page, appLocale }) => {
+    await candidatePage(page, ["candidates.manage", "applications.manage"]);
+    let items: readonly Schema["CandidateDocumentItem"][] = [pending];
+    await page.route("**/candidates/*/documents", (route) => route.fulfill({ json: { items } }));
+    await page.route("**/documents/*/review", (route) => {
+      items = after;
+      return route.fulfill({ status: 204 });
+    });
+    await page.goto(`/candidates/${ids.candidate}`);
+    await localize(page, appLocale);
+    await page.getByTestId(`${review}-${decision}`).press("Enter");
+    if (decision === "reject") await page.getByTestId(`${review}-confirm-reject`).press("Enter");
+    await expect(page.getByTestId(review)).toHaveCount(0);
+    await expect(page.getByTestId("candidate-documents-title")).toBeFocused();
+  });
+}
+
 const other = "31000000-0000-4000-8000-000000000012";
 const accepted: Schema["CandidateDocumentItem"] = { ...pending, review_status: "accepted", file_name: "first.pdf" };
 

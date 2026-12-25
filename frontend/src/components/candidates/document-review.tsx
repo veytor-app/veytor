@@ -33,12 +33,14 @@ export function DocumentReview({
   document,
   canReview,
   canCreateApplications,
+  onDecided,
 }: {
   unit: string;
   candidate: string;
   document: CandidateDocument;
   canReview: boolean;
   canCreateApplications: boolean;
+  onDecided: () => void;
 }) {
   const { t } = useTranslation();
   const client = useQueryClient();
@@ -52,6 +54,7 @@ export function DocumentReview({
     ]);
   const review = useMutation({
     ...reviewDocumentMutation(unit, candidate, document.id),
+    onSuccess: onDecided,
     // A refusal can mean that the list is out of date, so both outcomes read it again.
     onSettled: refresh,
   });
