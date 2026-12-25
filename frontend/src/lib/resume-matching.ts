@@ -5,7 +5,7 @@
  */
 import { focusManager, mutationOptions, type QueryClient, type QueryKey, queryOptions } from "@tanstack/react-query";
 
-import { isNotSent, onlineWrites } from "@/lib/not-sent";
+import { assertOnline, isNotSent, onlineWrites } from "@/lib/not-sent";
 
 import { ApiError, apiClient, isApiError } from "./api-client";
 import type { components } from "./api-types.gen";
@@ -178,6 +178,7 @@ export function reviewDocumentMutation(unit: string, candidate: string, document
   return mutationOptions({
     networkMode: "always",
     mutationFn: async (decision: ReviewDecision) => {
+      assertOnline();
       await apiClient.POST(
         "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents/{document_id}/review",
         { params: { path: { ...candidatePath(unit, candidate), document_id: document } }, body: { decision } },
@@ -190,15 +191,24 @@ export function reviewDocumentMutation(unit: string, candidate: string, document
 export function selectResumeDocumentMutation(unit: string, application: string) {
   return mutationOptions({
     networkMode: "always",
-    mutationFn: (document: string) =>
-      apiClient.PUT("/v1/business-units/{business_unit_id}/applications/{application_id}/resume-document", {
+    mutationFn: async (document: string) => {
+      assertOnline();
+      return apiClient.PUT("/v1/business-units/{business_unit_id}/applications/{application_id}/resume-document", {
         params: { path: { business_unit_id: unit, application_id: application } },
         body: { document_id: document },
-      }),
+      });
+    },
   });
 }
 
+export function selectResumeErrorKey(error: unknown) {
+  if (isNotSent(error)) return "errors.notSent";
+  if (isApiError(error) && error.status === 422) return "candidates.resume.selectIneligible";
+  return "candidates.resume.selectFailed";
+}
+
 export function reviewErrorKey(error: unknown) {
+  if (isNotSent(error)) return "errors.notSent";
   if (!isApiError(error)) return "candidates.documentReview.failed";
   if (error.type.endsWith(":job-state-conflict")) return "candidates.documentReview.jobClosed";
   if (error.type.endsWith(":pipeline-not-ready")) return "candidates.documentReview.pipelineNotReady";
