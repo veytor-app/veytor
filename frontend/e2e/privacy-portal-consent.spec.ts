@@ -843,10 +843,18 @@ test.describe("Privacy portal consent", () => {
     const signOutUrl = apiUrl(app, "v1/portal/sessions/current");
     const read = await holdApplicationsRead(app);
 
+    // The read goes on after the server ended the session and before the page hears of it: the
+    // moment at which a read that was not cancelled answers `401`.
+    let readAnswer: number | null | undefined;
+    await page.route(signOutUrl, async (route) => {
+      const response = await route.fetch();
+      read.release();
+      readAnswer = (await read.held.response())?.status() ?? null;
+      await route.fulfill({ response });
+    });
+
     expect(await answerTo(page, "DELETE", signOutUrl, () => page.getByTestId("privacy-sign-out").click())).toBe(204);
-    // The session has ended. The read goes on only now: a cancelled one gets no answer.
-    read.release();
-    expect(await read.held.response()).toBeNull();
+    expect(readAnswer, "the cancelled read gets no answer").toBeNull();
     // The overview read again after the sign-out answers `401`, which the sign-in declared.
     await expect(page.getByTestId("privacy-signed-out")).toHaveText(app.t("privacy.request.signedOut"));
     await expect(page.getByTestId("privacy-request-form")).toBeVisible();
