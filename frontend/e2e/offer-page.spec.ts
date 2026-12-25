@@ -316,7 +316,7 @@ test("a refused name after a lost accept keeps the unconfirmed message", async (
         type: "urn:talvoro:problem:validation-failed",
         title: "Validation failed",
         status: 422,
-        errors: [{ pointer: "/signature_name", code: "invalid" }],
+        errors: [{ pointer: "/signature_name", code: "invalid", message: "invalid" }],
       }),
     }),
   );
