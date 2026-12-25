@@ -460,6 +460,8 @@ impl FitJobs {
                 Ok(embeddings) => Some(embeddings),
                 // Reported on read from the configuration.
                 Err(LlmError::NotConfigured | LlmError::Unsupported { .. }) => return Ok(()),
+                // Nothing was sent, and the budget does not come back within the retries.
+                Err(LlmError::BudgetExhausted { .. }) => return Ok(()),
                 Err(_) => return Err(Retry),
             }
         };
@@ -504,8 +506,11 @@ impl FitJobs {
                     | CandidateCallError::AfterDispatch { sent, .. },
                 ) => End::Failed { sent },
                 // Nothing was sent.
+                // The budget does not come back within the retries.
                 Err(CandidateCallError::Llm(
-                    LlmError::NotConfigured | LlmError::Unsupported { .. },
+                    LlmError::NotConfigured
+                    | LlmError::Unsupported { .. }
+                    | LlmError::BudgetExhausted { .. },
                 )) => return Ok(()),
                 Err(_) => return Err(Retry),
             }

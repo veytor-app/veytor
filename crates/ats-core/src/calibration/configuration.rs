@@ -21,14 +21,15 @@ use crate::repo::tenant_sql;
 use crate::talent::EmbeddingConfiguration;
 use crate::tenancy::{SystemTx, TenantScope, TenantTx};
 
-/// The jobs of `$2` with a re-score run of their current settings. The run recovery owns their
-/// missing scores.
+/// The jobs of `$2` with a re-score run of their current settings that has not ended
+/// `incomplete`. The run recovery owns their missing scores.
 const CURRENT_RUNS: &str = "\
 SELECT r.job_id FROM job_rescore_runs r
 JOIN jobs j ON j.organization_id = r.organization_id
   AND j.business_unit_id = r.business_unit_id AND j.id = r.job_id
   AND j.match_settings_version = r.match_settings_version
-WHERE /*tenant*/r.organization_id = $1 AND r.job_id = ANY($2) AND r.calibration_version = 0";
+WHERE /*tenant*/r.organization_id = $1 AND r.job_id = ANY($2) AND r.calibration_version = 0
+    AND r.incomplete_at IS NULL";
 
 /// The applications of one batch.
 const BATCH: i64 = 500;
@@ -84,8 +85,8 @@ pub async fn reconcile_embedding_digests(
 
 /// The one task of an organization. It asks for the eligible applications that are `pending`: a
 /// recorded `evaluation_failed` is not, since that call was paid. The sweep also leaves out one
-/// with a task under way, and in a job with a current run takes only one of another
-/// configuration. The task stops when the configuration is no longer the one it is for.
+/// with a task under way, and in a job whose current run is still recovering takes only one of
+/// another configuration. The task stops when the configuration is no longer the one it is for.
 pub async fn rescore_organization(
     jobs: &FitJobs,
     input: RescoreOrganizationInput,
