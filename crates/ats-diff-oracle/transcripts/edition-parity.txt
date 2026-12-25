@@ -2637,6 +2637,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     "privacy_contact_email": null
 <   },
 <   "files": [],
+<   "fit_explanations": [],
 <   "format": "talvoro.candidate-export",
 <   "generated_at": "<timestamp>",
 <   "offers": [],
@@ -2715,6 +2716,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     "privacy_contact_email": null
 <   },
 <   "files": [],
+<   "fit_explanations": [],
 <   "format": "talvoro.candidate-export",
 <   "generated_at": "<timestamp>",
 <   "offers": [],
