@@ -585,7 +585,180 @@ async fn a_changed_embedding_configuration_asks_for_one_scan_of_the_organization
     let saved = call(&router, "PUT", PATH, &owner, Some(other_model.clone())).await;
     assert_eq!(saved.status, 200, "{}", saved.text);
     assert_eq!(scans().await, after_same_body + 1);
-    let saved = call(&router, "PUT", PATH, &owner, Some(other_model)).await;
+    let saved = call(&router, "PUT", PATH, &owner, Some(other_model.clone())).await;
     assert_eq!(saved.status, 200, "{}", saved.text);
     assert_eq!(scans().await, after_same_body + 1);
+    let mut stale = other_model;
+    stale["embedding_model"] = json!("embed-z");
+    stale["expected_version"] = Value::Null;
+    let refused = call(&router, "PUT", PATH, &owner, Some(stale)).await;
+    assert_eq!(refused.status, 409, "{}", refused.text);
+    assert_eq!(scans().await, after_same_body + 1);
+}
+
+async fn put(app: &AuthApp, token: &str, body: Value) -> TestResponse {
+    call(&app.router, "PUT", PATH, token, Some(body)).await
+}
+
+/// `body` with `expected_version` set to `version`.
+fn expecting(mut body: Value, version: &Value) -> Value {
+    body["expected_version"] = version.clone();
+    body
+}
+
+fn assert_stale(response: &TestResponse) {
+    response.assert_problem(
+        "urn:talvoro:problem:llm-credentials-changed",
+        "LLM Credentials Changed",
+        409,
+        PATH,
+    );
+    assert!(
+        response.json().get("version").is_none(),
+        "{}",
+        response.text
+    );
+}
+
+#[tokio::test]
+async fn a_save_of_a_configuration_the_caller_has_not_seen_is_refused() {
+    let app = AuthApp::new().await;
+    let org = org(&app.pool, "llm-version").await;
+    let owner = session_for(&app.pool, org.id, org.owner).await;
+    let member = session_for(&app.pool, org.id, org.member).await;
+    let none = Value::Null;
+
+    // Something expected where nothing is stored.
+    let ghost = json!("0".repeat(64));
+    let keyed = full("openai-compatible", Some(KEY));
+    assert_stale(&put(&app, &owner, expecting(keyed.clone(), &ghost)).await);
+    assert!(rows(&app.pool).await.is_empty());
+
+    let first = put(&app, &owner, expecting(keyed.clone(), &none)).await;
+    assert_eq!(first.status, 200, "{}", first.text);
+    let v1 = first.json()["version"].clone();
+    let text = v1.as_str().unwrap();
+    assert_eq!(text.len(), 64);
+    assert!(text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
+    let read = call(&app.router, "GET", PATH, &owner, None).await;
+    assert_eq!(read.json()["version"], v1);
+
+    // A model change moves the version; a replaced key alone does too.
+    let mut other = full("openai-compatible", None);
+    other["model"] = json!("gpt-y");
+    let second = put(&app, &owner, expecting(other.clone(), &v1)).await;
+    assert_eq!(second.status, 200, "{}", second.text);
+    let v2 = second.json()["version"].clone();
+    assert_ne!(v1, v2);
+    let mut rekeyed = other.clone();
+    rekeyed["api_key"] = json!("sk-second");
+    let third = put(&app, &owner, expecting(rekeyed, &v2)).await;
+    assert_eq!(third.status, 200, "{}", third.text);
+    let v3 = third.json()["version"].clone();
+    assert_ne!(v2, v3);
+
+    let before = rows(&app.pool).await;
+    // The old page, with and without a key, and with a change that alone would need the key.
+    let moved = {
+        let mut body = full("anthropic", None);
+        body["base_url"] = Value::Null;
+        body
+    };
+    for body in [
+        full("openai-compatible", None),
+        full("openai-compatible", Some(KEY)),
+        moved,
+    ] {
+        assert_stale(&put(&app, &owner, expecting(body, &v1)).await);
+    }
+    assert_stale(
+        &put(
+            &app,
+            &owner,
+            expecting(full("openai-compatible", None), &none),
+        )
+        .await,
+    );
+    // A stale save with a key is refused even when every member is the stored one.
+    let mut same_with_key = other.clone();
+    same_with_key["api_key"] = json!("sk-second");
+    assert_stale(&put(&app, &owner, expecting(same_with_key, &v1)).await);
+    // The permission is checked first.
+    let forbidden = put(&app, &member, expecting(other.clone(), &v1)).await;
+    assert_eq!(forbidden.status, 403, "{}", forbidden.text);
+    assert_eq!(rows(&app.pool).await, before);
+
+    // A resend after a lost answer: no key and nothing to change.
+    let resent = put(&app, &owner, expecting(other.clone(), &v1)).await;
+    assert_eq!(resent.status, 200, "{}", resent.text);
+    assert_eq!(resent.json()["version"], v3);
+    assert_eq!(rows(&app.pool).await, before);
+
+    for bad in [json!(""), json!("A".repeat(64)), json!("0".repeat(63))] {
+        let response = put(&app, &owner, expecting(other.clone(), &bad)).await;
+        assert_eq!(response.status, 422, "{bad}: {}", response.text);
+        assert_eq!(response.json()["errors"][0]["pointer"], "/expected_version");
+        assert_eq!(
+            response.json()["errors"][0]["code"],
+            "expected_version.invalid"
+        );
+    }
+    let number = put(&app, &owner, expecting(other.clone(), &json!(1))).await;
+    assert_eq!(number.status, 422, "{}", number.text);
+    assert_eq!(rows(&app.pool).await, before);
+
+    // Without `expected_version` the save replaces, as before.
+    let blind = put(&app, &owner, full("openai-compatible", None)).await;
+    assert_eq!(blind.status, 200, "{}", blind.text);
+
+    // Expected, but removed since.
+    let seen = blind.json()["version"].clone();
+    let removed = call(&app.router, "DELETE", PATH, &owner, None).await;
+    assert_eq!(removed.status, 204);
+    assert_stale(&put(&app, &owner, expecting(keyed, &seen)).await);
+    assert!(rows(&app.pool).await.is_empty());
+}
+
+/// A transaction that holds every organization's lock, and its backend.
+async fn hold_organizations(pool: &PgPool) -> (sqlx::Transaction<'static, sqlx::Postgres>, i32) {
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let pid = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query("SELECT id FROM organizations FOR NO KEY UPDATE")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    (tx, pid)
+}
+
+/// Both requests reach the organization lock before either can compare.
+#[tokio::test]
+async fn of_two_saves_with_the_same_version_one_is_refused() {
+    let app = AuthApp::new().await;
+    let org = org(&app.pool, "llm-race").await;
+    let owner = session_for(&app.pool, org.id, org.owner).await;
+    let first = put(&app, &owner, full("openai-compatible", Some(KEY))).await;
+    let version = first.json()["version"].clone();
+
+    let (hold, pid) = hold_organizations(&app.pool).await;
+    let save = |model: &str| {
+        let mut body = expecting(full("openai-compatible", None), &version);
+        body["model"] = json!(model);
+        let router = app.router.clone();
+        let owner = owner.clone();
+        tokio::spawn(async move { call(&router, "PUT", PATH, &owner, Some(body)).await })
+    };
+    let (one, two) = (save("gpt-one"), save("gpt-two"));
+    testing::until_waiters_on(&app.pool, pid, 2).await;
+    hold.commit().await.unwrap();
+
+    let mut statuses = [one.await.unwrap().status, two.await.unwrap().status];
+    statuses.sort_unstable();
+    assert_eq!(statuses.map(|status| status.as_u16()), [200, 409]);
 }
