@@ -15,9 +15,13 @@ import { shouldRetryQuery } from "./query-client";
 
 type Schema = components["schemas"];
 export type JobRanking = Schema["JobRanking"];
-export type JobMatchSettings = Schema["JobMatchSettings"];
+// `version`, `expected_version` and the 409 are part of the published contract (spec §7.5) that the
+// generated types do not carry yet.
+export type JobMatchSettings = Schema["JobMatchSettings"] & { version: number };
 export type MatchSettings = Schema["MatchSettings"];
 export type MatchWeights = MatchSettings["weights"];
+
+export const MATCH_SETTINGS_CHANGED = "urn:talvoro:problem:match-settings-changed";
 
 export const RECENCY_WINDOW = { min: 12, max: 60 } as const;
 
@@ -28,6 +32,11 @@ export type RankingView = {
 };
 
 export const weightsTotal = (weights: MatchWeights) => WEIGHT_KEYS.reduce((sum, key) => sum + weights[key], 0);
+
+export const sameScoring = (a: MatchSettings, b: MatchSettings) =>
+  WEIGHT_KEYS.every((key) => a.weights[key] === b.weights[key]) &&
+  a.recency_window_months === b.recency_window_months &&
+  a.seniority_level === b.seniority_level;
 
 /** The API's `normalize_weights` over the three match weights (spec §6.6). */
 export function normalizeMatchWeights(weights: MatchWeights): MatchWeights {
@@ -105,18 +114,22 @@ export function matchSettingsQuery(unit: string, job: string) {
     ...liveReads,
     queryKey: matchSettingsKey(unit, job),
     staleTime: 0,
-    queryFn: (context) =>
-      apiClient.GET("/v1/business-units/{business_unit_id}/jobs/{job_id}/match-settings", {
+    queryFn: async (context) =>
+      (await apiClient.GET("/v1/business-units/{business_unit_id}/jobs/{job_id}/match-settings", {
         params: { path: jobPath(unit, job) },
         signal: context.signal,
         ...backgroundHeaders(context),
-      }),
+      })) as unknown as JobMatchSettings,
   });
 }
 
-export function saveMatchSettings(unit: string, job: string, body: MatchSettings) {
-  return apiClient.PUT("/v1/business-units/{business_unit_id}/jobs/{job_id}/match-settings", {
+export async function saveMatchSettings(
+  unit: string,
+  job: string,
+  body: MatchSettings & { expected_version?: number },
+) {
+  return (await apiClient.PUT("/v1/business-units/{business_unit_id}/jobs/{job_id}/match-settings", {
     params: { path: jobPath(unit, job) },
     body,
-  });
+  })) as unknown as JobMatchSettings;
 }

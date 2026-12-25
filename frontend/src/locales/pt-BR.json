@@ -1190,6 +1190,8 @@
         "save": "Salvar",
         "reset": "Redefinir",
         "saved": "Salvo. As notas estão sendo atualizadas.",
+        "movedOn": "Estas configurações foram alteradas enquanto você editava. Suas edições foram mantidas. Salvo agora:",
+        "saveUnconfirmed": "Não foi possível confirmar o salvamento. Suas edições foram mantidas.",
         "saveFailed": "Não foi possível salvar as configurações."
       },
       "help": {

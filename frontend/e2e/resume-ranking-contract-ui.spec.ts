@@ -68,13 +68,14 @@ async function openMatches(page: Page, appLocale: AppLocale, manage = true) {
     (route) => route.fulfill({ status: 404, json: {} }),
   );
   // biome-ignore lint/correctness/useHookAtTopLevel: This is a Playwright HTTP fixture, not a React hook.
-  await useResumeMatchingFixture(page);
+  const fixture = await useResumeMatchingFixture(page);
   await page.goto(`/jobs/${ids.job}/matches`);
   await expect(page.getByTestId("matches-table")).toBeVisible();
   if (appLocale !== "en-US") {
     await chooseLocale(page, appLocale);
     await expect(page.locator("html")).toHaveAttribute("lang", appLocale);
   }
+  return fixture;
 }
 
 scenario("ranks, lists the not scored apart, and previews new weights", async ({ page, appLocale }, testInfo) => {
@@ -373,4 +374,108 @@ scenario("reads no pending ranking while the page is hidden", async ({ page, app
   expect(reads).toBe(before);
   await visibility("visible");
   await expect.poll(() => reads).toBeGreaterThan(before);
+});
+
+const settingsPath = `/jobs/${ids.job}/match-settings`;
+type Fixture = Awaited<ReturnType<typeof openMatches>>;
+const isSettings = ({ pathname }: URL) => pathname.endsWith(settingsPath);
+const settingsUrl = `https://fixture.test/v1/business-units/${ids.businessUnit}${settingsPath}`;
+
+const storedSettings = async (fixture: Fixture) =>
+  (await (await fixture(new Request(settingsUrl))).json()) as Schema["JobMatchSettings"] & { version: number };
+
+/** A colleague's save, which this page has not read. */
+async function colleagueSaves(fixture: Fixture, change: Partial<Schema["MatchSettings"]>) {
+  const { weights, recency_window_months, seniority_level } = await storedSettings(fixture);
+  const body = JSON.stringify({ weights, recency_window_months, seniority_level, ...change });
+  expect((await fixture(new Request(settingsUrl, { method: "PUT", body }))).status).toBe(200);
+}
+
+function sentVersions(page: Page) {
+  const versions: unknown[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "PUT" && isSettings(new URL(request.url())))
+      versions.push((request.postDataJSON() as { expected_version?: number }).expected_version);
+  });
+  return versions;
+}
+
+scenario("keeps a colleague's save when a stale form is saved", async ({ page, appLocale }) => {
+  const fixture = await openMatches(page, appLocale);
+  const versions = sentVersions(page);
+  await page.getByTestId("match-weight-overall_skill").fill("50");
+  await page.getByTestId("match-weight-recent_skill").fill("35");
+  await colleagueSaves(fixture, { recency_window_months: 24 });
+
+  await page.getByTestId("match-settings-save").click();
+  await expect(page.getByTestId("match-settings-moved")).toContainText(
+    translate(appLocale, "jobs.matching.settings.movedOn"),
+  );
+  await expect(page.getByTestId("match-moved-recency")).toHaveText("24");
+  await expect(page.getByTestId("match-recency")).toHaveValue("24");
+  await expect(page.getByTestId("match-weight-overall_skill")).toHaveValue("50");
+  await expect(page.getByTestId("match-settings-saved")).toHaveCount(0);
+  await expect(page.getByTestId("match-settings-error")).toHaveCount(0);
+  expect(versions).toEqual([1]);
+
+  await page.getByTestId("match-settings-save").click();
+  await expect(page.getByTestId("match-settings-saved")).toBeVisible();
+  await expect(page.getByTestId("match-settings-moved")).toHaveCount(0);
+  expect(versions).toEqual([1, 2]);
+  expect(await storedSettings(fixture)).toMatchObject({
+    weights: { overall_skill: 50, recent_skill: 35, seniority: 15 },
+    recency_window_months: 24,
+  });
+});
+
+scenario("shows the notice when a background read brings a newer version", async ({ page, appLocale }) => {
+  const fixture = await openMatches(page, appLocale);
+  const versions = sentVersions(page);
+  const readAgain = () => page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  await page.getByTestId("match-recency").fill("24");
+  await colleagueSaves(fixture, { weights: { overall_skill: 60, recent_skill: 30, seniority: 10 } });
+  await readAgain();
+
+  await expect(page.getByTestId("match-settings-moved")).toBeVisible();
+  await expect(page.getByTestId("match-weight-overall_skill")).toHaveValue("60");
+  await expect(page.getByTestId("match-recency")).toHaveValue("24");
+  await page.getByTestId("match-settings-save").click();
+  await expect(page.getByTestId("match-settings-saved")).toBeVisible();
+  expect(versions).toEqual([2]);
+
+  // With no open edit, a newer version only replaces the values.
+  await colleagueSaves(fixture, { recency_window_months: 48 });
+  await readAgain();
+  await expect(page.getByTestId("match-recency")).toHaveValue("48");
+  await expect(page.getByTestId("match-settings-moved")).toHaveCount(0);
+});
+
+scenario("shows a stored save as saved although its answer was lost", async ({ page, appLocale }) => {
+  const fixture = await openMatches(page, appLocale);
+  await page.route(isSettings, async (route) => {
+    const request = route.request();
+    if (request.method() !== "PUT") return route.fallback();
+    await fixture(new Request(settingsUrl, { method: "PUT", body: request.postData() }));
+    return route.abort();
+  });
+  await page.getByTestId("match-recency").fill("24");
+  await page.getByTestId("match-settings-save").click();
+
+  await expect(page.getByTestId("match-settings-saved")).toBeVisible();
+  await expect(page.getByTestId("match-settings-error")).toHaveCount(0);
+  await expect(page.getByTestId("match-settings-moved")).toHaveCount(0);
+  await expect(page.getByTestId("match-settings-save")).toBeDisabled();
+});
+
+scenario("keeps the edit when a lost save was not stored", async ({ page, appLocale }) => {
+  await openMatches(page, appLocale);
+  await page.route(isSettings, (route) => (route.request().method() === "PUT" ? route.abort() : route.fallback()));
+  await page.getByTestId("match-recency").fill("24");
+  await page.getByTestId("match-settings-save").click();
+
+  await expect(page.getByTestId("match-settings-error")).toHaveText(
+    translate(appLocale, "jobs.matching.settings.saveUnconfirmed"),
+  );
+  await expect(page.getByTestId("match-recency")).toHaveValue("24");
+  await expect(page.getByTestId("match-settings-save")).toBeEnabled();
 });

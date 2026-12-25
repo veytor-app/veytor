@@ -1190,6 +1190,8 @@
         "save": "Save",
         "reset": "Reset",
         "saved": "Saved. Scores are updating.",
+        "movedOn": "These settings were changed while you were editing. Your edits are kept. Saved now:",
+        "saveUnconfirmed": "The save could not be confirmed. Your edits are kept.",
         "saveFailed": "The settings could not be saved."
       },
       "help": {
