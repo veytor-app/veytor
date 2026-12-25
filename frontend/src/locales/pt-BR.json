@@ -3212,7 +3212,8 @@
       "submit": "Enviar solicitação",
       "submitting": "Enviando…",
       "checkRequests": "Conferir as suas solicitações",
-      "sendAgain": "Enviar de novo"
+      "sendAgain": "Enviar de novo",
+      "applicationEvaluation": "A avaliação da sua candidatura"
     },
     "requestPage": {
       "title": "Sua solicitação",
@@ -3313,6 +3314,31 @@
         "title": "Excluir meus dados",
         "description": "Remova os seus dados pessoais desta organização. Explicamos o que é removido e o que é mantido, e pedimos a sua confirmação, antes de qualquer ação.",
         "action": "Ver a exclusão"
+      }
+    },
+    "applications": {
+      "title": "Suas candidaturas",
+      "description": "Suas candidaturas e, quando a organização mostra, o que a IA encontrou no seu currículo para os critérios de cada vaga. A IA nunca decide sozinha.",
+      "phoneDescription": "As vagas a que você se candidatou.",
+      "loading": "Carregando suas candidaturas",
+      "loadFailed": "Não foi possível carregar suas candidaturas.",
+      "empty": "Nenhuma candidatura sua está registrada aqui.",
+      "signInByEmail": "Suas candidaturas aparecem depois que você entra por um link enviado por e-mail.",
+      "partial": "Uma avaliação por IA não é exibida porque vem de um documento enviado com um e-mail ou telefone que você não usa mais.",
+      "evaluationTitle": "Avaliação por IA",
+      "evaluatedOn": "Avaliado em",
+      "quote": "Do seu currículo",
+      "requestReview": "Pedir revisão humana",
+      "reviewRequest": "Pedido de revisão humana",
+      "dimensions": {
+        "skill_relevance": "Habilidades",
+        "experience_relevance": "Experiência"
+      },
+      "polarities": {
+        "supporting": "Atende a este critério",
+        "contradicting": "Pesa contra este critério",
+        "missing": "Não aparece no seu currículo",
+        "unverified": "Não encontrado no currículo"
       }
     }
   },

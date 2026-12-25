@@ -3212,7 +3212,8 @@
       "submit": "Send request",
       "submitting": "Sending…",
       "checkRequests": "Check your requests",
-      "sendAgain": "Send again"
+      "sendAgain": "Send again",
+      "applicationEvaluation": "The evaluation of your application"
     },
     "requestPage": {
       "title": "Your request",
@@ -3313,6 +3314,31 @@
         "title": "Erase my data",
         "description": "Remove your personal data from this organization. We explain what is removed and what is kept, and ask you to confirm, before anything happens.",
         "action": "Review erasure"
+      }
+    },
+    "applications": {
+      "title": "Your applications",
+      "description": "Your applications and, where the organization shows it, what AI found in your resume for each job's criteria. AI never decides alone.",
+      "phoneDescription": "The jobs you applied to.",
+      "loading": "Loading your applications",
+      "loadFailed": "Your applications could not be loaded.",
+      "empty": "No application of yours is recorded here.",
+      "signInByEmail": "Your applications are shown after you sign in by an email link.",
+      "partial": "An AI evaluation is not shown because it comes from a document sent under an email address or phone number you no longer use.",
+      "evaluationTitle": "AI evaluation",
+      "evaluatedOn": "Evaluated on",
+      "quote": "From your resume",
+      "requestReview": "Request human review",
+      "reviewRequest": "Human review request",
+      "dimensions": {
+        "skill_relevance": "Skills",
+        "experience_relevance": "Experience"
+      },
+      "polarities": {
+        "supporting": "Supports this criterion",
+        "contradicting": "Counts against this criterion",
+        "missing": "Not shown in your resume",
+        "unverified": "Not found in the resume"
       }
     }
   },

@@ -16,6 +16,7 @@ import { actOffline } from "./support/offline";
 import {
   answerTo,
   apiUrl,
+  applicationsUrl,
   capabilitiesUrl,
   type PortalMe,
   replacePortalSession,
@@ -95,6 +96,7 @@ test.describe("Privacy portal export", () => {
     const baseRequests = [
       capabilitiesUrl(app, account.organizationSlug),
       submissionsUrl(app),
+      applicationsUrl(app),
       meUrl,
       apiUrl(app, "v1/portal/links"),
       apiUrl(app, "v1/portal/sessions"),
@@ -254,6 +256,7 @@ test.describe("Privacy portal export", () => {
     const baseRequests = [
       capabilitiesUrl(app, account.organizationSlug),
       submissionsUrl(app),
+      applicationsUrl(app),
       meUrl,
       apiUrl(app, "v1/portal/links"),
       apiUrl(app, "v1/portal/sessions"),
@@ -292,6 +295,7 @@ test.describe("Privacy portal export", () => {
     const baseRequests = [
       capabilitiesUrl(app, account.organizationSlug),
       submissionsUrl(app),
+      applicationsUrl(app),
       meUrl,
       apiUrl(app, "v1/portal/links"),
       apiUrl(app, "v1/portal/sessions"),
@@ -360,6 +364,7 @@ test.describe("Privacy portal rights: review and dispute", () => {
     const baseRequests = [
       capabilitiesUrl(app, account.organizationSlug),
       submissionsUrl(app),
+      applicationsUrl(app),
       meUrl,
       apiUrl(app, "v1/portal/links"),
       apiUrl(app, "v1/portal/sessions"),
@@ -477,6 +482,7 @@ test.describe("Privacy portal rights: review and dispute", () => {
     const baseRequests = [
       capabilitiesUrl(app, account.organizationSlug),
       submissionsUrl(app),
+      applicationsUrl(app),
       meUrl,
       apiUrl(app, "v1/portal/links"),
       apiUrl(app, "v1/portal/sessions"),
@@ -703,6 +709,7 @@ test.describe("Privacy portal rights: review and dispute", () => {
       const baseRequests = [
         capabilitiesUrl(app, account.organizationSlug),
         submissionsUrl(app),
+        applicationsUrl(app),
         meUrl,
         apiUrl(app, "v1/portal/links"),
         apiUrl(app, "v1/portal/sessions"),
@@ -768,6 +775,7 @@ test.describe("Privacy portal rights: review and dispute", () => {
     const baseRequests = [
       capabilitiesUrl(app, account.organizationSlug),
       submissionsUrl(app),
+      applicationsUrl(app),
       meUrl,
       apiUrl(app, "v1/portal/links"),
       apiUrl(app, "v1/portal/sessions"),

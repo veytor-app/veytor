@@ -20,6 +20,7 @@ import { actOffline } from "./support/offline";
 import {
   answerTo,
   apiUrl,
+  applicationsUrl,
   capabilitiesUrl,
   type PortalMe,
   screenshot,
@@ -196,7 +197,14 @@ test.describe("Privacy portal consent", () => {
       await expect(card.getByTestId(`consent-receipt-link-${purpose}`)).toHaveCount(0);
     }
     await app.expectGlobalCriteria("privacy.home.title", {
-      apiRequests: [capabilitiesUrl(app, account.organizationSlug), submissionsUrl(app), meUrl, linksUrl, sessionsUrl],
+      apiRequests: [
+        capabilitiesUrl(app, account.organizationSlug),
+        submissionsUrl(app),
+        applicationsUrl(app),
+        meUrl,
+        linksUrl,
+        sessionsUrl,
+      ],
     });
     await screenshot(page, `privacy-portal`);
 
@@ -227,6 +235,7 @@ test.describe("Privacy portal consent", () => {
       apiRequests: [
         capabilitiesUrl(app, account.organizationSlug),
         submissionsUrl(app),
+        applicationsUrl(app),
         meUrl,
         linksUrl,
         sessionsUrl,
@@ -278,6 +287,7 @@ test.describe("Privacy portal consent", () => {
       apiRequests: [
         capabilitiesUrl(app, account.organizationSlug),
         submissionsUrl(app),
+        applicationsUrl(app),
         meUrl,
         linksUrl,
         sessionsUrl,
@@ -314,6 +324,7 @@ test.describe("Privacy portal consent", () => {
       apiRequests: [
         capabilitiesUrl(app, account.organizationSlug),
         submissionsUrl(app),
+        applicationsUrl(app),
         meUrl,
         linksUrl,
         sessionsUrl,
@@ -334,6 +345,7 @@ test.describe("Privacy portal consent", () => {
       apiRequests: [
         capabilitiesUrl(app, account.organizationSlug),
         submissionsUrl(app),
+        applicationsUrl(app),
         meUrl,
         linksUrl,
         sessionsUrl,
@@ -357,6 +369,7 @@ test.describe("Privacy portal consent", () => {
       apiRequests: [
         capabilitiesUrl(app, account.organizationSlug),
         submissionsUrl(app),
+        applicationsUrl(app),
         meUrl,
         linksUrl,
         sessionsUrl,
@@ -386,6 +399,7 @@ test.describe("Privacy portal consent", () => {
     await expectSessionEndedPage(app, slug, [
       capabilitiesUrl(app, account.organizationSlug),
       submissionsUrl(app),
+      applicationsUrl(app),
       meUrl,
       apiUrl(app, "v1/portal/links"),
       apiUrl(app, "v1/portal/sessions"),
@@ -425,6 +439,7 @@ test.describe("Privacy portal consent", () => {
     await expectSessionEndedPage(app, slug, [
       capabilitiesUrl(app, account.organizationSlug),
       submissionsUrl(app),
+      applicationsUrl(app),
       meUrl,
       apiUrl(app, "v1/portal/links"),
       apiUrl(app, "v1/portal/sessions"),
@@ -489,6 +504,7 @@ test.describe("Privacy portal consent", () => {
         apiRequests: [
           capabilitiesUrl(app, account.organizationSlug),
           submissionsUrl(app),
+          applicationsUrl(app),
           meUrl,
           linksUrl,
           sessionsUrl,
@@ -509,6 +525,7 @@ test.describe("Privacy portal consent", () => {
         apiRequests: [
           capabilitiesUrl(app, account.organizationSlug),
           submissionsUrl(app),
+          applicationsUrl(app),
           meUrl,
           linksUrl,
           sessionsUrl,
@@ -569,6 +586,7 @@ test.describe("Privacy portal consent", () => {
       apiRequests: [
         capabilitiesUrl(app, account.organizationSlug),
         submissionsUrl(app),
+        applicationsUrl(app),
         meUrl,
         apiUrl(app, "v1/portal/links"),
         apiUrl(app, "v1/portal/sessions"),
@@ -623,6 +641,7 @@ test.describe("Privacy portal consent", () => {
       apiRequests: [
         capabilitiesUrl(app, account.organizationSlug),
         submissionsUrl(app),
+        applicationsUrl(app),
         apiUrl(app, "v1/portal/me"),
         apiUrl(app, "v1/portal/links"),
         apiUrl(app, "v1/portal/sessions"),
@@ -688,6 +707,7 @@ test.describe("Privacy portal consent", () => {
       apiRequests: [
         capabilitiesUrl(app, account.organizationSlug),
         submissionsUrl(app),
+        applicationsUrl(app),
         apiUrl(app, "v1/portal/me"),
         sessionsUrl,
       ],
@@ -717,6 +737,7 @@ test.describe("Privacy portal consent", () => {
       apiRequests: [
         capabilitiesUrl(app, account.organizationSlug),
         submissionsUrl(app),
+        applicationsUrl(app),
         apiUrl(app, "v1/portal/me"),
         sessionsUrl,
       ],
