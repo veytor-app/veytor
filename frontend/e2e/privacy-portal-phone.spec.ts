@@ -66,6 +66,30 @@ for (const phoneSignIn of [false, true]) {
   });
 }
 
+test("a lost answer to a code offers a new one", async ({ app, account, page }) => {
+  // The real server cannot lose an answer, so both calls are answered here.
+  await page.route(
+    (url) => url.pathname.endsWith("/v1/portal/codes"),
+    (route) => route.fulfill({ status: 202, json: { challenge_token: "fixture-challenge" } }),
+  );
+  await page.route(
+    (url) => url.pathname.endsWith("/v1/portal/codes/verify"),
+    (route) => route.abort(),
+  );
+  app.monitor.expectErrorResponse({ url: apiUrl(app, "v1/portal/me"), status: 401 });
+  app.monitor.expectFailedRequest(apiUrl(app, "v1/portal/codes/verify"));
+  await app.open(`/privacy/${account.organizationSlug}`, { layout: "auth" });
+  await page.getByTestId("portal-phone-option").click();
+  await page.getByTestId("portal-phone").fill("+5511912345678");
+  await page.getByTestId("portal-code-request").click();
+  await page.getByTestId("portal-code").fill("123456");
+  await page.getByTestId("portal-code-verify").click();
+  await expect(page.getByTestId("portal-code-error")).toHaveText(app.t("privacy.phone.unconfirmed"));
+  await page.getByTestId("portal-code-again").click();
+  await expect(page.getByTestId("portal-phone")).toBeVisible();
+  await expect(page.getByTestId("portal-code-error")).toHaveCount(0);
+});
+
 test("an unknown phone receives no message and sees the same code form and help", async ({ app, account, page }) => {
   const owner = await OwnerApi.signIn(app.monitor.appOrigin, account);
   try {

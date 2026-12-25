@@ -36,6 +36,7 @@ export function ResumeSection({
   candidateId,
   applicationId,
   resumeDocumentId,
+  resumeReadAt = 0,
   canSelect = false,
   canManage,
   reloading = false,
@@ -45,6 +46,8 @@ export function ResumeSection({
   applicationId?: string | undefined;
   /** The application's resume document in effect, the one its card's warning refers to. */
   resumeDocumentId?: string | null | undefined;
+  /** When `resumeDocumentId` was last read. */
+  resumeReadAt?: number;
   canSelect?: boolean;
   canManage: boolean;
   /** The record around the section is being loaded again; the resume is read again with it. */
@@ -77,9 +80,14 @@ export function ResumeSection({
       client.invalidateQueries({ queryKey: pipelineKey(unit) }),
     ]);
   const [write] = useState(() => onlineWrites(isCandidateWriteOutcomeUnknown));
+  const [uploaded, setUploaded] = useState<{ documentId: string; at: number } | null>(null);
   const upload = useMutation({
     ...uploadResumeMutation(unit, candidateId, applicationId, write),
-    onSuccess: refresh,
+    onMutate: () => setUploaded(null),
+    onSuccess: (document) => {
+      if (document) setUploaded({ documentId: document.id, at: Date.now() });
+      return refresh();
+    },
     onError: (error) => (isCandidateWriteOutcomeUnknown(error) ? refresh() : undefined),
   });
   const reparse = useMutation({
@@ -89,6 +97,10 @@ export function ResumeSection({
   // An application shows its resume in effect; with none, the candidate's other resumes, and says so.
   const all = parses.data?.items ?? [];
   const items = resumeDocumentId ? all.filter((parse) => parse.document_id === resumeDocumentId) : all;
+  // A later upload replaces the resume in effect unless a person chose one. Only a read made since
+  // the upload can tell.
+  const keptChoice =
+    !!uploaded && !!resumeDocumentId && resumeDocumentId !== uploaded.documentId && resumeReadAt >= uploaded.at;
   const others = !!applicationId && !resumeDocumentId && all.length > 0;
   // Status, failure, and "Parse again" follow the newest parse (the list is newest first). The
   // viewer and the warnings follow the newest one that read the document: a failed parse counts
@@ -139,6 +151,11 @@ export function ResumeSection({
       {upload.isError ? (
         <p role="alert" className="text-destructive text-sm" data-testid="resume-upload-error">
           {t(uploadErrorKey(upload.error))}
+        </p>
+      ) : null}
+      {keptChoice ? (
+        <p role="status" className="text-muted-foreground text-sm" data-testid="resume-upload-kept-choice">
+          {t("candidates.resume.upload.keptChoice")}
         </p>
       ) : null}
       {applicationId && canSelect ? (
