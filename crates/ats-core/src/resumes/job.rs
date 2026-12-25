@@ -1118,6 +1118,13 @@ impl ResumeJobs {
             .bind(grant)
             .fetch_all(tx.conn())
             .await?;
+        sqlx::query(&tenant_sql(PURGE_EXPLANATIONS))
+            .bind(organization.as_uuid())
+            .bind(unit.as_uuid())
+            .bind(candidate.as_uuid())
+            .bind(grant)
+            .execute(tx.conn())
+            .await?;
         sqlx::query(&tenant_sql(PURGE_SKILL_VECTORS))
             .bind(organization.as_uuid())
             .bind(unit.as_uuid())
@@ -1153,6 +1160,11 @@ impl ResumeJobs {
         Ok(())
     }
 }
+
+const PURGE_EXPLANATIONS: &str = "\
+DELETE FROM fit_explanations
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
+  AND consent_grant_id IS NOT NULL AND consent_grant_id IS DISTINCT FROM $4";
 
 const PURGE_SKILL_VECTORS: &str = "\
 DELETE FROM candidate_skill_embeddings
