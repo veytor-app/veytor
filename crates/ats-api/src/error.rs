@@ -177,6 +177,10 @@ pub enum ApiError {
     /// submitted value.
     #[error("conflict")]
     Conflict { detail: &'static str },
+    /// A user write named an access version that is no longer the stored one (spec §7.5). It
+    /// carries nothing about the other change.
+    #[error("user access changed")]
+    UserAccessChanged,
     /// Another candidate of the business unit that is not anonymized holds a key of the write
     /// (ADR 0010 section 3). `conflicts` lists only the keys the caller may see.
     #[error("candidate key held")]
@@ -429,6 +433,7 @@ impl ApiError {
             Self::EnterpriseFeature => &ENTERPRISE_FEATURE,
             Self::InvalidToken => &INVALID_TOKEN,
             Self::Conflict { .. } => &CONFLICT,
+            Self::UserAccessChanged => &USER_ACCESS_CHANGED,
             Self::CandidateKeyHeld { .. } => &CANDIDATE_KEY_HELD,
             Self::PipelineConflict { .. } => &PIPELINE_CONFLICT,
             Self::NotAPanelist => &NOT_A_PANELIST,
@@ -730,6 +735,8 @@ kinds! {
         "The link is not valid. It may have expired, been used, or been replaced by a newer one.";
     CONFLICT: "conflict", CONFLICT, "Conflict",
         "The request conflicts with the current state of the resource.";
+    USER_ACCESS_CHANGED: "user-access-changed", CONFLICT, "User Access Changed",
+        "This user's access is not what you last read. Read the user again before you save.";
     CANDIDATE_KEY_HELD: "candidate-key-held", CONFLICT, "Candidate Key Held",
         "Another candidate of this business unit who is not anonymized holds one of the keys of this request.";
     NOT_A_PANELIST: "not-a-panelist", FORBIDDEN, "Not a Panelist",
