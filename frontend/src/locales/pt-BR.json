@@ -3571,6 +3571,12 @@
     "replaced": "Esta oferta não é mais a atual. Feche esta janela para ver a oferta atual.",
     "revision": "Revisão {{revision}}",
     "revised": "Esta oferta tem uma nova revisão. Feche esta janela e leia a revisão antes de continuar.",
+    "approveRevised": {
+      "message": "Esta oferta mudou enquanto estava aberta. Agora está na revisão {{revision}}. Leia os termos acima antes de aprovar.",
+      "acknowledge": "Li a revisão {{revision}}",
+      "otherOfferMessage": "Esta não é a oferta que você estava lendo: outra a substituiu. Leia os termos acima antes de aprovar.",
+      "otherOfferAcknowledge": "Li esta oferta"
+    },
     "days_one": "{{count}} dia",
     "days_other": "{{count}} dias",
     "history": "Decisões anteriores",
