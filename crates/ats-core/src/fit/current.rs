@@ -16,7 +16,7 @@ use crate::resumes::staff::application_documents;
 use crate::tenancy::TenantTx;
 
 /// The version of the `fit.explain` prompt. A new one makes every stored explanation stale.
-pub const PROMPT_VERSION: &str = "fit.explain/1";
+pub const PROMPT_VERSION: &str = "fit.explain.1";
 
 const JOB: &str = "\
 SELECT j.title, j.description, j.requirements_json::text AS requirements
