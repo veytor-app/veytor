@@ -57,11 +57,15 @@ export function OfferActions({
   const client = useQueryClient();
   const [confirm, setConfirm] = useState<Confirm>();
   const [comment, setComment] = useState("");
+  // The revision the confirm dialog was opened on: the one its user has read.
+  const [openedOn, setOpenedOn] = useState(offer.revision);
+  const revised = confirm !== undefined && offer.revision !== openedOn;
   const [editing, setEditing] = useState(false);
   const [link, setLink] = useState<string>();
   const shareButton = useRef<HTMLButtonElement>(null);
   const action = useMutation({
-    mutationFn: (request: OfferAction) => runOfferAction(unit, offer, request),
+    mutationFn: (request: OfferAction) =>
+      runOfferAction(unit, confirm ? { ...offer, revision: openedOn } : offer, request),
     // Fail offline: a paused action would run on reconnect, after its confirmation was closed.
     networkMode: "always",
     // A refusal means this page may be stale, so both outcomes read the offer again.
@@ -118,6 +122,7 @@ export function OfferActions({
         onClick={() => {
           action.reset();
           setComment("");
+          setOpenedOn(offer.revision);
           setConfirm(name);
         }}
       >
@@ -261,11 +266,16 @@ export function OfferActions({
               </div>
             ) : null}
             {replaced ? <ReplacedNotice /> : null}
+            {revised && !replaced ? (
+              <p role="alert" data-testid="offer-revised" className="text-destructive text-sm font-medium">
+                {t("offers.revised")}
+              </p>
+            ) : null}
             <AlertDialogFooter>
               <AlertDialogCancel data-testid="offer-confirm-cancel">{t("offers.actions.cancel")}</AlertDialogCancel>
               <Button
                 variant={confirm === "withdraw" || confirm === "reject" ? "destructive" : "default"}
-                disabled={replaced || action.isPending || (confirm === "reject" && comment.trim() === "")}
+                disabled={replaced || revised || action.isPending || (confirm === "reject" && comment.trim() === "")}
                 data-testid="offer-confirm-submit"
                 onClick={() =>
                   action.mutate(confirm === "reject" ? { action: "reject", comment } : { action: confirm })

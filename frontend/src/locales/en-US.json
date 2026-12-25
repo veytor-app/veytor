@@ -3541,6 +3541,7 @@
     "notSet": "Not set",
     "replaced": "This offer is no longer the current one. Close this window to see the current offer.",
     "revision": "Revision {{revision}}",
+    "revised": "This offer has a new revision. Close this window and read it before you continue.",
     "days_one": "{{count}} day",
     "days_other": "{{count}} days",
     "history": "Earlier decisions",

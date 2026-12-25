@@ -3541,6 +3541,7 @@
     "notSet": "Não definido",
     "replaced": "Esta oferta não é mais a atual. Feche esta janela para ver a oferta atual.",
     "revision": "Revisão {{revision}}",
+    "revised": "Esta oferta tem uma nova revisão. Feche esta janela e leia a revisão antes de continuar.",
     "days_one": "{{count}} dia",
     "days_other": "{{count}} dias",
     "history": "Decisões anteriores",

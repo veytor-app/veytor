@@ -125,7 +125,7 @@ export type OfferAction =
 
 export function runOfferAction(
   unit: string,
-  offer: Offer,
+  offer: Pick<Offer, "id" | "revision">,
   request: OfferAction,
 ): Promise<Offer | Schema["SharedOffer"]> {
   // Offline, send nothing: a request without a response reads as an unknown outcome.

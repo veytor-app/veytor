@@ -69,7 +69,7 @@ async function openDrawer(page: Page, status: Offer["status"]) {
   };
   // What the API answers for the offers now, and whether each read of them was marked as background.
   // A `replacement` is the draft a colleague created after withdrawing the first offer.
-  const server = { status, replacement: false, offerReads: [] as boolean[] };
+  const server = { status, revision: 1, replacement: false, offerReads: [] as boolean[] };
   const me: Schema["Me"] = {
     business_units: [
       {
@@ -87,7 +87,7 @@ async function openDrawer(page: Page, status: Offer["status"]) {
     enterprise_modules: [],
     permissions: {
       organization: ["organization.read"],
-      business_units: { [unit]: ["applications.read", "jobs.read", "offers.read", "offers.manage"] },
+      business_units: { [unit]: ["applications.read", "jobs.read", "offers.read", "offers.manage", "offers.approve"] },
     },
     user: { id: user, org_role: "owner", display_name: "Example Recruiter", email: "recruiter@example.test" },
   };
@@ -131,7 +131,13 @@ async function openDrawer(page: Page, status: Offer["status"]) {
           json: {
             items: server.replacement
               ? [{ ...offer("draft"), id: replacementId }, offer("withdrawn")]
-              : [offer(server.status)],
+              : [
+                  {
+                    ...offer(server.status),
+                    revision: server.revision,
+                    approvers: [{ user_id: user, display_name: "Example Recruiter", decision: "pending" }],
+                  },
+                ],
           },
         });
   });
@@ -275,6 +281,44 @@ for (const old of openOnOldOffer) {
     // The closed dialog leaves the page usable.
     await page.getByTestId("offer-edit").click();
     await expect(page.getByTestId("offer-replaced")).toHaveCount(0);
+  });
+}
+
+const openOnOldRevision = [
+  { action: "reject", status: "pending_approver" },
+  { action: "send", status: "approved" },
+  { action: "resend", status: "sent_to_candidate" },
+] as const;
+
+for (const { action, status } of openOnOldRevision) {
+  test(`a new revision blocks the open ${action} dialog`, async ({ page }) => {
+    const drawer = await openDrawer(page, status);
+    const sent: unknown[] = [];
+    await page.route(`**/offers/${offerId}/${action}`, (route) => {
+      sent.push(route.request().postDataJSON());
+      return route.fulfill({ json: offer(status) });
+    });
+    const comment = page.getByTestId("offer-reject-comment");
+    const submit = page.getByTestId("offer-confirm-submit");
+    await page.getByTestId(`offer-${action}`).click();
+    if (action === "reject") await comment.fill("The salary is too low");
+    await expect(submit).toBeEnabled();
+
+    // A colleague recalls, edits and submits the same offer again.
+    drawer.server.revision = 2;
+    await drawer.poll("current");
+    await expect(page.getByTestId("offer-revised")).toBeVisible();
+    await expect(submit).toBeDisabled();
+    if (action === "reject") await expect(comment).toHaveValue("The salary is too low");
+
+    // Opened again, the dialog is about the revision that is on screen now.
+    await page.getByTestId("offer-confirm-cancel").click();
+    await page.getByTestId(`offer-${action}`).click();
+    await expect(page.getByTestId("offer-revised")).toHaveCount(0);
+    if (action === "reject") await comment.fill("Still too low");
+    await submit.click();
+    await expect(page.getByTestId("offer-confirm")).toHaveCount(0);
+    expect(sent).toEqual([action === "reject" ? { revision: 2, comment: "Still too low" } : {}]);
   });
 }
 
