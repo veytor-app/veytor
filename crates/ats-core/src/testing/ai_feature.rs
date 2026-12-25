@@ -192,6 +192,7 @@ impl ScoringFeature {
                 CandidateRequest {
                     instructions: INSTRUCTIONS.to_owned(),
                     inputs: vec![input],
+                    image: None,
                     schema: schema(),
                     max_output_tokens: 300,
                 },

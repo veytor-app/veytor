@@ -3,10 +3,15 @@
 
 mod common;
 
-use std::sync::Arc;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
+use ats_core::ai::ManualClock;
 use ats_core::auth::OrgRole;
 use ats_core::auth::permissions::{ApiKeyGrant, BusinessUnitRole};
+use ats_core::db::DbError;
 use ats_core::email::{
     BoxFuture, EmailError, EmailSender, Mailbox, OutboundEmail, RecordingEmailSender, SentEmail,
     SmtpSender,
@@ -18,15 +23,17 @@ use ats_core::ids::{
 use ats_core::jobs::workflow;
 use ats_core::offers::delivery::{self, Outcome, Settings};
 use ats_core::offers::links::{OfferLink, OfferLinkKey};
+use ats_core::offers::recovery;
 use ats_core::offers::{self, Context, OfferError};
 use ats_core::pipeline::applications::{ApplicationError, Move, MoveItem, move_stage};
-use ats_core::queue::OfferEmailInput;
+use ats_core::queue::{OfferEmailInput, OfferEmailQueue};
 use ats_core::repo::candidates::CreatedBy;
 use ats_core::tenancy::TenantTx;
 use ats_core::testing;
 use ats_core::testing::mailpit::Mailpit;
 use ats_workers::offers::OfferEmailProducer;
 use ats_workers::stage_entry::{StageEntryJob, StageEntrySettings};
+use jiff::SignedDuration;
 use proptest::prelude::*;
 use proptest::test_runner::{Config, TestRunner};
 use serde_json::{Value, json};
@@ -1008,6 +1015,61 @@ async fn an_approver_loses_a_unit_with_its_membership_or_its_permission() {
     );
 }
 
+/// ADR 0003 §1: a list across units leaves an archived unit out unless the caller manages units.
+#[tokio::test]
+async fn an_archived_units_offers_leave_the_approvals_of_a_member() {
+    let mut world = World::new().await;
+    let first_unit = world.unit;
+    let other_unit = testing::create_business_unit(&world.app.pool, world.org, "Other").await;
+    testing::system_execute(
+        &world.app.pool,
+        &format!("UPDATE business_units SET country_code = 'US' WHERE id = '{other_unit}'"),
+    )
+    .await;
+    for (user, role) in [
+        (world.manager.id, BusinessUnitRole::HiringManager),
+        (world.recruiter.id, BusinessUnitRole::Recruiter),
+    ] {
+        testing::insert_membership(&world.app.pool, world.org, user, other_unit, role).await;
+    }
+    let approvers = [world.manager.id, world.owner.id];
+    let applied = world.apply().await;
+    let first = world.pending(&applied, 0, &approvers).await;
+    world.unit = other_unit;
+    world.job = world.open_job(1).await;
+    let applied = world.apply().await;
+    let second = world.pending(&applied, 0, &approvers).await;
+    world.unit = first_unit;
+
+    let listed = async |token: &str| {
+        let response = world
+            .call(token, "GET", "/v1/me/offer-approvals", None)
+            .await;
+        let mut ids: Vec<String> = assert_status(&response, 200)["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .map(|item| text(&item["id"]))
+            .collect();
+        ids.sort();
+        ids
+    };
+    let mut both = vec![text(&first["id"]), text(&second["id"])];
+    both.sort();
+    let unit = format!("/v1/business-units/{other_unit}");
+    let (member, owner) = (&world.manager.token, &world.owner.token);
+    assert_eq!(listed(member).await, both);
+
+    let archive = format!("{unit}/archive");
+    assert_status(&world.call(owner, "POST", &archive, None).await, 200);
+    assert_eq!(listed(member).await, [text(&first["id"])]);
+    assert_eq!(listed(owner).await, both);
+
+    let unarchive = format!("{unit}/unarchive");
+    assert_status(&world.call(owner, "POST", &unarchive, None).await, 200);
+    assert_eq!(listed(member).await, both);
+}
+
 /// Spec §7.5: the letter names the unit as public job pages do, never by its internal name.
 #[tokio::test]
 async fn the_letter_shows_the_public_name_of_the_unit() {
@@ -1934,12 +1996,22 @@ impl Mail {
 
 impl World {
     async fn deliver_with(&self, sender: Arc<dyn EmailSender>, email: &str) -> Outcome {
+        self.deliver_on(sender, email, Arc::new(Instant::now)).await
+    }
+
+    async fn deliver_on(
+        &self,
+        sender: Arc<dyn EmailSender>,
+        email: &str,
+        monotonic: Arc<dyn Fn() -> Instant + Send + Sync>,
+    ) -> Outcome {
         let settings = Settings {
             sender,
             public_origin: common::ORIGIN.to_owned(),
             link_key: OfferLinkKey::new(LINK_KEY),
             digest_keys: testing::digest_keys(),
             lock_timeout: std::time::Duration::from_secs(5),
+            monotonic,
         };
         let input = OfferEmailInput {
             organization_id: self.org.as_uuid(),
@@ -2263,6 +2335,90 @@ async fn an_approval_request_skips_an_approver_who_lost_the_unit() {
     assert!(mail.sender.sent().is_empty());
 }
 
+/// The rows of the offer's approval requests, oldest first.
+async fn approval_requests(world: &World, offer: &Value) -> Vec<String> {
+    let id = text(&offer["id"]);
+    world
+        .scalar(&format!(
+            "SELECT string_agg(id::text, ',' ORDER BY created_at) FROM offer_emails
+             WHERE offer_id = '{id}' AND kind = 'approval_request'"
+        ))
+        .await
+        .expect("an approval request")
+        .split(',')
+        .map(str::to_owned)
+        .collect()
+}
+
+#[tokio::test]
+async fn an_approval_request_of_a_decided_or_recalled_offer_is_not_sent() {
+    let mail = Mail::new().await;
+    let world = &mail.world;
+    let applied = world.apply().await;
+
+    let decided = world.pending(&applied, 0, &[world.manager.id]).await;
+    let request = approval_requests(world, &decided).await.remove(0);
+    assert_status(&world.approve(&world.manager.token, &decided).await, 200);
+    assert_eq!(mail.deliver(&request).await, Outcome::Skipped);
+    assert_eq!(
+        world.email_state(&request).await,
+        "skipped:recipient_no_access"
+    );
+
+    let other = world.apply().await;
+    let recalled = world.pending(&other, 1, &[world.manager.id]).await;
+    let request = approval_requests(world, &recalled).await.remove(0);
+    let recruiter = &world.recruiter.token;
+    assert_status(&world.op(recruiter, &recalled, "recall", None).await, 200);
+    assert_eq!(mail.deliver(&request).await, Outcome::Skipped);
+    assert!(mail.sender.sent().is_empty());
+}
+
+#[tokio::test]
+async fn a_resubmitted_offer_asks_its_approver_once() {
+    let mail = Mail::new().await;
+    let world = &mail.world;
+    let applied = world.apply().await;
+    let pending = world.pending(&applied, 0, &[world.manager.id]).await;
+    let recruiter = &world.recruiter.token;
+    let recalled = assert_status(&world.op(recruiter, &pending, "recall", None).await, 200);
+    world.app.clock.advance(Duration::from_secs(1));
+    let resubmitted = world.submit(&recalled).await;
+
+    let requests = approval_requests(world, &resubmitted).await;
+    let [stale, current] = requests.as_slice() else {
+        panic!("{requests:?}");
+    };
+    assert_eq!(mail.deliver(stale).await, Outcome::Skipped);
+    assert_eq!(mail.deliver(current).await, Outcome::Sent);
+    assert_eq!(mail.sender.sent().len(), 1);
+}
+
+#[tokio::test]
+async fn a_delivery_that_outran_its_claim_sends_nothing() {
+    let mail = Mail::new().await;
+    let world = &mail.world;
+    let email = world.sent_email(0).await;
+    // The claim lasts 45 seconds and a send may take 15: 31 seconds after the claim is too late.
+    let start = Instant::now();
+    let reads = std::sync::atomic::AtomicU64::new(0);
+    let late = Arc::new(move || {
+        let read = reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        start + Duration::from_secs(31 * read.min(1))
+    });
+
+    let outcome = world.deliver_on(mail.sender.clone(), &email, late).await;
+
+    assert_eq!(outcome, Outcome::Retry);
+    assert!(mail.sender.sent().is_empty());
+    assert_eq!(world.email_state(&email).await, "sending");
+
+    world.leave_sending(&email, 1, "-1 second").await;
+    assert_eq!(mail.deliver(&email).await, Outcome::Sent);
+    assert_eq!(mail.sender.sent().len(), 1);
+    assert_eq!(world.email_state(&email).await, "sent");
+}
+
 #[tokio::test]
 async fn a_candidate_without_an_email_is_sent_to_and_told_nothing() {
     let world = World::new().await;
@@ -2478,7 +2634,14 @@ async fn both_kinds_of_offer_email_arrive_in_mailpit() {
     let smtp = Arc::new(SmtpSender::new(&mailpit.smtp_settings(), from).unwrap());
     let world = World::new().await;
     let applied = world.apply().await;
-    let approved = world.approved(&applied, 0).await;
+    let pending = world.pending(&applied, 0, &[world.manager.id]).await;
+    // An approval request is sent only while the offer waits for that decision.
+    let request = world.email(&pending, "approval_request").await;
+    assert_eq!(
+        world.deliver_with(smtp.clone(), &request).await,
+        Outcome::Sent
+    );
+    let approved = assert_status(&world.approve(&world.manager.token, &pending).await, 200);
     let recruiter = &world.recruiter.token;
     let sent = assert_status(&world.dispatch(recruiter, &approved, "send").await, 200);
 
@@ -2496,10 +2659,12 @@ async fn both_kinds_of_offer_email_arrive_in_mailpit() {
         ("offer_answered", ""),
     ] {
         let email = world.email(&sent, kind).await;
-        assert_eq!(
-            world.deliver_with(smtp.clone(), &email).await,
-            Outcome::Sent
-        );
+        if kind != "approval_request" {
+            assert_eq!(
+                world.deliver_with(smtp.clone(), &email).await,
+                Outcome::Sent
+            );
+        }
         let message_id = world
             .scalar(&format!(
                 "SELECT message_id FROM offer_emails WHERE id = '{email}'"
@@ -4106,4 +4271,220 @@ async fn an_answer_through_a_share_is_exported_only_for_its_grant() {
     let stale = export(Some(json!({ "share_grant_id": second }))).await;
     assert_problem(&stale, 422, "validation-failed");
     assert_eq!(world.scalar(requests).await, before);
+}
+
+// Recovery of lost offer emails (spec §7.8).
+
+/// A clock `minutes` after the one that dates the rows.
+fn after(world: &World, minutes: i64) -> ManualClock {
+    let now = ats_core::ai::Clock::now(world.app.clock.as_ref());
+    ManualClock::new(now + SignedDuration::from_mins(minutes))
+}
+
+async fn recover(world: &World, clock: &ManualClock, queue: &dyn OfferEmailQueue) -> bool {
+    recovery::recover(&world.app.pool, clock, queue, Duration::from_secs(5))
+        .await
+        .is_ok()
+}
+
+impl World {
+    /// An offer of the job's `opening` sent to its candidate, and the row of its email. That is
+    /// the organization's only undelivered row.
+    async fn sent_email(&self, opening: usize) -> String {
+        let applied = self.apply().await;
+        let approved = self.approved(&applied, opening).await;
+        assert_status(
+            &self
+                .dispatch(&self.recruiter.token, &approved, "send")
+                .await,
+            200,
+        );
+        self.execute(&format!(
+            "UPDATE offer_emails SET status = 'sent', completed_at = now()
+             WHERE organization_id = '{}' AND kind = 'approval_request'",
+            self.org.as_uuid()
+        ))
+        .await;
+        self.email(&approved, "offer_sent").await
+    }
+
+    /// The tasks of the row that can still run.
+    async fn live_tasks(&self, email: &str) -> i64 {
+        self.scalar(&format!(
+            "SELECT count(*)::text FROM underway.task
+             WHERE task_queue_name = 'offers.email' AND state = 'pending'
+               AND input -> 'step_input' ->> 'email_id' = '{email}'"
+        ))
+        .await
+        .expect("a count")
+        .parse()
+        .expect("a number")
+    }
+
+    async fn execute(&self, sql: &str) {
+        testing::system_execute(&self.app.pool, sql).await;
+    }
+
+    /// Every attempt of every task is used up, as by lock timeouts.
+    async fn lose_tasks(&self) {
+        self.execute(
+            "UPDATE underway.task SET state = 'failed' WHERE task_queue_name = 'offers.email'",
+        )
+        .await;
+    }
+
+    async fn leave_sending(&self, email: &str, attempts: i32, claim: &str) {
+        self.execute(&format!(
+            "UPDATE offer_emails SET status = 'sending', attempts = {attempts},
+                    claim_token = gen_random_uuid(), claimed_until = now() + interval '{claim}'
+             WHERE id = '{email}'"
+        ))
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn an_email_whose_task_is_lost_is_enqueued_again_and_delivered_once() {
+    let Mail { world, sender } = &Mail::new().await;
+    let pending = world.sent_email(0).await;
+    let abandoned = world.sent_email(1).await;
+    world.leave_sending(&abandoned, 1, "-1 second").await;
+    world.lose_tasks().await;
+    let queue = emails(&world.app.pool).await;
+    let clock = after(world, 16);
+
+    let (first, second) = tokio::join!(
+        recover(world, &clock, &queue),
+        recover(world, &clock, &queue)
+    );
+    assert!(first && second);
+
+    for email in [&pending, &abandoned] {
+        let tasks = world.live_tasks(email).await;
+        assert!((1..=2).contains(&tasks), "{tasks} tasks");
+        assert_eq!(
+            world.deliver_with(sender.clone(), email).await,
+            Outcome::Sent
+        );
+        // What a second task of an overlapping recovery would find.
+        assert_eq!(
+            world.deliver_with(sender.clone(), email).await,
+            Outcome::Nothing
+        );
+    }
+    assert_eq!(sender.sent().len(), 2);
+}
+
+#[tokio::test]
+async fn the_recovery_leaves_every_row_that_needs_no_new_task() {
+    let world = World::new().await;
+    let queue = emails(&world.app.pool).await;
+    let email = world.sent_email(0).await;
+
+    // A live task.
+    assert!(recover(&world, &after(&world, 16), &queue).await);
+    assert_eq!(world.live_tasks(&email).await, 1);
+
+    world.lose_tasks().await;
+    // A row younger than 15 minutes.
+    let now = after(&world, 14);
+    assert!(recover(&world, &now, &queue).await);
+    assert_eq!(world.live_tasks(&email).await, 0);
+
+    // A live claim.
+    world.leave_sending(&email, 1, "40 seconds").await;
+    assert!(recover(&world, &after(&world, 16), &queue).await);
+    assert_eq!(world.live_tasks(&email).await, 0);
+
+    for done in [
+        "status = 'sent', completed_at = now()",
+        "status = 'failed', completed_at = now()",
+        "status = 'skipped', skip_reason = 'no_email', completed_at = now()",
+    ] {
+        world
+            .execute(&format!(
+                "UPDATE offer_emails SET claim_token = NULL, claimed_until = NULL,
+                        {done} WHERE id = '{email}'"
+            ))
+            .await;
+        assert!(recover(&world, &after(&world, 16), &queue).await);
+        assert_eq!(world.live_tasks(&email).await, 0, "{done}");
+    }
+}
+
+#[tokio::test]
+async fn a_recovered_row_with_no_send_left_ends_failed_and_sends_nothing() {
+    let Mail { world, sender } = &Mail::new().await;
+    let email = world.sent_email(0).await;
+    world.leave_sending(&email, 5, "-1 second").await;
+    world.lose_tasks().await;
+    let queue = emails(&world.app.pool).await;
+
+    assert!(recover(world, &after(world, 16), &queue).await);
+
+    assert_eq!(world.live_tasks(&email).await, 1);
+    assert_eq!(
+        world.deliver_with(sender.clone(), &email).await,
+        Outcome::Failed
+    );
+    assert_eq!(world.email_state(&email).await, "failed");
+    assert!(sender.sent().is_empty());
+}
+
+/// Refuses the tasks of one organization, and records every one it is asked for.
+struct FailingFor {
+    organization: uuid::Uuid,
+    inner: OfferEmailProducer,
+    asked: Mutex<Vec<OfferEmailInput>>,
+}
+
+impl OfferEmailQueue for FailingFor {
+    fn enqueue<'a>(
+        &'a self,
+        connection: &'a mut sqlx::PgConnection,
+        input: &'a OfferEmailInput,
+    ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>> {
+        self.asked.lock().unwrap().push(*input);
+        if input.organization_id == self.organization {
+            return Box::pin(async { Err(DbError::Query("refused".into())) });
+        }
+        self.inner.enqueue(connection, input)
+    }
+}
+
+#[tokio::test]
+async fn each_row_is_enqueued_under_its_organization_and_one_failure_holds_no_other() {
+    let first = World::new().await;
+    let second = World::organization(first.app.clone(), "second").await;
+    let mut worlds = [&first, &second];
+    // The failing organization is the one the recovery reads first.
+    worlds.sort_by_key(|world| world.org.as_uuid());
+    let [failing, other] = worlds;
+    let kept = failing.sent_email(0).await;
+    let recovered = other.sent_email(0).await;
+    first.lose_tasks().await;
+    let queue = FailingFor {
+        organization: failing.org.as_uuid(),
+        inner: emails(&first.app.pool).await,
+        asked: Mutex::default(),
+    };
+
+    assert!(!recover(&first, &after(&first, 16), &queue).await);
+
+    let asked: Vec<_> = queue
+        .asked
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|input| (input.organization_id, input.email_id.to_string()))
+        .collect();
+    assert_eq!(
+        asked,
+        vec![
+            (failing.org.as_uuid(), kept.clone()),
+            (other.org.as_uuid(), recovered.clone())
+        ]
+    );
+    assert_eq!(failing.live_tasks(&kept).await, 0);
+    assert_eq!(other.live_tasks(&recovered).await, 1);
 }

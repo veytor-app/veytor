@@ -1,0 +1,28 @@
+{
+  "status": 200,
+  "headers": {
+    "x-request-id": "req_fixture_0001"
+  },
+  "body": {
+    "id": "chatcmpl-fixture0001",
+    "object": "chat.completion",
+    "created": 1795000000,
+    "model": "test-model-2026-01-01",
+    "choices": [
+      {
+        "index": 0,
+        "message": {
+          "role": "assistant",
+          "content": "{\"text\":\"Backend Engineer at Example Ltda\",\"pages\":1}",
+          "refusal": null
+        },
+        "finish_reason": "stop"
+      }
+    ],
+    "usage": {
+      "prompt_tokens": 120,
+      "completion_tokens": 14,
+      "total_tokens": 134
+    }
+  }
+}
