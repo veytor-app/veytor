@@ -352,6 +352,7 @@ test("a proposed job approval waits for the person, who confirms or cancels it",
       await expect(notReady).toContainText(app.t("settings.mcp.decisions.notReady"));
       await expect(notReady.getByRole("listitem")).toContainText(app.t("jobs.editor.fields.description"));
       await expect(page.getByTestId("mcp-decision-dialog-error")).toHaveCount(0);
+      await page.screenshot({ path: testInfo.outputPath("decision-not-ready.png") });
       await page.getByTestId("mcp-decision-dialog-cancel").click();
     });
 
