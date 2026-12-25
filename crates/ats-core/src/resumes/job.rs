@@ -408,17 +408,18 @@ impl ResumeJobs {
     }
 
     /// Runs one parse (§6.1 steps 1, 2, 3, 5 and 6). A parse that is finished, gone, or of a
-    /// document that is not eligible changes nothing.
+    /// document that is not eligible changes nothing. A run makes at most one provider call, so
+    /// that it ends within the queue's time limit for a task: a photo is transcribed in one run
+    /// and profiled in the next.
     pub async fn parse(&self, input: ParseResumeInput) -> Result<(), Retry> {
         let Some(claimed) = self.claim(input).await? else {
             return Ok(());
         };
         let claim = claimed.claim;
-        // A photo read in this run is already counted when its profile is asked for.
-        let counted = !claimed.extracted && claim.extractor == Extractor::VisionOcr;
         if !claimed.extracted {
             let proceed = if claim.extractor == Extractor::VisionOcr {
-                self.transcribe(&claim).await
+                // The transcript's commit queues the run that profiles it.
+                self.transcribe(&claim).await.map(|()| false)
             } else {
                 self.extract(&claimed).await
             };
@@ -430,7 +431,7 @@ impl ResumeJobs {
                 Err(Stopped::BeforeDispatch | Stopped::Retry) => return Err(Retry),
             }
         }
-        let Some((ticket, input)) = self.authorize(&claim, counted).await? else {
+        let Some((ticket, input)) = self.authorize(&claim).await? else {
             return Ok(());
         };
         let request = CandidateRequest {
@@ -440,10 +441,7 @@ impl ResumeJobs {
             schema: JsonSchema::new(profile::schema()).map_err(|_| Retry)?,
             max_output_tokens: MAX_OUTPUT_TOKENS,
         };
-        let end = match self
-            .call(&claim, &ticket, Step::Profile, request, counted)
-            .await?
-        {
+        let end = match self.call(&claim, &ticket, Step::Profile, request).await? {
             Ok(completion) => End::Profile(Box::new(completion)),
             Err(end) => end,
         };
@@ -458,7 +456,6 @@ impl ResumeJobs {
         ticket: &ConsentTicket,
         step: Step,
         request: CandidateRequest,
-        reached_provider: bool,
     ) -> Result<Result<CandidateCompletion<T>, End>, Retry> {
         let ctx = AiCallContext {
             organization_id: claim.organization.as_uuid(),
@@ -482,7 +479,7 @@ impl ResumeJobs {
             Err(CandidateCallError::AttemptRefused { sent, .. }) => sent.is_empty(),
             _ => false,
         };
-        if unsent && !reached_provider {
+        if unsent {
             self.give_back_provider_claim(claim).await?;
         }
         let end = match result {
@@ -529,12 +526,11 @@ impl ResumeJobs {
         Ok(Err(end))
     }
 
-    /// Step 4: the OCR call for a photo, as its own guard, read, call and commit. `false` when
-    /// the parse ended or waits here; `true` when the profile step may look for a transcript.
-    async fn transcribe(&self, claim: &Claim) -> Result<bool, Stopped> {
+    /// Step 4: the OCR call for a photo, as its own guard, read, call and commit.
+    async fn transcribe(&self, claim: &Claim) -> Result<(), Stopped> {
         let store = self.store.as_ref().ok_or(Stopped::BeforeDispatch)?;
         let Some((mut tx, proof)) = self.guard(claim, Step::Transcribe).await? else {
-            return Ok(false);
+            return Ok(());
         };
         let image = ai_inputs::resume_image(&mut tx, &proof, claim.document)
             .await
@@ -551,7 +547,7 @@ impl ResumeJobs {
                     ParseFailureCode::Unreadable
                 };
                 self.fail_document(claim, code).await?;
-                return Ok(false);
+                return Ok(());
             }
         };
         let request = CandidateRequest {
@@ -565,17 +561,14 @@ impl ResumeJobs {
             max_output_tokens: MAX_OUTPUT_TOKENS,
         };
         if !self.count_photo_run(claim).await? {
-            return Ok(false);
+            return Ok(());
         }
-        let end = match self
-            .call(claim, &ticket, Step::Transcribe, request, false)
-            .await?
-        {
+        let end = match self.call(claim, &ticket, Step::Transcribe, request).await? {
             Ok(completion) => End::Transcript(Box::new(completion)),
             Err(end) => end,
         };
         self.finish(claim, &ticket, Step::Transcribe, end).await?;
-        Ok(true)
+        Ok(())
     }
 
     /// The guard before a candidate read: the locked transaction and the active grant, while the
@@ -785,7 +778,6 @@ impl ResumeJobs {
     async fn authorize(
         &self,
         claim: &Claim,
-        counted: bool,
     ) -> Result<Option<(ConsentTicket, ai_inputs::CandidateAiInput)>, Retry> {
         let Some((mut tx, proof)) = self.guard(claim, Step::Profile).await? else {
             return Ok(None);
@@ -800,7 +792,7 @@ impl ResumeJobs {
         .bind(claim.parse)
         .fetch_one(tx.conn())
         .await?;
-        // A transcription that stored nothing has ended the parse or left it to run again.
+        // A parse with no text has nothing to profile.
         if !row.try_get::<bool, _>("readable")? {
             return Ok(None);
         }
@@ -816,7 +808,7 @@ impl ResumeJobs {
             tx.commit().await?;
             return Ok(None);
         }
-        if !counted && !count_provider_claim(&mut tx, claim, self.now()).await? {
+        if !count_provider_claim(&mut tx, claim, self.now()).await? {
             tx.commit().await?;
             return Ok(None);
         }
@@ -917,8 +909,16 @@ impl ResumeJobs {
                 Some(proof) if held && eligible(&mut tx, &self.keys, claim).await? => {
                     let entry = match end {
                         End::Transcript(completion) => {
-                            self.store_transcript(&mut tx, claim, proof, completion, now)
-                                .await?
+                            let entry = self
+                                .store_transcript(&mut tx, claim, proof, completion, now)
+                                .await?;
+                            if entry.is_some() {
+                                // The profile is the next run's one call.
+                                self.hooks()
+                                    .enqueue(&mut tx, claim.unit, claim.candidate, claim.parse)
+                                    .await?;
+                            }
+                            entry
                         }
                         End::Profile(completion) => {
                             let entry = self.store(&mut tx, claim, proof, completion, now).await?;
@@ -1080,6 +1080,8 @@ impl ResumeJobs {
         .bind(proof.consent_id().as_uuid())
         .execute(tx.conn())
         .await?;
+        // The card's warning may change. The candidate row is held, as the event requires.
+        crate::pipeline::events::record_candidates_changed(tx, claim.unit, claim.candidate).await?;
         // The text is on the parse, where the purge clears it: the history holds its size only.
         ai_audit::append(
             tx,
