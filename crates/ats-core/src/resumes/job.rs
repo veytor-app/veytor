@@ -44,6 +44,10 @@ const MAX_TRANSCRIPT_CHARACTERS: u32 = 200_000;
 /// The claims a parse gets before a refusal that keeps coming back is its final failure, and the
 /// claims of it that may reach the provider.
 const MAX_CLAIMS: i32 = 5;
+/// How long a job holds a parse for its provider call, on the database clock. It must exceed the
+/// queue's time limit for a task, which is Underway's default of 15 minutes: a running task is
+/// stopped before its lease ends, and only a cancelled or crashed run leaves one to expire.
+const CALL_LEASE_SECONDS: i32 = 20 * 60;
 /// The tries of the transaction that ends a dispatched call.
 const FINALIZE_TRIES: u32 = 5;
 const MAX_OUTPUT_TOKENS: u32 = 8_000;
@@ -209,6 +213,11 @@ impl Claim {
     }
 }
 
+/// The hold of one run on its parse while it calls the provider: the stored
+/// `call_lease_until`, in microseconds. Only the run that holds it clears it.
+#[derive(Clone, Copy)]
+struct Lease(i64);
+
 /// How an attempt ended. `sent` lists the usage records of the requests that reached the
 /// provider.
 enum End {
@@ -323,26 +332,49 @@ async fn fail(
     Ok(())
 }
 
-/// Counts this run against the parse, before anything is sent, so that a run which crashes, is
-/// cancelled, or cannot store its result still counts. A parse with no claim left is failed and
-/// sends nothing more: `false`.
-async fn count_provider_claim(tx: &mut TenantTx, claim: &Claim, at: i64) -> Result<bool, DbError> {
-    let counted = sqlx::query(&tenant_sql(
-        "UPDATE resume_parses SET provider_claims = provider_claims + 1
+/// Counts this run against the parse and takes the lease of its call, before anything is sent,
+/// so that a run which crashes, is cancelled, or cannot store its result still counts. A parse
+/// with no claim left is failed and sends nothing more: `None`.
+async fn count_provider_claim(
+    tx: &mut TenantTx,
+    claim: &Claim,
+    at: i64,
+) -> Result<Option<Lease>, DbError> {
+    let lease: Option<i64> = sqlx::query_scalar(&tenant_sql(
+        "UPDATE resume_parses SET provider_claims = provider_claims + 1,
+             call_lease_until = clock_timestamp() + make_interval(secs => $5)
          WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
-           AND provider_claims < $4",
+           AND provider_claims < $4
+         RETURNING (extract(epoch FROM call_lease_until) * 1000000)::bigint",
     ))
     .bind(claim.organization.as_uuid())
     .bind(claim.unit.as_uuid())
     .bind(claim.parse)
     .bind(MAX_CLAIMS)
+    .bind(f64::from(CALL_LEASE_SECONDS))
+    .fetch_optional(tx.conn())
+    .await?;
+    if lease.is_none() {
+        fail(tx, claim, ParseFailureCode::ProviderError, at).await?;
+    }
+    Ok(lease.map(Lease))
+}
+
+/// Clears the lease, when it is still this run's. Not fenced on the attempt: a purge or a grant
+/// change raises it while the call is in flight, and the next run must not wait for the expiry.
+async fn release_lease(tx: &mut TenantTx, claim: &Claim, lease: Lease) -> Result<(), DbError> {
+    sqlx::query(&tenant_sql(
+        "UPDATE resume_parses SET call_lease_until = NULL
+         WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+           AND (extract(epoch FROM call_lease_until) * 1000000)::bigint = $4",
+    ))
+    .bind(claim.organization.as_uuid())
+    .bind(claim.unit.as_uuid())
+    .bind(claim.parse)
+    .bind(lease.0)
     .execute(tx.conn())
     .await?;
-    if counted.rows_affected() == 0 {
-        fail(tx, claim, ParseFailureCode::ProviderError, at).await?;
-        return Ok(false);
-    }
-    Ok(true)
+    Ok(())
 }
 
 async fn await_consent(tx: &mut TenantTx, claim: &Claim) -> Result<(), DbError> {
@@ -432,21 +464,52 @@ impl ResumeJobs {
                 Err(Stopped::BeforeDispatch | Stopped::Retry) => return Err(Retry),
             }
         }
-        let Some((ticket, input)) = self.authorize(&claim).await? else {
+        let schema = JsonSchema::new(profile::schema()).map_err(|_| Retry)?;
+        let Some((ticket, input, lease)) = self.authorize(&claim).await? else {
             return Ok(());
         };
         let request = CandidateRequest {
             instructions: INSTRUCTIONS.to_owned(),
             inputs: vec![input],
             image: None,
-            schema: JsonSchema::new(profile::schema()).map_err(|_| Retry)?,
+            schema,
             max_output_tokens: MAX_OUTPUT_TOKENS,
         };
-        let end = match self.call(&claim, &ticket, Step::Profile, request).await? {
-            Ok(completion) => End::Profile(Box::new(completion)),
-            Err(end) => end,
+        self.dispatch(&claim, &ticket, Step::Profile, lease, request, End::Profile)
+            .await
+    }
+
+    /// The call of a counted run and its end. The lease is released on every path on which the
+    /// call returned.
+    async fn dispatch<T: serde::de::DeserializeOwned>(
+        &self,
+        claim: &Claim,
+        ticket: &ConsentTicket,
+        step: Step,
+        lease: Lease,
+        request: CandidateRequest,
+        answered: fn(Box<CandidateCompletion<T>>) -> End,
+    ) -> Result<(), Retry> {
+        let ended = match self.call(claim, ticket, step, lease, request).await {
+            Ok(result) => {
+                let end = result.map_or_else(|end| end, |done| answered(Box::new(done)));
+                self.finish(claim, ticket, step, lease, end).await
+            }
+            Err(retry) => Err(retry),
         };
-        self.finish(&claim, &ticket, Step::Profile, end).await
+        // Nothing to clear when the call was finalized or given back. Best effort: a lease that
+        // cannot be cleared expires.
+        if self.release(claim, lease).await.is_err() {
+            tracing::warn!(parse_id = %claim.parse, "the lease of a resume call was not released");
+        }
+        ended
+    }
+
+    async fn release(&self, claim: &Claim, lease: Lease) -> Result<(), Retry> {
+        let mut tx = self.begin(claim.organization).await?;
+        release_lease(&mut tx, claim, lease).await?;
+        tx.commit().await?;
+        Ok(())
     }
 
     /// One candidate call of the attempt. `Ok(Err(_))` is how the attempt ended without an
@@ -456,6 +519,7 @@ impl ResumeJobs {
         claim: &Claim,
         ticket: &ConsentTicket,
         step: Step,
+        lease: Lease,
         request: CandidateRequest,
     ) -> Result<Result<CandidateCompletion<T>, End>, Retry> {
         let ctx = AiCallContext {
@@ -481,7 +545,7 @@ impl ResumeJobs {
             _ => false,
         };
         if unsent {
-            self.give_back_provider_claim(claim).await?;
+            self.give_back_provider_claim(claim, lease).await?;
         }
         let end = match result {
             Ok(completion) => return Ok(Ok(completion)),
@@ -561,14 +625,18 @@ impl ResumeJobs {
             schema: JsonSchema::new(transcript_schema()).map_err(|_| Retry)?,
             max_output_tokens: MAX_OUTPUT_TOKENS,
         };
-        if !self.count_photo_run(claim).await? {
+        let Some(lease) = self.count_photo_run(claim).await? else {
             return Ok(());
-        }
-        let end = match self.call(claim, &ticket, Step::Transcribe, request).await? {
-            Ok(completion) => End::Transcript(Box::new(completion)),
-            Err(end) => end,
         };
-        self.finish(claim, &ticket, Step::Transcribe, end).await?;
+        self.dispatch(
+            claim,
+            &ticket,
+            Step::Transcribe,
+            lease,
+            request,
+            End::Transcript,
+        )
+        .await?;
         Ok(())
     }
 
@@ -628,6 +696,23 @@ impl ResumeJobs {
         {
             return Ok(None);
         }
+        // A call of this parse is in flight: the queue runs this job again, so that whatever it
+        // was queued for is not lost, and the run in flight is not superseded.
+        let held: bool = sqlx::query_scalar(&tenant_sql(
+            "SELECT EXISTS (SELECT 1 FROM resume_parses
+             WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
+               AND id = $4 AND status IN ('pending', 'awaiting_consent')
+               AND call_lease_until > clock_timestamp())",
+        ))
+        .bind(organization.as_uuid())
+        .bind(unit.as_uuid())
+        .bind(candidate.as_uuid())
+        .bind(input.parse_id)
+        .fetch_one(tx.conn())
+        .await?;
+        if held {
+            return Err(Retry);
+        }
         let Some(row) = sqlx::query(&tenant_sql(
             "UPDATE resume_parses SET attempt = attempt + 1, status = 'pending'
              WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
@@ -672,13 +757,13 @@ impl ResumeJobs {
         }))
     }
 
-    /// Counts the run of a photo before its OCR call. `false` when the parse ended here or is no
+    /// Counts the run of a photo before its OCR call. `None` when the parse ended here or is no
     /// longer this attempt's.
-    async fn count_photo_run(&self, claim: &Claim) -> Result<bool, Retry> {
+    async fn count_photo_run(&self, claim: &Claim) -> Result<Option<Lease>, Retry> {
         let mut tx = self.begin(claim.organization).await?;
         repo::ai_audit::lock_candidate(&mut tx, claim.unit, claim.candidate).await?;
         if !current(&mut tx, &self.keys, claim).await? {
-            return Ok(false);
+            return Ok(None);
         }
         let counted = count_provider_claim(&mut tx, claim, self.now()).await?;
         tx.commit().await?;
@@ -700,18 +785,23 @@ impl ResumeJobs {
         Ok(claims)
     }
 
-    /// Uncounts a claim that sent the provider nothing.
-    async fn give_back_provider_claim(&self, claim: &Claim) -> Result<(), Retry> {
+    /// Uncounts a claim that sent the provider nothing, and releases its lease. A purge or a
+    /// grant change set the count to 0 and raised the attempt: nothing is uncounted then. No
+    /// other job claims the parse while the lease is held.
+    async fn give_back_provider_claim(&self, claim: &Claim, lease: Lease) -> Result<(), Retry> {
         let mut tx = self.begin(claim.organization).await?;
         sqlx::query(&tenant_sql(
-            "UPDATE resume_parses SET provider_claims = provider_claims - 1
+            "UPDATE resume_parses SET call_lease_until = NULL,
+                 provider_claims = CASE WHEN attempt = $4 AND provider_claims > 0
+                     THEN provider_claims - 1 ELSE provider_claims END
              WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
-               AND attempt = $4 AND provider_claims > 0",
+               AND (extract(epoch FROM call_lease_until) * 1000000)::bigint = $5",
         ))
         .bind(claim.organization.as_uuid())
         .bind(claim.unit.as_uuid())
         .bind(claim.parse)
         .bind(claim.attempt)
+        .bind(lease.0)
         .execute(tx.conn())
         .await?;
         tx.commit().await?;
@@ -776,10 +866,11 @@ impl ResumeJobs {
 
     /// Step 3 and the read of the input, under one guard. `None` when the parse now waits for a
     /// consent, has no text to read, is no longer this attempt's, or has no provider claim left.
+    /// Otherwise the run is counted and holds the lease of its call.
     async fn authorize(
         &self,
         claim: &Claim,
-    ) -> Result<Option<(ConsentTicket, ai_inputs::CandidateAiInput)>, Retry> {
+    ) -> Result<Option<(ConsentTicket, ai_inputs::CandidateAiInput, Lease)>, Retry> {
         let Some((mut tx, proof)) = self.guard(claim, Step::Profile).await? else {
             return Ok(None);
         };
@@ -809,16 +900,16 @@ impl ResumeJobs {
             tx.commit().await?;
             return Ok(None);
         }
-        if !count_provider_claim(&mut tx, claim, self.now()).await? {
+        let Some(lease) = count_provider_claim(&mut tx, claim, self.now()).await? else {
             tx.commit().await?;
             return Ok(None);
-        }
+        };
         let input = ai_inputs::resume_text(&mut tx, &proof, claim.parse)
             .await
             .map_err(|_| Retry)?;
         let ticket = proof.ticket();
         tx.commit().await?;
-        Ok(Some((ticket, input)))
+        Ok(Some((ticket, input, lease)))
     }
 
     /// Ends the attempt. A call that was dispatched is never made again because this failed: the
@@ -828,10 +919,11 @@ impl ResumeJobs {
         claim: &Claim,
         ticket: &ConsentTicket,
         step: Step,
+        lease: Lease,
         end: End,
     ) -> Result<(), Retry> {
         for tries in 1..=FINALIZE_TRIES {
-            match self.finalize(claim, ticket, step, &end).await {
+            match self.finalize(claim, ticket, step, lease, &end).await {
                 Ok(()) => return Ok(()),
                 Err(_) if tries < FINALIZE_TRIES => {
                     let jitter = u64::from(Uuid::new_v4().as_bytes()[0]);
@@ -858,6 +950,7 @@ impl ResumeJobs {
         claim: &Claim,
         ticket: &ConsentTicket,
         step: Step,
+        lease: Lease,
         end: &End,
     ) -> Result<(), DbError> {
         let mut tx = self.begin(claim.organization).await?;
@@ -980,6 +1073,8 @@ impl ResumeJobs {
             )
             .await?;
         }
+        // In this commit, which may queue the next run of the parse.
+        release_lease(&mut tx, claim, lease).await?;
         tx.commit().await
     }
 

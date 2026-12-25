@@ -1196,6 +1196,8 @@ async fn runs_cancelled_after_dispatch_count_against_the_limit() {
             _ = f.jobs.parse(input) => panic!("the provider never answers"),
             () = started.notified() => {}
         }
+        // A cancelled run leaves its lease: it expires before the next one here.
+        f.expire_lease().await;
     }
     f.jobs.parse(input).await.expect("the job");
     assert_eq!(f.fake.requests().len(), 5);
@@ -1247,6 +1249,154 @@ async fn a_claim_that_sends_nothing_is_given_back() {
     f.jobs.parse(input).await.expect("the job");
     assert!(f.fake.requests().is_empty());
     assert_eq!(f.provider_claims().await, 0);
+}
+
+impl Fixture {
+    /// Moves a held lease into the past, as if its time had run out.
+    async fn expire_lease(&self) {
+        let _: Option<Uuid> = self
+            .sql(
+                "WITH expired AS (
+                     UPDATE resume_parses SET call_lease_until = now() - interval '1 second'
+                     WHERE call_lease_until IS NOT NULL RETURNING id)
+                 SELECT (SELECT id FROM expired)",
+            )
+            .await;
+    }
+
+    async fn leased(&self) -> bool {
+        self.sql("SELECT call_lease_until IS NOT NULL FROM resume_parses")
+            .await
+    }
+
+    async fn attempt(&self) -> i32 {
+        self.sql("SELECT attempt FROM resume_parses").await
+    }
+
+    /// A step that stops the provider call until the test releases it.
+    fn gate(&self) -> (Arc<Notify>, Arc<Notify>) {
+        let (started, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+        self.fake.script(FakeStep::Gated {
+            output: PROFILE.to_owned(),
+            started: started.clone(),
+            release: release.clone(),
+        });
+        (started, release)
+    }
+}
+
+#[tokio::test]
+async fn a_second_job_makes_no_call_while_one_is_in_flight() {
+    let (f, _, input) = queued(None).await;
+    f.parse_while(input, async {
+        let attempt = f.attempt().await;
+        assert!(
+            f.jobs.parse(input).await.is_err(),
+            "the queue runs it again"
+        );
+        assert_eq!(f.attempt().await, attempt);
+        assert_eq!(f.fake.requests().len(), 1);
+    })
+    .await;
+    assert_eq!(f.status().await, "succeeded");
+    assert!(!f.leased().await);
+    // A finished parse ends the second job.
+    f.jobs.parse(input).await.expect("the job");
+    assert_eq!(f.fake.requests().len(), 1);
+}
+
+#[tokio::test]
+async fn the_wake_of_a_job_that_would_wait_for_consent_is_not_lost() {
+    let (f, _, input) = queued(None).await;
+    f.parse_while(input, async {
+        f.consent(ConsentAction::Withdrawn).await;
+        assert!(
+            f.jobs.parse(input).await.is_err(),
+            "the queue runs it again"
+        );
+    })
+    .await;
+    f.jobs.parse(input).await.expect("the job");
+    assert_eq!(f.status().await, "awaiting_consent");
+    assert_eq!(f.fake.requests().len(), 1);
+}
+
+#[tokio::test]
+async fn a_grant_replaced_during_the_call_holds_the_queued_run_only_until_it_ends() {
+    let (f, _, input) = queued(None).await;
+    f.parse_while(input, async {
+        f.consent(ConsentAction::Withdrawn).await;
+        f.consent(ConsentAction::Granted).await;
+        f.jobs.purge(f.purge_input()).await.expect("the purge");
+        assert!(
+            f.jobs.parse(input).await.is_err(),
+            "the queue runs it again"
+        );
+    })
+    .await;
+    f.jobs.parse(input).await.expect("the job");
+    assert_eq!(f.status().await, "succeeded");
+    assert_eq!(f.fake.requests().len(), 2);
+}
+
+#[tokio::test]
+async fn a_second_job_before_the_send_waits_and_the_first_gives_its_count_back() {
+    let (f, usage, input) = queued(Some("ana@acme.test")).await;
+    let second = f.jobs.clone();
+    let correct = correct_email(&f);
+    *usage.before_send.lock().unwrap() = Some(Box::pin(async move {
+        assert!(second.parse(input).await.is_err());
+        correct.await;
+    }));
+    f.jobs.parse(input).await.expect("the job");
+    assert!(f.fake.requests().is_empty());
+    assert_eq!(f.provider_claims().await, 0);
+    assert!(!f.leased().await);
+}
+
+#[tokio::test]
+async fn a_refusal_that_keeps_the_claim_does_not_hold_the_next_run() {
+    let (f, usage, input) = queued(None).await;
+    usage.exhausted.store(true, Ordering::SeqCst);
+    assert!(
+        f.jobs.parse(input).await.is_err(),
+        "the queue runs it again"
+    );
+    assert_eq!(f.provider_claims().await, 1);
+    assert!(!f.leased().await);
+    usage.exhausted.store(false, Ordering::SeqCst);
+    f.jobs.parse(input).await.expect("the job");
+    assert_eq!(f.status().await, "succeeded");
+}
+
+#[tokio::test]
+async fn a_run_whose_lease_was_taken_over_leaves_the_new_lease() {
+    let (f, _, input) = queued(None).await;
+    let (first_started, first_release) = f.gate();
+    let (second_started, second_release) = f.gate();
+    let first_done = Notify::new();
+    let (first, second, ()) = tokio::join!(
+        async {
+            let result = f.jobs.parse(input).await;
+            first_done.notify_one();
+            result
+        },
+        async {
+            first_started.notified().await;
+            f.expire_lease().await;
+            f.jobs.parse(input).await
+        },
+        async {
+            second_started.notified().await;
+            first_release.notify_one();
+            first_done.notified().await;
+            assert!(f.leased().await, "the second run holds its lease");
+            second_release.notify_one();
+        }
+    );
+    first.expect("the first job");
+    second.expect("the second job");
+    assert!(!f.leased().await);
 }
 
 #[tokio::test]
