@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { isApiError } from "@/lib/api-client";
 import type { components } from "@/lib/api-types.gen";
 import { isCandidateWriteOutcomeUnknown } from "@/lib/candidates";
 import { assertOnline, isNotSent } from "@/lib/not-sent";
@@ -64,6 +65,9 @@ export function PortalPhone({
   const [pending, setPending] = useState(false);
   /** `unconfirmed`: a code was sent and its answer lost, so it may be used up. */
   const [failed, setFailed] = useState<"refused" | "unconfirmed" | "notSent" | null>(null);
+  /** An answer about this code was lost, so no later refusal can say whether it was wrong or used up. */
+  const [lost, setLost] = useState(false);
+  const refused = lost ? "unconfirmed" : "refused";
   async function submit(value: string) {
     if (pending) return;
     setPending(true);
@@ -80,6 +84,7 @@ export function PortalPhone({
         const result = await api.verify(challenge, value);
         if ("units" in result) {
           setUnits(result.units);
+          setLost(false);
           setPending(false);
           return;
         }
@@ -100,8 +105,16 @@ export function PortalPhone({
       });
       window.location.replace(`/privacy/${encodeURIComponent(organizationSlug)}`);
     } catch (error) {
+      // These routes answer `service-unavailable` also after the code is spent, unlike other writes.
+      const unknown =
+        sendsCode &&
+        (isCandidateWriteOutcomeUnknown(error) ||
+          (isApiError(error) && error.type === "urn:talvoro:problem:service-unavailable"));
       if (isNotSent(error)) setFailed("notSent");
-      else setFailed(sendsCode && isCandidateWriteOutcomeUnknown(error) ? "unconfirmed" : "refused");
+      else {
+        if (unknown) setLost(true);
+        setFailed(unknown ? "unconfirmed" : refused);
+      }
       setPending(false);
     }
   }
@@ -130,7 +143,7 @@ export function PortalPhone({
             event.preventDefault();
             const value = String(new FormData(event.currentTarget).get("value"));
             if (enteringCode && !/^\d{6}$/.test(value)) {
-              setFailed("refused");
+              setFailed(refused);
               return;
             }
             void submit(value);
@@ -171,7 +184,7 @@ export function PortalPhone({
           )}
         </p>
       )}
-      {failed === "unconfirmed" && !recoveryHandle && (
+      {lost && !recoveryHandle && (
         <Button
           variant="outline"
           disabled={pending}
@@ -179,6 +192,7 @@ export function PortalPhone({
             setChallenge("");
             setUnits([]);
             setFailed(null);
+            setLost(false);
           }}
           data-testid="portal-code-again"
         >
