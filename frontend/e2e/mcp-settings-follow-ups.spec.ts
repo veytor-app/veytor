@@ -1,7 +1,7 @@
 /**
  * Edge cases of the MCP and webhook settings page, against the real API: offline creates, two
- * rotations at once, raw arguments the form cannot hold or that meet another variant, an offline
- * confirm, an account switch, and an MCP key refused for a missing password.
+ * rotations at once, raw arguments the form cannot hold or that meet another variant, offline
+ * webhook actions, an offline confirm, an account switch, and an MCP key refused for a missing password.
  *
  * Videos are uploaded as evidence, so the page never receives a key or a secret.
  */
@@ -11,6 +11,8 @@ import { type AppDriver, expect, test } from "./support/app-test";
 import { holdRequest } from "./support/held-request";
 import { OwnerApi, signInAs } from "./support/team-api";
 import { randomUUID } from "node:crypto";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 
 const REDACTED = "redacted-by-the-e2e-test";
 const KEYS = "**/v1/me/mcp-keys";
@@ -350,5 +352,99 @@ test("an action confirmed while offline fails at once and is not sent later", as
     });
   } finally {
     await owner.dispose();
+  }
+});
+
+test("a webhook action started offline shows its error and is not sent later", async ({
+  account,
+  app,
+  page,
+  context,
+}, testInfo) => {
+  // Accepts every delivery, so that the log offers to send one again.
+  const receiver = createServer((request, response) => {
+    request.resume();
+    request.on("end", () => response.writeHead(200).end());
+  });
+  await new Promise<void>((resolve) => receiver.listen(0, "127.0.0.1", resolve));
+  const url = `http://127.0.0.1:${(receiver.address() as AddressInfo).port}/offline-${randomUUID()}`;
+  const owner = await OwnerApi.signIn(app.monitor.appOrigin, account);
+  try {
+    await openAsNewAdmin(app, owner);
+    await redact(page, ENDPOINTS, "secret");
+    const created = page.waitForResponse(
+      (response) => response.request().method() === "POST" && response.url().endsWith("/v1/webhook-endpoints"),
+    );
+    await createEndpoint(page, url);
+    const stored = (await (await created).json()) as { id: string };
+    const endpoint = page.getByTestId("webhook-endpoint").filter({ hasText: url });
+
+    /** Starts `act` offline, then again after the reconnect. Only the second one may reach the API. */
+    const failsOffline = async (method: string, path: string, errorTestId: string, act: () => Promise<void>) => {
+      const address = new URL(path, app.monitor.apiBase).toString();
+      let sent = 0;
+      let answered = 0;
+      page.on("request", (request) => {
+        if (request.method() === method && request.url() === address) sent += 1;
+      });
+      page.on("response", (response) => {
+        if (response.request().method() === method && response.url() === address) answered += 1;
+      });
+      app.monitor.expectFailedRequest(address);
+      await context.setOffline(true);
+      await act();
+      const error = endpoint.getByTestId(errorTestId);
+      await expect(error).toHaveText(app.t("settings.webhooks.errors.failed"));
+      await error.screenshot({ path: testInfo.outputPath(`${errorTestId}-${method}.png`) });
+      await context.setOffline(false);
+      const answer = page.waitForResponse(
+        (response) => response.request().method() === method && response.url() === address,
+      );
+      await act();
+      expect((await answer).ok()).toBe(true);
+      await expect(error).toHaveCount(0);
+      // The failed attempt and the new one: nothing was held back and sent on reconnect.
+      expect({ sent, answered }).toEqual({ sent: 2, answered: 1 });
+    };
+
+    await test.step("switching the endpoint off", async () => {
+      const toggle = endpoint.getByTestId("webhook-enabled");
+      await failsOffline("PATCH", `v1/webhook-endpoints/${stored.id}`, "webhook-action-error", () => toggle.click());
+      await expect(toggle).not.toBeChecked();
+      await toggle.click();
+      await expect(toggle).toBeChecked();
+    });
+
+    await test.step("sending a test", async () => {
+      await failsOffline("POST", `v1/webhook-endpoints/${stored.id}/test`, "webhook-action-error", () =>
+        endpoint.getByTestId("webhook-test").click(),
+      );
+    });
+
+    await test.step("sending a delivery again", async () => {
+      // Tests that run beside this one publish events to the same endpoint: take the test delivery.
+      const delivery = endpoint.getByTestId("webhook-delivery").filter({ hasText: "webhook.test" });
+      await expect(async () => {
+        await endpoint.getByTestId("webhook-log-refresh").click();
+        await expect(delivery.getByTestId("webhook-redeliver")).toBeVisible({ timeout: 1_000 });
+      }).toPass();
+      const listing = page.waitForResponse((response) => response.url().includes(`/${stored.id}/deliveries`));
+      await endpoint.getByTestId("webhook-log-refresh").click();
+      const { items } = (await (await listing).json()) as { items: { id: string; event: { type: string } }[] };
+      const tests = items.filter((item) => item.event.type === "webhook.test");
+      expect(tests).toHaveLength(1);
+      await failsOffline(
+        "POST",
+        `v1/webhook-endpoints/${stored.id}/deliveries/${tests[0]?.id}/redeliver`,
+        "webhook-redeliver-error",
+        () => delivery.getByTestId("webhook-redeliver").click(),
+      );
+    });
+
+    await deleteEndpoint(page, url);
+  } finally {
+    await owner.dispose();
+    receiver.closeAllConnections();
+    receiver.close();
   }
 });

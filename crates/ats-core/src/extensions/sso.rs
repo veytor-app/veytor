@@ -6,6 +6,7 @@ use jiff::Timestamp;
 
 use crate::ai::BoxFuture;
 use crate::auth::sso::FlowCookie;
+use crate::ids::OrganizationId;
 
 pub type AuthorizationEndpoint = reqwest::Url;
 
@@ -17,6 +18,9 @@ pub trait SsoProvider: Debug + Send + Sync {
 
     /// Logs the warnings this provider wants at API start, such as an insecure setting.
     fn log_startup_warnings(&self) {}
+
+    /// Whether `organization` may use single sign-on at `now`.
+    fn available(&self, organization: OrganizationId, now: Timestamp) -> bool;
 
     /// Find a validated authorization endpoint. A configuration write always refreshes discovery.
     fn discover<'a>(

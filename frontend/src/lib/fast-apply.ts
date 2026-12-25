@@ -2,7 +2,7 @@
  * The public Fast Apply calls (career site spec §7.6) and the rules the form checks before it
  * sends, mirroring the API's. The API stays the authority.
  */
-import { queryOptions } from "@tanstack/react-query";
+import { mutationOptions, onlineManager, queryOptions } from "@tanstack/react-query";
 
 import {
   type ApiClient,
@@ -52,13 +52,19 @@ export function applicationFormQueryOptions(
   });
 }
 
-export function submitApplication(
+/** The browser was already offline when the application was to be sent, so nothing left it. */
+export class ApplicationNotSentError extends Error {
+  override readonly name = "ApplicationNotSentError";
+}
+
+export async function submitApplication(
   organizationSlug: string,
   jobId: string,
   application: ApplicationInput,
   resume: File,
   client: ApiClient = publicClient,
 ) {
+  if (!onlineManager.isOnline()) throw new ApplicationNotSentError("Offline: the application was not sent");
   return client.POST("/v1/public/organizations/{organization_slug}/jobs/{job_id}/applications", {
     params: { path: { organization_slug: organizationSlug, job_id: jobId } },
     // The generated type of a binary part is `string`; the serializer sends the file itself.
@@ -158,6 +164,7 @@ export type ApplyErrorKey =
   | "rateLimited"
   | "closed"
   | "csrf"
+  | "offline"
   | "unknownOutcome"
   | "unavailable";
 
@@ -289,6 +296,7 @@ const FIELD_ERRORS: Record<string, ApplyErrorKey> = {
 
 export function submitFailure(error: unknown): SubmitFailure {
   const failure = (message: ApplyErrorKey, extra?: Partial<SubmitFailure>) => ({ message, fields: {}, ...extra });
+  if (error instanceof ApplicationNotSentError) return failure("offline");
   if (!isApiError(error)) return failure("unavailable");
   // No answer from the API: the application may have been stored.
   const unanswered = error.type === NETWORK_ERROR_TYPE || error.type === INVALID_RESPONSE_TYPE;
@@ -325,11 +333,13 @@ export type CandidateDocument = components["schemas"]["CandidateDocumentItem"];
 
 export function candidateDocumentsQueryOptions(unit: string, candidate: string) {
   return queryOptions({
+    ...liveReads,
     queryKey: [...pipelineKey(unit), "documents", candidate],
-    queryFn: ({ signal }) =>
+    queryFn: (context) =>
       apiClient.GET("/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents", {
         params: { path: { business_unit_id: unit, candidate_id: candidate } },
-        signal,
+        signal: context.signal,
+        ...backgroundHeaders(context),
       }),
   });
 }
@@ -342,6 +352,15 @@ export function documentDownload(unit: string, candidate: string, document: stri
       params: { path: { business_unit_id: unit, candidate_id: candidate, document_id: document } },
     },
   );
+}
+
+// `always`: a click made offline fails at once. A paused one would be sent on reconnect, write the
+// audit entry and open the file when nobody asks for it any more.
+export function documentDownloadMutation(unit: string, candidate: string, document: string) {
+  return mutationOptions({
+    networkMode: "always",
+    mutationFn: () => documentDownload(unit, candidate, document),
+  });
 }
 
 /** The dropped and expired submissions of a job. It names no person (spec §7.6). */

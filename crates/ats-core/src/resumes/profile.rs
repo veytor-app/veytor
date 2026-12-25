@@ -54,11 +54,11 @@ impl fmt::Display for Month {
 /// so the gateway's repair attempt applies.
 #[must_use]
 pub fn schema() -> Value {
-    // No control character: PostgreSQL refuses a NUL in `jsonb`, and no member needs the rest.
-    let printable = "^\\P{Cc}*$";
-    let text =
-        json!({ "type": "string", "minLength": 1, "maxLength": MAX_TEXT, "pattern": printable });
-    let optional_text = json!({ "type": ["string", "null"], "minLength": 1, "maxLength": MAX_TEXT, "pattern": printable });
+    // That no text holds a control character is checked as the answer is read: provider grammar
+    // backends refuse or misread such a pattern.
+    let text = json!({ "type": "string", "minLength": 1, "maxLength": MAX_TEXT });
+    let optional_text =
+        json!({ "type": ["string", "null"], "minLength": 1, "maxLength": MAX_TEXT });
     let pattern = "^[0-9]{4}-(0[1-9]|1[0-2])$";
     let month = json!({ "type": "string", "pattern": pattern });
     let optional_month = json!({ "type": ["string", "null"], "pattern": pattern });

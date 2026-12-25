@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use ats_core::ai::{BoxFuture, Clock, LlmGateway};
+use ats_core::ai::{BoxFuture, Clock, ImageFailure, ImageFormat, ImageSanitizer, LlmGateway};
 use ats_core::db::DbError;
 use ats_core::fit::job::FitJobs;
 use ats_core::queue::{
@@ -21,10 +21,10 @@ use ats_core::resumes::{Extractor, ParseFailureCode};
 use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, PgPool};
 use underway::task::RetryPolicy;
-use underway::task::Task;
-use underway::{Job, To, Worker};
+use underway::{Job, To};
 
 use crate::extraction::{ChildError, ExtractError, Launcher};
+use crate::supervisor::Supervisor;
 
 /// The argument that makes the server binary an extraction child, followed by the format.
 pub const EXTRACT_COMMAND: &str = "extract";
@@ -43,6 +43,8 @@ pub const PURGE_CONCURRENCY: usize = 1;
 pub struct ResumeSettings {
     pub gateway: LlmGateway,
     pub extractor: Arc<dyn TextExtractor>,
+    /// Re-encodes a photo before the OCR call reads it.
+    pub images: Arc<dyn ImageSanitizer>,
     pub lock_timeout: Duration,
 }
 
@@ -57,6 +59,8 @@ pub const REEVALUATION_CONCURRENCY: usize = 1;
 pub struct SandboxExtractor {
     pdf: Launcher,
     docx: Launcher,
+    jpeg: Launcher,
+    png: Launcher,
 }
 
 impl SandboxExtractor {
@@ -70,7 +74,9 @@ impl SandboxExtractor {
     pub fn with(launcher: Launcher) -> Self {
         Self {
             pdf: launcher.clone().arg("pdf"),
-            docx: launcher.arg("docx"),
+            docx: launcher.clone().arg("docx"),
+            jpeg: launcher.clone().arg("jpeg"),
+            png: launcher.arg("png"),
         }
     }
 }
@@ -105,6 +111,29 @@ impl TextExtractor for SandboxExtractor {
                 Err(error) => child_failure(&error)?,
             };
             Err(ExtractionFailure::Document(code))
+        })
+    }
+}
+
+impl ImageSanitizer for SandboxExtractor {
+    fn sanitize<'a>(
+        &'a self,
+        format: ImageFormat,
+        image: &'a [u8],
+    ) -> BoxFuture<'a, Result<Vec<u8>, ImageFailure>> {
+        Box::pin(async move {
+            let launcher = match format {
+                ImageFormat::Jpeg => &self.jpeg,
+                ImageFormat::Png => &self.png,
+            };
+            match launcher.sanitize_image(image).await {
+                Ok(outcome) => outcome,
+                Err(error) => Err(match child_failure(&error) {
+                    Ok(ParseFailureCode::TooLarge) => ImageFailure::TooLarge,
+                    Ok(_) => ImageFailure::Unreadable,
+                    Err(_) => ImageFailure::Operator,
+                }),
+            }
         })
     }
 }
@@ -395,33 +424,6 @@ fn retry(error: ats_core::resumes::job::Retry) -> underway::task::Error {
     underway::task::Error::Retryable(error.to_string())
 }
 
-/// A job's worker with a concurrency limit, which [`Job::start`] cannot set: its own limit is
-/// the number of CPUs. The resume jobs have no schedule, so they need no scheduler.
-pub(crate) struct CappedWorker {
-    stop: Box<dyn FnOnce() + Send + Sync>,
-    run: tokio::task::JoinHandle<Result<(), underway::job::Error>>,
-}
-
-impl CappedWorker {
-    fn start<T>(mut worker: Worker<T>, limit: usize) -> Self
-    where
-        T: Task + Sync + 'static,
-    {
-        worker.set_concurrency_limit(limit);
-        let stopping = worker.clone();
-        Self {
-            stop: Box::new(move || stopping.shutdown()),
-            run: tokio::spawn(async move { worker.run().await.map_err(Into::into) }),
-        }
-    }
-
-    /// Finishes the running tasks, then returns.
-    pub(crate) async fn shutdown(self) -> Result<(), underway::job::Error> {
-        (self.stop)();
-        self.run.await?
-    }
-}
-
 const RESCORE_SWEEP_JOB: &str = "fit.reconcile_rescore_runs";
 const RESCORE_SWEEP_SCHEDULE: &str = "0 * * * * *[UTC]";
 
@@ -434,11 +436,12 @@ const DIGEST_SWEEP_SCHEDULE: &str = "0 17 * * * *[UTC]";
 #[derive(Clone, Serialize, Deserialize)]
 struct ReconcileEmbeddingDigests {}
 
-/// Starts the hourly look for scores of another embedding configuration.
-pub(crate) async fn start_digest_sweep(
+/// Adds the hourly look for scores of another embedding configuration.
+pub(crate) async fn add_digest_sweep(
+    supervisor: &mut Supervisor,
     pool: PgPool,
     queues: ResumeQueues,
-) -> Result<underway::job::JobHandle, crate::WorkerError> {
+) -> Result<(), crate::WorkerError> {
     let sweep_pool = pool.clone();
     let job = Job::builder()
         .step(move |_, ReconcileEmbeddingDigests {}| {
@@ -462,15 +465,17 @@ pub(crate) async fn start_digest_sweep(
         .map_err(|_| crate::WorkerError::Schedule)?;
     job.schedule(&schedule, &ReconcileEmbeddingDigests {})
         .await?;
-    Ok(job.start())
+    supervisor.add(DIGEST_SWEEP_JOB, &job);
+    Ok(())
 }
 
-/// Starts `reconcile_rescore_runs` on its schedule.
-pub(crate) async fn start_rescore_sweep(
+/// Adds `reconcile_rescore_runs` with its schedule.
+pub(crate) async fn add_rescore_sweep(
+    supervisor: &mut Supervisor,
     pool: PgPool,
     queues: ResumeQueues,
     clock: Arc<dyn Clock>,
-) -> Result<underway::job::JobHandle, crate::WorkerError> {
+) -> Result<(), crate::WorkerError> {
     let sweep_pool = pool.clone();
     let job = Job::builder()
         .step(move |_, ReconcileRescoreRuns {}| {
@@ -498,7 +503,8 @@ pub(crate) async fn start_rescore_sweep(
         .parse()
         .map_err(|_| crate::WorkerError::Schedule)?;
     job.schedule(&schedule, &ReconcileRescoreRuns {}).await?;
-    Ok(job.start())
+    supervisor.add(RESCORE_SWEEP_JOB, &job);
+    Ok(())
 }
 
 /// The running resume jobs.
@@ -657,17 +663,36 @@ impl ResumeWorkers {
         })
     }
 
-    pub(crate) fn start(&self) -> [CappedWorker; 8] {
-        [
-            CappedWorker::start(self.parse.worker(), PARSE_CONCURRENCY),
-            CappedWorker::start(self.purge.worker(), PURGE_CONCURRENCY),
-            CappedWorker::start(self.evaluate.worker(), EVALUATION_CONCURRENCY),
-            CappedWorker::start(self.reevaluate.worker(), REEVALUATION_CONCURRENCY),
-            CappedWorker::start(self.rescore_job.worker(), REEVALUATION_CONCURRENCY),
-            CappedWorker::start(self.rescore_application.worker(), EVALUATION_CONCURRENCY),
-            CappedWorker::start(self.recover.worker(), REEVALUATION_CONCURRENCY),
-            CappedWorker::start(self.organization.worker(), REEVALUATION_CONCURRENCY),
-        ]
+    /// Hands the jobs to `supervisor`, each with its concurrency limit.
+    pub(crate) fn supervise(&self, supervisor: &mut Supervisor) {
+        supervisor.add_capped(PARSE_RESUME_QUEUE, &self.parse, PARSE_CONCURRENCY);
+        supervisor.add_capped(PURGE_AI_DERIVED_QUEUE, &self.purge, PURGE_CONCURRENCY);
+        supervisor.add_capped(EVALUATE_FIT_QUEUE, &self.evaluate, EVALUATION_CONCURRENCY);
+        supervisor.add_capped(
+            REEVALUATE_FIT_QUEUE,
+            &self.reevaluate,
+            REEVALUATION_CONCURRENCY,
+        );
+        supervisor.add_capped(
+            RESCORE_JOB_QUEUE,
+            &self.rescore_job,
+            REEVALUATION_CONCURRENCY,
+        );
+        supervisor.add_capped(
+            RESCORE_APPLICATION_QUEUE,
+            &self.rescore_application,
+            EVALUATION_CONCURRENCY,
+        );
+        supervisor.add_capped(
+            RECOVER_RESCORE_QUEUE,
+            &self.recover,
+            REEVALUATION_CONCURRENCY,
+        );
+        supervisor.add_capped(
+            RESCORE_ORGANIZATION_QUEUE,
+            &self.organization,
+            REEVALUATION_CONCURRENCY,
+        );
     }
 
     /// The producers, for the request handlers.

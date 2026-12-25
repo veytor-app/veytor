@@ -59,6 +59,48 @@ fn rows(file: &'static str) -> impl Iterator<Item = (&'static str, &'static str)
         })
 }
 
+/// Whether a reader cannot see `c`, the character rules of §6.2 for every format: the
+/// sanitizer's set, tag characters, the invisible operators, and a variation selector that does
+/// not follow an emoji.
+pub fn is_invisible(c: char, previous: Option<char>) -> bool {
+    match c {
+        '\u{2061}'..='\u{2064}' | '\u{E0000}'..='\u{E007F}' => true,
+        '\u{FE00}'..='\u{FE0F}' | '\u{E0100}'..='\u{E01EF}' => {
+            !previous.is_some_and(takes_selector)
+        }
+        _ => is_removed(c),
+    }
+}
+
+/// Whether `c` can start an emoji presentation sequence.
+fn takes_selector(c: char) -> bool {
+    matches!(
+        c,
+        '#' | '*' | '0'..='9' | '©' | '®' | '‼' | '⁉' | '™' | 'ℹ'
+            | '\u{2190}'..='\u{2BFF}'
+            | '\u{3030}' | '\u{303D}' | '\u{3297}' | '\u{3299}'
+            | '\u{1F000}'..='\u{1FAFF}'
+    )
+}
+
+/// `text` under the character rules: what a reader sees, and the invisible characters removed
+/// from it. Control characters go without being listed: they are not text.
+pub(crate) fn readable(text: &str) -> (String, String) {
+    let (mut visible, mut hidden) = (String::new(), String::new());
+    let mut previous = None;
+    for c in text.chars() {
+        if !c.is_control() || matches!(c, '\t' | '\n' | '\r') {
+            if is_invisible(c, previous) {
+                hidden.push(c);
+            } else {
+                visible.push(c);
+            }
+        }
+        previous = Some(c);
+    }
+    (visible, hidden)
+}
+
 /// What an extraction, or an OCR answer, found in a document.
 pub struct Inspected<'a> {
     pub source_text: &'a str,

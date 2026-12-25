@@ -89,6 +89,8 @@ pub enum UnitPermission {
     /// key: generation spends the unit's budget and publishing is a person's decision
     /// (career site spec §7.1).
     CareerSiteManage,
+    /// Reads the recruiting dashboards of the unit (analytics spec §7.1).
+    AnalyticsRead,
     /// Create and list the caller's own referral links. Never an API key: a referral link
     /// belongs to a person (career site spec §7.1).
     ReferralsCreate,
@@ -155,7 +157,7 @@ impl OrgPermission {
 }
 
 impl UnitPermission {
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 19] = [
         Self::BusinessUnitRead,
         Self::JobsRead,
         Self::JobsManage,
@@ -173,6 +175,7 @@ impl UnitPermission {
         Self::ScreeningRead,
         Self::ScreeningManage,
         Self::CareerSiteManage,
+        Self::AnalyticsRead,
         Self::ReferralsCreate,
     ];
 
@@ -195,6 +198,7 @@ impl UnitPermission {
             Self::ScreeningRead => "screening.read",
             Self::ScreeningManage => "screening.manage",
             Self::CareerSiteManage => "career_site.manage",
+            Self::AnalyticsRead => "analytics.read",
             Self::ReferralsCreate => "referrals.create",
         }
     }
@@ -260,18 +264,18 @@ impl BusinessUnitRole {
     }
 
     /// The one rule for granting this role in a unit, by invitation, by assignment, or at the
-    /// acceptance of an invitation (spec §9.1): `client_reviewer` only in the Enterprise build
-    /// and only in an external-client unit, whose PII the Enterprise masker hides from it; every
-    /// other role in both editions and in every unit.
+    /// acceptance of an invitation (spec §9.1): `client_reviewer` only when the organization's
+    /// license allows `white_label_rpo` and only in an external-client unit, whose PII the
+    /// Enterprise masker hides from it; every other role always, in every unit.
     ///
-    /// The edition is checked first: the Community build refuses `client_reviewer` as an
-    /// Enterprise feature whatever the unit.
+    /// The license is checked first: without the module (and so always in the Community build)
+    /// `client_reviewer` is refused as an Enterprise feature whatever the unit.
     pub fn grantable_in(
         self,
-        edition: Edition,
+        white_label_rpo: bool,
         external_client_unit: bool,
     ) -> Result<(), NotGrantable> {
-        if self.edition() == Edition::Enterprise && edition != Edition::Enterprise {
+        if self.edition() == Edition::Enterprise && !white_label_rpo {
             return Err(NotGrantable::EnterpriseOnly);
         }
         if self == Self::ClientReviewer && !external_client_unit {
@@ -281,10 +285,10 @@ impl BusinessUnitRole {
     }
 }
 
-/// Why a build does not grant a business unit role in a unit.
+/// Why a business unit role is not granted in a unit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotGrantable {
-    /// The role is Enterprise only and this is the Community build: `403 enterprise-feature`.
+    /// The role needs an Enterprise module the license does not allow: `403 enterprise-feature`.
     EnterpriseOnly,
     /// `client_reviewer` in a unit that is not an external client: `422 validation-failed`.
     NotExternalClient,
@@ -357,7 +361,7 @@ const fn unit(
 }
 
 /// The role matrix of spec §6.2, one row per permission, in the spec's order.
-pub const MATRIX: [MatrixRow; 34] = [
+pub const MATRIX: [MatrixRow; 35] = [
     org(
         OrgPermission::OrganizationRead,
         &[Owner, Admin, Member],
@@ -433,6 +437,7 @@ pub const MATRIX: [MatrixRow; 34] = [
     unit(UnitPermission::ScreeningRead, &[Recruiter, HiringManager]),
     unit(UnitPermission::ScreeningManage, &[]),
     unit(UnitPermission::CareerSiteManage, &[Recruiter]),
+    unit(UnitPermission::AnalyticsRead, &[Recruiter, HiringManager]),
     unit(
         UnitPermission::ReferralsCreate,
         &[Recruiter, HiringManager, Interviewer],
@@ -483,6 +488,8 @@ pub enum AuthError {
 pub struct Permissions {
     organization: BTreeSet<OrgPermission>,
     units: UnitGrants,
+    /// Units whose only membership is inert under the license.
+    inert: BTreeSet<BusinessUnitId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -530,6 +537,7 @@ impl Permissions {
                 units: UnitGrants::Everywhere(unit_permissions_where(|row| {
                     row.organization_roles.contains(&org_role)
                 })),
+                inert: BTreeSet::new(),
             },
             Member => {
                 let roles: BTreeSet<BusinessUnitRole> = memberships.values().copied().collect();
@@ -554,9 +562,54 @@ impl Permissions {
                 Self {
                     organization,
                     units: UnitGrants::PerUnit(units),
+                    inert: BTreeSet::new(),
                 }
             }
         }
+    }
+
+    /// A user with their stored memberships, as the organization's license lets them act (ADR
+    /// 0003 §5, A4). Without `white_label_rpo` every `client_reviewer` membership is inert: it is
+    /// removed from `memberships`. A member whose memberships were all inert keeps only the
+    /// organization permissions of the `client_reviewer` row and no unit: "no memberships" is
+    /// not "all memberships inert", so the `member` row never applies to them.
+    pub fn for_licensed_user(
+        org_role: OrgRole,
+        memberships: &mut BTreeMap<BusinessUnitId, BusinessUnitRole>,
+        white_label_rpo: bool,
+    ) -> Self {
+        let stored = memberships.len();
+        let mut inert = BTreeSet::new();
+        if !white_label_rpo {
+            memberships.retain(|&unit, role| {
+                let active = *role != ClientReviewer;
+                if !active {
+                    inert.insert(unit);
+                }
+                active
+            });
+        }
+        let permissions = if org_role == Member && stored > 0 && memberships.is_empty() {
+            Self {
+                organization: org_permissions_where(|row| {
+                    row.business_unit_roles.contains(&ClientReviewer)
+                }),
+                units: UnitGrants::PerUnit(BTreeMap::new()),
+                inert: BTreeSet::new(),
+            }
+        } else {
+            Self::for_user(org_role, memberships)
+        };
+        Self {
+            inert,
+            ..permissions
+        }
+    }
+
+    /// Whether the membership in `business_unit` is inert: its resources are `404`, as if the
+    /// unit were not there (spec enterprise-license §6.5).
+    pub fn is_inert_in(&self, business_unit: BusinessUnitId) -> bool {
+        self.inert.contains(&business_unit)
     }
 
     /// An API key with `grant`.
@@ -579,6 +632,7 @@ impl Permissions {
                         .filter(|p| p.available_to_api_keys())
                         .collect(),
                     units,
+                    inert: BTreeSet::new(),
                 }
             }
             ApiKeyGrant::BusinessUnit {
@@ -593,6 +647,7 @@ impl Permissions {
                         .filter(|p| p.available_to_api_keys())
                         .collect(),
                 )])),
+                inert: BTreeSet::new(),
             },
         }
     }

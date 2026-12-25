@@ -1,6 +1,7 @@
 //! Versioned API routes (`/v1/...`).
 
 pub mod ai_audit_logs;
+pub mod analytics;
 pub mod api_keys;
 pub mod application_submissions;
 pub mod audit_logs;
@@ -16,7 +17,7 @@ pub(crate) mod distance;
 pub mod erasure;
 pub mod fast_apply;
 pub mod files;
-mod fit;
+pub(crate) mod fit;
 pub mod invitations;
 pub mod job_workflow;
 pub mod jobs;
@@ -26,6 +27,7 @@ pub(crate) mod masking;
 pub mod match_settings;
 pub mod mcp_keys;
 pub mod messaging_accounts;
+pub mod offer_page;
 pub mod offers;
 pub mod organization;
 pub mod password_reset;
@@ -39,6 +41,7 @@ pub mod public_jobs;
 pub mod recorded_requests;
 pub mod recovery_code;
 pub mod referral_links;
+pub mod resumes;
 pub mod roles;
 pub mod scorecards;
 pub mod screening_questions;

@@ -57,7 +57,7 @@ CREATE DATABASE veytor OWNER talvoro_owner;
 
 The board search needs one more role (ADR 0003 §7). It owns a single function, cannot log in, and is
 the only role besides a superuser that bypasses row-level security; the migration gives it
-`SELECT` on five columns of `candidates` and nothing else, and lets only the roles that can read
+`SELECT` on four columns of `candidates` and nothing else, and lets only the roles that can read
 `candidates` call the function. The API's login role never becomes a member of it. Create it as a superuser, once per
 cluster, and let the owner hand the function over:
 
@@ -72,7 +72,7 @@ every candidate of the business unit, and a search over a unit with 100,000 cand
 budget. Create the role before the first `ats-api migrate` that includes the board search; if the
 migration already ran without it, create the role, then run
 `ALTER FUNCTION public.talvoro_search_candidates(uuid, uuid, text) OWNER TO talvoro_search_owner` and
-`GRANT SELECT (id, organization_id, business_unit_id, full_name, email) ON candidates TO talvoro_search_owner`
+`GRANT SELECT (id, organization_id, business_unit_id, search_key) ON candidates TO talvoro_search_owner`
 as `talvoro_owner` (the owner needs `CREATE` on the schema for the first statement: `GRANT CREATE ON
 SCHEMA public TO talvoro_search_owner`, then revoke it again).
 
@@ -108,6 +108,36 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO talvoro_a
 REVOKE UPDATE, DELETE, TRUNCATE ON privacy_consents, audit_logs, ai_scoring_audit_logs, stage_transitions FROM talvoro_api;
 GRANT SELECT, INSERT ON privacy_consents, audit_logs, ai_scoring_audit_logs, stage_transitions TO talvoro_api;
 ```
+
+### Job queue grants (tenant-schema-only layout only)
+
+In the tenant-schema-only layout the API role runs the job workers, and the API and the workers
+read and write the job queue in the `underway` schema directly. Without these grants `serve` stops
+at startup with `permission denied for schema underway`. Queue inputs hold IDs only.
+
+**Never run these statements for the protected layout.** There the serving logins have no direct
+queue access, only the fixed queue operations (see
+[Assessment signing registry and maintenance gate](#assessment-signing-registry-and-maintenance-gate)),
+and startup refuses a login that has it.
+
+After the migrations, and again after any upgrade, run these statements as `talvoro_owner`, with
+the public schema's statements above. They are idempotent.
+
+```sql
+GRANT USAGE ON SCHEMA underway TO talvoro_api;
+GRANT SELECT, INSERT, UPDATE ON underway.task, underway.task_attempt, underway.task_schedule
+    TO talvoro_api;
+GRANT INSERT ON underway.task_queue TO talvoro_api;
+```
+
+The API role gets no `CREATE` on the schema, owns nothing in it, and gets nothing on the queue's
+migration ledger, `underway._sqlx_migrations`.
+
+**Upgrading an installation that already uses the two roles.** Run the statements above once as
+`talvoro_owner`, then restart the API. No migration or data change is needed. If you granted the
+API role more on `underway` to get it to start, revoke that first:
+`REVOKE ALL ON SCHEMA underway FROM talvoro_api` and
+`REVOKE ALL ON ALL TABLES IN SCHEMA underway FROM talvoro_api`.
 
 ## The talent index role
 
@@ -158,13 +188,48 @@ organization by setting `talvoro.system_access`, and it can read, update, and de
 organization's rows of `talent_hnsw_indexes` the same way. It has no privilege on any other table.
 
 The pipeline migration backfills default stages while the application fleet is stopped.
-It also builds `candidates_search_idx` within its transaction, which blocks writes to
-`candidates` for the duration of the build. For a large installation, prepare the extensions
-and SQL functions using the definitions in the pipeline migration, then run its exact
-`CREATE INDEX` statement with `CONCURRENTLY IF NOT EXISTS` before deploying. Verify that the
-index is valid before starting the migration. Run `REINDEX INDEX candidates_search_idx` after
-updates to `unaccent.rules`, PostgreSQL major upgrades, operating system locale or C library
-updates, and any change to the database's `LC_CTYPE`.
+
+The candidate search key migration adds the stored column `candidates.search_key`, a folded copy
+of the name and the email that PostgreSQL computes itself. It rewrites `candidates`, builds its
+search index and replaces the unique index of `applications` on the job and the candidate, all
+in the migration transaction: `candidates` cannot be read or written, and `applications` cannot
+be written, until it commits. Run it in the upgrade window, with the application stopped. The
+time grows with the number of candidates and applications. The column does not exist before the
+migration, so its index cannot be built beforehand. The copy is personal data: database backups
+and anything else that reads the table's files hold it, as they hold the name and the email.
+
+After updates to `unaccent.rules`, PostgreSQL major upgrades, operating system locale or C
+library updates, and any change to the database's `LC_CTYPE`, recompute the stored keys. A
+`REINDEX` alone does not do it. The statement rewrites `candidates` and rebuilds its indexes, so
+run it in an upgrade window too, as `talvoro_owner`:
+
+```sql
+ALTER TABLE candidates ALTER COLUMN search_key
+    SET EXPRESSION AS (public.talvoro_candidate_search_key(full_name, email));
+```
+
+The analytics migration builds `stage_transitions_analytics_idx` with a plain `CREATE INDEX`,
+which blocks writes to `stage_transitions` (so every stage move) while it builds. For a large
+installation, create it by hand before deploying; the migration then finds it:
+
+```sql
+CREATE INDEX CONCURRENTLY IF NOT EXISTS stage_transitions_analytics_idx
+    ON stage_transitions (organization_id, business_unit_id, to_stage_id, moved_at)
+    INCLUDE (application_id, from_stage_id);
+```
+
+It also builds the partial index `candidates_anonymized_idx`, which holds the anonymized
+candidates only but blocks writes to `candidates` while it reads the table. The same applies:
+
+```sql
+CREATE INDEX CONCURRENTLY IF NOT EXISTS candidates_anonymized_idx
+    ON candidates (organization_id, business_unit_id, anonymized_at) INCLUDE (id)
+    WHERE anonymized_at IS NOT NULL;
+```
+
+The dashboards read the live tables. `ANALYTICS_STATEMENT_TIMEOUT_MS` (default `5000`, accepted
+`1000` to `30000`) is the ceiling on each of their statements; a statement that passes it
+answers a retryable `503` with `Retry-After: 5`.
 
 The first migration run of a version that adds the job queue index
 `underway.veytor_task_live_idx` builds it, which blocks writes to `underway.task`, and so the
@@ -2209,21 +2274,21 @@ short transactions, never while the lock is held (ADR 0007). Three rules follow 
 One API process opens three connection pools with the same `DATABASE_URL`:
 
 - the API's own, of `VEYTOR_DB_MAX_CONNECTIONS` (default 10);
-- the job workers', of 94;
+- the job workers', of 114;
 - one connection that polls for the live pipeline boards.
 
-The workers' pool keeps up to 84 connections while idle: two notification listeners for each job
-worker (up to 29 workers), and an advisory lock and a listener for each scheduler of a scheduled
-job (up to 13 schedulers). The other 10 serve the jobs that run. The workers have their
-own pool, so they never take a connection that the API's requests need, and its size does not
-follow `VEYTOR_DB_MAX_CONNECTIONS`.
+The workers' pool keeps up to 94 connections while idle: two notification listeners for each job
+worker (up to 33 workers), and an advisory lock and a listener for each scheduler of a scheduled
+job (up to 14 schedulers). The other 16 serve the jobs that run, and 10 of them are sized for the
+match score jobs. The workers have their own pool, so they never take a connection that the API's
+requests need, and its size does not follow `VEYTOR_DB_MAX_CONNECTIONS`.
 
-One API process therefore opens up to `VEYTOR_DB_MAX_CONNECTIONS` + 95 connections: 105 with the
+One API process therefore opens up to `VEYTOR_DB_MAX_CONNECTIONS` + 115 connections: 125 with the
 default. Size the server's `max_connections` for that per API process, counting the old and the
 new processes together during a rolling deploy, plus your other clients (the owner role that
 migrates, backups, monitoring), plus the connections the server reserves for superusers
 (`superuser_reserved_connections`, 3 by default). For example, two API processes with the
-default pool, deployed one at a time, need 3 × 105 = 315 connections, plus the other clients,
+default pool, deployed one at a time, need 3 × 125 = 375 connections, plus the other clients,
 plus 3. That is more than PostgreSQL's usual `max_connections` of 100.
 
 ## Stored stage counts of the pipeline board
@@ -2262,6 +2327,15 @@ FROM applications
 GROUP BY organization_id, business_unit_id, job_id, current_stage_id;
 COMMIT;
 ```
+
+## AI audit log: encoding version 2
+
+From this release, new rows of the AI audit log use encoding version 2. Existing rows stay as they
+are. An instance of an earlier release cannot read version 2 and reports such a row as
+`row_hash_mismatch`, although nothing was changed. On a row with no usage record, its reads,
+verification, and export fail instead. Stop every old instance before you start the new release,
+and run `POST /v1/ai-audit-logs/verify` or a compliance export only after all instances are
+upgraded.
 
 ## Checking an install
 

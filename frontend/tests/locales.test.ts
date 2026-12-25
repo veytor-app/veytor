@@ -28,6 +28,7 @@ const NAMESPACES = [
   "businessUnit",
   "auth",
   "privacy",
+  "offerPage",
   "errors",
   "offers",
   "locale",

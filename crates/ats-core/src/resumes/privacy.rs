@@ -1,9 +1,9 @@
 //! The candidate data registry's claim on the parsing and matching tables. Erasure deletes the
-//! parses, embeddings and evaluations; export gives each parse's profile and warnings and each
-//! score. Embeddings are not exported: they are numbers derived from the skills the profile
-//! already lists. Everything about inbound email receipts comes with the slice that writes them.
-//! Until then it fails closed: a candidate with such a row gets an error, never an export or
-//! erasure that silently skips it.
+//! parses, embeddings, evaluations and explanations; export gives each parse's profile and
+//! warnings, each score and each explanation. Embeddings are not exported: they are numbers
+//! derived from the skills the profile already lists. Everything about inbound email receipts
+//! comes with the slice that writes them. Until then it fails closed: a candidate with such a row
+//! gets an error, never an export or erasure that silently skips it.
 //!
 //! An export leaves out, and counts, every parse and score of a document that came under an address the
 //! candidate no longer holds. What a consent covers is given only under the grant active now,
@@ -38,10 +38,12 @@ pub(crate) struct ResumeMatching;
 
 /// In order: the applications stop referring to a document, which the providers after this one
 /// delete and no foreign key action releases; then the rows that refer to a parse, then the parses.
-const ERASE: [&str; 5] = [
+const ERASE: [&str; 6] = [
     "UPDATE applications SET resume_document_id = NULL
      WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
        AND resume_document_id IS NOT NULL",
+    "DELETE FROM fit_explanations
+     WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3",
     // The applications stay, so no cascade removes their recovery attempts.
     "DELETE FROM job_rescore_recovery_attempts t
      WHERE /*tenant*/t.organization_id = $1 AND t.business_unit_id = $2
@@ -73,6 +75,58 @@ LEFT JOIN application_submissions s
   AND s.document_id = d.id
 WHERE /*tenant*/p.organization_id = $1 AND p.business_unit_id = $2 AND p.candidate_id = $3
 ORDER BY p.created_at, p.id";
+
+/// Each succeeded explanation with the address its parse's document came under, and whether it
+/// is of the grant active at `$4`.
+const EXPLANATIONS: &str = "\
+SELECT e.application_id, e.items::text AS items, e.downgraded_count,
+    to_char(e.completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS generated_at,
+    talvoro_consent_active(e.organization_id, e.business_unit_id, e.candidate_id, 'ai_scoring',
+        e.consent_grant_id, to_timestamp($4::float8 / 1000000)) AS consented,
+    d.channel, d.sender_key_digest, s.contact_key_kind, s.contact_key_digest
+FROM fit_explanations e
+JOIN resume_parses p ON p.organization_id = e.organization_id AND p.id = e.resume_parse_id
+JOIN candidate_documents d
+  ON d.organization_id = p.organization_id AND d.business_unit_id = p.business_unit_id
+  AND d.id = p.document_id
+LEFT JOIN application_submissions s
+  ON s.organization_id = d.organization_id AND s.business_unit_id = d.business_unit_id
+  AND s.document_id = d.id
+WHERE /*tenant*/e.organization_id = $1 AND e.business_unit_id = $2 AND e.candidate_id = $3
+  AND e.status = 'succeeded'
+ORDER BY e.created_at, e.id";
+
+/// The explanations of the export, and the applications that have one a previous address
+/// withholds: they are counted in the evaluations' section. One of a grant no longer active is
+/// absent, also before the purge has run.
+async fn export_explanations(
+    tx: &mut TenantTx,
+    candidate: &CandidateRef,
+    current: &CurrentKeys,
+) -> Result<(Vec<Value>, HashSet<Uuid>), DbError> {
+    let rows = sqlx::query(&tenant_sql(EXPLANATIONS))
+        .bind(tx.organization_id().as_uuid())
+        .bind(candidate.business_unit_id.as_uuid())
+        .bind(candidate.candidate_id.as_uuid())
+        .bind(candidate.at.as_microsecond() as f64)
+        .fetch_all(tx.conn())
+        .await?;
+    let mut explanations = Vec::new();
+    let mut withheld = HashSet::new();
+    for row in &rows {
+        if !under_current_key(row, current)? {
+            withheld.insert(row.try_get::<Uuid, _>("application_id")?);
+        } else if row.try_get("consented")? {
+            explanations.push(json!({
+                "application_id": row.try_get::<Uuid, _>("application_id")?,
+                "items": json_column(row, "items")?,
+                "downgraded_count": row.try_get::<i32, _>("downgraded_count")?,
+                "generated_at": row.try_get::<&str, _>("generated_at")?,
+            }));
+        }
+    }
+    Ok((explanations, withheld))
+}
 
 /// The AI audit entries of the candidate's parses, with the address each parse's document came
 /// under.
@@ -164,13 +218,13 @@ LEFT JOIN application_submissions s
 WHERE /*tenant*/e.organization_id = $1 AND e.business_unit_id = $2 AND e.candidate_id = $3
 ORDER BY e.application_id";
 
-/// The scores of the export, and how many a previous address withholds. A score of a grant no
-/// longer active is absent, also before the purge has run.
+/// The scores of the export, and the applications whose score a previous address withholds. A
+/// score of a grant no longer active is absent, also before the purge has run.
 async fn export_evaluations(
     tx: &mut TenantTx,
     candidate: &CandidateRef,
     current: &CurrentKeys,
-) -> Result<(Vec<Value>, u64), DbError> {
+) -> Result<(Vec<Value>, HashSet<Uuid>), DbError> {
     let rows = sqlx::query(&tenant_sql(EVALUATIONS))
         .bind(tx.organization_id().as_uuid())
         .bind(candidate.business_unit_id.as_uuid())
@@ -179,10 +233,10 @@ async fn export_evaluations(
         .fetch_all(tx.conn())
         .await?;
     let mut evaluations = Vec::new();
-    let mut omitted = 0_u64;
+    let mut withheld = HashSet::new();
     for row in &rows {
         if !under_current_key(row, current)? {
-            omitted += 1;
+            withheld.insert(row.try_get::<Uuid, _>("application_id")?);
             continue;
         }
         if !row.try_get::<bool, _>("consented")? {
@@ -225,7 +279,7 @@ async fn export_evaluations(
             "evaluated_at": repo::from_micros(row.try_get("evaluated_at")?).to_string(),
         }));
     }
-    Ok((evaluations, omitted))
+    Ok((evaluations, withheld))
 }
 
 fn typed_column<T: DeserializeOwned>(row: &PgRow, column: &str) -> Result<T, DbError> {
@@ -298,10 +352,13 @@ async fn export(
             "hidden_text_removed": row.try_get::<i32, _>("hidden_text_removed")?,
         }));
     }
-    let (evaluations, withheld) = export_evaluations(tx, candidate, current).await?;
+    let (evaluations, mut withheld) = export_evaluations(tx, candidate, current).await?;
+    let (explanations, unexplained) = export_explanations(tx, candidate, current).await?;
+    // An evaluation and its explanation count once, by their application.
+    withheld.extend(unexplained);
     let omitted: Vec<Value> = [
         ("resume_parses", omitted),
-        ("application_fit_evaluations", withheld),
+        ("application_fit_evaluations", withheld.len() as u64),
     ]
     .into_iter()
     .filter(|&(_, count)| count > 0)
@@ -313,6 +370,7 @@ async fn export(
             "application_fit_evaluations".into(),
             Value::Array(evaluations),
         ),
+        ("fit_explanations".into(), Value::Array(explanations)),
         ("omitted".into(), Value::Array(omitted)),
     ]))
 }
@@ -324,6 +382,7 @@ impl CandidateDataProvider for ResumeMatching {
             "candidate_skill_embeddings",
             "application_fit_evaluations",
             "job_rescore_recovery_attempts",
+            "fit_explanations",
             "inbound_email_receipts",
         ]
     }

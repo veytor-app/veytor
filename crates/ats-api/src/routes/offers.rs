@@ -1,16 +1,22 @@
 //! Offers and their approval gate (offers spec §7.2).
 
-use ats_core::auth::permissions::{BusinessUnitFilter, UnitPermission};
+use ats_core::auth::permissions::{OrgPermission, UnitPermission};
 use ats_core::extensions::pii::PiiField;
 use ats_core::ids::{
     ApiKeyId, ApplicationId, BusinessUnitId, JobId, JobOfferId, JobOpeningId, UserId,
 };
-use ats_core::offers::{self, Context, Decision, OfferError, OfferInput, OfferStatus, Submitter};
+use ats_core::offers::links::OfferLink;
+use ats_core::offers::{
+    self, Context, Decision, OfferError, OfferInput, OfferStatus, Submitter, dispatch,
+};
 use ats_core::privacy::audit::TraceId;
+use ats_core::repo;
 use ats_core::repo::candidates::CreatedBy;
 use ats_core::tenancy::TenantTx;
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::http::header::CACHE_CONTROL;
+use axum::http::{HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
@@ -20,6 +26,10 @@ use uuid::Uuid;
 use crate::app::AppState;
 use crate::auth::{AuthContext, BusinessUnitScope, Principal};
 use crate::error::{ApiError, ApiJson, FieldError, ProblemDetails};
+use crate::offer_contract::{
+    OfferDelivery, OfferDeliveryKind, OfferDeliverySkipReason, OfferDeliveryStatus,
+    OfferLinkDelivery, SendOfferRequest, ShareOfferRequest, SharedOffer,
+};
 use crate::request_id::RequestId;
 use crate::routes::auth::trace_id;
 use crate::routes::jobs::{CreatedByBody, created_by_body, job_id};
@@ -225,6 +235,11 @@ pub struct Offer {
     sent_at: Option<String>,
     #[schema(required = true, format = DateTime)]
     expires_at: Option<String>,
+    /// How the current link version reached the candidate.
+    #[schema(required = true)]
+    link_delivery: Option<OfferLinkDelivery>,
+    /// The candidate's emails about the offer.
+    deliveries: Vec<OfferDelivery>,
     #[schema(required = true)]
     answer: Option<OfferAnswer>,
     created_by: CreatedByBody,
@@ -336,11 +351,196 @@ fn body(state: &AppState, ctx: &AuthContext, view: offers::OfferView) -> Result<
         expires_in_days: view.expires_in_days,
         sent_at: view.sent_at.map(|at| at.to_string()),
         expires_at: view.expires_at.map(|at| at.to_string()),
-        answer: None,
+        link_delivery: view.link_delivery.map(link_delivery),
+        deliveries: view.deliveries.into_iter().map(delivery).collect(),
+        answer: view.answer.map(|answer| OfferAnswer {
+            status: answer.status,
+            answered_at: answer.at.to_string(),
+            signature_name: mask(PiiField::FullName, answer.signature_name),
+            signed_at: (answer.status == OfferStatus::Accepted).then(|| answer.at.to_string()),
+            decline_reason: answer.decline_reason,
+            decline_note: answer.decline_note,
+        }),
         created_by: created_by_body(creator),
         created_at: view.created_at.to_string(),
         updated_at: view.updated_at.to_string(),
     })
+}
+
+fn link_delivery(stored: dispatch::LinkDelivery) -> OfferLinkDelivery {
+    match stored {
+        dispatch::LinkDelivery::Email => OfferLinkDelivery::Email,
+        dispatch::LinkDelivery::NoEmail => OfferLinkDelivery::NoEmail,
+        dispatch::LinkDelivery::Phone => OfferLinkDelivery::Phone,
+        dispatch::LinkDelivery::Shared => OfferLinkDelivery::Shared,
+    }
+}
+
+/// A user's emails are never listed, so their kinds do not appear here.
+fn delivery(stored: offers::Delivery) -> OfferDelivery {
+    use dispatch::{EmailKind as Kind, EmailStatus as Status, SkipReason as Reason};
+    OfferDelivery {
+        kind: match stored.kind {
+            Kind::OfferSent | Kind::ApprovalRequest | Kind::OfferAnswered => {
+                OfferDeliveryKind::OfferSent
+            }
+            Kind::OfferAcceptedReceipt => OfferDeliveryKind::OfferAcceptedReceipt,
+            Kind::OnboardingInvitation => OfferDeliveryKind::OnboardingInvitation,
+            Kind::OnboardingReuploadRequested => OfferDeliveryKind::OnboardingReuploadRequested,
+            Kind::OnboardingCompleted => OfferDeliveryKind::OnboardingCompleted,
+            Kind::OnboardingDocumentAlert => OfferDeliveryKind::OnboardingDocumentAlert,
+        },
+        status: match stored.status {
+            Status::Pending => OfferDeliveryStatus::Pending,
+            Status::Sending => OfferDeliveryStatus::Sending,
+            Status::Sent => OfferDeliveryStatus::Sent,
+            Status::Skipped => OfferDeliveryStatus::Skipped,
+            Status::Failed => OfferDeliveryStatus::Failed,
+        },
+        skip_reason: stored.skip_reason.map(|reason| match reason {
+            Reason::NoEmail => OfferDeliverySkipReason::NoEmail,
+            Reason::CandidateErased => OfferDeliverySkipReason::CandidateErased,
+            Reason::LinkSuperseded => OfferDeliverySkipReason::LinkSuperseded,
+            Reason::OfferWithdrawn => OfferDeliverySkipReason::OfferWithdrawn,
+            Reason::RecipientInactive => OfferDeliverySkipReason::RecipientInactive,
+            Reason::RecipientChanged => OfferDeliverySkipReason::RecipientChanged,
+            Reason::SharedRecord => OfferDeliverySkipReason::SharedRecord,
+            Reason::RecipientNoAccess => OfferDeliverySkipReason::RecipientNoAccess,
+        }),
+        at: stored.at.to_string(),
+    }
+}
+
+/// An answer window the request gives must be 1 to 30 days.
+fn expires_in_days(days: Option<u8>) -> Result<Option<u8>, ApiError> {
+    match days {
+        Some(days) if !(1..=30).contains(&days) => {
+            Err(ApiError::Validation(vec![FieldError::new(
+                "/expires_in_days",
+                "Use 1 to 30 days.",
+            )]))
+        }
+        days => Ok(days),
+    }
+}
+
+macro_rules! dispatch_route {
+    ($name:ident, $operation:ident, $path:literal, $id:literal, $description:literal) => {
+        #[utoipa::path(
+            post, path = $path, tag = "offers", operation_id = $id, description = $description,
+            params(("business_unit_id" = String, Path, format = "uuid"), ("offer_id" = String, Path, format = "uuid")),
+            request_body = SendOfferRequest,
+            responses(
+                (status = 200, description = "The offer, in sent_to_candidate.", body = Offer),
+                (status = 400, description = "Malformed request.", body = ProblemDetails, content_type = "application/problem+json"),
+                (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
+                (status = 403, description = "Forbidden or recipient-change-needs-user.", body = ProblemDetails, content_type = "application/problem+json"),
+                (status = 404, description = "Outside the caller's scope.", body = ProblemDetails, content_type = "application/problem+json"),
+                (status = 409, description = "offer-state-conflict or job-state-conflict.", body = ProblemDetails, content_type = "application/problem+json"),
+                (status = 410, description = "Candidate anonymized.", body = ProblemDetails, content_type = "application/problem+json"),
+                (status = 422, description = "Invalid fields.", body = ProblemDetails, content_type = "application/problem+json"),
+                (status = 503, description = "Retryable lock timeout.", body = ProblemDetails, content_type = "application/problem+json"),
+            ),
+        )]
+        pub async fn $name(
+            State(state): State<AppState>,
+            request_id: Option<Extension<RequestId>>,
+            scope: BusinessUnitScope,
+            Path((_, raw_offer)): Path<(String, String)>,
+            ApiJson(request): ApiJson<SendOfferRequest>,
+        ) -> Result<Json<Offer>, ApiError> {
+            let id = offer_id(&raw_offer)?;
+            let unit = scope.business_unit.id;
+            scope.ctx.require_in(unit, UnitPermission::OffersManage)?;
+            let days = expires_in_days(request.expires_in_days)?;
+            let emails = state.offer_emails().await?;
+            let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
+            let ctx = context(&state, &scope.ctx, unit, &request_id);
+            offers::$operation(&mut tx, &ctx, id, days, emails)
+                .await
+                .map_err(|error| offer_error(error, state.lock_timeout))?;
+            finish(tx, &state, &scope, id).await
+        }
+    };
+}
+
+dispatch_route!(
+    send_offer,
+    send,
+    "/v1/business-units/{business_unit_id}/offers/{offer_id}/send",
+    "sendOffer",
+    "Send an approved offer to the candidate. Requires offers.manage."
+);
+dispatch_route!(
+    resend_offer,
+    resend,
+    "/v1/business-units/{business_unit_id}/offers/{offer_id}/resend",
+    "resendOffer",
+    "Issue a new link and email it; every older link stops. Requires offers.manage."
+);
+
+#[utoipa::path(
+    post, path = "/v1/business-units/{business_unit_id}/offers/{offer_id}/share", tag = "offers",
+    operation_id = "shareOffer",
+    description = "Get a link to hand to the candidate; every older link stops. Requires offers.manage and a signed-in user: an API key is refused.",
+    params(("business_unit_id" = String, Path, format = "uuid"), ("offer_id" = String, Path, format = "uuid")),
+    request_body = ShareOfferRequest,
+    responses(
+        (status = 200, description = "The link, shown once.", body = SharedOffer, headers(("Cache-Control" = String, description = "no-store"))),
+        (status = 400, description = "Malformed request.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "Outside the caller's scope.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "offer-state-conflict or offer-contact-unavailable.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 410, description = "Candidate anonymized.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Invalid fields.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Retryable lock timeout.", body = ProblemDetails, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn share_offer(
+    State(state): State<AppState>,
+    request_id: Option<Extension<RequestId>>,
+    scope: BusinessUnitScope,
+    Path((_, raw_offer)): Path<(String, String)>,
+    ApiJson(request): ApiJson<ShareOfferRequest>,
+) -> Result<Response, ApiError> {
+    let id = offer_id(&raw_offer)?;
+    let unit = scope.business_unit.id;
+    scope.ctx.require_in(unit, UnitPermission::OffersManage)?;
+    // A link signs the offer, so the person who hands it over is a named user (§7.16).
+    let user = decider(&scope.ctx)?;
+    let days = expires_in_days(request.expires_in_days)?;
+    let origin = state
+        .auth
+        .public_origin
+        .clone()
+        .ok_or_else(|| ApiError::internal("PUBLIC_ORIGIN is not set"))?;
+    let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
+    let ctx = context(&state, &scope.ctx, unit, &request_id);
+    if request.contact.is_some() {
+        // No phone can carry an offer until the proof operations exist. Another unit's offer is
+        // still not found.
+        offers::ensure_shareable_candidate(&mut tx, &ctx, id)
+            .await
+            .map_err(|error| offer_error(error, state.lock_timeout))?;
+        return Err(ApiError::OfferContactUnavailable);
+    }
+    let shared = offers::share(&mut tx, &ctx, id, user, days)
+        .await
+        .map_err(|error| offer_error(error, state.lock_timeout))?;
+    let Json(offer) = finish(tx, &state, &scope, id).await?;
+    // Only now, after the commit, is the token of the new version derived.
+    let token = OfferLink {
+        offer_id: shared.offer_id,
+        link_version: shared.link_version,
+    }
+    .token(&state.offer_link_key);
+    let url = format!("{}/offer/open#token={token}", origin.trim_end_matches('/'));
+    Ok((
+        [(CACHE_CONTROL, HeaderValue::from_static("no-store"))],
+        Json(SharedOffer { offer, url }),
+    )
+        .into_response())
 }
 
 fn offer_error(error: OfferError, lock_timeout: std::time::Duration) -> ApiError {
@@ -625,7 +825,7 @@ pub async fn update_offer(
 }
 
 macro_rules! transition_route {
-    ($name:ident, $operation:ident, $path:literal, $id:literal, $description:literal) => {
+    ($name:ident, $operation:ident, $path:literal, $id:literal, $description:literal $(, $queue:ident)?) => {
         #[utoipa::path(
             post, path = $path, tag = "offers", operation_id = $id, description = $description,
             params(("business_unit_id" = String, Path, format = "uuid"), ("offer_id" = String, Path, format = "uuid")),
@@ -649,9 +849,11 @@ macro_rules! transition_route {
             let id = offer_id(&raw_offer)?;
             let unit = scope.business_unit.id;
             scope.ctx.require_in(unit, UnitPermission::OffersManage)?;
+            // Built before the request takes its connection: building it needs one.
+            $(state.$queue().await?;)?
             let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
             let ctx = context(&state, &scope.ctx, unit, &request_id);
-            offers::$operation(&mut tx, &ctx, id)
+            offers::$operation(&mut tx, &ctx, id $(, state.$queue().await?)?)
                 .await
                 .map_err(|error| offer_error(error, state.lock_timeout))?;
             finish(tx, &state, &scope, id).await
@@ -664,7 +866,8 @@ transition_route!(
     submit,
     "/v1/business-units/{business_unit_id}/offers/{offer_id}/submit",
     "submitOffer",
-    "Submit a draft for approval. Requires offers.manage."
+    "Submit a draft for approval. Requires offers.manage.",
+    offer_emails
 );
 transition_route!(
     recall_offer,
@@ -812,22 +1015,24 @@ pub async fn list_my_offer_approvals(
         .as_deref()
         .map(|cursor| offers::parse_cursor(cursor).ok_or(ApiError::MalformedRequest))
         .transpose()?;
-    // The permissions of this request: a lowered role or a removed membership hides the offer.
-    let units = match ctx.visible_business_units() {
-        BusinessUnitFilter::All => None,
-        BusinessUnitFilter::Only(units) => Some(
-            units
-                .into_iter()
-                .filter(|unit| ctx.require_in(*unit, UnitPermission::OffersApprove).is_ok())
-                .collect(),
-        ),
-    };
     let mut tx = ctx.tenant_read_snapshot().await?;
+    // The permissions of this request: a lowered role or a removed membership hides the offer,
+    // and an archived unit is listed only for a caller who manages units (ADR 0003 §1).
+    let units = repo::business_units::list(
+        &mut tx,
+        &ctx.visible_business_units(),
+        ctx.permissions().has(OrgPermission::BusinessUnitsManage),
+    )
+    .await?
+    .into_iter()
+    .map(|unit| unit.id)
+    .filter(|&unit| ctx.require_in(unit, UnitPermission::OffersApprove).is_ok())
+    .collect();
     let page = offers::pending_for(
         &mut tx,
         &state.digest_keys,
         user,
-        units,
+        Some(units),
         after,
         DEFAULT_LIMIT as usize,
     )

@@ -13,6 +13,7 @@ fn config_for(test_db: &TestDatabase, migrate_on_start: bool) -> ApiConfig {
     let mut config = ApiConfig::from_lookup(|name| match name {
         "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
         "PIPELINE_CURSOR_KEY" => Some(ats_core::testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
+        "OFFER_LINK_KEY" => Some(ats_core::testing::TEST_OFFER_LINK_KEY.to_owned()),
         "DATABASE_URL" => Some(test_db.url()),
         "VEYTOR_MIGRATE_ON_START" => Some(migrate_on_start.to_string()),
         _ => None,
@@ -33,6 +34,7 @@ fn api_binary(envs: &[(&str, &str)], args: &[&str]) -> Output {
         "PIPELINE_CURSOR_KEY",
         ats_core::testing::TEST_PIPELINE_CURSOR_KEY,
     );
+    command.env("OFFER_LINK_KEY", ats_core::testing::TEST_OFFER_LINK_KEY);
     if let Ok(path) = std::env::var("PATH") {
         command.env("PATH", path);
     }
@@ -282,6 +284,7 @@ fn llm_settings_are_part_of_the_typed_configuration() {
     let base = |name: &str| match name {
         "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
         "PIPELINE_CURSOR_KEY" => Some(ats_core::testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
+        "OFFER_LINK_KEY" => Some(ats_core::testing::TEST_OFFER_LINK_KEY.to_owned()),
         "DATABASE_URL" => Some("postgres://user:pw@127.0.0.1:9/db".to_owned()),
         _ => None,
     };
@@ -315,6 +318,7 @@ fn email_settings_are_part_of_the_typed_configuration() {
     let base = |name: &str| match name {
         "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
         "PIPELINE_CURSOR_KEY" => Some(ats_core::testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
+        "OFFER_LINK_KEY" => Some(ats_core::testing::TEST_OFFER_LINK_KEY.to_owned()),
         "DATABASE_URL" => Some("postgres://user:pw@127.0.0.1:9/db".to_owned()),
         _ => None,
     };
@@ -390,6 +394,7 @@ fn storage_settings_are_part_of_the_typed_configuration() {
     let base = |name: &str| match name {
         "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
         "PIPELINE_CURSOR_KEY" => Some(ats_core::testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
+        "OFFER_LINK_KEY" => Some(ats_core::testing::TEST_OFFER_LINK_KEY.to_owned()),
         "DATABASE_URL" => Some("postgres://user:pw@127.0.0.1:9/db".to_owned()),
         _ => None,
     };
@@ -574,6 +579,7 @@ fn screening_key_configuration_rejects_malformed_values_without_echoing_them() {
             "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
             "DATABASE_URL" => Some("postgres://localhost/veytor".to_owned()),
             "PIPELINE_CURSOR_KEY" => Some(ats_core::testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
+            "OFFER_LINK_KEY" => Some(ats_core::testing::TEST_OFFER_LINK_KEY.to_owned()),
             "SCREENING_HASH_KEY" => raw.map(str::to_owned),
             _ => None,
         })
@@ -600,4 +606,26 @@ fn live_board_requires_a_cursor_key_before_serving() {
         .unwrap();
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("PIPELINE_CURSOR_KEY"));
+}
+
+/// Offers spec §7.6: a missing or short `OFFER_LINK_KEY` stops the start, and is never echoed.
+#[test]
+fn a_missing_or_short_offer_link_key_stops_the_start() {
+    let config = |raw: Option<&str>| {
+        ApiConfig::from_lookup(|name| match name {
+            "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
+            "DATABASE_URL" => Some("postgres://localhost/veytor".to_owned()),
+            "PIPELINE_CURSOR_KEY" => Some(ats_core::testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
+            "OFFER_LINK_KEY" => raw.map(str::to_owned),
+            _ => None,
+        })
+    };
+    assert!(config(Some(ats_core::testing::TEST_OFFER_LINK_KEY)).is_ok());
+    for invalid in [None, Some("Q0FOQVJZLXRvby1zaG9ydA")] {
+        let error = config(invalid).unwrap_err();
+        assert!(error.to_string().contains("OFFER_LINK_KEY"), "{error}");
+        if let Some(value) = invalid {
+            assert!(!format!("{error:?}").contains(value));
+        }
+    }
 }

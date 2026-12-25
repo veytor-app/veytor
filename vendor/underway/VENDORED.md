@@ -27,6 +27,10 @@ These annotations preserve the existing lifetime inference. The crate is exclude
 
 `src/worker.rs` exposes `current_task_id()` through a Tokio task-local scoped to the execution future. The scheduler reuses its serialized job ID across firings. Privacy sweeps need the queue row ID to persist one cutoff per firing across retries without changing payloads.
 
+`src/worker.rs` also holds the heartbeat of `Worker::process_next_task` in a guard that aborts it on drop. Upstream aborts it only on the straight path, so after a database error, a panic in the handler, or a drop of the processing future the heartbeat went on, and the task was not dequeued again while the process lived. `crates/ats-workers/tests/abandoned_tasks.rs` covers it. Keep this change until an upstream release stops the heartbeat on every exit.
+
+`src/worker.rs` also stops retrying at once after an error. Upstream retries the processing loop and both `run_every` listeners without a pause, so an error that comes back immediately spins: on a closed pool, which never yields, it takes the whole thread. Now a closed pool ends the worker (`run_every` lets running tasks finish and returns the error), and any other error pauses one second, doubling to thirty, until a success or a shutdown.
+
 `Queue::enqueue_if_absent` (in `src/queue.rs`) and `Job::enqueue_if_absent_using` (in `src/job.rs`) enqueue under a per-call concurrency key and write nothing when a pending or running task holds it (ADR 0011 section 5). The upstream enqueue takes the key from the task and fails on a duplicate, which aborts the caller's transaction.
 
 ## Why
@@ -35,7 +39,7 @@ These annotations preserve the existing lifetime inference. The crate is exclude
 
 ## Removal
 
-Migrate the privacy workers to an equivalent per-task ID first. Delete this directory and the `[patch.crates-io]` entry when an Underway release lets the caller choose the SQLx TLS backend (for example, by not turning on a TLS feature itself). Check with `cargo tree -i webpki-roots --all-features`, which must find nothing.
+Migrate the privacy workers to an equivalent per-task ID first, and check that the release stops the heartbeat on every exit, pauses after errors, and ends on a closed pool. Delete this directory and the `[patch.crates-io]` entry when an Underway release lets the caller choose the SQLx TLS backend (for example, by not turning on a TLS feature itself). Check with `cargo tree -i webpki-roots --all-features`, which must find nothing.
 
 ## Updating
 

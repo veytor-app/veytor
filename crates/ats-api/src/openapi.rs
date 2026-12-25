@@ -28,13 +28,14 @@ use utoipa_axum::router::UtoipaMethodRouterExt;
 use crate::error::{PROBLEM_JSON, ProblemDetails};
 use crate::health;
 use crate::routes::{
-    ai_audit_logs, api_keys, application_submissions, audit_logs, auth, business_units,
+    ai_audit_logs, analytics, api_keys, application_submissions, audit_logs, auth, business_units,
     candidate_exports, candidates, career_site, code_channel, compliance_exports, countries,
-    erasure, fast_apply, files, invitations, job_workflow, jobs, license, llm_credentials,
-    match_settings, mcp_keys, messaging_accounts, offers, organization, password_reset,
+    erasure, fast_apply, files, fit, invitations, job_workflow, jobs, license, llm_credentials,
+    match_settings, mcp_keys, messaging_accounts, offer_page, offers, organization, password_reset,
     phone_enrollment, pipeline, portal, portal_codes, privacy_requests, public_jobs,
-    recorded_requests, recovery_code, referral_links, roles, scorecards, screening_questions,
-    screening_sessions, screening_webhooks, sso, staff_intake, submission_erasure, users, webhooks,
+    recorded_requests, recovery_code, referral_links, resumes, roles, scorecards,
+    screening_questions, screening_sessions, screening_webhooks, sso, staff_intake,
+    submission_erasure, users, webhooks,
 };
 
 /// The fixed parts of the document. The version is the API contract's version, written here by
@@ -124,6 +125,8 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(candidates::record_privacy_notice))
         .routes(routes!(phone_enrollment::enroll_candidate_phone))
         .routes(routes!(recovery_code::send_candidate_recovery_code))
+        .routes(routes!(analytics::get_analytics_dashboard))
+        .routes(routes!(analytics::get_analytics_drilldown))
         .routes(routes!(jobs::list_jobs, jobs::create_job))
         .routes(routes!(jobs::get_job, jobs::update_job))
         .routes(routes!(
@@ -144,6 +147,8 @@ fn documented_routes() -> OpenApiRouter<AppState> {
             pipeline::create_pipeline_application
         ))
         .routes(routes!(pipeline::get_pipeline_application))
+        .routes(routes!(fit::get_application_fit))
+        .routes(routes!(fit::evaluate_application_fit))
         .routes(routes!(pipeline::list_candidate_applications))
         .routes(routes!(pipeline::move_pipeline_application))
         .routes(routes!(pipeline::move_pipeline_applications))
@@ -181,6 +186,12 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(offers::reject_offer))
         .routes(routes!(offers::reopen_offer))
         .routes(routes!(offers::withdraw_offer))
+        .routes(routes!(offers::send_offer))
+        .routes(routes!(offers::resend_offer))
+        .routes(routes!(offers::share_offer))
+        .routes(routes!(offer_page::get_current_offer))
+        .routes(routes!(offer_page::accept_current_offer))
+        .routes(routes!(offer_page::decline_current_offer))
         .routes(routes!(offers::list_my_offer_approvals))
         .routes(routes!(public_jobs::get_job_feed))
         .routes(routes!(referral_links::create_referral_link))
@@ -277,6 +288,16 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(staff_intake::get_job_intake_drops))
         .routes(routes!(staff_intake::list_candidate_documents))
         .routes(routes!(staff_intake::download_candidate_document))
+        .routes(
+            routes!(resumes::upload_candidate_document)
+                .layer(DefaultBodyLimit::max(resumes::MAX_UPLOAD_BODY_BYTES)),
+        )
+        .routes(routes!(resumes::select_resume_document))
+        .routes(routes!(
+            resumes::list_resume_parses,
+            resumes::create_resume_parse
+        ))
+        .routes(routes!(resumes::get_resume_parse))
         .routes(routes!(recorded_requests::identity_check))
         .routes(routes!(recorded_requests::record_request))
         .routes(routes!(recorded_requests::record_withdrawal))
@@ -341,6 +362,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
     );
     document.merge(crate::pipeline_contract::document());
     crate::pipeline_contract::enforce_automation_input_schema(&mut document);
+    crate::offer_contract::add_to(&mut document);
     crate::resume_matching_contract::add_to(&mut document);
     crate::talent_pool_contract::add_to(&mut document);
     for item in document.paths.paths.values_mut() {

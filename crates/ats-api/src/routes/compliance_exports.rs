@@ -95,6 +95,7 @@ fn period(body: &ComplianceExportBody) -> Result<(Timestamp, Timestamp), Vec<Fie
 #[utoipa::path(
     post,
     path = "/v1/compliance-exports",
+    extensions(("x-enterprise-module" = json!("advanced_compliance_exports"))),
     tag = "privacy",
     operation_id = "createComplianceExport",
     request_body = ComplianceExportBody,
@@ -141,7 +142,7 @@ pub async fn create_compliance_export(
         return Err(ApiError::Validation(errors));
     };
     let exporter = state.extensions.compliance_exporter.clone();
-    if !exporter.available() {
+    if !exporter.available(ctx.organization_id, ctx.license().at()) {
         return Err(ApiError::EnterpriseFeature);
     }
     let permit = state

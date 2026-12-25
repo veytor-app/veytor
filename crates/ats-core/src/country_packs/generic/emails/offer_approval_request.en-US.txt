@@ -1,0 +1,5 @@
+An offer is waiting for your approval
+---
+The offer for {candidate_name}, position {job_title}, revision {revision}, is waiting for your approval:
+
+{link}

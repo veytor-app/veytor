@@ -132,6 +132,9 @@ pub enum AppendError {
     /// without that key.
     #[error("the score outcome must be an object without `resume_parse_id`")]
     UnusableScoreOutcome,
+    /// A score records its criteria by ID: a name is recruiter text (spec §4).
+    #[error("the score weights must not name a criterion")]
+    NamedScoreCriterion,
     #[error(transparent)]
     Database(#[from] DbError),
 }
@@ -220,6 +223,9 @@ pub async fn append_score(
     proof
         .check(tx)
         .map_err(|_| AppendError::ProofFromAnotherTransaction)?;
+    if entry.weights.criteria.iter().any(|c| !c.name.is_empty()) {
+        return Err(AppendError::NamedScoreCriterion);
+    }
     let mut outcome = entry.outcome.clone();
     match outcome.as_object_mut() {
         Some(fields) if !fields.contains_key("resume_parse_id") => fields.insert(
@@ -670,14 +676,22 @@ pub struct AiAuditEntry {
 }
 
 impl AiAuditEntry {
-    pub(crate) fn from_row(row: ChainRow, has_payload: bool) -> Self {
+    /// The entry as a reader sees it. `criterion_names` is what the read selected with
+    /// `criterion_names!`.
+    pub(crate) fn from_row(
+        row: ChainRow,
+        has_payload: bool,
+        criterion_names: Option<&str>,
+    ) -> Self {
+        let mut weights = Weights::from_stored(&row.weights);
+        name_criteria(&mut weights, criterion_names);
         Self {
             id: AiAuditEntryId::from_uuid(row.id),
             business_unit_id: BusinessUnitId::from_uuid(row.business_unit_id),
             candidate_id: CandidateId::from_uuid(row.candidate_id),
             purpose: Purpose::parse(&row.purpose),
             consent_id: ConsentId::from_uuid(row.consent_id),
-            weights: Weights::from_stored(&row.weights),
+            weights,
             feature: row.feature,
             llm_purpose: row.llm_purpose,
             provider: row.provider,
@@ -763,9 +777,11 @@ pub async fn list(
     Ok(rows
         .into_iter()
         .map(|listed| {
-            let mut entry = AiAuditEntry::from_row(listed.row, listed.has_payload);
-            name_criteria(&mut entry.weights, listed.criterion_names.as_deref());
-            entry
+            AiAuditEntry::from_row(
+                listed.row,
+                listed.has_payload,
+                listed.criterion_names.as_deref(),
+            )
         })
         .collect())
 }

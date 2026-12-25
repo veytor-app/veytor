@@ -41,6 +41,9 @@ enum Requirement {
     /// A permission in the unit of the path, through `BusinessUnitScope` (an archived unit is
     /// `404` without `business_units.manage`).
     Unit(UnitPermission),
+    /// An organization-level read of the units where the caller holds the permission: `403`
+    /// exactly when the caller holds it in none.
+    AnyUnit(UnitPermission),
     /// Archived or unreadable units are hidden even from stream subscribers.
     LiveBoard,
     /// A permission in the unit of the path whose operation changes a job's status (job
@@ -342,6 +345,40 @@ fn requirement(
             "/v1/business-units/{u}/offers/00000000-0000-4000-8000-000000000000/reject",
             Some(json!({ "revision": 1, "comment": "Not now." })),
         ),
+        ("post", "/v1/business-units/{business_unit_id}/offers/{offer_id}/send") => (
+            UnitTransition(UnitPermission::OffersManage),
+            "POST",
+            "/v1/business-units/{u}/offers/00000000-0000-4000-8000-000000000000/send",
+            Some(json!({})),
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/offers/{offer_id}/resend") => (
+            UnitTransition(UnitPermission::OffersManage),
+            "POST",
+            "/v1/business-units/{u}/offers/00000000-0000-4000-8000-000000000000/resend",
+            Some(json!({})),
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/offers/{offer_id}/share") => (
+            UnitTransition(UnitPermission::OffersManage),
+            "POST",
+            "/v1/business-units/{u}/offers/00000000-0000-4000-8000-000000000000/share",
+            Some(json!({})),
+        ),
+        ("get", "/v1/offers/current") => (Nothing, "GET", "/v1/offers/current", None),
+        ("post", "/v1/offers/current/accept") => (
+            Nothing,
+            "POST",
+            "/v1/offers/current/accept",
+            Some(json!({
+                "signature_name": "Nobody", "letter_sha256": "x", "disclosure_version": 1,
+                "disclosure_sha256": "x", "agree_to_electronic_signature": true,
+            })),
+        ),
+        ("post", "/v1/offers/current/decline") => (
+            Nothing,
+            "POST",
+            "/v1/offers/current/decline",
+            Some(json!({ "reason": "other" })),
+        ),
         ("get", "/v1/me/offer-approvals") => (Nothing, "GET", "/v1/me/offer-approvals", None),
         // Career site spec §7.3 to §7.5: users with `career_site.manage` only.
         ("get", "/v1/business-units/{business_unit_id}/career-site") => (
@@ -613,6 +650,21 @@ fn requirement(
                 ),
             )
         }
+        ("get", "/v1/business-units/{business_unit_id}/applications/{application_id}/fit") => (
+            Unit(UnitPermission::ApplicationsRead),
+            "GET",
+            "/v1/business-units/{u}/applications/{pa}/fit",
+            None,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/fit/evaluate",
+        ) => (
+            UnitTransition(UnitPermission::ApplicationsManage),
+            "POST",
+            "/v1/business-units/{u}/applications/{pa}/fit/evaluate",
+            None,
+        ),
         ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/referral-links") => (
             Unit(UnitPermission::ReferralsCreate),
             "POST",
@@ -1094,6 +1146,48 @@ fn requirement(
             "/v1/business-units/{u}/jobs/{pj}/intake-drops",
             None,
         ),
+        ("post", "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents") => (
+            Unit(UnitPermission::CandidatesManage),
+            "POST",
+            "/v1/business-units/{u}/candidates/{c}/documents",
+            None,
+        ),
+        (
+            "put",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/resume-document",
+        ) => (
+            Unit(UnitPermission::ApplicationsManage),
+            "PUT",
+            "/v1/business-units/{u}/applications/{pa}/resume-document",
+            Some(json!({"document_id": "00000000-0000-0000-0000-000000000000"})),
+        ),
+        (
+            "get",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/resume-parses",
+        ) => (
+            Unit(UnitPermission::CandidatesRead),
+            "GET",
+            "/v1/business-units/{u}/candidates/{c}/resume-parses",
+            None,
+        ),
+        (
+            "get",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/resume-parses/{parse_id}",
+        ) => (
+            Unit(UnitPermission::CandidatesRead),
+            "GET",
+            "/v1/business-units/{u}/candidates/{c}/resume-parses/00000000-0000-0000-0000-000000000000",
+            None,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/resume-parses",
+        ) => (
+            Unit(UnitPermission::CandidatesManage),
+            "POST",
+            "/v1/business-units/{u}/candidates/{c}/resume-parses",
+            Some(json!({"document_id": "00000000-0000-0000-0000-000000000000"})),
+        ),
         ("get", "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents") => (
             Unit(UnitPermission::CandidatesRead),
             "GET",
@@ -1156,6 +1250,18 @@ fn requirement(
             "POST",
             "/v1/portal/requests/{review}/confirm",
             Some(json!({ "confirm": true })),
+        ),
+        ("get", "/v1/analytics/dashboards/{dashboard}") => (
+            AnyUnit(UnitPermission::AnalyticsRead),
+            "GET",
+            "/v1/analytics/dashboards/executive",
+            None,
+        ),
+        ("get", "/v1/analytics/drilldown") => (
+            AnyUnit(UnitPermission::AnalyticsRead),
+            "GET",
+            "/v1/analytics/drilldown?dashboard=executive&widget=funnel&bar=applied",
+            None,
         ),
         ("get", "/v1/api-keys") => (
             Organization(OrgPermission::ApiKeysManage),
@@ -1300,6 +1406,36 @@ fn every_documented_operation_has_a_requirement() {
         missing.is_empty(),
         "operations without a requirement: {missing:?}"
     );
+}
+
+/// Enterprise license spec §6.5, coverage (a): the operations the Community build refuses as
+/// Enterprise features for their normal request are exactly those annotated
+/// `x-enterprise-module`. The matrix below proves each requirement's answer, and fails on any
+/// other operation that answers `enterprise-feature`. The invitation and membership routes
+/// answer it only for a `client_reviewer` request, so they carry neither.
+#[test]
+fn the_enterprise_operations_are_exactly_the_annotated_ones() {
+    let document = serde_json::to_value(ats_api::openapi::document()).expect("the document");
+    let operations = documented_operations();
+    let refused: Vec<_> = operations
+        .iter()
+        .filter(|(method, path)| {
+            matches!(
+                requirement(method, path),
+                Some((
+                    Requirement::EnterpriseFeature | Requirement::EnterpriseOrganization(_),
+                    ..
+                ))
+            )
+        })
+        .collect();
+    let annotated: Vec<_> = operations
+        .iter()
+        .filter(|(method, path)| {
+            document["paths"][path.as_str()][*method]["x-enterprise-module"].is_string()
+        })
+        .collect();
+    assert_eq!(annotated, refused);
 }
 
 #[derive(Debug, Clone)]
@@ -1618,21 +1754,22 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
             "{verb} {uri} as {:?} with {:?} (unit archived: {archived}): {} {}",
             user.role, user.memberships, response.status, diagnostic
         );
-        // A membership in an archived unit gives no organization permission of its own.
+        // A membership in an archived unit counts neither for an organization permission of its
+        // own nor for "a permission in some unit".
+        let active: Vec<BusinessUnitRole> = user
+            .memberships
+            .iter()
+            .filter(|(id, _)| {
+                if **id == unit.id {
+                    !archived
+                } else {
+                    tenant.units.iter().any(|u| u.id == **id && !u.archived)
+                }
+            })
+            .map(|(_, role)| *role)
+            .collect();
         let holds = |permission| {
             if permission == OrgPermission::McpKeysManageOwn {
-                let active: Vec<BusinessUnitRole> = user
-                    .memberships
-                    .iter()
-                    .filter(|(id, _)| {
-                        if **id == unit.id {
-                            !archived
-                        } else {
-                            tenant.units.iter().any(|u| u.id == **id && !u.archived)
-                        }
-                    })
-                    .map(|(_, role)| *role)
-                    .collect();
                 spec_matrix::user_holds(user.role, &active, permission)
             } else {
                 holds(permission)
@@ -1661,6 +1798,13 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                     "urn:talvoro:problem:forbidden"
                 };
                 assert_eq!(response.json()["type"], expected, "{what}");
+            }
+            Requirement::AnyUnit(permission) => {
+                let allowed = spec_matrix::user_holds_in(user.role, None, permission)
+                    || active
+                        .iter()
+                        .any(|role| spec_matrix::user_holds_in(user.role, Some(*role), permission));
+                assert_eq!(response.status, if allowed { 200 } else { 403 }, "{what}");
             }
             Requirement::LiveBoard => {
                 let allowed =
@@ -1705,6 +1849,23 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                             (
                                 "POST",
                                 "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents/{document_id}/download",
+                            ) => 404,
+                            // The matrix sends no file, and names no stored document or parse.
+                            (
+                                "POST",
+                                "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents",
+                            ) => 415,
+                            (
+                                "POST",
+                                "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/resume-parses",
+                            )
+                            | (
+                                "PUT",
+                                "/v1/business-units/{business_unit_id}/applications/{application_id}/resume-document",
+                            ) => 422,
+                            (
+                                "GET",
+                                "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/resume-parses/{parse_id}",
                             ) => 404,
                             ("POST", _) => 201,
                             _ => 200,
@@ -1842,7 +2003,11 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
 fn forbidden_exactly_when_the_matrix_denies() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let email = std::sync::Arc::new(ats_core::email::RecordingEmailSender::new());
-    let app = runtime.block_on(common::AuthApp::with_email(email));
+    let mut app = runtime.block_on(common::AuthApp::with_email(email));
+    // The generated users hold `client_reviewer` memberships. The matrix proves what that role
+    // may do, so the license allows its module; inert memberships are `inert_reviewers.rs`.
+    // Every Enterprise route still answers from the Community implementations.
+    app.license_white_label();
     runtime.block_on(common::assert_rls_applies(&app.pool));
     let mut runner = TestRunner::new(Config {
         cases: 64,

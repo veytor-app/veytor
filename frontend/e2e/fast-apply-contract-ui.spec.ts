@@ -326,6 +326,28 @@ scenario("says that the outcome is unknown when no answer arrives", async ({ pag
   await page.screenshot({ path: testInfo.outputPath("apply-unknown-outcome.png"), fullPage: true });
 });
 
+scenario(
+  "says that nothing was sent when it starts offline, and sends nothing on reconnect",
+  async ({ page, appLocale }, testInfo) => {
+    await openForm(page, appLocale);
+    await fill(page);
+    await page.getByTestId("apply-email").fill("candidate@example.test");
+    let sent = 0;
+    page.on("request", (request) => {
+      if (request.url().endsWith("/applications") && request.method() === "POST") sent += 1;
+    });
+    await page.context().setOffline(true);
+    await page.getByTestId("apply-submit").click();
+    await expect(page.getByTestId("apply-error")).toHaveText(translate(appLocale, "jobs.fastApply.errors.offline"));
+    await page.screenshot({ path: testInfo.outputPath("apply-offline.png"), fullPage: true });
+    await page.context().setOffline(false);
+    // The form and the chosen file stay, so one more press sends the one application.
+    await page.getByTestId("apply-submit").click();
+    await expect(page.getByTestId("apply-reference")).toHaveText("0123-ABCD");
+    expect(sent).toBe(1);
+  },
+);
+
 for (const written of ["2024", "true", "1e5", "12345678901234567890"]) {
   scenario(`sends the attribution as the link writes it: ${written}`, async ({ page }) => {
     await installFastApplyFixture(page);
@@ -555,6 +577,7 @@ scenario.describe("for staff", () => {
       created_at: "2026-01-01T09:00:00Z",
       last_activity_at: "2026-01-01T09:00:00Z",
       retention_until: "2028-01-01T09:00:00Z",
+      resume: null,
     };
     await page.route("**/v1/me", (route) => route.fulfill({ json: me }));
     await page.route("**/readyz", (route) => route.fulfill({ json: { status: "ready", checks: [] } }));
