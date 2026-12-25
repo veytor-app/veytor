@@ -184,6 +184,43 @@ impl Fixture {
         (compared.different, listed.items.len())
     }
 
+    /// Changes a column of the state row by hand, and returns the list's pending count.
+    async fn pending_after(&self, set: &str) -> u64 {
+        self.run(&format!(
+            "UPDATE application_ranking_states SET {set} WHERE application_id = '{}'",
+            self.application
+        ))
+        .await;
+        let mut tx = testing::tenant_tx(&self.pool, self.org).await;
+        let support = self
+            .jobs
+            .gateway
+            .embedding_support(&mut tx, false)
+            .await
+            .expect("support");
+        let query = RankingQuery {
+            weights: None,
+            stage: None,
+            cursor: None,
+            not_scored_cursor: None,
+            limit: 50,
+        };
+        ranking::ranking(
+            &mut tx,
+            &self.jobs.keys,
+            &support,
+            self.unit,
+            JobId::from_uuid(self.job),
+            &query,
+            self.now,
+        )
+        .await
+        .expect("ranking")
+        .expect("the job")
+        .expect("no preview")
+        .pending_count
+    }
+
     /// A vector of the job's criterion in another space of the configured model.
     async fn add_embedding_space(&self, dimensions: usize) {
         let mut tx = testing::tenant_tx(&self.pool, self.org).await;
@@ -555,6 +592,23 @@ async fn pending_and_scored_rows_follow_the_job_and_the_embedding_spaces() {
     f.criteria(&[]).await;
     f.assert_stored_equals_full_rule(f.now, "with no criteria")
         .await;
+}
+
+#[tokio::test]
+async fn a_settled_row_on_either_side_of_the_jobs_values_is_pending() {
+    for set in [
+        "eval_settings_version = eval_settings_version - 1",
+        "eval_settings_version = eval_settings_version + 1",
+        "eval_criteria_digest = decode(repeat('00', 32), 'hex')",
+        "eval_criteria_digest = decode(repeat('ff', 32), 'hex')",
+        "eval_config_digest = repeat('0', 64)",
+        "eval_config_digest = repeat('f', 64)",
+    ] {
+        let f = fixture().await;
+        f.ready(&["Rust"]).await;
+        f.evaluate().await;
+        assert_eq!(f.pending_after(set).await, 1, "after {set}");
+    }
 }
 
 #[tokio::test]

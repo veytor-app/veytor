@@ -147,15 +147,29 @@ macro_rules! ranked {
     };
 }
 
-/// A preview's page: every current score is weighed again before the page is cut.
-const PREVIEW: &str =
-    concat!(
+/// A preview's page: every current score is weighed again before the page is cut. It is not built
+/// on `ranked`, which would evaluate the standing of a row once for the filter, once for the
+/// weights and once for the order.
+const PREVIEW: &str = concat!(
     "SELECT application_id, (extract(epoch FROM created_at) * 1000000)::bigint AS created_at, fit,
   (fit * 20 + 1000) / 2000 AS halves
-FROM (",
-    ranked!(concat!(of_this_job!(), " AND s.eval_config_digest = ANY($8)")),
-    ") r
-WHERE reason IS NULL
+FROM (
+  SELECT application_id, created_at,
+    (2 * (($12::int[])[1] * overall_skill_sim + ($12::int[])[2] * recent_skill_sim
+          + ($12::int[])[3] * coalesce(seniority_fit, 0)) + total) / (2 * nullif(total, 0)) AS fit
+  FROM (
+    SELECT t.*, ($12::int[])[1] + ($12::int[])[2]
+        + CASE WHEN t.seniority_fit IS NULL THEN 0 ELSE ($12::int[])[3] END AS total
+    FROM (",
+    standing!(concat!(
+        of_this_job!(),
+        " AND s.eval_config_digest = ANY($8)"
+    )),
+    ") t
+    WHERE t.unscored IS NULL
+  ) w
+) r
+WHERE fit IS NOT NULL
   AND ($14::int IS NULL OR fit < $14
        OR (fit = $14 AND (created_at, application_id) >
                          (to_timestamp(0) + $15::bigint * interval '1 microsecond', $16::uuid)))
@@ -234,50 +248,67 @@ ORDER BY application_id
 LIMIT $15"
 );
 
+/// How many of the rows `$filter` selects are pending.
+macro_rules! pending {
+    ($filter:expr) => {
+        concat!(
+            "(SELECT count(*) AS n FROM (",
+            standing!($filter),
+            ") c WHERE unscored IN ('parse_pending', 'stale'))"
+        )
+    };
+}
+
 /// A row is pending in one of two ways, and an index finds each without the current rows: its
 /// own facts leave it open, or it is settled for other versions than the job's. The second reads
 /// the ranges around the job's version and criteria, and between its embedding spaces. `'g'` sorts
 /// after every hex digest.
+///
+/// Each range has its own count. PostgreSQL 17 ends a scan on a row comparison only by its first
+/// column, and it flattens a lateral join with no aggregate into a filter over every current row.
 const PENDING: &str = concat!(
-    "SELECT count(*) FROM (
-  SELECT unscored FROM (",
-    standing!(concat!(
+    "SELECT ",
+    pending!(concat!(
         " AND s.grant_id IS NOT NULL AND s.document_id IS NOT NULL
   AND s.parse_status IS DISTINCT FROM 'failed' AND (",
         settled!(),
         ") IS NOT TRUE"
     )),
-    ") own
-  UNION ALL
-  SELECT unscored FROM (",
-    standing!(concat!(
+    " + ",
+    pending!(concat!(
         " AND ",
         settled!(),
-        " AND (s.eval_settings_version, s.eval_criteria_digest) < ($6, $7)"
+        " AND s.eval_settings_version < $6"
     )),
-    ") below
-  UNION ALL
-  SELECT unscored FROM (",
-    standing!(concat!(
+    " + ",
+    pending!(concat!(
         " AND ",
         settled!(),
-        " AND (s.eval_settings_version, s.eval_criteria_digest) > ($6, $7)"
+        " AND s.eval_settings_version > $6"
     )),
-    ") above
-  UNION ALL
-  SELECT other.unscored
+    " + ",
+    pending!(concat!(
+        " AND ",
+        settled!(),
+        " AND s.eval_settings_version = $6 AND s.eval_criteria_digest < $7"
+    )),
+    " + ",
+    pending!(concat!(
+        " AND ",
+        settled!(),
+        " AND s.eval_settings_version = $6 AND s.eval_criteria_digest > $7"
+    )),
+    " + (SELECT coalesce(sum(other.n), 0)::bigint
   FROM (
     SELECT lag(digest, 1, '') OVER (ORDER BY digest) AS low, digest AS high
     FROM unnest(array_append($8::text[], 'g')) AS space(digest)
   ) gap
-  CROSS JOIN LATERAL (",
-    standing!(concat!(
+  CROSS JOIN LATERAL ",
+    pending!(concat!(
         of_this_job!(),
         " AND s.eval_config_digest > gap.low AND s.eval_config_digest < gap.high"
     )),
-    ") other
-) t
-WHERE unscored IN ('parse_pending', 'stale')"
+    " other)"
 );
 
 /// The stored standing of some applications of the job, for [`differences`].
