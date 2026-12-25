@@ -9,7 +9,8 @@ use uuid::Uuid;
 
 use crate::db::DbError;
 use crate::ids::{
-    ApplicationId, BusinessUnitId, CandidateId, JobId, JobOfferId, JobOpeningId, UserId,
+    ApplicationId, BusinessUnitId, CandidateId, JobId, JobOfferId, JobOpeningId, OfferEmailId,
+    UserId,
 };
 use crate::repo::{from_micros, micros, tenant_sql};
 use crate::tenancy::TenantTx;
@@ -835,6 +836,32 @@ const SUPERSEDE: &str = "\
 UPDATE offer_approvals
 SET decision = 'superseded', decided_at = timestamptz 'epoch' + $3 * interval '1 microsecond'
 WHERE /*tenant*/organization_id = $1 AND offer_id = $2 AND decision IS NULL";
+
+/// A request belongs to the submission that wrote it: a later one carries a newer
+/// `submitted_at` and writes its own rows.
+const APPROVAL_AWAITED: &str = "\
+SELECT EXISTS (SELECT 1 FROM offer_emails e
+    JOIN job_offers o ON o.organization_id = e.organization_id AND o.id = e.offer_id
+    JOIN offer_approvals a ON a.organization_id = o.organization_id AND a.offer_id = o.id
+        AND a.revision = o.revision
+    WHERE /*tenant*/e.organization_id = $1 AND e.id = $2 AND e.created_at >= o.submitted_at
+      AND a.approver_user_id = $3 AND a.decision IS NULL)";
+
+/// Whether the offer still waits for this approver's decision on the revision the email asks
+/// about.
+pub(super) async fn approval_awaited(
+    tx: &mut TenantTx,
+    email: OfferEmailId,
+    approver: UserId,
+) -> Result<bool, DbError> {
+    let organization_id = tx.organization_id();
+    Ok(sqlx::query_scalar(&tenant_sql(APPROVAL_AWAITED))
+        .bind(organization_id.as_uuid())
+        .bind(email.as_uuid())
+        .bind(approver.as_uuid())
+        .fetch_one(tx.conn())
+        .await?)
+}
 
 pub(super) async fn approvals(
     tx: &mut TenantTx,

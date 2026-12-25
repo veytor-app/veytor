@@ -1835,6 +1835,9 @@
         "messaging": {
           "manage": "Manage messaging accounts"
         },
+        "analytics": {
+          "read": "View recruiting dashboards"
+        },
         "screening": {
           "read": "View screening sessions",
           "manage": "Confirm screening recipients"

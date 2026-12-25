@@ -1835,6 +1835,9 @@
         "messaging": {
           "manage": "Gerenciar contas de mensagens"
         },
+        "analytics": {
+          "read": "Ver painéis de recrutamento"
+        },
         "screening": {
           "read": "Ver sessões de triagem",
           "manage": "Confirmar destinatários de triagem"
