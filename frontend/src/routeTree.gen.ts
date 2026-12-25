@@ -13,6 +13,7 @@ import { Route as AppRouteImport } from './routes/_app'
 import { Route as AuthRouteImport } from './routes/auth'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
 import { Route as AppSplatRouteImport } from './routes/_app/$'
+import { Route as AppAnalyticsRouteImport } from './routes/_app/analytics'
 import { Route as AppDocumentsRouteImport } from './routes/_app/documents'
 import { Route as AppInboxRouteImport } from './routes/_app/inbox'
 import { Route as AppInterviewsRouteImport } from './routes/_app/interviews'
@@ -51,6 +52,7 @@ import { Route as PrivacyOrganizationSlugConfirmRouteImport } from './routes/pri
 import { Route as PrivacyOrganizationSlugEraseRouteImport } from './routes/privacy/$organizationSlug/erase'
 import { Route as PrivacyOrganizationSlugOpenRouteImport } from './routes/privacy/$organizationSlug/open'
 import { Route as PrivacyOrganizationSlugRecoverRouteImport } from './routes/privacy/$organizationSlug/recover'
+import { Route as AppJobsJobIdMatchesRouteImport } from './routes/_app/jobs/$jobId_.matches'
 import { Route as AppJobsJobIdPipelineRouteImport } from './routes/_app/jobs/$jobId_.pipeline'
 import { Route as CareersOrganizationSlugJobsJobIdRouteImport } from './routes/careers/$organizationSlug/jobs/$jobId'
 import { Route as PrivacyOrganizationSlugReceiptsConsentIdRouteImport } from './routes/privacy/$organizationSlug/receipts/$consentId'
@@ -76,6 +78,11 @@ const AppIndexRoute = AppIndexRouteImport.update({
 const AppSplatRoute = AppSplatRouteImport.update({
   id: '/$',
   path: '/$',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppAnalyticsRoute = AppAnalyticsRouteImport.update({
+  id: '/analytics',
+  path: '/analytics',
   getParentRoute: () => AppRoute,
 } as any)
 const AppDocumentsRoute = AppDocumentsRouteImport.update({
@@ -279,6 +286,11 @@ const PrivacyOrganizationSlugRecoverRoute =
     path: '/recover',
     getParentRoute: () => PrivacyOrganizationSlugRoute,
   } as any)
+const AppJobsJobIdMatchesRoute = AppJobsJobIdMatchesRouteImport.update({
+  id: '/jobs/$jobId_/matches',
+  path: '/jobs/$jobId/matches',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppJobsJobIdPipelineRoute = AppJobsJobIdPipelineRouteImport.update({
   id: '/jobs/$jobId_/pipeline',
   path: '/jobs/$jobId/pipeline',
@@ -326,6 +338,7 @@ export interface FileRoutesByFullPath {
   '/auth': typeof AuthRouteWithChildren
   '/settings': typeof AppSettingsRouteRouteWithChildren
   '/$': typeof AppSplatRoute
+  '/analytics': typeof AppAnalyticsRoute
   '/documents': typeof AppDocumentsRoute
   '/inbox': typeof AppInboxRoute
   '/interviews': typeof AppInterviewsRoute
@@ -363,6 +376,7 @@ export interface FileRoutesByFullPath {
   '/settings/': typeof AppSettingsIndexRoute
   '/careers/$organizationSlug/': typeof CareersOrganizationSlugIndexRoute
   '/privacy/$organizationSlug/': typeof PrivacyOrganizationSlugIndexRoute
+  '/jobs/$jobId/matches': typeof AppJobsJobIdMatchesRoute
   '/jobs/$jobId/pipeline': typeof AppJobsJobIdPipelineRoute
   '/careers/$organizationSlug/jobs/$jobId': typeof CareersOrganizationSlugJobsJobIdRoute
   '/privacy/$organizationSlug/receipts/$consentId': typeof PrivacyOrganizationSlugReceiptsConsentIdRoute
@@ -373,6 +387,7 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/$': typeof AppSplatRoute
+  '/analytics': typeof AppAnalyticsRoute
   '/documents': typeof AppDocumentsRoute
   '/inbox': typeof AppInboxRoute
   '/interviews': typeof AppInterviewsRoute
@@ -409,6 +424,7 @@ export interface FileRoutesByTo {
   '/settings': typeof AppSettingsIndexRoute
   '/careers/$organizationSlug': typeof CareersOrganizationSlugIndexRoute
   '/privacy/$organizationSlug': typeof PrivacyOrganizationSlugIndexRoute
+  '/jobs/$jobId/matches': typeof AppJobsJobIdMatchesRoute
   '/jobs/$jobId/pipeline': typeof AppJobsJobIdPipelineRoute
   '/careers/$organizationSlug/jobs/$jobId': typeof CareersOrganizationSlugJobsJobIdRoute
   '/privacy/$organizationSlug/receipts/$consentId': typeof PrivacyOrganizationSlugReceiptsConsentIdRoute
@@ -423,6 +439,7 @@ export interface FileRoutesById {
   '/auth': typeof AuthRouteWithChildren
   '/_app/settings': typeof AppSettingsRouteRouteWithChildren
   '/_app/$': typeof AppSplatRoute
+  '/_app/analytics': typeof AppAnalyticsRoute
   '/_app/documents': typeof AppDocumentsRoute
   '/_app/inbox': typeof AppInboxRoute
   '/_app/interviews': typeof AppInterviewsRoute
@@ -461,6 +478,7 @@ export interface FileRoutesById {
   '/_app/settings/': typeof AppSettingsIndexRoute
   '/careers/$organizationSlug/': typeof CareersOrganizationSlugIndexRoute
   '/privacy/$organizationSlug/': typeof PrivacyOrganizationSlugIndexRoute
+  '/_app/jobs/$jobId_/matches': typeof AppJobsJobIdMatchesRoute
   '/_app/jobs/$jobId_/pipeline': typeof AppJobsJobIdPipelineRoute
   '/careers/$organizationSlug/jobs/$jobId': typeof CareersOrganizationSlugJobsJobIdRoute
   '/privacy/$organizationSlug/receipts/$consentId': typeof PrivacyOrganizationSlugReceiptsConsentIdRoute
@@ -476,6 +494,7 @@ export interface FileRouteTypes {
     | '/auth'
     | '/settings'
     | '/$'
+    | '/analytics'
     | '/documents'
     | '/inbox'
     | '/interviews'
@@ -513,6 +532,7 @@ export interface FileRouteTypes {
     | '/settings/'
     | '/careers/$organizationSlug/'
     | '/privacy/$organizationSlug/'
+    | '/jobs/$jobId/matches'
     | '/jobs/$jobId/pipeline'
     | '/careers/$organizationSlug/jobs/$jobId'
     | '/privacy/$organizationSlug/receipts/$consentId'
@@ -523,6 +543,7 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/$'
+    | '/analytics'
     | '/documents'
     | '/inbox'
     | '/interviews'
@@ -559,6 +580,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/careers/$organizationSlug'
     | '/privacy/$organizationSlug'
+    | '/jobs/$jobId/matches'
     | '/jobs/$jobId/pipeline'
     | '/careers/$organizationSlug/jobs/$jobId'
     | '/privacy/$organizationSlug/receipts/$consentId'
@@ -572,6 +594,7 @@ export interface FileRouteTypes {
     | '/auth'
     | '/_app/settings'
     | '/_app/$'
+    | '/_app/analytics'
     | '/_app/documents'
     | '/_app/inbox'
     | '/_app/interviews'
@@ -610,6 +633,7 @@ export interface FileRouteTypes {
     | '/_app/settings/'
     | '/careers/$organizationSlug/'
     | '/privacy/$organizationSlug/'
+    | '/_app/jobs/$jobId_/matches'
     | '/_app/jobs/$jobId_/pipeline'
     | '/careers/$organizationSlug/jobs/$jobId'
     | '/privacy/$organizationSlug/receipts/$consentId'
@@ -655,6 +679,13 @@ declare module '@tanstack/react-router' {
       path: '/$'
       fullPath: '/$'
       preLoaderRoute: typeof AppSplatRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/analytics': {
+      id: '/_app/analytics'
+      path: '/analytics'
+      fullPath: '/analytics'
+      preLoaderRoute: typeof AppAnalyticsRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/documents': {
@@ -923,6 +954,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PrivacyOrganizationSlugRecoverRouteImport
       parentRoute: typeof PrivacyOrganizationSlugRoute
     }
+    '/_app/jobs/$jobId_/matches': {
+      id: '/_app/jobs/$jobId_/matches'
+      path: '/jobs/$jobId/matches'
+      fullPath: '/jobs/$jobId/matches'
+      preLoaderRoute: typeof AppJobsJobIdMatchesRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/jobs/$jobId_/pipeline': {
       id: '/_app/jobs/$jobId_/pipeline'
       path: '/jobs/$jobId/pipeline'
@@ -1009,6 +1047,7 @@ const AppSettingsRouteRouteWithChildren =
 interface AppRouteChildren {
   AppSettingsRouteRoute: typeof AppSettingsRouteRouteWithChildren
   AppSplatRoute: typeof AppSplatRoute
+  AppAnalyticsRoute: typeof AppAnalyticsRoute
   AppDocumentsRoute: typeof AppDocumentsRoute
   AppInboxRoute: typeof AppInboxRoute
   AppInterviewsRoute: typeof AppInterviewsRoute
@@ -1021,6 +1060,7 @@ interface AppRouteChildren {
   AppJobsJobIdRoute: typeof AppJobsJobIdRoute
   AppCandidatesIndexRoute: typeof AppCandidatesIndexRoute
   AppJobsIndexRoute: typeof AppJobsIndexRoute
+  AppJobsJobIdMatchesRoute: typeof AppJobsJobIdMatchesRoute
   AppJobsJobIdPipelineRoute: typeof AppJobsJobIdPipelineRoute
   AppJobsJobIdPipelineSettingsRoute: typeof AppJobsJobIdPipelineSettingsRoute
 }
@@ -1028,6 +1068,7 @@ interface AppRouteChildren {
 const AppRouteChildren: AppRouteChildren = {
   AppSettingsRouteRoute: AppSettingsRouteRouteWithChildren,
   AppSplatRoute: AppSplatRoute,
+  AppAnalyticsRoute: AppAnalyticsRoute,
   AppDocumentsRoute: AppDocumentsRoute,
   AppInboxRoute: AppInboxRoute,
   AppInterviewsRoute: AppInterviewsRoute,
@@ -1040,6 +1081,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppJobsJobIdRoute: AppJobsJobIdRoute,
   AppCandidatesIndexRoute: AppCandidatesIndexRoute,
   AppJobsIndexRoute: AppJobsIndexRoute,
+  AppJobsJobIdMatchesRoute: AppJobsJobIdMatchesRoute,
   AppJobsJobIdPipelineRoute: AppJobsJobIdPipelineRoute,
   AppJobsJobIdPipelineSettingsRoute: AppJobsJobIdPipelineSettingsRoute,
 }

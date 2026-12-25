@@ -37,6 +37,11 @@ pub const MAX_LIMIT: u32 = 100;
 /// One criterion of an evaluation and its relative weight.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct WeightedCriterionBody {
+    /// The criterion's ID on an entry that records it by ID; null on one that recorded only a
+    /// name.
+    #[schema(value_type = Option<String>, format = "uuid")]
+    pub criterion_id: Option<Uuid>,
+    /// The job's name for the criterion. The ID once the evaluation was erased.
     pub name: String,
     pub weight: u32,
 }
@@ -78,14 +83,14 @@ pub struct AiAuditLogEntry {
     pub input_digest: String,
     /// HMAC-SHA-256 of the evaluation under the entry's salt, 64 lowercase hex digits.
     pub payload_digest: String,
-    /// The LLM gateway usage record of the call.
-    #[schema(value_type = String, format = "uuid")]
-    pub usage_record_id: Uuid,
+    /// The LLM gateway usage record of the call. Null on a score computed from stored embeddings.
+    #[schema(required = true, value_type = Option<String>, format = "uuid")]
+    pub usage_record_id: Option<Uuid>,
     /// The request ID of the request or job that made the call, when Veytor generated it.
     pub request_id: Option<String>,
     #[schema(format = "date-time")]
     pub occurred_at: String,
-    /// The canonical encoding version (`1` = `talvoro.ai-audit.v1`).
+    /// The canonical encoding version (`1` = `talvoro.ai-audit.v1`, `2` = `talvoro.ai-audit.v2`).
     pub chain_version: i32,
     /// The entry's position in the organization's chain, from 1.
     pub chain_seq: i64,
@@ -119,6 +124,7 @@ impl From<AiAuditEntry> for AiAuditLogEntry {
                     .criteria
                     .into_iter()
                     .map(|criterion| WeightedCriterionBody {
+                        criterion_id: criterion.criterion_id,
                         name: criterion.name,
                         weight: criterion.weight,
                     })

@@ -58,6 +58,12 @@ SELECT gen_random_uuid(), org, unit, application, now(), candidate, job, parse, 
     sha256('criteria'), gen_random_uuid(), repeat('b', 64), 800, 800, 800, 8, 80, 'high', '[]',
     gen_random_uuid(), 1, now() FROM p";
 
+const EXPLANATION: &str = "
+INSERT INTO fit_explanations (id, organization_id, business_unit_id, candidate_id, job_id,
+    application_id, input_hash, resume_parse_id, status, created_at)
+SELECT gen_random_uuid(), org, unit, candidate, job, application, sha256('input'), parse,
+    'pending', now() FROM p";
+
 const RECEIPT: &str = "
 INSERT INTO inbound_email_receipts (id, organization_id, business_unit_id, message_digest, job_id,
     candidate_created, candidate_id, document_ids, created_by, created_at)
@@ -75,18 +81,28 @@ INSERT INTO job_rescore_recovery_attempts (organization_id, business_unit_id, jo
 SELECT org, unit, job, 0, 2, application, sha256('evidence'), 1 FROM p";
 
 /// In an order that satisfies the foreign keys.
-const ROWS: [(&str, &str); 9] = [
+const ROWS: [(&str, &str); 11] = [
     ("candidate_documents", DOCUMENT),
     ("resume_parses", PARSE),
     ("candidate_skill_embeddings", SKILL_EMBEDDING),
     ("job_criterion_embeddings", CRITERION_EMBEDDING),
     ("application_fit_evaluations", EVALUATION),
+    ("fit_explanations", EXPLANATION),
     ("inbound_email_receipts", RECEIPT),
     ("job_rescore_runs", RESCORE_RUN),
     ("job_rescore_recovery_attempts", RECOVERY_ATTEMPT),
     (
         "applications",
         "UPDATE applications SET resume_document_id = p.document FROM p WHERE id = p.application",
+    ),
+    // A trigger wrote the row of the tenant's application; an erasure deletes it. Last, so the
+    // policy loops below leave it to the tenancy and ranking state tests.
+    (
+        "application_ranking_states",
+        "INSERT INTO application_ranking_states (organization_id, business_unit_id, job_id,
+             application_id, candidate_id, application_created_at)
+         SELECT org, unit, job, application, candidate, now() FROM p
+         ON CONFLICT (organization_id, application_id) DO UPDATE SET fit_raw = 1",
     ),
 ];
 
@@ -176,7 +192,7 @@ async fn every_new_table_isolates_organizations() {
     let second = tenant(&pool, "second").await;
     seed(&pool, &first).await;
 
-    for (table, _) in &ROWS[1..8] {
+    for (table, _) in &ROWS[1..9] {
         let mut tx = scoped(&pool, second.org).await;
         let visible: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM {table}"))
             .fetch_one(&mut *tx)
@@ -190,7 +206,7 @@ async fn every_new_table_isolates_organizations() {
         assert_eq!(deleted.rows_affected(), 0, "{table}");
     }
     // Writing as the other organization is refused by the policy.
-    for (table, sql) in &ROWS[1..8] {
+    for (table, sql) in &ROWS[1..9] {
         let mut tx = scoped(&pool, second.org).await;
         let done = run(&mut tx, sql, first.ids).await;
         assert_eq!(code(done), RLS_VIOLATION, "{table}");
@@ -199,7 +215,7 @@ async fn every_new_table_isolates_organizations() {
     // scoped are changed, so the foreign key is the only reason left to refuse the row.
     let mut mixed = first.ids;
     mixed[0] = second.org.as_uuid();
-    for (table, sql) in &ROWS[1..8] {
+    for (table, sql) in &ROWS[1..9] {
         let mut ids = mixed;
         if *table == "resume_parses" {
             ids[6] = Uuid::new_v4();
@@ -208,9 +224,40 @@ async fn every_new_table_isolates_organizations() {
             .replace("parse, 0, sha256", "parse, 1, sha256")
             .replace("000000000001", "000000000002")
             .replace("'message'", "'another'")
+            .replace("'input'", "'another input'")
             .replace("job, 0, 2", "job, 1, 2");
         let mut tx = scoped(&pool, second.org).await;
         let done = run(&mut tx, &sql, ids).await;
+        assert_eq!(code(done), FOREIGN_KEY_VIOLATION, "{table}");
+    }
+}
+
+#[tokio::test]
+async fn a_record_cannot_name_the_document_of_another_candidate() {
+    let (_database, pool) = database().await;
+    let t = tenant(&pool, "owner").await;
+    let unit = BusinessUnitId::from_uuid(t.ids[1]);
+    let other = testing::insert_candidate(
+        &pool,
+        t.org,
+        unit,
+        UserId::new(),
+        "Other Candidate",
+        "other@example.test",
+        AT.parse().unwrap(),
+    )
+    .await;
+    // A document of the other candidate, who has no application.
+    let mut theirs = t.ids;
+    theirs[2] = other.as_uuid();
+    let mut tx = scoped(&pool, t.org).await;
+    let document = DOCUMENT.replace("application, 'resume'", "NULL, 'resume'");
+    assert_eq!(run(&mut tx, &document, theirs).await.unwrap(), 1);
+    tx.commit().await.unwrap();
+
+    for (table, sql) in [ROWS[1], ROWS[8]] {
+        let mut tx = scoped(&pool, t.org).await;
+        let done = run(&mut tx, sql, t.ids).await;
         assert_eq!(code(done), FOREIGN_KEY_VIOLATION, "{table}");
     }
 }
@@ -402,6 +449,9 @@ async fn an_export_or_erasure_fails_closed_while_nothing_handles_a_parsing_recor
                  WHERE contype = 'f' AND conrelid IN ('resume_parses'::regclass,
                      'candidate_skill_embeddings'::regclass,
                      'application_fit_evaluations'::regclass,
+                     'fit_explanations'::regclass,
+                     'job_rescore_recovery_attempts'::regclass,
+                     'application_ranking_states'::regclass,
                      'inbound_email_receipts'::regclass)
              LOOP
                  EXECUTE format('ALTER TABLE %s DROP CONSTRAINT %I', key.held, key.conname);
@@ -455,17 +505,13 @@ async fn an_export_or_erasure_fails_closed_while_nothing_handles_a_parsing_recor
         let export = provider
             .export(&mut tx, &reference, &audience, &current)
             .await;
-        // Parses have an export; the other records do not yet.
-        assert_eq!(
-            matches!(export, Err(registry::PrivacyError::Database(_))),
-            *table != "resume_parses",
+        // Every table of the provider has an export, so none fails closed.
+        assert!(
+            !matches!(export, Err(registry::PrivacyError::Database(_))),
             "{table}"
         );
-        // Only the receipts of inbound email have no erasure yet.
-        let erase = provider.erase(&mut tx, &reference, &current).await;
-        assert_eq!(
-            matches!(erase, Err(registry::PrivacyError::Database(_))),
-            *table == "inbound_email_receipts",
+        assert!(
+            provider.erase(&mut tx, &reference, &current).await.is_ok(),
             "{table}"
         );
     }
@@ -477,9 +523,7 @@ async fn erasure_releases_a_selected_resume_document_and_deletes_the_parsing_rec
     let t = tenant(&pool, "erased").await;
     let mut tx = scoped(&pool, t.org).await;
     for (table, sql) in ROWS {
-        if table != "inbound_email_receipts" {
-            assert_eq!(run(&mut tx, sql, t.ids).await.unwrap(), 1, "{table}");
-        }
+        assert_eq!(run(&mut tx, sql, t.ids).await.unwrap(), 1, "{table}");
     }
     let selected = sqlx::query(
         "UPDATE applications SET resume_document_id = (SELECT id FROM candidate_documents)",
@@ -511,6 +555,8 @@ async fn erasure_releases_a_selected_resume_document_and_deletes_the_parsing_rec
         "resume_parses",
         "candidate_skill_embeddings",
         "application_fit_evaluations",
+        "fit_explanations",
+        "inbound_email_receipts",
     ] {
         let left: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM {table}"))
             .fetch_one(&mut *tx)

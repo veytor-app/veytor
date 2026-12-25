@@ -8,6 +8,7 @@ import { useTranslation } from "react-i18next";
 
 import { AuthNotice } from "@/components/auth/auth-card";
 import { Button } from "@/components/ui/button";
+import { assertOnline, isNotSent } from "@/lib/not-sent";
 import {
   type ApiPortalMe,
   type ConsentDecisionAction,
@@ -18,6 +19,7 @@ import {
   isNoticeChanged,
   isPortalSessionChanged,
   isSignedOutOfPortal,
+  PORTAL_APPLICATIONS_QUERY_KEY,
   PORTAL_ME_QUERY_KEY,
   type PortalConsentState,
   type PortalNotice,
@@ -61,7 +63,10 @@ export function ConsentCard({
   const leavePortal = useLeavePortal(organizationSlug);
   const grants = useContext(PhoneReceipts);
   const mutation = useMutation({
-    mutationFn: (action: ConsentDecisionAction) => decideConsent(purpose, action, notice, sessionReference),
+    mutationFn: async (action: ConsentDecisionAction) => {
+      assertOnline();
+      return decideConsent(purpose, action, notice, sessionReference);
+    },
     onSuccess: async (result, action) => {
       if (phone) {
         const receipt = result.receipt;
@@ -99,6 +104,9 @@ export function ConsentCard({
       );
     },
     onError: (error, action) => {
+      if (isNotSent(error)) {
+        return;
+      }
       // Forget the stale overview after session expiry or replacement. Require a new overview
       // and a new decision before submitting any other change.
       if (isSignedOutOfPortal(error) || isPortalSessionChanged(error)) {
@@ -110,6 +118,13 @@ export function ConsentCard({
         void queryClient.invalidateQueries({ queryKey: PORTAL_ME_QUERY_KEY });
       }
     },
+    // A withdrawal hides the evaluations, also when its reply was lost. A reset, not an
+    // invalidation: what was on screen goes at once, even when the next read fails.
+    onSettled: (_result, error) => {
+      if (!isSignedOutOfPortal(error) && !isPortalSessionChanged(error)) {
+        void queryClient.resetQueries({ queryKey: PORTAL_APPLICATIONS_QUERY_KEY });
+      }
+    },
   });
 
   const phoneReceipt = phone ? grants?.receipts[purpose] : null;
@@ -119,6 +134,9 @@ export function ConsentCard({
   const failure = (() => {
     if (!mutation.isError || isSignedOutOfPortal(mutation.error) || isPortalSessionChanged(mutation.error)) {
       return null;
+    }
+    if (isNotSent(mutation.error)) {
+      return { testId: `consent-error-${purpose}`, text: t("errors.notSent") };
     }
     if (isNoticeChanged(mutation.error)) {
       return { testId: `consent-notice-changed-${purpose}`, text: t("privacy.consents.noticeChanged") };

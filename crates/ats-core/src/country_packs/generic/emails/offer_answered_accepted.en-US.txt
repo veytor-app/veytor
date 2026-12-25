@@ -1,0 +1,5 @@
+An offer was accepted
+---
+{candidate_name} accepted the offer for the position of {job_title}:
+
+{link}

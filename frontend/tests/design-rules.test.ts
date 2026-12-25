@@ -61,6 +61,8 @@ const SIGNAL_ALLOWED_FILES = ["components/shell/app-sidebar.tsx"];
  */
 const SIGNAL_ALLOWED_UTILITIES: Record<string, readonly string[]> = {
   "components/privacy/consent-status-badge.tsx": ["bg-signal-subtle", "text-signal-foreground"],
+  // A high match score and its micro-bar (`BRAND_GUIDELINES.md` §3, `FRONTEND_GUIDELINES.md` §B).
+  "components/matching/fit-badge.tsx": ["bg-signal", "bg-signal-subtle", "text-signal-foreground"],
 };
 
 function isSignalUtility(utility: string): boolean {
@@ -191,6 +193,10 @@ describe("design rules", () => {
  */
 const USER_CONTENT_FILES = [
   "src/components/ai-settings/ai-settings-page.tsx",
+  "src/components/analytics/analytics-page.tsx",
+  "src/components/analytics/drilldown-dialog.tsx",
+  "src/components/analytics/filters.tsx",
+  "src/components/analytics/widgets.tsx",
   "src/components/api-keys/api-keys-page.tsx",
   "src/components/api-keys/create-api-key-dialog.tsx",
   "src/components/auth/accept-invitation-page.tsx",
@@ -203,6 +209,7 @@ const USER_CONTENT_FILES = [
   "src/components/candidates/candidate-page.tsx",
   "src/components/candidates/candidates-page.tsx",
   "src/components/candidates/consent-summary.tsx",
+  "src/components/candidates/document-review.tsx",
   "src/components/candidates/privacy-register-page.tsx",
   "src/components/candidates/privacy-request-status.tsx",
   "src/components/candidates/review-resolution-dialog.tsx",
@@ -220,6 +227,9 @@ const USER_CONTENT_FILES = [
   "src/components/jobs/jobs-page.tsx",
   "src/components/jobs/user-content.ts",
   "src/components/license/license-page.tsx",
+  "src/components/matching/fit-breakdown.tsx",
+  "src/components/matching/fit-explanation.tsx",
+  "src/components/matching/matches-page.tsx",
   "src/components/mcp/connect-panel.tsx",
   "src/components/mcp/create-key-dialog.tsx",
   "src/components/mcp/keys-section.tsx",
@@ -256,6 +266,7 @@ const USER_CONTENT_FILES = [
   "src/components/privacy/erasure-receipt.tsx",
   "src/components/privacy/notice-text.tsx",
   "src/components/privacy/phone-requests.tsx",
+  "src/components/privacy/portal-applications.tsx",
   "src/components/privacy/portal-evaluations.tsx",
   "src/components/privacy/portal-format.ts",
   "src/components/privacy/portal-home.tsx",
@@ -264,6 +275,9 @@ const USER_CONTENT_FILES = [
   "src/components/privacy/review-request-page.tsx",
   "src/components/referrals/job-referral.tsx",
   "src/components/referrals/referrals-page.tsx",
+  "src/components/resumes/resume-choice.tsx",
+  "src/components/resumes/resume-section.tsx",
+  "src/components/resumes/resume-viewer.tsx",
   "src/components/roles/roles-page.tsx",
   "src/components/shell/business-unit-switcher.tsx",
   "src/components/shell/user-menu.tsx",

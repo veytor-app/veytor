@@ -1,6 +1,8 @@
 //! Resume parsing and matching operations published for fixture-backed clients before they are
 //! served.
 
+use std::collections::BTreeSet;
+
 use ats_api::openapi;
 use ats_api::resume_matching_contract as contract;
 use ats_core::{fit, resumes};
@@ -12,43 +14,51 @@ fn document() -> Value {
 }
 
 #[test]
-fn matching_operations_are_documented_without_being_served() {
-    let doc = document();
+fn the_fit_detail_and_the_manual_evaluation_are_served() {
+    let served = serde_json::to_value(openapi::served_document()).unwrap();
+    let fit = "/v1/business-units/{business_unit_id}/applications/{application_id}/fit";
+    for (path, method, status) in [
+        (fit.to_owned(), "get", "200"),
+        (format!("{fit}/evaluate"), "post", "202"),
+    ] {
+        let operation = &served["paths"][&path][method];
+        assert!(
+            operation["responses"][status].is_object(),
+            "{method} {path}"
+        );
+        assert!(operation["x-contract-only"].is_null(), "{method} {path}");
+    }
+}
+
+#[test]
+fn matching_and_intake_operations_are_served() {
     let served = serde_json::to_value(openapi::served_document()).unwrap();
     let unit = "/v1/business-units/{business_unit_id}";
-    let candidate = format!("{unit}/candidates/{{candidate_id}}");
-    let application = format!("{unit}/applications/{{application_id}}");
     let job = format!("{unit}/jobs/{{job_id}}");
+    let candidate = format!("{unit}/candidates/{{candidate_id}}");
     for (path, method, status) in [
-        (format!("{candidate}/documents"), "post", "201"),
+        (format!("{job}/match-settings"), "get", "200"),
+        (format!("{job}/match-settings"), "put", "200"),
+        (format!("{job}/ranking"), "get", "200"),
         (
             format!("{candidate}/documents/{{document_id}}/review"),
             "post",
             "200",
         ),
-        (format!("{application}/resume-document"), "put", "200"),
-        (format!("{candidate}/resume-parses"), "get", "200"),
-        (format!("{candidate}/resume-parses"), "post", "202"),
-        (
-            format!("{candidate}/resume-parses/{{parse_id}}"),
-            "get",
-            "200",
-        ),
         (format!("{unit}/inbound-email"), "post", "201"),
-        (format!("{job}/match-settings"), "get", "200"),
-        (format!("{job}/match-settings"), "put", "200"),
-        (format!("{job}/ranking"), "get", "200"),
-        (format!("{application}/fit"), "get", "200"),
-        (format!("{application}/fit/evaluate"), "post", "202"),
     ] {
-        let operation = &doc["paths"][&path][method];
+        let operation = &served["paths"][&path][method];
         assert!(
             operation["responses"][status].is_object(),
             "{method} {path}"
         );
-        assert_eq!(operation["x-contract-only"], true, "{method} {path}");
-        assert!(served["paths"][&path][method].is_null(), "{method} {path}");
+        assert!(operation["x-contract-only"].is_null(), "{method} {path}");
     }
+}
+
+#[test]
+fn the_shared_schemas_are_published() {
+    let doc = document();
     for schema in [
         "ParsedProfile",
         "FitSummary",
@@ -62,6 +72,64 @@ fn matching_operations_are_documented_without_being_served() {
     ] {
         assert!(doc["components"]["schemas"][schema].is_object(), "{schema}");
     }
+}
+
+/// The property names of a schema and of every schema it refers to.
+fn properties(doc: &Value, schema: &Value, names: &mut BTreeSet<String>) {
+    match schema {
+        Value::Object(members) => {
+            if let Some(reference) = members.get("$ref").and_then(Value::as_str) {
+                let target = reference.trim_start_matches('#');
+                properties(doc, doc.pointer(target).expect(reference), names);
+            }
+            if let Some(Value::Object(fields)) = members.get("properties") {
+                names.extend(fields.keys().cloned());
+            }
+            for member in members.values() {
+                properties(doc, member, names);
+            }
+        }
+        Value::Array(entries) => {
+            for entry in entries {
+                properties(doc, entry, names);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[test]
+fn the_portal_applications_hold_the_members_of_the_spec_and_no_score() {
+    let doc = document();
+    let body = &doc["paths"]["/v1/portal/applications"]["get"]["responses"]["200"];
+    let mut names = BTreeSet::new();
+    properties(&doc, body, &mut names);
+    // An exact list, so no score, tier, subscore, weight or rank can be added unseen (spec §7.10).
+    let expected = [
+        "ai_audit_entry_id",
+        "business_unit_name",
+        "count",
+        "created_at",
+        "criteria",
+        "dimension",
+        "evaluated_at",
+        "evaluation",
+        "human_review",
+        "id",
+        "items",
+        "job",
+        "name",
+        "omitted",
+        "polarity",
+        "quote",
+        "reason",
+        "request_id",
+        "section",
+        "statement",
+        "status",
+        "title",
+    ];
+    assert_eq!(names, expected.map(str::to_owned).into());
 }
 
 /// Every stored name reads as a name of the contract, and writes back unchanged.
@@ -117,7 +185,55 @@ fn a_stored_profile_and_settings_read_as_the_contract_bodies() {
 fn write_bodies_reject_unknown_members() {
     let mut settings = serde_json::to_value(fit::MatchSettings::default()).unwrap();
     settings["candidate_explanation_visible"] = json!(true);
+    assert!(serde_json::from_value::<contract::MatchSettings>(settings.clone()).is_ok());
+    settings["similarity_floor"] = json!(0.1);
     assert!(serde_json::from_value::<contract::MatchSettings>(settings).is_err());
     let review = json!({ "decision": "accept", "application_id": "x" });
     assert!(serde_json::from_value::<contract::ReviewResumeDocument>(review).is_err());
+}
+
+/// What `ats_core::fit` stores is what the public type reads and writes back.
+#[test]
+fn the_stored_explanation_items_have_the_shape_of_the_public_types() {
+    use ats_api::resume_matching_contract::{ExplanationItem, ExplanationStatus};
+    use ats_core::fit;
+
+    let citations = [
+        None,
+        Some(fit::Citation::Resume {
+            page: 1,
+            start: 2,
+            end: 20,
+            quote: "quote".to_owned(),
+        }),
+        Some(fit::Citation::Transcript {
+            start_ms: 1,
+            end_ms: 2,
+            quote: "quote".to_owned(),
+        }),
+    ];
+    for citation in citations {
+        for &dimension in fit::ExplanationDimension::ALL {
+            for &polarity in fit::ExplanationPolarity::ALL {
+                for &evidence in fit::ExplanationEvidence::ALL {
+                    let stored = serde_json::to_value(fit::ExplanationItem {
+                        criterion_id: uuid::Uuid::nil(),
+                        dimension,
+                        polarity,
+                        statement: "statement".to_owned(),
+                        evidence,
+                        citation: citation.clone(),
+                    })
+                    .unwrap();
+                    let public: ExplanationItem = serde_json::from_value(stored.clone()).unwrap();
+                    assert_eq!(serde_json::to_value(public).unwrap(), stored);
+                }
+            }
+        }
+    }
+    for &status in fit::ExplanationStatus::ALL {
+        let public: ExplanationStatus =
+            serde_json::from_value(serde_json::json!(status.as_str())).unwrap();
+        assert_eq!(serde_json::to_value(public).unwrap(), status.as_str());
+    }
 }

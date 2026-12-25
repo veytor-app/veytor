@@ -6,6 +6,7 @@ import { CandidatePortalApi } from "./support/candidates";
 import { testClientAddress, useOwnClientAddress } from "./support/client-address";
 import { translate } from "./support/locale-bundles";
 import { emailedPortalLink, messageCount } from "./support/mailpit";
+import { actOffline } from "./support/offline";
 import { openCandidate } from "./support/open-candidate";
 import { phoneDeliveries } from "./support/phone-delivery";
 import { answerTo, apiUrl, type PortalMe, replacePortalSession, requestPortalLinkOnPage } from "./support/portal";
@@ -151,6 +152,10 @@ test("a phone-only candidate can correct a wrong code and choose their unit", as
   await expect(page.getByTestId("portal-phone-overview")).toBeVisible();
   expect(phone.grant_blocked_reason).toBe("shared_number");
   await expect(page.getByTestId("phone-grant-blocked")).toHaveText(app.t("privacy.phone.sharedNumber"));
+  // Signed in: the help offers no sign-in code.
+  await expect(help.getByRole("heading")).toHaveText(app.t("privacy.phone.otherHelp"));
+  await expect(help.getByRole("listitem")).toHaveText([app.t("privacy.phone.requestHelp")]);
+  await help.screenshot({ path: test.info().outputPath("signed-in-help.png"), animations: "disabled" });
   await expect(page.getByTestId("privacy-candidate-phone")).toHaveText(destination);
   await expect(page.getByTestId("privacy-candidate-email")).toHaveCount(0);
   await expect(page.getByTestId(/^consent-grant-/)).toHaveCount(0);
@@ -166,6 +171,8 @@ test("a phone-only candidate can correct a wrong code and choose their unit", as
   );
   const downloads: string[] = [];
   page.on("download", (file) => downloads.push(file.suggestedFilename()));
+  const fileExport = () => page.getByTestId("phone-file-export").click();
+  await actOffline(page, fileExport, page.getByTestId("phone-file-error"), app.t("errors.notSent"));
   const filing = page.waitForResponse(
     (r) => r.url() === apiUrl(app, "v1/portal/requests") && r.request().method() === "POST",
   );
@@ -366,6 +373,8 @@ for (const scenario of [
       await page.getByTestId("request-via").selectOption("in_person");
       await page.getByTestId("request-identity-checked").click();
       await page.getByTestId("request-phone-checked").click();
+      const attest = () => page.getByTestId("request-check-submit").click();
+      await actOffline(page, attest, page.getByTestId("request-check-error"), app.t("errors.notSent"));
       const checked = page.waitForResponse(
         apiUrl(app, `v1/business-units/${unit}/privacy-requests/${entry.id}/identity-check`),
       );
@@ -548,6 +557,21 @@ for (const scenario of [
       expect(downloads).toEqual([]);
       return;
     }
+    if (scenario === "erasure") {
+      // A lost erasure request stays unconfirmed after an export succeeds and the browser goes offline.
+      const error = page.getByTestId("phone-file-error");
+      app.monitor.expectFailedRequest(url("requests"));
+      await page.route(url("requests"), (route) => route.abort("connectionreset"), { times: 1 });
+      await page.getByTestId("phone-file-erasure").click();
+      await expect(error).toHaveText(app.t("privacy.phone.fileError"));
+      // Answered here, so the journey below still starts with no request.
+      await page.route(url("requests"), (route) => route.fulfill({ status: 201, json: {} }), { times: 1 });
+      await page.getByTestId("phone-file-export").click();
+      await expect(error).toHaveCount(0);
+      await expect(page.getByTestId("phone-file-erasure")).toBeEnabled();
+      const erase = () => page.getByTestId("phone-file-erasure").click();
+      await actOffline(page, erase, error, app.t("privacy.phone.fileError"));
+    }
     const filed = post("requests");
     let filingCount = 0;
     page.on("request", (r) => {
@@ -664,6 +688,24 @@ for (const scenario of [
       await expect(page.getByTestId("privacy-erasure-receipt-id")).toHaveCount(0);
       expect(downloads).toEqual([]);
       return;
+    }
+    if (kind === "erasure") {
+      const endpoint = url(`requests/${request.id}/confirm`);
+      const error = page.getByTestId("privacy-confirm-error");
+      const erase = async () => {
+        await confirm.click();
+        await page.getByTestId("privacy-confirm-erase").click();
+        // A dialog opened again while it closes comes back under its own overlay.
+        await expect(page.getByRole("alertdialog")).toHaveCount(0);
+      };
+      // Offline only once the button is there: the answer to the session read can arrive before the page shows it.
+      await expect(confirm).toBeVisible();
+      await actOffline(page, erase, error, app.t("errors.notSent"));
+      app.monitor.expectFailedRequest(endpoint);
+      await page.route(endpoint, (route) => route.abort("connectionreset"), { times: 1 });
+      await erase();
+      await expect(error).toHaveText(app.t("privacy.erase.unconfirmedDescription"));
+      await actOffline(page, erase, error, app.t("privacy.erase.unconfirmedDescription"));
     }
     const path = `requests/${request.id}/confirm`;
     const submissions: unknown[] = [];

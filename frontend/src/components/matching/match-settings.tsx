@@ -1,0 +1,267 @@
+import { useState } from "react";
+
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+
+import { useTranslation } from "react-i18next";
+
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { WEIGHT_TOTAL } from "@/lib/jobs/weights";
+import {
+  hasActiveComponent,
+  type JobMatchSettings,
+  type MatchSettings,
+  type MatchWeights,
+  matchSettingsKey,
+  normalizeMatchWeights,
+  RECENCY_WINDOW,
+  saveMatchSettings,
+  weightsTotal,
+} from "@/lib/match-ranking";
+import { WEIGHT_KEYS } from "@/lib/matching-fit";
+import { assertOnline, isNotSent } from "@/lib/not-sent";
+import { pipelineKey } from "@/lib/pipeline/api";
+
+const NO_LEVEL = "none";
+
+export function MatchSettingsPanel({
+  unit,
+  job,
+  stored,
+  draft,
+  onDraft,
+  canManage,
+}: {
+  unit: string;
+  job: string;
+  stored: JobMatchSettings;
+  /** The edited weights, or `null` while they are the stored ones. */
+  draft: MatchWeights | null;
+  onDraft: (weights: MatchWeights | null) => void;
+  canManage: boolean;
+}) {
+  const { t, i18n } = useTranslation();
+  const client = useQueryClient();
+  const [recency, setRecency] = useState<string | null>(null);
+  const [level, setLevel] = useState<MatchSettings["seniority_level"] | undefined>(undefined);
+  const weights = draft ?? stored.weights;
+  const total = weightsTotal(weights);
+  const window = Number(recency ?? stored.recency_window_months);
+  const windowValid = Number.isInteger(window) && window >= RECENCY_WINDOW.min && window <= RECENCY_WINDOW.max;
+  const seniority = level === undefined ? stored.seniority_level : level;
+  const active = hasActiveComponent(weights, seniority);
+  // The preview reads the saved level, so a level chosen here shows in the order only once saved.
+  const previewBlocked = active && draft !== null && !hasActiveComponent(weights, stored.seniority_level);
+  const changed = draft !== null || recency !== null || level !== undefined;
+  const save = useMutation({
+    // Offline, a save fails and says so, instead of waiting and being sent later.
+    networkMode: "always",
+    mutationFn: (body: MatchSettings) => {
+      assertOnline();
+      return saveMatchSettings(unit, job, body);
+    },
+    onSuccess: async (saved) => {
+      client.setQueryData<JobMatchSettings>(matchSettingsKey(unit, job), (previous) =>
+        previous ? { ...previous, ...saved } : previous,
+      );
+      // The ranking and the board's cards follow the re-score.
+      await client.invalidateQueries({ queryKey: pipelineKey(unit) });
+      onDraft(null);
+      setRecency(null);
+      setLevel(undefined);
+    },
+  });
+  const decimal = new Intl.NumberFormat(i18n.language, { minimumFractionDigits: 2 });
+
+  return (
+    <section
+      aria-labelledby="match-settings-title"
+      data-testid="match-settings"
+      className="bg-card flex flex-col gap-4 self-start rounded-md border p-4"
+    >
+      <h2 id="match-settings-title" className="font-display text-base font-semibold tracking-tight">
+        {t("jobs.matching.settings.title")}
+      </h2>
+      {canManage ? null : (
+        <p className="text-muted-foreground text-sm" data-testid="match-settings-read-only">
+          {t("jobs.matching.settings.readOnly")}
+        </p>
+      )}
+      {WEIGHT_KEYS.map((key) => (
+        <div key={key} className="flex flex-col gap-1">
+          <div className="flex items-baseline justify-between gap-2">
+            <Label htmlFor={`match-weight-${key}`}>{t(`jobs.matching.components.${key}`)}</Label>
+            <output className="font-mono text-xs tabular-nums" data-testid={`match-weight-${key}-value`}>
+              {weights[key]}
+            </output>
+          </div>
+          <input
+            id={`match-weight-${key}`}
+            type="range"
+            min={0}
+            max={WEIGHT_TOTAL}
+            step={1}
+            value={weights[key]}
+            disabled={!canManage || save.isPending}
+            onChange={(event) => onDraft({ ...weights, [key]: Number(event.target.value) })}
+            className="accent-primary w-full"
+            data-testid={`match-weight-${key}`}
+          />
+        </div>
+      ))}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm" role="status">
+          {t("jobs.matching.settings.total")}{" "}
+          <span className="font-mono text-xs tabular-nums" data-testid="match-weight-total">
+            {total}
+          </span>
+        </p>
+        {canManage ? (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={total === WEIGHT_TOTAL || save.isPending}
+            onClick={() => onDraft(normalizeMatchWeights(weights))}
+            data-testid="match-weight-normalize"
+          >
+            {t("jobs.matching.settings.normalize")}
+          </Button>
+        ) : null}
+      </div>
+      {total !== WEIGHT_TOTAL ? (
+        <p className="text-muted-foreground text-xs" data-testid="match-preview-normalized">
+          {t("jobs.matching.settings.previewNormalized", {
+            weights: WEIGHT_KEYS.map((key) => normalizeMatchWeights(weights)[key]).join(" / "),
+          })}
+        </p>
+      ) : null}
+      {active ? null : (
+        <p role="alert" className="text-destructive text-xs" data-testid="match-no-active-component">
+          {t("jobs.matching.settings.noActiveComponent")}
+        </p>
+      )}
+      {previewBlocked ? (
+        <p role="status" className="text-muted-foreground text-xs" data-testid="match-preview-needs-level">
+          {t("jobs.matching.settings.previewNeedsSavedLevel")}
+        </p>
+      ) : null}
+      <div className="flex flex-col gap-1">
+        <Label htmlFor="match-recency">{t("jobs.matching.settings.recency")}</Label>
+        <Input
+          id="match-recency"
+          type="number"
+          min={RECENCY_WINDOW.min}
+          max={RECENCY_WINDOW.max}
+          value={recency ?? String(stored.recency_window_months)}
+          disabled={!canManage || save.isPending}
+          aria-invalid={!windowValid}
+          onChange={(event) => setRecency(event.target.value)}
+          className="font-mono tabular-nums"
+          data-testid="match-recency"
+        />
+        {windowValid ? null : (
+          <p role="alert" className="text-destructive text-xs" data-testid="match-recency-error">
+            {t("jobs.matching.settings.recencyRange", RECENCY_WINDOW)}
+          </p>
+        )}
+      </div>
+      <div className="flex flex-col gap-1">
+        <Label htmlFor="match-seniority">{t("jobs.matching.settings.seniority")}</Label>
+        <Select
+          value={seniority ?? NO_LEVEL}
+          disabled={!canManage || save.isPending}
+          onValueChange={(value) =>
+            setLevel(stored.seniority_levels.find((entry) => entry.level === value)?.level ?? null)
+          }
+        >
+          <SelectTrigger id="match-seniority" className="w-full" data-testid="match-seniority">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={NO_LEVEL} data-testid="match-seniority-none">
+              {t("jobs.matching.levels.none")}
+            </SelectItem>
+            {stored.seniority_levels.map((entry) => (
+              <SelectItem key={entry.level} value={entry.level} data-testid={`match-seniority-${entry.level}`}>
+                {t(`jobs.matching.levels.${entry.level}`)}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+      {save.isError ? (
+        <p role="alert" className="text-destructive text-sm" data-testid="match-settings-error">
+          {t(isNotSent(save.error) ? "errors.notSent" : "jobs.matching.settings.saveFailed")}
+        </p>
+      ) : null}
+      {save.isSuccess && !changed ? (
+        <p role="status" className="text-muted-foreground text-sm" data-testid="match-settings-saved">
+          {t("jobs.matching.settings.saved")}
+        </p>
+      ) : null}
+      {canManage ? (
+        <div className="flex gap-2">
+          <Button
+            size="sm"
+            disabled={!changed || !active || total !== WEIGHT_TOTAL || !windowValid || save.isPending}
+            onClick={() => save.mutate({ weights, recency_window_months: window, seniority_level: seniority })}
+            data-testid="match-settings-save"
+          >
+            {t("jobs.matching.settings.save")}
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={!changed || save.isPending}
+            onClick={() => {
+              onDraft(null);
+              setRecency(null);
+              setLevel(undefined);
+            }}
+            data-testid="match-settings-reset"
+          >
+            {t("jobs.matching.settings.reset")}
+          </Button>
+        </div>
+      ) : null}
+      <details className="border-t pt-3 text-sm" data-testid="match-score-help">
+        <summary className="cursor-pointer font-medium" data-testid="match-score-help-toggle">
+          {t("jobs.matching.help.title")}
+        </summary>
+        <div className="text-muted-foreground mt-2 flex flex-col gap-2">
+          <p>{t("jobs.matching.help.formula")}</p>
+          <p>{t("jobs.matching.help.recency")}</p>
+          <p>
+            {t("jobs.matching.help.similarity", {
+              floor: decimal.format(stored.similarity.floor),
+              ceiling: decimal.format(stored.similarity.ceiling),
+            })}
+          </p>
+          <p>{t("jobs.matching.help.seniority")}</p>
+          <table className="w-full text-xs" data-testid="match-seniority-table">
+            <thead>
+              <tr className="border-b text-left">
+                <th scope="col" className="py-1 font-medium">
+                  {t("jobs.matching.help.level")}
+                </th>
+                <th scope="col" className="py-1 text-right font-medium">
+                  {t("jobs.matching.help.minYears")}
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {stored.seniority_levels.map((entry) => (
+                <tr key={entry.level} className="border-b last:border-0">
+                  <td className="py-1">{t(`jobs.matching.levels.${entry.level}`)}</td>
+                  <td className="py-1 text-right font-mono tabular-nums">{entry.min_years}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </details>
+    </section>
+  );
+}

@@ -196,6 +196,7 @@ async fn run_case(harness: &Harness, plans: Vec<Plan>, case: usize) {
                 store: None,
                 clock: &ats_core::ai::SystemClock,
                 white_label_rpo: false,
+                share_grant: None,
             },
         )
         .await

@@ -9,7 +9,8 @@ use uuid::Uuid;
 
 use crate::db::DbError;
 use crate::ids::{
-    ApplicationId, BusinessUnitId, CandidateId, JobId, JobOfferId, JobOpeningId, UserId,
+    ApplicationId, BusinessUnitId, CandidateId, JobId, JobOfferId, JobOpeningId, OfferEmailId,
+    UserId,
 };
 use crate::repo::{from_micros, micros, tenant_sql};
 use crate::tenancy::TenantTx;
@@ -253,10 +254,245 @@ const APPLICATION_FOR_SHARE: &str = "\
 SELECT job_id, candidate_id FROM applications
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3 FOR SHARE";
 
+const APPLICATION_FOR_UPDATE: &str = "\
+SELECT id FROM applications
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3 FOR UPDATE";
+
+const APPLICATION_POSITION: &str = "\
+SELECT current_stage_id, revision FROM applications
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3";
+
+const HIRED_STAGE: &str = "\
+SELECT id FROM pipeline_stages
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND job_id = $3
+  AND category = 'hired' AND archived_at IS NULL
+ORDER BY position LIMIT 1";
+
+const BUMP_REVISION: &str = "\
+UPDATE applications SET revision = revision + 1
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3";
+
+const ANSWERS: &str = "\
+SELECT id, status, (extract(epoch FROM answered_at) * 1000000)::bigint AS answered_at,
+       signature_name, signed_letter_sha256, signed_disclosure_sha256, signed_disclosure_pack,
+       signed_disclosure_version, signed_disclosure_locale, host(signature_ip) AS signature_ip,
+       signature_user_agent, decline_reason, decline_note, answered_email_sha256, answer_proof,
+       link_delivery
+FROM job_offers
+WHERE /*tenant*/organization_id = $1 AND id = ANY($2) AND answered_at IS NOT NULL";
+
+const SHARE_GRANT: &str = "\
+SELECT share_grant_id FROM job_offers WHERE /*tenant*/organization_id = $1 AND id = $2";
+
+const GRANT_BOUND_TO: &str = "\
+SELECT EXISTS (SELECT 1 FROM link_share_grants
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
+  AND id = $4 AND binding_sha256 = $5)";
+
+/// The signed snapshot is the offer's own digest, which the request had to name.
+const ACCEPT: &str = "\
+UPDATE job_offers
+SET status = 'accepted', answered_at = timestamptz 'epoch' + $12 * interval '1 microsecond',
+    updated_at = timestamptz 'epoch' + $12 * interval '1 microsecond',
+    signature_name = $3, signed_letter_sha256 = letter_sha256, signed_disclosure_pack = $4,
+    signed_disclosure_version = $5, signed_disclosure_locale = $6,
+    signed_disclosure_sha256 = $7, signature_ip = $8::inet, signature_user_agent = $9,
+    answered_email_sha256 = $10, answer_proof = $11
+WHERE /*tenant*/organization_id = $1 AND id = $2 AND status = 'sent_to_candidate'";
+
+const DECLINE: &str = "\
+UPDATE job_offers
+SET status = 'declined', answered_at = timestamptz 'epoch' + $7 * interval '1 microsecond',
+    updated_at = timestamptz 'epoch' + $7 * interval '1 microsecond',
+    decline_reason = $3, decline_note = $4, answered_email_sha256 = $5, answer_proof = $6
+WHERE /*tenant*/organization_id = $1 AND id = $2 AND status = 'sent_to_candidate'";
+
 const APPLICATION_STAGE: &str = "\
 SELECT s.category FROM applications a
 JOIN pipeline_stages s ON s.organization_id = a.organization_id AND s.id = a.current_stage_id
 WHERE /*tenant*/a.organization_id = $1 AND a.business_unit_id = $2 AND a.id = $3";
+
+/// Locks an application `FOR UPDATE`: the lock of an accept (§7.7).
+pub(super) async fn lock_application_for_update(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    id: ApplicationId,
+) -> Result<(), DbError> {
+    let organization_id = tx.organization_id();
+    sqlx::query(&tenant_sql(APPLICATION_FOR_UPDATE))
+        .bind(organization_id.as_uuid())
+        .bind(unit.as_uuid())
+        .bind(id.as_uuid())
+        .fetch_one(tx.conn())
+        .await?;
+    Ok(())
+}
+
+/// The application's current stage and revision, read under its lock.
+pub(super) async fn application_position(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    id: ApplicationId,
+) -> Result<(Uuid, i64), DbError> {
+    let organization_id = tx.organization_id();
+    Ok(sqlx::query_as(&tenant_sql(APPLICATION_POSITION))
+        .bind(organization_id.as_uuid())
+        .bind(unit.as_uuid())
+        .bind(id.as_uuid())
+        .fetch_one(tx.conn())
+        .await?)
+}
+
+/// The job's `hired` stage.
+pub(super) async fn hired_stage(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    job: JobId,
+) -> Result<Uuid, DbError> {
+    let organization_id = tx.organization_id();
+    Ok(sqlx::query_scalar(&tenant_sql(HIRED_STAGE))
+        .bind(organization_id.as_uuid())
+        .bind(unit.as_uuid())
+        .bind(job.as_uuid())
+        .fetch_one(tx.conn())
+        .await?)
+}
+
+/// Adds 1 to the revision of an application that is already in `hired` (§7.15).
+pub(super) async fn bump_revision(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    id: ApplicationId,
+) -> Result<(), DbError> {
+    let organization_id = tx.organization_id();
+    sqlx::query(&tenant_sql(BUMP_REVISION))
+        .bind(organization_id.as_uuid())
+        .bind(unit.as_uuid())
+        .bind(id.as_uuid())
+        .execute(tx.conn())
+        .await?;
+    Ok(())
+}
+
+/// What an answered offer holds besides [`Row`]. Personal data: no `Debug`.
+#[derive(Clone, sqlx::FromRow)]
+pub(super) struct AnswerRow {
+    pub id: Uuid,
+    pub status: String,
+    pub answered_at: i64,
+    pub signature_name: Option<String>,
+    pub signed_letter_sha256: Option<Vec<u8>>,
+    pub signed_disclosure_sha256: Option<Vec<u8>>,
+    pub signed_disclosure_pack: Option<String>,
+    pub signed_disclosure_version: Option<i32>,
+    pub signed_disclosure_locale: Option<String>,
+    pub signature_ip: Option<String>,
+    pub signature_user_agent: Option<String>,
+    pub decline_reason: Option<String>,
+    pub decline_note: Option<String>,
+    pub answered_email_sha256: Option<String>,
+    pub answer_proof: Option<String>,
+    pub link_delivery: Option<String>,
+}
+
+/// The answers of those of `offers` that have one.
+pub(super) async fn answers(tx: &mut TenantTx, offers: &[Uuid]) -> Result<Vec<AnswerRow>, DbError> {
+    let organization_id = tx.organization_id();
+    Ok(sqlx::query_as(&tenant_sql(ANSWERS))
+        .bind(organization_id.as_uuid())
+        .bind(offers)
+        .fetch_all(tx.conn())
+        .await?)
+}
+
+/// The share grant of the offer's current link version.
+pub(super) async fn share_grant(tx: &mut TenantTx, offer: Uuid) -> Result<Option<Uuid>, DbError> {
+    let organization_id = tx.organization_id();
+    Ok(sqlx::query_scalar(&tenant_sql(SHARE_GRANT))
+        .bind(organization_id.as_uuid())
+        .bind(offer)
+        .fetch_one(tx.conn())
+        .await?)
+}
+
+/// Whether `grant` is a share of `candidate` made under `binding`.
+pub(super) async fn grant_bound_to(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+    grant: Uuid,
+    binding: &str,
+) -> Result<bool, DbError> {
+    let organization_id = tx.organization_id();
+    Ok(sqlx::query_scalar(&tenant_sql(GRANT_BOUND_TO))
+        .bind(organization_id.as_uuid())
+        .bind(unit.as_uuid())
+        .bind(candidate.as_uuid())
+        .bind(grant)
+        .bind(binding)
+        .fetch_one(tx.conn())
+        .await?)
+}
+
+/// The signature evidence of one accept (§7.7).
+pub(super) struct Accepted<'a> {
+    pub offer: Uuid,
+    pub signature_name: &'a str,
+    pub disclosure_pack: &'a str,
+    pub disclosure_version: i32,
+    pub disclosure_locale: &'a str,
+    pub disclosure_sha256: &'a [u8],
+    pub ip: String,
+    pub user_agent: Option<&'a str>,
+    pub provenance: &'a str,
+    pub proof: &'a str,
+    pub at: Timestamp,
+}
+
+/// False when the offer is not `sent_to_candidate` any more.
+pub(super) async fn accept(tx: &mut TenantTx, answer: Accepted<'_>) -> Result<bool, DbError> {
+    let organization_id = tx.organization_id();
+    let done = sqlx::query(&tenant_sql(ACCEPT))
+        .bind(organization_id.as_uuid())
+        .bind(answer.offer)
+        .bind(answer.signature_name)
+        .bind(answer.disclosure_pack)
+        .bind(answer.disclosure_version)
+        .bind(answer.disclosure_locale)
+        .bind(answer.disclosure_sha256)
+        .bind(answer.ip)
+        .bind(answer.user_agent)
+        .bind(answer.provenance)
+        .bind(answer.proof)
+        .bind(micros(answer.at))
+        .execute(tx.conn())
+        .await?;
+    Ok(done.rows_affected() == 1)
+}
+
+pub(super) struct Declined<'a> {
+    pub offer: Uuid,
+    pub reason: &'a str,
+    pub note: Option<&'a str>,
+    pub provenance: &'a str,
+    pub proof: &'a str,
+    pub at: Timestamp,
+}
+
+pub(super) async fn decline(tx: &mut TenantTx, answer: Declined<'_>) -> Result<bool, DbError> {
+    let organization_id = tx.organization_id();
+    let done = sqlx::query(&tenant_sql(DECLINE))
+        .bind(organization_id.as_uuid())
+        .bind(answer.offer)
+        .bind(answer.reason)
+        .bind(answer.note)
+        .bind(answer.provenance)
+        .bind(answer.proof)
+        .bind(micros(answer.at))
+        .execute(tx.conn())
+        .await?;
+    Ok(done.rows_affected() == 1)
+}
 
 /// The job and candidate of an application, which never change, locked `FOR SHARE` on request.
 pub(super) async fn application(
@@ -600,6 +836,32 @@ const SUPERSEDE: &str = "\
 UPDATE offer_approvals
 SET decision = 'superseded', decided_at = timestamptz 'epoch' + $3 * interval '1 microsecond'
 WHERE /*tenant*/organization_id = $1 AND offer_id = $2 AND decision IS NULL";
+
+/// A request belongs to the submission that wrote it: a later one carries a newer
+/// `submitted_at` and writes its own rows.
+const APPROVAL_AWAITED: &str = "\
+SELECT EXISTS (SELECT 1 FROM offer_emails e
+    JOIN job_offers o ON o.organization_id = e.organization_id AND o.id = e.offer_id
+    JOIN offer_approvals a ON a.organization_id = o.organization_id AND a.offer_id = o.id
+        AND a.revision = o.revision
+    WHERE /*tenant*/e.organization_id = $1 AND e.id = $2 AND e.created_at >= o.submitted_at
+      AND a.approver_user_id = $3 AND a.decision IS NULL)";
+
+/// Whether the offer still waits for this approver's decision on the revision the email asks
+/// about.
+pub(super) async fn approval_awaited(
+    tx: &mut TenantTx,
+    email: OfferEmailId,
+    approver: UserId,
+) -> Result<bool, DbError> {
+    let organization_id = tx.organization_id();
+    Ok(sqlx::query_scalar(&tenant_sql(APPROVAL_AWAITED))
+        .bind(organization_id.as_uuid())
+        .bind(email.as_uuid())
+        .bind(approver.as_uuid())
+        .fetch_one(tx.conn())
+        .await?)
+}
 
 pub(super) async fn approvals(
     tx: &mut TenantTx,

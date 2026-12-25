@@ -11,6 +11,7 @@ use ats_core::ids::{ApplicationId, CandidateDocumentId, CandidateId, JobId};
 use ats_core::privacy::audit::{AuditEvent, NewAuditEntry, Subject, TraceId};
 use ats_core::repo;
 use ats_core::repo::candidates::KeySet;
+use ats_core::resumes::staff as resumes;
 use ats_core::tenancy::TenantTx;
 use axum::extract::{Path, State};
 use axum::response::IntoResponse;
@@ -27,9 +28,10 @@ use crate::fast_apply_contract::{
     ApplicationDuplicateHint, ApplicationIntake, ApplicationIntakeSubmission, ApplicationReferral,
     ApplicationReferrer, CandidateDocumentDownload, CandidateDocumentItem, CandidateDocumentList,
     ConfirmationEmailUsage, IntakeKnockout, IntakeSubmittedContact, JobIntakeDrop, JobIntakeDrops,
-    UpdateConfirmationEmails,
+    RequestedJobReference, UpdateConfirmationEmails,
 };
 use crate::request_id::RequestId;
+use crate::resume_matching_contract::SenderAuthentication;
 use crate::routes::auth::trace_id;
 use crate::routes::files::StorageNotConfigured;
 use crate::routes::masking::PersonMasker;
@@ -194,7 +196,7 @@ pub async fn get_job_intake_drops(
     }))
 }
 
-fn masker<'a>(state: &'a AppState, scope: &'a BusinessUnitScope) -> PersonMasker<'a> {
+pub(crate) fn masker<'a>(state: &'a AppState, scope: &'a BusinessUnitScope) -> PersonMasker<'a> {
     PersonMasker {
         masker: state.extensions.pii_masker.as_ref(),
         viewer: scope.ctx.viewer(),
@@ -204,7 +206,7 @@ fn masker<'a>(state: &'a AppState, scope: &'a BusinessUnitScope) -> PersonMasker
 
 /// A document holds everything about its person, so only a viewer who sees their contact
 /// details sees its name or opens it.
-fn sees_documents(masker: &PersonMasker<'_>) -> bool {
+pub(crate) fn sees_documents(masker: &PersonMasker<'_>) -> bool {
     masker.reveals(PiiField::Email) && masker.reveals(PiiField::Phone)
 }
 
@@ -222,6 +224,52 @@ async fn candidate(
         .ctx
         .require_in(scope.business_unit.id, UnitPermission::CandidatesRead)?;
     Ok(candidate)
+}
+
+/// Whether the caller may read the job a mailed-in document asks for.
+pub(crate) fn reads_jobs(scope: &BusinessUnitScope) -> bool {
+    scope
+        .ctx
+        .require_in(scope.business_unit.id, UnitPermission::JobsRead)
+        .is_ok()
+}
+
+/// A document as the viewer sees it. `can_download` answers as the download route does.
+pub(crate) fn document_item(
+    document: resumes::Document,
+    named: bool,
+    reads_jobs: bool,
+) -> Result<CandidateDocumentItem, ApiError> {
+    Ok(CandidateDocumentItem {
+        id: document.id.as_uuid(),
+        kind: decode(json!(document.kind.as_str()))?,
+        content_kind: decode(json!(document.content_kind.as_str()))?,
+        size_bytes: u64::try_from(document.size_bytes)
+            .map_err(|_| ApiError::internal("invalid document size"))?,
+        file_name: document.file_name.filter(|_| named),
+        can_download: named,
+        application_id: document.application_id,
+        submission_id: document.submission_id,
+        channel: decode(json!(document.channel.as_str()))?,
+        review_status: decode(json!(document.review_status.as_str()))?,
+        sender_authentication: document
+            .sender_authentication
+            .as_deref()
+            .map(json_column::<SenderAuthentication>)
+            .transpose()?
+            .map(|sender| SenderAuthentication {
+                header_from_domain: sender.header_from_domain.filter(|_| named),
+                ..sender
+            }),
+        posted_by: document.posted_by.as_deref().map(json_column).transpose()?,
+        requested_job: document.requested_job.filter(|_| reads_jobs).map(|job| {
+            RequestedJobReference {
+                id: job.id,
+                title: job.title,
+            }
+        }),
+        created_at: document.created_at.to_string(),
+    })
 }
 
 /// A candidate's documents, newest first.
@@ -245,24 +293,12 @@ pub async fn list_candidate_documents(
 ) -> Result<impl IntoResponse, ApiError> {
     let mut tx = scope.ctx.tenant_read_snapshot().await?;
     let candidate = candidate(&mut tx, &scope, &raw_candidate).await?;
-    let documents = staff::documents(&mut tx, scope.business_unit.id, candidate.id).await?;
+    let documents = resumes::documents(&mut tx, scope.business_unit.id, candidate.id).await?;
     tx.commit().await?;
     let named = sees_documents(&masker(&state, &scope));
     let items = documents
         .into_iter()
-        .map(|document| {
-            Ok(CandidateDocumentItem {
-                id: document.id.as_uuid(),
-                kind: decode(json!(document.kind.as_str()))?,
-                content_kind: decode(json!(document.content_kind.as_str()))?,
-                size_bytes: u64::try_from(document.size_bytes)
-                    .map_err(|_| ApiError::internal("invalid document size"))?,
-                file_name: document.file_name.filter(|_| named),
-                application_id: document.application_id,
-                submission_id: document.submission_id,
-                created_at: document.created_at.to_string(),
-            })
-        })
+        .map(|document| document_item(document, named, reads_jobs(&scope)))
         .collect::<Result<_, ApiError>>()?;
     Ok(no_store(CandidateDocumentList { items }))
 }
@@ -493,4 +529,38 @@ pub(crate) async fn application_intake(
         knockout_flagged: intake.knockout_flagged,
         submissions,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ats_core::fast_apply::{DocumentContentKind, DocumentKind};
+    use ats_core::ids::CandidateDocumentId;
+    use ats_core::resumes::{DocumentChannel, ReviewStatus};
+
+    #[test]
+    fn the_requested_job_needs_the_permission_to_read_jobs() {
+        let document = || resumes::Document {
+            id: CandidateDocumentId::from_uuid(Uuid::nil()),
+            kind: DocumentKind::Resume,
+            content_kind: DocumentContentKind::Pdf,
+            size_bytes: 1,
+            file_name: None,
+            application_id: None,
+            submission_id: None,
+            channel: DocumentChannel::InboundEmail,
+            review_status: ReviewStatus::PendingReview,
+            sender_authentication: None,
+            posted_by: None,
+            requested_job: Some(resumes::RequestedJob {
+                id: Uuid::nil(),
+                title: "Engineer".into(),
+            }),
+            created_at: jiff::Timestamp::UNIX_EPOCH,
+        };
+        let readable = document_item(document(), true, true).unwrap();
+        assert!(readable.requested_job.is_some());
+        let unreadable = document_item(document(), true, false).unwrap();
+        assert!(unreadable.requested_job.is_none());
+    }
 }

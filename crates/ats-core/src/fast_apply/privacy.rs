@@ -44,6 +44,22 @@ LEFT JOIN candidate_documents d ON d.organization_id = s.organization_id AND d.i
 WHERE /*tenant*/s.organization_id = $1 AND s.business_unit_id = $2 AND s.candidate_id = $3
 ORDER BY s.created_at, s.id";
 
+/// The files no submission sent: a staff member or an API key uploaded them.
+const UPLOADS: &str = "\
+SELECT d.object_key, d.size_bytes, d.kind AS document_kind
+FROM candidate_documents d
+WHERE /*tenant*/d.organization_id = $1 AND d.business_unit_id = $2 AND d.candidate_id = $3
+  AND d.channel IN ('staff_upload', 'api_upload')
+ORDER BY d.created_at, d.id";
+
+/// The files that came by email, each with the address it came under.
+const MAILED: &str = "\
+SELECT d.object_key, d.size_bytes, d.kind AS document_kind, d.sender_key_digest
+FROM candidate_documents d
+WHERE /*tenant*/d.organization_id = $1 AND d.business_unit_id = $2 AND d.candidate_id = $3
+  AND d.channel = 'inbound_email'
+ORDER BY d.created_at, d.id";
+
 const UNCONFIRMED_BY_EMAIL: &str = "SELECT id FROM application_submissions
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND confirmed_at IS NULL
   AND contact_key_kind = 'email' AND contact_key_digest = $3
@@ -135,19 +151,62 @@ async fn export(
             }));
         }
     }
-    let omitted = if omitted == 0 {
-        json!([])
-    } else {
-        json!([{
-            "section": "application_submissions",
-            "count": omitted,
+    let uploads = sqlx::query(&tenant_sql(UPLOADS))
+        .bind(tx.organization_id().as_uuid())
+        .bind(candidate.business_unit_id.as_uuid())
+        .bind(candidate.candidate_id.as_uuid())
+        .fetch_all(tx.conn())
+        .await?;
+    for row in &uploads {
+        files.push(json!({
+            "kind": row.try_get::<String, _>("document_kind")?,
+            "size_bytes": row.try_get::<i64, _>("size_bytes")?,
+            "submission_confirmed_at": Value::Null,
+            // Replaced by a signed URL once every provider has answered.
+            "object_key": row.try_get::<String, _>("object_key")?,
+        }));
+    }
+    let mailed = sqlx::query(&tenant_sql(MAILED))
+        .bind(tx.organization_id().as_uuid())
+        .bind(candidate.business_unit_id.as_uuid())
+        .bind(candidate.candidate_id.as_uuid())
+        .fetch_all(tx.conn())
+        .await?;
+    let mut withheld = 0_u64;
+    for row in &mailed {
+        // Decided for each row by its own address, before its object is ever signed, also when
+        // another row holds the same object.
+        let digest: Vec<u8> = row.try_get("sender_key_digest")?;
+        if !current.email.is_some_and(|held| held[..] == digest[..]) {
+            withheld += 1;
+            continue;
+        }
+        files.push(json!({
+            "kind": row.try_get::<String, _>("document_kind")?,
+            "size_bytes": row.try_get::<i64, _>("size_bytes")?,
+            "submission_confirmed_at": Value::Null,
+            // Replaced by a signed URL once every provider has answered.
+            "object_key": row.try_get::<String, _>("object_key")?,
+        }));
+    }
+    let omitted: Vec<Value> = [
+        ("application_submissions", omitted),
+        ("candidate_documents", withheld),
+    ]
+    .into_iter()
+    .filter(|(_, count)| *count > 0)
+    .map(|(section, count)| {
+        json!({
+            "section": section,
+            "count": count,
             "reason": "confirmed_under_previous_address",
-        }])
-    };
+        })
+    })
+    .collect();
     Ok(ExportSection::from_iter([
         ("application_submissions".into(), json!(submissions)),
         ("files".into(), json!(files)),
-        ("omitted".into(), omitted),
+        ("omitted".into(), Value::Array(omitted)),
     ]))
 }
 

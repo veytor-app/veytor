@@ -8,6 +8,7 @@ import {
   createReviewRequest,
   currentPortalMe,
   EXPORT_FALLBACK_FILE_NAME,
+  endPortalSession,
   eraseMyData,
   exportFileName,
   fetchOlderEvaluations,
@@ -20,6 +21,7 @@ import {
   isRetryablePortalFailure,
   lastPortalMe,
   newIdempotencyKey,
+  PORTAL_APPLICATIONS_QUERY_KEY,
   PORTAL_ME_QUERY_KEY,
   type PortalMe,
   PortalSessionReplaced,
@@ -212,6 +214,9 @@ describe("email-link confirmation", () => {
     screenings: [],
     application_submissions: [{ reference: "A1B2C3" }],
     resume_parses: [{ status: "awaiting_consent" }],
+    inbound_email_receipts: [],
+    application_fit_evaluations: [{ score_100: 70 }],
+    fit_explanations: [{ downgraded_count: 0 }],
     status: "partial",
     omitted: [{ section: "application_submissions", count: 1, reason: "confirmed_under_previous_address" }],
   };
@@ -321,4 +326,22 @@ describe("older AI evaluations", () => {
       PortalSessionReplaced,
     );
   });
+});
+
+it("drops the applications list at the end of a session, without reading it again", async () => {
+  const client = new QueryClient();
+  const queryKey = [...PORTAL_APPLICATIONS_QUERY_KEY, "shown"];
+  let reads = 0;
+  const observer = new QueryObserver(client, { queryKey, queryFn: () => Promise.resolve(++reads) });
+  const unsubscribe = observer.subscribe(() => {});
+  try {
+    await client.refetchQueries({ queryKey });
+    const before = reads;
+    endPortalSession(client);
+    expect(reads).toBe(before);
+    expect(client.getQueryData(queryKey)).toBeUndefined();
+  } finally {
+    unsubscribe();
+    client.clear();
+  }
 });

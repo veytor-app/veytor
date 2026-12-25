@@ -281,8 +281,14 @@ pub struct PipelineApplicationCard {
     #[schema(format = DateTime)]
     pub created_at: String,
     pub scorecards: PipelineScorecardCounts,
+    /// The match score. A score never reorders the board.
+    pub fit: crate::resume_matching_contract::FitSummary,
     pub unconfirmed: bool,
     pub confirmed_after_move: bool,
+    /// The resume document of the application has an authenticity warning.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub authenticity_warning: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
@@ -415,6 +421,13 @@ pub struct PipelineApplication {
     #[serde(default)]
     #[schema(required = true)]
     pub intake: Option<crate::fast_apply_contract::ApplicationIntake>,
+    /// Where the application came from, also without submissions.
+    pub source: crate::fast_apply_contract::ApplicationSource,
+    /// The resume document in effect: the selected one while it is eligible, else the newest
+    /// eligible one. Null when the application has none.
+    #[serde(default)]
+    #[schema(required = true, value_type = Option<String>, format = "uuid")]
+    pub resume_document_id: Option<Uuid>,
     /// From the candidate to the job, in the business unit's distance unit. Null for a remote
     /// job, a missing or unknown postal code, or when masked for the caller (listed in
     /// `masked_fields`). It is shown, never scored.

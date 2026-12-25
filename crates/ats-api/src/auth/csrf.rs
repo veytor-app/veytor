@@ -9,7 +9,8 @@
 //! Veytor cookie. A mere Bearer header, a key that does not authenticate, a valid key on
 //! a public route, and a key with a session or portal cookie all still need the `Origin`:
 //! principal resolution (step 1) writes nothing, and its outcome only decides whether
-//! this exemption applies. The resolved principal is kept in the request's extensions, so
+//! this exemption applies. A lookup that fails decides nothing: its own error (`503`) is the
+//! answer, whatever the `Origin`. The resolved principal is kept in the request's extensions, so
 //! the handler's `AuthContext` does not look it up again — and records its use only after
 //! this check has passed.
 //!
@@ -45,7 +46,31 @@ use crate::error::ApiError;
 /// Unsafe operations whose route accepts an API key as its principal (§7.1): every route
 /// that authenticates a session or a key through `AuthContext`, `BusinessUnitScope`, or
 /// `DeferredSession`. `(method, matched path)` pairs, as served.
-const KEY_ROUTES: [(&str, &str); 92] = [
+const KEY_ROUTES: [(&str, &str); 99] = [
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/inbound-email",
+    ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents/{document_id}/review",
+    ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/applications/{application_id}/fit/evaluate",
+    ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents",
+    ),
+    (
+        "PUT",
+        "/v1/business-units/{business_unit_id}/applications/{application_id}/resume-document",
+    ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/resume-parses",
+    ),
     (
         "POST",
         "/v1/business-units/{business_unit_id}/applications/{application_id}/offers",
@@ -209,6 +234,10 @@ const KEY_ROUTES: [(&str, &str); 92] = [
     ),
     (
         "PUT",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/match-settings",
+    ),
+    (
+        "PUT",
         "/v1/business-units/{business_unit_id}/jobs/{job_id}/screening-questions",
     ),
     (
@@ -301,8 +330,10 @@ const KEY_ROUTES: [(&str, &str); 92] = [
 /// session cookie and invitation acceptance (they refuse one with `401` after this
 /// check), and every privacy portal route (a portal request is never authenticated by a
 /// key). Their unsafe methods always need the public `Origin`.
-const NON_KEY_ROUTES: [(&str, &str); 23] = [
+const NON_KEY_ROUTES: [(&str, &str); 25] = [
     ("POST", "/v1/webhooks/messaging/whatsapp_cloud/{account_id}"),
+    ("POST", "/v1/offers/current/accept"),
+    ("POST", "/v1/offers/current/decline"),
     (
         "POST",
         "/v1/public/organizations/{organization_slug}/application-codes",
@@ -357,7 +388,8 @@ fn accepts_api_key(method: &str, path: &str) -> bool {
 /// Rejects an unsafe request that no Bearer key authenticates and whose `Origin` is not
 /// `PUBLIC_ORIGIN` (§7.1 steps 1–2). A malformed `Authorization` header answers `401`
 /// only after the `Origin` check has passed; with a missing or foreign `Origin` the
-/// answer is `403 csrf-rejected`, whatever the header holds.
+/// answer is `403 csrf-rejected`, except that a well-formed API key whose lookup fails is
+/// answered `503`, because the key may be valid.
 pub async fn require_origin(
     State(state): State<AppState>,
     mut request: Request,
@@ -371,24 +403,24 @@ pub async fn require_origin(
         return require_mcp_origin(state, request, next).await;
     }
     if unsafe_method && serves(&request) && !exempt_from_origin(&request) {
-        let key = if matched_path(&request)
+        let lookup = if matched_path(&request)
             .is_some_and(|path| accepts_api_key(request.method().as_str(), path))
         {
             resolve_bearer(request.headers(), &state).await
         } else {
             Ok(None)
         };
-        if !matches!(key, Ok(Some(_)))
-            && !origin_matches(request.headers(), state.auth.public_origin.as_deref())
+        // A lookup that failed says nothing about the key: answer its error (a retryable 503)
+        // instead of treating the request as one without a key. Nothing has run or been written.
+        let key = match lookup {
+            Ok(key) => key,
+            Err(err) => return err.into_response(),
+        };
+        if key.is_none() && !origin_matches(request.headers(), state.auth.public_origin.as_deref())
         {
             return ApiError::CsrfRejected.into_response();
         }
-        match key {
-            Ok(key) => {
-                request.extensions_mut().insert(ResolvedBearer(key));
-            }
-            Err(err) => return err.into_response(),
-        }
+        request.extensions_mut().insert(ResolvedBearer(key));
     }
     next.run(request).await
 }

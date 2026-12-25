@@ -10,6 +10,8 @@ import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
+import { isCandidateWriteOutcomeUnknown } from "@/lib/candidates";
+import { onlineWrites } from "@/lib/not-sent";
 import { getIdentityEpoch } from "@/lib/session";
 import {
   deleteWebhookEndpoint,
@@ -107,13 +109,16 @@ function EndpointRow({
   const queryClient = useQueryClient();
   const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
   const [showLog, setShowLog] = useState(false);
+  // One memory per action: a test that succeeds says nothing about a lost switch.
+  const [toggleWrite] = useState(() => onlineWrites(isCandidateWriteOutcomeUnknown));
+  const [testWrite] = useState(() => onlineWrites(isCandidateWriteOutcomeUnknown));
   // Offline, fail at once: a paused write would be sent on reconnect, even after the page was left.
   const toggle = useMutation({
-    mutationFn: (enabled: boolean) => updateWebhookEndpoint(queryClient, endpoint.id, { enabled }),
+    mutationFn: (enabled: boolean) => toggleWrite(() => updateWebhookEndpoint(queryClient, endpoint.id, { enabled })),
     networkMode: "always",
   });
   const test = useMutation({
-    mutationFn: () => sendWebhookTest(queryClient, endpoint.id),
+    mutationFn: () => testWrite(() => sendWebhookTest(queryClient, endpoint.id)),
     onSuccess: () => setShowLog(true),
     networkMode: "always",
   });
@@ -152,7 +157,11 @@ function EndpointRow({
           <Switch
             checked={endpoint.enabled}
             disabled={toggle.isPending}
-            onCheckedChange={(enabled) => toggle.mutate(enabled)}
+            onCheckedChange={(enabled) => {
+              // A send still in flight keeps its pending state; only an old error is cleared.
+              if (test.isError) test.reset();
+              toggle.mutate(enabled);
+            }}
             aria-label={t("settings.webhooks.enabledLabel", { url: endpoint.url })}
             data-testid="webhook-enabled"
           />
@@ -164,7 +173,10 @@ function EndpointRow({
           variant="outline"
           size="sm"
           disabled={test.isPending}
-          onClick={() => test.mutate()}
+          onClick={() => {
+            if (toggle.isError) toggle.reset();
+            test.mutate();
+          }}
           data-testid="webhook-test"
         >
           <Send size={16} strokeWidth={1.75} aria-hidden="true" />

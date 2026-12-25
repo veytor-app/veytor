@@ -13,8 +13,11 @@ use ats_core::auth::bootstrap::{BootstrapInput, bootstrap};
 use ats_core::auth::password::Argon2Passwords;
 use ats_core::privacy::jobs as privacy;
 use ats_core::queue::{
-    MessageDeliveryInput, PARSE_RESUME_QUEUE, PURGE_AI_DERIVED_QUEUE, ParseResumeInput,
-    PurgeAiDerivedInput, ScreeningTurnInput, StageEntryInput,
+    EVALUATE_FIT_QUEUE, EvaluateFitInput, MessageDeliveryInput, OfferEmailInput,
+    PARSE_RESUME_QUEUE, PURGE_AI_DERIVED_QUEUE, ParseResumeInput, PurgeAiDerivedInput,
+    RECOVER_RESCORE_QUEUE, RECOVER_RESUMES_QUEUE, REEVALUATE_FIT_QUEUE, RESCORE_APPLICATION_QUEUE,
+    RESCORE_JOB_QUEUE, RESCORE_ORGANIZATION_QUEUE, RecoverResumesInput, ReevaluateFitInput,
+    RescoreJobInput, RescoreOrganizationInput, ScreeningTurnInput, StageEntryInput,
 };
 use ats_core::secret::Secret;
 use ats_core::testing::{self, TestDatabase};
@@ -76,6 +79,13 @@ fn queue_inputs() -> BTreeMap<&'static str, Value> {
             })),
         ),
         (
+            ats_workers::offers::EMAIL_JOB,
+            value(serde_json::to_value(OfferEmailInput {
+                organization_id: org,
+                email_id: id,
+            })),
+        ),
+        (
             PARSE_RESUME_QUEUE,
             value(serde_json::to_value(ParseResumeInput {
                 organization_id: org,
@@ -90,6 +100,65 @@ fn queue_inputs() -> BTreeMap<&'static str, Value> {
                 organization_id: org,
                 business_unit_id: id,
                 candidate_id: id,
+            })),
+        ),
+        (
+            EVALUATE_FIT_QUEUE,
+            value(serde_json::to_value(EvaluateFitInput {
+                organization_id: org,
+                business_unit_id: id,
+                application_id: id,
+            })),
+        ),
+        (
+            REEVALUATE_FIT_QUEUE,
+            value(serde_json::to_value(ReevaluateFitInput {
+                organization_id: org,
+                business_unit_id: id,
+                job_id: id,
+            })),
+        ),
+        (
+            RESCORE_JOB_QUEUE,
+            value(serde_json::to_value(RescoreJobInput {
+                organization_id: org,
+                business_unit_id: id,
+                job_id: id,
+                calibration_version: 1,
+                match_settings_version: 1,
+            })),
+        ),
+        (
+            RECOVER_RESCORE_QUEUE,
+            value(serde_json::to_value(RescoreJobInput {
+                organization_id: org,
+                business_unit_id: id,
+                job_id: id,
+                calibration_version: 1,
+                match_settings_version: 1,
+            })),
+        ),
+        (
+            RESCORE_APPLICATION_QUEUE,
+            value(serde_json::to_value(EvaluateFitInput {
+                organization_id: org,
+                business_unit_id: id,
+                application_id: id,
+            })),
+        ),
+        // The target, when a stored change sets one, is a digest of the configuration.
+        (
+            RESCORE_ORGANIZATION_QUEUE,
+            value(serde_json::to_value(RescoreOrganizationInput {
+                organization_id: org,
+                target: None,
+            })),
+        ),
+        (
+            RECOVER_RESUMES_QUEUE,
+            value(serde_json::to_value(RecoverResumesInput {
+                organization_id: Some(org),
+                after_candidate_id: Some(id),
             })),
         ),
         (
@@ -133,6 +202,7 @@ fn queue_inputs() -> BTreeMap<&'static str, Value> {
         ats_workers::PURGE_RATE_WINDOWS_JOB,
         ats_workers::PIPELINE_EVENTS_SWEEP_JOB,
         ats_workers::PIPELINE_COUNTS_FOLD_JOB,
+        ats_workers::RECORD_ADDRESSES_JOB,
         privacy::RETENTION_SWEEP_JOB,
         privacy::ENQUEUE_DUE_DELETIONS_JOB,
         ats_workers::screening::EXPIRE_SWEEP_JOB,
@@ -141,6 +211,9 @@ fn queue_inputs() -> BTreeMap<&'static str, Value> {
         ats_workers::webhooks::RECOVERY_JOB,
         ats_workers::webhooks::RETENTION_JOB,
         "pipeline.stage_entry_recovery",
+        ats_workers::offers::RECOVERY_JOB,
+        "fit.reconcile_rescore_runs",
+        "fit.reconcile_embedding_digests",
     ] {
         inputs.insert(queue, empty());
     }
@@ -226,6 +299,7 @@ async fn serve_runs_the_job_workers_with_the_documented_two_role_grants() {
         "DATABASE_URL" => Some(api.url(&test_db)),
         "IDENTITY_DIGEST_KEY" => Some(testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
         "PIPELINE_CURSOR_KEY" => Some(testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
+        "OFFER_LINK_KEY" => Some(testing::TEST_OFFER_LINK_KEY.to_owned()),
         "VEYTOR_MIGRATE_ON_START" => Some("false".to_owned()),
         "PUBLIC_ORIGIN" => Some(ORIGIN.to_owned()),
         "EMAIL_BACKEND" => Some("smtp".to_owned()),

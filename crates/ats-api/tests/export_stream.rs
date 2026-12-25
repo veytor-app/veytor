@@ -603,6 +603,7 @@ impl World {
                 store: None,
                 clock: self.app.clock.as_ref(),
                 white_label_rpo: false,
+                share_grant: None,
             },
         )
         .await
@@ -625,6 +626,7 @@ impl World {
                 store: None,
                 clock: self.app.clock.as_ref(),
                 white_label_rpo: false,
+                share_grant: None,
             },
         )
         .await
@@ -657,6 +659,7 @@ impl World {
             store: None,
             clock: self.app.clock.as_ref(),
             white_label_rpo: false,
+            share_grant: None,
         };
         let mut tx = testing::tenant_tx(&self.app.pool, self.org.id).await;
         let pid = testing::backend_pid(&mut tx).await;

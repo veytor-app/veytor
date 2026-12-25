@@ -11,6 +11,8 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { isApiError } from "@/lib/api-client";
+import { isCandidateWriteOutcomeUnknown } from "@/lib/candidates";
+import { onlineWrites } from "@/lib/not-sent";
 import { fieldErrorKey, serverFieldErrors } from "@/lib/server-errors";
 import { getIdentityEpoch, subscribeIdentityEpoch } from "@/lib/session";
 import {
@@ -168,19 +170,21 @@ function EndpointForm({
   const [secret, setSecret] = useState<string | null>(null);
   const sameIdentity = useCloseOnIdentityChange(onDone);
 
+  const [write] = useState(() => onlineWrites(isCandidateWriteOutcomeUnknown));
   const mutation = useMutation({
-    mutationFn: async () => {
-      const body = { url: url.trim(), description: description.trim() || null, events };
-      if (endpoint) {
-        await updateWebhookEndpoint(queryClient, endpoint.id, body);
-        return;
-      }
-      await createWebhookEndpoint(queryClient, body, (value) => {
-        if (sameIdentity()) {
-          setSecret(value);
+    mutationFn: () =>
+      write(async () => {
+        const body = { url: url.trim(), description: description.trim() || null, events };
+        if (endpoint) {
+          await updateWebhookEndpoint(queryClient, endpoint.id, body);
+          return;
         }
-      });
-    },
+        await createWebhookEndpoint(queryClient, body, (value) => {
+          if (sameIdentity()) {
+            setSecret(value);
+          }
+        });
+      }),
     gcTime: 0,
     // Offline, fail at once: a paused write would be sent on reconnect, after the dialog closed.
     networkMode: "always",

@@ -8,10 +8,13 @@
 pub mod authenticity;
 pub mod fixtures;
 pub mod hooks;
+pub mod inbound;
 pub mod job;
 pub mod location;
 pub(crate) mod privacy;
 pub mod profile;
+mod recover;
+pub mod staff;
 
 use serde::{Deserialize, Serialize};
 
@@ -19,6 +22,8 @@ use crate::fast_apply::stored_names;
 
 /// The gateway purpose of the call that reads a profile from a resume's text.
 pub const PURPOSE_EXTRACT: &str = "resume.extract";
+/// The gateway purpose of the call that transcribes a photo of a resume.
+pub const PURPOSE_OCR: &str = "resume.ocr";
 
 stored_names! {
     /// `resume_parses.status` (§5.1).
@@ -116,6 +121,24 @@ pub struct AuthenticityWarning {
     pub limits: Vec<HiddenTextLimit>,
 }
 
+/// A text of a profile holds no control character: PostgreSQL refuses a NUL in `jsonb`, and no
+/// member needs the rest. An answer with one does not decode, so the repair attempt applies.
+fn printable<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    let text = String::deserialize(deserializer)?;
+    if text.chars().any(char::is_control) {
+        return Err(serde::de::Error::custom("a text holds a control character"));
+    }
+    Ok(text)
+}
+
+fn printable_or_none<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    #[derive(Deserialize)]
+    struct Printable(#[serde(deserialize_with = "printable")] String);
+    Ok(Option::<Printable>::deserialize(deserializer)?.map(|text| text.0))
+}
+
 /// `resume_parses.parsed_profile_json` (§6.4). Candidate PII.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -134,19 +157,20 @@ pub struct ParsedProfile {
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProfileLocation {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "printable_or_none")]
     pub country_code: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "printable_or_none")]
     pub postal_code: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "printable_or_none")]
     pub city: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProfilePosition {
+    #[serde(deserialize_with = "printable")]
     pub title: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "printable_or_none")]
     pub employer: Option<String>,
     /// A month, `YYYY-MM`.
     pub start: String,
@@ -158,6 +182,7 @@ pub struct ProfilePosition {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProfileSkill {
+    #[serde(deserialize_with = "printable")]
     pub name: String,
     #[serde(default)]
     pub windows: Vec<SkillWindow>,
@@ -174,7 +199,8 @@ pub struct SkillWindow {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProfileLanguage {
+    #[serde(deserialize_with = "printable")]
     pub language: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "printable_or_none")]
     pub level: Option<String>,
 }
