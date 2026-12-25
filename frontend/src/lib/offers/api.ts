@@ -1,6 +1,6 @@
 import { infiniteQueryOptions, type QueryClient, queryOptions } from "@tanstack/react-query";
 
-import { apiClient } from "@/lib/api-client";
+import { apiClient, isApiError } from "@/lib/api-client";
 import type { components } from "@/lib/api-types.gen";
 import { backgroundHeaders, liveReads } from "@/lib/background-reads";
 
@@ -33,12 +33,22 @@ export function applicationOffersQuery(unit: string, application: string) {
   return queryOptions({
     ...liveReads,
     queryKey: [...OFFERS_QUERY_KEY, unit, "application", application],
-    queryFn: (context) =>
-      apiClient.GET("/v1/business-units/{business_unit_id}/applications/{application_id}/offers", {
-        params: { path: { business_unit_id: unit, application_id: application } },
-        signal: context.signal,
-        ...backgroundHeaders(context),
-      }),
+    queryFn: async (context) => {
+      const { signal, client, queryKey } = context;
+      try {
+        return await apiClient.GET("/v1/business-units/{business_unit_id}/applications/{application_id}/offers", {
+          params: { path: { business_unit_id: unit, application_id: application } },
+          signal,
+          ...backgroundHeaders(context),
+        });
+      } catch (error) {
+        // A refusal drops what was read before, so that a later failure cannot put it back on screen.
+        if (isApiError(error) && [401, 403, 404].includes(error.status)) {
+          client.getQueryCache().find({ queryKey, exact: true })?.setState({ data: undefined });
+        }
+        throw error;
+      }
+    },
   });
 }
 
@@ -109,11 +119,15 @@ export function updateOffer(unit: string, offer: string, body: OfferFields) {
 }
 
 export type OfferAction =
-  | { action: "submit" | "recall" | "reopen" | "withdraw" }
+  | { action: "submit" | "recall" | "reopen" | "withdraw" | "send" | "resend" | "share" }
   | { action: "approve"; recipientTag: string }
   | { action: "reject"; comment: string };
 
-export function runOfferAction(unit: string, offer: Offer, request: OfferAction) {
+export function runOfferAction(
+  unit: string,
+  offer: Offer,
+  request: OfferAction,
+): Promise<Offer | Schema["SharedOffer"]> {
   const params = { path: { business_unit_id: unit, offer_id: offer.id } };
   switch (request.action) {
     case "approve":
@@ -126,6 +140,15 @@ export function runOfferAction(unit: string, offer: Offer, request: OfferAction)
         params,
         body: { revision: offer.revision, comment: request.comment },
       });
+    case "send":
+    case "resend":
+      return apiClient.POST(`/v1/business-units/{business_unit_id}/offers/{offer_id}/${request.action}`, {
+        params,
+        body: {},
+      });
+    case "share":
+      // The plain share only: it never names a `contact` (spec §7.6, no phone-bound dispatch in v1).
+      return apiClient.POST("/v1/business-units/{business_unit_id}/offers/{offer_id}/share", { params, body: {} });
     default:
       return apiClient.POST(`/v1/business-units/{business_unit_id}/offers/{offer_id}/${request.action}`, { params });
   }

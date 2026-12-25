@@ -478,6 +478,8 @@ const exportMembers = {
   application_submissions: rows,
   resume_parses: rows,
   inbound_email_receipts: rows,
+  application_fit_evaluations: rows,
+  fit_explanations: rows,
   status: z.enum(["complete", "partial"]),
   omitted: rows,
 } satisfies Record<keyof CandidateExport, z.ZodType>;

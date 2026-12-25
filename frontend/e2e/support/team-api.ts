@@ -155,6 +155,17 @@ export class OwnerApi {
     await ok(await this.context.post(`${path}/phone-enrollment`, { data }), "enroll the candidate phone", 200);
   }
 
+  /** Erases the candidate, which cannot be undone (consent spec §7.6). */
+  async eraseCandidate(businessUnitId: string, id: string): Promise<void> {
+    await ok(
+      await this.context.post(`/v1/business-units/${businessUnitId}/candidates/${id}/erasure`, {
+        data: { confirm: true },
+      }),
+      "erase the candidate",
+      200,
+    );
+  }
+
   /**
    * Creates a candidate in a business unit, as a recruiter would, and returns its ID. The API then
    * emails the candidate the privacy notice with a portal link (consent spec §7.3).

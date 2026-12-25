@@ -29,24 +29,26 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::ai::candidate::{
-    AttemptCheck, AttemptRefusal, CandidateCallError, CandidateCompletion, CandidateRequest,
-    CanonicalInputs, RefusalReason,
+    AttemptCheck, AttemptRefusal, CandidateCallError, CandidateCompletion, CandidateEmbeddings,
+    CandidateRequest, CanonicalInputs, RefusalReason,
 };
 use crate::ai::clock::{self, Clock};
-use crate::ai::credentials::{CredentialResolver, ProviderConfig};
+use crate::ai::credentials::{CredentialResolver, EmbeddingSupport, ProviderConfig};
 use crate::ai::provider::{
     LlmProvider, ProviderEmbedRequest, ProviderError, ProviderRequest, estimate_tokens,
 };
 use crate::ai::sanitize::{self, Nonce};
 use crate::ai::usage::{self, Operation, UsageOutcome, UsageRecord, UsageStore};
 use crate::ai::{
-    AiCallContext, EmbedRequest, Embeddings, JsonSchema, LlmError, StructuredRequest,
-    StructuredResponse, TokenUsage, UntrustedInput,
+    AiCallContext, EmbedRequest, Embeddings, IMAGE_TOKEN_ESTIMATE, ImagePayload, JsonSchema, Label,
+    LlmError, StructuredRequest, StructuredResponse, TokenUsage, UntrustedInput,
 };
 use crate::config::{ConfigError, env_lookup, parse_var};
 use crate::db::DbError;
 use crate::privacy::ai_audit::canonical_inputs;
+use crate::privacy::ai_inputs::CandidateAiInput;
 use crate::privacy::guard::{ConsentError, ConsentTicket, require_active_consent_at};
+use crate::talent::EmbeddingConfiguration;
 use crate::tenancy::{TenantScope, TenantTx};
 
 /// Gateway limits, read once at startup.
@@ -371,6 +373,34 @@ impl Stop {
     }
 }
 
+/// The label of the image input (spec §7.2).
+const IMAGE_LABEL: &str = "untrusted_candidate_data";
+
+impl Stop {
+    /// The error of a candidate call that sent `sent` before it stopped.
+    fn for_candidate(self, sent: Vec<Uuid>) -> CandidateCallError {
+        match self {
+            Self::Llm(err) if sent.is_empty() => err.into(),
+            Self::Llm(cause) => CandidateCallError::AfterDispatch { cause, sent },
+            Self::Refused(reason) => CandidateCallError::AttemptRefused { reason, sent },
+            Self::Unavailable(err) if sent.is_empty() => LlmError::Storage(err).into(),
+            Self::Unavailable(_) => CandidateCallError::AuthorizationUnavailable { sent },
+            Self::AccountingUnavailable => CandidateCallError::AccountingUnavailable { sent },
+        }
+    }
+}
+
+fn canonical(inputs: &[CandidateAiInput]) -> CanonicalInputs {
+    CanonicalInputs(canonical_inputs(
+        inputs
+            .iter()
+            .map(|input| (input.label().as_str(), input.text())),
+    ))
+}
+
+/// The most texts one candidate embedding call takes: the profile's skill limit (ADR 0016 A3).
+pub const MAX_CANDIDATE_EMBED_INPUTS: usize = 100;
+
 /// What authorizes every outbound attempt of one candidate call.
 struct Gate<'a> {
     pool: &'a PgPool,
@@ -451,7 +481,7 @@ impl LlmGateway {
         let mut tally = self.tally(Operation::Structured);
         tally.record_id = id;
         let result = self
-            .run_complete(ctx, &request, &mut tally, None)
+            .run_complete(ctx, &request, None, &mut tally, None)
             .await
             .map_err(Stop::without_gate);
         let tracked = TrackedCall {
@@ -488,62 +518,52 @@ impl LlmGateway {
         check: &dyn AttemptCheck,
     ) -> Result<CandidateCompletion<T>, CandidateCallError> {
         let organization = ticket.organization_id();
-        let covered = ctx.organization_id == organization.as_uuid()
-            && request.inputs.iter().all(|input| {
-                input.organization_id() == organization
-                    && input.candidate_id() == ticket.candidate_id()
-            });
-        if !covered {
+        let image_covered = request.image.as_ref().is_none_or(|candidate| {
+            let image = &candidate.image;
+            image.organization_id() == organization
+                && image.candidate_id() == ticket.candidate_id()
+                && image.consent_id() == ticket.consent_id()
+                && image.document_id() == candidate.source_document
+        });
+        if !image_covered {
             return Err(CandidateCallError::TicketMismatch);
         }
-        let Some(pool) = self.authorization.as_ref() else {
-            // No database to authorize on: nothing may be sent.
-            return Err(LlmError::NotConfigured.into());
-        };
-        let gate = Gate {
-            pool,
-            ticket,
-            check,
-        };
+        let gate = self.gate(ctx, ticket, &request.inputs, check)?;
+        let image = request.image.as_ref().map(|c| c.image.payload());
+        let image_digest = request.image.as_ref().map(|c| c.image.digest_text());
         let inputs = CanonicalInputs(canonical_inputs(
             request
                 .inputs
                 .iter()
-                .map(|input| (input.label().as_str(), input.text())),
+                .map(|input| (input.label().as_str(), input.text()))
+                .chain(image_digest.as_deref().map(|digest| (IMAGE_LABEL, digest))),
         ));
+        let mut untrusted: Vec<UntrustedInput> = request
+            .inputs
+            .iter()
+            .map(|input| UntrustedInput::new(input.label(), input.text()))
+            .collect();
+        if image.is_some() {
+            // The image is untrusted input too: the prompt names it inside the delimiter.
+            untrusted.push(UntrustedInput::new(
+                Label::new(IMAGE_LABEL).expect("a valid label"),
+                "The attached image is the document.",
+            ));
+        }
         let structured = StructuredRequest {
             instructions: request.instructions,
-            untrusted: request
-                .inputs
-                .iter()
-                .map(|input| UntrustedInput::new(input.label(), input.text()))
-                .collect(),
+            untrusted,
             schema: request.schema,
             max_output_tokens: request.max_output_tokens,
         };
         let mut tally = self.tally(Operation::Structured);
         let result = self
-            .run_complete(ctx, &structured, &mut tally, Some(&gate))
+            .run_complete(ctx, &structured, image.as_ref(), &mut tally, Some(&gate))
             .await;
         let sent = tally.sent;
         let response: StructuredResponse<T> = match result {
             Ok(response) => response,
-            Err(Stop::Llm(err)) if sent.is_empty() => return Err(err.into()),
-            Err(Stop::Llm(cause)) => {
-                return Err(CandidateCallError::AfterDispatch { cause, sent });
-            }
-            Err(Stop::Refused(reason)) => {
-                return Err(CandidateCallError::AttemptRefused { reason, sent });
-            }
-            Err(Stop::Unavailable(err)) if sent.is_empty() => {
-                return Err(LlmError::Storage(err).into());
-            }
-            Err(Stop::Unavailable(_)) => {
-                return Err(CandidateCallError::AuthorizationUnavailable { sent });
-            }
-            Err(Stop::AccountingUnavailable) => {
-                return Err(CandidateCallError::AccountingUnavailable { sent });
-            }
+            Err(stop) => return Err(stop.for_candidate(sent)),
         };
         Ok(CandidateCompletion {
             value: response.value,
@@ -559,6 +579,89 @@ impl LlmGateway {
         })
     }
 
+    /// Embeddings of candidate data: the only way candidate data is embedded. One logical call,
+    /// with every check of [`Self::complete_for_candidate`]: a ticket or an input of another
+    /// candidate or organization is refused before anything is sent, every outbound attempt is
+    /// authorized again (each request of a batch the provider's limit splits, and each retry),
+    /// each dispatched request has its own committed usage record, and a failure after dispatch
+    /// carries their IDs. More than [`MAX_CANDIDATE_EMBED_INPUTS`] inputs are refused.
+    pub async fn embed_for_candidate(
+        &self,
+        ctx: &AiCallContext,
+        ticket: &ConsentTicket,
+        inputs: Vec<CandidateAiInput>,
+        check: &dyn AttemptCheck,
+    ) -> Result<CandidateEmbeddings, CandidateCallError> {
+        let gate = self.gate(ctx, ticket, &inputs, check)?;
+        if inputs.is_empty() {
+            return Err(CandidateCallError::NoInputs);
+        }
+        if inputs.len() > MAX_CANDIDATE_EMBED_INPUTS {
+            return Err(LlmError::InputTooLarge {
+                limit: self.settings.max_input_tokens,
+            }
+            .into());
+        }
+        let request = EmbedRequest {
+            inputs: inputs
+                .iter()
+                .map(|input| UntrustedInput::new(input.label(), input.text()))
+                .collect(),
+        };
+        let mut tally = self.tally(Operation::Embed);
+        let result = self.run_embed(ctx, &request, &mut tally, Some(&gate)).await;
+        let sent = tally.sent;
+        match result {
+            Ok(embeddings) => Ok(CandidateEmbeddings {
+                embeddings,
+                usage_record_id: tally.record_id,
+                sent,
+                ticket: ticket.clone(),
+                llm_purpose: ctx.purpose,
+                request_id: ctx.request_id.clone(),
+                inputs: canonical(&inputs),
+            }),
+            Err(stop) => Err(stop.for_candidate(sent)),
+        }
+    }
+
+    /// Refuses a call `ticket` does not cover, and builds what authorizes its attempts.
+    fn gate<'a>(
+        &'a self,
+        ctx: &AiCallContext,
+        ticket: &'a ConsentTicket,
+        inputs: &[CandidateAiInput],
+        check: &'a dyn AttemptCheck,
+    ) -> Result<Gate<'a>, CandidateCallError> {
+        let organization = ticket.organization_id();
+        let covered = ctx.organization_id == organization.as_uuid()
+            && inputs.iter().all(|input| {
+                input.organization_id() == organization
+                    && input.candidate_id() == ticket.candidate_id()
+            });
+        if !covered {
+            return Err(CandidateCallError::TicketMismatch);
+        }
+        let Some(pool) = self.authorization.as_ref() else {
+            // No database to authorize on: nothing may be sent.
+            return Err(LlmError::NotConfigured.into());
+        };
+        Ok(Gate {
+            pool,
+            ticket,
+            check,
+        })
+    }
+
+    /// [`CredentialResolver::embedding_support`] of the configuration this gateway calls.
+    pub async fn embedding_support(
+        &self,
+        tx: &mut TenantTx,
+        lock: bool,
+    ) -> Result<EmbeddingSupport, LlmError> {
+        self.credentials.embedding_support(tx, lock).await
+    }
+
     /// Embeds each input. Sanitization, the rate limit, the budget, credentials, and usage
     /// records apply exactly as for [`Self::complete`].
     pub async fn embed(
@@ -567,7 +670,10 @@ impl LlmGateway {
         request: EmbedRequest,
     ) -> Result<Embeddings, LlmError> {
         let mut tally = self.tally(Operation::Embed);
-        let result = self.run_embed(ctx, &request, &mut tally).await;
+        let result = self
+            .run_embed(ctx, &request, &mut tally, None)
+            .await
+            .map_err(Stop::without_gate);
         let outcome = result
             .as_ref()
             .err()
@@ -593,10 +699,19 @@ impl LlmGateway {
         &self,
         ctx: &AiCallContext,
         request: &StructuredRequest,
+        image: Option<&ImagePayload>,
         tally: &mut Tally,
         gate: Option<&Gate<'_>>,
     ) -> Result<StructuredResponse<T>, Stop> {
         let (config, provider) = self.resolve(ctx, tally).await?;
+        // Capability first: a refusal costs no rate slot and no reservation.
+        if image.is_some() && !provider.supports_images() {
+            return Err(LlmError::Unsupported {
+                capability: "vision",
+            }
+            .into());
+        }
+        let image_tokens = image.map_or(0, |_| IMAGE_TOKEN_ESTIMATE);
         let nonce = Nonce::random();
         let max_chars = self.settings.max_untrusted_input_chars;
         let mut prompt = sanitize::render(
@@ -607,7 +722,7 @@ impl LlmGateway {
             max_chars,
         );
         tally.truncated_inputs = prompt.truncated_inputs;
-        self.check_input_size(&prompt.instructions, &prompt.content)?;
+        self.check_input_size(&prompt.instructions, &prompt.content, image_tokens)?;
         self.take_rate_slot(ctx).await?;
 
         let mut repaired = false;
@@ -617,6 +732,7 @@ impl LlmGateway {
                 model: config.model.clone(),
                 instructions: prompt.instructions.clone(),
                 content: prompt.content.clone(),
+                image: image.cloned(),
                 schema: request.schema.value().clone(),
                 max_output_tokens: request.max_output_tokens,
             };
@@ -624,7 +740,8 @@ impl LlmGateway {
                 provider_request.instructions.chars().count()
                     + provider_request.content.chars().count(),
             )
-            .saturating_add(u64::from(request.max_output_tokens));
+            .saturating_add(u64::from(request.max_output_tokens))
+            .saturating_add(image_tokens);
             let (decoded, model) = self
                 .with_retries(
                     ctx,
@@ -672,7 +789,7 @@ impl LlmGateway {
                 &nonce,
                 max_chars,
             );
-            self.check_input_size(&prompt.instructions, &prompt.content)?;
+            self.check_input_size(&prompt.instructions, &prompt.content, image_tokens)?;
         }
     }
 
@@ -681,17 +798,19 @@ impl LlmGateway {
         ctx: &AiCallContext,
         request: &EmbedRequest,
         tally: &mut Tally,
-    ) -> Result<Embeddings, LlmError> {
+        gate: Option<&Gate<'_>>,
+    ) -> Result<Embeddings, Stop> {
         let (config, provider) = self.resolve(ctx, tally).await?;
         // Capability first: a provider without embeddings needs no embedding model, and its
         // `Unsupported` must not cost a rate slot or a reservation.
         if !provider.supports_embeddings() {
             return Err(LlmError::Unsupported {
                 capability: "embeddings",
-            });
+            }
+            .into());
         }
-        let Some(model) = config.embedding_model.clone() else {
-            return Err(LlmError::NotConfigured);
+        let Some(configuration) = EmbeddingConfiguration::of(&config) else {
+            return Err(LlmError::NotConfigured.into());
         };
         let max_chars = self.settings.max_untrusted_input_chars;
         let inputs: Vec<String> = request
@@ -707,40 +826,57 @@ impl LlmGateway {
         if estimate > self.settings.max_input_tokens {
             return Err(LlmError::InputTooLarge {
                 limit: self.settings.max_input_tokens,
-            });
+            }
+            .into());
         }
         self.take_rate_slot(ctx).await?;
 
-        let provider_request = ProviderEmbedRequest {
-            purpose: ctx.purpose,
-            model,
-            inputs,
-        };
-        let answer = self
-            .with_retries(
-                ctx,
-                tally,
-                None,
-                estimate,
-                || provider.embed(&config, &provider_request),
-                |answer| {
-                    let usage = answer.usage;
-                    (answer, usage, UsageOutcome::Success)
-                },
-            )
-            .await
-            .map_err(Stop::without_gate)?;
-
-        let well_formed = answer.vectors.len() == provider_request.inputs.len()
-            && answer.vectors.iter().all(|v| v.len() == answer.dimensions);
-        if !well_formed {
-            return Err(LlmError::SchemaViolation);
+        let mut vectors = Vec::with_capacity(inputs.len());
+        let mut space: Option<(String, usize)> = None;
+        for batch in inputs.chunks(provider.max_embed_inputs().max(1)) {
+            let estimate = estimate_tokens(batch.iter().map(|t| t.chars().count()).sum());
+            let provider_request = ProviderEmbedRequest {
+                purpose: ctx.purpose,
+                model: configuration.model.clone(),
+                inputs: batch.to_vec(),
+            };
+            let answer = self
+                .with_retries(
+                    ctx,
+                    tally,
+                    gate,
+                    estimate,
+                    || provider.embed(&config, &provider_request),
+                    |answer| {
+                        let usage = answer.usage;
+                        let well_formed = answer.dimensions > 0
+                            && answer.vectors.len() == provider_request.inputs.len()
+                            && answer.vectors.iter().all(|v| v.len() == answer.dimensions);
+                        let outcome = if well_formed {
+                            UsageOutcome::Success
+                        } else {
+                            UsageOutcome::SchemaViolation
+                        };
+                        (well_formed.then_some(answer), usage, outcome)
+                    },
+                )
+                .await?
+                .ok_or(LlmError::SchemaViolation)?;
+            // Every request of one call answers in one vector space.
+            let answered = (answer.model, answer.dimensions);
+            if space.get_or_insert_with(|| answered.clone()) != &answered {
+                return Err(LlmError::SchemaViolation.into());
+            }
+            vectors.extend(answer.vectors);
         }
+        let (model, dimensions) = space.unwrap_or((configuration.model.clone(), 0));
         Ok(Embeddings {
-            vectors: answer.vectors,
-            model: answer.model,
-            dimensions: answer.dimensions,
+            vectors,
+            model,
+            dimensions,
             usage: tally.usage,
+            provider: config.provider,
+            config_digest: configuration.digest(dimensions),
         })
     }
 
@@ -764,8 +900,14 @@ impl LlmGateway {
         Ok((config, provider))
     }
 
-    fn check_input_size(&self, instructions: &str, content: &str) -> Result<(), LlmError> {
-        let tokens = estimate_tokens(instructions.chars().count() + content.chars().count());
+    fn check_input_size(
+        &self,
+        instructions: &str,
+        content: &str,
+        image_tokens: u64,
+    ) -> Result<(), LlmError> {
+        let tokens = estimate_tokens(instructions.chars().count() + content.chars().count())
+            .saturating_add(image_tokens);
         if tokens > self.settings.max_input_tokens {
             return Err(LlmError::InputTooLarge {
                 limit: self.settings.max_input_tokens,

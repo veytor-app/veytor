@@ -268,6 +268,9 @@ pub struct Move {
     pub moved_by: CreatedBy,
     pub trace_id: Option<TraceId>,
     pub at: Timestamp,
+    /// Set only by the accept of an offer: the link provenance of the answer. When it is a
+    /// shared form, the stage's candidate emails are not sent (offers spec §7.8).
+    pub candidate_message_provenance: Option<String>,
 }
 
 #[derive(Debug)]
@@ -420,6 +423,13 @@ pub async fn move_stage(
         .map(|(_, transition)| *transition)
         .collect();
     automations::enqueue(tx, queue, unit, &released, at, StageEntryPurpose::Move).await?;
+    if input
+        .candidate_message_provenance
+        .as_deref()
+        .is_some_and(crate::offers::is_shared_provenance)
+    {
+        repo::stage_automation_runs::skip_shared(tx, unit, &released, at).await?;
+    }
     let moved_candidates: Vec<_> = applications
         .iter()
         .map(|row| &locked_candidates[&row.candidate_id])

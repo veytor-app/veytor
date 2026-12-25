@@ -45,6 +45,7 @@ use crate::pipeline_contract::{
 use crate::request_id::RequestId;
 use crate::routes::auth::trace_id;
 use crate::routes::distance;
+use crate::routes::fit::Fits;
 use crate::routes::jobs::{created_by, job_id};
 use crate::routes::masking::PersonMasker;
 use crate::routes::team::database_error;
@@ -540,6 +541,7 @@ fn card_body(
     scope: &BusinessUnitScope,
     card: repo::applications::Card,
     warned: &HashSet<Uuid>,
+    fits: &Fits,
 ) -> Result<PipelineApplicationCard, ApiError> {
     let masker = state.extensions.pii_masker.as_ref();
     let viewer = scope.ctx.viewer();
@@ -569,6 +571,7 @@ fn card_body(
             submitted: u16::try_from(card.scorecards_submitted)
                 .map_err(|_| ApiError::internal("invalid submitted scorecard count"))?,
         },
+        fit: fits.of(card.id),
         unconfirmed: card.automations_held,
         confirmed_after_move: false,
         authenticity_warning: warned.contains(&card.id),
@@ -664,13 +667,14 @@ pub(crate) async fn application_body(
         resumes::application_documents(tx, &state.digest_keys, unit, &[application.as_uuid()])
             .await?
             .remove(&application.as_uuid());
+    let fits = Fits::read(tx, state, unit, &[card.id]).await?;
     Ok(PipelineApplication {
         source: decode(Value::String(source))?,
         resume_document_id,
         automation_runs,
         card: {
             let warned = warned(tx, state, unit, [&card]).await?;
-            card_body(state, scope, card, &warned)?
+            card_body(state, scope, card, &warned, &fits)?
         },
         history,
         intake: crate::routes::staff_intake::application_intake(tx, state, scope, application)
@@ -832,6 +836,7 @@ fn application_page(
     mut cards: Vec<repo::applications::Card>,
     limit: u16,
     warned: &HashSet<Uuid>,
+    fits: &Fits,
 ) -> Result<PipelineApplicationPage, ApiError> {
     let limit = usize::from(limit);
     let more = cards.len() > limit;
@@ -839,7 +844,7 @@ fn application_page(
     let next_cursor = cards.last().filter(|_| more).map(|card| card.cursor());
     let items = cards
         .into_iter()
-        .map(|card| card_body(state, scope, card, warned))
+        .map(|card| card_body(state, scope, card, warned, fits))
         .collect::<Result<_, _>>()?;
     Ok(PipelineApplicationPage { items, next_cursor })
 }
@@ -898,6 +903,13 @@ pub async fn get_pipeline_board(
         rows.iter().flat_map(|row| &row.cards.0),
     )
     .await?;
+    // One read for the cards of every column, without each column's extra row.
+    let shown: Vec<Uuid> = rows
+        .iter()
+        .flat_map(|row| row.cards.0.iter().take(usize::from(limit)))
+        .map(|card| card.id)
+        .collect();
+    let fits = Fits::read(&mut tx, &state, unit, &shown).await?;
     tx.commit().await?;
     let header = rows.first().ok_or(ApiError::NotFound)?;
     let job = PipelineBoardJob {
@@ -927,7 +939,7 @@ pub async fn get_pipeline_board(
                 } else {
                     None
                 },
-                page: application_page(&state, &scope, row.cards.0, limit, &warned)?,
+                page: application_page(&state, &scope, row.cards.0, limit, &warned, &fits)?,
             })
         })
         .collect::<Result<_, ApiError>>()?;
@@ -1085,9 +1097,11 @@ pub async fn list_pipeline_applications(
     }
     .ok_or(ApiError::NotFound)?;
     let warned = warned(&mut tx, &state, unit, &cards).await?;
+    let shown: Vec<Uuid> = cards.iter().map(|card| card.id).collect();
+    let fits = Fits::read(&mut tx, &state, unit, &shown).await?;
     tx.commit().await?;
     Ok(Json(application_page(
-        &state, &scope, cards, limit, &warned,
+        &state, &scope, cards, limit, &warned, &fits,
     )?))
 }
 
@@ -1151,10 +1165,12 @@ pub async fn list_candidate_applications(
         .ok_or(ApiError::NotFound)?;
     let cards = repo::applications::for_candidate(&mut tx, unit, candidate).await?;
     let warned = warned(&mut tx, &state, unit, &cards).await?;
+    let shown: Vec<Uuid> = cards.iter().map(|card| card.id).collect();
+    let fits = Fits::read(&mut tx, &state, unit, &shown).await?;
     tx.commit().await?;
     let items = cards
         .into_iter()
-        .map(|card| card_body(&state, &scope, card, &warned))
+        .map(|card| card_body(&state, &scope, card, &warned, &fits))
         .collect::<Result<_, _>>()?;
     Ok(Json(CandidateApplications { items }))
 }
@@ -1230,6 +1246,7 @@ pub async fn move_pipeline_application(
         moved_by: created_by(&scope.ctx),
         trace_id: TraceId::parse(trace_id(&request_id)),
         at: state.clock.now(),
+        candidate_message_provenance: None,
     };
     applications::move_stage(&mut tx, unit, input, queue)
         .await
@@ -1295,6 +1312,7 @@ pub async fn move_pipeline_applications(
         moved_by: created_by(&scope.ctx),
         trace_id: TraceId::parse(trace_id(&request_id)),
         at: state.clock.now(),
+        candidate_message_provenance: None,
     };
     let moved = applications::move_stage(&mut tx, unit, input, queue)
         .await

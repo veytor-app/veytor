@@ -158,6 +158,11 @@ pub enum AuditAction {
     OfferEmailSent,
     /// `offer.viewed` (offers spec §7.6): the candidate's first read of a link version.
     OfferViewed,
+    /// `offer.accepted` (offers spec §7.7): IDs, the link version and what authorized it. Never
+    /// the signature or a digest.
+    OfferAccepted,
+    /// `offer.declined` (offers spec §7.7): as `offer.accepted`, never the reason or the note.
+    OfferDeclined,
     /// The first confirmation email of a day refused at the organization's ceiling
     /// (career-site spec §7.6).
     ConfirmationEmailCeilingReached,
@@ -187,7 +192,7 @@ pub enum AuditAction {
 }
 
 impl AuditAction {
-    pub const ALL: [Self; 99] = [
+    pub const ALL: [Self; 101] = [
         Self::ScreeningCancelled,
         Self::ScreeningRecipientConfirmed,
         Self::CandidateCreated,
@@ -271,6 +276,8 @@ impl AuditAction {
         Self::OfferShared,
         Self::OfferEmailSent,
         Self::OfferViewed,
+        Self::OfferAccepted,
+        Self::OfferDeclined,
         Self::ConfirmationEmailCeilingReached,
         Self::ConfirmationEmailCeilingChanged,
         Self::CandidateDocumentDownloaded,
@@ -375,6 +382,8 @@ impl AuditAction {
             Self::OfferShared => "offer.shared",
             Self::OfferEmailSent => "offer.email_sent",
             Self::OfferViewed => "offer.viewed",
+            Self::OfferAccepted => "offer.accepted",
+            Self::OfferDeclined => "offer.declined",
             Self::ConfirmationEmailCeilingReached => "confirmation_email.ceiling_reached",
             Self::ConfirmationEmailCeilingChanged => "confirmation_email.ceiling_changed",
             Self::CandidateDocumentDownloaded => "candidate_document.downloaded",
@@ -708,6 +717,17 @@ pub struct DispatchedCall {
     pub attempt_key: String,
     /// The committed usage records of the requests sent, in dispatch order.
     pub usage_record_ids: Vec<Uuid>,
+    /// Set on the call of an evaluation, which has no parse of its own.
+    pub evaluation: Option<EvaluatedInputs>,
+}
+
+/// The application of an evaluation call and what it was computed from, as a digest: a failed
+/// call is shown only while the application still has the same inputs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EvaluatedInputs {
+    pub application_id: Uuid,
+    /// Lowercase hex SHA-256 over IDs and versions only.
+    pub inputs: String,
 }
 
 impl DispatchedCall {
@@ -715,6 +735,10 @@ impl DispatchedCall {
         details["parse_id"] = json!(self.parse_id);
         details["call_attempt_key"] = json!(self.attempt_key);
         details["usage_record_ids"] = json!(self.usage_record_ids);
+        if let Some(evaluation) = &self.evaluation {
+            details["application_id"] = json!(evaluation.application_id);
+            details["inputs"] = json!(evaluation.inputs);
+        }
     }
 }
 
@@ -968,6 +992,16 @@ pub enum AuditEvent {
     OfferViewed {
         offer_id: JobOfferId,
         link_version: i32,
+    },
+    OfferAccepted {
+        offer_id: JobOfferId,
+        link_version: i32,
+        answer_proof: &'static str,
+    },
+    OfferDeclined {
+        offer_id: JobOfferId,
+        link_version: i32,
+        answer_proof: &'static str,
     },
     /// The names of the fields that changed, never their values.
     CandidateUpdated {
@@ -1302,6 +1336,8 @@ impl AuditEvent {
             Self::OfferShared { .. } => AuditAction::OfferShared,
             Self::OfferEmailSent { .. } => AuditAction::OfferEmailSent,
             Self::OfferViewed { .. } => AuditAction::OfferViewed,
+            Self::OfferAccepted { .. } => AuditAction::OfferAccepted,
+            Self::OfferDeclined { .. } => AuditAction::OfferDeclined,
             Self::CandidateUpdated { .. } => AuditAction::CandidateUpdated,
             Self::CandidateContactKeyChanged { .. } => AuditAction::CandidateContactKeyChanged,
             Self::PrivacyNoticeSent { .. } => AuditAction::PrivacyNoticeSent,
@@ -1668,6 +1704,18 @@ impl AuditEvent {
                 offer_id,
                 link_version,
             } => json!({ "offer_id": offer_id, "link_version": link_version }),
+            Self::OfferAccepted {
+                offer_id,
+                link_version,
+                answer_proof,
+            }
+            | Self::OfferDeclined {
+                offer_id,
+                link_version,
+                answer_proof,
+            } => json!({
+                "offer_id": offer_id, "link_version": link_version, "answer_proof": answer_proof
+            }),
             Self::CandidateUpdated { fields } => {
                 let mut detail =
                     json!({ "fields": fields.iter().map(|f| f.as_str()).collect::<Vec<_>>() });

@@ -5,24 +5,8 @@ mod common;
 use ats_core::db;
 use ats_core::testing::TestDatabase;
 use ats_workers::{NOOP_JOB, Noop, Workers};
+use common::{DONE_CHANNEL, DONE_TRIGGER};
 use sqlx::postgres::PgListener;
-
-const DONE_CHANNEL: &str = "talvoro_test_task_done";
-
-/// Test-only trigger: notifies `DONE_CHANNEL` with the final state when a task reaches a terminal
-/// state, so the test waits on the queue's own committed state change instead of a timer. A
-/// failed or cancelled task also ends the wait, so a broken job fails the test instead of
-/// hanging it.
-const DONE_TRIGGER: &str = r#"
-CREATE FUNCTION public.test_task_done() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
-  PERFORM pg_notify('talvoro_test_task_done', NEW.task_queue_name || ':' || NEW.state::text);
-  RETURN NEW;
-END $$;
-CREATE TRIGGER test_task_done AFTER UPDATE OF state ON underway.task
-  FOR EACH ROW WHEN (NEW.state IN ('succeeded', 'failed', 'cancelled'))
-  EXECUTE FUNCTION public.test_task_done();
-"#;
 
 #[tokio::test]
 async fn noop_job_completes_on_a_worker_and_the_worker_stops_cleanly() {

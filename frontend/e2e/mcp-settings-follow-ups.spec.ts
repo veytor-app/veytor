@@ -422,18 +422,20 @@ test("a webhook action started offline shows its error and is not sent later", a
     });
 
     await test.step("sending a delivery again", async () => {
-      const delivery = endpoint.getByTestId("webhook-delivery");
+      // Tests that run beside this one publish events to the same endpoint: take the test delivery.
+      const delivery = endpoint.getByTestId("webhook-delivery").filter({ hasText: "webhook.test" });
       await expect(async () => {
         await endpoint.getByTestId("webhook-log-refresh").click();
         await expect(delivery.getByTestId("webhook-redeliver")).toBeVisible({ timeout: 1_000 });
       }).toPass();
       const listing = page.waitForResponse((response) => response.url().includes(`/${stored.id}/deliveries`));
       await endpoint.getByTestId("webhook-log-refresh").click();
-      const { items } = (await (await listing).json()) as { items: { id: string }[] };
-      expect(items).toHaveLength(1);
+      const { items } = (await (await listing).json()) as { items: { id: string; event: { type: string } }[] };
+      const tests = items.filter((item) => item.event.type === "webhook.test");
+      expect(tests).toHaveLength(1);
       await failsOffline(
         "POST",
-        `v1/webhook-endpoints/${stored.id}/deliveries/${items[0]?.id}/redeliver`,
+        `v1/webhook-endpoints/${stored.id}/deliveries/${tests[0]?.id}/redeliver`,
         "webhook-redeliver-error",
         () => delivery.getByTestId("webhook-redeliver").click(),
       );

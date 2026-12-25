@@ -7,19 +7,28 @@
 //! integers as 8-byte big-endian two's complement, text as UTF-8, `weights` as its stored bytes,
 //! and the two digests as their 32 bytes. `row_hash = SHA-256(prev_hash ‖ encoding)`.
 //!
+//! **Encoding `talvoro.ai-audit.v2`** (chain version 2, ADR 0016 A6): the tag
+//! `talvoro.ai-audit.v2`, then the same fields in the same order and framing, except that the
+//! usage record ID, which is optional, is preceded by a one-byte presence field: `1` followed by
+//! the ID's field, or `0` with no ID field. New rows use version 2; version 1 rows keep their
+//! bytes and hashes.
+//!
 //! A new column means a new version and a new tag; [`ChainRow::chain_version`] says which
-//! encoding a row uses. The committed test vector
-//! (`crates/ats-core/tests/fixtures/ai-audit-chain-v1.json`) pins this one.
+//! encoding a row uses. The committed test vectors
+//! (`crates/ats-core/tests/fixtures/ai-audit-chain-v1.json` and `-v2.json`) pin both.
 
 use hmac::{Hmac, Mac};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-/// The current chain version.
-pub const CHAIN_VERSION: i32 = 1;
+/// The chain version of new rows.
+pub const CHAIN_VERSION: i32 = 2;
 
 /// The domain tag of chain version 1.
 pub const DOMAIN_TAG_V1: &[u8] = b"talvoro.ai-audit.v1";
+
+/// The domain tag of chain version 2.
+pub const DOMAIN_TAG_V2: &[u8] = b"talvoro.ai-audit.v2";
 
 /// The `prev_hash` of an organization's first row, and the `row_hash` of a new head.
 pub const GENESIS_HASH: [u8; 32] = [0; 32];
@@ -42,7 +51,8 @@ pub struct ChainRow {
     pub weights: String,
     pub input_digest: [u8; 32],
     pub payload_digest: [u8; 32],
-    pub usage_record_id: Uuid,
+    /// `None` only on a version 2 row of a result no candidate provider request produced.
+    pub usage_record_id: Option<Uuid>,
     pub request_id: String,
     /// Microseconds since the Unix epoch.
     pub occurred_at_micros: i64,
@@ -61,8 +71,31 @@ fn field(out: &mut Vec<u8>, bytes: &[u8]) {
 impl ChainRow {
     /// The canonical encoding of this row in version 1, whatever its `chain_version` says.
     pub fn encode_v1(&self) -> Vec<u8> {
+        self.encode_fields(DOMAIN_TAG_V1, |out| {
+            field(
+                out,
+                self.usage_record_id
+                    .as_ref()
+                    .map_or(&[], |id| id.as_bytes()),
+            );
+        })
+    }
+
+    /// The canonical encoding of this row in version 2, whatever its `chain_version` says.
+    pub fn encode_v2(&self) -> Vec<u8> {
+        self.encode_fields(DOMAIN_TAG_V2, |out| match &self.usage_record_id {
+            Some(id) => {
+                field(out, &[1]);
+                field(out, id.as_bytes());
+            }
+            None => field(out, &[0]),
+        })
+    }
+
+    /// The fields every version shares, with `usage` writing the usage record's.
+    fn encode_fields(&self, tag: &[u8], usage: impl Fn(&mut Vec<u8>)) -> Vec<u8> {
         let mut out = Vec::with_capacity(512 + self.weights.len());
-        out.extend_from_slice(DOMAIN_TAG_V1);
+        out.extend_from_slice(tag);
         field(&mut out, self.id.as_bytes());
         field(&mut out, self.organization_id.as_bytes());
         field(&mut out, self.business_unit_id.as_bytes());
@@ -77,7 +110,7 @@ impl ChainRow {
         field(&mut out, self.weights.as_bytes());
         field(&mut out, &self.input_digest);
         field(&mut out, &self.payload_digest);
-        field(&mut out, self.usage_record_id.as_bytes());
+        usage(&mut out);
         field(&mut out, self.request_id.as_bytes());
         field(&mut out, &self.occurred_at_micros.to_be_bytes());
         field(&mut out, &i64::from(self.chain_version).to_be_bytes());
@@ -86,9 +119,13 @@ impl ChainRow {
     }
 
     /// The canonical encoding of this row's `chain_version`, or `None` for a version this build
-    /// does not know.
+    /// does not know, or for a version 1 row without a usage record, which version 1 cannot hold.
     pub fn encode(&self) -> Option<Vec<u8>> {
-        (self.chain_version == CHAIN_VERSION).then(|| self.encode_v1())
+        match self.chain_version {
+            1 if self.usage_record_id.is_some() => Some(self.encode_v1()),
+            2 => Some(self.encode_v2()),
+            _ => None,
+        }
     }
 
     /// `SHA-256(prev_hash ‖ encoding)`, or `None` for an unknown version.
@@ -311,7 +348,7 @@ mod tests {
             weights: r#"{"criteria":[]}"#.to_owned(),
             input_digest: [7; 32],
             payload_digest: keyed_digest(salt, outcome.as_bytes()),
-            usage_record_id: Uuid::from_u128(5),
+            usage_record_id: Some(Uuid::from_u128(5)),
             request_id: String::new(),
             occurred_at_micros: 1_800_000_000_000_000 + seq,
             chain_version: CHAIN_VERSION,

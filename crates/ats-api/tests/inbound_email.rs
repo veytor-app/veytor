@@ -7,11 +7,12 @@ mod mail;
 #[path = "common/fast_apply.rs"]
 mod support;
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ats_core::ai::Clock as _;
 use ats_core::auth::sessions::{self, SessionToken};
+use ats_core::extensions::pii::{FieldView, PiiField, PiiMasker, Viewer};
 use ats_core::ids::{BusinessUnitId, CandidateId};
 use ats_core::privacy::ExportAudience;
 use ats_core::privacy::audit::Actor;
@@ -34,6 +35,18 @@ use mail::{
     AUTHSERV, Who, fixture, fixture_with_limit, fixture_with_outbox, message, ok, pass, verified,
 };
 use support::{Fixture, assert_field};
+
+#[derive(Debug)]
+struct HidesContact;
+
+impl PiiMasker for HidesContact {
+    fn mask(&self, _: Viewer<'_>, _: BusinessUnitId, field: PiiField, value: &str) -> FieldView {
+        match field {
+            PiiField::Email | PiiField::Phone => FieldView::Masked,
+            _ => FieldView::Visible(value.to_owned()),
+        }
+    }
+}
 
 #[tokio::test]
 async fn a_relayed_message_waits_for_review_and_a_retry_changes_nothing() {
@@ -241,6 +254,24 @@ async fn accept_creates_the_application_and_reject_creates_nothing() {
 }
 
 #[tokio::test]
+async fn an_accepted_mailed_photo_is_queued_for_reading() {
+    let f = fixture().await;
+    let relay = f.key("relay", true).await;
+    // The JPEG signature travels as base64.
+    let photo = verified("ana@example.com", "1@x")
+        .replace("application/pdf", "image/jpeg")
+        .replace("cv.pdf\"", "cv.jpg\"\r\nContent-Transfer-Encoding: base64")
+        .replace("%PDF-1.7\n% resume\n", "/9j/4A==");
+    let received = ok(&f.deliver(&relay, Some(&f.job), photo).await);
+
+    ok(&f.review(&received, "accept").await);
+    let queued = f
+        .scalar("SELECT count(*) FROM resume_parses WHERE extractor = 'vision_ocr'")
+        .await;
+    assert_eq!(queued, 1);
+}
+
+#[tokio::test]
 async fn an_application_from_email_stays_readable_after_a_confirmed_resubmission() {
     let f = fixture().await;
     let relay = f.key("relay", true).await;
@@ -263,6 +294,35 @@ async fn an_application_from_email_stays_readable_after_a_confirmed_resubmission
 }
 
 /// Opens the queued confirmation link and confirms its submission, as the applicant does.
+#[tokio::test]
+async fn a_viewer_without_contact_details_does_not_see_the_senders_domain() {
+    let f = fixture().await;
+    let relay = f.key("relay", true).await;
+    let received = ok(&f
+        .deliver(&relay, Some(&f.job), verified("ana@example.com", "1@x"))
+        .await);
+    let masked = f.app.router_with_masker(Arc::new(HidesContact));
+    let uri = format!(
+        "{}/candidates/{}/documents",
+        f.unit_path(),
+        received["candidate_id"].as_str().unwrap()
+    );
+
+    let response = call(&masked, "GET", &uri, &f.owner, None).await;
+
+    assert_eq!(response.status, 200, "{}", response.text);
+    assert!(!response.text.contains("example.com"), "{}", response.text);
+    let sender = &response.json()["items"][0]["sender_authentication"];
+    assert_eq!(sender["header_from_domain"], Value::Null);
+    assert_eq!(sender["authserv_id"], AUTHSERV);
+    assert_eq!(sender["dmarc"], "pass");
+    let revealed = f.documents(&received["candidate_id"]).await;
+    assert_eq!(
+        revealed[0]["sender_authentication"]["header_from_domain"],
+        "example.com"
+    );
+}
+
 async fn confirm_application(f: &Fixture) {
     let mut tx = f.app.pool.begin().await.unwrap();
     sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
@@ -820,6 +880,7 @@ async fn exports(f: &Fixture, candidate: &str, email: Option<&str>) -> (Vec<Stri
                 keys: &keys,
                 store: Some(&store),
                 clock: f.app.clock.as_ref(),
+                share_grant: None,
             },
         )
         .await

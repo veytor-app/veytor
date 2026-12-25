@@ -281,6 +281,8 @@ pub struct PipelineApplicationCard {
     #[schema(format = DateTime)]
     pub created_at: String,
     pub scorecards: PipelineScorecardCounts,
+    /// The match score. A score never reorders the board.
+    pub fit: crate::resume_matching_contract::FitSummary,
     pub unconfirmed: bool,
     pub confirmed_after_move: bool,
     /// The resume document of the application has an authenticity warning.

@@ -12,10 +12,9 @@ use ats_core::webhooks::transport::WebhookTransport;
 use ats_core::webhooks::{DISPATCH_QUEUE, DispatchInput, QueueFuture, WebhookQueue};
 use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, PgPool};
-use underway::job::JobHandle;
 use underway::{Job, To};
 
-use crate::WorkerError;
+use crate::{WorkerError, supervisor::Supervisor};
 
 pub const RECOVERY_JOB: &str = "webhooks.recovery";
 pub const RECOVERY_SCHEDULE: &str = "0 */5 * * * *[UTC]";
@@ -75,13 +74,14 @@ impl WebhookQueue for DispatchQueue {
 #[derive(Clone, Copy, Serialize, Deserialize)]
 struct Tick {}
 
-/// Builds and starts the three webhook jobs.
-pub(crate) async fn start(
+/// Builds the three webhook jobs and hands them to the supervisor.
+pub(crate) async fn add(
+    supervisor: &mut Supervisor,
     pool: PgPool,
     settings: WebhookWorkerSettings,
     clock: Arc<dyn Clock>,
     queue: DispatchQueue,
-) -> Result<[JobHandle; 3], WorkerError> {
+) -> Result<(), WorkerError> {
     let dispatcher = Dispatcher {
         pool: pool.clone(),
         keys: settings.keys,
@@ -160,5 +160,8 @@ pub(crate) async fn start(
         )
         .await?;
 
-    Ok([attempts.start(), recovery.start(), retention.start()])
+    supervisor.add(DISPATCH_QUEUE, &attempts);
+    supervisor.add(RECOVERY_JOB, &recovery);
+    supervisor.add(RETENTION_JOB, &retention);
+    Ok(())
 }

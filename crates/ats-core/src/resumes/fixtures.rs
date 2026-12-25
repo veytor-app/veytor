@@ -1,4 +1,4 @@
-//! The fake provider's `resume.extract` rule (ADR 0016 A9). Installed only with the fake adapter
+//! The fake provider's `resume.extract` and `resume.ocr` rules (ADR 0016 A9). Installed only with the fake adapter
 //! under `LLM_PROVIDER=fake`; a real adapter never sees it.
 //!
 //! A fixture resume is plain text, in a PDF or DOCX, with one fact per line. The first marker line
@@ -13,21 +13,51 @@
 //! Language: English | C1
 //! ```
 //!
+//! `resume.ocr` reads no pixels: it knows the sanitized bytes of the two committed photo
+//! fixtures (`crates/ats-workers/tests/fixtures/resume-with-metadata.{jpg,png}`) by their
+//! SHA-256 and answers [`PHOTO_TEXT`]. Any other image gets `null`.
+//!
 //! A text without the marker gets `null`, which no schema accepts, so it fails the same way every
 //! time.
 
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 use crate::ai::FakeProvider;
 use crate::ai::provider::ProviderRequest;
 
-use super::PURPOSE_EXTRACT;
+use super::{PURPOSE_EXTRACT, PURPOSE_OCR};
 
 const MARKER: &str = "VEYTOR-RESUME-FIXTURE 1";
 
 /// Registers the rule on a served fake.
 pub fn register_fixtures(fake: &FakeProvider) {
     fake.respond_with(PURPOSE_EXTRACT, extract);
+    fake.respond_with(PURPOSE_OCR, transcribe);
+}
+
+/// What the photo fixtures say.
+pub const PHOTO_TEXT: &str = "VEYTOR-RESUME-FIXTURE 1\n\
+    Location: BR | 50000-000 | Recife\n\
+    Position: Backend Engineer | Example Ltda | 2020-01 | 2022-06\n\
+    Skill: Rust | 2020-01..2022-06, 2023-01..\n\
+    Language: English | C1";
+
+/// SHA-256 of each photo fixture after the metadata-free re-encoding.
+pub const PHOTO_DIGESTS: [&str; 2] = [
+    "8335e81a5855b5b2e5d3e739386853abe9a7be5f1cc82df212c5226eb8cbb6b7",
+    "773b17f9d3ba58fcb97148224b818bdd2781ab448af7a3cbb32ba748ac04fa5a",
+];
+
+fn transcribe(request: &ProviderRequest) -> Value {
+    let known = request.image.as_ref().is_some_and(|image| {
+        PHOTO_DIGESTS.contains(&hex::encode(Sha256::digest(&image.bytes)).as_str())
+    });
+    if known {
+        json!({ "text": PHOTO_TEXT, "pages": 1 })
+    } else {
+        Value::Null
+    }
 }
 
 fn extract(request: &ProviderRequest) -> Value {

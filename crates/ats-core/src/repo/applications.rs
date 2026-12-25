@@ -61,7 +61,8 @@ INSERT INTO applications (
 VALUES ($4, $1, $2, $3, $5, $6, $10, (to_timestamp($7::bigint / 1000000) + ($7 % 1000000) * interval '1 microsecond'),
         (to_timestamp($7::bigint / 1000000) + ($7 % 1000000) * interval '1 microsecond'),
         (to_timestamp($7::bigint / 1000000) + ($7 % 1000000) * interval '1 microsecond'), $8, $9, $11)
-ON CONFLICT (job_id, candidate_id) DO NOTHING RETURNING id";
+ON CONFLICT (organization_id, business_unit_id, job_id, candidate_id) DO NOTHING
+RETURNING id";
 const EXISTING_APPLICATION: &str = "
 SELECT id FROM applications
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND job_id = $3 AND candidate_id = $4";
@@ -431,6 +432,7 @@ const COLUMN_AFTER: &str = column_sql!(
     "$7"
 );
 
+#[derive(Debug, Clone, Copy)]
 pub struct Cursor {
     pub entered_at: Timestamp,
     pub application: Uuid,

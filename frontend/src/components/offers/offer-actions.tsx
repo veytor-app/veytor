@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
@@ -19,13 +19,14 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { hasUnitPermission, useMe } from "@/lib/access";
 import { type Offer, type OfferAction, refreshOffers, runOfferAction } from "@/lib/offers/api";
-import { offerErrorKey, problemName } from "@/lib/offers/errors";
+import { offerErrorKey, offerErrorWait, problemName } from "@/lib/offers/errors";
 import { missingTerms, type Term } from "@/lib/offers/letter";
 import { fieldErrorKey } from "@/lib/server-errors";
 
 import { OfferEditor } from "./offer-editor";
+import { ShareLinkDialog } from "./share-link-dialog";
 
-type Confirm = "recall" | "reopen" | "withdraw" | "reject";
+type Confirm = "recall" | "reopen" | "withdraw" | "reject" | "send" | "resend" | "share";
 
 const TERM_LABELS = {
   base_salary: "offers.fields.base_salary_cents",
@@ -43,11 +44,20 @@ export function OfferActions({ unit, job, offer }: { unit: string; job: string; 
   const [confirm, setConfirm] = useState<Confirm>();
   const [comment, setComment] = useState("");
   const [editing, setEditing] = useState(false);
+  const [link, setLink] = useState<string>();
+  const shareButton = useRef<HTMLButtonElement>(null);
   const action = useMutation({
     mutationFn: (request: OfferAction) => runOfferAction(unit, offer, request),
+    // Fail offline: a paused action would run on reconnect, after its confirmation was closed.
+    networkMode: "always",
     // A refusal means this page may be stale, so both outcomes read the offer again.
     onSettled: () => refreshOffers(client),
-    onSuccess: () => setConfirm(undefined),
+    onSuccess: (result) => {
+      setConfirm(undefined);
+      if ("url" in result) setLink(result.url);
+    },
+    // A share answers with a link that signs the offer: keep it no longer than the dialog.
+    gcTime: 0,
     onError: (error) => {
       if (problemName(error) !== "validation-failed") setConfirm(undefined);
     },
@@ -81,7 +91,8 @@ export function OfferActions({ unit, job, offer }: { unit: string; job: string; 
   const button = (name: Confirm, visible: boolean) =>
     visible ? (
       <Button
-        variant="outline"
+        ref={name === "share" ? shareButton : undefined}
+        variant={name === "send" ? "default" : "outline"}
         disabled={action.isPending}
         data-testid={`offer-${name}`}
         onClick={() => {
@@ -118,9 +129,11 @@ export function OfferActions({ unit, job, offer }: { unit: string; job: string; 
           <p>
             {t(
               offerErrorKey(action.error, {
-                rejectedStage: action.variables?.action === "submit" && offer.status === "draft",
+                rejectedStage:
+                  (action.variables?.action === "submit" && offer.status === "draft") ||
+                  (action.variables?.action === "send" && offer.status === "approved"),
               }),
-              { status: t(`offers.statuses.${offer.status}`) },
+              { status: t(`offers.statuses.${offer.status}`), ...offerErrorWait(action.error) },
             )}
           </p>
           {notReadyLines.size > 0 ? (
@@ -163,6 +176,9 @@ export function OfferActions({ unit, job, offer }: { unit: string; job: string; 
             {t("offers.actions.approve")}
           </Button>
         ) : null}
+        {button("send", canManage && offer.status === "approved")}
+        {button("resend", canManage && offer.status === "sent_to_candidate")}
+        {button("share", canManage && offer.status === "sent_to_candidate")}
         {button("reject", deciding)}
         {button("recall", canManage && offer.status === "pending_approver")}
         {button("reopen", canManage && offer.status === "approved")}
@@ -188,8 +204,23 @@ export function OfferActions({ unit, job, offer }: { unit: string; job: string; 
           <AlertDialogContent data-testid="offer-confirm">
             <AlertDialogHeader>
               <AlertDialogTitle>{t(`offers.confirm.${confirm}.title`)}</AlertDialogTitle>
-              <AlertDialogDescription>{t(`offers.confirm.${confirm}.description`)}</AlertDialogDescription>
+              <AlertDialogDescription>
+                {/* Without an email nothing is delivered, and a resend still ends the link staff handed over. */}
+                {(confirm === "send" || confirm === "resend") && !offer.recipient.has_email
+                  ? t(`offers.confirm.${confirm}.descriptionNoEmail`)
+                  : t(`offers.confirm.${confirm}.description`)}
+              </AlertDialogDescription>
             </AlertDialogHeader>
+            {(confirm === "send" || confirm === "resend") && changed ? (
+              <div role="alert" data-testid="offer-confirm-contact-changed" className="rounded-md border p-3 text-sm">
+                <p className="text-destructive font-medium">{t("offers.confirm.contactChanged")}</p>
+                {offer.recipient.has_email ? (
+                  <p {...USER_CONTENT} className="font-mono break-all">
+                    {offer.recipient.email}
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
             {confirm === "reject" ? (
               <div className="flex flex-col gap-2">
                 <Label htmlFor="offer-reject-comment">{t("offers.confirm.reject.comment")}</Label>
@@ -202,7 +233,7 @@ export function OfferActions({ unit, job, offer }: { unit: string; job: string; 
                 />
                 {action.isError ? (
                   <p role="alert" data-testid="offer-reject-error" className="text-destructive text-sm font-medium">
-                    {t(offerErrorKey(action.error))}
+                    {t(offerErrorKey(action.error), offerErrorWait(action.error))}
                   </p>
                 ) : null}
               </div>
@@ -223,6 +254,14 @@ export function OfferActions({ unit, job, offer }: { unit: string; job: string; 
           </AlertDialogContent>
         ) : null}
       </AlertDialog>
+      <ShareLinkDialog
+        link={link}
+        returnFocus={shareButton}
+        close={() => {
+          action.reset();
+          setLink(undefined);
+        }}
+      />
     </div>
   );
 }

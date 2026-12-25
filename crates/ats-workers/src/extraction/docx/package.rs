@@ -21,12 +21,23 @@ const TYPE_BASES: [&str; 2] = [
 
 /// One internal relationship of an Office document type: its kind, and the part it names.
 pub(super) struct Relationship {
+    id: String,
     kind: String,
     part: String,
 }
 
 /// The kinds that are followed.
-const FOLLOWED: [&str; 5] = ["officeDocument", "styles", "theme", "settings", "fontTable"];
+const FOLLOWED: [&str; 9] = [
+    "officeDocument",
+    "styles",
+    "theme",
+    "settings",
+    "fontTable",
+    "header",
+    "footer",
+    "footnotes",
+    "endnotes",
+];
 
 /// Whether a relationship only ends like one that is followed. It is not followed, though a
 /// reader's application may follow it.
@@ -34,6 +45,18 @@ pub(super) fn has_lookalike(relationships: &[Relationship]) -> bool {
     relationships
         .iter()
         .any(|relationship| relationship.kind.is_empty())
+}
+
+/// The part the relationship of this id and kind names.
+pub(super) fn part_of<'a>(
+    relationships: &'a [Relationship],
+    id: &str,
+    kind: &str,
+) -> Option<&'a str> {
+    relationships
+        .iter()
+        .find(|relationship| relationship.id == id && relationship.kind == kind)
+        .map(|relationship| relationship.part.as_str())
 }
 
 /// The part the first relationship of this kind names.
@@ -111,11 +134,13 @@ impl<'a> Package<'a> {
                 let Some(kind) = TYPE_BASES.iter().find_map(|base| full.strip_prefix(base)) else {
                     let last = full.rsplit('/').next()?;
                     return FOLLOWED.contains(&last).then(|| Relationship {
+                        id: String::new(),
                         kind: String::new(),
                         part: String::new(),
                     });
                 };
                 Some(Relationship {
+                    id: node.attribute("Id").unwrap_or_default().to_owned(),
                     kind: kind.to_owned(),
                     // A target that leaves the package names no part, so it is missing.
                     part: resolve(folder, node.attribute("Target")?).unwrap_or_default(),

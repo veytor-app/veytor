@@ -947,6 +947,7 @@
         "closed": "This job no longer accepts applications.",
         "csrf": "The page could not send your application. Reload it and try again.",
         "unavailable": "Your application was not sent. Try again in a few minutes.",
+        "offline": "You are offline, so your application was not sent. Send it again when you are back online.",
         "unknownOutcome": "We do not know whether your application was sent. Check for the confirmation message before you send it again."
       },
       "receipt": {
@@ -1072,6 +1073,54 @@
         "saveFailed": "The limit could not be saved."
       },
       "languageFailed": "The form could not be loaded in this language. What you entered is kept."
+    },
+    "matching": {
+      "retry": "Try again",
+      "pending": "Pending",
+      "notScored": "Not scored",
+      "tiers": {
+        "high": "High match",
+        "medium": "Medium match",
+        "low": "Low match"
+      },
+      "reasons": {
+        "no_consent": "No AI consent",
+        "no_resume": "No resume",
+        "parse_pending": "Resume is being parsed",
+        "parse_failed": "Resume parsing failed",
+        "no_criteria": "The job has no criteria",
+        "no_active_component": "No weighted component applies",
+        "stale": "Out of date, scoring again",
+        "ai_not_configured": "No AI provider is configured",
+        "capability_unsupported": "The AI provider cannot score",
+        "evaluation_failed": "Scoring failed"
+      },
+      "components": {
+        "overall_skill": "Overall skills",
+        "recent_skill": "Recent skills",
+        "seniority": "Seniority"
+      },
+      "breakdown": {
+        "title": "Match fit",
+        "loading": "Loading match fit",
+        "loadFailed": "The match fit could not be loaded.",
+        "evaluate": "Score again",
+        "evaluateFailed": "Scoring could not be started.",
+        "requested": "Scoring requested. This can take a moment.",
+        "consentRequired": "The candidate has not consented to AI scoring.",
+        "weight": "weight {{weight}}",
+        "unused": "Not used",
+        "mustHave": "Must have",
+        "similarity": "Similarity",
+        "bestSkill": "Best skill",
+        "bestRecentSkill": "Best recent skill",
+        "monthsSinceUse": "Months since use",
+        "recencyFactor": "Recency factor",
+        "distance": "Distance",
+        "none": "None"
+      },
+      "consent": "AI consent",
+      "consentShort": "AI consent"
     }
   },
   "candidates": {
@@ -1879,6 +1928,9 @@
         "messaging": {
           "manage": "Manage messaging accounts"
         },
+        "analytics": {
+          "read": "View recruiting dashboards"
+        },
         "screening": {
           "read": "View screening sessions",
           "manage": "Confirm screening recipients"
@@ -2561,6 +2613,7 @@
       "submit": "Send reset link",
       "backToSignIn": "Back to sign in",
       "submitting": "Sending…",
+      "offline": "You are offline, so nothing was sent. Try again when you are back online.",
       "sentTitle": "Check your email",
       "sentDescription": "If this organization has an active account with that email, we sent it a link to set a new password. The link works for one hour."
     },
@@ -2985,6 +3038,7 @@
       "sentDescription": "If this organization holds an application with that email, we sent it a link to its privacy portal. The link works once, for 24 hours.",
       "invalidLinkTitle": "This link does not work",
       "invalidLinkDescription": "The link is incomplete, has expired, or was already used. Ask for a new one below.",
+      "offline": "You are offline, so nothing was sent. Try again when you are back online.",
       "linkConsumedTitle": "This link was used",
       "linkConsumedDescription": "The link was used, but we could not finish signing you in. It does not work again. Ask for a new one below.",
       "signedOut": "You signed out of the privacy portal.",
@@ -3306,7 +3360,10 @@
       "reject": "Reject",
       "recall": "Recall",
       "reopen": "Reopen",
-      "withdraw": "Withdraw offer"
+      "withdraw": "Withdraw offer",
+      "send": "Send to candidate",
+      "resend": "Resend",
+      "share": "Share link"
     },
     "confirm": {
       "recall": {
@@ -3325,7 +3382,22 @@
         "title": "Reject this offer?",
         "description": "The offer returns to draft. Say what must change.",
         "comment": "Comment (required)"
-      }
+      },
+      "send": {
+        "title": "Send this offer?",
+        "description": "The candidate gets the offer. You cannot reopen it after this.",
+        "descriptionNoEmail": "This candidate has no email, so nothing is sent. Share the link next. You cannot reopen the offer after this."
+      },
+      "resend": {
+        "title": "Resend this offer?",
+        "description": "A new link is emailed to the candidate. Every older link stops working.",
+        "descriptionNoEmail": "This candidate has no email, so nothing is emailed. Every older link stops working, including one you shared."
+      },
+      "share": {
+        "title": "Create a link to share?",
+        "description": "Every older link stops working. Anyone holding the new link can sign the offer."
+      },
+      "contactChanged": "The candidate's contact changed after the approval. This is not the contact that the approver saw."
     },
     "recipient": {
       "title": "This approval is for",
@@ -3349,6 +3421,7 @@
     },
     "page": {
       "description": "Offers of the active unit, and the ones that wait for your decision.",
+      "mineDescription": "Offers that wait for your decision.",
       "all": "All offers",
       "mine": "My approvals",
       "anyStatus": "Any status",
@@ -3372,7 +3445,50 @@
       "anonymized": "This candidate's data was erased.",
       "validation": "Correct the marked fields.",
       "termMissing": "The letter does not show this term: {{term}}. Add {{placeholder}} to the letter.",
-      "applicationRejected": "The application is in a rejected stage. Move it to another stage first."
+      "applicationRejected": "The application is in a rejected stage. Move it to another stage first.",
+      "recipientChangeNeedsUser": "The candidate's contact changed after the approval. A signed-in user must send this offer.",
+      "rateLimited_one": "Too many requests. Try again in {{count}} second.",
+      "rateLimited_other": "Too many requests. Try again in {{count}} seconds.",
+      "busy_one": "The server is busy. Try again in {{count}} second.",
+      "busy_other": "The server is busy. Try again in {{count}} seconds.",
+      "outcomeUnknown": "The change may or may not have been saved. Check the offer before you try again."
+    },
+    "share": {
+      "title": "Offer link",
+      "description": "This link is shown only once. Anyone holding it can sign the offer, so give it only to the candidate.",
+      "link": "Offer link",
+      "copy": "Copy link",
+      "copied": "Link copied.",
+      "failed": "The link could not be copied. Select it and copy it.",
+      "close": "Close"
+    },
+    "delivery": {
+      "noEmail": "Not sent: this candidate has no email. Share the link.",
+      "shared": "Shared by link. Anyone holding it can sign.",
+      "email": {
+        "queued": "The offer email is queued.",
+        "sent": "The offer was emailed to the candidate.",
+        "failed": "The offer email could not be sent.",
+        "recipientChanged": "Not sent: the candidate's contact changed. Resend the offer.",
+        "skipped": "The offer email was not sent."
+      },
+      "receipt": {
+        "queued": "The receipt email is queued.",
+        "sent": "The receipt was emailed to the candidate.",
+        "failed": "The receipt could not be sent.",
+        "noEmail": "Receipt not sent: no email",
+        "sharedRecord": "Receipt not sent: signed through a shared link",
+        "skipped": "The receipt was not sent."
+      },
+      "sharedEarlier": "Shared by link.",
+      "contactChanged": "The candidate's contact changed after the approval. A link made before that change no longer works. If you have not resent or shared the offer since the change, do it now."
+    },
+    "answer": {
+      "signedBy": "Signed by",
+      "signedAt": "Signed on",
+      "declinedAt": "Declined on",
+      "reason": "Reason",
+      "note": "Candidate's note"
     }
   },
   "offerPage": {
