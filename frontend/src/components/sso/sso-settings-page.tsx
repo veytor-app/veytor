@@ -38,6 +38,7 @@ import {
   MAX_ISSUER_CHARS,
   normalizeDomain,
   putBody,
+  SSO_CONFIGURATION_QUERY_KEY,
   SSO_FIELDS,
   type SsoConfiguration,
   type SsoFormValues,
@@ -285,7 +286,8 @@ function SsoSettingsForm({
   const versioned = useVersionedForm({
     form,
     stored,
-    query: ssoConfigurationQueryOptions(),
+    queryKey: SSO_CONFIGURATION_QUERY_KEY,
+    read: () => queryClient.fetchQuery({ ...ssoConfigurationQueryOptions(), staleTime: 0 }),
     valuesOf: formValuesOf,
     secret: "client_secret",
     sameEndpoint: sameProviderClient,
