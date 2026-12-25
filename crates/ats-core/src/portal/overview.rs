@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, HashSet};
 use jiff::Timestamp;
 use uuid::Uuid;
 
+use crate::candidates::identity::DigestKeys;
 use crate::candidates::{self, effective_profile};
 use crate::country_packs::{
     CountryCode, CountryPackRegistry, NoticeKind, NoticeLocale, NoticeValues, PrivacyProfile,
@@ -221,6 +222,30 @@ pub async fn withheld_requests(
 ) -> Result<HashSet<Uuid>, DbError> {
     let (reference, current) = reader(tx, principal, now).await?;
     resumes::privacy::withheld_requests(tx, &reference, &current).await
+}
+
+/// Whether the request `id` is one `candidate` does not read at `now`, asked with no session:
+/// no message announces such a request. The caller holds the candidate's lock.
+pub async fn withheld_from(
+    tx: &mut TenantTx,
+    keys: &DigestKeys,
+    candidate: &Candidate,
+    id: Uuid,
+    now: Timestamp,
+) -> Result<bool, DbError> {
+    let current = CurrentKeys::of(
+        keys,
+        tx.organization_id(),
+        candidate.email.as_deref(),
+        candidate.phone.as_deref(),
+    );
+    let reference = CandidateRef {
+        business_unit_id: candidate.business_unit_id,
+        candidate_id: candidate.id,
+        at: now,
+    };
+    let withheld = resumes::privacy::withheld_requests(tx, &reference, &current).await?;
+    Ok(withheld.contains(&id))
 }
 
 /// Whether `entry` is tied to a document under an address the candidate no longer holds.

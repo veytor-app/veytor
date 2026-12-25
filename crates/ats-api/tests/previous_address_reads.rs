@@ -5,6 +5,8 @@
 mod common;
 
 use std::sync::Arc;
+
+use ats_core::email::RecordingEmailSender;
 use std::time::Duration;
 
 use ats_core::ai::{Clock, FakeProvider};
@@ -33,7 +35,10 @@ struct World {
 
 impl World {
     async fn new(slug: &str) -> Self {
-        let app = AuthApp::new().await;
+        Self::on(AuthApp::new().await, slug).await
+    }
+
+    async fn on(app: AuthApp, slug: &str) -> Self {
         let org = org(&app, slug).await;
         let created = create_candidate(
             &app,
@@ -510,6 +515,49 @@ async fn a_request_filed_by_phone_is_read_only_while_that_phone_is_held() {
             );
         }
     }
+}
+
+#[tokio::test]
+async fn resolving_a_withheld_request_sends_no_message() {
+    let mail = Arc::new(RecordingEmailSender::new());
+    let w = World::on(AuthApp::with_email(mail.clone()).await, "previous-mail").await;
+    let answers = async || {
+        w.app.background.idle().await;
+        mail.sent()
+            .into_iter()
+            .filter(|sent| sent.email.subject() == "Your privacy request has a response")
+            .map(|sent| sent.email.to()[0].address().to_owned())
+            .collect::<Vec<_>>()
+    };
+    // The normal case: the candidate still holds the key that filed the request.
+    let session = w.sign_in().await;
+    w.answered_request(&session, None, "MARKER-held").await;
+    assert_eq!(answers().await, [OLD]);
+
+    let filed = portal_call(
+        &w.app.router,
+        "POST",
+        "/v1/portal/requests",
+        &session,
+        Some(json!({ "kind": "dispute", "message": "MARKER-corrected" })),
+    )
+    .await;
+    assert_eq!(filed.status, 201, "{}", filed.text);
+    let id = filed.json()["id"].as_str().unwrap().to_owned();
+    w.correct_email(NEW).await;
+    let resolved = call(
+        &w.app.router,
+        "POST",
+        &format!(
+            "/v1/business-units/{}/privacy-requests/{id}/resolve",
+            w.org.unit
+        ),
+        &w.org.owner_token,
+        Some(json!({ "resolution": "confirmed", "response": "Checked." })),
+    )
+    .await;
+    assert_eq!(resolved.status, 200, "{}", resolved.text);
+    assert_eq!(answers().await, [OLD], "nothing reaches the new address");
 }
 
 #[tokio::test]

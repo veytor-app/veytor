@@ -308,6 +308,11 @@ async fn prepare_notification(
     else {
         return Ok(None);
     };
+    // The portal hides a withheld request, so the address the candidate holds now is told
+    // nothing about it.
+    if overview::withheld_from(tx, &state.digest_keys, candidate, id, state.clock.now()).await? {
+        return Ok(None);
+    }
     let organization = repo::organizations::current(tx)
         .await?
         .ok_or(ApiError::NotFound)?;
