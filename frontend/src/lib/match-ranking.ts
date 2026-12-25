@@ -87,10 +87,12 @@ export function rankingQuery(unit: string, job: string, view: RankingView, previ
         // another page or stage can put names and scores back on screen.
         if (isApiError(error) && [401, 403, 404].includes(error.status)) {
           const queryKey = rankingKey(unit, job);
-          context.client.removeQueries({ queryKey, type: "inactive" });
+          // Cleared before the removal: an observer that keeps the previous data still reads it
+          // from a removed query.
           for (const query of context.client.getQueryCache().findAll({ queryKey })) {
             query.setState({ data: undefined });
           }
+          context.client.removeQueries({ queryKey, type: "inactive" });
         }
         throw error;
       }

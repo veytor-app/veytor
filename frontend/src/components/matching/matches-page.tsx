@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { focusManager, keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { createColumnHelper, flexRender, getCoreRowModel, useReactTable } from "@tanstack/react-table";
 
@@ -17,6 +17,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { hasUnitPermission, useMe } from "@/lib/access";
 import { useActiveBusinessUnit } from "@/lib/active-business-unit";
+import { isApiError } from "@/lib/api-client";
 import type { components } from "@/lib/api-types.gen";
 import { refreshActive } from "@/lib/background-reads";
 import { jobQueryOptions } from "@/lib/jobs/api";
@@ -32,6 +33,7 @@ import {
 } from "@/lib/match-ranking";
 import { FIT_POLL_MS } from "@/lib/matching-fit";
 import { stagesQuery } from "@/lib/pipeline/api";
+import { keepsContent } from "@/lib/resume-matching";
 
 import { FitBadge } from "./fit-badge";
 import { MatchSettingsPanel } from "./match-settings";
@@ -66,7 +68,9 @@ function usePendingReads(unit: string, job: string, pending: boolean) {
     if (!pending) return;
     const timer = setInterval(() => {
       const key = rankingKey(unit, job);
-      if (!client.isFetching({ queryKey: key })) void refreshActive(client, key).catch(() => undefined);
+      // A hidden page reads nothing; the read on focus catches up.
+      if (focusManager.isFocused() && !client.isFetching({ queryKey: key }))
+        void refreshActive(client, key).catch(() => undefined);
     }, FIT_POLL_MS);
     return () => clearInterval(timer);
   }, [client, unit, job, pending]);
@@ -80,6 +84,10 @@ function UnitMatches({ unit, job, view, changeView }: Props & { unit: string }) 
   const details = useQuery({ ...jobQueryOptions(unit, job), refetchOnWindowFocus: false, refetchOnReconnect: false });
   const stages = useQuery(stagesQuery(unit, job));
   const settings = useQuery(matchSettingsQuery(unit, job));
+  // An error that may pass keeps the panel, with the edits it holds. A refusal removes it, and
+  // the edited weights go with it: a later read must not bring back only a part of the edit.
+  const stored = settings.isError && !keepsContent(settings) ? undefined : settings.data;
+  if (draft && settings.isError && !stored) setDraft(null);
   const settled = useDebounced(draft);
   const edited = draft && settled ? previewWeights(settled) : undefined;
   // The API refuses a preview with no active component, and it reads the saved seniority level.
@@ -163,6 +171,18 @@ function UnitMatches({ unit, job, view, changeView }: Props & { unit: string }) 
               onRetry={() => void ranking.refetch()}
             />
           ) : null}
+          {/* A cursor from an old order is refused, and Retry would send it again. */}
+          {(shown.cursor || shown.unscored) && isApiError(ranking.error) && ranking.error.status === 400 ? (
+            <Button
+              size="sm"
+              variant="outline"
+              className="self-start"
+              onClick={() => move({ stage: view.stage })}
+              data-testid="matches-error-first-page"
+            >
+              {t("jobs.matching.pages.first")}
+            </Button>
+          ) : null}
           {ranking.data ? (
             <Ranking
               data={ranking.data}
@@ -180,8 +200,15 @@ function UnitMatches({ unit, job, view, changeView }: Props & { unit: string }) 
             <QueryLoading testId="matches-loading" label={t("jobs.matching.loading")} />
           )}
         </div>
-        {settings.isPending ? (
-          <QueryLoading testId="match-settings-loading" label={t("jobs.matching.settings.loading")} />
+        {stored ? (
+          <MatchSettingsPanel
+            unit={unit}
+            job={job}
+            stored={stored}
+            draft={draft}
+            onDraft={changeDraft}
+            canManage={hasUnitPermission(me, unit, "jobs.manage")}
+          />
         ) : settings.isError ? (
           <QueryError
             error={settings.error}
@@ -191,14 +218,7 @@ function UnitMatches({ unit, job, view, changeView }: Props & { unit: string }) 
             onRetry={() => void settings.refetch()}
           />
         ) : (
-          <MatchSettingsPanel
-            unit={unit}
-            job={job}
-            stored={settings.data}
-            draft={draft}
-            onDraft={changeDraft}
-            canManage={hasUnitPermission(me, unit, "jobs.manage")}
-          />
+          <QueryLoading testId="match-settings-loading" label={t("jobs.matching.settings.loading")} />
         )}
       </div>
     </div>

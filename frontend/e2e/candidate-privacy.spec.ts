@@ -23,6 +23,7 @@ import { PageMonitor } from "./support/audits";
 import { CandidatePortalApi, candidatesListRequests } from "./support/candidates";
 import { useOwnClientAddress } from "./support/client-address";
 import { emailedPortalLink, waitForMessages } from "./support/mailpit";
+import { actOffline } from "./support/offline";
 import { OwnerApi, signInAs, uniqueEmail } from "./support/team-api";
 import { randomUUID } from "node:crypto";
 
@@ -155,6 +156,8 @@ test.describe("Staff candidate and privacy pages", () => {
         await choose(page, "field-candidate-locale", `candidate-locale-option-${app.locale}`);
         await app.expectGlobalCriteria("nav.candidates", { apiRequests: calls.list() });
         await screenshot(page, `candidate-create-${testInfo.project.name}.png`, (name) => testInfo.outputPath(name));
+        const add = () => page.getByTestId("candidate-create-submit").click();
+        await actOffline(page, add, page.getByTestId("candidate-create-error"), app.t("errors.notSent"));
         const created = page.waitForRequest((request) => request.url() === createUrl && request.method() === "POST");
         expect(await answerTo(page, "POST", createUrl, () => page.getByTestId("candidate-create-submit").click())).toBe(
           201,

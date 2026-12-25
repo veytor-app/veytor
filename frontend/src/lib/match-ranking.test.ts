@@ -1,4 +1,4 @@
-import { focusManager, onlineManager, QueryClient, QueryObserver } from "@tanstack/react-query";
+import { focusManager, keepPreviousData, onlineManager, QueryClient, QueryObserver } from "@tanstack/react-query";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -63,6 +63,28 @@ describe("rankingQuery", () => {
     expect(observer.getCurrentResult().isError).toBe(true);
     expect(observer.getCurrentResult().data).toBeUndefined();
     expect(client.getQueryData(other.queryKey)).toBeUndefined();
+  });
+
+  it("keeps no refused data for a view chosen afterwards", async () => {
+    let refused = false;
+    vi.stubGlobal("location", new URL("http://localhost/"));
+    vi.stubGlobal("fetch", async () =>
+      refused ? Response.json({}, { status: 403 }) : Response.json({ items: [], not_scored: [], pending_count: 0 }),
+    );
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = (stage?: string) => ({
+      ...rankingQuery("unit", "job", stage ? { stage } : {}),
+      placeholderData: keepPreviousData,
+    });
+    const observer = new QueryObserver(client, view());
+    const unsubscribe = observer.subscribe(() => undefined);
+    await vi.waitFor(() => expect(observer.getCurrentResult().isSuccess).toBe(true));
+    refused = true;
+    observer.setOptions(view("b"));
+    await vi.waitFor(() => expect(observer.getCurrentResult().isError).toBe(true));
+    observer.setOptions(view("c"));
+    expect(observer.getCurrentResult().data).toBeUndefined();
+    unsubscribe();
   });
 
   it("sends one request for a 503, and none on focus or reconnect", async () => {

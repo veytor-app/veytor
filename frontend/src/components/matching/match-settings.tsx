@@ -22,6 +22,7 @@ import {
   weightsTotal,
 } from "@/lib/match-ranking";
 import { WEIGHT_KEYS } from "@/lib/matching-fit";
+import { assertOnline, isNotSent } from "@/lib/not-sent";
 import { pipelineKey } from "@/lib/pipeline/api";
 
 import { CandidateVisibilitySetting } from "./candidate-visibility-setting";
@@ -61,7 +62,10 @@ export function MatchSettingsPanel({
     // Offline, a save fails and says so, instead of waiting and being sent later.
     networkMode: "always",
     scope: matchSettingsScope(job),
-    mutationFn: (body: MatchSettings) => saveMatchSettings(unit, job, body),
+    mutationFn: (body: MatchSettings) => {
+      assertOnline();
+      return saveMatchSettings(unit, job, body);
+    },
     onSuccess: async (saved) => {
       client.setQueryData<JobMatchSettings>(matchSettingsKey(unit, job), (previous) =>
         previous ? { ...previous, ...saved } : previous,
@@ -193,7 +197,7 @@ export function MatchSettingsPanel({
       </div>
       {save.isError ? (
         <p role="alert" className="text-destructive text-sm" data-testid="match-settings-error">
-          {t("jobs.matching.settings.saveFailed")}
+          {t(isNotSent(save.error) ? "errors.notSent" : "jobs.matching.settings.saveFailed")}
         </p>
       ) : null}
       {save.isSuccess && !changed ? (
