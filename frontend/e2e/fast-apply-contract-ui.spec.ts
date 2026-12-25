@@ -356,6 +356,19 @@ scenario(
   },
 );
 
+scenario("keeps a lost submission unknown through an offline attempt", async ({ page, appLocale }) => {
+  await openForm(page, appLocale);
+  await fill(page);
+  await page.getByTestId("apply-email").fill("candidate@example.test");
+  await page.route("**/applications", (route) => route.abort("connectionreset"), { times: 1 });
+  const submit = () => page.getByTestId("apply-submit").click();
+  const error = page.getByTestId("apply-error");
+  const unknown = translate(appLocale, "jobs.fastApply.errors.unknownOutcome");
+  await submit();
+  await expect(error).toHaveText(unknown);
+  await actOffline(page, submit, error, unknown);
+});
+
 for (const written of ["2024", "true", "1e5", "12345678901234567890"]) {
   scenario(`sends the attribution as the link writes it: ${written}`, async ({ page }) => {
     await installFastApplyFixture(page);

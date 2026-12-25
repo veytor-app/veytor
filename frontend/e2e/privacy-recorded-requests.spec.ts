@@ -87,6 +87,10 @@ async function recoverPhone(
       await expect(field("result")).toHaveText(app.t("privacy.staffPhone.changed"));
       return;
     }
+    if (action === "confirm") {
+      await actOffline(page, () => field("submit").click(), field("error"), app.t("errors.notSent"));
+      await expect(field("submit")).toBeEnabled();
+    }
     expect(await answerTo(page, "POST", url, () => field("submit").click())).toBe(action === "confirm" ? 200 : 202);
     await expect(field("result")).toHaveText(
       app.t(action === "confirm" ? "privacy.staffPhone.confirmed" : "privacy.staffPhone.queued"),

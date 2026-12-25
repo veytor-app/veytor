@@ -109,14 +109,16 @@ function EndpointRow({
   const queryClient = useQueryClient();
   const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
   const [showLog, setShowLog] = useState(false);
-  const [write] = useState(() => onlineWrites(isCandidateWriteOutcomeUnknown));
+  // One memory per action: a test that succeeds says nothing about a lost switch.
+  const [toggleWrite] = useState(() => onlineWrites(isCandidateWriteOutcomeUnknown));
+  const [testWrite] = useState(() => onlineWrites(isCandidateWriteOutcomeUnknown));
   // Offline, fail at once: a paused write would be sent on reconnect, even after the page was left.
   const toggle = useMutation({
-    mutationFn: (enabled: boolean) => write(() => updateWebhookEndpoint(queryClient, endpoint.id, { enabled })),
+    mutationFn: (enabled: boolean) => toggleWrite(() => updateWebhookEndpoint(queryClient, endpoint.id, { enabled })),
     networkMode: "always",
   });
   const test = useMutation({
-    mutationFn: () => write(() => sendWebhookTest(queryClient, endpoint.id)),
+    mutationFn: () => testWrite(() => sendWebhookTest(queryClient, endpoint.id)),
     onSuccess: () => setShowLog(true),
     networkMode: "always",
   });

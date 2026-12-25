@@ -144,9 +144,12 @@ function ToolRunner({ tool }: { tool: McpTool }) {
     networkMode: "always",
     mutationFn: async (callArguments: JsonObject): Promise<Run> => {
       // A call that got no answer may have made a change: offline, that stays the thing to say.
-      const previous = queryClient.getMutationCache().findAll({ mutationKey, exact: true });
-      const earlier = previous.at(-2)?.state.error;
-      assertOnline(isCandidateWriteOutcomeUnknown(earlier) ? earlier : undefined);
+      // A refusal in between settles nothing about it; only a later answer does.
+      const earlier = queryClient.getMutationCache().findAll({ mutationKey, exact: true }).slice(0, -1);
+      const settled = earlier.findLast(
+        ({ state }) => state.status === "success" || isCandidateWriteOutcomeUnknown(state.error),
+      );
+      assertOnline(settled?.state.error ?? undefined);
       const request = rpcRequest("tools/call", { name: tool.name, arguments: callArguments });
       return { request, response: await sendRpc(request) };
     },

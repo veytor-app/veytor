@@ -32,11 +32,15 @@ export function PhoneFiling({
   const client = useQueryClient();
   const keys = useRef(new Map<Kind, string>());
   // A request whose answer was lost stays unconfirmed, whatever a later offline attempt does.
-  const [write] = useState(() => onlineWrites(isReviewOutcomeUncertain));
+  // One memory per kind: an export that succeeds says nothing about a lost erasure.
+  const [writes] = useState<Record<Kind, ReturnType<typeof onlineWrites>>>(() => ({
+    export: onlineWrites(isReviewOutcomeUncertain),
+    erasure: onlineWrites(isReviewOutcomeUncertain),
+  }));
   const filing = useMutation({
     retry: false,
     mutationFn: (kind: Kind) =>
-      write(() => {
+      writes[kind](() => {
         const key = keys.current.get(kind) ?? newIdempotencyKey();
         keys.current.set(kind, key);
         return createReviewRequest({ kind, session_reference: sessionReference }, key);

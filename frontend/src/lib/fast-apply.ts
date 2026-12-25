@@ -310,6 +310,11 @@ export function submitFailure(error: unknown): SubmitFailure {
   return failure("unavailable");
 }
 
+/** Whether a submission got no answer, so the application may have been stored. */
+export function isSubmitOutcomeUnknown(error: unknown): boolean {
+  return submitFailure(error).message === "unknownOutcome";
+}
+
 function fieldFailures(error: ApiError): ApplyErrors {
   const fields: ApplyErrors = {};
   for (const { pointer, code } of error.errors ?? []) {
