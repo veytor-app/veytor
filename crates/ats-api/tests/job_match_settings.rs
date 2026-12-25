@@ -2,6 +2,8 @@
 //! matching spec §§6.6, 6.8, 7.5, 7.6). The scores behind a ranking are covered in `ats-core`.
 
 mod common;
+#[path = "job_match_settings/job_gate.rs"]
+mod job_gate;
 #[path = "job_match_settings/rescore_races.rs"]
 mod rescore_races;
 

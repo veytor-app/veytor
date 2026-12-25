@@ -203,7 +203,7 @@ pub async fn update_match_settings(
         .await
         .map_err(|e| failed(e.into()))?;
     // Every change to a job's data locks the job's row first (ADR 0005 §1).
-    repo::jobs::get_for_update(&mut tx, unit, id)
+    repo::jobs::get_for_no_key_update(&mut tx, unit, id)
         .await?
         .ok_or(ApiError::NotFound)?;
     let checked = guard::recheck(&mut tx, caller, state.clock.as_ref())
