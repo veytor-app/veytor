@@ -375,7 +375,7 @@ fn result(
     if filter
         .location
         .as_ref()
-        .is_some_and(|location| location.postal_code.is_none())
+        .is_some_and(|location| location.radius_km.is_none())
     {
         findings.push(proxy(
             COUNTRY_WITHOUT_PLACE,
