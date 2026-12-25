@@ -713,6 +713,42 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
     Ok(())
 }
 
+/// Whether the acknowledgement of the session's choice has no final delivery result yet.
+pub(crate) async fn acknowledgement_outstanding(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    session: Uuid,
+) -> Result<bool, DbError> {
+    const OUTSTANDING: &str = "SELECT EXISTS (SELECT 1 FROM messaging_messages
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND session_id = $3
+    AND direction = 'outbound' AND role = 'consent_ack'
+    AND delivery_status IN ('pending', 'sending'))";
+    Ok(sqlx::query_scalar(&tenant_sql(OUTSTANDING))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(session)
+        .fetch_one(tx.conn())
+        .await?)
+}
+
+/// The question of the session that no delivery has claimed.
+pub(crate) async fn pending_question(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    session: Uuid,
+) -> Result<Option<Uuid>, DbError> {
+    const PENDING: &str = "SELECT id FROM messaging_messages
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND session_id = $3
+    AND direction = 'outbound' AND role = 'question' AND delivery_status = 'pending'
+ORDER BY turn, created_at, id LIMIT 1";
+    Ok(sqlx::query_scalar(&tenant_sql(PENDING))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(session)
+        .fetch_optional(tx.conn())
+        .await?)
+}
+
 /// Skips the prompts of the session that no delivery has claimed.
 pub(crate) async fn skip_pending_prompts(
     tx: &mut TenantTx,
