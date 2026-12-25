@@ -6,7 +6,7 @@ use sqlx::PgPool;
 use crate::ids::{BusinessUnitId, JobApprovalId, JobId, JobOpeningId, OrganizationId, UserId};
 use crate::jobs::{JobStatus, OpeningStatus};
 use crate::repo::{job_gate, micros};
-use crate::tenancy::SystemTx;
+use crate::tenancy::{SystemTx, TenantTx};
 
 /// Stores a draft job of `business_unit_id`, titled `title`, located in the unit's country and
 /// paid in its currency, created by `created_by` at `now`, with one `open` opening. Returns the
@@ -148,6 +148,12 @@ pub async fn share_job_gate(pool: &PgPool, job_id: JobId) -> JobLock {
     let mut tx = SystemTx::begin(pool).await.expect("begin");
     job_gate::share(tx.conn(), job_id).await.expect("the gate");
     JobLock(tx)
+}
+
+/// Asks for the gate of job `job_id`, shared, inside `tx`, as a scoring commit does once it
+/// holds its candidate.
+pub async fn share_job_gate_in(tx: &mut TenantTx, job_id: JobId) {
+    job_gate::share(tx.conn(), job_id).await.expect("the gate");
 }
 
 /// Holds only the gate of job `job_id`, exclusive, as a waiting writer does.
