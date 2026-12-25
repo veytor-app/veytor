@@ -503,8 +503,8 @@ impl DbCredentialResolver {
         let reason = match &self.keys {
             None => "encryption_not_configured",
             Some(keys) => match keys.decrypt(ciphertext, &key_context(organization_id)) {
-                Ok(plaintext) => match String::from_utf8(plaintext.expose().clone()) {
-                    Ok(key) => return Some(Secret::new(key)),
+                Ok(plaintext) => match std::str::from_utf8(plaintext.expose()) {
+                    Ok(key) => return Some(Secret::new(key.to_owned())),
                     Err(_) => "not_utf8",
                 },
                 Err(secrets::DecryptError::Malformed) => "malformed",
