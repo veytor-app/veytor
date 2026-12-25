@@ -224,6 +224,36 @@ async fn every_new_table_isolates_organizations() {
 }
 
 #[tokio::test]
+async fn a_record_cannot_name_the_document_of_another_candidate() {
+    let (_database, pool) = database().await;
+    let t = tenant(&pool, "owner").await;
+    let unit = BusinessUnitId::from_uuid(t.ids[1]);
+    let other = testing::insert_candidate(
+        &pool,
+        t.org,
+        unit,
+        UserId::new(),
+        "Other Candidate",
+        "other@example.test",
+        AT.parse().unwrap(),
+    )
+    .await;
+    // A document of the other candidate, who has no application.
+    let mut theirs = t.ids;
+    theirs[2] = other.as_uuid();
+    let mut tx = scoped(&pool, t.org).await;
+    let document = DOCUMENT.replace("application, 'resume'", "NULL, 'resume'");
+    assert_eq!(run(&mut tx, &document, theirs).await.unwrap(), 1);
+    tx.commit().await.unwrap();
+
+    for (table, sql) in [ROWS[1], ROWS[8]] {
+        let mut tx = scoped(&pool, t.org).await;
+        let done = run(&mut tx, sql, t.ids).await;
+        assert_eq!(code(done), FOREIGN_KEY_VIOLATION, "{table}");
+    }
+}
+
+#[tokio::test]
 async fn an_existing_document_is_an_accepted_fast_apply_document_with_its_file_digest() {
     let (_database, pool) = database().await;
     let t = tenant(&pool, "document").await;
@@ -464,10 +494,10 @@ async fn an_export_or_erasure_fails_closed_while_nothing_handles_a_parsing_recor
         let export = provider
             .export(&mut tx, &reference, &audience, &current)
             .await;
-        // Parses and explanations have an export; the other records do not yet.
+        // Only the receipts of inbound email have no export yet.
         assert_eq!(
             matches!(export, Err(registry::PrivacyError::Database(_))),
-            !["resume_parses", "fit_explanations"].contains(table),
+            *table == "inbound_email_receipts",
             "{table}"
         );
         // Only the receipts of inbound email have no erasure yet.

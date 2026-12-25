@@ -240,9 +240,15 @@ fn emit(
         match item {
             Item::Piece(piece) => {
                 let background = background(piece, shapes, page);
-                let shown = shows(piece, shapes, background);
+                // Where a moved run lies among the shapes behind the text is not known.
+                let unread = piece.unread
+                    || (piece.moved
+                        && shapes
+                            .iter()
+                            .any(|shape| shape.page == piece.page && shape.level < piece.level));
+                let shown = shows(piece, shapes, background, unread);
                 if shown && !piece.text.trim().is_empty() {
-                    if piece.unread || background == Backing::Unread {
+                    if unread || background == Backing::Unread {
                         note(&mut unchecked, HiddenTextLimit::UnreadConstruct);
                     }
                     if background == Backing::Mixed {
@@ -350,7 +356,7 @@ fn background(piece: &Piece, shapes: &[Shape], page: Backing) -> Backing {
 
 /// Whether a reader sees `piece`: not covered, and in contrast with what is under it.
 /// Contrast is judged only on one uniform colour (spec §6.2).
-fn shows(piece: &Piece, shapes: &[Shape], background: Backing) -> bool {
+fn shows(piece: &Piece, shapes: &[Shape], background: Backing, unread: bool) -> bool {
     if piece.hidden {
         return false;
     }
@@ -363,7 +369,7 @@ fn shows(piece: &Piece, shapes: &[Shape], background: Backing) -> bool {
         return false;
     }
     veils.sort_by_key(|shape| shape.level);
-    if piece.unread {
+    if unread {
         return true;
     }
     let Backing::Uniform(background) = background else {
@@ -530,6 +536,44 @@ const EFFECT_PROPERTIES: &[&str] = &[
     "cntxtAlts",
 ];
 
+/// The font slots of a run, each with its theme attribute. A theme font wins over the named
+/// one, and no theme font is taken for a symbol font.
+const SLOTS: [(&str, &str); 4] = [
+    ("ascii", "asciiTheme"),
+    ("hAnsi", "hAnsiTheme"),
+    ("eastAsia", "eastAsiaTheme"),
+    ("cs", "cstheme"),
+];
+const ASCII: usize = 0;
+const H_ANSI: usize = 1;
+const EAST_ASIA: usize = 2;
+const COMPLEX: usize = 3;
+
+/// The slots Word may draw `c` in (ECMA-376 17.3.2.26): one, or each it may be when that is
+/// not certain. `complex` is a `w:rtl` or `w:cs` run, `east_asian_hint` its `w:hint`.
+fn slots(c: char, complex: bool, east_asian_hint: bool) -> &'static [usize] {
+    if complex {
+        return &[COMPLEX];
+    }
+    match u32::from(c) {
+        0..=0x7F => &[ASCII],
+        // Hebrew, Arabic, Syriac, the Indic and South-East Asian scripts.
+        0x0590..=0x109F | 0x1780..=0x17FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF => &[H_ANSI, COMPLEX],
+        0x1100..=0x11FF
+        | 0x2E80..=0xD7AF
+        | 0xF900..=0xFAFF
+        | 0xFE30..=0xFE6F
+        | 0xFF00..=0xFFEF
+        | 0x20000..=0x3FFFF => &[EAST_ASIA],
+        _ if east_asian_hint => &[H_ANSI, EAST_ASIA],
+        _ => &[H_ANSI],
+    }
+}
+
+/// The unhandled run properties that leave the colour of the glyphs and what is under them as
+/// they are, so that contrast is still judged.
+const UNPAINTING: &[&str] = &["position", "bdr", "effect"];
+
 /// Whether a properties element holds something that can change how text is seen and is not
 /// handled.
 fn is_unhandled(property: Node<'_, '_>) -> bool {
@@ -565,8 +609,14 @@ struct RunProperties {
     text_outline: Option<Paint>,
     /// Whether some level paints in a way that is not read.
     unread: bool,
-    /// The fonts of Latin and of other text: `w:ascii` and `w:hAnsi`.
-    fonts: [Option<String>; 2],
+    /// Whether some level holds a property that is not handled and decides no paint.
+    unhandled: bool,
+    /// The font of each slot, in the order of [`SLOTS`].
+    fonts: [Option<String>; 4],
+    /// Whether `w:hint` gives the characters of two slots to the East Asian one.
+    east_asian_hint: Option<bool>,
+    /// `w:position` raises or lowers the run.
+    moved: Option<bool>,
     /// `w:spacing`, in twips.
     spacing: Option<f64>,
 }
@@ -584,7 +634,14 @@ impl RunProperties {
         let number = |name| of(name).and_then(|v| v.trim_end_matches('%').parse::<f64>().ok());
         let text_fill = text_effect(properties, "textFill", theme);
         let text_outline = text_effect(properties, "textOutline", theme);
-        let unread = elements(properties).into_iter().any(is_unhandled)
+        let (unpainting, painting): (Vec<_>, Vec<_>) = elements(properties)
+            .into_iter()
+            .filter(|property| is_unhandled(*property))
+            .partition(|property| {
+                property.tag_name().namespace() == Some(W)
+                    && UNPAINTING.contains(&property.tag_name().name())
+            });
+        let unread = !painting.is_empty()
             || ["sz", "szCs", "w", "spacing"]
                 .into_iter()
                 .any(|name| of(name).is_some() && number(name).is_none())
@@ -599,6 +656,7 @@ impl RunProperties {
                 .any(|effect| effect.unread);
         Self {
             unread,
+            unhandled: !unpainting.is_empty(),
             vanish: toggle("vanish"),
             spec_vanish: toggle("specVanish"),
             color: child(properties, "color").map(|color| {
@@ -619,10 +677,16 @@ impl RunProperties {
             shade: shading(Some(properties), theme),
             text_fill: text_fill.and_then(|effect| effect.paint),
             text_outline: text_outline.and_then(|effect| effect.paint),
-            fonts: ["ascii", "hAnsi"].map(|slot| {
-                child(properties, "rFonts")
-                    .and_then(|fonts| value(fonts, slot))
-                    .map(str::to_owned)
+            east_asian_hint: child(properties, "rFonts")
+                .and_then(|fonts| value(fonts, "hint"))
+                .map(|hint| hint == "eastAsia"),
+            moved: of("position").map(|position| position.parse() != Ok(0.0_f64)),
+            fonts: SLOTS.map(|(slot, theme_slot)| {
+                let fonts = child(properties, "rFonts")?;
+                if value(fonts, theme_slot).is_some() {
+                    return Some(String::new());
+                }
+                value(fonts, slot).map(str::to_owned)
             }),
             spacing: number("spacing"),
         }
@@ -632,6 +696,7 @@ impl RunProperties {
     fn then(self, over: &Self) -> Self {
         Self {
             unread: self.unread || over.unread,
+            unhandled: self.unhandled || over.unhandled,
             vanish: over.vanish.or(self.vanish),
             spec_vanish: over.spec_vanish.or(self.spec_vanish),
             color: over.color.or(self.color),
@@ -645,12 +710,16 @@ impl RunProperties {
             text_fill: over.text_fill.clone().or(self.text_fill),
             text_outline: over.text_outline.clone().or(self.text_outline),
             fonts: {
-                let [ascii, h_ansi] = self.fonts;
-                [
-                    over.fonts[0].clone().or(ascii),
-                    over.fonts[1].clone().or(h_ansi),
-                ]
+                let mut fonts = self.fonts;
+                for (font, over) in fonts.iter_mut().zip(&over.fonts) {
+                    if over.is_some() {
+                        font.clone_from(over);
+                    }
+                }
+                fonts
             },
+            east_asian_hint: over.east_asian_hint.or(self.east_asian_hint),
+            moved: over.moved.or(self.moved),
             spacing: over.spacing.or(self.spacing),
         }
     }
@@ -1380,13 +1449,25 @@ impl Reader<'_> {
                 let id = value(fit, "id").unwrap_or_default();
                 self.squeezed.iter().any(|region| region == id)
             });
-        let hidden = squeezed
-            || effective.illegible()
-            || effective
-                .fonts
-                .iter()
-                .flatten()
-                .any(|font| self.is_symbol_font(font));
+        let hidden = squeezed || effective.illegible();
+        let symbols = [ASCII, H_ANSI, EAST_ASIA, COMPLEX].map(|slot| {
+            effective.fonts[slot]
+                .as_deref()
+                .is_some_and(|font| self.is_symbol_font(font))
+        });
+        let complex = effective.rtl == Some(true) || effective.complex_script == Some(true);
+        let hint = effective.east_asian_hint == Some(true);
+        let in_symbol_font = |c: char| {
+            // A symbol font's own characters are private use, whatever slot holds the font.
+            if ('\u{f000}'..='\u{f0ff}').contains(&c) {
+                symbols.contains(&true)
+            } else {
+                slots(c, complex, hint).iter().all(|slot| symbols[*slot])
+            }
+        };
+        if effective.unhandled {
+            self.unread();
+        }
         let shade = effective
             .highlight
             .flatten()
@@ -1395,6 +1476,7 @@ impl Reader<'_> {
             .or(open.paragraph.shade);
         let paint = effective.paint();
         let unread = effective.unread;
+        let moved = effective.moved == Some(true);
         let (level, boxed, fill) = (flow.level, flow.boxed, flow.fill);
         let piece = |hidden: bool| {
             let paint = paint.clone();
@@ -1404,6 +1486,7 @@ impl Reader<'_> {
                 boxed,
                 hidden,
                 unread,
+                moved,
                 paint: paint.clone(),
                 shade,
                 fill,
@@ -1494,14 +1577,24 @@ impl Reader<'_> {
             if self.characters > MAX_CHARACTERS {
                 return Err(ExtractError::TooLarge);
             }
-            open.lines.add(
-                flow,
-                &mut self.items,
-                &mut open.line,
-                text,
-                effective.extent(),
-                &piece(hidden || symbol),
-            );
+            // Split only where the characters are judged differently.
+            let mut rest = text;
+            while let Some(first) = rest.chars().next() {
+                let symbol_part = in_symbol_font(first);
+                let end = rest
+                    .find(|c| in_symbol_font(c) != symbol_part)
+                    .unwrap_or(rest.len());
+                let (part, after) = rest.split_at(end);
+                open.lines.add(
+                    flow,
+                    &mut self.items,
+                    &mut open.line,
+                    part,
+                    effective.extent(),
+                    &piece(hidden || symbol || symbol_part),
+                );
+                rest = after;
+            }
         }
         Ok(())
     }

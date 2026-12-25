@@ -29,16 +29,16 @@ use uuid::Uuid;
 
 pub use adapters::{HttpClientError, ProviderHttp, adapter_for};
 pub use candidate::{
-    AttemptCheck, AttemptRefusal, CandidateCallError, CandidateCompletion, CandidateRequest,
-    NoFurtherCheck, RefusalReason,
+    AttemptCheck, AttemptRefusal, CandidateCallError, CandidateCompletion, CandidateEmbeddings,
+    CandidateRequest, NoFurtherCheck, RefusalReason,
 };
 pub use clock::{Clock, ManualClock, SystemClock};
 pub use credentials::{
-    CredentialResolver, EndpointSource, EnvCredentialResolver, ProviderConfig,
+    CredentialResolver, EmbeddingSupport, EndpointSource, EnvCredentialResolver, ProviderConfig,
     StaticCredentialResolver,
 };
 pub use error::LlmError;
-pub use fake::{FakeProvider, FakeStep};
+pub use fake::{EmbedStep, FakeProvider, FakeStep};
 pub use gateway::{GatewaySettings, LlmGateway, TrackedCall};
 pub use pg_usage::PgUsageStore;
 pub use provider::{LlmProvider, ProviderError, ProviderKind};
@@ -201,6 +201,11 @@ pub struct Embeddings {
     pub model: String,
     pub dimensions: usize,
     pub usage: TokenUsage,
+    /// The provider of the configuration used.
+    pub provider: ProviderKind,
+    /// The digest of that configuration at `dimensions`
+    /// ([`crate::talent::embedding_config_digest`]), stored next to each vector.
+    pub config_digest: String,
 }
 
 #[cfg(test)]
