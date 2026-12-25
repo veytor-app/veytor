@@ -783,7 +783,7 @@ impl FitJobs {
         .bind(target.application)
         .execute(tx.conn())
         .await?;
-        repo::jobs::get_for_share(&mut tx, target.unit, JobId::from_uuid(plan.job_id)).await?;
+        repo::jobs::get_for_scoring(&mut tx, target.unit, JobId::from_uuid(plan.job_id)).await?;
         let support = self
             .gateway
             .embedding_support(&mut tx, true)

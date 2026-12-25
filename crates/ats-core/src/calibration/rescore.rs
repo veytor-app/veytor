@@ -11,7 +11,7 @@ use crate::fit::job::{FitJobs, Retry};
 use crate::fit::read;
 use crate::ids::{BusinessUnitId, JobId, OrganizationId};
 use crate::queue::{EvaluateFitInput, RescoreJobInput, ResumeQueue};
-use crate::repo::tenant_sql;
+use crate::repo::{job_gate, tenant_sql};
 use crate::tenancy::{TenantScope, TenantTx};
 
 /// The applications one batch of a fan-out covers.
@@ -84,6 +84,7 @@ async fn batch(jobs: &FitJobs, input: &RescoreJobInput) -> Result<bool, Retry> {
         jobs.lock_timeout,
     )
     .await?;
+    job_gate::share(tx.conn(), JobId::from_uuid(input.job_id)).await?;
     let version: Option<i32> = sqlx::query_scalar(&tenant_sql(
         "SELECT match_settings_version FROM jobs
          WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3

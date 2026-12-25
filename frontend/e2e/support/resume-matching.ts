@@ -143,6 +143,7 @@ export function resumeMatchingFixture() {
       { level: "lead", min_years: 8 },
     ],
     candidate_explanation_visible: false,
+    version: 1,
   };
 
   return async (request: Request): Promise<Response> => {
