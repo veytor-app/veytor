@@ -17,15 +17,14 @@ import { actOffline } from "./support/offline";
 import {
   answerTo,
   apiUrl,
-  applicationsUrl,
   capabilitiesUrl,
   type PortalMe,
   portalDate,
+  portalHomeUrls,
   requestPortalLinkOnPage,
   screenshot,
   signInInOtherTab,
   signInToPortal,
-  submissionsUrl,
 } from "./support/portal";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -101,8 +100,7 @@ test.describe("Privacy portal overview and erasure", () => {
     await app.expectGlobalCriteria("privacy.home.title", {
       apiRequests: [
         capabilitiesUrl(app, account.organizationSlug),
-        submissionsUrl(app),
-        applicationsUrl(app),
+        ...portalHomeUrls(app),
         meUrl,
         apiUrl(app, "v1/portal/links"),
         apiUrl(app, "v1/portal/sessions"),
@@ -123,8 +121,7 @@ test.describe("Privacy portal overview and erasure", () => {
     const erasureUrl = apiUrl(app, "v1/portal/erasure");
     const baseRequests = [
       capabilitiesUrl(app, account.organizationSlug),
-      submissionsUrl(app),
-      applicationsUrl(app),
+      ...portalHomeUrls(app),
       meUrl,
       linksUrl,
       apiUrl(app, "v1/portal/sessions"),
@@ -240,8 +237,7 @@ test.describe("Privacy portal overview and erasure", () => {
     const erasureUrl = apiUrl(app, "v1/portal/erasure");
     const baseRequests = [
       capabilitiesUrl(app, account.organizationSlug),
-      submissionsUrl(app),
-      applicationsUrl(app),
+      ...portalHomeUrls(app),
       apiUrl(app, "v1/portal/me"),
       apiUrl(app, "v1/portal/links"),
       apiUrl(app, "v1/portal/sessions"),
@@ -339,8 +335,7 @@ test.describe("Privacy portal overview and erasure", () => {
     const erasureUrl = apiUrl(app, "v1/portal/erasure");
     const baseRequests = [
       capabilitiesUrl(app, account.organizationSlug),
-      submissionsUrl(app),
-      applicationsUrl(app),
+      ...portalHomeUrls(app),
       apiUrl(app, "v1/portal/me"),
       linksUrl,
       apiUrl(app, "v1/portal/sessions"),
@@ -484,8 +479,7 @@ test.describe("Privacy portal overview and erasure", () => {
     const erasureUrl = apiUrl(app, "v1/portal/erasure");
     const baseRequests = [
       capabilitiesUrl(app, account.organizationSlug),
-      submissionsUrl(app),
-      applicationsUrl(app),
+      ...portalHomeUrls(app),
       meUrl,
       apiUrl(app, "v1/portal/links"),
       apiUrl(app, "v1/portal/sessions"),
@@ -543,8 +537,7 @@ test.describe("Privacy portal overview and erasure", () => {
     const erasureUrl = apiUrl(app, "v1/portal/erasure");
     const baseRequests = [
       capabilitiesUrl(app, account.organizationSlug),
-      submissionsUrl(app),
-      applicationsUrl(app),
+      ...portalHomeUrls(app),
       meUrl,
       apiUrl(app, "v1/portal/links"),
       apiUrl(app, "v1/portal/sessions"),
@@ -631,8 +624,7 @@ test.describe("Privacy portal overview and erasure", () => {
     await app.expectGlobalCriteria("privacy.erase.title", {
       apiRequests: [
         capabilitiesUrl(app, account.organizationSlug),
-        submissionsUrl(app),
-        applicationsUrl(app),
+        ...portalHomeUrls(app),
         apiUrl(app, "v1/portal/me"),
         linkUrl,
         capabilitiesUrl(app, otherSlug),
@@ -763,8 +755,7 @@ test.describe("Privacy portal overview and erasure", () => {
     await app.expectGlobalCriteria("privacy.home.title", {
       apiRequests: [
         capabilitiesUrl(app, account.organizationSlug),
-        submissionsUrl(app),
-        applicationsUrl(app),
+        ...portalHomeUrls(app),
         meUrl,
         apiUrl(app, "v1/portal/links"),
         apiUrl(app, "v1/portal/sessions"),
@@ -782,8 +773,7 @@ test.describe("Privacy portal overview and erasure", () => {
     const erasureUrl = apiUrl(app, "v1/portal/erasure");
     const baseRequests = [
       capabilitiesUrl(app, account.organizationSlug),
-      submissionsUrl(app),
-      applicationsUrl(app),
+      ...portalHomeUrls(app),
       apiUrl(app, "v1/portal/me"),
       apiUrl(app, "v1/portal/links"),
       apiUrl(app, "v1/portal/sessions"),

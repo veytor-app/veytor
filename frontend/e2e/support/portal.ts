@@ -40,12 +40,20 @@ export function apiUrl(app: AppDriver, path: string): string {
   return new URL(path, app.monitor.apiBase).toString();
 }
 
-/** "Your applications", which the portal home reads too (resume parsing and matching spec §7.10). */
-export function applicationsUrl(app: AppDriver): string {
+/**
+ * What the portal home reads besides the overview in an email-link session: "Applications to
+ * confirm" (career site spec §7.6) and "Your applications" (resume parsing and matching spec §7.10).
+ */
+export function portalHomeUrls(app: AppDriver): string[] {
+  return [submissionsUrl(app), applicationsUrl(app)];
+}
+
+/** "Your applications". */
+function applicationsUrl(app: AppDriver): string {
   return apiUrl(app, "v1/portal/applications");
 }
 
-/** "Applications to confirm", which the portal home reads in an email-link session (career site spec §7.6). */
+/** "Applications to confirm". */
 export function submissionsUrl(app: AppDriver): string {
   return apiUrl(app, "v1/portal/application-submissions");
 }
