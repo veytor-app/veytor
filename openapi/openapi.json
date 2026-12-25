@@ -25,6 +25,39 @@
         ],
         "type": "object"
       },
+      "AcceptOfferRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "agree_to_electronic_signature": {
+            "description": "Must be `true`.",
+            "type": "boolean"
+          },
+          "disclosure_sha256": {
+            "type": "string"
+          },
+          "disclosure_version": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "letter_sha256": {
+            "type": "string"
+          },
+          "signature_name": {
+            "maxLength": 200,
+            "minLength": 2,
+            "type": "string"
+          }
+        },
+        "required": [
+          "signature_name",
+          "letter_sha256",
+          "disclosure_version",
+          "disclosure_sha256",
+          "agree_to_electronic_signature"
+        ],
+        "type": "object"
+      },
       "AiAuditChainVerification": {
         "description": "The outcome of a chain verification.",
         "properties": {
@@ -1080,6 +1113,13 @@
               }
             ]
           },
+          "decided_by_name": {
+            "description": "The name of the user or API key that decided, masked as `submitted_by_name` is; `null`\nwhile the approval is pending, and when it is masked or not found.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "decision": {
             "oneOf": [
               {
@@ -1126,6 +1166,13 @@
           "submitted_by": {
             "$ref": "#/components/schemas/CreatedByBody"
           },
+          "submitted_by_name": {
+            "description": "The name of the user or API key that submitted. A user's name passes the unit's PII\nmasking; `null` when it is masked or not found.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "warning_rule_ids": {
             "description": "The `warn` findings the approver saw.",
             "items": {
@@ -1137,10 +1184,12 @@
         "required": [
           "id",
           "submitted_by",
+          "submitted_by_name",
           "submitted_at",
           "headcount",
           "rules_version",
           "warning_rule_ids",
+          "decided_by_name",
           "self_approved"
         ],
         "type": "object"
@@ -1719,6 +1768,17 @@
               }
             ]
           },
+          "resume": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CandidateResumeSummary",
+                "description": "The candidate's resumes. `null` for a candidate with no document."
+              }
+            ]
+          },
           "retention_until": {
             "description": "When the candidate's data is due for anonymization: the effective privacy profile's\nretention after the last activity, or its legal hold when that is longer.",
             "format": "date-time",
@@ -1745,7 +1805,8 @@
           "last_activity_at",
           "retention_until",
           "consents",
-          "masked_fields"
+          "masked_fields",
+          "resume"
         ],
         "type": "object"
       },
@@ -1831,6 +1892,13 @@
               "null"
             ]
           },
+          "can_download": {
+            "description": "False exactly when the download route answers `403` to this viewer for masking.",
+            "type": "boolean"
+          },
+          "channel": {
+            "$ref": "#/components/schemas/ResumeDocumentChannel"
+          },
           "content_kind": {
             "$ref": "#/components/schemas/ApplicationFileType"
           },
@@ -1839,7 +1907,7 @@
             "type": "string"
           },
           "file_name": {
-            "description": "Masked for a viewer who does not see candidate PII.",
+            "description": "Null for a viewer who does not see candidate PII, and for an uploaded name that is empty\nwithout its control and format characters.",
             "type": [
               "string",
               "null"
@@ -1852,14 +1920,43 @@
           "kind": {
             "$ref": "#/components/schemas/CandidateDocumentKind"
           },
+          "posted_by": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PostingPrincipal",
+                "description": "Set for an inbound email document only."
+              }
+            ]
+          },
+          "review_status": {
+            "$ref": "#/components/schemas/ResumeDocumentReviewStatus"
+          },
+          "sender_authentication": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SenderAuthentication",
+                "description": "Set only for an email the relay key posted."
+              }
+            ]
+          },
           "size_bytes": {
             "format": "int64",
             "minimum": 0,
             "type": "integer"
           },
           "submission_id": {
+            "description": "Null unless Fast Apply sent the document.",
             "format": "uuid",
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -1868,8 +1965,13 @@
           "content_kind",
           "size_bytes",
           "file_name",
+          "can_download",
           "application_id",
           "submission_id",
+          "channel",
+          "review_status",
+          "sender_authentication",
+          "posted_by",
           "created_at"
         ],
         "type": "object"
@@ -1901,6 +2003,13 @@
           "ai_evaluations": {
             "items": {
               "$ref": "#/components/schemas/ExportEvaluation"
+            },
+            "type": "array"
+          },
+          "application_fit_evaluations": {
+            "description": "The match scores of the candidate's applications.",
+            "items": {
+              "$ref": "#/components/schemas/ExportFitEvaluation"
             },
             "type": "array"
           },
@@ -2009,6 +2118,7 @@
           "offers_status",
           "screenings",
           "resume_parses",
+          "application_fit_evaluations",
           "application_submissions",
           "status",
           "omitted"
@@ -4498,7 +4608,16 @@
       },
       "CriterionWeight": {
         "properties": {
+          "criterion_id": {
+            "description": "The criterion's ID on an entry that records it by ID; null on one that recorded only a\nname.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "name": {
+            "description": "The job's name for the criterion. The ID once the evaluation was erased.",
             "type": "string"
           },
           "weight": {
@@ -4512,6 +4631,16 @@
           "weight"
         ],
         "type": "object"
+      },
+      "CurrentOffer": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/OfferState"
+          },
+          {
+            "$ref": "#/components/schemas/ExpiredOfferState"
+          }
+        ]
       },
       "DeadlineAdherence": {
         "properties": {
@@ -4551,6 +4680,25 @@
           "resolved_late",
           "unresolved_overdue",
           "unresolved_within_deadline"
+        ],
+        "type": "object"
+      },
+      "DeclineOfferRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "note": {
+            "maxLength": 1000,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "$ref": "#/components/schemas/OfferDeclineReason"
+          }
+        },
+        "required": [
+          "reason"
         ],
         "type": "object"
       },
@@ -4964,6 +5112,37 @@
         ],
         "type": "string"
       },
+      "ExpiredOfferState": {
+        "additionalProperties": false,
+        "description": "An offer past its expiry discloses no offer content.",
+        "properties": {
+          "expired": {
+            "description": "Always true.",
+            "type": "boolean"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "language": {
+            "type": "string"
+          },
+          "notice": {
+            "$ref": "#/components/schemas/OfferStateNotice"
+          },
+          "organization_name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "organization_name",
+          "language",
+          "expired",
+          "expires_at",
+          "notice"
+        ],
+        "type": "object"
+      },
       "ExplanationDimension": {
         "enum": [
           "skill_relevance",
@@ -5267,8 +5446,12 @@
             "type": "integer"
           },
           "submission_confirmed_at": {
+            "description": "Null for a file no application submission sent.",
             "format": "date-time",
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "url": {
             "description": "Signed URL valid for one hour.",
@@ -5281,6 +5464,123 @@
           "url",
           "expires_at",
           "submission_confirmed_at"
+        ],
+        "type": "object"
+      },
+      "ExportFitCriterion": {
+        "properties": {
+          "best_recent_skill": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "best_skill": {
+            "description": "Null when the profile has no skill.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "criterion_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "months_since_used": {
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "recency_factor": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "similarity": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "criterion_id",
+          "name",
+          "similarity",
+          "best_skill",
+          "best_recent_skill",
+          "months_since_used",
+          "recency_factor"
+        ],
+        "type": "object"
+      },
+      "ExportFitEvaluation": {
+        "description": "The stored match score of one application. Similarities and factors are per mille.",
+        "properties": {
+          "application_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "criteria": {
+            "items": {
+              "$ref": "#/components/schemas/ExportFitCriterion"
+            },
+            "type": "array"
+          },
+          "evaluated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "job_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "overall_skill_sim": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "recent_skill_sim": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "score_100": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "seniority_fit": {
+            "description": "Null when the job has no seniority level.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "tier": {
+            "$ref": "#/components/schemas/FitTierName"
+          }
+        },
+        "required": [
+          "application_id",
+          "job_id",
+          "score_100",
+          "tier",
+          "overall_skill_sim",
+          "recent_skill_sim",
+          "seniority_fit",
+          "criteria",
+          "evaluated_at"
         ],
         "type": "object"
       },
@@ -5384,7 +5684,7 @@
             "type": "string"
           },
           "section": {
-            "description": "`application_submissions`, `resume_parses` or `ai_audit_entries`.",
+            "description": "`application_submissions`, `resume_parses`, `application_fit_evaluations` or\n`ai_audit_entries`.",
             "type": "string"
           }
         },
@@ -8412,6 +8712,13 @@
               "null"
             ]
           },
+          "deliveries": {
+            "description": "The candidate's emails about the offer.",
+            "items": {
+              "$ref": "#/components/schemas/OfferDelivery"
+            },
+            "type": "array"
+          },
           "expires_at": {
             "format": "date-time",
             "type": [
@@ -8445,6 +8752,17 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "link_delivery": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/OfferLinkDelivery",
+                "description": "How the current link version reached the candidate."
+              }
             ]
           },
           "pay_findings": {
@@ -8554,6 +8872,8 @@
           "expires_in_days",
           "sent_at",
           "expires_at",
+          "link_delivery",
+          "deliveries",
           "answer",
           "created_by",
           "created_at",
@@ -8697,6 +9017,17 @@
         ],
         "type": "object"
       },
+      "OfferCodeRequestOutcome": {
+        "description": "What the last code request of a phone-bound offer did. Staff only.",
+        "enum": [
+          "sent",
+          "throttled",
+          "capped",
+          "channel_unavailable",
+          "ineligible"
+        ],
+        "type": "string"
+      },
       "OfferContractType": {
         "properties": {
           "id": {
@@ -8711,6 +9042,92 @@
           "label"
         ],
         "type": "object"
+      },
+      "OfferDeclineReason": {
+        "enum": [
+          "compensation",
+          "accepted_other_offer",
+          "role_or_scope",
+          "location_or_remote",
+          "start_date",
+          "personal",
+          "other"
+        ],
+        "type": "string"
+      },
+      "OfferDelivery": {
+        "description": "One email of the candidate about an offer.",
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/OfferDeliveryKind"
+          },
+          "skip_reason": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/OfferDeliverySkipReason"
+              }
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/OfferDeliveryStatus"
+          }
+        },
+        "required": [
+          "kind",
+          "status",
+          "skip_reason",
+          "at"
+        ],
+        "type": "object"
+      },
+      "OfferDeliveryKind": {
+        "description": "The kinds of email the candidate gets.",
+        "enum": [
+          "offer_sent",
+          "offer_accepted_receipt",
+          "onboarding_invitation",
+          "onboarding_reupload_requested",
+          "onboarding_completed",
+          "onboarding_document_alert"
+        ],
+        "type": "string"
+      },
+      "OfferDeliverySkipReason": {
+        "enum": [
+          "no_email",
+          "candidate_erased",
+          "link_superseded",
+          "offer_withdrawn",
+          "recipient_inactive",
+          "recipient_changed",
+          "shared_record",
+          "recipient_no_access"
+        ],
+        "type": "string"
+      },
+      "OfferDeliveryStatus": {
+        "enum": [
+          "pending",
+          "sending",
+          "sent",
+          "skipped",
+          "failed"
+        ],
+        "type": "string"
+      },
+      "OfferDispatchContact": {
+        "description": "The contact a share issues the entry credential for.",
+        "enum": [
+          "phone"
+        ],
+        "type": "string"
       },
       "OfferFields": {
         "additionalProperties": false,
@@ -8800,6 +9217,16 @@
         },
         "type": "object"
       },
+      "OfferLinkDelivery": {
+        "description": "How the current link version reached the candidate.",
+        "enum": [
+          "email",
+          "no_email",
+          "phone",
+          "shared"
+        ],
+        "type": "string"
+      },
       "OfferList": {
         "properties": {
           "items": {
@@ -8868,6 +9295,50 @@
         ],
         "description": "`offer-exists` names the live offer."
       },
+      "OfferProofGrant": {
+        "description": "Sent back as `Offer-Proof` on every later request.",
+        "properties": {
+          "proof_grant": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "proof_grant"
+        ],
+        "type": "object"
+      },
+      "OfferProofPrompt": {
+        "description": "What the page shows before the code of a phone-bound offer is verified. Nothing of the offer.",
+        "properties": {
+          "language": {
+            "type": "string"
+          },
+          "notice": {
+            "$ref": "#/components/schemas/OfferStateNotice"
+          },
+          "organization_name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "organization_name",
+          "language",
+          "notice"
+        ],
+        "type": "object"
+      },
+      "OfferProofRequested": {
+        "description": "An acknowledgement only: the handle redeems nothing.",
+        "properties": {
+          "handle": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "handle"
+        ],
+        "type": "object"
+      },
       "OfferRecipient": {
         "properties": {
           "changed_since_submission": {
@@ -8914,6 +9385,203 @@
         },
         "required": [
           "revision"
+        ],
+        "type": "object"
+      },
+      "OfferState": {
+        "description": "What the candidate's offer page reads.",
+        "properties": {
+          "answer": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/OfferStateAnswer"
+              }
+            ]
+          },
+          "business_unit_name": {
+            "type": "string"
+          },
+          "disclosure": {
+            "$ref": "#/components/schemas/OfferStateDisclosure"
+          },
+          "expired": {
+            "type": "boolean"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "job_title": {
+            "type": "string"
+          },
+          "language": {
+            "description": "The language of the letter.",
+            "type": "string"
+          },
+          "letter": {
+            "$ref": "#/components/schemas/OfferStateLetter"
+          },
+          "notice": {
+            "$ref": "#/components/schemas/OfferStateNotice"
+          },
+          "notified_by_email": {
+            "description": "False when no receipt will be emailed: a shared link, or a candidate without an email.",
+            "type": "boolean"
+          },
+          "organization_name": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/OfferStatus",
+            "description": "`sent_to_candidate`, `accepted`, or `declined`."
+          },
+          "terms": {
+            "$ref": "#/components/schemas/OfferStateTerms"
+          }
+        },
+        "required": [
+          "organization_name",
+          "business_unit_name",
+          "job_title",
+          "language",
+          "status",
+          "letter",
+          "terms",
+          "expires_at",
+          "expired",
+          "disclosure",
+          "answer",
+          "notice",
+          "notified_by_email"
+        ],
+        "type": "object"
+      },
+      "OfferStateAnswer": {
+        "properties": {
+          "answered_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "signature_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/OfferStatus",
+            "description": "`accepted` or `declined`."
+          }
+        },
+        "required": [
+          "status",
+          "answered_at",
+          "signature_name"
+        ],
+        "type": "object"
+      },
+      "OfferStateDisclosure": {
+        "properties": {
+          "locale": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "version": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "text",
+          "version",
+          "locale",
+          "sha256"
+        ],
+        "type": "object"
+      },
+      "OfferStateLetter": {
+        "properties": {
+          "sha256": {
+            "description": "The digest of the canonical offer snapshot: the letter and every displayed term.",
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "sha256"
+        ],
+        "type": "object"
+      },
+      "OfferStateNotice": {
+        "properties": {
+          "privacy_portal_url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "privacy_portal_url"
+        ],
+        "type": "object"
+      },
+      "OfferStateTerms": {
+        "description": "The terms frozen at submission.",
+        "properties": {
+          "additional_terms": {
+            "type": "string"
+          },
+          "base_salary_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "contract_type_label": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "salary_period": {
+            "type": "string"
+          },
+          "sign_on_bonus_cents": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "start_date": {
+            "format": "date",
+            "type": "string"
+          },
+          "variable_pay_target_cents": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "contract_type_label",
+          "start_date",
+          "currency",
+          "base_salary_cents",
+          "salary_period",
+          "sign_on_bonus_cents",
+          "variable_pay_target_cents",
+          "additional_terms"
         ],
         "type": "object"
       },
@@ -9473,6 +10141,10 @@
       },
       "PipelineApplicationCard": {
         "properties": {
+          "authenticity_warning": {
+            "description": "The resume document of the application has an authenticity warning.",
+            "type": "boolean"
+          },
           "candidate": {
             "$ref": "#/components/schemas/PipelineCandidate"
           },
@@ -9526,7 +10198,8 @@
           "scorecards",
           "fit",
           "unconfirmed",
-          "confirmed_after_move"
+          "confirmed_after_move",
+          "authenticity_warning"
         ],
         "type": "object"
       },
@@ -9557,6 +10230,7 @@
           "candidate_erased",
           "no_email",
           "no_recipient",
+          "shared_record",
           "send_failed"
         ],
         "type": "string"
@@ -12077,27 +12751,12 @@
         ],
         "type": "object"
       },
-      "ResumeContentKind": {
-        "enum": [
-          "pdf",
-          "docx",
-          "jpeg",
-          "png"
-        ],
-        "type": "string"
-      },
       "ResumeDocumentChannel": {
         "enum": [
           "staff_upload",
           "api_upload",
           "fast_apply",
           "inbound_email"
-        ],
-        "type": "string"
-      },
-      "ResumeDocumentKind": {
-        "enum": [
-          "resume"
         ],
         "type": "string"
       },
@@ -13612,6 +14271,23 @@
         ],
         "type": "object"
       },
+      "SendOfferRequest": {
+        "additionalProperties": false,
+        "description": "The body of a send and of a resend.",
+        "properties": {
+          "expires_in_days": {
+            "description": "The answer window from now. The offer's own when absent.",
+            "format": "int32",
+            "maximum": 30,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "SendRecoveryCode": {
         "additionalProperties": false,
         "description": "The identity statement of the user who checked the person and their phone.",
@@ -13708,6 +14384,48 @@
           "warn"
         ],
         "type": "string"
+      },
+      "ShareOfferRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "contact": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/OfferDispatchContact",
+                "description": "Absent for the plain share, which works for every candidate."
+              }
+            ]
+          },
+          "expires_in_days": {
+            "format": "int32",
+            "maximum": 30,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "SharedOffer": {
+        "description": "The only response that shows a link to a staff user. It is never stored.",
+        "properties": {
+          "offer": {
+            "$ref": "#/components/schemas/Offer"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "offer",
+          "url"
+        ],
+        "type": "object"
       },
       "SignInRequest": {
         "description": "Sign-in credentials.",
@@ -13823,107 +14541,21 @@
         ],
         "type": "object"
       },
-      "StaffCandidateDocument": {
-        "properties": {
-          "application_id": {
-            "format": "uuid",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "channel": {
-            "$ref": "#/components/schemas/ResumeDocumentChannel"
-          },
-          "content_kind": {
-            "$ref": "#/components/schemas/ResumeContentKind"
-          },
-          "created_at": {
-            "format": "date-time",
-            "type": "string"
-          },
-          "file_name": {
-            "description": "Masked for a viewer who does not see candidate PII.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "id": {
-            "format": "uuid",
-            "type": "string"
-          },
-          "kind": {
-            "$ref": "#/components/schemas/ResumeDocumentKind"
-          },
-          "posted_by": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/PostingPrincipal",
-                "description": "Set for an inbound email document only."
-              }
-            ]
-          },
-          "review_status": {
-            "$ref": "#/components/schemas/ResumeDocumentReviewStatus"
-          },
-          "sender_authentication": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/SenderAuthentication",
-                "description": "Set only for an email the relay key posted."
-              }
-            ]
-          },
-          "size_bytes": {
-            "format": "int64",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "submission_id": {
-            "description": "Null unless Fast Apply sent the document.",
-            "format": "uuid",
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "id",
-          "kind",
-          "content_kind",
-          "size_bytes",
-          "file_name",
-          "application_id",
-          "submission_id",
-          "channel",
-          "review_status",
-          "sender_authentication",
-          "posted_by",
-          "created_at"
-        ],
-        "type": "object"
-      },
       "StaffExportRequest": {
         "additionalProperties": false,
-        "description": "Names the open export request this export completes.",
+        "description": "Names the open export request this export completes, and the share whose holder staff\nidentified.",
         "properties": {
           "privacy_request_id": {
             "description": "A request of this candidate that is `open`: staff recorded it, or an identity check\nreleased it. Without it, the export is stored as a new completed request.",
             "format": "uuid",
             "type": "string"
+          },
+          "share_grant_id": {
+            "description": "A share grant of this candidate, issued under the contact they have now. The export then\nlists the answers and signature evidence given through that share; without it, none that\nwas given through any share.",
+            "format": "uuid",
+            "type": "string"
           }
         },
-        "required": [
-          "privacy_request_id"
-        ],
         "type": "object"
       },
       "StageEntryAutomation": {
@@ -15560,6 +16192,18 @@
         ],
         "type": "string"
       },
+      "VerifyOfferProof": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "type": "object"
+      },
       "VisibleSubmission": {
         "description": "Submitted content can be constructed only after the blind rule permits its reader.",
         "properties": {
@@ -15826,7 +16470,16 @@
       "WeightedCriterionBody": {
         "description": "One criterion of an evaluation and its relative weight.",
         "properties": {
+          "criterion_id": {
+            "description": "The criterion's ID on an entry that records it by ID; null on one that recorded only a\nname.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "name": {
+            "description": "The job's name for the criterion. The ID once the evaluation was erased.",
             "type": "string"
           },
           "weight": {
@@ -17027,7 +17680,8 @@
         "summary": "Complete a browser OIDC flow and redirect to the application.",
         "tags": [
           "auth"
-        ]
+        ],
+        "x-enterprise-module": "sso_saml"
       }
     },
     "/v1/auth/sso/start": {
@@ -17136,7 +17790,8 @@
         "summary": "Begin an OIDC sign-in for an organization and allowed email domain.",
         "tags": [
           "auth"
-        ]
+        ],
+        "x-enterprise-module": "sso_saml"
       }
     },
     "/v1/business-units": {
@@ -18089,7 +18744,7 @@
     },
     "/v1/business-units/{business_unit_id}/applications/{application_id}/resume-document": {
       "put": {
-        "description": "Resume matching contract preview. User session only. Requires applications.manage.",
+        "description": "Requires `applications.manage` and a signed-in user: an API key gets `403`.",
         "operationId": "selectResumeDocument",
         "parameters": [
           {
@@ -18131,6 +18786,16 @@
               }
             },
             "description": "Success."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed request."
           },
           "401": {
             "content": {
@@ -18203,10 +18868,10 @@
             "description": "Retryable: service unavailable."
           }
         },
+        "summary": "Choose the resume document of an application.",
         "tags": [
           "pipeline"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/applications/{application_id}/scorecards": {
@@ -19703,7 +20368,7 @@
         ]
       },
       "post": {
-        "description": "Resume matching contract preview. Requires candidates.manage. A user session upload is accepted; an API key upload waits for a review.",
+        "description": "Requires `candidates.manage`. A signed-in user's upload is accepted and parsed. An API key's\nupload waits for a person to review it, and is not parsed.",
         "operationId": "uploadCandidateDocument",
         "parameters": [
           {
@@ -19740,11 +20405,21 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/StaffCandidateDocument"
+                  "$ref": "#/components/schemas/CandidateDocumentItem"
                 }
               }
             },
             "description": "Stored."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed request."
           },
           "401": {
             "content": {
@@ -19796,6 +20471,16 @@
             },
             "description": "Payload too large."
           },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unsupported media type."
+          },
           "422": {
             "content": {
               "application/problem+json": {
@@ -19827,10 +20512,10 @@
             "description": "Retryable: service unavailable."
           }
         },
+        "summary": "Upload a resume of a candidate.",
         "tags": [
           "candidates"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents/{document_id}/download": {
@@ -19992,7 +20677,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/StaffCandidateDocument"
+                  "$ref": "#/components/schemas/CandidateDocumentItem"
                 }
               }
             },
@@ -20252,7 +20937,7 @@
               }
             }
           },
-          "description": "Optional: the open request this export completes."
+          "description": "Optional: the open request this export completes, and a share grant."
         },
         "responses": {
           "200": {
@@ -20322,6 +21007,16 @@
               }
             },
             "description": "The candidate's personal data has been erased."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed: `share_grant_id` is not a share of this candidate under their current contact. Nothing was written."
           },
           "500": {
             "content": {
@@ -20880,7 +21575,7 @@
     },
     "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/resume-parses": {
       "get": {
-        "description": "Resume matching contract preview. Requires candidates.read.",
+        "description": "Requires `candidates.read`.",
         "operationId": "listResumeParses",
         "parameters": [
           {
@@ -20954,13 +21649,13 @@
             "description": "Internal Error: the server could not complete the request."
           }
         },
+        "summary": "A candidate's resume parses, newest first.",
         "tags": [
           "candidates"
-        ],
-        "x-contract-only": true
+        ]
       },
       "post": {
-        "description": "Resume matching contract preview. Requires candidates.manage.",
+        "description": "Requires `candidates.manage`.",
         "operationId": "createResumeParse",
         "parameters": [
           {
@@ -21002,6 +21697,16 @@
               }
             },
             "description": "A new pending parse."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed request."
           },
           "401": {
             "content": {
@@ -21084,15 +21789,15 @@
             "description": "Retryable: service unavailable."
           }
         },
+        "summary": "Parse a resume document again.",
         "tags": [
           "candidates"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/resume-parses/{parse_id}": {
       "get": {
-        "description": "Resume matching contract preview. Requires candidates.read.",
+        "description": "Requires `candidates.read`. The profile, and a photo's text and warnings, are null without\nthe AI consent they were made under.",
         "operationId": "getResumeParse",
         "parameters": [
           {
@@ -21175,10 +21880,10 @@
             "description": "Internal Error: the server could not complete the request."
           }
         },
+        "summary": "One resume parse, with the text read from the document and the profile.",
         "tags": [
           "candidates"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/career-site": {
@@ -26960,6 +27665,437 @@
         ]
       }
     },
+    "/v1/business-units/{business_unit_id}/offers/{offer_id}/resend": {
+      "post": {
+        "description": "Issue a new link and email it; every older link stops. Requires offers.manage.",
+        "operationId": "resendOffer",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "offer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendOfferRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Offer"
+                }
+              }
+            },
+            "description": "The offer, in sent_to_candidate."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed request."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden or recipient-change-needs-user."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Outside the caller's scope."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "offer-state-conflict or job-state-conflict."
+          },
+          "410": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Candidate anonymized."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid fields."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Retryable lock timeout."
+          }
+        },
+        "tags": [
+          "offers"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/offers/{offer_id}/send": {
+      "post": {
+        "description": "Send an approved offer to the candidate. Requires offers.manage.",
+        "operationId": "sendOffer",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "offer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendOfferRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Offer"
+                }
+              }
+            },
+            "description": "The offer, in sent_to_candidate."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed request."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden or recipient-change-needs-user."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Outside the caller's scope."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "offer-state-conflict or job-state-conflict."
+          },
+          "410": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Candidate anonymized."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid fields."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Retryable lock timeout."
+          }
+        },
+        "tags": [
+          "offers"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/offers/{offer_id}/share": {
+      "post": {
+        "description": "Get a link to hand to the candidate; every older link stops. Requires offers.manage and a signed-in user: an API key is refused.",
+        "operationId": "shareOffer",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "offer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShareOfferRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharedOffer"
+                }
+              }
+            },
+            "description": "The link, shown once.",
+            "headers": {
+              "Cache-Control": {
+                "description": "no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed request."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Outside the caller's scope."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "offer-state-conflict or offer-contact-unavailable."
+          },
+          "410": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Candidate anonymized."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid fields."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Retryable lock timeout."
+          }
+        },
+        "tags": [
+          "offers"
+        ]
+      }
+    },
     "/v1/business-units/{business_unit_id}/offers/{offer_id}/submit": {
       "post": {
         "description": "Submit a draft for approval. Requires offers.manage.",
@@ -28670,7 +29806,8 @@
         "summary": "Export a compliance pack.",
         "tags": [
           "privacy"
-        ]
+        ],
+        "x-enterprise-module": "advanced_compliance_exports"
       }
     },
     "/v1/countries": {
@@ -28823,7 +29960,7 @@
                 }
               }
             },
-            "description": "The build's edition."
+            "description": "The effective edition of the install."
           },
           "500": {
             "content": {
@@ -28836,7 +29973,7 @@
             "description": "Internal Error: the server could not complete the request."
           }
         },
-        "summary": "Report the build's edition without requiring credentials.",
+        "summary": "Report the edition of the install without requiring credentials: `enterprise` when the build\nis Enterprise and at least one license is valid. It names no organization and no license.",
         "tags": [
           "meta"
         ]
@@ -29883,7 +31020,7 @@
     },
     "/v1/me": {
       "get": {
-        "description": "The user, their organization, the business units they can read, their permissions, and the\nbuild's edition.",
+        "description": "The user, their organization, the business units they can read, their permissions, and the\norganization's effective edition.",
         "operationId": "getMe",
         "responses": {
           "200": {
@@ -30706,6 +31843,692 @@
         "tags": [
           "messaging"
         ]
+      }
+    },
+    "/v1/offers/current": {
+      "get": {
+        "description": "The offer of the link's token. Public. A phone-bound offer also needs the proof grant.",
+        "operationId": "getCurrentOffer",
+        "parameters": [
+          {
+            "description": "`Offer <token>`, from the link.",
+            "in": "header",
+            "name": "Authorization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The proof grant of a phone-bound offer.",
+            "in": "header",
+            "name": "Offer-Proof",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CurrentOffer"
+                }
+              }
+            },
+            "description": "The offer, or its expired state.",
+            "headers": {
+              "Cache-Control": {
+                "description": "no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid-token: one body for every refusal."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate limited.",
+            "headers": {
+              "Retry-After": {
+                "description": "When the client may retry.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Retryable: service unavailable."
+          }
+        },
+        "security": [
+          {}
+        ],
+        "tags": [
+          "offers"
+        ]
+      }
+    },
+    "/v1/offers/current/accept": {
+      "post": {
+        "description": "Accepts the offer of the link's token. Public. Requires Origin. An identical retry of an accepted offer answers 200.",
+        "operationId": "acceptCurrentOffer",
+        "parameters": [
+          {
+            "description": "`Offer <token>`, from the link.",
+            "in": "header",
+            "name": "Authorization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The proof grant of a phone-bound offer.",
+            "in": "header",
+            "name": "Offer-Proof",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcceptOfferRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OfferState"
+                }
+              }
+            },
+            "description": "Accepted.",
+            "headers": {
+              "Cache-Control": {
+                "description": "no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid-token."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Csrf-rejected."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Offer-expired or offer-state-conflict."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A digest or version that is not current, no agreement, or the name's length."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate limited.",
+            "headers": {
+              "Retry-After": {
+                "description": "When the client may retry.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Retryable: service unavailable."
+          }
+        },
+        "security": [
+          {}
+        ],
+        "tags": [
+          "offers"
+        ]
+      }
+    },
+    "/v1/offers/current/decline": {
+      "post": {
+        "description": "Declines the offer of the link's token. Public. Requires Origin.",
+        "operationId": "declineCurrentOffer",
+        "parameters": [
+          {
+            "description": "`Offer <token>`, from the link.",
+            "in": "header",
+            "name": "Authorization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The proof grant of a phone-bound offer.",
+            "in": "header",
+            "name": "Offer-Proof",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeclineOfferRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OfferState"
+                }
+              }
+            },
+            "description": "Declined.",
+            "headers": {
+              "Cache-Control": {
+                "description": "no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid-token."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Csrf-rejected."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Offer-expired or offer-state-conflict."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation failed."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate limited.",
+            "headers": {
+              "Retry-After": {
+                "description": "When the client may retry.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Retryable: service unavailable."
+          }
+        },
+        "security": [
+          {}
+        ],
+        "tags": [
+          "offers"
+        ]
+      }
+    },
+    "/v1/offers/current/proof": {
+      "get": {
+        "description": "Candidate offer page contract preview. Public, with the entry token of a phone-bound offer. It answers 200 only for an entry credential of the current link version, with phone delivery, a current contact binding and a candidate who is not anonymized; a plain offer link token is refused. Sent, expired, withdrawn and answered offers, a lapsed phone enrollment and a number that is now shared all answer the same 200, byte for byte, so the response does not tell them apart.",
+        "operationId": "getOfferProofPrompt",
+        "parameters": [
+          {
+            "description": "`Offer <token>`, the entry credential.",
+            "in": "header",
+            "name": "Authorization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OfferProofPrompt"
+                }
+              }
+            },
+            "description": "Show the code prompt.",
+            "headers": {
+              "Cache-Control": {
+                "description": "no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid-token: one body for every refusal."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate limited.",
+            "headers": {
+              "Retry-After": {
+                "description": "When the client may retry.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Retryable: service unavailable."
+          }
+        },
+        "tags": [
+          "offers"
+        ],
+        "x-contract-only": true
+      }
+    },
+    "/v1/offers/current/proof/request": {
+      "post": {
+        "description": "Candidate offer page contract preview. Public, with the entry token of a phone-bound offer. Requires Origin. The answer is the same whether or not a code was sent.",
+        "operationId": "requestOfferProof",
+        "parameters": [
+          {
+            "description": "`Offer <token>`, the entry credential.",
+            "in": "header",
+            "name": "Authorization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OfferProofRequested"
+                }
+              }
+            },
+            "description": "Acknowledged.",
+            "headers": {
+              "Cache-Control": {
+                "description": "no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid-token."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Csrf-rejected."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate limited.",
+            "headers": {
+              "Retry-After": {
+                "description": "When the client may retry.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Retryable: service unavailable."
+          }
+        },
+        "tags": [
+          "offers"
+        ],
+        "x-contract-only": true
+      }
+    },
+    "/v1/offers/current/proof/verify": {
+      "post": {
+        "description": "Candidate offer page contract preview. Public, with the entry token of a phone-bound offer. Requires Origin.",
+        "operationId": "verifyOfferProof",
+        "parameters": [
+          {
+            "description": "`Offer <token>`, the entry credential.",
+            "in": "header",
+            "name": "Authorization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyOfferProof"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OfferProofGrant"
+                }
+              }
+            },
+            "description": "The proof grant.",
+            "headers": {
+              "Cache-Control": {
+                "description": "no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid-token: one body for every refusal."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Csrf-rejected."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate limited.",
+            "headers": {
+              "Retry-After": {
+                "description": "When the client may retry.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Retryable: service unavailable."
+          }
+        },
+        "tags": [
+          "offers"
+        ],
+        "x-contract-only": true
       }
     },
     "/v1/organization": {
@@ -33834,7 +35657,8 @@
         "summary": "Remove the organization's OIDC configuration. Requires the Enterprise edition and an owner.",
         "tags": [
           "auth"
-        ]
+        ],
+        "x-enterprise-module": "sso_saml"
       },
       "get": {
         "operationId": "getSsoConfiguration",
@@ -33893,7 +35717,8 @@
         "summary": "Read the organization's OIDC configuration. Requires the Enterprise edition and an owner.",
         "tags": [
           "auth"
-        ]
+        ],
+        "x-enterprise-module": "sso_saml"
       },
       "put": {
         "operationId": "putSsoConfiguration",
@@ -33972,7 +35797,8 @@
         "summary": "Save the organization's OIDC configuration. A new issuer or client ID requires a client\nsecret, even when a secret is already stored for the previous provider identity.",
         "tags": [
           "auth"
-        ]
+        ],
+        "x-enterprise-module": "sso_saml"
       }
     },
     "/v1/users": {

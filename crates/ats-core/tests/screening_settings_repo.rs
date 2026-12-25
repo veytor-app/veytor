@@ -194,6 +194,11 @@ async fn every_query_filters_on_the_organization_and_every_one_ran() {
             .unwrap()
             .is_none()
     );
+    assert!(
+        !repo::messaging_accounts::has_open_session(&mut tx, theirs)
+            .await
+            .unwrap()
+    );
     // A question set of another organization's job is neither read nor written.
     assert!(
         repo::screening_question_sets::get(&mut tx, w.b1, w.job_b)

@@ -403,7 +403,11 @@ async fn apply(
     // next prompt's send), and the deadline must not end the session meanwhile.
     if matches!(
         decision,
-        Decision::Choose(_) | Decision::Answer | Decision::ResumeReply | Decision::Hold
+        Decision::Choose(_)
+            | Decision::Answer
+            | Decision::ResumeReply
+            | Decision::Hold
+            | Decision::Ignore { reprompt: true }
     ) {
         sessions::extend_reply_deadline(tx, held.unit, held.id, now, REPLY_GRACE).await?;
     }
@@ -695,6 +699,17 @@ pub(super) async fn send(
     message: Outgoing<'_>,
     now: Timestamp,
 ) -> Result<(), DbError> {
+    let id = write(tx, held, message, now).await?;
+    deliver(tx, services, id).await
+}
+
+/// Writes one `pending` message of the session and returns its ID.
+async fn write(
+    tx: &mut TenantTx,
+    held: &Held,
+    message: Outgoing<'_>,
+    now: Timestamp,
+) -> Result<Uuid, DbError> {
     let id = Uuid::new_v4();
     sessions::insert_outbound(
         tx,
@@ -713,7 +728,7 @@ pub(super) async fn send(
         },
     )
     .await?;
-    deliver(tx, services, id).await
+    Ok(id)
 }
 
 /// The stop of spec §6.1: the address is suppressed, nothing pending is sent, and the channels
@@ -782,7 +797,9 @@ async fn choose(
         body: &body,
     };
     send(tx, services, held, message, now).await?;
-    ask(tx, services, held, 0, progress.turn, now).await
+    // Not enqueued: the delivery of the acknowledgement does that when it ends (spec §7.8).
+    write_question(tx, held, 0, progress.turn, now).await?;
+    Ok(())
 }
 
 /// Sends the question at `index` of the session's snapshot as the prompt of `turn`.
@@ -794,6 +811,18 @@ pub(super) async fn ask(
     turn: i32,
     now: Timestamp,
 ) -> Result<(), DbError> {
+    let id = write_question(tx, held, index, turn, now).await?;
+    deliver(tx, services, id).await
+}
+
+/// Writes the question at `index` as a `pending` message and returns its ID.
+async fn write_question(
+    tx: &mut TenantTx,
+    held: &Held,
+    index: usize,
+    turn: i32,
+    now: Timestamp,
+) -> Result<Uuid, DbError> {
     let question = held
         .questions
         .get(index)
@@ -811,7 +840,7 @@ pub(super) async fn ask(
         question_id,
         body: &body,
     };
-    send(tx, services, held, message, now).await
+    write(tx, held, message, now).await
 }
 
 /// Writes the grants of a `1` on a phone channel, or `false` when the grant gate of ADR 0010 §5

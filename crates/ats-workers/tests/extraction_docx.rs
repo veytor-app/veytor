@@ -500,6 +500,66 @@ fn a_see_through_shape_of_an_unread_colour_keeps_the_text_under_it() {
     assert_eq!(source_text(&over_first(&red(""))), "Second");
 }
 
+/// A fill that may be see-through through a modifier or a value that is not read deletes
+/// nothing; a fully opaque one still does.
+#[test]
+fn a_fill_of_an_unread_alpha_keeps_the_text_under_it() {
+    let below = paragraph(&run("", "First")) + &paragraph(&run("", "Second"));
+    let over_first = |fill: &str| {
+        let shape = format!("<wps:wsp><wps:spPr>{fill}</wps:spPr><wps:bodyPr/></wps:wsp>");
+        below.clone() + &paragraph(&band(0, 260, &shape))
+    };
+    let color = |modifier: &str| format!(r#"<a:srgbClr val="101010">{modifier}</a:srgbClr>"#);
+    let gradient = |modifier: &str| {
+        let color = color(modifier);
+        format!(
+            r#"<a:gradFill><a:gsLst><a:gs pos="0">{color}</a:gs><a:gs pos="100000">{color}</a:gs></a:gsLst></a:gradFill>"#
+        )
+    };
+    let pattern = |modifier: &str| {
+        let color = color(modifier);
+        format!(r#"<a:pattFill><a:fgClr>{color}</a:fgClr><a:bgClr>{color}</a:bgClr></a:pattFill>"#)
+    };
+    let picture = |effect: &str| format!(r#"<a:blipFill><a:blip>{effect}</a:blip></a:blipFill>"#);
+    let solid = |modifier: &str| format!("<a:solidFill>{}</a:solidFill>", color(modifier));
+    let mut see_through = Vec::new();
+    for modifier in [
+        r#"<a:alphaMod val="20000"/>"#,
+        r#"<a:alphaOff val="-80000"/>"#,
+        r#"<a:alpha val="20%"/>"#,
+        r#"<a:alpha val="NaN"/>"#,
+        r#"<a:alphaMod val="x"/>"#,
+        "<a:alphaOff/>",
+    ] {
+        see_through.extend([gradient(modifier), pattern(modifier), solid(modifier)]);
+        see_through.push(picture(&format!(
+            "<a:clrChange><a:clrTo>{}</a:clrTo></a:clrChange>",
+            color(modifier)
+        )));
+    }
+    see_through.extend([
+        picture(r#"<a:alphaModFix amt="20%"/>"#),
+        picture(r#"<a:alphaRepl a="20000"/>"#),
+        picture("<a:alphaInv/>"),
+    ]);
+    for fill in see_through {
+        assert_eq!(source_text(&over_first(&fill)), "First\nSecond", "{fill}");
+        assert_eq!(
+            limits(&[], &over_first(&fill)),
+            [HiddenTextLimit::PictureBackground],
+            "{fill}"
+        );
+    }
+    for fill in [
+        gradient(""),
+        gradient(r#"<a:alphaMod val="100000"/><a:alphaOff val="0"/>"#),
+        pattern(""),
+        picture("<a:alphaModFix/>"),
+    ] {
+        assert_eq!(source_text(&over_first(&fill)), "Second", "{fill}");
+    }
+}
+
 /// A colour with a modifier that is not handled is not judged against.
 #[test]
 fn a_shape_colour_with_an_unhandled_modifier_is_not_read() {
@@ -949,7 +1009,7 @@ fn without_part(bytes: &[u8], name: &str) -> Vec<u8> {
     let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     for index in 0..archive.len() {
         let file = archive.by_index(index).unwrap();
-        if file.name() != name {
+        if file.name().unwrap() != name {
             writer.raw_copy_file(file).unwrap();
         }
     }
@@ -1162,7 +1222,6 @@ fn a_construct_the_reader_does_not_handle_keeps_its_text_with_a_limit() {
     let white = r#"<w:color w:val="FFFFFF"/>"#;
     for properties in [
         format!("{white}<w:outline/>"),
-        format!(r#"{white}<w:position w:val="24"/>"#),
         r#"<w:color w:val="red"/>"#.to_owned(),
         r#"<w:sz w:val="large"/>"#.to_owned(),
         format!(r#"{white}<w:highlight w:val="plaid"/>"#),
@@ -1217,4 +1276,176 @@ fn an_ordinary_document_has_no_limit() {
         "{:?}",
         extraction.unchecked
     );
+}
+
+/// A package with the main part and a second one, `word/documenX.xml`, that says other text.
+/// The names are of one length, so either can be rewritten in a header.
+fn package_with_decoy() -> Vec<u8> {
+    package(&[
+        (
+            "word/document.xml",
+            &document(&paragraph(&run("", "Listed"))),
+        ),
+        (
+            "word/documenX.xml",
+            &document(&paragraph(&run("", "Decoy"))),
+        ),
+    ])
+}
+
+/// The headers that carry `name`: the local one first, then the central directory's.
+fn headers_naming(bytes: &[u8], name: &str) -> [usize; 2] {
+    let at: Vec<usize> = (0..=bytes.len() - name.len())
+        .filter(|&at| bytes[at..].starts_with(name.as_bytes()))
+        .collect();
+    at.try_into().unwrap()
+}
+
+fn rename(bytes: &mut [u8], at: usize, name: &str) {
+    bytes[at..at + name.len()].copy_from_slice(name.as_bytes());
+}
+
+#[test]
+fn two_entries_for_one_part_name_are_refused() {
+    let bytes = package(&[
+        ("word/document.xml", &document("")),
+        ("word/Document.xml", &document("")),
+    ]);
+    assert_eq!(docx::extract(&bytes).err(), Some(ExtractError::Unreadable));
+}
+
+#[test]
+fn two_entries_of_exactly_one_name_are_refused() {
+    let mut bytes = package_with_decoy();
+    for at in headers_naming(&bytes, "word/documenX.xml") {
+        rename(&mut bytes, at, "word/document.xml");
+    }
+    assert_eq!(docx::extract(&bytes).err(), Some(ExtractError::Unreadable));
+}
+
+/// Only the name in the central directory counts; the one in a local header is ignored.
+#[test]
+fn an_entry_is_named_by_the_central_directory_alone() {
+    // The local header of the main part names another part: it is still the main part.
+    let mut bytes = package_with_decoy();
+    let [local, _] = headers_naming(&bytes, "word/document.xml");
+    rename(&mut bytes, local, "word/documenY.xml");
+    assert_eq!(docx::extract(&bytes).unwrap().source_text, "Listed");
+
+    // The local header of another part names the main part: it is not read as that.
+    let mut bytes = package_with_decoy();
+    let [local, _] = headers_naming(&bytes, "word/documenX.xml");
+    rename(&mut bytes, local, "word/document.xml");
+    assert_eq!(docx::extract(&bytes).unwrap().source_text, "Listed");
+
+    // Only a local header names the main part: the package has none.
+    let mut bytes = package_with_decoy();
+    let [_, central] = headers_naming(&bytes, "word/document.xml");
+    rename(&mut bytes, central, "word/documenY.xml");
+    assert_eq!(docx::extract(&bytes).err(), Some(ExtractError::Unreadable));
+}
+
+/// Position, border and animation decide no paint, so the colour is still judged.
+#[test]
+fn an_unhandled_property_that_paints_nothing_leaves_contrast_judged() {
+    let white = r#"<w:color w:val="FFFFFF"/>"#;
+    for property in [
+        r#"<w:position w:val="24"/>"#,
+        r#"<w:bdr w:val="single"/>"#,
+        r#"<w:effect w:val="shimmer"/>"#,
+    ] {
+        assert_hidden(&paragraph(&run(&format!("{white}{property}"), "Secret")));
+        let extraction = read_with_scheme(None, "", &paragraph(&run(property, "Secret")));
+        assert_unread(&extraction, property);
+    }
+}
+
+#[test]
+fn a_font_slot_hides_only_its_own_characters() {
+    let read = |fonts: &str, text: &str| {
+        let body = paragraph(&run(&format!("<w:rFonts {fonts}/>"), text));
+        let extraction =
+            docx::extract(&package(&[("word/document.xml", &document(&body))])).unwrap();
+        (extraction.source_text, extraction.hidden_text)
+    };
+    let kept = (String::from("Secret"), String::new());
+    // A theme font wins over the named one.
+    assert_eq!(
+        read(
+            r#"w:ascii="Wingdings" w:asciiTheme="minorHAnsi" w:hAnsi="Wingdings" w:hAnsiTheme="minorHAnsi""#,
+            "Secret"
+        ),
+        kept
+    );
+    assert_eq!(
+        read(r#"w:ascii="Arial" w:hAnsi="Wingdings""#, "Secret"),
+        kept
+    );
+    assert_eq!(
+        read(r#"w:ascii="Wingdings" w:hAnsi="Arial""#, "abc\u{e9}\u{e8}"),
+        (String::from("\u{e9}\u{e8}"), String::from("abc"))
+    );
+}
+
+/// An entry that expands past the size it declares is refused, not read on.
+#[test]
+fn an_entry_past_its_declared_size_is_unreadable() {
+    let main = document(&paragraph(&run("", "Secret")));
+    let mut bytes = package(&[("word/document.xml", &main)]);
+    assert!(docx::extract(&bytes).is_ok());
+    // The uncompressed size sits 22 bytes into a local header and 24 into a central one.
+    for start in 0..bytes.len() - 4 {
+        let at = match &bytes[start..start + 4] {
+            b"PK\x03\x04" => start + 22,
+            b"PK\x01\x02" => start + 24,
+            _ => continue,
+        };
+        bytes[at..at + 4].copy_from_slice(&1_u32.to_le_bytes());
+    }
+    assert_eq!(docx::extract(&bytes).err(), Some(ExtractError::Unreadable));
+}
+
+#[test]
+fn a_run_moved_off_its_line_over_a_shape_is_not_judged_on_contrast() {
+    let banner = paragraph(&anchored(
+        1,
+        (0, 0),
+        (7_000_000, 900_000),
+        &rectangle("000000", 100_000),
+    ));
+    let raised = paragraph(&run(
+        r#"<w:color w:val="FFFFFF"/><w:position w:val="24"/>"#,
+        "Secret",
+    ));
+    let spacer = paragraph(&run("", "Seen")).repeat(8);
+    let extraction = read_with_scheme(None, "", &(banner + &spacer + &raised));
+    assert!(extraction.source_text.ends_with("Secret"));
+    assert_eq!(extraction.hidden_text, "");
+    assert!(
+        extraction
+            .unchecked
+            .contains(&(1, HiddenTextLimit::UnreadConstruct))
+    );
+}
+
+#[test]
+fn a_character_is_judged_by_the_font_of_its_own_slot() {
+    let read = |properties: &str, text: &str| {
+        let body = paragraph(&run(properties, text)) + &paragraph(&run("", "Seen"));
+        docx::extract(&package(&[("word/document.xml", &document(&body))]))
+            .unwrap()
+            .hidden_text
+    };
+    let latin = r#"<w:rFonts w:ascii="Wingdings" w:hAnsi="Wingdings"/>"#;
+    assert_eq!(read(latin, "\u{4f60}\u{597d}"), "");
+    let east = r#"<w:rFonts w:eastAsia="Wingdings"/>"#;
+    assert_eq!(read(east, "\u{4f60}\u{597d}"), "\u{4f60}\u{597d}");
+    let complex = r#"<w:rFonts w:ascii="Wingdings" w:hAnsi="Wingdings" w:cs="Arial"/><w:rtl/>"#;
+    assert_eq!(read(complex, "\u{5e9}\u{5dc}abc"), "");
+    let symbol_complex = r#"<w:rFonts w:cs="Wingdings"/><w:cs/>"#;
+    assert_eq!(read(symbol_complex, "abc"), "abc");
+    // Ambiguous: hidden only when every slot it may take is a symbol font.
+    let hinted = r#"<w:rFonts w:hAnsi="Wingdings" w:hint="eastAsia"/>"#;
+    assert_eq!(read(hinted, "\u{e9}"), "");
+    assert_eq!(read(latin, "\u{f04a}"), "\u{f04a}");
 }

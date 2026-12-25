@@ -2,6 +2,8 @@
 //! the same single OpenAPI contract as `ats-api`, with the Enterprise edition in `Me`.
 #![cfg(feature = "enterprise")]
 
+mod common;
+
 use std::process::Command;
 use std::sync::Arc;
 
@@ -46,13 +48,15 @@ fn the_enterprise_binary_has_the_same_commands() {
     );
 }
 
+/// `Me.edition` is the effective edition (spec §6.4): the Enterprise binary alone does not make
+/// an organization Enterprise, a valid license does.
 #[tokio::test]
-async fn me_reports_the_enterprise_edition() {
+async fn me_reports_the_enterprise_edition_only_under_a_valid_license() {
     let test_db = TestDatabase::create().await;
     let pool = ats_core::db::connect(&test_db.settings()).await.unwrap();
     ats_core::db::migrate(&pool).await.unwrap();
     let password = "enterprise long password";
-    bootstrap(
+    let organization = bootstrap(
         &pool,
         Arc::new(Argon2Passwords::new()),
         BootstrapInput {
@@ -66,12 +70,29 @@ async fn me_reports_the_enterprise_edition() {
         "2026-11-30T10:00:00Z".parse().unwrap(),
     )
     .await
-    .unwrap();
+    .unwrap()
+    .organization_id;
+
+    let unlicensed = ats_ee::extensions(&ats_ee::license::keys::production())
+        .expect("the Enterprise extensions are configured");
+    assert_eq!(
+        edition_in_me(&pool, unlicensed, password).await,
+        "community"
+    );
+    let license = common::license_key(organization, &[], "2099-01-01T00:00:00Z");
+    let licensed = common::licensed_extensions(&license);
+    assert_eq!(edition_in_me(&pool, licensed, password).await, "enterprise");
+    pool.close().await;
+}
+
+/// Signs the owner in to a server with `extensions` and returns `Me.edition`.
+async fn edition_in_me(
+    pool: &sqlx::PgPool,
+    extensions: ats_core::extensions::Extensions,
+    password: &str,
+) -> serde_json::Value {
     let state = AppState::new(pool.clone(), ats_core::testing::digest_keys())
-        .with_extensions(
-            ats_ee::extensions(&ats_ee::license::keys::production())
-                .expect("the Enterprise extensions are configured"),
-        )
+        .with_extensions(extensions)
         .with_auth(AuthConfig {
             public_origin: Some(ORIGIN.to_owned()),
             ..AuthConfig::default()
@@ -94,6 +115,5 @@ async fn me_reports_the_enterprise_edition() {
     assert_eq!(response.status(), 200);
     let bytes = response.into_body().collect().await.unwrap().to_bytes();
     let me: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(me["edition"], "enterprise");
-    pool.close().await;
+    me["edition"].clone()
 }

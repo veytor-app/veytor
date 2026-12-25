@@ -84,8 +84,13 @@ impl World {
             lock_timeout: LOCK,
             monotonic: &Instant::now,
         };
-        let inputs = self.queue.enqueued.lock().unwrap().clone();
-        for input in inputs {
+        // A delivery may enqueue the next one, which goes in the same pass.
+        let mut next = 0;
+        loop {
+            let Some(input) = self.queue.enqueued.lock().unwrap().get(next).copied() else {
+                break;
+            };
+            next += 1;
             deliver(&self.fixture.pool, &settings, input).await.unwrap();
         }
     }
@@ -183,7 +188,7 @@ async fn answers_move_through_the_questions_to_the_closing() {
 
     world.reply("a2", "Like this", None).await;
     assert!(world.run(world.job(1)).await);
-    assert_eq!(world.state().await, "completed 1");
+    assert_eq!(world.state().await, "completed");
     assert_eq!(world.sent("closing").await, 1);
 }
 

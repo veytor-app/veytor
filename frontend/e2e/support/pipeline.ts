@@ -118,6 +118,7 @@ function card(applicationId: string, candidateId: string, stageId: string, enter
     fit: { status: "not_scored", score: null, score_100: null, tier: null, reason: "no_consent" },
     unconfirmed: false,
     confirmed_after_move: false,
+    authenticity_warning: false,
   };
 }
 
@@ -458,6 +459,11 @@ const unscoredFit: Schema["FitEvaluation"] = {
 export async function installPipelineFixture(page: Page, fetchPipeline = pipelineFixture()) {
   const matcher =
     /^\/v1\/business-units\/[^/]+\/(?:jobs\/[^/]+\/(?:pipeline|stages|applications|intake-drops)(?:\/.*)?|applications\/[^/]+(?:\/move-stage|\/scorecards)?|candidates\/[^/]+\/applications)$/;
+  // The application drawer also reads the resume parses: answer that none exist.
+  await page.route(
+    (url) => /^\/v1\/business-units\/[^/]+\/candidates\/[^/]+\/resume-parses$/.test(url.pathname),
+    (route) => route.fulfill({ json: { latest_parse_id: null, items: [] } satisfies Schema["ResumeParseList"] }),
+  );
   // The application drawer also reads the fit: answer that there is none.
   await page.route(
     (url) => /^\/v1\/business-units\/[^/]+\/applications\/[^/]+\/fit$/.test(url.pathname),

@@ -6,6 +6,7 @@
 
 mod privacy;
 
+use super::{Disclosure, disclosure_version};
 use std::sync::LazyLock;
 
 use super::job_rules::{self, JobRuleFiles, PackJobRules, PayTransparencyRule, RuleFile};
@@ -257,6 +258,15 @@ impl CountryPack for GenericPack {
         &CHANNELS
     }
 
+    fn offer_disclosures(&self) -> &'static [Disclosure] {
+        static TEXTS: [Disclosure; 2] = disclosure_version!(
+            1,
+            "offers/esign_disclosure.1.en-US.txt",
+            "offers/esign_disclosure.1.pt-BR.txt"
+        );
+        &TEXTS
+    }
+
     fn messaging_files(&self) -> &'static MessageFiles {
         &MESSAGES
     }
@@ -275,6 +285,14 @@ impl CountryPack for GenericPack {
 
     fn phone_plan(&self, country: CountryCode) -> Option<PhonePlan> {
         PHONE_PLANS.get(&country).copied()
+    }
+
+    /// Drops the `1` that `WhatsApp` can still write after `+52` on a Mexican mobile. Mexico
+    /// stopped dialling it in 2019, so no national number there is 11 digits starting with 1.
+    fn canonical_mobile(&self, e164: &str) -> Option<String> {
+        let national = e164.strip_prefix("+521")?;
+        (national.len() == 10 && national.bytes().all(|byte| byte.is_ascii_digit()))
+            .then(|| format!("+52{national}"))
     }
 
     fn privacy_profile(&self, _country: CountryCode) -> PrivacyProfile {
@@ -361,6 +379,24 @@ mod tests {
                 TaxIdError::InvalidFormat,
                 "{input:?}"
             );
+        }
+    }
+
+    #[test]
+    fn a_mexican_mobile_written_with_the_old_1_takes_the_dialled_form() {
+        let canonical = |number| GenericPack.canonical_mobile(number);
+        assert_eq!(
+            canonical("+5215512345678").as_deref(),
+            Some("+525512345678")
+        );
+        for number in [
+            "+525512345678",
+            "+521551234567",
+            "+52155123456789",
+            "+521551234567a",
+            "+5415512345678",
+        ] {
+            assert_eq!(canonical(number), None, "{number}");
         }
     }
 

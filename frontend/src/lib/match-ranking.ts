@@ -5,7 +5,7 @@
  */
 import { queryOptions } from "@tanstack/react-query";
 
-import { apiClient } from "./api-client";
+import { apiClient, isApiError } from "./api-client";
 import type { components } from "./api-types.gen";
 import { backgroundHeaders, liveReads } from "./background-reads";
 import { normalizeWeights, WEIGHT_TOTAL } from "./jobs/weights";
@@ -54,20 +54,34 @@ export function rankingQuery(unit: string, job: string, view: RankingView, previ
     ...liveReads,
     queryKey: [...rankingKey(unit, job), view, weights ?? null],
     staleTime: 0,
-    queryFn: (context) =>
-      apiClient.GET("/v1/business-units/{business_unit_id}/jobs/{job_id}/ranking", {
-        params: {
-          path: jobPath(unit, job),
-          query: {
-            ...(weights ? { weights } : {}),
-            ...(view.stage ? { stage_id: view.stage } : {}),
-            ...(view.cursor ? { cursor: view.cursor } : {}),
-            ...(view.unscored ? { not_scored_cursor: view.unscored } : {}),
+    queryFn: async (context) => {
+      try {
+        return await apiClient.GET("/v1/business-units/{business_unit_id}/jobs/{job_id}/ranking", {
+          params: {
+            path: jobPath(unit, job),
+            query: {
+              ...(weights ? { weights } : {}),
+              ...(view.stage ? { stage_id: view.stage } : {}),
+              ...(view.cursor ? { cursor: view.cursor } : {}),
+              ...(view.unscored ? { not_scored_cursor: view.unscored } : {}),
+            },
           },
-        },
-        signal: context.signal,
-        ...backgroundHeaders(context),
-      }),
+          signal: context.signal,
+          ...backgroundHeaders(context),
+        });
+      } catch (error) {
+        // A refusal drops every view of this job's ranking, so that neither a later failure nor
+        // another page or stage can put names and scores back on screen.
+        if (isApiError(error) && [401, 403, 404].includes(error.status)) {
+          const queryKey = rankingKey(unit, job);
+          context.client.removeQueries({ queryKey, type: "inactive" });
+          for (const query of context.client.getQueryCache().findAll({ queryKey })) {
+            query.setState({ data: undefined });
+          }
+        }
+        throw error;
+      }
+    },
   });
 }
 

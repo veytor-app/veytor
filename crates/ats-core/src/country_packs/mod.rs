@@ -19,6 +19,7 @@
 
 mod br;
 mod currencies;
+mod disclosures;
 mod eu;
 mod generic;
 pub mod job_rules;
@@ -33,6 +34,8 @@ mod test_support;
 mod us;
 
 pub use currencies::Currency;
+pub(crate) use disclosures::disclosure_version;
+pub use disclosures::{Disclosure, current_disclosure, disclosure};
 pub use job_rules::{
     FieldKind, JobRule, JobRuleFiles, PackJobRules, PayTransparencyRule, RangeRequired,
     RuleCategory, RuleScope, Severity, VectorField,
@@ -272,6 +275,10 @@ pub trait CountryPack: Send + Sync {
     /// The channels a screening of a job in `country` may use, in the order routing tries them
     /// (async screening spec §7.2, decision P4): the employer's market decides.
     fn screening_channels(&self, country: CountryCode) -> &'static [ChannelKind];
+
+    /// Every e-signature disclosure the pack ever published (offers spec §6.4), from its
+    /// `offers` directory.
+    fn offer_disclosures(&self) -> &'static [Disclosure];
 
     /// The pack's screening messages and stop keywords (async screening spec §6.3).
     fn messaging_files(&self) -> &'static MessageFiles;

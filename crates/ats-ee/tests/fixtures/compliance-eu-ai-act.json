@@ -24,10 +24,12 @@
         "usage_record_id": "<uuid-9>",
         "weights": [
           {
+            "criterion_id": null,
             "name": "experience",
             "weight": 2
           },
           {
+            "criterion_id": null,
             "name": "location",
             "weight": 1
           }
@@ -56,10 +58,12 @@
         "usage_record_id": "<uuid-15>",
         "weights": [
           {
+            "criterion_id": null,
             "name": "experience",
             "weight": 2
           },
           {
+            "criterion_id": null,
             "name": "location",
             "weight": 1
           }
@@ -88,10 +92,12 @@
         "usage_record_id": "<uuid-23>",
         "weights": [
           {
+            "criterion_id": null,
             "name": "experience",
             "weight": 2
           },
           {
+            "criterion_id": null,
             "name": "location",
             "weight": 1
           }
@@ -120,10 +126,12 @@
         "usage_record_id": "<uuid-32>",
         "weights": [
           {
+            "criterion_id": null,
             "name": "experience",
             "weight": 2
           },
           {
+            "criterion_id": null,
             "name": "location",
             "weight": 1
           }

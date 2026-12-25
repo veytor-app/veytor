@@ -16,9 +16,9 @@ use crate::country_packs::Purpose;
 use crate::extensions::compliance::Pack;
 use crate::ids::{
     AiAuditEntryId, ApiKeyId, AuditLogId, BusinessUnitId, CandidateId, CareerSiteRevisionId,
-    ChannelAccountId, ConsentId, JobApprovalId, JobId, JobOfferId, JobOpeningId, OrganizationId,
-    PortalLinkId, PortalSessionId, StageAutomationRunId, UserId, WebhookDeliveryId,
-    WebhookEndpointId,
+    ChannelAccountId, ConsentId, JobApprovalId, JobId, JobOfferId, JobOpeningId, LinkShareGrantId,
+    OfferEmailId, OrganizationId, PortalLinkId, PortalSessionId, StageAutomationRunId, UserId,
+    WebhookDeliveryId, WebhookEndpointId,
 };
 use crate::jobs::JobStatus;
 use crate::privacy::requests::{IdentityConfirmedVia, RequestKind};
@@ -149,12 +149,30 @@ pub enum AuditAction {
     OfferReopened,
     /// `offer.withdrawn` (offers spec §7.2): IDs, statuses and field names only.
     OfferWithdrawn,
+    /// `offer.sent` (offers spec §7.6): IDs, the link version, and whether the contact changed
+    /// since the approval. Never an address.
+    OfferSent,
+    /// `offer.resent` (offers spec §7.6): as `offer.sent`.
+    OfferResent,
+    /// `offer.shared` (offers spec §7.16): the offer and the share grant. Never the link.
+    OfferShared,
+    /// `offer.email_sent` (offers spec §7.8): IDs and the kind.
+    OfferEmailSent,
+    /// `offer.viewed` (offers spec §7.6): the candidate's first read of a link version.
+    OfferViewed,
+    /// `offer.accepted` (offers spec §7.7): IDs, the link version and what authorized it. Never
+    /// the signature or a digest.
+    OfferAccepted,
+    /// `offer.declined` (offers spec §7.7): as `offer.accepted`, never the reason or the note.
+    OfferDeclined,
     /// The first confirmation email of a day refused at the organization's ceiling
     /// (career-site spec §7.6).
     ConfirmationEmailCeilingReached,
     /// A `privacy.manage` user changed that ceiling.
     ConfirmationEmailCeilingChanged,
     CandidateDocumentDownloaded,
+    CandidateDocumentUploaded,
+    ApplicationResumeDocumentSelected,
     /// A user created an MCP key (MCP spec §7.3).
     McpKeyCreated,
     /// An MCP key was revoked: by its user, an administrator, or an account recovery.
@@ -171,7 +189,7 @@ pub enum AuditAction {
 }
 
 impl AuditAction {
-    pub const ALL: [Self; 90] = [
+    pub const ALL: [Self; 99] = [
         Self::ScreeningCancelled,
         Self::ScreeningRecipientConfirmed,
         Self::CandidateCreated,
@@ -251,9 +269,18 @@ impl AuditAction {
         Self::OfferRecalled,
         Self::OfferReopened,
         Self::OfferWithdrawn,
+        Self::OfferSent,
+        Self::OfferResent,
+        Self::OfferShared,
+        Self::OfferEmailSent,
+        Self::OfferViewed,
+        Self::OfferAccepted,
+        Self::OfferDeclined,
         Self::ConfirmationEmailCeilingReached,
         Self::ConfirmationEmailCeilingChanged,
         Self::CandidateDocumentDownloaded,
+        Self::CandidateDocumentUploaded,
+        Self::ApplicationResumeDocumentSelected,
         Self::McpKeyCreated,
         Self::McpKeyRevoked,
         Self::WebhookEndpointCreated,
@@ -346,9 +373,18 @@ impl AuditAction {
             Self::OfferRecalled => "offer.recalled",
             Self::OfferReopened => "offer.reopened",
             Self::OfferWithdrawn => "offer.withdrawn",
+            Self::OfferSent => "offer.sent",
+            Self::OfferResent => "offer.resent",
+            Self::OfferShared => "offer.shared",
+            Self::OfferEmailSent => "offer.email_sent",
+            Self::OfferViewed => "offer.viewed",
+            Self::OfferAccepted => "offer.accepted",
+            Self::OfferDeclined => "offer.declined",
             Self::ConfirmationEmailCeilingReached => "confirmation_email.ceiling_reached",
             Self::ConfirmationEmailCeilingChanged => "confirmation_email.ceiling_changed",
             Self::CandidateDocumentDownloaded => "candidate_document.downloaded",
+            Self::CandidateDocumentUploaded => "candidate_document.uploaded",
+            Self::ApplicationResumeDocumentSelected => "application.resume_document_selected",
             Self::McpKeyCreated => "mcp_key.created",
             Self::McpKeyRevoked => "mcp_key.revoked",
             Self::WebhookEndpointCreated => "webhook_endpoint.created",
@@ -933,6 +969,39 @@ pub enum AuditEvent {
         offer_id: JobOfferId,
         reason: &'static str,
     },
+    OfferSent {
+        offer_id: JobOfferId,
+        link_version: i32,
+        recipient_changed_since_approval: bool,
+    },
+    OfferResent {
+        offer_id: JobOfferId,
+        link_version: i32,
+        recipient_changed_since_approval: bool,
+    },
+    OfferShared {
+        offer_id: JobOfferId,
+        share_grant_id: LinkShareGrantId,
+    },
+    OfferEmailSent {
+        offer_id: JobOfferId,
+        email_id: OfferEmailId,
+        kind: &'static str,
+    },
+    OfferViewed {
+        offer_id: JobOfferId,
+        link_version: i32,
+    },
+    OfferAccepted {
+        offer_id: JobOfferId,
+        link_version: i32,
+        answer_proof: &'static str,
+    },
+    OfferDeclined {
+        offer_id: JobOfferId,
+        link_version: i32,
+        answer_proof: &'static str,
+    },
     /// The names of the fields that changed, never their values.
     CandidateUpdated {
         fields: Vec<CandidateField>,
@@ -1142,6 +1211,15 @@ pub enum AuditEvent {
     CandidateDocumentDownloaded {
         document_id: Uuid,
     },
+    /// Staff or an API key uploaded a resume. Only its ID, never its name.
+    CandidateDocumentUploaded {
+        document_id: Uuid,
+    },
+    /// Staff chose the resume document of an application.
+    ApplicationResumeDocumentSelected {
+        application_id: Uuid,
+        document_id: Uuid,
+    },
     /// The daily code send ceiling changed (consent spec §7.13): the old and the new value.
     CodeChannelCeilingChanged {
         previous: i64,
@@ -1235,6 +1313,13 @@ impl AuditEvent {
             Self::OfferRecalled { .. } => AuditAction::OfferRecalled,
             Self::OfferReopened { .. } => AuditAction::OfferReopened,
             Self::OfferWithdrawn { .. } => AuditAction::OfferWithdrawn,
+            Self::OfferSent { .. } => AuditAction::OfferSent,
+            Self::OfferResent { .. } => AuditAction::OfferResent,
+            Self::OfferShared { .. } => AuditAction::OfferShared,
+            Self::OfferEmailSent { .. } => AuditAction::OfferEmailSent,
+            Self::OfferViewed { .. } => AuditAction::OfferViewed,
+            Self::OfferAccepted { .. } => AuditAction::OfferAccepted,
+            Self::OfferDeclined { .. } => AuditAction::OfferDeclined,
             Self::CandidateUpdated { .. } => AuditAction::CandidateUpdated,
             Self::CandidateContactKeyChanged { .. } => AuditAction::CandidateContactKeyChanged,
             Self::PrivacyNoticeSent { .. } => AuditAction::PrivacyNoticeSent,
@@ -1289,6 +1374,10 @@ impl AuditEvent {
                 AuditAction::ConfirmationEmailCeilingChanged
             }
             Self::CandidateDocumentDownloaded { .. } => AuditAction::CandidateDocumentDownloaded,
+            Self::CandidateDocumentUploaded { .. } => AuditAction::CandidateDocumentUploaded,
+            Self::ApplicationResumeDocumentSelected { .. } => {
+                AuditAction::ApplicationResumeDocumentSelected
+            }
             Self::McpKeyCreated { .. } => AuditAction::McpKeyCreated,
             Self::McpKeyRevoked { .. } => AuditAction::McpKeyRevoked,
         }
@@ -1571,8 +1660,52 @@ impl AuditEvent {
             Self::OfferWithdrawn { offer_id, reason } => {
                 json!({ "offer_id": offer_id, "reason": reason })
             }
+            Self::OfferSent {
+                offer_id,
+                link_version,
+                recipient_changed_since_approval,
+            }
+            | Self::OfferResent {
+                offer_id,
+                link_version,
+                recipient_changed_since_approval,
+            } => json!({
+                "offer_id": offer_id, "link_version": link_version,
+                "recipient_changed_since_approval": recipient_changed_since_approval,
+            }),
+            Self::OfferShared {
+                offer_id,
+                share_grant_id,
+            } => json!({ "offer_id": offer_id, "share_grant_id": share_grant_id }),
+            Self::OfferEmailSent {
+                offer_id,
+                email_id,
+                kind,
+            } => json!({ "offer_id": offer_id, "email_id": email_id, "kind": kind }),
+            Self::OfferViewed {
+                offer_id,
+                link_version,
+            } => json!({ "offer_id": offer_id, "link_version": link_version }),
+            Self::OfferAccepted {
+                offer_id,
+                link_version,
+                answer_proof,
+            }
+            | Self::OfferDeclined {
+                offer_id,
+                link_version,
+                answer_proof,
+            } => json!({
+                "offer_id": offer_id, "link_version": link_version, "answer_proof": answer_proof
+            }),
             Self::CandidateUpdated { fields } => {
-                json!({ "fields": fields.iter().map(|f| f.as_str()).collect::<Vec<_>>() })
+                let mut detail =
+                    json!({ "fields": fields.iter().map(|f| f.as_str()).collect::<Vec<_>>() });
+                // Who changed where the candidate's links go (offers spec §7.6, **Who signs**).
+                if fields.contains(&CandidateField::Email) {
+                    detail["email_changed"] = json!(true);
+                }
+                detail
             }
             Self::CandidateContactKeyChanged { key, change } => {
                 json!({ "key": key.as_str(), "change": change.as_str() })
@@ -1757,9 +1890,14 @@ impl AuditEvent {
             Self::ConfirmationEmailCeilingChanged { previous, ceiling } => {
                 json!({ "previous": previous, "ceiling": ceiling })
             }
-            Self::CandidateDocumentDownloaded { document_id } => {
+            Self::CandidateDocumentDownloaded { document_id }
+            | Self::CandidateDocumentUploaded { document_id } => {
                 json!({ "document_id": document_id })
             }
+            Self::ApplicationResumeDocumentSelected {
+                application_id,
+                document_id,
+            } => json!({ "application_id": application_id, "document_id": document_id }),
             Self::CodeChannelCeilingChanged { previous, ceiling } => {
                 json!({ "previous": previous, "ceiling": ceiling })
             }
@@ -1988,6 +2126,8 @@ mod tests {
                 AuditEvent::ConfirmationEmailCeilingReached,
                 AuditEvent::ConfirmationEmailCeilingChanged { previous: i64::from(version), ceiling: i64::from(version) },
                 AuditEvent::CandidateDocumentDownloaded { document_id: Uuid::new_v4() },
+                AuditEvent::CandidateDocumentUploaded { document_id: Uuid::new_v4() },
+                AuditEvent::ApplicationResumeDocumentSelected { application_id: Uuid::new_v4(), document_id: Uuid::new_v4() },
             ];
             let allowed = |text: &str| {
                 Uuid::try_parse(text).is_ok()

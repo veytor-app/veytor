@@ -18,6 +18,7 @@ use crate::repo::from_micros;
 use crate::repo::jobs::Job;
 use crate::tenancy::TenantTx;
 
+use super::dispatch::{EmailKind, EmailStatus, LinkDelivery, SkipReason};
 use super::letter;
 use super::repository::{self, ApprovalRow, Row, timestamp};
 use super::{OfferError, OfferStatus, Submitter, contact_binding};
@@ -130,9 +131,33 @@ pub struct OfferView {
     pub expires_in_days: i16,
     pub sent_at: Option<Timestamp>,
     pub expires_at: Option<Timestamp>,
+    pub link_delivery: Option<LinkDelivery>,
+    pub answer: Option<StaffAnswer>,
+    /// The candidate's emails about the offer, oldest first.
+    pub deliveries: Vec<Delivery>,
     pub created_by: serde_json::Value,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+}
+
+/// The candidate's answer as staff read it (§7.2). Personal data.
+#[derive(Clone)]
+pub struct StaffAnswer {
+    pub status: OfferStatus,
+    pub at: Timestamp,
+    pub signature_name: Option<String>,
+    pub decline_reason: Option<String>,
+    pub decline_note: Option<String>,
+}
+
+/// The outcome of one email of the candidate (§7.16, **What staff and the candidate see**).
+#[derive(Clone)]
+pub struct Delivery {
+    pub kind: EmailKind,
+    pub status: EmailStatus,
+    pub skip_reason: Option<SkipReason>,
+    /// When it ended, or when it was queued while it has not.
+    pub at: Timestamp,
 }
 
 pub struct OfferPage {
@@ -174,6 +199,9 @@ async fn assemble(
 ) -> Result<Vec<OfferView>, OfferError> {
     let ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
     let approvals = repository::approvals(tx, &ids).await?;
+    let offer_ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
+    let deliveries = repository::deliveries(tx, &offer_ids).await?;
+    let answers = repository::answers(tx, &offer_ids).await?;
     let mut jobs: HashMap<Uuid, Job> = HashMap::new();
     let mut candidates: HashMap<Uuid, Candidate> = HashMap::new();
     let mut names: HashMap<Uuid, String> = HashMap::new();
@@ -252,7 +280,18 @@ async fn assemble(
             row.base_salary_cents,
             row.salary_period.as_deref(),
         );
+        let answer = match answers.iter().find(|answer| answer.id == row.id) {
+            Some(answer) => Some(StaffAnswer {
+                status: OfferStatus::parse(&answer.status).ok_or(OfferError::NotFound)?,
+                at: from_micros(answer.answered_at),
+                signature_name: answer.signature_name.clone(),
+                decline_reason: answer.decline_reason.clone(),
+                decline_note: answer.decline_note.clone(),
+            }),
+            None => None,
+        };
         views.push(OfferView {
+            answer,
             id: JobOfferId::from_uuid(row.id),
             business_unit_id: unit,
             application_id: ApplicationId::from_uuid(row.application_id),
@@ -284,6 +323,12 @@ async fn assemble(
             expires_in_days: row.expires_in_days,
             sent_at: timestamp(row.sent_at),
             expires_at: timestamp(row.expires_at),
+            link_delivery: row.link_delivery.as_deref().and_then(LinkDelivery::parse),
+            deliveries: deliveries
+                .iter()
+                .filter(|delivery| delivery.offer_id == row.id)
+                .map(repository::DeliveryRow::delivery)
+                .collect::<Result<_, _>>()?,
             created_by: row.created_by.0,
             created_at: from_micros(row.created_at),
             updated_at: from_micros(row.updated_at),

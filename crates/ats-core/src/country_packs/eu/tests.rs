@@ -125,7 +125,7 @@ mod reference {
             'X' => last == dni_letter(middle),
             'Y' => last == dni_letter(10_000_000 + middle),
             'Z' => last == dni_letter(20_000_000 + middle),
-            'K' | 'L' | 'M' => last == dni_letter(middle),
+            'K'..='M' => last == dni_letter(middle),
             first if "ABCDEFGHJNPQRSUVW".contains(first) => {
                 let check = luhn_digit(&c[1..8].iter().collect::<String>());
                 last == char::from_digit(check, 10).unwrap()
