@@ -5,13 +5,23 @@ mod common;
 #[path = "../../ats-core/tests/talent_world/mod.rs"]
 mod talent_world;
 
+use std::sync::Arc;
+
+use ats_api::app::{AppState, AuthConfig, LayerConfig};
+use ats_core::ai::Clock;
 use ats_core::auth::OrgRole;
 use ats_core::auth::permissions::BusinessUnitRole;
+use ats_core::storage::{
+    ConfiguredStore, ContentKind, DEFAULT_MAX_OBJECT_BYTES, LocalFsObjectStore, ObjectKey,
+    ObjectStore,
+};
 use ats_core::testing;
+use axum::Router;
 use common::team::{Org, assert_problem, error_codes, org};
 use common::{AuthApp, TestResponse, call, session_for, start_time};
 use serde_json::{Value, json};
 use talent_world::{Profile, World};
+use uuid::Uuid;
 
 async fn pool_of(count: usize) -> (AuthApp, Org) {
     let app = AuthApp::new().await;
@@ -41,6 +51,49 @@ async fn search(app: &AuthApp, acme: &Org, token: &str, body: Value) -> TestResp
         acme.unit.as_uuid()
     );
     call(&app.router, "POST", &uri, token, Some(body)).await
+}
+
+/// A router on the same database whose object store holds every seeded resume.
+async fn router_with_files(app: &AuthApp, directory: &std::path::Path) -> Router {
+    let store = Arc::new(LocalFsObjectStore::new(
+        directory.to_path_buf(),
+        b"0123456789abcdef0123456789abcdef".to_vec().into(),
+        DEFAULT_MAX_OBJECT_BYTES,
+        app.clock.clone(),
+    ));
+    let mut tx = app.pool.begin().await.expect("begin");
+    sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+        .execute(&mut *tx)
+        .await
+        .expect("system access");
+    let documents: Vec<(Uuid, Uuid)> =
+        sqlx::query_as("SELECT organization_id, id FROM candidate_documents")
+            .fetch_all(&mut *tx)
+            .await
+            .expect("the documents");
+    for (organization, id) in documents {
+        let key = ObjectKey::for_organization(organization, "resumes", &id.to_string())
+            .expect("an object key");
+        store
+            .put(&key, b"%PDF-1.4\n%%EOF\n", ContentKind::Pdf)
+            .await
+            .expect("put");
+        sqlx::query("UPDATE candidate_documents SET object_key = $2 WHERE id = $1")
+            .bind(id)
+            .bind(key.as_str())
+            .execute(&mut *tx)
+            .await
+            .expect("the key");
+    }
+    tx.commit().await.expect("commit");
+    let state = AppState::new(app.pool.clone(), testing::digest_keys())
+        .with_clock(app.clock.clone())
+        .with_auth(AuthConfig {
+            public_origin: Some(common::ORIGIN.to_owned()),
+            ..AuthConfig::default()
+        })
+        .with_storage(ConfiguredStore::Local(store));
+    ats_api::app::router(state, LayerConfig::default())
 }
 
 #[tokio::test]
@@ -266,8 +319,12 @@ async fn the_entries_of_a_search_show_their_ranking_settings_and_none_of_its_wor
     assert_eq!(entry["weights"]["talent_search"], settings);
     assert_eq!(entry["usage_record_id"], Value::Null);
 
+    // The export signs the candidate's resume, so it needs an object store.
+    let files = tempfile::tempdir().expect("temp dir");
+    let router = router_with_files(&app, files.path()).await;
+
     let staff = call(
-        &app.router,
+        &router,
         "POST",
         &format!(
             "/v1/business-units/{}/candidates/{candidate}/export",
@@ -287,7 +344,7 @@ async fn the_entries_of_a_search_show_their_ranking_settings_and_none_of_its_wor
     )
     .await;
     let cookie = session.cookie_value();
-    let me = common::portal::portal_call(&app.router, "GET", "/v1/portal/me", cookie, None).await;
+    let me = common::portal::portal_call(&router, "GET", "/v1/portal/me", cookie, None).await;
     let mut request = common::portal::unbound_portal_request(
         "GET",
         "/v1/portal/export",
@@ -303,7 +360,7 @@ async fn the_entries_of_a_search_show_their_ranking_settings_and_none_of_its_wor
             .parse()
             .expect("a header"),
     );
-    let portal = common::send(&app.router, request).await;
+    let portal = common::send(&router, request).await;
 
     for export in [staff, portal] {
         assert_eq!(export.status, 200, "{}", export.text);

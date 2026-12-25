@@ -6,12 +6,16 @@ use std::time::Duration;
 
 use ats_core::ai::{
     EnvCredentialResolver, FakeProvider, GatewaySettings, InMemoryUsageStore, LlmError, LlmGateway,
-    ManualClock,
+    ManualClock, ProviderKind,
 };
 use ats_core::auth::OrgRole;
 use ats_core::db;
 use ats_core::ids::{BusinessUnitId, OrganizationId};
-use ats_core::llm_credentials::{CredentialsFallback, DbCredentialResolver};
+use ats_core::llm_credentials::{
+    self, CredentialsFallback, CredentialsInput, DbCredentialResolver,
+};
+use ats_core::secret::Secret;
+use ats_core::secrets::{SecretKeys, test_key_entry};
 use ats_core::talent::jobs::TalentAi;
 use ats_core::talent::query_embedding::{QueryEmbeddings, QueryRequest};
 use ats_core::testing::{self, TestDatabase};
@@ -143,6 +147,74 @@ async fn another_configuration_does_not_read_a_warm_entry() {
 
     assert!(found.input_tokens.is_some());
     assert_eq!(found.model, "another-embed");
+    assert_eq!(w.fake.embed_requests().len(), 2);
+}
+
+/// Two accounts with the same provider, endpoint, model and dimensions may embed differently,
+/// so a change of account is a new configuration: no warm entry and no old vector serves it.
+#[tokio::test]
+async fn another_account_with_the_same_public_configuration_does_not_read_a_warm_entry() {
+    let mut w = world().await;
+    let keys =
+        Arc::new(SecretKeys::parse(&Secret::new(test_key_entry(1, 7))).expect("a secret key"));
+    w.fake = Arc::new(FakeProvider::new().answering_as(ProviderKind::OpenAiCompatible));
+    let credentials = Arc::new(DbCredentialResolver::new(
+        w.pool.clone(),
+        Some(keys.clone()),
+    ));
+    let gateway = LlmGateway::new(
+        GatewaySettings::default(),
+        credentials.clone(),
+        Arc::new(InMemoryUsageStore::default()),
+        Arc::new(ManualClock::new(start())),
+    )
+    .with_provider(w.fake.clone())
+    .with_authorization_pool(w.pool.clone());
+    w.embeddings.ai = Some(TalentAi {
+        gateway,
+        credentials,
+    });
+    let owner = testing::insert_user(&w.pool, w.org, "admin@acme.test", OrgRole::Owner, None).await;
+    let use_account = async |api_key: &str| {
+        let valid = llm_credentials::validate(CredentialsInput {
+            provider: "openai-compatible".to_owned(),
+            base_url: Some("https://llm.example.test/v1".to_owned()),
+            model: "model".to_owned(),
+            embedding_model: Some("embed".to_owned()),
+            api_key: Some(Secret::new(api_key.to_owned())),
+        })
+        .expect("a configuration");
+        let mut tx = testing::tenant_tx(&w.pool, w.org).await;
+        llm_credentials::save(&mut tx, Some(&keys), valid, owner, start())
+            .await
+            .expect("save");
+        tx.commit().await.expect("commit");
+    };
+    let search = async || {
+        w.embeddings
+            .embed(w.request(w.unit, "rust developer"))
+            .await
+            .expect("database")
+            .expect("an embedding")
+    };
+
+    use_account("first-account").await;
+    let first = search().await;
+    assert!(search().await.input_tokens.is_none(), "the entry is warm");
+
+    use_account("second-account").await;
+    let second = search().await;
+
+    assert!(
+        second.input_tokens.is_some(),
+        "the provider was asked again"
+    );
+    assert_eq!(
+        (&second.model, second.values.len()),
+        (&first.model, first.values.len())
+    );
+    // The search statement compares a query only with stored vectors of its digest.
+    assert_ne!(second.config_digest, first.config_digest);
     assert_eq!(w.fake.embed_requests().len(), 2);
 }
 
