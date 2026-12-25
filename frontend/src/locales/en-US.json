@@ -2575,6 +2575,10 @@
           "approve": "Approve",
           "reject": "Reject"
         },
+        "proposal": {
+          "approve": "The proposal to approve “{{name}}”",
+          "reject": "The proposal to reject “{{name}}”"
+        },
         "proposedBy": "Proposed by",
         "playground": "Playground",
         "expires": "Expires",
@@ -2602,13 +2606,13 @@
         "confirmFailed": "The decision was not made. Try again.",
         "cancelFailed": "The proposal was not cancelled. Try again.",
         "refusals": {
-          "stale": "A proposal is out of date: the job or the key that proposed it changed. Nothing was decided.",
-          "expired": "A proposal expired. Nothing was decided.",
-          "used": "This proposal was already used. Check the job to see its state.",
-          "changed": "The job changed, so the proposal could not be confirmed. Check the job.",
-          "selfApproval": "You cannot approve a job that you submitted. Nothing was decided.",
-          "forbidden": "You do not have permission to decide this. Nothing was decided.",
-          "gone": "This proposal no longer exists. Nothing was decided."
+          "stale": "{{proposal}} is out of date: the job or the key that proposed it changed. Nothing was decided.",
+          "expired": "{{proposal}} expired. Nothing was decided.",
+          "used": "{{proposal}} was already used. Check the job to see its state.",
+          "changed": "{{proposal}} could not be confirmed because the job changed. Check the job.",
+          "selfApproval": "{{proposal}} was not confirmed: you cannot approve a job that you submitted. Nothing was decided.",
+          "forbidden": "{{proposal}} is not yours to decide: you do not have permission. Nothing was decided.",
+          "gone": "{{proposal}} no longer exists. Nothing was decided."
         }
       }
     },

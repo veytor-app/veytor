@@ -266,6 +266,8 @@ test("a proposed job approval waits for the person, who confirms or cancels it",
 
     await test.step("nothing waits at first", async () => {
       await expect(page.getByTestId("mcp-decisions-empty")).toHaveText(app.t("settings.mcp.decisions.empty"));
+      // The live region is there before anything is announced in it.
+      await expect(page.getByTestId("mcp-decision-notices")).toHaveAttribute("aria-live", "polite");
     });
 
     await test.step("a playground call proposes and decides nothing", async () => {
@@ -300,8 +302,12 @@ test("a proposed job approval waits for the person, who confirms or cancels it",
     });
 
     await test.step("cancel removes the proposal and leaves the job pending", async () => {
-      await row(cancelled.title).getByTestId("mcp-decision-cancel").click();
+      const cancel = () => row(cancelled.title).getByTestId("mcp-decision-cancel").click();
+      const notice = page.getByTestId("mcp-decision-notice");
+      await actOffline(page, cancel, notice, app.t("errors.notSent"));
+      await cancel();
       await expect(rows).toHaveCount(2);
+      await expect(notice).toHaveCount(0);
       expect(await status(cancelled.url)).toBe("pending_approval");
     });
 
@@ -352,7 +358,11 @@ test("a proposed job approval waits for the person, who confirms or cancels it",
       await page.getByTestId("mcp-decision-dialog-confirm").click();
       await expect(rows).toHaveCount(0);
       await expect(
-        page.getByTestId("mcp-decision-notice").filter({ hasText: app.t("settings.mcp.decisions.refusals.stale") }),
+        page.getByTestId("mcp-decision-notice").filter({
+          hasText: app.t("settings.mcp.decisions.refusals.stale", {
+            proposal: app.t("settings.mcp.decisions.proposal.approve", { name: withdrawn.title }),
+          }),
+        }),
       ).toBeVisible();
       await section.screenshot({ path: testInfo.outputPath("decisions-stale.png") });
     });
@@ -373,9 +383,11 @@ test("a proposed job approval waits for the person, who confirms or cancels it",
       const expiring = proposal(randomUUID(), 4_000);
       const later = proposal(randomUUID(), 3_600_000);
       let expired = false;
+      const readsAfterExpiry: (string | undefined)[] = [];
       await page.route(/\/v1\/me\/gate-proposals(\?.*)?$/, async (route) => {
         const second = route.request().url().includes("cursor=next");
         expired ||= Date.now() >= Date.parse(expiring.expires_at);
+        if (expired && !second) readsAfterExpiry.push(route.request().headers()["x-talvoro-background"]);
         await route.fulfill({
           json: second
             ? { items: [later], next_cursor: null }
@@ -387,9 +399,13 @@ test("a proposed job approval waits for the person, who confirms or cancels it",
       await expect(rows).toHaveCount(2);
       await expect(rows.first().getByTestId("mcp-decision-key")).toHaveText("tlv_abc123");
       await expect(page.getByTestId("mcp-decision-notice")).toHaveText(
-        app.t("settings.mcp.decisions.refusals.expired"),
+        app.t("settings.mcp.decisions.refusals.expired", {
+          proposal: app.t("settings.mcp.decisions.proposal.reject", { name: confirmed.title }),
+        }),
       );
       await expect(rows).toHaveCount(1);
+      // Nobody asked for this read, so it does not extend the session.
+      expect(readsAfterExpiry).toEqual(["1"]);
     });
 
     await test.step("a list that cannot be read offers to retry", async () => {

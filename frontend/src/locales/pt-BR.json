@@ -2575,6 +2575,10 @@
           "approve": "Aprovar",
           "reject": "Rejeitar"
         },
+        "proposal": {
+          "approve": "A proposta de aprovar “{{name}}”",
+          "reject": "A proposta de rejeitar “{{name}}”"
+        },
         "proposedBy": "Proposta por",
         "playground": "Área de testes",
         "expires": "Expira em",
@@ -2602,13 +2606,13 @@
         "confirmFailed": "A decisão não foi tomada. Tente novamente.",
         "cancelFailed": "A proposta não foi cancelada. Tente novamente.",
         "refusals": {
-          "stale": "Uma proposta está desatualizada: a vaga ou a chave que a propôs mudou. Nada foi decidido.",
-          "expired": "Uma proposta expirou. Nada foi decidido.",
-          "used": "Esta proposta já foi usada. Verifique a situação da vaga.",
-          "changed": "A vaga mudou e a proposta não pôde ser confirmada. Verifique a vaga.",
-          "selfApproval": "Você não pode aprovar uma vaga que você enviou. Nada foi decidido.",
-          "forbidden": "Você não tem permissão para decidir isto. Nada foi decidido.",
-          "gone": "Esta proposta não existe mais. Nada foi decidido."
+          "stale": "{{proposal}} está desatualizada: a vaga ou a chave que a propôs mudou. Nada foi decidido.",
+          "expired": "{{proposal}} expirou. Nada foi decidido.",
+          "used": "{{proposal}} já foi usada. Verifique a situação da vaga.",
+          "changed": "{{proposal}} não pôde ser confirmada porque a vaga mudou. Verifique a vaga.",
+          "selfApproval": "{{proposal}} não foi confirmada: você não pode aprovar uma vaga que você enviou. Nada foi decidido.",
+          "forbidden": "{{proposal}} não pode ser decidida por você: você não tem permissão. Nada foi decidido.",
+          "gone": "{{proposal}} não existe mais. Nada foi decidido."
         }
       }
     },
