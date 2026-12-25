@@ -29,6 +29,7 @@ import {
   type KeyRule,
   keyRule,
   LLM_CREDENTIALS_FIELDS,
+  LLM_CREDENTIALS_QUERY_KEY,
   LLM_PROVIDERS,
   type LlmCredentials,
   type LlmCredentialsFormValues,
@@ -201,7 +202,8 @@ function AiSettingsForm({
   const versioned = useVersionedForm({
     form,
     stored,
-    query: llmCredentialsQueryOptions(),
+    queryKey: LLM_CREDENTIALS_QUERY_KEY,
+    read: () => queryClient.fetchQuery({ ...llmCredentialsQueryOptions(), staleTime: 0 }),
     valuesOf: formValuesOf,
     secret: "api_key",
     sameEndpoint: sameKeyEndpoint,
