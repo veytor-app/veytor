@@ -4,14 +4,17 @@
 //! and `Workers::start_with` records the sweep's schedule.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use ats_core::ai::ManualClock;
 use ats_core::auth::OrgRole;
 use ats_core::candidates::{CandidateDraft, ValidationContext, validate};
-use ats_core::country_packs::CountryCode;
+use ats_core::country_packs::{CountryCode, NoticeLocale};
 use ats_core::db;
-use ats_core::email::RecordingEmailSender;
-use ats_core::identity::channel::RecordingCodeChannel;
+use ats_core::email::{BoxFuture, RecordingEmailSender};
+use ats_core::identity::channel::{
+    CodeChannel, CodeMessage, CodeSendError, RecordingCodeChannel, Sent,
+};
 use ats_core::identity::notice::NoticeLane;
 use ats_core::ids::{BusinessUnitId, CandidateId, OrganizationId};
 use ats_core::privacy::audit::Actor;
@@ -550,6 +553,34 @@ async fn delayed_sweep_and_retry_keep_the_daily_dispatch_cutoff() {
     );
 }
 
+/// The recording channel behind a provider that can be down, when it refuses every send.
+#[derive(Debug, Default)]
+struct Provider {
+    accepted: RecordingCodeChannel,
+    down: AtomicBool,
+}
+
+impl CodeChannel for Provider {
+    fn is_configured(&self, _organization: OrganizationId) -> bool {
+        true
+    }
+
+    fn send_code(
+        &self,
+        organization: OrganizationId,
+        destination: &str,
+        locale: NoticeLocale,
+        message: &CodeMessage,
+        challenge_id: uuid::Uuid,
+    ) -> BoxFuture<'_, Result<Sent, CodeSendError>> {
+        if self.down.load(Ordering::SeqCst) {
+            self.accepted.fail_next(CodeSendError::NotSent);
+        }
+        self.accepted
+            .send_code(organization, destination, locale, message, challenge_id)
+    }
+}
+
 /// A candidate with a scheduled erasure that is due, one whose retention ended, and one of each
 /// kind of pending privacy notice (email and phone), with the daily and the organization job.
 struct SkipWorld {
@@ -560,7 +591,7 @@ struct SkipWorld {
     scheduled: CandidateId,
     expired: CandidateId,
     email: Arc<RecordingEmailSender>,
-    phone: Arc<RecordingCodeChannel>,
+    phone: Arc<Provider>,
     daily: jobs::RetentionSweepJob,
     sweep: jobs::SweepOrganizationJob,
 }
@@ -672,7 +703,7 @@ impl SkipWorld {
         tx.commit().await.unwrap();
 
         let email = Arc::new(RecordingEmailSender::new());
-        let phone = Arc::new(RecordingCodeChannel::new());
+        let phone = Arc::new(Provider::default());
         let sweep = jobs::sweep_organization_job(
             Erasure::new(pool.clone(), keys.clone()),
             clock.clone(),
@@ -710,6 +741,18 @@ impl SkipWorld {
             phone,
             daily,
             sweep,
+        }
+    }
+
+    /// Whether the one phone notice row has used `attempts` sends and is in `delivery`.
+    async fn assert_phone_notice(&self, attempts: u8, delivery: &str) {
+        let rows = testing::snapshot(&self.pool, "privacy_notices").await;
+        assert_eq!(rows.len(), 1);
+        for field in [
+            format!("\"send_attempts\":{attempts},"),
+            format!("\"delivery\":\"{delivery}\""),
+        ] {
+            assert!(rows[0].contains(&field), "{field} not in {}", rows[0]);
         }
     }
 
@@ -810,7 +853,7 @@ impl SkipWorld {
 
     fn assert_both_notices_sent_once(&self) {
         assert_eq!(self.email.sent().len(), 1);
-        assert_eq!(self.phone.sent().len(), 1);
+        assert_eq!(self.phone.accepted.sent().len(), 1);
     }
 }
 
@@ -845,6 +888,7 @@ async fn a_due_erasure_that_fails_once_is_done_by_the_jobs_retry() {
 async fn a_candidate_that_always_fails_ends_the_job_after_its_attempts() {
     let world = SkipWorld::new().await;
     world.fail_scheduled_erasure_while("> 0").await;
+    world.phone.down.store(true, Ordering::SeqCst);
     world.run_daily_sweep().await;
 
     let task = world.attempt().await.unwrap();
@@ -859,11 +903,16 @@ async fn a_candidate_that_always_fails_ends_the_job_after_its_attempts() {
     assert!(world.anonymized(world.expired).await);
     assert!(!world.anonymized(world.scheduled).await);
     assert_eq!(world.erasure_audits(world.expired).await, 1);
-    world.assert_both_notices_sent_once();
+    assert_eq!(world.email.sent().len(), 1);
     assert_eq!(world.errors(task).await.len(), 5);
+    // The retries used none of the phone notice's other attempts.
+    world.assert_phone_notice(1, "pending").await;
 
+    world.phone.down.store(false, Ordering::SeqCst);
     world.run_daily_sweep().await;
     assert_ne!(world.attempt().await.unwrap(), task);
+    world.assert_both_notices_sent_once();
+    world.assert_phone_notice(2, "sent").await;
 }
 
 #[tokio::test]
