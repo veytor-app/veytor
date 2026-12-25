@@ -34,7 +34,7 @@ use crate::resume_matching_contract::{
 use crate::routes::auth::trace_id;
 use crate::routes::files::StorageNotConfigured;
 use crate::routes::privacy_requests::no_store;
-use crate::routes::staff_intake::{document_item, masker, sees_documents};
+use crate::routes::staff_intake::{document_item, masker, reads_jobs, sees_documents};
 
 /// The largest message the route reads (ADR 0016 A7).
 pub(crate) const MAX_MESSAGE_BYTES: usize = 25 * 1024 * 1024;
@@ -535,7 +535,7 @@ pub async fn review_candidate_document(
                 .find(|stored| stored.id.as_uuid() == document)
                 .ok_or_else(|| ApiError::internal("the accepted document is missing"))?;
             let named = sees_documents(&masker(&state, &scope));
-            no_store(document_item(stored, named)?).into_response()
+            no_store(document_item(stored, named, reads_jobs(&scope))?).into_response()
         }
     };
     tx.commit().await.map_err(ApiError::commit_failed)?;

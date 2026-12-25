@@ -760,7 +760,8 @@
         "period": "Period",
         "periodNone": "Choose a period",
         "description": "Job description",
-        "descriptionHint": "Plain text. Leave a blank line between paragraphs, and start a line with a hyphen and a space for a list item."
+        "descriptionHint": "Plain text. Leave a blank line between paragraphs, and start a line with a hyphen and a space for a list item.",
+        "postalCode": "Postal code"
       },
       "openings": {
         "targetStartDate": "Opening {{number}}: target start date",
@@ -1234,7 +1235,8 @@
         "phoneCountry": "Phone country code",
         "phoneCountryHint": "For local numbers, enter a two-letter country code. Defaults to {{country}}.",
         "cpf": "Personal tax ID (CPF)",
-        "ssn": "Social Security number (SSN)"
+        "ssn": "Social Security number (SSN)",
+        "postalCode": "Postal code"
       },
       "submit": "Add candidate",
       "cancel": "Cancel",
@@ -1272,7 +1274,8 @@
         "retentionUntil": "Kept until",
         "id": "Candidate ID",
         "linkedin_url": "LinkedIn profile",
-        "tax_id": "Personal tax ID"
+        "tax_id": "Personal tax ID",
+        "postalCode": "Postal code"
       },
       "consentTitle": "Consent",
       "consentDescription": "Only the candidate gives or withdraws consent, in the privacy portal.",
@@ -1490,7 +1493,48 @@
           "description": "Your role cannot see the parsed profile."
         },
         "consent": "AI consent"
-      }
+      },
+      "others": "This application has no resume of its own. These are the candidate's other resumes.",
+      "choice": "Resume of this application",
+      "choosePlaceholder": "Choose a resume",
+      "unread": "This resume has not been read yet.",
+      "selectIneligible": "This file cannot be the resume of this application: it is not confirmed, or it came under an address the candidate no longer has.",
+      "selectFailed": "The resume was not changed. Try again."
+    },
+    "documentReview": {
+      "waiting": "Waiting for review",
+      "channel": "Received by",
+      "channels": {
+        "staff_upload": "Staff upload",
+        "api_upload": "API upload",
+        "fast_apply": "Application form",
+        "inbound_email": "Email"
+      },
+      "postedBy": "Posted by",
+      "posters": {
+        "user": "Team member",
+        "api_key": "API key"
+      },
+      "sender": "Sender",
+      "authenticated": "Authenticated by the mail relay (DMARC pass):",
+      "notAuthenticated": "Not authenticated. No mail relay vouched for this message.",
+      "job": "Job asked for",
+      "createsApplication": "Accepting creates the application for this job, or adds the file to the one the candidate already has.",
+      "needsApplications": "Accepting would create an application, so it also needs permission to manage applications.",
+      "accept": "Accept",
+      "acceptAndApply": "Accept and create application",
+      "reject": "Reject",
+      "rejectDialog": {
+        "title": "Reject this document?",
+        "description": "The file is deleted and no application is created. You cannot undo this.",
+        "cancel": "Cancel",
+        "confirm": "Reject and delete"
+      },
+      "jobClosed": "Not accepted: the job is not open. The document stays here; you can reject it.",
+      "pipelineNotReady": "Not accepted: the job's pipeline has no active stage. Add one, then accept again.",
+      "alreadyReviewed": "This document was already reviewed.",
+      "forbidden": "You do not have permission for this decision.",
+      "failed": "The decision was not saved. Try again."
     }
   },
   "pipeline": {
@@ -2929,6 +2973,9 @@
         "start_date_required": "Enter the start date.",
         "term_missing_from_letter": "The letter does not show one of the offer's terms. Add its placeholder.",
         "unknown_placeholder": "The letter has an unknown placeholder."
+      },
+      "postal_code": {
+        "invalid": "Enter a valid postal code."
       }
     }
   },
@@ -3202,7 +3249,8 @@
       "submit": "Send request",
       "submitting": "Sending…",
       "checkRequests": "Check your requests",
-      "sendAgain": "Send again"
+      "sendAgain": "Send again",
+      "applicationEvaluation": "The evaluation of your application"
     },
     "requestPage": {
       "title": "Your request",
@@ -3303,6 +3351,31 @@
         "title": "Erase my data",
         "description": "Remove your personal data from this organization. We explain what is removed and what is kept, and ask you to confirm, before anything happens.",
         "action": "Review erasure"
+      }
+    },
+    "applications": {
+      "title": "Your applications",
+      "description": "Your applications and, where the organization shows it, what AI found in your resume for each job's criteria. AI never decides alone.",
+      "phoneDescription": "The jobs you applied to.",
+      "loading": "Loading your applications",
+      "loadFailed": "Your applications could not be loaded.",
+      "empty": "No application of yours is recorded here.",
+      "signInByEmail": "Your applications are shown after you sign in by an email link.",
+      "partial": "An AI evaluation is not shown because it comes from a document sent under an email address or phone number you no longer use.",
+      "evaluationTitle": "AI evaluation",
+      "evaluatedOn": "Evaluated on",
+      "quote": "From your resume",
+      "requestReview": "Request human review",
+      "reviewRequest": "Human review request",
+      "dimensions": {
+        "skill_relevance": "Skills",
+        "experience_relevance": "Experience"
+      },
+      "polarities": {
+        "supporting": "Supports this criterion",
+        "contradicting": "Counts against this criterion",
+        "missing": "Not shown in your resume",
+        "unverified": "Not found in the resume"
       }
     }
   },

@@ -18,6 +18,7 @@ use crate::budgets::Budgets;
 use crate::cpu::Snapshot;
 use crate::report::{Report, Runner, SlowestStatement, Tally, evaluate};
 use crate::scenario::{analytics, match_ranking, pipeline_board};
+use ats_core::candidates::identity::DigestKeys;
 
 /// The command line of a run.
 #[derive(Debug, Clone)]
@@ -110,11 +111,10 @@ pub async fn run(options: Options) -> Result<Report, String> {
         bytes.extend_from_slice(Uuid::new_v4().as_bytes());
         base64::engine::general_purpose::STANDARD.encode(bytes)
     };
-    // The analytics run keeps the API's log next to its report: a failed run explains itself.
+    // Every run keeps the API's log next to its report: a failed run explains itself.
     let log_path = options
         .report_path
         .as_deref()
-        .filter(|_| options.scenario == analytics::NAME)
         .map(|report| Path::new(report).with_file_name("api.log"));
     if let Some(path) = &log_path {
         // Each process of the run appends: start from an empty file.
@@ -163,7 +163,16 @@ async fn measure_ranking(
     let mut connection = PgConnection::connect_with(&connect_options)
         .await
         .map_err(|error| format!("cannot connect to the database: {error}"))?;
-    match_ranking::seed(&mut connection).await?;
+    // The API stored the check value of this run's key when it started.
+    let pool = sqlx::PgPool::connect_with(connect_options.clone())
+        .await
+        .map_err(|error| format!("cannot connect to the database: {error}"))?;
+    let keys = DigestKeys::load_with(&pool, |name| {
+        (name == "IDENTITY_DIGEST_KEY").then(|| settings.identity_digest_key.to_owned())
+    })
+    .await
+    .map_err(|error| error.to_string())?;
+    match_ranking::seed(&mut connection, &keys).await?;
     let key = ApiKeyToken::generate();
     pipeline_board::issue_key(&mut connection, &key).await?;
     let dataset = match_ranking::Dataset::load(&mut connection).await?;
@@ -176,6 +185,12 @@ async fn measure_ranking(
     let mut elapsed = 0.0;
     let mut cpu = None;
     for spec in &match_ranking::OPERATIONS {
+        // The save makes every stored score stale, so the scored rows are compared before it.
+        if spec.name == "match_settings_save" {
+            failures.extend(
+                match_ranking::check_states(&pool, &keys, key.expose(), &dataset, true).await?,
+            );
+        }
         let mut phase = ApiProcess::start(settings, Duration::from_secs(300))?;
         let before = Snapshot::take(phase.pid());
         let started = Instant::now();
@@ -208,6 +223,14 @@ async fn measure_ranking(
         failures.extend(failed);
         failures.extend(tally.samples.iter().map(|s| format!("error sample: {s}")));
     }
+    let mut workers = ApiProcess::start(settings, Duration::from_secs(300))?;
+    match match_ranking::fan_out_finished(&mut connection, dataset.job).await {
+        Ok(took) => eprintln!("fan-out finished after {:.1} s", took.as_secs_f64()),
+        Err(failure) => failures.push(failure),
+    }
+    workers.stop();
+    failures
+        .extend(match_ranking::check_states(&pool, &keys, key.expose(), &dataset, false).await?);
     Ok(Report {
         scenario: options.scenario.clone(),
         runner,

@@ -760,7 +760,8 @@
         "period": "Período",
         "periodNone": "Escolha um período",
         "description": "Descrição da vaga",
-        "descriptionHint": "Texto simples. Deixe uma linha em branco entre parágrafos e comece uma linha com hífen e espaço para um item de lista."
+        "descriptionHint": "Texto simples. Deixe uma linha em branco entre parágrafos e comece uma linha com hífen e espaço para um item de lista.",
+        "postalCode": "CEP ou código postal"
       },
       "openings": {
         "targetStartDate": "Posição {{number}}: data de início prevista",
@@ -1234,7 +1235,8 @@
         "phoneCountry": "Código do país do telefone",
         "phoneCountryHint": "Para números locais, informe o código de país de duas letras. País padrão: {{country}}.",
         "cpf": "CPF",
-        "ssn": "Número de seguridade social (SSN)"
+        "ssn": "Número de seguridade social (SSN)",
+        "postalCode": "CEP ou código postal"
       },
       "submit": "Adicionar candidato",
       "cancel": "Cancelar",
@@ -1272,7 +1274,8 @@
         "retentionUntil": "Mantido até",
         "id": "ID do candidato",
         "linkedin_url": "Perfil do LinkedIn",
-        "tax_id": "Identificação fiscal da pessoa"
+        "tax_id": "Identificação fiscal da pessoa",
+        "postalCode": "CEP ou código postal"
       },
       "consentTitle": "Consentimento",
       "consentDescription": "Só o candidato dá ou retira o consentimento, no portal de privacidade.",
@@ -1490,7 +1493,48 @@
           "description": "Seu perfil de acesso não permite ver o perfil extraído."
         },
         "consent": "Consentimento de IA"
-      }
+      },
+      "others": "Esta candidatura não tem currículo próprio. Estes são os outros currículos da pessoa.",
+      "choice": "Currículo desta candidatura",
+      "choosePlaceholder": "Escolha um currículo",
+      "unread": "Este currículo ainda não foi lido.",
+      "selectIneligible": "Este arquivo não pode ser o currículo desta candidatura: ele não foi confirmado ou chegou por um endereço que a pessoa não usa mais.",
+      "selectFailed": "O currículo não foi alterado. Tente novamente."
+    },
+    "documentReview": {
+      "waiting": "Aguardando revisão",
+      "channel": "Recebido por",
+      "channels": {
+        "staff_upload": "Envio da equipe",
+        "api_upload": "Envio por API",
+        "fast_apply": "Formulário de candidatura",
+        "inbound_email": "E-mail"
+      },
+      "postedBy": "Enviado por",
+      "posters": {
+        "user": "Pessoa da equipe",
+        "api_key": "Chave de API"
+      },
+      "sender": "Remetente",
+      "authenticated": "Autenticado pelo relay de e-mail (DMARC aprovado):",
+      "notAuthenticated": "Não autenticado. Nenhum relay de e-mail confirmou esta mensagem.",
+      "job": "Vaga solicitada",
+      "createsApplication": "Ao aceitar, a candidatura para esta vaga é criada, ou o arquivo é adicionado à que já existe.",
+      "needsApplications": "Aceitar criaria uma candidatura, por isso também é preciso ter permissão para gerenciar candidaturas.",
+      "accept": "Aceitar",
+      "acceptAndApply": "Aceitar e criar candidatura",
+      "reject": "Recusar",
+      "rejectDialog": {
+        "title": "Recusar este documento?",
+        "description": "O arquivo é excluído e nenhuma candidatura é criada. Não é possível desfazer.",
+        "cancel": "Cancelar",
+        "confirm": "Recusar e excluir"
+      },
+      "jobClosed": "Não aceito: a vaga não está aberta. O documento continua aqui; você pode recusá-lo.",
+      "pipelineNotReady": "Não aceito: o processo da vaga não tem etapa ativa. Adicione uma e aceite novamente.",
+      "alreadyReviewed": "Este documento já foi revisado.",
+      "forbidden": "Você não tem permissão para esta decisão.",
+      "failed": "A decisão não foi salva. Tente novamente."
     }
   },
   "pipeline": {
@@ -2929,6 +2973,9 @@
         "start_date_required": "Informe a data de início.",
         "term_missing_from_letter": "A carta não mostra uma das condições da oferta. Adicione o campo automático correspondente.",
         "unknown_placeholder": "A carta tem um campo automático desconhecido."
+      },
+      "postal_code": {
+        "invalid": "Informe um código postal válido."
       }
     }
   },
@@ -3202,7 +3249,8 @@
       "submit": "Enviar solicitação",
       "submitting": "Enviando…",
       "checkRequests": "Conferir as suas solicitações",
-      "sendAgain": "Enviar de novo"
+      "sendAgain": "Enviar de novo",
+      "applicationEvaluation": "A avaliação da sua candidatura"
     },
     "requestPage": {
       "title": "Sua solicitação",
@@ -3303,6 +3351,31 @@
         "title": "Excluir meus dados",
         "description": "Remova os seus dados pessoais desta organização. Explicamos o que é removido e o que é mantido, e pedimos a sua confirmação, antes de qualquer ação.",
         "action": "Ver a exclusão"
+      }
+    },
+    "applications": {
+      "title": "Suas candidaturas",
+      "description": "Suas candidaturas e, quando a organização mostra, o que a IA encontrou no seu currículo para os critérios de cada vaga. A IA nunca decide sozinha.",
+      "phoneDescription": "As vagas a que você se candidatou.",
+      "loading": "Carregando suas candidaturas",
+      "loadFailed": "Não foi possível carregar suas candidaturas.",
+      "empty": "Nenhuma candidatura sua está registrada aqui.",
+      "signInByEmail": "Suas candidaturas aparecem depois que você entra por um link enviado por e-mail.",
+      "partial": "Uma avaliação por IA não é exibida porque vem de um documento enviado com um e-mail ou telefone que você não usa mais.",
+      "evaluationTitle": "Avaliação por IA",
+      "evaluatedOn": "Avaliado em",
+      "quote": "Do seu currículo",
+      "requestReview": "Pedir revisão humana",
+      "reviewRequest": "Pedido de revisão humana",
+      "dimensions": {
+        "skill_relevance": "Habilidades",
+        "experience_relevance": "Experiência"
+      },
+      "polarities": {
+        "supporting": "Atende a este critério",
+        "contradicting": "Pesa contra este critério",
+        "missing": "Não aparece no seu currículo",
+        "unverified": "Não encontrado no currículo"
       }
     }
   },

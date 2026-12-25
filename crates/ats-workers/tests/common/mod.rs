@@ -6,7 +6,8 @@ use std::time::Duration;
 
 use ats_core::queue::{
     EVALUATE_FIT_QUEUE, EXPLAIN_FIT_QUEUE, PARSE_RESUME_QUEUE, PURGE_AI_DERIVED_QUEUE,
-    REEVALUATE_FIT_QUEUE,
+    RECOVER_RESCORE_QUEUE, REEVALUATE_FIT_QUEUE, RESCORE_APPLICATION_QUEUE, RESCORE_JOB_QUEUE,
+    RESCORE_ORGANIZATION_QUEUE,
 };
 use ats_workers::Workers;
 use sqlx::PgPool;
@@ -77,6 +78,10 @@ pub async fn assert_every_queue_is_supervised(pool: &PgPool, workers: &Workers) 
         EVALUATE_FIT_QUEUE,
         EXPLAIN_FIT_QUEUE,
         REEVALUATE_FIT_QUEUE,
+        RESCORE_JOB_QUEUE,
+        RESCORE_APPLICATION_QUEUE,
+        RECOVER_RESCORE_QUEUE,
+        RESCORE_ORGANIZATION_QUEUE,
     ] {
         if !jobs.iter().any(|(name, _)| name == queue) {
             queues.retain(|(name, _)| name != queue);

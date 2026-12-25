@@ -14,6 +14,7 @@
 //! field of a response passes through the build's PII masker.
 
 use ats_core::resumes::hooks::{Hooks, has_resume_data};
+use ats_core::resumes::location::record_addresses;
 use std::fmt;
 
 use std::collections::{BTreeMap, HashMap};
@@ -1541,6 +1542,11 @@ pub async fn update_candidate(
     };
     enqueue_notice(&state, &mut tx, unit, id, attempt).await?;
     // Which resumes an AI call may read follows the keys (resume matching spec §7.11).
+    if contact_changed {
+        record_addresses(&mut tx, &state.digest_keys, unit, id)
+            .await
+            .map_err(write_error)?;
+    }
     if contact_changed
         && has_resume_data(&mut tx, unit, id)
             .await

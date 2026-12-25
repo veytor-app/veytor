@@ -1,7 +1,8 @@
 //! The candidate data registry's claim on the parsing and matching tables. Erasure deletes the
 //! parses, embeddings, evaluations, explanations and inbound email receipts; export gives each
 //! parse's profile and warnings, each score, each explanation and each receipt. Embeddings are not
-//! exported: they are numbers derived from the skills the profile already lists.
+//! exported: they are numbers derived from the skills the profile already lists. The stored ranking
+//! state is not exported: it holds copies of exported data only.
 //!
 //! An export leaves out, and counts, every parse and score of a document that came under an address the
 //! candidate no longer holds. What a consent covers is given only under the grant active now,
@@ -39,7 +40,7 @@ pub(crate) struct ResumeMatching;
 
 /// In order: the applications stop referring to a document, which the providers after this one
 /// delete and no foreign key action releases; then the rows that refer to a parse, then the parses.
-const ERASE: [&str; 6] = [
+const ERASE: [&str; 8] = [
     "DELETE FROM inbound_email_receipts
      WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3",
     "UPDATE applications SET resume_document_id = NULL
@@ -47,11 +48,19 @@ const ERASE: [&str; 6] = [
        AND resume_document_id IS NOT NULL",
     "DELETE FROM fit_explanations
      WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3",
+    // The applications stay, so no cascade removes their recovery attempts.
+    "DELETE FROM job_rescore_recovery_attempts t
+     WHERE /*tenant*/t.organization_id = $1 AND t.business_unit_id = $2
+       AND t.application_id IN (SELECT a.id FROM applications a
+         WHERE a.organization_id = $1 AND a.business_unit_id = $2 AND a.candidate_id = $3)",
     "DELETE FROM application_fit_evaluations
      WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3",
     "DELETE FROM candidate_skill_embeddings
      WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3",
     "DELETE FROM resume_parses
+     WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3",
+    // Last: the deletes above write blank rows, and so does the anonymization that follows.
+    "DELETE FROM application_ranking_states
      WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3",
 ];
 
@@ -455,6 +464,8 @@ impl CandidateDataProvider for ResumeMatching {
             "resume_parses",
             "candidate_skill_embeddings",
             "application_fit_evaluations",
+            "job_rescore_recovery_attempts",
+            "application_ranking_states",
             "fit_explanations",
             "inbound_email_receipts",
         ]

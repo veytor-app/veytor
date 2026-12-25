@@ -4473,6 +4473,7 @@ export interface components {
             id: string;
             kind: components["schemas"]["CandidateDocumentKind"];
             posted_by: null | components["schemas"]["PostingPrincipal"];
+            requested_job: null | components["schemas"]["RequestedJobReference"];
             review_status: components["schemas"]["ResumeDocumentReviewStatus"];
             sender_authentication: null | components["schemas"]["SenderAuthentication"];
             /** Format: int64 */
@@ -7183,6 +7184,14 @@ export interface components {
             history: components["schemas"]["PipelineTransition"][];
             intake: null | components["schemas"]["ApplicationIntake"];
             masked_fields: string[];
+            /**
+             * Format: uuid
+             * @description The resume document in effect: the selected one while it is eligible, else the newest
+             *     eligible one. Null when the application has none.
+             */
+            resume_document_id: string | null;
+            /** @description Where the application came from, also without submissions. */
+            source: components["schemas"]["ApplicationSource"];
         };
         PipelineApplicationCard: {
             /** @description The resume document of the application has an authenticity warning. */
@@ -8092,6 +8101,11 @@ export interface components {
             /** Format: uuid */
             id: string;
             name: string | null;
+        };
+        RequestedJobReference: {
+            /** Format: uuid */
+            id: string;
+            title: string;
         };
         /** @description The job's weighted criteria. */
         RequirementsBody: {
@@ -22405,7 +22419,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Service Unavailable: the candidate's record stayed locked by another change, or too many portal requests are in progress. Nothing was done; retry the request. */
+            /** @description Service Unavailable. For `service-unavailable` the candidate's record stayed locked by another change, or too many portal requests are in progress: nothing was done; retry the request. For `outcome-unknown` the connection was lost while saving: the decision may be saved. Do not repeat the request blindly; read the current consent state (`GET /v1/portal/me`) and decide again. */
             503: {
                 headers: {
                     [name: string]: unknown;

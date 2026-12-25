@@ -2,6 +2,7 @@ import { infiniteQueryOptions, type QueryClient, queryOptions } from "@tanstack/
 
 import { apiClient, isApiError } from "@/lib/api-client";
 import type { components } from "@/lib/api-types.gen";
+import { backgroundHeaders, liveReads } from "@/lib/background-reads";
 
 type Schema = components["schemas"];
 export type Offer = Schema["Offer"];
@@ -30,12 +31,15 @@ export const OFFERS_QUERY_KEY = ["offers"] as const;
 
 export function applicationOffersQuery(unit: string, application: string) {
   return queryOptions({
+    ...liveReads,
     queryKey: [...OFFERS_QUERY_KEY, unit, "application", application],
-    queryFn: async ({ signal, client, queryKey }) => {
+    queryFn: async (context) => {
+      const { signal, client, queryKey } = context;
       try {
         return await apiClient.GET("/v1/business-units/{business_unit_id}/applications/{application_id}/offers", {
           params: { path: { business_unit_id: unit, application_id: application } },
           signal,
+          ...backgroundHeaders(context),
         });
       } catch (error) {
         // A refusal drops what was read before, so that a later failure cannot put it back on screen.
@@ -50,15 +54,17 @@ export function applicationOffersQuery(unit: string, application: string) {
 
 export function unitOffersQuery(unit: string, status: OfferStatus | undefined) {
   return infiniteQueryOptions({
+    ...liveReads,
     queryKey: [...OFFERS_QUERY_KEY, unit, "list", status ?? "all"],
     initialPageParam: null as string | null,
-    queryFn: ({ signal, pageParam }) =>
+    queryFn: (context) =>
       apiClient.GET("/v1/business-units/{business_unit_id}/offers", {
         params: {
           path: { business_unit_id: unit },
-          query: { ...(status ? { status } : {}), ...(pageParam ? { cursor: pageParam } : {}) },
+          query: { ...(status ? { status } : {}), ...(context.pageParam ? { cursor: context.pageParam } : {}) },
         },
-        signal,
+        signal: context.signal,
+        ...backgroundHeaders(context),
       }),
     getNextPageParam: (page) => page.next_cursor ?? undefined,
   });
@@ -67,12 +73,14 @@ export function unitOffersQuery(unit: string, status: OfferStatus | undefined) {
 /** Offers of every unit that wait for the signed-in user's decision. */
 export function myApprovalsQuery(user: string) {
   return infiniteQueryOptions({
+    ...liveReads,
     queryKey: [...OFFERS_QUERY_KEY, "mine", user],
     initialPageParam: null as string | null,
-    queryFn: ({ signal, pageParam }) =>
+    queryFn: (context) =>
       apiClient.GET("/v1/me/offer-approvals", {
-        params: { query: pageParam ? { cursor: pageParam } : {} },
-        signal,
+        params: { query: context.pageParam ? { cursor: context.pageParam } : {} },
+        signal: context.signal,
+        ...backgroundHeaders(context),
       }),
     getNextPageParam: (page) => page.next_cursor ?? undefined,
   });
@@ -80,11 +88,13 @@ export function myApprovalsQuery(user: string) {
 
 export function membersQuery(unit: string) {
   return queryOptions({
+    ...liveReads,
     queryKey: [...OFFERS_QUERY_KEY, unit, "members"],
-    queryFn: ({ signal }) =>
+    queryFn: (context) =>
       apiClient.GET("/v1/business-units/{business_unit_id}/members", {
         params: { path: { business_unit_id: unit } },
-        signal,
+        signal: context.signal,
+        ...backgroundHeaders(context),
       }),
   });
 }

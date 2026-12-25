@@ -41,6 +41,9 @@ use uuid::Uuid;
 #[path = "fit_evaluation/explanation.rs"]
 mod explanation;
 
+#[path = "fit_evaluation/ranking_state.rs"]
+mod ranking_state;
+
 /// A criterion name that must never reach the chain.
 const CANARY: &str = "kubernetes canary-7f3a";
 
@@ -245,6 +248,10 @@ impl Fixture {
             key = self.object_key(id),
         ))
         .await;
+        // As the intake of a document with an address does.
+        if sender.is_some() {
+            self.record_addresses().await;
+        }
         id
     }
 
@@ -1162,6 +1169,7 @@ impl Fixture {
             self.application,
         ))
         .await;
+        self.record_addresses().await;
     }
 
     async fn evaluation_row(&self) -> String {
