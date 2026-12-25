@@ -134,6 +134,13 @@ UPDATE application_fit_evaluations SET id = $1, resume_parse_id = $5, settings =
 WHERE /*tenant*/organization_id = $2 AND business_unit_id = $3 AND application_id = $4
   AND revision = $21";
 
+/// The audit row of a score, named before it is appended, and the time both rows carry.
+#[derive(Debug, Clone, Copy)]
+struct Record {
+    entry: AiAuditEntryId,
+    at: Timestamp,
+}
+
 /// The job could not finish and the queue runs it again. Fixed text: it is logged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("a scoring job needs a retry")]
@@ -1061,19 +1068,17 @@ impl FitJobs {
             // §6.6 keeps a component used in every stored setting.
             .ok_or_else(|| DbError::Query("the match settings use no component".into()))?;
 
-        if !write(tx, call, &job, grant, &digest, &score, now).await? {
+        // Chosen before the evaluation is written, so that one write stores both: a second one
+        // would refresh the ranking state again while the job gate is held.
+        let record = Record {
+            entry: AiAuditEntryId::new(),
+            at: now,
+        };
+        if !write(tx, call, &job, grant, &digest, &score, record).await? {
             return Ok(Stored::Superseded);
         }
-        let entry = self.audit(tx, call, proof, embeddings, &score, now).await?;
-        sqlx::query(&tenant_sql(
-            "UPDATE application_fit_evaluations SET ai_audit_entry_id = $3
-             WHERE /*tenant*/organization_id = $1 AND application_id = $2",
-        ))
-        .bind(target.organization.as_uuid())
-        .bind(target.application)
-        .bind(entry.as_uuid())
-        .execute(tx.conn())
-        .await?;
+        self.audit(tx, record, call, proof, embeddings, &score)
+            .await?;
         if embeddings.is_some() {
             sqlx::query(&tenant_sql(
                 "UPDATE ai_call_finalizations SET ai_audit_entry_id = $4
@@ -1083,7 +1088,7 @@ impl FitJobs {
             .bind(target.organization.as_uuid())
             .bind(target.application)
             .bind(&call.attempt_key)
-            .bind(entry.as_uuid())
+            .bind(record.entry.as_uuid())
             .execute(tx.conn())
             .await?;
         }
@@ -1094,12 +1099,12 @@ impl FitJobs {
     async fn audit(
         &self,
         tx: &mut TenantTx,
+        record: Record,
         call: &Call,
         proof: &ConsentProof,
         embeddings: Option<&CandidateEmbeddings>,
         score: &Score,
-        now: Timestamp,
-    ) -> Result<AiAuditEntryId, DbError> {
+    ) -> Result<(), DbError> {
         let job = &call.plan.job;
         let settings = job.settings;
         let weights = Weights {
@@ -1177,8 +1182,9 @@ impl FitJobs {
                 }
             }
         };
-        ai_audit::append_score(
+        ai_audit::append_score_as(
             tx,
+            record.entry,
             proof,
             NewScoreEntry {
                 embeddings,
@@ -1187,7 +1193,7 @@ impl FitJobs {
                 resume_parse_id: call.scoring.parse,
                 outcome: &outcome,
             },
-            now,
+            record.at,
         )
         .await
         .map_err(|error| DbError::Query(Box::new(error)))
@@ -1373,7 +1379,7 @@ async fn write(
     grant: Uuid,
     digest: &str,
     score: &Score,
-    now: Timestamp,
+    record: Record,
 ) -> Result<bool, DbError> {
     let Call {
         target,
@@ -1411,9 +1417,9 @@ async fn write(
         .bind(i32::from(score.score_100()))
         .bind(score.tier().as_str())
         .bind(details)
-        // Replaced by the audit row's ID once it is appended, last of all.
-        .bind(Uuid::nil())
-        .bind(now.as_microsecond() as f64);
+        // The audit row is appended next, under this ID, in the same transaction.
+        .bind(record.entry.as_uuid())
+        .bind(record.at.as_microsecond() as f64);
     if let Some(revision) = plan.stored.as_ref().map(|stored| stored.revision) {
         query = query.bind(revision);
     }

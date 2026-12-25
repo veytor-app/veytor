@@ -421,6 +421,41 @@ async fn an_audit_read_names_a_criterion_until_the_payload_is_erased() {
     );
 }
 
+/// One write is one refresh of the candidate's ranking state, inside the job gate that a
+/// settings save waits for.
+#[tokio::test]
+async fn a_stored_score_writes_its_evaluation_once() {
+    let f = fixture().await;
+    sqlx::raw_sql(
+        "CREATE TABLE evaluation_writes (op text NOT NULL);
+         CREATE FUNCTION count_evaluation_write() RETURNS trigger LANGUAGE plpgsql AS
+             $$ BEGIN INSERT INTO evaluation_writes VALUES (TG_OP); RETURN NULL; END $$;
+         CREATE TRIGGER count_evaluation_writes AFTER INSERT OR UPDATE
+             ON application_fit_evaluations
+             FOR EACH ROW EXECUTE FUNCTION count_evaluation_write();",
+    )
+    .execute(&f.pool)
+    .await
+    .unwrap();
+    f.ready(&["Rust"]).await;
+
+    f.evaluate().await;
+    assert_eq!(f.count("evaluation_writes").await, 1);
+
+    // A re-score replaces the row, and names the audit row of the new score.
+    f.criteria(&[("Rust", 50), (CANARY, 50)]).await;
+    f.evaluate().await;
+    assert_eq!(f.count("evaluation_writes").await, 2);
+    assert_eq!(f.count("ai_scoring_audit_logs").await, 2);
+    let linked: bool = f
+        .sql(
+            "SELECT e.ai_audit_entry_id = (SELECT id FROM ai_scoring_audit_logs
+                 ORDER BY chain_seq DESC LIMIT 1) FROM application_fit_evaluations e",
+        )
+        .await;
+    assert!(linked);
+}
+
 #[tokio::test]
 async fn without_consent_no_provider_is_called() {
     let f = fixture().await;

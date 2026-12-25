@@ -178,7 +178,9 @@ pub async fn append<T>(
         request_id: &completion.request_id,
         outcome: entry.outcome,
     };
-    Ok(append_row(tx, proof, parts, now).await?)
+    let id = AiAuditEntryId::new();
+    append_row(tx, id, proof, parts, now).await?;
+    Ok(id)
 }
 
 /// Where the embeddings of a score came from (ADR 0016 A6).
@@ -221,6 +223,19 @@ pub async fn append_score(
     entry: NewScoreEntry<'_>,
     now: Timestamp,
 ) -> Result<AiAuditEntryId, AppendError> {
+    let id = AiAuditEntryId::new();
+    append_score_as(tx, id, proof, entry, now).await?;
+    Ok(id)
+}
+
+/// [`append_score`] under an ID the caller chose, and already stored in what the row records.
+pub(crate) async fn append_score_as(
+    tx: &mut TenantTx,
+    id: AiAuditEntryId,
+    proof: &ConsentProof,
+    entry: NewScoreEntry<'_>,
+    now: Timestamp,
+) -> Result<(), AppendError> {
     proof
         .check(tx)
         .map_err(|_| AppendError::ProofFromAnotherTransaction)?;
@@ -273,7 +288,7 @@ pub async fn append_score(
         request_id,
         outcome: &outcome,
     };
-    Ok(append_row(tx, proof, parts, now).await?)
+    Ok(append_row(tx, id, proof, parts, now).await?)
 }
 
 /// What a row records besides its consent and its place in the chain.
@@ -292,12 +307,12 @@ struct RowParts<'a> {
 
 async fn append_row(
     tx: &mut TenantTx,
+    id: AiAuditEntryId,
     proof: &ConsentProof,
     entry: RowParts<'_>,
     now: Timestamp,
-) -> Result<AiAuditEntryId, DbError> {
+) -> Result<(), DbError> {
     let head = repo::ai_audit::lock_head(tx).await?;
-    let id = AiAuditEntryId::new();
     let salt = random_salt();
     let outcome = entry.outcome.to_string();
     let mut row = ChainRow {
@@ -336,7 +351,7 @@ async fn append_row(
         &salt,
     )
     .await?;
-    Ok(id)
+    Ok(())
 }
 
 /// The outcome of step 3.
