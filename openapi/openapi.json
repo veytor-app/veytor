@@ -378,6 +378,10 @@
             "format": "uuid",
             "type": "string"
           },
+          "inbound_email_relay": {
+            "description": "The unit's inbound relay key: it can post mailed-in messages and nothing else.",
+            "type": "boolean"
+          },
           "last_used_at": {
             "description": "Recorded at most once per minute; `null` until the key is first used.",
             "format": "date-time",
@@ -404,7 +408,8 @@
           "display_prefix",
           "grant",
           "created_by",
-          "created_at"
+          "created_at",
+          "inbound_email_relay"
         ],
         "type": "object"
       },
@@ -1112,7 +1117,8 @@
           "talent_rediscovery",
           "career_site",
           "job_board",
-          "referral"
+          "referral",
+          "email"
         ],
         "type": "string"
       },
@@ -2164,6 +2170,12 @@
             "format": "date-time",
             "type": "string"
           },
+          "inbound_email_receipts": {
+            "items": {
+              "$ref": "#/components/schemas/ExportInboundEmail"
+            },
+            "type": "array"
+          },
           "offers": {
             "description": "The offers sent to the candidate's current contact.",
             "items": {
@@ -2231,6 +2243,7 @@
           "offers_status",
           "screenings",
           "resume_parses",
+          "inbound_email_receipts",
           "application_fit_evaluations",
           "fit_explanations",
           "application_submissions",
@@ -3973,6 +3986,10 @@
           },
           "grant": {
             "$ref": "#/components/schemas/CreateApiKeyGrant"
+          },
+          "inbound_email_relay": {
+            "description": "Makes this the unit's inbound relay key, which holds no permission and reaches only\n`POST …/inbound-email`. Needs a business unit grant; one unit has at most one that is not\nrevoked.",
+            "type": "boolean"
           },
           "name": {
             "description": "1 to 80 characters after trimming, unique among the organization's keys that are not\nrevoked.",
@@ -5846,6 +5863,57 @@
         ],
         "type": "object"
       },
+      "ExportInboundEmail": {
+        "description": "One mailed-in message stored for the candidate.",
+        "properties": {
+          "candidate_created": {
+            "description": "Whether this message created the candidate.",
+            "type": "boolean"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "document_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "job_id": {
+            "description": "The job the message's address was for.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sender_authentication": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SenderAuthentication",
+                "description": "What the mail relay reported; null when a person or another key posted the message."
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "job_id",
+          "candidate_created",
+          "created_at",
+          "sender_authentication",
+          "document_ids"
+        ],
+        "type": "object"
+      },
       "ExportMetadata": {
         "properties": {
           "format_version": {
@@ -5946,7 +6014,7 @@
             "type": "string"
           },
           "section": {
-            "description": "`application_submissions`, `resume_parses`, `application_fit_evaluations` or\n`ai_audit_entries`.",
+            "description": "`application_submissions`, `candidate_documents`, `resume_parses`,\n`application_fit_evaluations` or `ai_audit_entries`.",
             "type": "string"
           }
         },
@@ -14670,7 +14738,11 @@
             "$ref": "#/components/schemas/DmarcResult"
           },
           "header_from_domain": {
-            "type": "string"
+            "description": "The domain of the sender's address. Null for a viewer who does not see candidate PII.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -21504,7 +21576,7 @@
     },
     "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents/{document_id}/review": {
       "post": {
-        "description": "Resume matching contract preview. User session only. Requires candidates.manage, and applications.manage when the accept creates an application.",
+        "description": "Requires `candidates.manage` and a signed-in user: an API key gets `403`. Accepting a mailed-in\ndocument whose message named a job also creates the application, which requires\n`applications.manage`, or links the one the candidate has.",
         "operationId": "reviewCandidateDocument",
         "parameters": [
           {
@@ -21558,6 +21630,16 @@
           },
           "204": {
             "description": "Rejected."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed request."
           },
           "401": {
             "content": {
@@ -21640,10 +21722,10 @@
             "description": "Retryable: service unavailable."
           }
         },
+        "summary": "Accept or reject a resume that waits for review.",
         "tags": [
           "candidates"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/erasure": {
@@ -23504,7 +23586,7 @@
     },
     "/v1/business-units/{business_unit_id}/inbound-email": {
       "post": {
-        "description": "Resume matching contract preview. Requires candidates.manage, or the unit's inbound relay key.",
+        "description": "For the unit's inbound relay key, or a caller with `candidates.manage`. Every attached resume\nwaits for a person's review, and no application is created. The relay key's message must carry\nits server's `Authentication-Results` as the first header field, with an aligned DMARC pass.",
         "operationId": "receiveInboundEmail",
         "parameters": [
           {
@@ -23597,7 +23679,7 @@
                 }
               }
             },
-            "description": "Job-state-conflict or pipeline-not-ready."
+            "description": "Job-state-conflict, pipeline-not-ready, or a different message under this Message-ID."
           },
           "413": {
             "content": {
@@ -23658,10 +23740,10 @@
             "description": "Retryable: service unavailable."
           }
         },
+        "summary": "Receive a mailed-in message.",
         "tags": [
           "candidates"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/jobs": {
