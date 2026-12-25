@@ -32,6 +32,9 @@ export function MatchSettingsPanel({
   stored,
   draft,
   onDraft,
+  level,
+  onLevel,
+  onSaved,
   canManage,
 }: {
   unit: string;
@@ -40,12 +43,15 @@ export function MatchSettingsPanel({
   /** The edited weights, or `null` while they are the stored ones. */
   draft: MatchWeights | null;
   onDraft: (weights: MatchWeights | null) => void;
+  /** The chosen seniority level, or `undefined` while it is the stored one. */
+  level: MatchSettings["seniority_level"] | undefined;
+  onLevel: (level: MatchSettings["seniority_level"] | undefined) => void;
+  onSaved: () => void;
   canManage: boolean;
 }) {
   const { t, i18n } = useTranslation();
   const client = useQueryClient();
   const [recency, setRecency] = useState<string | null>(null);
-  const [level, setLevel] = useState<MatchSettings["seniority_level"] | undefined>(undefined);
   const weights = draft ?? stored.weights;
   const total = weightsTotal(weights);
   const window = Number(recency ?? stored.recency_window_months);
@@ -66,11 +72,12 @@ export function MatchSettingsPanel({
       client.setQueryData<JobMatchSettings>(matchSettingsKey(unit, job), (previous) =>
         previous ? { ...previous, ...saved } : previous,
       );
+      onSaved();
       // The ranking and the board's cards follow the re-score.
       await client.invalidateQueries({ queryKey: pipelineKey(unit) });
       onDraft(null);
       setRecency(null);
-      setLevel(undefined);
+      onLevel(undefined);
     },
   });
   const decimal = new Intl.NumberFormat(i18n.language, { minimumFractionDigits: 2 });
@@ -173,7 +180,7 @@ export function MatchSettingsPanel({
           value={seniority ?? NO_LEVEL}
           disabled={!canManage || save.isPending}
           onValueChange={(value) =>
-            setLevel(stored.seniority_levels.find((entry) => entry.level === value)?.level ?? null)
+            onLevel(stored.seniority_levels.find((entry) => entry.level === value)?.level ?? null)
           }
         >
           <SelectTrigger id="match-seniority" className="w-full" data-testid="match-seniority">
@@ -218,7 +225,7 @@ export function MatchSettingsPanel({
             onClick={() => {
               onDraft(null);
               setRecency(null);
-              setLevel(undefined);
+              onLevel(undefined);
             }}
             data-testid="match-settings-reset"
           >

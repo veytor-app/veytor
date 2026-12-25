@@ -108,7 +108,9 @@ scenario("shows the fit on cards and its breakdown in the drawer", async ({ page
   await expect(page.getByTestId(/^pipeline-fit-.*-reason-full$/)).toContainText(
     translate(appLocale, "jobs.matching.reasons.no_consent"),
   );
-  await unscored.blur();
+  // The reason takes the column's arrow keys, as the card's other controls do.
+  await unscored.press("ArrowUp");
+  await expect(page.getByTestId(`application-open-${boardOrder[1]}`)).toBeFocused();
   await expect(page.getByTestId(/^pipeline-fit-.*-reason-full$/)).toHaveCount(0);
   // A press, as a tap makes, shows it too.
   await unscored.click();
