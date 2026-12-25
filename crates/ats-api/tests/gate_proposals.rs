@@ -379,6 +379,27 @@ async fn a_proposal_the_route_would_refuse_is_refused_the_same_way() {
             "{result}"
         );
     }
+    // The reject route refuses a body without `comment` before it looks at the permission.
+    let mut arguments = world.arguments(&job, &approval, "reject");
+    arguments.as_object_mut().unwrap().remove("comment");
+    let result = tool(
+        &world.app,
+        &world.recruiter.key,
+        "ats_submit_human_gate_decision",
+        arguments,
+    )
+    .await;
+    let uri = format!("{}/reject", world.job_uri(&job));
+    let body = json!({ "approval_id": approval });
+    let route = world.post(&world.recruiter.session, &uri, Some(body)).await;
+    assert_eq!(route.status, 422, "{}", route.text);
+    for member in ["status", "type", "errors"] {
+        assert_eq!(
+            result["structuredContent"][member],
+            route.json()[member],
+            "{result}"
+        );
+    }
     assert!(world.audit("mcp_gate_proposal.created").await.is_empty());
 }
 
@@ -413,6 +434,12 @@ async fn an_expired_or_replaced_or_cancelled_or_resubmitted_proposal_decides_not
     world.app.clock.advance(Duration::from_secs(60 * 60));
     assert_conflict(&world.confirm(manager, &expired).await, "proposal-expired");
     assert_eq!(world.status(&expired).await, "expired");
+
+    let cancelled_late = world.propose(&job, &approval).await;
+    world.app.clock.advance(Duration::from_secs(60 * 60));
+    let response = world.cancel(manager, &cancelled_late).await;
+    assert_eq!(response.status, 204, "{}", response.text);
+    assert_eq!(world.status(&cancelled_late).await, "expired");
     assert_eq!(world.job(&job).await["status"], "pending_approval");
 }
 
@@ -574,10 +601,25 @@ async fn a_confirmation_racing_a_revocation_waits_and_is_refused() {
             .await
             .unwrap()
     );
-    let holder_pid = testing::backend_pid(&mut holder).await;
+    let response = release_once_waiting(
+        &world,
+        holder,
+        world.confirm(&world.manager.session, &proposal),
+    )
+    .await;
 
-    let confirming = world.confirm(&world.manager.session, &proposal);
-    tokio::pin!(confirming);
+    assert_conflict(&response, "proposal-stale");
+    assert_eq!(world.job(&job).await["status"], "pending_approval");
+}
+
+/// Commits `holder` once `request` waits on it, and returns what the request then answers.
+async fn release_once_waiting<T: std::fmt::Debug>(
+    world: &World,
+    mut holder: ats_core::tenancy::TenantTx,
+    request: impl Future<Output = T>,
+) -> T {
+    let holder_pid = testing::backend_pid(&mut holder).await;
+    tokio::pin!(request);
     let blocked = async {
         loop {
             let waiting: bool = sqlx::query_scalar(
@@ -595,13 +637,98 @@ async fn a_confirmation_racing_a_revocation_waits_and_is_refused() {
         }
     };
     tokio::select! {
-        response = &mut confirming => panic!("answered before waiting: {}", response.text),
+        response = &mut request => panic!("answered before waiting: {response:?}"),
         () = blocked => {}
     }
     holder.commit().await.unwrap();
+    request.await
+}
 
-    assert_conflict(&confirming.await, "proposal-stale");
+/// A transaction holding the person's exclusive authorization lock, as a membership or role
+/// change does.
+async fn changing_access_of(world: &World, user: UserId) -> ats_core::tenancy::TenantTx {
+    let mut holder = testing::tenant_tx(&world.app.pool, world.org).await;
+    repo::authorization::lock_user(&mut holder, user)
+        .await
+        .unwrap();
+    holder
+}
+
+#[tokio::test]
+async fn a_confirmation_racing_a_membership_removal_waits_and_is_refused() {
+    let world = World::new().await;
+    let (job, approval) = world.pending_job(&world.recruiter.session).await;
+    let proposal = world.propose(&job, &approval).await;
+    let mut holder = changing_access_of(&world, world.manager.id).await;
+    repo::memberships::delete_for_user(&mut holder, world.manager.id)
+        .await
+        .unwrap();
+
+    let response = release_once_waiting(
+        &world,
+        holder,
+        world.confirm(&world.manager.session, &proposal),
+    )
+    .await;
+
+    assert_eq!(response.status, 403, "{}", response.text);
     assert_eq!(world.job(&job).await["status"], "pending_approval");
+    assert!(world.audit("job.approved").await.is_empty());
+}
+
+#[tokio::test]
+async fn a_proposal_racing_a_membership_removal_waits_and_is_refused() {
+    let world = World::new().await;
+    let (job, approval) = world.pending_job(&world.recruiter.session).await;
+    let mut holder = changing_access_of(&world, world.manager.id).await;
+    repo::memberships::delete_for_user(&mut holder, world.manager.id)
+        .await
+        .unwrap();
+
+    let result = release_once_waiting(
+        &world,
+        holder,
+        world.propose_as(&world.manager.key, &job, &approval, "approve"),
+    )
+    .await;
+
+    assert_eq!(result["isError"], true, "{result}");
+    assert!(world.audit("mcp_gate_proposal.created").await.is_empty());
+}
+
+#[tokio::test]
+async fn a_confirmation_racing_the_owners_demotion_refuses_their_own_submission() {
+    let world = World::new().await;
+    let (job, approval) = world.pending_job(&world.owner.session).await;
+    let result = world
+        .propose_as(&world.owner.key, &job, &approval, "approve")
+        .await;
+    let proposal = proposal_id(&result);
+    let mut holder = changing_access_of(&world, world.owner.id).await;
+    repo::users::update(&mut holder, world.owner.id, "Owner", OrgRole::Admin)
+        .await
+        .unwrap()
+        .unwrap();
+
+    let response = release_once_waiting(
+        &world,
+        holder,
+        world.confirm(&world.owner.session, &proposal),
+    )
+    .await;
+
+    assert_eq!(response.status, 403, "{}", response.text);
+    assert!(
+        response.text.contains("self-approval-not-allowed"),
+        "{}",
+        response.text
+    );
+    let status: String = sqlx::query_scalar("SELECT status FROM jobs WHERE id = $1")
+        .bind(Uuid::parse_str(&job).unwrap())
+        .fetch_one(&mut *world.system().await)
+        .await
+        .unwrap();
+    assert_eq!(status, "pending_approval");
 }
 
 #[tokio::test]

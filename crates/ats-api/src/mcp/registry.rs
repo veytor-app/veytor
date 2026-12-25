@@ -22,6 +22,7 @@ use crate::error::{ApiError, FieldError, parse_json};
 use crate::pipeline_contract::{CandidateApplications, MovePipelineApplication};
 use crate::routes::candidates::{self, CandidateBody};
 use crate::routes::gate_proposals::{self, JobDecision};
+use crate::routes::job_workflow::RejectRequest;
 use crate::routes::jobs::{self, CreateJob, JobBody};
 use crate::routes::pipeline::{self, DecisionStages};
 
@@ -345,6 +346,11 @@ async fn submit_gate_decision(
     let scope = BusinessUnitScope::for_unit(ctx.clone(), BusinessUnitId::from_uuid(unit)).await?;
     let args: GateDecision = read(arguments)?;
     let GateArgument::JobApproval = args.gate;
+    // The reject route refuses a body without `comment` before it looks at the permission.
+    if let (DecisionArgument::Reject, None) = (&args.decision, &args.comment) {
+        let body = Map::from_iter([("approval_id".to_owned(), json!(args.approval_id))]);
+        read::<RejectRequest>(body)?;
+    }
     let decision = JobDecision {
         job_id: JobId::from_uuid(args.job_id),
         approval_id: JobApprovalId::from_uuid(args.approval_id),
