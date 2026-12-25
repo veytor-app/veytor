@@ -1,0 +1,316 @@
+//! `POST …/talent-pool/search` (talent pool search spec §§7.1 and 7.2): who may search, what a
+//! request is refused for, and what a result shows.
+
+mod common;
+#[path = "../../ats-core/tests/talent_world/mod.rs"]
+mod talent_world;
+
+use ats_core::auth::OrgRole;
+use ats_core::auth::permissions::BusinessUnitRole;
+use ats_core::testing;
+use common::team::{Org, assert_problem, error_codes, org};
+use common::{AuthApp, TestResponse, call, session_for, start_time};
+use serde_json::{Value, json};
+use talent_world::{Profile, World};
+
+async fn pool_of(count: usize) -> (AuthApp, Org) {
+    let app = AuthApp::new().await;
+    let acme = org(&app, "acme").await;
+    let world = World::attach(
+        app.pool.clone(),
+        acme.id,
+        acme.unit,
+        acme.owner,
+        start_time(),
+    );
+    for months in 0..count {
+        world
+            .profile(Profile {
+                words: "rust engineer",
+                months: 24 + i32::try_from(months).expect("small"),
+                ..Profile::default()
+            })
+            .await;
+    }
+    (app, acme)
+}
+
+async fn search(app: &AuthApp, acme: &Org, token: &str, body: Value) -> TestResponse {
+    let uri = format!(
+        "/v1/business-units/{}/talent-pool/search",
+        acme.unit.as_uuid()
+    );
+    call(&app.router, "POST", &uri, token, Some(body)).await
+}
+
+#[tokio::test]
+async fn a_search_returns_ranked_candidates_and_its_warnings() {
+    let (app, acme) = pool_of(3).await;
+
+    let response = search(
+        &app,
+        &acme,
+        &acme.owner_token,
+        json!({
+            "semantic_text": "engineer",
+            "filter": { "experience": { "max_years": 40 } },
+            "limit": 2,
+        }),
+    )
+    .await;
+
+    assert_eq!(response.status, 200, "{}", response.text);
+    let body = response.json();
+    assert_eq!(body["total"], 3);
+    assert_eq!(body["semantic"], "unavailable");
+    assert_eq!(body["findings"][0]["code"], "talent_search.experience_cap");
+    assert!(body["next_cursor"].is_string());
+    let item = &body["items"][0];
+    assert_eq!(item["rank"], 1);
+    assert_eq!(item["candidate"]["full_name"], "Ana Souza");
+    assert_eq!(item["candidate"]["masked_fields"], json!([]));
+    assert_eq!(item["justification"]["text"]["rank"], 1);
+    assert_eq!(item["justification"]["preferences"]["pay"], "not_stated");
+
+    let next = search(
+        &app,
+        &acme,
+        &acme.owner_token,
+        json!({
+            "semantic_text": "engineer",
+            "filter": { "experience": { "max_years": 40 } },
+            "cursor": body["next_cursor"],
+        }),
+    )
+    .await;
+    assert_eq!(next.json()["items"][0]["rank"], 3, "{}", next.text);
+
+    let other = search(
+        &app,
+        &acme,
+        &acme.owner_token,
+        json!({ "semantic_text": "rust", "filter": {}, "cursor": body["next_cursor"] }),
+    )
+    .await;
+    assert_problem(&other, 400, "malformed-request");
+}
+
+#[tokio::test]
+async fn a_country_without_a_place_is_warned_about() {
+    let (app, acme) = pool_of(0).await;
+
+    let response = search(
+        &app,
+        &acme,
+        &acme.owner_token,
+        json!({ "semantic_text": "", "filter": { "location": { "country_code": "US" } } }),
+    )
+    .await;
+
+    assert_eq!(response.status, 200, "{}", response.text);
+    assert_eq!(
+        response.json()["findings"][0]["code"],
+        "talent_search.country_without_place"
+    );
+}
+
+#[tokio::test]
+async fn only_a_user_with_the_pii_permission_may_search() {
+    let (app, acme) = pool_of(1).await;
+    let body = json!({ "semantic_text": "engineer", "filter": {} });
+
+    let interviewer = testing::insert_user(
+        &app.pool,
+        acme.id,
+        "interviewer@acme.test",
+        OrgRole::Member,
+        None,
+    )
+    .await;
+    testing::insert_membership(
+        &app.pool,
+        acme.id,
+        interviewer,
+        acme.unit,
+        BusinessUnitRole::Interviewer,
+    )
+    .await;
+    let token = session_for(&app.pool, acme.id, interviewer).await;
+    assert_problem(
+        &search(&app, &acme, &token, body.clone()).await,
+        403,
+        "forbidden",
+    );
+
+    let key = call(
+        &app.router,
+        "POST",
+        "/v1/api-keys",
+        &acme.owner_token,
+        Some(json!({ "name": "CI", "grant": { "role": "admin" } })),
+    )
+    .await;
+    assert_eq!(key.status, 201, "{}", key.text);
+    let key = key.json()["key"].as_str().expect("a key").to_owned();
+    let request = axum::http::Request::post(format!(
+        "/v1/business-units/{}/talent-pool/search",
+        acme.unit.as_uuid()
+    ))
+    .header("authorization", format!("Bearer {key}"))
+    .header("content-type", "application/json")
+    .body(axum::body::Body::from(body.to_string()))
+    .expect("a request");
+    assert_problem(&common::send(&app.router, request).await, 403, "forbidden");
+}
+
+#[tokio::test]
+async fn a_request_is_refused_for_its_fields_and_its_words() {
+    let (app, acme) = pool_of(1).await;
+    let refused = async |body: Value| {
+        let response = search(&app, &acme, &acme.owner_token, body).await;
+        (error_codes(&response), response)
+    };
+
+    let (_, response) = refused(json!({
+        "semantic_text": "x".repeat(501),
+        "limit": 51,
+        "filter": {
+            "experience": { "min_years": 5, "max_years": 1 },
+            "location": { "country_code": "US", "radius": 10 },
+            "contract_types": ["nothing"],
+        },
+    }))
+    .await;
+    let pointers: Vec<String> = response.json()["errors"]
+        .as_array()
+        .expect("errors")
+        .iter()
+        .map(|e| e["pointer"].as_str().expect("a pointer").to_owned())
+        .collect();
+    assert_eq!(
+        pointers,
+        [
+            "/semantic_text",
+            "/limit",
+            "/filter/experience",
+            "/filter/location/radius",
+            "/filter/contract_types/0",
+        ]
+    );
+
+    let (codes, _) = refused(json!({ "semantic_text": " ", "filter": {} })).await;
+    assert_eq!(codes, ["talent_search.empty_query"]);
+
+    let (codes, response) = refused(json!({
+        "semantic_text": "java jane@example.test",
+        "filter": {},
+    }))
+    .await;
+    assert_eq!(codes, ["talent_search.query_holds_identity_key"]);
+    let error = &response.json()["errors"][0];
+    assert_eq!(
+        (&error["key_kind"], &error["start"], &error["end"]),
+        (&json!("email"), &json!(5), &json!(22))
+    );
+    assert!(!response.text.contains("jane@"));
+
+    let (codes, response) = refused(json!({ "semantic_text": "male only", "filter": {} })).await;
+    assert_eq!(codes, ["talent_search.query_blocked"]);
+    assert!(response.json()["errors"][0]["rule_id"].is_string());
+}
+
+#[tokio::test]
+async fn the_sixty_first_search_of_a_minute_is_rate_limited() {
+    let (app, acme) = pool_of(0).await;
+    let body = json!({ "semantic_text": "engineer", "filter": {} });
+    for _ in 0..60 {
+        let response = search(&app, &acme, &acme.owner_token, body.clone()).await;
+        assert_eq!(response.status, 200, "{}", response.text);
+    }
+
+    let response = search(&app, &acme, &acme.owner_token, body).await;
+
+    assert_problem(&response, 429, "rate-limited");
+}
+
+#[tokio::test]
+async fn the_entries_of_a_search_show_their_ranking_settings_and_none_of_its_words() {
+    let (app, acme) = pool_of(1).await;
+    let found = search(
+        &app,
+        &acme,
+        &acme.owner_token,
+        json!({
+            "semantic_text": "engineer canaryword",
+            "filter": { "experience": { "min_years": 1, "max_years": 47 } },
+        }),
+    )
+    .await;
+    assert_eq!(found.status, 200, "{}", found.text);
+    let candidate = found.json()["items"][0]["candidate"]["id"]
+        .as_str()
+        .expect("a candidate")
+        .to_owned();
+
+    let logs = call(
+        &app.router,
+        "GET",
+        "/v1/ai-audit-logs",
+        &acme.owner_token,
+        None,
+    )
+    .await;
+    assert_eq!(logs.status, 200, "{}", logs.text);
+    let entry = &logs.json()["items"][0];
+    let settings = json!({ "kind": "structured", "rrf_k": 60 });
+    assert_eq!(entry["weights"]["talent_search"], settings);
+    assert_eq!(entry["usage_record_id"], Value::Null);
+
+    let staff = call(
+        &app.router,
+        "POST",
+        &format!(
+            "/v1/business-units/{}/candidates/{candidate}/export",
+            acme.unit.as_uuid()
+        ),
+        &acme.owner_token,
+        None,
+    )
+    .await;
+    let (_, session) = testing::insert_portal_session(
+        &app.pool,
+        acme.id,
+        acme.unit,
+        ats_core::ids::CandidateId::from_uuid(candidate.parse().expect("an id")),
+        "search-export@acme.test",
+        app.clock.now(),
+    )
+    .await;
+    let cookie = session.cookie_value();
+    let me = common::portal::portal_call(&app.router, "GET", "/v1/portal/me", cookie, None).await;
+    let mut request = common::portal::unbound_portal_request(
+        "GET",
+        "/v1/portal/export",
+        Some(cookie),
+        None,
+        common::PEER,
+    );
+    request.headers_mut().insert(
+        "talvoro-portal-session-reference",
+        me.json()["session_reference"]
+            .as_str()
+            .expect("a reference")
+            .parse()
+            .expect("a header"),
+    );
+    let portal = common::send(&app.router, request).await;
+
+    for export in [staff, portal] {
+        assert_eq!(export.status, 200, "{}", export.text);
+        let evaluation = &export.json()["ai_evaluations"][0];
+        assert_eq!(evaluation["feature"], "talent.search", "{}", export.text);
+        assert_eq!(evaluation["weights"]["talent_search"], settings);
+        assert!(!export.text.contains("canaryword"));
+        assert!(!export.text.contains("max_years"));
+    }
+}

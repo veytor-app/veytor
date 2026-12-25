@@ -22,7 +22,9 @@ pub fn now() -> Timestamp {
 }
 
 pub struct World {
-    _db: TestDatabase,
+    _db: Option<TestDatabase>,
+    /// The instant the consents are dated from.
+    pub at: Timestamp,
     pub pool: PgPool,
     pub org: OrganizationId,
     pub unit: BusinessUnitId,
@@ -62,7 +64,8 @@ pub async fn world() -> World {
     let (org, unit) = testing::create_organization(&pool, "acme").await;
     let owner = testing::insert_user(&pool, org, "owner@acme.test", OrgRole::Owner, None).await;
     World {
-        _db: test_db,
+        _db: Some(test_db),
+        at: now(),
         pool,
         org,
         unit,
@@ -71,6 +74,24 @@ pub async fn world() -> World {
 }
 
 impl World {
+    /// Seeds a unit of a database another test set up.
+    pub fn attach(
+        pool: PgPool,
+        org: OrganizationId,
+        unit: BusinessUnitId,
+        owner: UserId,
+        at: Timestamp,
+    ) -> Self {
+        Self {
+            _db: None,
+            at,
+            pool,
+            org,
+            unit,
+            owner,
+        }
+    }
+
     pub async fn raw(&self) -> Transaction<'static, Postgres> {
         let mut tx = self.pool.begin().await.expect("begin");
         sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
@@ -94,8 +115,8 @@ impl World {
             purpose,
             action,
             1,
-            (purpose == Purpose::TalentPool).then(|| now() + SignedDuration::from_hours(24)),
-            now()
+            (purpose == Purpose::TalentPool).then(|| self.at + SignedDuration::from_hours(24)),
+            self.at
                 - SignedDuration::try_from(Duration::from_secs(
                     if action == ConsentAction::Granted {
                         60
@@ -120,7 +141,7 @@ impl World {
             self.owner,
             "Ana Souza",
             &email,
-            now(),
+            self.at,
         )
         .await;
         let scoring = self

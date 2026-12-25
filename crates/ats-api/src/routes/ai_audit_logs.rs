@@ -12,6 +12,7 @@ use ats_core::ids::{BusinessUnitId, CandidateId};
 use ats_core::privacy::ai_audit::{
     self, AiAuditCursor, AiAuditEntry, AiAuditFilter, BrokenReason, ChainReport, VerifyThrottle,
 };
+use ats_core::privacy::ai_audit::{TalentSearchKind, TalentSearchWeights};
 use ats_core::privacy::audit::TraceId;
 use axum::extract::{Query, State};
 use axum::{Extension, Json};
@@ -45,6 +46,31 @@ pub struct WeightedCriterionBody {
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct WeightsBody {
     pub criteria: Vec<WeightedCriterionBody>,
+    /// The ranking settings of a talent pool entry.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub talent_search: Option<TalentSearchWeightsBody>,
+}
+
+/// The talent pool's ranking settings. Constants, so they link no entry to one search.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct TalentSearchWeightsBody {
+    /// `structured` or `natural`. Absent on a profile embedding's entry.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub kind: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub rrf_k: Option<u32>,
+}
+
+impl From<TalentSearchWeights> for TalentSearchWeightsBody {
+    fn from(weights: TalentSearchWeights) -> Self {
+        Self {
+            kind: weights.kind.map(TalentSearchKind::as_str),
+            rrf_k: weights.rrf_k,
+        }
+    }
 }
 
 /// One entry of the AI audit log. It holds no personal data: the evaluation itself is kept apart
@@ -78,7 +104,8 @@ pub struct AiAuditLogEntry {
     pub input_digest: String,
     /// HMAC-SHA-256 of the evaluation under the entry's salt, 64 lowercase hex digits.
     pub payload_digest: String,
-    /// The LLM gateway usage record of the call. Null on a score computed from stored embeddings.
+    /// The LLM gateway usage record of the call. Null on a score computed from stored embeddings
+    /// and on a `talent.search` entry.
     #[schema(required = true, value_type = Option<String>, format = "uuid")]
     pub usage_record_id: Option<Uuid>,
     /// The request ID of the request or job that made the call, when Veytor generated it.
@@ -123,6 +150,7 @@ impl From<AiAuditEntry> for AiAuditLogEntry {
                         weight: criterion.weight,
                     })
                     .collect(),
+                talent_search: entry.weights.talent_search.map(Into::into),
             },
             input_digest: to_hex(&entry.input_digest),
             payload_digest: to_hex(&entry.payload_digest),
