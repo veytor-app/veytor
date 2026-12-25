@@ -23,6 +23,7 @@ use crate::ids::{
     StageAutomationRunId, UserId, WebhookDeliveryId, WebhookEndpointId,
 };
 use crate::jobs::JobStatus;
+use crate::privacy::ai_audit::TalentSearchKind;
 use crate::privacy::requests::{IdentityConfirmedVia, RequestKind};
 
 /// Every action the trail records (spec §7.7). Later slices write the ones this slice does not.
@@ -79,6 +80,7 @@ pub enum AuditAction {
     AiDiscardedSuperseded,
     AiFailedAfterCall,
     AiAuditChainVerified,
+    TalentPoolSearched,
     BusinessUnitRetentionChanged,
     JobCreated,
     PipelineStageCreated,
@@ -203,7 +205,7 @@ pub enum AuditAction {
 }
 
 impl AuditAction {
-    pub const ALL: [Self; 106] = [
+    pub const ALL: [Self; 107] = [
         Self::ScreeningCancelled,
         Self::ScreeningRecipientConfirmed,
         Self::CandidateCreated,
@@ -239,6 +241,7 @@ impl AuditAction {
         Self::AiDiscardedSuperseded,
         Self::AiFailedAfterCall,
         Self::AiAuditChainVerified,
+        Self::TalentPoolSearched,
         Self::BusinessUnitRetentionChanged,
         Self::JobCreated,
         Self::PipelineStageCreated,
@@ -348,6 +351,7 @@ impl AuditAction {
             Self::AiDiscardedSuperseded => "ai.discarded_superseded",
             Self::AiFailedAfterCall => "ai.failed_after_call",
             Self::AiAuditChainVerified => "ai_audit.chain_verified",
+            Self::TalentPoolSearched => "talent_pool.searched",
             Self::BusinessUnitRetentionChanged => "business_unit.retention_changed",
             Self::JobCreated => "job.created",
             Self::PipelineStageCreated => "pipeline.stage_created",
@@ -1183,6 +1187,14 @@ pub enum AuditEvent {
         /// The portal or staff session that asked.
         session_id: Uuid,
     },
+    /// A page of a talent search shown to a person (talent pool search spec §7.2): how it was
+    /// asked, the size of the result, and the candidates of the page. Never the query or a
+    /// fingerprint of it.
+    TalentPoolSearched {
+        kind: TalentSearchKind,
+        total: u32,
+        candidate_ids: Vec<CandidateId>,
+    },
     ExportGenerated {
         request_id: Uuid,
     },
@@ -1446,6 +1458,7 @@ impl AuditEvent {
             Self::AiFailedAfterCall { .. } => AuditAction::AiFailedAfterCall,
             Self::AiAuditChainVerified { .. } => AuditAction::AiAuditChainVerified,
             Self::ExportStarted { .. } => AuditAction::ExportStarted,
+            Self::TalentPoolSearched { .. } => AuditAction::TalentPoolSearched,
             Self::ExportGenerated { .. } => AuditAction::ExportGenerated,
             Self::ExportRedelivered { .. } => AuditAction::ExportRedelivered,
             Self::ComplianceExportGenerated { .. } => AuditAction::ComplianceExportGenerated,
@@ -1965,6 +1978,15 @@ impl AuditEvent {
             Self::ExportGenerated { request_id } | Self::ExportRedelivered { request_id } => {
                 json!({ "request_id": request_id })
             }
+            Self::TalentPoolSearched {
+                kind,
+                total,
+                candidate_ids,
+            } => json!({
+                "kind": kind.as_str(),
+                "total": total,
+                "candidate_ids": candidate_ids,
+            }),
             Self::ComplianceExportGenerated { pack, from, to } => json!({
                 "pack": pack.as_str(),
                 "from": from.to_string(),
@@ -2358,6 +2380,11 @@ mod tests {
                     broken_reason: (!verified).then_some("row_hash_mismatch"),
                     first_broken_entry_id: (!verified).then(AiAuditEntryId::new),
                 },
+                AuditEvent::TalentPoolSearched {
+                    kind: TalentSearchKind::Natural,
+                    total: u32::try_from(entries).unwrap(),
+                    candidate_ids: vec![CandidateId::new()],
+                },
             ];
             for event in events {
                 let details = event.details();
@@ -2366,11 +2393,16 @@ mod tests {
                         Value::String(text) => prop_assert!(
                             Uuid::try_parse(text).is_ok()
                                 || Purpose::parse(text).is_some()
-                                || ["test.score", "row_hash_mismatch"].contains(&text.as_str()),
+                                || ["test.score", "row_hash_mismatch", "natural"].contains(&text.as_str()),
                             "{text}"
                         ),
                         Value::Number(n) => prop_assert!(n.as_u64().is_some()),
                         Value::Bool(_) | Value::Null => {}
+                        Value::Array(ids) => {
+                            for id in ids {
+                                prop_assert!(Uuid::try_parse(id.as_str().unwrap()).is_ok());
+                            }
+                        }
                         other => prop_assert!(false, "{other}"),
                     }
                 }
