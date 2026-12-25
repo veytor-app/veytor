@@ -10,7 +10,7 @@ use tokio::sync::Notify;
 
 use ats_api::app::{AppState, LayerConfig};
 use ats_core::ai::{
-    Clock, EmbedStep, EndpointSource, FakeProvider, GatewaySettings, InMemoryUsageStore,
+    Clock, EmbedStep, EndpointSource, FakeProvider, FakeStep, GatewaySettings, InMemoryUsageStore,
     LlmGateway, ProviderConfig, ProviderKind, StaticCredentialResolver,
 };
 use ats_core::country_packs::Purpose;
@@ -21,7 +21,7 @@ use ats_core::ids::{BusinessUnitId, CandidateId};
 use ats_core::privacy::consents::ConsentAction;
 use ats_core::privacy::erasure::Erasure;
 use ats_core::privacy::sweep::sweep_organization;
-use ats_core::queue::{EvaluateFitInput, ResumeQueue};
+use ats_core::queue::{EvaluateFitInput, ExplainFitInput, ResumeQueue};
 use ats_core::secret::Secret;
 use ats_core::testing::resumes::RecordingResumeQueue;
 use ats_core::testing::{self, ai_feature::append_consent};
@@ -238,6 +238,46 @@ impl Fixture {
     }
 
     async fn evaluate_with(&self, queue: Arc<dyn ResumeQueue>) {
+        self.jobs_with(queue)
+            .evaluate(EvaluateFitInput {
+                organization_id: self.org.id.as_uuid(),
+                business_unit_id: self.org.unit.as_uuid(),
+                application_id: self.application,
+            })
+            .await
+            .expect("the job");
+    }
+
+    /// Runs `explain_application_fit_job` with an answer that quotes the resume.
+    async fn explain(&self) {
+        const LINE: &str = "Led the Rust services team.";
+        self.run(&format!(
+            "UPDATE resume_parses SET source_text = '{LINE}',
+                 source_text_sha256 = sha256(convert_to('{LINE}', 'UTF8')) WHERE id = '{}'",
+            self.parse
+        ))
+        .await;
+        let citation = json!({ "source_type": "resume", "page": 1, "start": 0, "end": 0,
+            "quote": LINE });
+        let answer = json!({ "items": [{ "criterion_id": Uuid::from_u128(1),
+            "dimension": "skill_relevance", "polarity": "supporting",
+            "statement": "Led a team.", "citation": citation }] });
+        self.fake.script(FakeStep::Respond(answer.to_string()));
+        self.jobs()
+            .explain(ExplainFitInput {
+                organization_id: self.org.id.as_uuid(),
+                business_unit_id: self.org.unit.as_uuid(),
+                application_id: self.application,
+            })
+            .await
+            .expect("the job");
+    }
+
+    fn jobs(&self) -> FitJobs {
+        self.jobs_with(Arc::new(RecordingResumeQueue::default()))
+    }
+
+    fn jobs_with(&self, queue: Arc<dyn ResumeQueue>) -> FitJobs {
         FitJobs {
             pool: self.app.pool.clone(),
             keys: testing::digest_keys(),
@@ -246,13 +286,6 @@ impl Fixture {
             clock: self.app.clock.clone(),
             lock_timeout: Duration::from_secs(10),
         }
-        .evaluate(EvaluateFitInput {
-            organization_id: self.org.id.as_uuid(),
-            business_unit_id: self.org.unit.as_uuid(),
-            application_id: self.application,
-        })
-        .await
-        .expect("the job");
     }
 
     fn path(&self, unit: BusinessUnitId, application: Uuid) -> String {
@@ -333,7 +366,19 @@ async fn a_current_evaluation_answers_every_member() {
     assert!(body["ai_audit_entry_id"].is_string());
     assert!(body["evaluated_at"].is_string());
     assert_eq!(body["distance"]["source"], "candidate", "{body}");
-    assert!(body["explanation"].is_null());
+    assert_eq!(body["explanation"]["status"], "pending", "{body}");
+
+    f.explain().await;
+    let explanation = f.get().await["explanation"].clone();
+    assert_eq!(explanation["status"], "succeeded", "{explanation}");
+    assert_eq!(explanation["downgraded_count"], 0);
+    assert_eq!(explanation["provider"], "fake");
+    assert!(explanation["model"].is_string() && explanation["generated_at"].is_string());
+    assert_eq!(explanation["items"][0]["statement"], "Led a team.");
+    assert_eq!(
+        explanation["items"][0]["citation"]["quote"],
+        "Led the Rust services team."
+    );
 }
 
 #[tokio::test]
@@ -451,6 +496,7 @@ impl PiiMasker for HideAll {
 async fn a_masked_viewer_sees_no_skill_name_and_no_distance() {
     let f = fixture().await;
     f.evaluate().await;
+    f.explain().await;
     let mut extensions = Extensions::community();
     extensions.pii_masker = Arc::new(HideAll);
     let mut state = AppState::new(f.app.pool.clone(), testing::digest_keys())
@@ -467,6 +513,11 @@ async fn a_masked_viewer_sees_no_skill_name_and_no_distance() {
     assert!(body["criteria"][0]["best_recent_skill"].is_null());
     assert!(body["distance"].is_null());
     assert!(!body.to_string().contains("Cooking"));
+    let item = &body["explanation"]["items"][0];
+    assert_eq!(item["polarity"], "supporting", "{body}");
+    assert!(item["statement"].is_null(), "{body}");
+    assert!(item["citation"].is_null());
+    assert!(!body.to_string().contains("services team"));
 }
 
 #[tokio::test]

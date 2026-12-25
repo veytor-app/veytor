@@ -13,11 +13,12 @@ use ats_core::auth::bootstrap::{BootstrapInput, bootstrap};
 use ats_core::auth::password::Argon2Passwords;
 use ats_core::privacy::jobs as privacy;
 use ats_core::queue::{
-    EVALUATE_FIT_QUEUE, EvaluateFitInput, MessageDeliveryInput, OfferEmailInput,
-    PARSE_RESUME_QUEUE, PURGE_AI_DERIVED_QUEUE, ParseResumeInput, PurgeAiDerivedInput,
-    RECOVER_RESCORE_QUEUE, RECOVER_RESUMES_QUEUE, REEVALUATE_FIT_QUEUE, RESCORE_APPLICATION_QUEUE,
-    RESCORE_JOB_QUEUE, RESCORE_ORGANIZATION_QUEUE, RecoverResumesInput, ReevaluateFitInput,
-    RescoreJobInput, RescoreOrganizationInput, ScreeningTurnInput, StageEntryInput,
+    EVALUATE_FIT_QUEUE, EXPLAIN_FIT_QUEUE, EvaluateFitInput, ExplainFitInput, MessageDeliveryInput,
+    OfferEmailInput, PARSE_RESUME_QUEUE, PURGE_AI_DERIVED_QUEUE, ParseResumeInput,
+    PurgeAiDerivedInput, RECOVER_RESCORE_QUEUE, RECOVER_RESUMES_QUEUE, REEVALUATE_FIT_QUEUE,
+    RESCORE_APPLICATION_QUEUE, RESCORE_JOB_QUEUE, RESCORE_ORGANIZATION_QUEUE, RecoverResumesInput,
+    ReevaluateFitInput, RescoreJobInput, RescoreOrganizationInput, ScreeningTurnInput,
+    StageEntryInput,
 };
 use ats_core::secret::Secret;
 use ats_core::testing::{self, TestDatabase};
@@ -100,6 +101,14 @@ fn queue_inputs() -> BTreeMap<&'static str, Value> {
                 organization_id: org,
                 business_unit_id: id,
                 candidate_id: id,
+            })),
+        ),
+        (
+            EXPLAIN_FIT_QUEUE,
+            value(serde_json::to_value(ExplainFitInput {
+                organization_id: org,
+                business_unit_id: id,
+                application_id: id,
             })),
         ),
         (
