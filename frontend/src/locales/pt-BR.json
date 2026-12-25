@@ -2605,6 +2605,9 @@
         "unconfirmed": "Não foi possível confirmar a resposta sobre “{{name}}”. A lista foi lida novamente: verifique a vaga antes de tentar de novo.",
         "confirmFailed": "A decisão não foi tomada. Tente novamente.",
         "cancelFailed": "A proposta não foi cancelada. Tente novamente.",
+        "left": "{{proposal}} não aguarda mais a sua confirmação. Confira a vaga para ver a situação dela.",
+        "cancelled": "A proposta para “{{name}}” foi cancelada.",
+        "notReady": "Esta vaga ainda não pode ser aprovada. Complete estes itens na vaga:",
         "refusals": {
           "stale": "{{proposal}} está desatualizada: a vaga ou a chave que a propôs mudou. Nada foi decidido.",
           "expired": "{{proposal}} expirou. Nada foi decidido.",

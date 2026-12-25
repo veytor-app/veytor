@@ -2605,6 +2605,9 @@
         "unconfirmed": "The answer for “{{name}}” could not be confirmed. The list was read again: check the job before you try again.",
         "confirmFailed": "The decision was not made. Try again.",
         "cancelFailed": "The proposal was not cancelled. Try again.",
+        "left": "{{proposal}} is no longer waiting for your confirmation. Check the job to see its state.",
+        "cancelled": "The proposal for “{{name}}” was cancelled.",
+        "notReady": "This job cannot be approved yet. Complete these items on the job:",
         "refusals": {
           "stale": "{{proposal}} is out of date: the job or the key that proposed it changed. Nothing was decided.",
           "expired": "{{proposal}} expired. Nothing was decided.",
