@@ -177,13 +177,14 @@ async fn a_key_among_other_words_reaches_no_provider_and_writes_nothing() {
 #[tokio::test]
 async fn a_short_number_and_a_decimal_are_neither_sent_nor_digested() {
     let w = world().await;
-    // The short number is also a candidate's stored phone.
+    // The short number is also a candidate's stored phone, as a national number of Brazil.
     engineer(&w, 12).await;
     let mut tx = w.raw().await;
-    let stored = sqlx::query("UPDATE candidates SET phone = '4321', phone_digest = sha256('4321')")
-        .execute(&mut *tx)
-        .await
-        .expect("a phone");
+    let stored =
+        sqlx::query("UPDATE candidates SET phone = '+554321', phone_digest = sha256('+554321')")
+            .execute(&mut *tx)
+            .await
+            .expect("a phone");
     assert_eq!(stored.rows_affected(), 1);
     tx.commit().await.expect("commit");
     for (text, reduced_without, reduced) in [

@@ -458,9 +458,10 @@ async fn a_restricted_viewer_gets_no_contact_no_skills_and_no_distance() {
     let item = &response.json()["items"][0];
     assert_eq!(item["candidate"]["email"], Value::Null);
     assert_eq!(item["candidate"]["linkedin_url"], Value::Null);
+    assert_eq!(item["candidate"]["phone"], Value::Null);
     assert_eq!(
         item["candidate"]["masked_fields"],
-        json!(["email", "linkedin_url"])
+        json!(["email", "phone", "linkedin_url"])
     );
     let justification = &item["justification"];
     for member in ["matched_skills", "distance", "preferences"] {
