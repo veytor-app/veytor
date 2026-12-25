@@ -30734,7 +30734,7 @@
     },
     "/v1/business-units/{business_unit_id}/talent-pool/lookup": {
       "post": {
-        "description": "Talent pool contract preview. User session only. Requires candidates.pii.read.",
+        "description": "Needs a user session and `candidates.pii.read` in the unit. An exact lookup: a part of a key\nfinds nothing. A key the caller sees masked finds nothing either. Lookups and searches share\nthe limit of 60 per user per minute.",
         "operationId": "lookupTalentByKey",
         "parameters": [
           {
@@ -30768,6 +30768,16 @@
             },
             "description": "Success."
           },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed Request: the body is not JSON."
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -30786,7 +30796,7 @@
                 }
               }
             },
-            "description": "Forbidden."
+            "description": "Forbidden: an API key, or no `candidates.pii.read` in the unit."
           },
           "404": {
             "content": {
@@ -30827,12 +30837,22 @@
               }
             },
             "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Retryable: service unavailable."
           }
         },
+        "summary": "Finds the candidate of the talent pool who holds an identity key.",
         "tags": [
           "talent-pool"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/talent-pool/natural-search": {
