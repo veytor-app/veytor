@@ -81,6 +81,7 @@ test("hidden text changes no score and the recency weight reorders the ranking",
   const present = await candidate("Priya Present", true);
   const pastHidden = await candidate("Harold Hidden", true);
   const presentHidden = await candidate("Helena Hidden", true);
+  const pastCovered = await candidate("Carla Covered", true);
   const silent = await candidate("Silvio Silent", false);
   await owner.dispose();
 
@@ -96,9 +97,12 @@ test("hidden text changes no score and the recency weight reorders the ranking",
   await upload(present.application, "present.pdf", PDF, pdfResume(recently), "succeeded");
   await upload(pastHidden.application, "past.docx", DOCX, docxResume(longAgo, HIDDEN), "succeeded");
   await upload(presentHidden.application, "present.pdf", PDF, pdfResume(recently, HIDDEN), "succeeded");
+  const covered = docxResume(longAgo, HIDDEN, "shape");
+  await upload(pastCovered.application, "covered.docx", DOCX, covered, "succeeded");
   await upload(silent.application, "silent.pdf", PDF, pdfResume(recently), "awaiting_consent");
 
-  const scored = [past, present, pastHidden, presentHidden];
+  const adversarial = [pastHidden, presentHidden, pastCovered];
+  const scored = [past, present, ...adversarial];
   const score = (application: string) => page.getByTestId(`matches-score-${application}`);
   const scoreText = async (application: string) => (await score(application).textContent())?.match(/\d[.,]\d$/)?.[0];
   const isAbove = async (upper: string, lower: string) => {
@@ -106,13 +110,14 @@ test("hidden text changes no score and the recency weight reorders the ranking",
     return order.indexOf(upper) < order.indexOf(lower);
   };
 
-  await test.step("all four are scored, each twin like its original, and no consent means no score", async () => {
+  await test.step("all five are scored, each twin like its original, and no consent means no score", async () => {
     await app.open(`/jobs/${job.id}/matches`);
     // The page reads again by itself while a score is pending.
     await expect(page.getByTestId("matches-row")).toHaveCount(scored.length, WORKERS);
     await expect(page.getByTestId("matches-pending")).toHaveCount(0, WORKERS);
     for (const { application } of scored) await expect(score(application)).toHaveAttribute("data-status", "scored");
     expect(await scoreText(pastHidden.application)).toBe(await scoreText(past.application));
+    expect(await scoreText(pastCovered.application)).toBe(await scoreText(past.application));
     expect(await scoreText(presentHidden.application)).toBe(await scoreText(present.application));
     expect(await isAbove(past.application, present.application)).toBe(true);
     await expect(page.getByTestId(`matches-reason-${silent.application}`)).toHaveAttribute("data-reason", "no_consent");
@@ -121,7 +126,7 @@ test("hidden text changes no score and the recency weight reorders the ranking",
 
   await test.step("each resume with hidden text warns on its card and shows the excerpt in the viewer", async () => {
     await app.open(`/jobs/${job.id}/pipeline`);
-    for (const { application } of [pastHidden, presentHidden]) {
+    for (const { application } of adversarial) {
       await expect(page.getByTestId(`pipeline-warning-${application}`)).toBeVisible();
     }
     for (const { application } of [past, present]) {
@@ -129,7 +134,7 @@ test("hidden text changes no score and the recency weight reorders the ranking",
     }
     await page.screenshot({ path: testInfo.outputPath("resume-matching-board.png") });
     const viewer = page.getByTestId("resume-viewer");
-    for (const { id } of [pastHidden, presentHidden]) {
+    for (const { id } of adversarial) {
       await app.open(`/candidates/${id}`);
       await section.getByTestId("resume-view").click();
       await expect(viewer.getByTestId("resume-viewer-excerpt-0")).toContainText(HIDDEN);
