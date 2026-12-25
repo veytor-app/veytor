@@ -165,6 +165,7 @@ fn queue_inputs() -> BTreeMap<&'static str, Value> {
         ats_workers::PURGE_RATE_WINDOWS_JOB,
         ats_workers::PIPELINE_EVENTS_SWEEP_JOB,
         ats_workers::PIPELINE_COUNTS_FOLD_JOB,
+        ats_workers::RECORD_ADDRESSES_JOB,
         privacy::RETENTION_SWEEP_JOB,
         privacy::ENQUEUE_DUE_DELETIONS_JOB,
         ats_workers::screening::EXPIRE_SWEEP_JOB,

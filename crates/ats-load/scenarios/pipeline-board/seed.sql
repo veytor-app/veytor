@@ -123,6 +123,12 @@ BEGIN
     END IF;
 END $$;
 
+-- The ranking state triggers plan their refresh, and the key check of its rows, with no statistics
+-- while one transaction fills the tables, which takes hours at this size. The one on applications is
+-- off for the bulk insert, and a refresh after ANALYZE writes every row, as the migration's backfill
+-- does.
+ALTER TABLE applications DISABLE TRIGGER applications_ranking_insert;
+
 INSERT INTO applications (id, organization_id, business_unit_id, job_id, candidate_id, current_stage_id,
                           stage_entered_at, source, created_by, created_at, updated_at)
 SELECT md5('ats-load:application:' || j || ':' || i)::uuid, md5('ats-load:org')::uuid,
@@ -134,6 +140,13 @@ SELECT md5('ats-load:application:' || j || ':' || i)::uuid, md5('ats-load:org'):
        timestamptz '2026-01-01 00:00:00+00' + i * interval '1 second',
        timestamptz '2026-01-01 00:00:00+00' + i * interval '1 second'
 FROM ats_load_rows;
+
+ALTER TABLE applications ENABLE TRIGGER applications_ranking_insert;
+ANALYZE candidates;
+ANALYZE applications;
+SELECT public.veytor_refresh_ranking_states(md5('ats-load:org')::uuid, array_agg(id))
+FROM candidates WHERE organization_id = md5('ats-load:org')::uuid;
+
 -- Panel rows on 10% of the cards (spec §7.9): every row with i % 10 = 3, in every job. Half are
 -- requested (i % 20 = 3) and half submitted (i % 20 = 13). The panelist is the unit's one user, in
 -- the card's current stage, so a card holds at most one row. Ties (i % 10 = 0) never carry one.
