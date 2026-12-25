@@ -5,12 +5,16 @@
 //! that needs one runs the statements under a role name of its own. The event trigger of
 //! `docs/deployment/database.md` needs a superuser and is not exercised here.
 
+use std::sync::Arc;
+
 use ats_core::ai::ManualClock;
 use ats_core::db;
 use ats_core::ids::{OrganizationId, UserId};
 use ats_core::portal::sessions;
 use ats_core::privacy::ExportAudience;
 use ats_core::privacy::registry::{CandidateRef, CurrentKeys, PROVIDERS};
+use ats_core::secret::Secret;
+use ats_core::talent::hnsw::{ExecutorError, IndexExecutor};
 use ats_core::testing::{self, TestDatabase, tenant_tx};
 use sqlx::{Connection, PgConnection, PgPool, Postgres, Transaction};
 use uuid::Uuid;
@@ -479,6 +483,36 @@ async fn assert_role_split(database: &TestDatabase, pool: &PgPool, role: &IndexR
     assert_eq!(count(&mut tx, EMBEDDINGS).await, 0);
     drop(tx);
     index.close().await.unwrap();
+
+    // The executor, as this role, builds the registered indexes of every organization.
+    let executor = executor(database, role);
+    executor.check_ownership().await.unwrap();
+    executor.run_once().await.unwrap();
+    let ready: i64 = {
+        let mut tx = pool.begin().await.unwrap();
+        sqlx::raw_sql("SET LOCAL talvoro.system_access = 'on'")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        sqlx::query_scalar(
+            "SELECT count(*) FROM talent_hnsw_indexes h
+             JOIN pg_index i ON i.indexrelid =
+                 to_regclass('talent_hnsw_' || replace(h.id::text, '-', ''))
+             WHERE h.state = 'ready' AND i.indisvalid",
+        )
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap()
+    };
+    assert_eq!(ready, 2);
+}
+
+fn executor(database: &TestDatabase, role: &IndexRole) -> IndexExecutor {
+    let options = database.settings().connect_options.expose().clone();
+    IndexExecutor::new(
+        Secret::new(options.username(&role.name).password(&role.password)),
+        Arc::new(ManualClock::new(AT.parse().unwrap())),
+    )
 }
 
 #[tokio::test]
@@ -512,6 +546,10 @@ async fn the_documented_statements_adopt_a_role_created_after_the_migration() {
     let (database, pool) = database().await;
     let role = IndexRole::create(&pool).await;
     assert!(owner_of_embeddings(&pool).await.0);
+    assert!(matches!(
+        executor(&database, &role).check_ownership().await,
+        Err(ExecutorError::NotTheOwner)
+    ));
     let document = include_str!("../../../docs/deployment/database.md");
     let (_, rest) = document
         .split_once("<!-- talent-index-adoption -->\n\n```sql\n")

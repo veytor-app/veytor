@@ -378,6 +378,10 @@ person's name is not detected: if someone types one, it is sent.
 | `TALENT_SEARCH_CURSOR_KEY_PREVIOUS` | unset | During a rotation, the old key: it opens cursors and never seals one. Remove it after one hour. |
 | `TALENT_SEARCH_STATEMENT_TIMEOUT_MS` | `5000` | The longest one search statement may run before the search answers `503`. |
 | `TALENT_AI_AUDIT_ENTRIES_PER_MINUTE_PER_ORG` | `6000` | The AI audit entries the searches of one organization may reserve in a minute, from 200 to 1000000. A search reserves its page size; over the budget it answers `429`. |
+| `TALENT_DEDICATED_INDEX_MAX_PER_ORG` | `5` | The dedicated vector indexes one organization can have. `0` registers none. |
+| `TALENT_INDEX_EXECUTOR` | `off` | `inprocess` builds and drops the indexes in the API process. Only for a single-role install. |
+| `TALENT_INDEX_EXECUTOR_POLL_SECONDS` | `30` | How often the executor looks for work, from 1 to 59. |
+| `TALENT_INDEX_DDL_DATABASE_URL` | unset | Secret. Read only by `ats-api talent-index-executor`: the login of the role that owns `talent_profile_embeddings`. |
 
 Generate the cursor key with the command of the [pipeline cursor key](#pipeline-cursor-key), and do
 not reuse that key.

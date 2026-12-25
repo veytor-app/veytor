@@ -28,6 +28,7 @@ use ats_core::repo;
 use ats_core::resumes::hooks::Hooks;
 use ats_core::secret::Secret;
 use ats_core::secrets::{SecretKeys, test_key_entry};
+use ats_core::talent::hnsw::IndexPolicy;
 use ats_core::talent::jobs::{
     BACKFILL_BATCH, BACKFILL_DELAY, DEFAULT_REPAIR_BATCH, INDEX_VERSION, TalentAi, TalentJobs,
 };
@@ -121,6 +122,7 @@ async fn world_with(fake: FakeProvider, secret_keys: Option<Arc<SecretKeys>>) ->
         clock: clock.clone(),
         lock_timeout: Duration::from_secs(5),
         repair_batch: DEFAULT_REPAIR_BATCH,
+        index_policy: IndexPolicy::default(),
     };
     let w = World {
         _db: test_db,
