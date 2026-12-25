@@ -177,6 +177,7 @@ pub enum AuditAction {
     CandidateDocumentDownloaded,
     CandidateDocumentUploaded,
     ApplicationResumeDocumentSelected,
+    ResumeParseRequested,
     /// A mailed-in message was stored for review (resume matching spec §7.4).
     InboundEmailReceived,
     InboundEmailRefused,
@@ -198,7 +199,7 @@ pub enum AuditAction {
 }
 
 impl AuditAction {
-    pub const ALL: [Self; 104] = [
+    pub const ALL: [Self; 105] = [
         Self::ScreeningCancelled,
         Self::ScreeningRecipientConfirmed,
         Self::CandidateCreated,
@@ -292,6 +293,7 @@ impl AuditAction {
         Self::CandidateDocumentDownloaded,
         Self::CandidateDocumentUploaded,
         Self::ApplicationResumeDocumentSelected,
+        Self::ResumeParseRequested,
         Self::InboundEmailReceived,
         Self::InboundEmailRefused,
         Self::CandidateDocumentReviewed,
@@ -401,6 +403,7 @@ impl AuditAction {
             Self::CandidateDocumentDownloaded => "candidate_document.downloaded",
             Self::CandidateDocumentUploaded => "candidate_document.uploaded",
             Self::ApplicationResumeDocumentSelected => "application.resume_document_selected",
+            Self::ResumeParseRequested => "resume_parse.requested",
             Self::InboundEmailReceived => "inbound_email.received",
             Self::InboundEmailRefused => "inbound_email.refused",
             Self::CandidateDocumentReviewed => "candidate_document.reviewed",
@@ -1265,6 +1268,12 @@ pub enum AuditEvent {
         application_id: Uuid,
         document_id: Uuid,
     },
+    /// Staff or an API key asked to parse a resume again: a new parse, or the one that already
+    /// waits for consent.
+    ResumeParseRequested {
+        document_id: Uuid,
+        parse_id: Uuid,
+    },
     /// The daily code send ceiling changed (consent spec §7.13): the old and the new value.
     CodeChannelCeilingChanged {
         previous: i64,
@@ -1425,6 +1434,7 @@ impl AuditEvent {
             Self::ApplicationResumeDocumentSelected { .. } => {
                 AuditAction::ApplicationResumeDocumentSelected
             }
+            Self::ResumeParseRequested { .. } => AuditAction::ResumeParseRequested,
             Self::InboundEmailReceived { .. } => AuditAction::InboundEmailReceived,
             Self::InboundEmailRefused { .. } => AuditAction::InboundEmailRefused,
             Self::CandidateDocumentReviewed { .. } => AuditAction::CandidateDocumentReviewed,
@@ -1954,6 +1964,10 @@ impl AuditEvent {
                 application_id,
                 document_id,
             } => json!({ "application_id": application_id, "document_id": document_id }),
+            Self::ResumeParseRequested {
+                document_id,
+                parse_id,
+            } => json!({ "document_id": document_id, "parse_id": parse_id }),
             Self::InboundEmailReceived {
                 receipt_id,
                 job_id,
@@ -2208,6 +2222,7 @@ mod tests {
                 AuditEvent::CandidateDocumentDownloaded { document_id: Uuid::new_v4() },
                 AuditEvent::CandidateDocumentUploaded { document_id: Uuid::new_v4() },
                 AuditEvent::ApplicationResumeDocumentSelected { application_id: Uuid::new_v4(), document_id: Uuid::new_v4() },
+                AuditEvent::ResumeParseRequested { document_id: Uuid::new_v4(), parse_id: Uuid::new_v4() },
             ];
             let allowed = |text: &str| {
                 Uuid::try_parse(text).is_ok()

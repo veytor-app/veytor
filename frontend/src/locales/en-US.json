@@ -1005,7 +1005,8 @@
         "signOutFailed": "You could not be signed out. Try again.",
         "opening": "Opening your link",
         "openFailed": "The link could not be opened. Try again.",
-        "theOrganization": "the organization"
+        "theOrganization": "the organization",
+        "unconfirmed": "We could not confirm your application. It may already be sent. Try again in a few minutes."
       },
       "documents": {
         "title": "Documents",
@@ -1190,6 +1191,8 @@
         "save": "Save",
         "reset": "Reset",
         "saved": "Saved. Scores are updating.",
+        "movedOn": "These settings were changed while you were editing. Your edits are kept. Saved now:",
+        "saveUnconfirmed": "The save could not be confirmed. Your edits are kept.",
         "saveFailed": "The settings could not be saved."
       },
       "help": {
@@ -1205,7 +1208,7 @@
         "label": "Show candidates the criteria of their evaluation",
         "help": "For this job. It is saved as soon as you change it.",
         "confirmTitle": "Show candidates the criteria?",
-        "confirmWhat": "Candidates see the criteria of their evaluation, with each statement and the quotes from their resume, and they can ask for a human review. They never see a score, tier, weight or rank.",
+        "confirmWhat": "Candidates see the criteria of their evaluation, with each statement, whether it counts for or against them, and the quotes from their resume, and they can ask for a human review. They never see a score, tier, weight or rank.",
         "confirmWhen": "They see this after signing in by an email link, while their consent to AI scoring is active.",
         "cancel": "Cancel",
         "confirm": "Show the criteria",
@@ -1266,7 +1269,8 @@
         "phone": "This phone belongs to another candidate.",
         "linkedin_url": "This LinkedIn profile belongs to another candidate.",
         "tax_id": "This tax ID belongs to another candidate."
-      }
+      },
+      "unconfirmed": "We could not confirm that the candidate was added. Check the candidate list before you try again."
     },
     "detail": {
       "pageTitle": "Candidate",
@@ -3190,7 +3194,8 @@
         "withdrawn": "Withdrawn",
         "expired": "Expired",
         "none": "Not granted"
-      }
+      },
+      "unconfirmed": "We could not confirm your decision. It may already be saved. Check the status shown here before you choose again."
     },
     "purposes": {
       "ai_scoring": {
