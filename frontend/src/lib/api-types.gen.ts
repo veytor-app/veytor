@@ -2657,7 +2657,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Candidate offer page contract preview. Public, with the link's token. Requires Origin. An identical retry of an accepted offer answers 200. */
+        /** @description Accepts the offer of the link's token. Public. Requires Origin. An identical retry of an accepted offer answers 200. */
         post: operations["acceptCurrentOffer"];
         delete?: never;
         options?: never;
@@ -2674,7 +2674,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Candidate offer page contract preview. Public, with the link's token. Requires Origin. */
+        /** @description Declines the offer of the link's token. Public. Requires Origin. */
         post: operations["declineCurrentOffer"];
         delete?: never;
         options?: never;
@@ -4459,6 +4459,8 @@ export interface components {
         /** @description The schema of the document assembled by the registered candidate data providers. */
         CandidateExport: {
             ai_evaluations: components["schemas"]["ExportEvaluation"][];
+            /** @description The match scores of the candidate's applications. */
+            application_fit_evaluations: components["schemas"]["ExportFitEvaluation"][];
             application_submissions: components["schemas"]["ExportSubmission"][];
             applications: components["schemas"]["ExportApplication"][];
             candidate: components["schemas"]["ExportCandidate"];
@@ -5289,6 +5291,13 @@ export interface components {
             weight: number;
         };
         CriterionWeight: {
+            /**
+             * Format: uuid
+             * @description The criterion's ID on an entry that records it by ID; null on one that recorded only a
+             *     name.
+             */
+            criterion_id?: string | null;
+            /** @description The job's name for the criterion. The ID once the evaluation was erased. */
             name: string;
             /** Format: int32 */
             weight: number;
@@ -5599,6 +5608,42 @@ export interface components {
             /** @description Signed URL valid for one hour. */
             url: string;
         };
+        ExportFitCriterion: {
+            best_recent_skill: string | null;
+            /** @description Null when the profile has no skill. */
+            best_skill: string | null;
+            /** Format: uuid */
+            criterion_id: string;
+            /** Format: int32 */
+            months_since_used: number | null;
+            name: string | null;
+            /** Format: int32 */
+            recency_factor: number;
+            /** Format: int32 */
+            similarity: number;
+        };
+        /** @description The stored match score of one application. Similarities and factors are per mille. */
+        ExportFitEvaluation: {
+            /** Format: uuid */
+            application_id: string;
+            criteria: components["schemas"]["ExportFitCriterion"][];
+            /** Format: date-time */
+            evaluated_at: string;
+            /** Format: uuid */
+            job_id: string;
+            /** Format: int32 */
+            overall_skill_sim: number;
+            /** Format: int32 */
+            recent_skill_sim: number;
+            /** Format: int32 */
+            score_100: number;
+            /**
+             * Format: int32
+             * @description Null when the job has no seniority level.
+             */
+            seniority_fit: number | null;
+            tier: components["schemas"]["FitTierName"];
+        };
         ExportMetadata: {
             /** Format: int32 */
             format_version: number;
@@ -5631,7 +5676,10 @@ export interface components {
             count: number;
             /** @description `confirmed_under_previous_address`. */
             reason: string;
-            /** @description `application_submissions`, `resume_parses` or `ai_audit_entries`. */
+            /**
+             * @description `application_submissions`, `resume_parses`, `application_fit_evaluations` or
+             *     `ai_audit_entries`.
+             */
             section: string;
         };
         ExportPeriod: {
@@ -7063,6 +7111,8 @@ export interface components {
             confirmed_after_move: boolean;
             /** Format: date-time */
             created_at: string;
+            /** @description The match score. A score never reorders the board. */
+            fit: components["schemas"]["FitSummary"];
             /** Format: uuid */
             id: string;
             /** Format: uuid */
@@ -8520,14 +8570,24 @@ export interface components {
             /** Format: uuid */
             updated_by: string;
         };
-        /** @description Names the open export request this export completes. */
+        /**
+         * @description Names the open export request this export completes, and the share whose holder staff
+         *     identified.
+         */
         StaffExportRequest: {
             /**
              * Format: uuid
              * @description A request of this candidate that is `open`: staff recorded it, or an identity check
              *     released it. Without it, the export is stored as a new completed request.
              */
-            privacy_request_id: string;
+            privacy_request_id?: string;
+            /**
+             * Format: uuid
+             * @description A share grant of this candidate, issued under the contact they have now. The export then
+             *     lists the answers and signature evidence given through that share; without it, none that
+             *     was given through any share.
+             */
+            share_grant_id?: string;
         };
         StageEntryAutomation: {
             body: string;
@@ -9116,6 +9176,13 @@ export interface components {
         };
         /** @description One criterion of an evaluation and its relative weight. */
         WeightedCriterionBody: {
+            /**
+             * Format: uuid
+             * @description The criterion's ID on an entry that records it by ID; null on one that recorded only a
+             *     name.
+             */
+            criterion_id?: string | null;
+            /** @description The job's name for the criterion. The ID once the evaluation was erased. */
             name: string;
             /** Format: int32 */
             weight: number;
@@ -12674,7 +12741,7 @@ export interface operations {
             };
             cookie?: never;
         };
-        /** @description Optional: the open request this export completes. */
+        /** @description Optional: the open request this export completes, and a share grant. */
         requestBody?: {
             content: {
                 "application/json": null | components["schemas"]["StaffExportRequest"];
@@ -12730,6 +12797,15 @@ export interface operations {
             };
             /** @description The candidate's personal data has been erased. */
             410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed: `share_grant_id` is not a share of this candidate under their current contact. Nothing was written. */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -20950,6 +21026,8 @@ export interface operations {
             /** @description Accepted. */
             200: {
                 headers: {
+                    /** @description no-store */
+                    "Cache-Control"?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -21044,6 +21122,8 @@ export interface operations {
             /** @description Declined. */
             200: {
                 headers: {
+                    /** @description no-store */
+                    "Cache-Control"?: string;
                     [name: string]: unknown;
                 };
                 content: {

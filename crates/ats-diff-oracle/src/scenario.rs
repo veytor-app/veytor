@@ -1694,7 +1694,7 @@ pub async fn run(binary: &Binary, editions: Editions) -> String {
             Method::GET,
             "/v1/offers/current",
             Request {
-                offer_token: Some(offer_token),
+                offer_token: Some(offer_token.clone()),
                 ..Request::default()
             },
         )
@@ -1899,6 +1899,26 @@ pub async fn run(binary: &Binary, editions: Editions) -> String {
         .await;
     assert_eq!(endpoint.status, 201, "{}", endpoint.body);
     started_screening(&mut run, owner, &engineering).await;
+    // Last: it fills the job's opening.
+    let accepted_offer = run
+        .call(
+            "the candidate accepts the offer",
+            As::Anonymous,
+            Method::POST,
+            "/v1/offers/current/accept",
+            Request {
+                offer_token: Some(offer_token),
+                ..Request::json(json!({
+                    "signature_name": "Carla Souza",
+                    "letter_sha256": read_offer.body["letter"]["sha256"],
+                    "disclosure_version": read_offer.body["disclosure"]["version"],
+                    "disclosure_sha256": read_offer.body["disclosure"]["sha256"],
+                    "agree_to_electronic_signature": true,
+                }))
+            },
+        )
+        .await;
+    assert_eq!(accepted_offer.status, 200, "{}", accepted_offer.body);
     // Stops the server.
     run.server = None;
     run.out

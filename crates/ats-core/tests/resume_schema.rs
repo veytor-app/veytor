@@ -485,10 +485,10 @@ async fn an_export_or_erasure_fails_closed_while_nothing_handles_a_parsing_recor
         let export = provider
             .export(&mut tx, &reference, &audience, &current)
             .await;
-        // Parses have an export; the other records do not yet.
+        // Only the receipts of inbound email have no export yet.
         assert_eq!(
             matches!(export, Err(registry::PrivacyError::Database(_))),
-            *table != "resume_parses",
+            *table == "inbound_email_receipts",
             "{table}"
         );
         // Only the receipts of inbound email have no erasure yet.
