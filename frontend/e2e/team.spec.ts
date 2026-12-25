@@ -40,7 +40,10 @@ async function choose(page: Page, triggerTestId: string, optionTestId: string): 
 
 /** Clicks `target` and waits for the API's answer to `method url`. */
 async function answerTo(page: Page, method: string, url: string, action: () => Promise<void>): Promise<number> {
-  const answer = page.waitForResponse((response) => response.url() === url && response.request().method() === method);
+  // The memberships write carries the version it was made from in its query.
+  const answer = page.waitForResponse(
+    (response) => response.url().split("?")[0] === url && response.request().method() === method,
+  );
   await action();
   return (await answer).status();
 }
@@ -297,6 +300,9 @@ test.describe("Team page", () => {
     const userUrl = apiUrl(app, `v1/users/${member.id}`);
     const membershipsUrl = apiUrl(app, `v1/users/${member.id}/memberships`);
     const calls = [usersUrl, invitationsUrl, userUrl, membershipsUrl];
+    page.on("request", (request) => {
+      if (request.url().startsWith(`${membershipsUrl}?`)) calls.push(request.url());
+    });
 
     try {
       await app.open("/settings/team");
@@ -343,7 +349,7 @@ test.describe("Team page", () => {
         app.t("settings.team.memberships.noAccess"),
       );
       await choose(page, `membership-role-${unitA}`, `membership-option-${unitA}-interviewer`);
-      const memberships = page.waitForResponse((response) => response.url() === membershipsUrl);
+      const memberships = page.waitForResponse((response) => response.url().startsWith(`${membershipsUrl}?`));
       expect(await answerTo(page, "PATCH", userUrl, () => page.getByTestId("edit-access-submit").click())).toBe(200);
       expect((await memberships).status()).toBe(200);
       await expect(dialog).toBeHidden();

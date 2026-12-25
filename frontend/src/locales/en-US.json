@@ -1899,7 +1899,11 @@
         "archivedNote": "This person also has roles in archived business units. Saving a change to their role or business units removes those roles.",
         "save": "Save",
         "saving": "Saving…",
-        "cancel": "Cancel"
+        "cancel": "Cancel",
+        "changed": "Someone else changed this person's access in the meantime, so your change was not applied in full.",
+        "unconfirmed": "We could not confirm that the change was saved.",
+        "unread": "The access stored now could not be loaded.",
+        "shown": "The access stored now is shown: check it before you save again."
       },
       "deactivateDialog": {
         "title": "Deactivate {{name}}?",
