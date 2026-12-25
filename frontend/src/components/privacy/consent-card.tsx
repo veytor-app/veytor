@@ -95,7 +95,7 @@ export function ConsentCard({
         return refreshPhoneOverview(queryClient);
       }
       const receipt = result.receipt ?? null;
-      const written = recordPortalConsent(queryClient, sessionReference, purpose, {
+      const written = await recordPortalConsent(queryClient, sessionReference, purpose, {
         status: result.status,
         since: result.since ?? null,
         expires_at: result.expires_at ?? null,
