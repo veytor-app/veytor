@@ -16,6 +16,7 @@ use uuid::Uuid;
 use crate::api::{ApiProcess, ApiSettings, RequestLine};
 use crate::budgets::Budgets;
 use crate::cpu::{CpuTime, Snapshot};
+use crate::paced::{self, Paced};
 use crate::probe::{Probe, Sampler};
 use crate::report::{Report, Runner, SlowestStatement, Tally, evaluate};
 use crate::scenario::{analytics, match_ranking, pipeline_board};
@@ -153,6 +154,10 @@ pub async fn run(options: Options) -> Result<Report, String> {
     Ok(report)
 }
 
+/// The requests of the board's paced pass: 5 minutes at 10 a second, so that even the bulk moves,
+/// one request in a hundred, have some 30 samples.
+const PACED_BOARD_OPERATIONS: u64 = 3_000;
+
 /// One phase per operation, each with its own API process and log (scenario README).
 async fn measure_ranking(
     options: &Options,
@@ -193,11 +198,19 @@ async fn measure_ranking(
     let one = match_ranking::ONE_SESSION_REQUESTS;
     let (mut results, mut failures) = (Vec::new(), Vec::new());
     let mut probes = Vec::new();
+    let mut paced_rows = Vec::new();
     let mut elapsed = 0.0;
     let mut cpu = None;
     for spec in &match_ranking::OPERATIONS {
         let save = spec.name == "match_settings_save";
         if save {
+            // The paced reads, while the scores are current and the passes of the reads are done.
+            for read in match_ranking::OPERATIONS
+                .iter()
+                .filter(|o| o.method == "GET")
+            {
+                paced_rows.extend(load.paced(read.name, share).await?);
+            }
             // The save makes every stored score stale, so the scored rows are compared, and the
             // reads right after a criteria edit are measured, before it.
             failures.extend(
@@ -257,6 +270,8 @@ async fn measure_ranking(
             let pass = load.pass(spec.name, "one session", 1, one).await?;
             failures.extend(pass.errors());
             probes.push(pass.probe);
+            match_ranking::drop_tasks(&pool).await?;
+            paced_rows.extend(load.paced(spec.name, share).await?);
         }
     }
     failures
@@ -273,6 +288,7 @@ async fn measure_ranking(
         cpu: cpu.ok_or("no phase ran")?,
         slowest_statement: None,
         probes,
+        paced: paced_rows,
         passed: failures.is_empty(),
         failures,
     })
@@ -342,6 +358,7 @@ impl RankingLoad<'_> {
             operation,
             sessions,
             operations,
+            None,
         )
         .await?;
         let took = started.elapsed().as_secs_f64();
@@ -375,6 +392,27 @@ impl RankingLoad<'_> {
             cpu,
             took,
         })
+    }
+
+    /// One operation under the paced load, on its own API process as it ships.
+    async fn paced(&self, operation: &'static str, operations: u64) -> Result<Vec<Paced>, String> {
+        let mut api = ApiProcess::start(self.settings, Duration::from_secs(300))?;
+        let before = Snapshot::take(api.pid());
+        let start = tokio::time::Instant::now();
+        let tally = match_ranking::drive(
+            self.dataset,
+            self.base,
+            self.key,
+            operation,
+            paced::PEOPLE,
+            operations,
+            Some(start),
+        )
+        .await?;
+        let took = start.elapsed().as_secs_f64();
+        let cpu = Snapshot::take(api.pid()).since(&before, took, self.runner.cpus);
+        api.stop();
+        Ok(paced::results(&tally, &cpu))
     }
 }
 
@@ -416,6 +454,7 @@ async fn measure(
         options.sessions,
         options.operations,
         options.seed,
+        None,
     )
     .await?;
     let elapsed = started.elapsed();
@@ -449,6 +488,25 @@ async fn measure(
     for sample in &tally.samples {
         failures.push(format!("error sample: {sample}"));
     }
+    // The paced mode, after everything that is judged. The moves changed the positions.
+    let dataset = pipeline_board::Dataset::load(&mut connection).await?;
+    let mut process = ApiProcess::start(settings, Duration::from_secs(300))?;
+    let before = Snapshot::take(process.pid());
+    let start = tokio::time::Instant::now();
+    let people = pipeline_board::drive(
+        &dataset,
+        &format!("http://{}", options.listen_addr),
+        key.expose(),
+        paced::PEOPLE,
+        options.operations.min(PACED_BOARD_OPERATIONS),
+        options.seed,
+        Some(start),
+    )
+    .await?;
+    let took = start.elapsed().as_secs_f64();
+    let used = Snapshot::take(process.pid()).since(&before, took, runner.cpus);
+    process.stop();
+    let paced_rows = paced::results(&people, &used);
     Ok(Report {
         scenario: options.scenario.clone(),
         runner,
@@ -461,6 +519,7 @@ async fn measure(
         cpu,
         slowest_statement: None,
         probes: Vec::new(),
+        paced: paced_rows,
         passed: failures.is_empty(),
         failures,
     })
@@ -518,6 +577,7 @@ async fn measure_analytics(
         options.sessions,
         options.operations,
         options.seed,
+        None,
     )
     .await;
     done.store(true, Ordering::Release);
@@ -557,6 +617,7 @@ async fn measure_analytics(
         cpu: Vec::new(),
         slowest_statement,
         probes: Vec::new(),
+        paced: Vec::new(),
         passed: failures.is_empty(),
         failures,
     })

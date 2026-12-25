@@ -28,6 +28,8 @@ pub struct Tally {
     pub errors: BTreeMap<&'static str, u64>,
     /// A few distinct error descriptions, for the report. Never a URL or a body.
     pub samples: Vec<String>,
+    /// The paced mode only: each answered request, from its planned start.
+    pub planned_us: BTreeMap<&'static str, Vec<u64>>,
 }
 
 impl Tally {
@@ -37,6 +39,9 @@ impl Tally {
         }
         for (name, count) in other.errors {
             *self.errors.entry(name).or_default() += count;
+        }
+        for (name, times) in other.planned_us {
+            self.planned_us.entry(name).or_default().extend(times);
         }
         for sample in other.samples {
             if self.samples.len() < 10 && !self.samples.contains(&sample) {
@@ -104,6 +109,8 @@ pub struct Report {
     pub slowest_statement: Option<SlowestStatement>,
     /// Where the time of each operation goes, when the scenario measures it.
     pub probes: Vec<crate::probe::Probe>,
+    /// The paced mode: never judged.
+    pub paced: Vec<crate::paced::Paced>,
     pub failures: Vec<String>,
     pub passed: bool,
 }
@@ -272,6 +279,7 @@ impl Report {
                 );
             }
         }
+        out.push_str(&crate::paced::markdown(&self.paced));
         out.push_str(&crate::probe::markdown(&self.probes));
         if !self.failures.is_empty() {
             let _ = writeln!(out, "\nFailures:");

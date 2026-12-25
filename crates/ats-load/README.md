@@ -46,6 +46,19 @@ refuses a database that holds it already. `--operations`, `--sessions`, `--seed`
 `--db-connections` (the API's pool, default 20) change the run; a run with other numbers is a
 measurement, not the scenario.
 
+## Paced mode
+
+`pipeline-board` and `match-ranking` also run a paced load: 50 people, one request each every 5
+seconds, 10 requests a second in all. It is extra information, with no budget and no verdict: its
+errors are shown and do not fail the run. A request is timed by the client from its planned start,
+so a late answer does not hide the wait of the next request. The report gives p50, p95 and the
+CPU share of each process.
+
+- `match-ranking` paces each operation alone, with as many requests as its pass without a pause:
+  the reads before the save phase, the save after it.
+- `pipeline-board` paces the board's mix after everything that is judged, with at most 3,000
+  requests. The CPU share is that of the mix. `live_delivery` is not paced.
+
 ## Adding a scenario
 
 1. `scenarios/<name>/seed.sql`, `budgets.json`, and a `README.md` that states the dataset, the load

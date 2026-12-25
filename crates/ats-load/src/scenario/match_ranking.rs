@@ -17,8 +17,10 @@ use ats_core::tenancy::TenantTx;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use sqlx::{PgConnection, PgPool};
+use tokio::time::Instant;
 use uuid::Uuid;
 
+use crate::paced;
 use crate::report::{OperationSpec, Tally};
 
 pub const NAME: &str = "match-ranking";
@@ -371,7 +373,8 @@ pub fn cursor(fit: i32, created_micros: i64, application: Uuid) -> String {
     URL_SAFE_NO_PAD.encode(bytes)
 }
 
-/// Runs `operations` requests of one operation over `sessions` concurrent closed loops.
+/// Runs `operations` requests of one operation over `sessions` concurrent closed loops. With
+/// `pace`, each session is a person of the paced mode, whose pass started at that instant.
 pub async fn drive(
     dataset: &Dataset,
     base_url: &str,
@@ -379,6 +382,7 @@ pub async fn drive(
     operation: &'static str,
     sessions: usize,
     operations: u64,
+    pace: Option<Instant>,
 ) -> Result<Tally, String> {
     let client = reqwest::Client::builder()
         .timeout(REQUEST_TIMEOUT)
@@ -395,6 +399,10 @@ pub async fn drive(
         handles.push(tokio::spawn(async move {
             let mut tally = Tally::default();
             for step in 0..share as usize {
+                let planned = match pace {
+                    Some(start) => Some(paced::wait(start, session, step as u64).await),
+                    None => None,
+                };
                 let (path, body) = dataset.request(operation, session + step * sessions);
                 let url = format!("{base}{path}");
                 let request = match body {
@@ -416,6 +424,10 @@ pub async fn drive(
                     Err(error) => Err(format!("{operation}: {error}")),
                 };
                 *tally.requests.entry(operation).or_default() += 1;
+                if let (Some(planned), Ok(())) = (planned, &outcome) {
+                    let micros = planned.elapsed().as_micros() as u64;
+                    tally.planned_us.entry(operation).or_default().push(micros);
+                }
                 if let Err(error) = outcome {
                     *tally.errors.entry(operation).or_default() += 1;
                     if tally.samples.len() < 10 && !tally.samples.contains(&error) {
