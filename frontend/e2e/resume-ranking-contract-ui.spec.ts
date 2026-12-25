@@ -475,6 +475,7 @@ scenario("keeps the saved visibility when an older read answers late", async ({ 
     similarity: { floor: 0.3, ceiling: 0.85 },
     seniority_levels: [],
     candidate_explanation_visible: false,
+    version: 1,
   };
   await page.route(
     ({ pathname }) => pathname.endsWith(`/jobs/${ids.job}/match-settings`),
