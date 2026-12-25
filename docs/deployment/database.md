@@ -233,19 +233,24 @@ The dashboards read the live tables. `ANALYTICS_STATEMENT_TIMEOUT_MS` (default `
 `1000` to `30000`) is the ceiling on each of their statements; a statement that passes it
 answers a retryable `503` with `Retry-After: 5`.
 
-The first migration run of a version that adds the job queue index
-`underway.veytor_task_live_idx` builds it, which blocks writes to `underway.task`, and so the
-queuing and processing of jobs, until the build ends. On a large existing installation, create it
-before the upgrade, as the owner of the queue tables:
+The first migration run of a version that adds a job queue index,
+`underway.veytor_task_live_idx` or `underway.veytor_task_unstarted_idx`, builds it, which blocks
+writes to `underway.task`, and so the queuing and processing of jobs, until the build ends. On a
+large existing installation, create the indexes before the upgrade, as the owner of the queue
+tables:
 
 ```sql
 CREATE INDEX CONCURRENTLY IF NOT EXISTS veytor_task_live_idx
   ON underway.task (task_queue_name, priority DESC, created_at, id)
   WHERE state IN ('pending', 'in_progress');
+
+CREATE INDEX CONCURRENTLY IF NOT EXISTS veytor_task_unstarted_idx
+  ON underway.task (task_queue_name, split_part(concurrency_key, ':', 1))
+  WHERE state = 'pending' AND last_attempt_at IS NULL AND concurrency_key IS NOT NULL;
 ```
 
-Check that the index is valid before you upgrade. The migration skips an index of this name even if
-it is invalid, so drop an invalid one with `DROP INDEX CONCURRENTLY underway.veytor_task_live_idx`
+Check that both indexes are valid before you upgrade. The migration skips an index of either name
+even if it is invalid, so drop an invalid one with `DROP INDEX CONCURRENTLY underway.<index name>`
 and create it again.
 
 The migration login owns the Underway schema, tables, migration ledger, and
