@@ -10,8 +10,10 @@ use crate::fast_apply::stored_names;
 mod explanation;
 mod input_hash;
 pub mod job;
+pub mod ranking;
 pub mod read;
 pub mod score;
+pub mod settings;
 mod store;
 mod verify;
 

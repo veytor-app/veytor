@@ -1292,9 +1292,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Resume matching contract preview. Requires jobs.read. */
+        /** @description The job's match settings. Requires jobs.read. */
         get: operations["getMatchSettings"];
-        /** @description Resume matching contract preview. Requires jobs.manage. */
+        /** @description Replace the job's match settings. A change scores its applications again. Requires jobs.manage. */
         put: operations["updateMatchSettings"];
         post?: never;
         delete?: never;
@@ -1438,7 +1438,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Resume matching contract preview. Requires applications.read. */
+        /** @description The job's applications ranked by score, with those not scored listed apart. `weights` previews a ranking and stores nothing. Requires applications.read. */
         get: operations["getJobRanking"];
         put?: never;
         post?: never;
@@ -15843,6 +15843,15 @@ export interface operations {
                     "application/json": components["schemas"]["JobRanking"];
                 };
             };
+            /** @description Malformed cursor or identifier. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
             /** @description Unauthenticated. */
             401: {
                 headers: {
@@ -15870,7 +15879,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Invalid preview weights. */
+            /** @description Invalid preview weights or page size. */
             422: {
                 headers: {
                     [name: string]: unknown;
