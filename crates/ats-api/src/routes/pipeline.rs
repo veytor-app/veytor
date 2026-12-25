@@ -1,6 +1,6 @@
 //! Authenticated pipeline routes.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 use serde::Deserialize as _;
 use serde::de::IntoDeserializer;
@@ -16,6 +16,7 @@ use ats_core::pipeline::automations;
 use ats_core::pipeline::stages::{self, Automation, StageError, StagePatch};
 use ats_core::privacy::audit::{AuditEvent, NewAuditEntry, PipelineStageField, Subject, TraceId};
 use ats_core::repo;
+use ats_core::resumes::staff as resumes;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::http::header::{AUTHORIZATION, HeaderMap};
@@ -34,9 +35,9 @@ use crate::live;
 use crate::pipeline_contract::{
     BulkPipelineMoveConflict, BulkStageMove, CandidateApplications, CreatePipelineApplication,
     CreatePipelineStage, GetPipelineBoard, GetPipelineEvents, ListPipelineApplications,
-    ListPipelineStages, MovePipelineApplication, MovePipelineApplications, PipelineApplication,
-    PipelineApplicationCard, PipelineApplicationPage, PipelineAutomationRun, PipelineBoard,
-    PipelineBoardColumn, PipelineBoardJob, PipelineCandidate, PipelineFilters,
+    ListPipelineStages, LiveOfferApplication, MovePipelineApplication, MovePipelineApplications,
+    PipelineApplication, PipelineApplicationCard, PipelineApplicationPage, PipelineAutomationRun,
+    PipelineBoard, PipelineBoardColumn, PipelineBoardJob, PipelineCandidate, PipelineFilters,
     PipelineIntakeConflict, PipelineMoveConflict, PipelineScorecardCounts, PipelineStage,
     PipelineStages, PipelineTransition, StageEntryAutomation, StageEntryAutomationInput,
     StalePipelineApplication, UpdatePipelineStage,
@@ -519,6 +520,13 @@ fn application_error(error: ApplicationError, lock_timeout: std::time::Duration)
             || ApiError::internal("stage conflict has no application"),
             |item| ApiError::StageConflict {
                 current_stage: item.current_stage.as_uuid(),
+                revision: item.revision,
+            },
+        ),
+        ApplicationError::OfferLive(held) => held.first().map_or_else(
+            || ApiError::internal("offer conflict has no offer"),
+            |(_, offer)| ApiError::OfferLive {
+                offer_id: offer.as_uuid(),
             },
         ),
     }
@@ -528,6 +536,7 @@ fn card_body(
     state: &AppState,
     scope: &BusinessUnitScope,
     card: repo::applications::Card,
+    warned: &HashSet<Uuid>,
 ) -> Result<PipelineApplicationCard, ApiError> {
     let masker = state.extensions.pii_masker.as_ref();
     let viewer = scope.ctx.viewer();
@@ -548,6 +557,7 @@ fn card_body(
             anonymized: card.anonymized,
         },
         stage_id: card.current_stage_id,
+        revision: card.revision,
         stage_entered_at: timestamp(card.stage_entered_at)?,
         created_at: timestamp(card.created_at)?,
         scorecards: PipelineScorecardCounts {
@@ -558,10 +568,32 @@ fn card_body(
         },
         unconfirmed: card.automations_held,
         confirmed_after_move: false,
+        authenticity_warning: warned.contains(&card.id),
     })
 }
 
-async fn application_body(
+/// The cards whose resume document warns.
+async fn warned<'a>(
+    tx: &mut TenantTx,
+    state: &AppState,
+    unit: BusinessUnitId,
+    cards: impl IntoIterator<Item = &'a repo::applications::Card>,
+) -> Result<HashSet<Uuid>, ApiError> {
+    let applications: Vec<Uuid> = cards.into_iter().map(|card| card.id).collect();
+    if applications.is_empty() {
+        return Ok(HashSet::new());
+    }
+    Ok(resumes::warned_applications(
+        tx,
+        &state.digest_keys,
+        unit,
+        &applications,
+        state.clock.now(),
+    )
+    .await?)
+}
+
+pub(crate) async fn application_body(
     tx: &mut TenantTx,
     state: &AppState,
     scope: &BusinessUnitScope,
@@ -624,7 +656,10 @@ async fn application_body(
     };
     Ok(PipelineApplication {
         automation_runs,
-        card: card_body(state, scope, card)?,
+        card: {
+            let warned = warned(tx, state, unit, [&card]).await?;
+            card_body(state, scope, card, &warned)?
+        },
         history,
         intake: crate::routes::staff_intake::application_intake(tx, state, scope, application)
             .await?,
@@ -784,6 +819,7 @@ fn application_page(
     scope: &BusinessUnitScope,
     mut cards: Vec<repo::applications::Card>,
     limit: u16,
+    warned: &HashSet<Uuid>,
 ) -> Result<PipelineApplicationPage, ApiError> {
     let limit = usize::from(limit);
     let more = cards.len() > limit;
@@ -791,7 +827,7 @@ fn application_page(
     let next_cursor = cards.last().filter(|_| more).map(|card| card.cursor());
     let items = cards
         .into_iter()
-        .map(|card| card_body(state, scope, card))
+        .map(|card| card_body(state, scope, card, warned))
         .collect::<Result<_, _>>()?;
     Ok(PipelineApplicationPage { items, next_cursor })
 }
@@ -843,6 +879,13 @@ pub async fn get_pipeline_board(
     } else {
         repo::applications::board(&mut tx, unit, job, limit + 1).await?
     };
+    let warned = warned(
+        &mut tx,
+        &state,
+        unit,
+        rows.iter().flat_map(|row| &row.cards.0),
+    )
+    .await?;
     tx.commit().await?;
     let header = rows.first().ok_or(ApiError::NotFound)?;
     let job = PipelineBoardJob {
@@ -872,7 +915,7 @@ pub async fn get_pipeline_board(
                 } else {
                     None
                 },
-                page: application_page(&state, &scope, row.cards.0, limit)?,
+                page: application_page(&state, &scope, row.cards.0, limit, &warned)?,
             })
         })
         .collect::<Result<_, ApiError>>()?;
@@ -1029,8 +1072,11 @@ pub async fn list_pipeline_applications(
         }
     }
     .ok_or(ApiError::NotFound)?;
+    let warned = warned(&mut tx, &state, unit, &cards).await?;
     tx.commit().await?;
-    Ok(Json(application_page(&state, &scope, cards, limit)?))
+    Ok(Json(application_page(
+        &state, &scope, cards, limit, &warned,
+    )?))
 }
 
 #[utoipa::path(
@@ -1092,10 +1138,11 @@ pub async fn list_candidate_applications(
         .await?
         .ok_or(ApiError::NotFound)?;
     let cards = repo::applications::for_candidate(&mut tx, unit, candidate).await?;
+    let warned = warned(&mut tx, &state, unit, &cards).await?;
     tx.commit().await?;
     let items = cards
         .into_iter()
-        .map(|card| card_body(&state, &scope, card))
+        .map(|card| card_body(&state, &scope, card, &warned))
         .collect::<Result<_, _>>()?;
     Ok(Json(CandidateApplications { items }))
 }
@@ -1108,6 +1155,16 @@ fn bulk_move_error(error: ApplicationError, lock_timeout: std::time::Duration) -
                 .map(|item| StalePipelineApplication {
                     application_id: item.application.as_uuid(),
                     current_stage_id: item.current_stage.as_uuid(),
+                    revision: item.revision,
+                })
+                .collect(),
+        },
+        ApplicationError::OfferLive(held) => ApiError::BulkOfferLive {
+            items: held
+                .into_iter()
+                .map(|(application, offer)| LiveOfferApplication {
+                    application_id: application.as_uuid(),
+                    offer_id: offer.as_uuid(),
                 })
                 .collect(),
         },
@@ -1156,6 +1213,7 @@ pub async fn move_pipeline_application(
         items: vec![MoveItem {
             application,
             from_stage: PipelineStageId::from_uuid(request.from_stage_id),
+            expected_revision: request.expected_revision,
         }],
         moved_by: created_by(&scope.ctx),
         trace_id: TraceId::parse(trace_id(&request_id)),
@@ -1219,6 +1277,7 @@ pub async fn move_pipeline_applications(
             .map(|item| MoveItem {
                 application: ApplicationId::from_uuid(item.application_id),
                 from_stage: PipelineStageId::from_uuid(item.from_stage_id),
+                expected_revision: item.expected_revision,
             })
             .collect(),
         moved_by: created_by(&scope.ctx),

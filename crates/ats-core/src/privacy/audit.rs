@@ -16,8 +16,9 @@ use crate::country_packs::Purpose;
 use crate::extensions::compliance::Pack;
 use crate::ids::{
     AiAuditEntryId, ApiKeyId, AuditLogId, BusinessUnitId, CandidateId, CareerSiteRevisionId,
-    ChannelAccountId, ConsentId, JobApprovalId, JobId, JobOpeningId, OrganizationId, PortalLinkId,
-    PortalSessionId, StageAutomationRunId, UserId, WebhookDeliveryId, WebhookEndpointId,
+    ChannelAccountId, ConsentId, JobApprovalId, JobId, JobOfferId, JobOpeningId, LinkShareGrantId,
+    OfferEmailId, OrganizationId, PortalLinkId, PortalSessionId, StageAutomationRunId, UserId,
+    WebhookDeliveryId, WebhookEndpointId,
 };
 use crate::jobs::JobStatus;
 use crate::privacy::requests::{IdentityConfirmedVia, RequestKind};
@@ -69,6 +70,8 @@ pub enum AuditAction {
     RetentionAnonymized,
     AiSkippedNoConsent,
     AiDiscardedConsentChanged,
+    AiDiscardedSuperseded,
+    AiFailedAfterCall,
     AiAuditChainVerified,
     BusinessUnitRetentionChanged,
     JobCreated,
@@ -128,12 +131,41 @@ pub enum AuditAction {
     CodeChannelCeilingChanged,
     /// A `privacy.manage` user raised today's code send ceiling; it adds to recovery only.
     CodeChannelCeilingRaisedToday,
+    /// `offer.created` (offers spec §7.2): IDs, statuses and field names only.
+    OfferCreated,
+    /// `offer.updated` (offers spec §7.2): IDs, statuses and field names only.
+    OfferUpdated,
+    /// `offer.submitted` (offers spec §7.2): IDs, statuses and field names only.
+    OfferSubmitted,
+    /// `offer.approved` (offers spec §7.2): IDs, statuses and field names only.
+    OfferApproved,
+    /// `offer.rejected` (offers spec §7.2): IDs, statuses and field names only.
+    OfferRejected,
+    /// `offer.recalled` (offers spec §7.2): IDs, statuses and field names only.
+    OfferRecalled,
+    /// `offer.reopened` (offers spec §7.2): IDs, statuses and field names only.
+    OfferReopened,
+    /// `offer.withdrawn` (offers spec §7.2): IDs, statuses and field names only.
+    OfferWithdrawn,
+    /// `offer.sent` (offers spec §7.6): IDs, the link version, and whether the contact changed
+    /// since the approval. Never an address.
+    OfferSent,
+    /// `offer.resent` (offers spec §7.6): as `offer.sent`.
+    OfferResent,
+    /// `offer.shared` (offers spec §7.16): the offer and the share grant. Never the link.
+    OfferShared,
+    /// `offer.email_sent` (offers spec §7.8): IDs and the kind.
+    OfferEmailSent,
+    /// `offer.viewed` (offers spec §7.6): the candidate's first read of a link version.
+    OfferViewed,
     /// The first confirmation email of a day refused at the organization's ceiling
     /// (career-site spec §7.6).
     ConfirmationEmailCeilingReached,
     /// A `privacy.manage` user changed that ceiling.
     ConfirmationEmailCeilingChanged,
     CandidateDocumentDownloaded,
+    CandidateDocumentUploaded,
+    ApplicationResumeDocumentSelected,
     /// A user created an MCP key (MCP spec §7.3).
     McpKeyCreated,
     /// An MCP key was revoked: by its user, an administrator, or an account recovery.
@@ -150,7 +182,7 @@ pub enum AuditAction {
 }
 
 impl AuditAction {
-    pub const ALL: [Self; 79] = [
+    pub const ALL: [Self; 96] = [
         Self::ScreeningCancelled,
         Self::ScreeningRecipientConfirmed,
         Self::CandidateCreated,
@@ -181,6 +213,8 @@ impl AuditAction {
         Self::RetentionAnonymized,
         Self::AiSkippedNoConsent,
         Self::AiDiscardedConsentChanged,
+        Self::AiDiscardedSuperseded,
+        Self::AiFailedAfterCall,
         Self::AiAuditChainVerified,
         Self::BusinessUnitRetentionChanged,
         Self::JobCreated,
@@ -219,9 +253,24 @@ impl AuditAction {
         Self::CareerSiteAiGenerated,
         Self::CodeChannelCeilingChanged,
         Self::CodeChannelCeilingRaisedToday,
+        Self::OfferCreated,
+        Self::OfferUpdated,
+        Self::OfferSubmitted,
+        Self::OfferApproved,
+        Self::OfferRejected,
+        Self::OfferRecalled,
+        Self::OfferReopened,
+        Self::OfferWithdrawn,
+        Self::OfferSent,
+        Self::OfferResent,
+        Self::OfferShared,
+        Self::OfferEmailSent,
+        Self::OfferViewed,
         Self::ConfirmationEmailCeilingReached,
         Self::ConfirmationEmailCeilingChanged,
         Self::CandidateDocumentDownloaded,
+        Self::CandidateDocumentUploaded,
+        Self::ApplicationResumeDocumentSelected,
         Self::McpKeyCreated,
         Self::McpKeyRevoked,
         Self::WebhookEndpointCreated,
@@ -263,6 +312,8 @@ impl AuditAction {
             Self::RetentionAnonymized => "retention.anonymized",
             Self::AiSkippedNoConsent => "ai.skipped_no_consent",
             Self::AiDiscardedConsentChanged => "ai.discarded_consent_changed",
+            Self::AiDiscardedSuperseded => "ai.discarded_superseded",
+            Self::AiFailedAfterCall => "ai.failed_after_call",
             Self::AiAuditChainVerified => "ai_audit.chain_verified",
             Self::BusinessUnitRetentionChanged => "business_unit.retention_changed",
             Self::JobCreated => "job.created",
@@ -303,9 +354,24 @@ impl AuditAction {
             Self::CareerSiteAiGenerated => "career_site.ai_generated",
             Self::CodeChannelCeilingChanged => "code_channel.ceiling_changed",
             Self::CodeChannelCeilingRaisedToday => "code_channel.ceiling_raised_today",
+            Self::OfferCreated => "offer.created",
+            Self::OfferUpdated => "offer.updated",
+            Self::OfferSubmitted => "offer.submitted",
+            Self::OfferApproved => "offer.approved",
+            Self::OfferRejected => "offer.rejected",
+            Self::OfferRecalled => "offer.recalled",
+            Self::OfferReopened => "offer.reopened",
+            Self::OfferWithdrawn => "offer.withdrawn",
+            Self::OfferSent => "offer.sent",
+            Self::OfferResent => "offer.resent",
+            Self::OfferShared => "offer.shared",
+            Self::OfferEmailSent => "offer.email_sent",
+            Self::OfferViewed => "offer.viewed",
             Self::ConfirmationEmailCeilingReached => "confirmation_email.ceiling_reached",
             Self::ConfirmationEmailCeilingChanged => "confirmation_email.ceiling_changed",
             Self::CandidateDocumentDownloaded => "candidate_document.downloaded",
+            Self::CandidateDocumentUploaded => "candidate_document.uploaded",
+            Self::ApplicationResumeDocumentSelected => "application.resume_document_selected",
             Self::McpKeyCreated => "mcp_key.created",
             Self::McpKeyRevoked => "mcp_key.revoked",
             Self::WebhookEndpointCreated => "webhook_endpoint.created",
@@ -481,6 +547,7 @@ pub enum CandidateField {
     TaxId,
     LinkedinUrl,
     PostalCode,
+    JobPreferences,
 }
 
 /// How the person was told, outside Veytor, that the privacy notice was given: the closed values
@@ -583,6 +650,7 @@ impl CandidateField {
             Self::TaxId => "tax_id",
             Self::LinkedinUrl => "linkedin_url",
             Self::PostalCode => "postal_code",
+            Self::JobPreferences => "job_preferences",
         }
     }
 }
@@ -621,6 +689,24 @@ pub enum AutomationEmailOutcome {
     SentAfterErasure,
     SentSuperseded,
     PossiblySentAfterErasure,
+}
+
+/// The identity of one dispatched provider call in a content-free record: IDs only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DispatchedCall {
+    pub parse_id: Uuid,
+    /// The purpose and the claimed attempt (ADR 0016 A3).
+    pub attempt_key: String,
+    /// The committed usage records of the requests sent, in dispatch order.
+    pub usage_record_ids: Vec<Uuid>,
+}
+
+impl DispatchedCall {
+    fn write(&self, details: &mut Value) {
+        details["parse_id"] = json!(self.parse_id);
+        details["call_attempt_key"] = json!(self.attempt_key);
+        details["usage_record_ids"] = json!(self.usage_record_ids);
+    }
 }
 
 /// One action and its details. Every value is an ID or a closed-set value.
@@ -819,6 +905,61 @@ pub enum AuditEvent {
     },
     /// The job's last open opening was filled, so the job is `filled`.
     JobFilled,
+    OfferCreated {
+        offer_id: JobOfferId,
+    },
+    /// The names of the changed fields, never their values.
+    OfferUpdated {
+        offer_id: JobOfferId,
+        fields: Vec<&'static str>,
+    },
+    OfferSubmitted {
+        offer_id: JobOfferId,
+        revision: i32,
+        approver_user_ids: Vec<UserId>,
+    },
+    OfferApproved {
+        offer_id: JobOfferId,
+        revision: i32,
+        self_approved: bool,
+    },
+    OfferRejected {
+        offer_id: JobOfferId,
+        revision: i32,
+    },
+    OfferRecalled {
+        offer_id: JobOfferId,
+    },
+    OfferReopened {
+        offer_id: JobOfferId,
+    },
+    OfferWithdrawn {
+        offer_id: JobOfferId,
+        reason: &'static str,
+    },
+    OfferSent {
+        offer_id: JobOfferId,
+        link_version: i32,
+        recipient_changed_since_approval: bool,
+    },
+    OfferResent {
+        offer_id: JobOfferId,
+        link_version: i32,
+        recipient_changed_since_approval: bool,
+    },
+    OfferShared {
+        offer_id: JobOfferId,
+        share_grant_id: LinkShareGrantId,
+    },
+    OfferEmailSent {
+        offer_id: JobOfferId,
+        email_id: OfferEmailId,
+        kind: &'static str,
+    },
+    OfferViewed {
+        offer_id: JobOfferId,
+        link_version: i32,
+    },
     /// The names of the fields that changed, never their values.
     CandidateUpdated {
         fields: Vec<CandidateField>,
@@ -915,6 +1056,24 @@ pub enum AuditEvent {
         feature: &'static str,
         consent_id: ConsentId,
         latest_consent_id: Option<ConsentId>,
+        /// The dispatched call, for a feature that accounts for each one (ADR 0016 A3).
+        call: Option<DispatchedCall>,
+    },
+    /// A dispatched call's result was discarded because what it was read from no longer holds
+    /// (ADR 0016 A3).
+    AiDiscardedSuperseded {
+        purpose: Purpose,
+        feature: &'static str,
+        call: DispatchedCall,
+    },
+    /// A dispatched call ended with no stored result (resume matching spec §6.1 step 6).
+    AiFailedAfterCall {
+        feature: &'static str,
+        /// A closed code, never a provider's message.
+        failure_code: &'static str,
+        provider: Option<&'static str>,
+        model: Option<String>,
+        call: DispatchedCall,
     },
     /// A run of the organization's AI audit chain verification (spec §7.7) and its outcome.
     AiAuditChainVerified {
@@ -1010,6 +1169,15 @@ pub enum AuditEvent {
     CandidateDocumentDownloaded {
         document_id: Uuid,
     },
+    /// Staff or an API key uploaded a resume. Only its ID, never its name.
+    CandidateDocumentUploaded {
+        document_id: Uuid,
+    },
+    /// Staff chose the resume document of an application.
+    ApplicationResumeDocumentSelected {
+        application_id: Uuid,
+        document_id: Uuid,
+    },
     /// The daily code send ceiling changed (consent spec §7.13): the old and the new value.
     CodeChannelCeilingChanged {
         previous: i64,
@@ -1094,6 +1262,19 @@ impl AuditEvent {
             Self::JobOpeningCancelled { .. } => AuditAction::JobOpeningCancelled,
             Self::JobOpeningReopened { .. } => AuditAction::JobOpeningReopened,
             Self::JobFilled => AuditAction::JobFilled,
+            Self::OfferCreated { .. } => AuditAction::OfferCreated,
+            Self::OfferUpdated { .. } => AuditAction::OfferUpdated,
+            Self::OfferSubmitted { .. } => AuditAction::OfferSubmitted,
+            Self::OfferApproved { .. } => AuditAction::OfferApproved,
+            Self::OfferRejected { .. } => AuditAction::OfferRejected,
+            Self::OfferRecalled { .. } => AuditAction::OfferRecalled,
+            Self::OfferReopened { .. } => AuditAction::OfferReopened,
+            Self::OfferWithdrawn { .. } => AuditAction::OfferWithdrawn,
+            Self::OfferSent { .. } => AuditAction::OfferSent,
+            Self::OfferResent { .. } => AuditAction::OfferResent,
+            Self::OfferShared { .. } => AuditAction::OfferShared,
+            Self::OfferEmailSent { .. } => AuditAction::OfferEmailSent,
+            Self::OfferViewed { .. } => AuditAction::OfferViewed,
             Self::CandidateUpdated { .. } => AuditAction::CandidateUpdated,
             Self::CandidateContactKeyChanged { .. } => AuditAction::CandidateContactKeyChanged,
             Self::PrivacyNoticeSent { .. } => AuditAction::PrivacyNoticeSent,
@@ -1122,6 +1303,8 @@ impl AuditEvent {
             }
             Self::AiSkippedNoConsent { .. } => AuditAction::AiSkippedNoConsent,
             Self::AiDiscardedConsentChanged { .. } => AuditAction::AiDiscardedConsentChanged,
+            Self::AiDiscardedSuperseded { .. } => AuditAction::AiDiscardedSuperseded,
+            Self::AiFailedAfterCall { .. } => AuditAction::AiFailedAfterCall,
             Self::AiAuditChainVerified { .. } => AuditAction::AiAuditChainVerified,
             Self::ExportGenerated { .. } => AuditAction::ExportGenerated,
             Self::ComplianceExportGenerated { .. } => AuditAction::ComplianceExportGenerated,
@@ -1146,6 +1329,10 @@ impl AuditEvent {
                 AuditAction::ConfirmationEmailCeilingChanged
             }
             Self::CandidateDocumentDownloaded { .. } => AuditAction::CandidateDocumentDownloaded,
+            Self::CandidateDocumentUploaded { .. } => AuditAction::CandidateDocumentUploaded,
+            Self::ApplicationResumeDocumentSelected { .. } => {
+                AuditAction::ApplicationResumeDocumentSelected
+            }
             Self::McpKeyCreated { .. } => AuditAction::McpKeyCreated,
             Self::McpKeyRevoked { .. } => AuditAction::McpKeyRevoked,
         }
@@ -1398,8 +1585,67 @@ impl AuditEvent {
             Self::JobOpeningFilled { opening_id }
             | Self::JobOpeningCancelled { opening_id }
             | Self::JobOpeningReopened { opening_id } => json!({ "opening_id": opening_id }),
+            Self::OfferCreated { offer_id }
+            | Self::OfferRecalled { offer_id }
+            | Self::OfferReopened { offer_id } => json!({ "offer_id": offer_id }),
+            Self::OfferUpdated { offer_id, fields } => {
+                json!({ "offer_id": offer_id, "fields": fields })
+            }
+            Self::OfferSubmitted {
+                offer_id,
+                revision,
+                approver_user_ids,
+            } => json!({
+                "offer_id": offer_id, "revision": revision,
+                "approver_user_ids": approver_user_ids,
+            }),
+            Self::OfferApproved {
+                offer_id,
+                revision,
+                self_approved,
+            } => json!({
+                "offer_id": offer_id, "revision": revision, "self_approved": self_approved,
+            }),
+            Self::OfferRejected { offer_id, revision } => {
+                json!({ "offer_id": offer_id, "revision": revision })
+            }
+            Self::OfferWithdrawn { offer_id, reason } => {
+                json!({ "offer_id": offer_id, "reason": reason })
+            }
+            Self::OfferSent {
+                offer_id,
+                link_version,
+                recipient_changed_since_approval,
+            }
+            | Self::OfferResent {
+                offer_id,
+                link_version,
+                recipient_changed_since_approval,
+            } => json!({
+                "offer_id": offer_id, "link_version": link_version,
+                "recipient_changed_since_approval": recipient_changed_since_approval,
+            }),
+            Self::OfferShared {
+                offer_id,
+                share_grant_id,
+            } => json!({ "offer_id": offer_id, "share_grant_id": share_grant_id }),
+            Self::OfferEmailSent {
+                offer_id,
+                email_id,
+                kind,
+            } => json!({ "offer_id": offer_id, "email_id": email_id, "kind": kind }),
+            Self::OfferViewed {
+                offer_id,
+                link_version,
+            } => json!({ "offer_id": offer_id, "link_version": link_version }),
             Self::CandidateUpdated { fields } => {
-                json!({ "fields": fields.iter().map(|f| f.as_str()).collect::<Vec<_>>() })
+                let mut detail =
+                    json!({ "fields": fields.iter().map(|f| f.as_str()).collect::<Vec<_>>() });
+                // Who changed where the candidate's links go (offers spec §7.6, **Who signs**).
+                if fields.contains(&CandidateField::Email) {
+                    detail["email_changed"] = json!(true);
+                }
+                detail
             }
             Self::CandidateContactKeyChanged { key, change } => {
                 json!({ "key": key.as_str(), "change": change.as_str() })
@@ -1462,12 +1708,44 @@ impl AuditEvent {
                 feature,
                 consent_id,
                 latest_consent_id,
-            } => json!({
-                "purpose": purpose.as_str(),
-                "feature": feature,
-                "consent_id": consent_id,
-                "latest_consent_id": latest_consent_id,
-            }),
+                call,
+            } => {
+                let mut details = json!({
+                    "purpose": purpose.as_str(),
+                    "feature": feature,
+                    "consent_id": consent_id,
+                    "latest_consent_id": latest_consent_id,
+                });
+                if let Some(call) = call {
+                    call.write(&mut details);
+                }
+                details
+            }
+            Self::AiDiscardedSuperseded {
+                purpose,
+                feature,
+                call,
+            } => {
+                let mut details = json!({ "purpose": purpose.as_str(), "feature": feature });
+                call.write(&mut details);
+                details
+            }
+            Self::AiFailedAfterCall {
+                feature,
+                failure_code,
+                provider,
+                model,
+                call,
+            } => {
+                let mut details = json!({
+                    "feature": feature,
+                    "failure_code": failure_code,
+                    "provider": provider,
+                    "model": model,
+                });
+                call.write(&mut details);
+                details
+            }
             Self::AiAuditChainVerified {
                 verified,
                 entries,
@@ -1552,9 +1830,14 @@ impl AuditEvent {
             Self::ConfirmationEmailCeilingChanged { previous, ceiling } => {
                 json!({ "previous": previous, "ceiling": ceiling })
             }
-            Self::CandidateDocumentDownloaded { document_id } => {
+            Self::CandidateDocumentDownloaded { document_id }
+            | Self::CandidateDocumentUploaded { document_id } => {
                 json!({ "document_id": document_id })
             }
+            Self::ApplicationResumeDocumentSelected {
+                application_id,
+                document_id,
+            } => json!({ "application_id": application_id, "document_id": document_id }),
             Self::CodeChannelCeilingChanged { previous, ceiling } => {
                 json!({ "previous": previous, "ceiling": ceiling })
             }
@@ -1783,6 +2066,8 @@ mod tests {
                 AuditEvent::ConfirmationEmailCeilingReached,
                 AuditEvent::ConfirmationEmailCeilingChanged { previous: i64::from(version), ceiling: i64::from(version) },
                 AuditEvent::CandidateDocumentDownloaded { document_id: Uuid::new_v4() },
+                AuditEvent::CandidateDocumentUploaded { document_id: Uuid::new_v4() },
+                AuditEvent::ApplicationResumeDocumentSelected { application_id: Uuid::new_v4(), document_id: Uuid::new_v4() },
             ];
             let allowed = |text: &str| {
                 Uuid::try_parse(text).is_ok()
@@ -1827,6 +2112,7 @@ mod tests {
                     feature: "test.score",
                     consent_id: ConsentId::new(),
                     latest_consent_id: latest.then(ConsentId::new),
+                    call: None,
                 },
                 AuditEvent::AiAuditChainVerified {
                     verified,

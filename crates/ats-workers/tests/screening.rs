@@ -75,7 +75,7 @@ impl World {
         sqlx::raw_sql(
             "CREATE FUNCTION public.test_screening_done() RETURNS trigger LANGUAGE plpgsql AS $$
              BEGIN
-               PERFORM pg_notify('screening_done', NEW.task_queue_name);
+               PERFORM pg_notify('screening_done', NEW.task_queue_name || ' ' || NEW.id);
                RETURN NEW;
              END $$;
              CREATE TRIGGER test_screening_done AFTER UPDATE OF state ON underway.task
@@ -91,15 +91,30 @@ impl World {
         workers
     }
 
+    /// Waits for the next delivery or turn to succeed, and asserts it is of `queue`. The
+    /// scheduled jobs of the workers finish whenever their minute comes, so their notifications
+    /// are passed over.
     async fn succeeded(&mut self, queue: &str) {
-        let notification = tokio::time::timeout(
-            Duration::from_secs(60),
-            self.listener.as_mut().unwrap().recv(),
-        )
+        let done = self
+            .finished(|done, _| [DELIVER_JOB, TURN_JOB].contains(&done))
+            .await;
+        assert_eq!(done.0, queue);
+    }
+
+    /// The queue and ID of the next task to succeed that `wanted` accepts.
+    async fn finished(&mut self, wanted: impl Fn(&str, &str) -> bool) -> (String, String) {
+        let listener = self.listener.as_mut().unwrap();
+        tokio::time::timeout(Duration::from_secs(60), async {
+            loop {
+                let notification = listener.recv().await.unwrap();
+                let (queue, task) = notification.payload().split_once(' ').unwrap();
+                if wanted(queue, task) {
+                    break (queue.to_owned(), task.to_owned());
+                }
+            }
+        })
         .await
         .expect("a screening task succeeds")
-        .unwrap();
-        assert_eq!(notification.payload(), queue);
     }
 
     async fn status(&self) -> String {
@@ -125,6 +140,7 @@ impl World {
             delivery: queues,
             turns: queues,
             page_key: &self.fixture.page_key,
+            resumes: ats_core::testing::resumes::unread_hooks(),
         };
         let now = Timestamp::now();
         let mut tx = tenant_tx(&self.fixture.pool, self.fixture.org).await;
@@ -197,8 +213,21 @@ async fn the_scheduled_sweep_expires_a_silent_session() {
         .run("UPDATE messaging_sessions SET reply_due_at = now() - interval '1 second'")
         .await;
 
-    jobs.sweep().enqueue(&SweepScreening {}).await.unwrap();
-    world.succeeded(EXPIRE_SWEEP_JOB).await;
+    // The schedule may run the same job at any moment, so wait for the run enqueued here.
+    let mut tx = world.fixture.pool.begin().await.unwrap();
+    jobs.sweep()
+        .enqueue_using(&mut *tx, &SweepScreening {})
+        .await
+        .unwrap();
+    let enqueued: String = sqlx::query_scalar(
+        "SELECT id::text FROM underway.task WHERE task_queue_name = $1 AND created_at = now()",
+    )
+    .bind(EXPIRE_SWEEP_JOB)
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    world.finished(|_, task| task == enqueued).await;
 
     assert_eq!(world.status().await, "expired:no_reply");
     workers.shutdown().await.unwrap();

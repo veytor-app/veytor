@@ -61,7 +61,7 @@ use crate::common::{self, AuthApp, TestResponse};
 
 /// The steps of the pass, in order: one documented operation each, its path as documented. A
 /// step's request fills the path's parameters from what the caller's earlier steps created.
-pub const SWITCH_STEPS: [(&str, &str); 92] = [
+pub const SWITCH_STEPS: [(&str, &str); 107] = [
     ("get", "/v1/organization"),
     ("patch", "/v1/organization"),
     ("get", "/v1/me"),
@@ -135,6 +135,66 @@ pub const SWITCH_STEPS: [(&str, &str); 92] = [
     (
         "get",
         "/v1/business-units/{business_unit_id}/referral-links",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/applications/{application_id}/offers",
+    ),
+    (
+        "patch",
+        "/v1/business-units/{business_unit_id}/offers/{offer_id}",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/offers/{offer_id}/submit",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/offers/{offer_id}/recall",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/offers/{offer_id}/submit",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/offers/{offer_id}/reject",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/offers/{offer_id}/submit",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/offers/{offer_id}/approve",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/offers/{offer_id}/reopen",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/offers/{offer_id}/submit",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/offers/{offer_id}/approve",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/offers/{offer_id}/send",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/offers/{offer_id}/resend",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/offers/{offer_id}/share",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/offers/{offer_id}/withdraw",
     ),
     (
         "post",
@@ -328,6 +388,16 @@ pub const SWITCH_EXCLUSIONS: &[(&str, &str, &str)] = &[
         "Public: the fast_apply_apply and identity_delivery tests cover its tenant rows.",
     ),
     (
+        "get",
+        "/v1/webhooks/messaging/whatsapp_cloud/{account_id}",
+        "Public: the screening_whatsapp tests cover its handshake.",
+    ),
+    (
+        "post",
+        "/v1/webhooks/messaging/whatsapp_cloud/{account_id}",
+        "Public and signed: the screening_whatsapp tests cover its tenant rows.",
+    ),
+    (
         "post",
         "/v1/portal/codes",
         "Public and needs a code channel: the portal_codes and identity_issue tests cover its tenant rows.",
@@ -361,6 +431,21 @@ pub const SWITCH_EXCLUSIONS: &[(&str, &str, &str)] = &[
         "put",
         "/v1/privacy/confirmation-emails",
         "Organization-level setting with no path ID: fast_apply_apply covers the write, tenancy the row-level security of organizations.",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents",
+        "Takes a multipart file and object storage: the operations pass covers foreign IDs, resumes its write and another organization.",
+    ),
+    (
+        "put",
+        "/v1/business-units/{business_unit_id}/applications/{application_id}/resume-document",
+        "Needs a stored, eligible document: the operations pass covers foreign IDs, resumes its write and another organization.",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/resume-parses",
+        "Needs a stored, eligible document: the operations pass covers foreign IDs, resumes its write and another organization.",
     ),
     (
         "post",
@@ -422,6 +507,10 @@ struct Caller {
     mcp_key: Option<String>,
     webhook: Option<String>,
     account: Option<String>,
+    /// The offer, and the revision and recipient tag its last submission returned.
+    offer: Option<String>,
+    offer_revision: i64,
+    offer_recipient_tag: Option<String>,
     /// The career site revision the manual save made.
     revision: Option<String>,
     invitation: Option<String>,
@@ -813,6 +902,7 @@ impl Caller {
             ("{application_id}", &self.application, "application"),
             ("{stage_id}", &self.stage, "stage"),
             ("{opening_id}", &self.target_opening, "target opening"),
+            ("{offer_id}", &self.offer, "offer"),
             ("{revision_id}", &self.revision, "revision"),
             ("{api_key_id}", &self.api_key, "API key"),
             ("{mcp_key_id}", &self.mcp_key, "MCP key"),
@@ -947,6 +1037,9 @@ async fn run_switch_pass(
             mcp_key: None,
             webhook: None,
             account: None,
+            offer: None,
+            offer_revision: 0,
+            offer_recipient_tag: None,
             revision: None,
             invitation: None,
             invitation_token: None,
@@ -1171,6 +1264,42 @@ async fn switch(
             Some(json!({"candidate_id": Caller::id(&caller.candidate, "candidate")})),
             201,
         ),
+        ("post", "/v1/business-units/{business_unit_id}/applications/{application_id}/offers")
+        | ("patch", "/v1/business-units/{business_unit_id}/offers/{offer_id}") => (
+            Auth::Staff,
+            Some(json!({
+                "job_opening_id": Caller::id(&caller.opening, "opening"),
+                "start_date": "2099-01-05",
+                "base_salary_cents": 12_000_000,
+                "approver_user_ids": [caller.owner],
+            })),
+            if method == "post" { 201 } else { 200 },
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/offers/{offer_id}/submit")
+        | ("post", "/v1/business-units/{business_unit_id}/offers/{offer_id}/recall")
+        | ("post", "/v1/business-units/{business_unit_id}/offers/{offer_id}/reopen")
+        | ("post", "/v1/business-units/{business_unit_id}/offers/{offer_id}/withdraw") => {
+            (Auth::Staff, None, 200)
+        }
+        ("post", "/v1/business-units/{business_unit_id}/offers/{offer_id}/send")
+        | ("post", "/v1/business-units/{business_unit_id}/offers/{offer_id}/resend")
+        | ("post", "/v1/business-units/{business_unit_id}/offers/{offer_id}/share") => {
+            (Auth::Staff, Some(json!({})), 200)
+        }
+        // The owner approves their own submission, which only an owner may.
+        ("post", "/v1/business-units/{business_unit_id}/offers/{offer_id}/approve") => (
+            Auth::Staff,
+            Some(json!({
+                "revision": caller.offer_revision,
+                "recipient_tag": Caller::id(&caller.offer_recipient_tag, "recipient tag"),
+            })),
+            200,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/offers/{offer_id}/reject") => (
+            Auth::Staff,
+            Some(json!({ "revision": caller.offer_revision, "comment": "Not yet." })),
+            200,
+        ),
         (
             "post",
             "/v1/business-units/{business_unit_id}/applications/{application_id}/screening-sessions",
@@ -1220,6 +1349,7 @@ async fn switch(
             Some(json!({
                 "from_stage_id": Caller::id(&caller.applied, "applied stage"),
                 "to_stage_id": Caller::id(&caller.stage, "stage"),
+                "expected_revision": 0,
             })),
             200,
         ),
@@ -1229,7 +1359,8 @@ async fn switch(
                 Some(json!({
                     "to_stage_id": Caller::id(&caller.applied, "applied stage"),
                     "items": [{"application_id": Caller::id(&caller.application, "application"),
-                               "from_stage_id": Caller::id(&caller.stage, "stage")}],
+                               "from_stage_id": Caller::id(&caller.stage, "stage"),
+                               "expected_revision": 1}],
                 })),
                 200,
             )
@@ -1778,6 +1909,27 @@ async fn switch(
                 }
             }
             stored = Some(("candidates", "id", candidate));
+        }
+        (_, path) if path.contains("/offers") => {
+            // A share answers with the offer beside its link.
+            let json = if path.ends_with("/share") {
+                &json["offer"]
+            } else {
+                &json
+            };
+            let id = json["id"].as_str().expect("an offer ID").to_owned();
+            caller.created.insert(id.clone());
+            caller.offer = Some(id.clone());
+            caller.offer_revision = json["revision"].as_i64().expect("a revision");
+            if let Some(tag) = json["recipient"]["tag"].as_str() {
+                caller.offer_recipient_tag = Some(tag.to_owned());
+            }
+            assert_eq!(
+                json["application_id"],
+                Caller::id(&caller.application, "application").as_str(),
+                "{what}"
+            );
+            stored = Some(("job_offers", "id", id));
         }
         ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications") => {
             let id = json["id"].as_str().unwrap().to_owned();

@@ -23,6 +23,7 @@ use crate::auth::portal::PortalSession;
 use crate::auth::scope::BusinessUnitScope;
 use crate::error::{ApiError, ProblemDetails};
 use crate::request_id::RequestId;
+use crate::resume_matching_contract::{ParsedProfile, ResumeWarning};
 use crate::routes::ai_audit_logs::WeightsBody;
 use crate::routes::auth::trace_id;
 use crate::routes::portal::PortalController;
@@ -45,11 +46,51 @@ pub struct CandidateExport {
     pub files: Vec<ExportFile>,
     pub applications: Vec<ExportApplication>,
     pub scorecards: ScorecardExport,
+    /// The offers sent to the candidate's current contact.
+    pub offers: Vec<ExportOffer>,
+    pub offers_status: ExportOffersStatus,
+    /// Present only when `offers_status` is `partial`.
+    #[schema(nullable = false)]
+    pub offers_note: Option<String>,
     pub screenings: Vec<ExportScreening>,
+    pub resume_parses: Vec<ExportResumeParse>,
     pub application_submissions: Vec<ExportSubmission>,
-    /// `complete`, or `partial` when `omitted` says what was left out.
+    /// `complete`, or `partial` when `omitted` or `offers_status` says that something was left out.
     pub status: String,
     pub omitted: Vec<ExportOmission>,
+}
+
+#[derive(ToSchema)]
+pub struct ExportOffer {
+    #[schema(required = true)]
+    pub letter: Option<String>,
+    /// The terms as they were submitted for approval.
+    #[schema(required = true)]
+    pub terms: Option<Value>,
+    #[schema(required = true, format = "date-time")]
+    pub sent_at: Option<String>,
+}
+
+/// `partial` when an offer sent to an earlier contact is withheld.
+#[derive(ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ExportOffersStatus {
+    Complete,
+    Partial,
+}
+
+/// One reading of a resume the candidate's record holds.
+#[derive(ToSchema)]
+pub struct ExportResumeParse {
+    /// `pending`, `awaiting_consent`, `succeeded`, or `failed`.
+    pub status: String,
+    #[schema(format = "date")]
+    pub received_on: String,
+    /// Null without the active consent it was read under.
+    #[schema(required = true)]
+    pub profile: Option<ParsedProfile>,
+    pub warnings: Vec<ResumeWarning>,
+    pub hidden_text_removed: u32,
 }
 
 /// One screening session. An unverified recipient's entry has no `ai_review`, `questions`, or
@@ -125,7 +166,7 @@ pub struct ExportAnswer {
 
 #[derive(ToSchema)]
 pub struct ExportOmission {
-    /// `application_submissions`.
+    /// `application_submissions`, `resume_parses` or `ai_audit_entries`.
     pub section: String,
     pub count: u64,
     /// `confirmed_under_previous_address`.
@@ -273,8 +314,9 @@ pub struct ExportFile {
     pub url: String,
     #[schema(format = "date-time")]
     pub expires_at: String,
-    #[schema(format = "date-time")]
-    pub submission_confirmed_at: String,
+    /// Null for a file no application submission sent.
+    #[schema(required = true, format = "date-time")]
+    pub submission_confirmed_at: Option<String>,
 }
 
 pub(crate) fn attachment(document: Value) -> impl IntoResponse {

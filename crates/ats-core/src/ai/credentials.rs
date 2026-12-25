@@ -34,6 +34,10 @@ pub struct ProviderConfig {
     pub api_key: Secret<String>,
     /// The model for embeddings; `None` when the organization has none.
     pub embedding_model: Option<String>,
+    /// Changes whenever the stored account binding (key or endpoint) changes, so embeddings of
+    /// one account are never compared with another's. No secret and no account identifier.
+    /// `None` for a configuration the environment provides.
+    pub account_generation: Option<uuid::Uuid>,
 }
 
 impl ProviderConfig {
@@ -99,6 +103,7 @@ impl EnvCredentialResolver {
                 model,
                 api_key: Secret::new(api_key.trim().to_owned()),
                 embedding_model,
+                account_generation: None,
             }),
         })
     }
@@ -307,6 +312,7 @@ mod tests {
             model: model.to_owned(),
             api_key: Secret::default(),
             embedding_model: None,
+            account_generation: None,
         };
         let org = Uuid::new_v4();
         let resolver = StaticCredentialResolver::new(config("default"))

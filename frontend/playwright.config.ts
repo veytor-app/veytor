@@ -5,6 +5,9 @@ import type { AppOptions } from "./e2e/support/app-test";
 import { boardWriterOrigin, e2ePorts, enterpriseAppOrigin } from "./e2e/support/editions";
 import { phoneDirectory } from "./e2e/support/phone-launch";
 import { e2eTarget, REMOTE_TAG, REMOTE_VARIABLES } from "./e2e/support/target";
+import { mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const target = e2eTarget();
 
@@ -44,6 +47,10 @@ function apiEnvironment(
   smtpPort: string,
   { fakeLlm = false, privateIssuers = false } = {},
 ): Record<string, string> {
+  phoneDirectory(edition);
+  const objects = join(tmpdir(), `veytor-${process.env.VEYTOR_E2E_RUN_ID}-objects`);
+  // The local object store's readiness probe needs its directory to exist.
+  mkdirSync(objects, { recursive: true });
   return {
     VEYTOR_LISTEN_ADDR: `127.0.0.1:${listenPort}`,
     // One origin (ADR 0003 §3): the browser talks to the API through the static server, so
@@ -70,6 +77,7 @@ function apiEnvironment(
     // A fixed test-only cursor key (32 bytes of 0x11, base64url), shared by all API
     // servers so a cursor sealed by one opens on the other (ADR 0009 §5).
     PIPELINE_CURSOR_KEY: process.env.PIPELINE_CURSOR_KEY ?? Buffer.alloc(32, 0x11).toString("base64url"),
+    OFFER_LINK_KEY: process.env.OFFER_LINK_KEY ?? Buffer.alloc(32, 0x22).toString("base64url"),
     // A fixed test-only key (version 1, 32 bytes of 0x5a), so the AI provider settings can store
     // a BYOK key (spec §7.9). It encrypts only the E2E test database's made-up keys.
     SECRETS_ENCRYPTION_KEYS: `1:${Buffer.alloc(32, 0x5a).toString("base64")}`,
@@ -79,6 +87,11 @@ function apiEnvironment(
     // without one is "not configured".
     // The SSO scenarios' identity provider is a loopback `http` server (spec §9.2.5, P15), which
     // only the Enterprise API reaches.
+    // Fast Apply stores the resume (career site spec §7.6). Every API server of a run reads and
+    // writes one local directory, so no object storage service is needed.
+    STORAGE_BACKEND: "local",
+    STORAGE_LOCAL_ROOT: objects,
+    STORAGE_SIGNING_KEY: Buffer.alloc(32, 0x3d).toString("base64"),
     ...(privateIssuers ? { SSO_ALLOW_PRIVATE_ISSUERS: "true" } : {}),
     ...(fakeLlm ? { LLM_PROVIDER: "fake", LLM_MODEL: "fake-model", LLM_CREDENTIALS_FALLBACK: "env" } : {}),
   };

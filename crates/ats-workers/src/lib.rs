@@ -7,9 +7,13 @@
 //! queue once a minute in case it missed a notification, and a scheduler loop per queue enqueues
 //! cron-scheduled tasks; Veytor adds no polling loop of its own.
 
+pub mod extraction;
 pub mod fast_apply_jobs;
+pub mod offers;
+pub mod resume_jobs;
 pub mod screening;
 pub mod stage_entry;
+pub mod talent_jobs;
 pub mod webhook_transport;
 pub mod webhooks;
 
@@ -234,6 +238,40 @@ pub async fn sweep_pipeline_events_job(
         .await?)
 }
 
+/// Queue name of the job that folds the board's stored stage counts (ADR 0008 §6).
+pub const PIPELINE_COUNTS_FOLD_JOB: &str = "pipeline.counts_fold";
+
+/// When [`PIPELINE_COUNTS_FOLD_JOB`] runs: every minute, in UTC.
+pub const PIPELINE_COUNTS_FOLD_SCHEDULE: &str = "0 * * * * *[UTC]";
+
+/// Input of [`PIPELINE_COUNTS_FOLD_JOB`]. It carries no data.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FoldPipelineCounts {}
+
+/// The [`PIPELINE_COUNTS_FOLD_JOB`] job: runs [`ats_core::pipeline::counts::fold`].
+pub type FoldPipelineCountsJob = Job<FoldPipelineCounts, ()>;
+
+/// Builds [`PIPELINE_COUNTS_FOLD_JOB`] on `pool`.
+pub async fn fold_pipeline_counts_job(pool: PgPool) -> Result<FoldPipelineCountsJob, WorkerError> {
+    let fold_pool = pool.clone();
+    Ok(Job::builder()
+        .step(move |_cx, FoldPipelineCounts {}| {
+            let pool = fold_pool.clone();
+            async move {
+                ats_core::pipeline::counts::fold(&pool).await.map_err(|_| {
+                    underway::task::Error::Retryable(
+                        "folding pipeline stage counts failed".to_owned(),
+                    )
+                })?;
+                To::done()
+            }
+        })
+        .name(PIPELINE_COUNTS_FOLD_JOB)
+        .pool(pool)
+        .build()
+        .await?)
+}
+
 /// What the workers need besides the pool.
 pub struct WorkerSettings {
     /// The identity digest keys, loaded and checked against the database by
@@ -261,7 +299,14 @@ pub struct WorkerSettings {
     /// Sends the queued confirmation emails of applications. `None` without an email provider
     /// and a public origin: then they stay queued until their links expire.
     pub confirmation_mail: Option<ConfirmationMail>,
+    /// Sends the queued emails of offers. `None` without an email provider and a public origin:
+    /// then they stay queued.
+    pub offer_mail: Option<ats_core::offers::delivery::Settings>,
     pub webhooks: Option<webhooks::WebhookWorkerSettings>,
+    /// The resume parse and purge jobs. `None` without an LLM gateway: their tasks stay queued.
+    pub resumes: Option<resume_jobs::ResumeSettings>,
+    /// The talent index jobs.
+    pub talent: talent_jobs::TalentSettings,
 }
 
 impl std::fmt::Debug for WorkerSettings {
@@ -288,7 +333,10 @@ impl WorkerSettings {
             stage_entry: None,
             screening: None,
             confirmation_mail: None,
+            offer_mail: None,
             webhooks: None,
+            resumes: None,
+            talent: talent_jobs::TalentSettings::default(),
             retention_sweep: retention_sweep_schedule(DEFAULT_RETENTION_SWEEP_SCHEDULE)
                 .expect("the default retention sweep schedule parses"),
         }
@@ -296,13 +344,20 @@ impl WorkerSettings {
 }
 
 /// The connections the started jobs hold while idle: two notification listeners per job's
-/// worker (up to 20 jobs), and an advisory lock and a listener per scheduler of a scheduled job (10).
-pub const IDLE_CONNECTIONS: u32 = 2 * 20 + 2 * 10;
+/// worker (up to 29 jobs), and an advisory lock and a listener per scheduler of a scheduled job (12).
+/// And the connection each running talent refresh holds, idle, while the provider answers.
+pub const IDLE_CONNECTIONS: u32 = 2 * 29 + 2 * 12 + talent_jobs::REFRESH_CONCURRENCY as u32;
 
 /// The size of the workers' own pool: the idle connections, and as many again as the API's
 /// default pool for the tasks that run.
 pub const POOL_CONNECTIONS: u32 =
     IDLE_CONNECTIONS + ats_core::config::DatabaseSettings::DEFAULT_MAX_CONNECTIONS;
+
+// A running resume task holds two connections of the workers' pool. Some stay for the other jobs.
+const _: () = assert!(
+    2 * (resume_jobs::PARSE_CONCURRENCY + resume_jobs::PURGE_CONCURRENCY)
+        < ats_core::config::DatabaseSettings::DEFAULT_MAX_CONNECTIONS as usize
+);
 
 /// The running workers, one per job.
 pub struct Workers {
@@ -315,11 +370,14 @@ pub struct Workers {
     delete_due_objects: DeleteDueObjectsJob,
     enqueue_due_deletions: EnqueueDueDeletionsJob,
     pipeline_events_sweep: SweepPipelineEventsJob,
+    pipeline_counts_fold: FoldPipelineCountsJob,
     deliver_notice: Option<privacy_jobs::DeliverNoticeJob>,
     stage_entry: Option<stage_entry::StageEntryJob>,
     screening: Option<screening::ScreeningJobs>,
     webhook_queue: webhooks::DispatchQueue,
+    resumes: Option<resume_jobs::ResumeWorkers>,
     handles: Vec<JobHandle>,
+    capped: Vec<resume_jobs::CappedWorker>,
 }
 
 impl std::fmt::Debug for Workers {
@@ -337,11 +395,14 @@ impl std::fmt::Debug for Workers {
                     DELETE_DUE_OBJECTS_JOB,
                     ENQUEUE_DUE_DELETIONS_JOB,
                     PIPELINE_EVENTS_SWEEP_JOB,
+                    PIPELINE_COUNTS_FOLD_JOB,
                     fast_apply_jobs::UPLOAD_SWEEP_JOB,
                     fast_apply_jobs::CONFIRMATION_EMAIL_JOB,
+                    ats_core::queue::PARSE_RESUME_QUEUE,
+                    ats_core::queue::PURGE_AI_DERIVED_QUEUE,
                 ],
             )
-            .field("running", &self.handles.len())
+            .field("running", &(self.handles.len() + self.capped.len()))
             .finish()
     }
 }
@@ -404,12 +465,20 @@ impl Workers {
         pipeline_events_sweep
             .schedule(&every_minute, &SweepPipelineEvents {})
             .await?;
+        let pipeline_counts_fold = fold_pipeline_counts_job(pool.clone()).await?;
+        let fold_schedule: ZonedSchedule = PIPELINE_COUNTS_FOLD_SCHEDULE
+            .parse()
+            .map_err(|_| WorkerError::Schedule)?;
+        pipeline_counts_fold
+            .schedule(&fold_schedule, &FoldPipelineCounts {})
+            .await?;
         let delete_objects =
             privacy_jobs::delete_objects_job(pool.clone(), settings.storage.clone()).await?;
         let upload_sweep = settings
             .storage
             .clone()
             .map(|store| (store, settings.clock.clone()));
+        let resume_store = (settings.storage.clone(), settings.clock.clone());
         let delete_due_objects = privacy_jobs::delete_due_objects_job(
             pool.clone(),
             settings.storage,
@@ -467,12 +536,45 @@ impl Workers {
             }
             None => None,
         };
+        let digest_keys = settings.digest_keys.clone();
         let screening = match settings.screening {
-            Some(settings) => {
-                Some(screening::ScreeningJobs::build(workers_pool.clone(), settings).await?)
+            Some(settings) => Some(
+                screening::ScreeningJobs::build(workers_pool.clone(), settings, digest_keys)
+                    .await?,
+            ),
+            None => None,
+        };
+        let resumes = match settings.resumes {
+            Some(resumes) => {
+                let keys = settings.digest_keys.clone();
+                let (store, clock) = resume_store;
+                let jobs_pool = workers_pool.clone();
+                Some(
+                    resume_jobs::ResumeWorkers::build(workers_pool.clone(), move |queue| {
+                        ats_core::resumes::job::ResumeJobs {
+                            pool: jobs_pool,
+                            keys,
+                            gateway: resumes.gateway,
+                            store,
+                            extractor: resumes.extractor,
+                            queue,
+                            clock,
+                            lock_timeout: resumes.lock_timeout,
+                        }
+                    })
+                    .await?,
+                )
             }
             None => None,
         };
+        let talent = talent_jobs::TalentWorkers::build(
+            workers_pool.clone(),
+            settings.digest_keys.clone(),
+            settings.clock.clone(),
+            settings.talent,
+        )
+        .await?;
+        talent.start_backfills().await;
         let upload_sweep = match upload_sweep {
             Some((store, clock)) => {
                 Some(fast_apply_jobs::start_upload_sweep(pool.clone(), store, clock).await?)
@@ -483,6 +585,10 @@ impl Workers {
             Some(mail) => {
                 Some(fast_apply_jobs::start_confirmation_email(pool.clone(), mail).await?)
             }
+            None => None,
+        };
+        let offer_email = match settings.offer_mail {
+            Some(mail) => Some(offers::start(pool.clone(), mail).await?),
             None => None,
         };
         let webhook_queue = webhooks::DispatchQueue::build(pool.clone()).await?;
@@ -502,12 +608,14 @@ impl Workers {
             delete_due_objects.start(),
             enqueue_due_deletions.start(),
             pipeline_events_sweep.start(),
+            pipeline_counts_fold.start(),
         ];
         if let Some(job) = &deliver_notice {
             handles.push(job.start());
         }
         handles.extend(upload_sweep);
         handles.extend(confirmation_email);
+        handles.extend(offer_email);
         let stage_entry = stage_entry.map(|(queue, recovery)| {
             handles.push(queue.start());
             handles.push(recovery);
@@ -517,6 +625,13 @@ impl Workers {
             handles.extend(jobs.start());
         }
         handles.extend(webhook_handles.into_iter().flatten());
+        let (talent_workers, talent_sweep) = talent.start();
+        handles.push(talent_sweep);
+        let capped = resumes
+            .iter()
+            .flat_map(resume_jobs::ResumeWorkers::start)
+            .chain(talent_workers)
+            .collect();
         Ok(Self {
             pool: workers_pool,
             noop,
@@ -527,11 +642,14 @@ impl Workers {
             delete_due_objects,
             enqueue_due_deletions,
             pipeline_events_sweep,
+            pipeline_counts_fold,
             deliver_notice,
             stage_entry,
             screening,
             webhook_queue,
+            resumes,
             handles,
+            capped,
         })
     }
 
@@ -565,6 +683,11 @@ impl Workers {
         &self.pipeline_events_sweep
     }
 
+    /// The [`PIPELINE_COUNTS_FOLD_JOB`] job, for enqueueing a run outside its schedule.
+    pub fn pipeline_counts_fold(&self) -> &FoldPipelineCountsJob {
+        &self.pipeline_counts_fold
+    }
+
     /// The [`DELETE_DUE_OBJECTS_JOB`] job.
     pub fn delete_due_objects(&self) -> &DeleteDueObjectsJob {
         &self.delete_due_objects
@@ -588,6 +711,10 @@ impl Workers {
         self.screening.as_ref()
     }
 
+    pub fn resumes(&self) -> Option<&resume_jobs::ResumeWorkers> {
+        self.resumes.as_ref()
+    }
+
     /// The producer of delivery attempts.
     pub fn webhook_queue(&self) -> &webhooks::DispatchQueue {
         &self.webhook_queue
@@ -599,6 +726,11 @@ impl Workers {
         let mut first_error = None;
         for handle in self.handles {
             if let Err(err) = handle.shutdown().await {
+                first_error.get_or_insert(err);
+            }
+        }
+        for worker in self.capped {
+            if let Err(err) = worker.shutdown().await {
                 first_error.get_or_insert(err);
             }
         }

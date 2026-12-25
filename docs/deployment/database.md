@@ -109,53 +109,35 @@ REVOKE UPDATE, DELETE, TRUNCATE ON privacy_consents, audit_logs, ai_scoring_audi
 GRANT SELECT, INSERT ON privacy_consents, audit_logs, ai_scoring_audit_logs, stage_transitions TO talvoro_api;
 ```
 
-## The talent index role
+### Job queue grants (tenant-schema-only layout only)
 
-Talent pool search builds dedicated vector indexes on `talent_profile_embeddings`, and PostgreSQL
-lets only a table's owner create or drop its indexes (ADR 0012 section 2). A separate login role,
-`talvoro_index`, owns that one table. Its credential belongs to the index executor alone; the API
-and the workers never hold it. A single-role install (development, CI) does not create it.
+In the tenant-schema-only layout the API role runs the job workers, and the API and the workers
+read and write the job queue in the `underway` schema directly. Without these grants `serve` stops
+at startup with `permission denied for schema underway`. Queue inputs hold IDs only.
 
-An owner can also change its table's row-level security, policies, grants, and triggers, so an event
-trigger takes that back from this role. The trigger is what confines the role: create both in one
-step, or neither. **On a host that does not allow event triggers, do not create `talvoro_index` at
-all**: every search then uses the exact form, which is correct and slower.
+**Never run these statements for the protected layout.** There the serving logins have no direct
+queue access, only the fixed queue operations (see
+[Assessment signing registry and maintenance gate](#assessment-signing-registry-and-maintenance-gate)),
+and startup refuses a login that has it.
 
-Before the first `ats-api migrate` that includes the talent pool, run as a superuser, connected to
-the `veytor` database:
-
-```sql
-CREATE ROLE talvoro_index LOGIN PASSWORD 'change-me-as-well' NOSUPERUSER NOBYPASSRLS;
-GRANT talvoro_index TO talvoro_owner;
-CREATE FUNCTION talvoro_index_guard() RETURNS event_trigger
-    LANGUAGE plpgsql
-    AS $$
-BEGIN
-    IF session_user = 'talvoro_index' AND tg_tag NOT IN ('CREATE INDEX', 'DROP INDEX') THEN
-        RAISE EXCEPTION 'talvoro_index may only create and drop indexes' USING ERRCODE = '42501';
-    END IF;
-END
-$$;
-CREATE EVENT TRIGGER talvoro_index_guard ON ddl_command_start
-    EXECUTE FUNCTION talvoro_index_guard();
-```
-
-The migration then hands the table over and revokes `TRUNCATE` from its new owner. **A role created
-after that migration ran** takes nothing over by itself. Create it as above, then run these once, as
-`talvoro_owner`, connected to the `veytor` database:
-
-<!-- talent-index-adoption -->
+After the migrations, and again after any upgrade, run these statements as `talvoro_owner`, with
+the public schema's statements above. They are idempotent.
 
 ```sql
-GRANT CREATE ON SCHEMA public TO talvoro_index;
-GRANT SELECT, UPDATE, DELETE ON talent_hnsw_indexes TO talvoro_index;
-ALTER TABLE talent_profile_embeddings OWNER TO talvoro_index;
-REVOKE TRUNCATE ON talent_profile_embeddings FROM talvoro_index;
+GRANT USAGE ON SCHEMA underway TO talvoro_api;
+GRANT SELECT, INSERT, UPDATE ON underway.task, underway.task_attempt, underway.task_schedule
+    TO talvoro_api;
+GRANT INSERT ON underway.task_queue TO talvoro_api;
 ```
 
-Even with the event trigger, the role can read, change, and delete the embeddings of every
-organization by setting `talvoro.system_access`, and it can read, update, and delete every
-organization's rows of `talent_hnsw_indexes` the same way. It has no privilege on any other table.
+The API role gets no `CREATE` on the schema, owns nothing in it, and gets nothing on the queue's
+migration ledger, `underway._sqlx_migrations`.
+
+**Upgrading an installation that already uses the two roles.** Run the statements above once as
+`talvoro_owner`, then restart the API. No migration or data change is needed. If you granted the
+API role more on `underway` to get it to start, revoke that first:
+`REVOKE ALL ON SCHEMA underway FROM talvoro_api` and
+`REVOKE ALL ON ALL TABLES IN SCHEMA underway FROM talvoro_api`.
 
 The pipeline migration backfills default stages while the application fleet is stopped.
 It also builds `candidates_search_idx` within its transaction, which blocks writes to
@@ -165,6 +147,21 @@ and SQL functions using the definitions in the pipeline migration, then run its 
 index is valid before starting the migration. Run `REINDEX INDEX candidates_search_idx` after
 updates to `unaccent.rules`, PostgreSQL major upgrades, operating system locale or C library
 updates, and any change to the database's `LC_CTYPE`.
+
+The first migration run of a version that adds the job queue index
+`underway.veytor_task_live_idx` builds it, which blocks writes to `underway.task`, and so the
+queuing and processing of jobs, until the build ends. On a large existing installation, create it
+before the upgrade, as the owner of the queue tables:
+
+```sql
+CREATE INDEX CONCURRENTLY IF NOT EXISTS veytor_task_live_idx
+  ON underway.task (task_queue_name, priority DESC, created_at, id)
+  WHERE state IN ('pending', 'in_progress');
+```
+
+Check that the index is valid before you upgrade. The migration skips an index of this name even if
+it is invalid, so drop an invalid one with `DROP INDEX CONCURRENTLY underway.veytor_task_live_idx`
+and create it again.
 
 The migration login owns the Underway schema, tables, migration ledger, and
 queue routines. In the protected layout, the installer provisions fixed queue
@@ -2113,6 +2110,68 @@ above in the same startup and deployment validation. To enable the runner on
 a single-role installation, first configure
 separate runtime, registry owner, and maintenance roles.
 
+## The talent index role
+
+Talent pool search builds dedicated vector indexes on `talent_profile_embeddings`, and PostgreSQL
+lets only a table's owner create or drop its indexes (ADR 0012 section 2). A separate login role,
+`talvoro_index`, owns that one table. Its credential belongs to the index executor alone; the API
+and the workers never hold it. A single-role install (development, CI) does not create it.
+
+An owner can also change its table's row-level security, policies, grants, and triggers, so an event
+trigger takes that back from this role. The trigger is what confines the role: create both in one
+step, or neither. **On a host that does not allow event triggers, do not create `talvoro_index` at
+all**: every search then uses the exact form, which is correct and slower.
+
+The talent pool needs pgvector 0.8.0 or later, and its migration refuses an older one. After you
+install a newer pgvector package, the database keeps the old version of the extension until a
+superuser runs this in it:
+
+```sql
+ALTER EXTENSION vector UPDATE;
+```
+
+Before the first `ats-api migrate` that includes the talent pool, run as a superuser, connected to
+the `veytor` database:
+
+```sql
+CREATE ROLE talvoro_index LOGIN PASSWORD 'change-me-as-well' NOSUPERUSER NOBYPASSRLS;
+GRANT talvoro_index TO talvoro_owner;
+CREATE FUNCTION talvoro_index_guard() RETURNS event_trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF session_user = 'talvoro_index' AND tg_tag NOT IN ('CREATE INDEX', 'DROP INDEX') THEN
+        RAISE EXCEPTION 'talvoro_index may only create and drop indexes' USING ERRCODE = '42501';
+    END IF;
+END
+$$;
+CREATE EVENT TRIGGER talvoro_index_guard ON ddl_command_start
+    EXECUTE FUNCTION talvoro_index_guard();
+```
+
+Roles belong to the whole PostgreSQL cluster, but event triggers belong to one database. Once
+`talvoro_index` exists, migrating a second database in the same cluster gives the role that
+database's embeddings table too. Before you migrate it, create the function and the event trigger
+there as well (the role and its grant already exist). Without them, nothing confines the role in
+that database.
+
+The migration then hands the table over and revokes `TRUNCATE` from its new owner. **A role created
+after that migration ran** takes nothing over by itself. Create it as above, then run these once, as
+`talvoro_owner`, connected to the `veytor` database:
+
+<!-- talent-index-adoption -->
+
+```sql
+GRANT CREATE ON SCHEMA public TO talvoro_index;
+GRANT SELECT, UPDATE, DELETE ON talent_hnsw_indexes TO talvoro_index;
+ALTER TABLE talent_profile_embeddings OWNER TO talvoro_index;
+REVOKE TRUNCATE ON talent_profile_embeddings FROM talvoro_index;
+```
+
+Even with the event trigger, the role can read, change, and delete the embeddings of every
+organization by setting `talvoro.system_access`, and it can read, update, and delete every
+organization's rows of `talent_hnsw_indexes` the same way. It has no privilege on any other table.
+
 ## Portal credential migration cutover
 
 When upgrading across [`20261219000000_portal_credential_email.sql`](../../migrations/20261219000000_portal_credential_email.sql),
@@ -2191,20 +2250,62 @@ short transactions, never while the lock is held (ADR 0007). Three rules follow 
 
 ## Connections
 
-One API process opens two connection pools with the same `DATABASE_URL`: the API's own, of
-`VEYTOR_DB_MAX_CONNECTIONS` (default 10), and the job workers', of 30. The workers hold 20 of
-theirs while idle (two notification listeners for each of the 7 jobs, and an advisory lock and a
-listener for each of the 3 scheduled jobs' schedulers), and use the other 10 for the jobs that
-run, so they have their own pool and never take a connection the API's requests need. The
-workers' pool does not follow `VEYTOR_DB_MAX_CONNECTIONS`.
+One API process opens three connection pools with the same `DATABASE_URL`:
 
-One API process therefore opens up to `VEYTOR_DB_MAX_CONNECTIONS` + 30 connections: 40 with the
+- the API's own, of `VEYTOR_DB_MAX_CONNECTIONS` (default 10);
+- the job workers', of 70;
+- one connection that polls for the live pipeline boards.
+
+The workers' pool keeps up to 60 connections while idle: two notification listeners for each job
+worker (up to 20 workers), and an advisory lock and a listener for each scheduler of a scheduled
+job (up to 10 schedulers). The other 10 serve the jobs that run. The workers have their
+own pool, so they never take a connection that the API's requests need, and its size does not
+follow `VEYTOR_DB_MAX_CONNECTIONS`.
+
+One API process therefore opens up to `VEYTOR_DB_MAX_CONNECTIONS` + 71 connections: 81 with the
 default. Size the server's `max_connections` for that per API process, counting the old and the
 new processes together during a rolling deploy, plus your other clients (the owner role that
 migrates, backups, monitoring), plus the connections the server reserves for superusers
 (`superuser_reserved_connections`, 3 by default). For example, two API processes with the
-default pool, deployed one at a time, need 3 × 40 = 120 connections, plus the other clients,
-plus 3.
+default pool, deployed one at a time, need 3 × 81 = 243 connections, plus the other clients,
+plus 3. That is more than PostgreSQL's usual `max_connections` of 100.
+
+## Stored stage counts of the pipeline board
+
+The board reads the number of applications of each stage from
+`pipeline_stage_count_entries`, not from `applications`. Triggers on `applications` write each
+change in the transaction that makes it, and a job of the workers folds a job's rows into one per
+stage every minute. While the workers are stopped the counts stay exact and only the board gets
+slower.
+
+A **data-only restore** that runs with triggers enabled counts every application twice: the
+restored rows of the table, and the rows the triggers write while `applications` is loaded. Run
+the rebuild below after such a restore, and whenever a stored count differs from a recount. A
+full restore of schema and data needs nothing, because it creates the triggers after the data.
+
+### Rebuild the counts
+
+Run this as the role that owns the tables, or as the API role. It blocks writes to
+`applications` and folds until it commits; reads go on. It is one transaction, and it may be run
+again.
+
+<!-- rebuild-stage-counts -->
+
+```sql
+BEGIN ISOLATION LEVEL READ COMMITTED;
+SELECT set_config('talvoro.system_access', 'on', true);
+-- Writers of applications first, the order in which they lock the two tables. The second lock
+-- keeps a running fold from adding a row that the delete below would not see.
+LOCK TABLE applications IN SHARE ROW EXCLUSIVE MODE;
+LOCK TABLE pipeline_stage_count_entries IN SHARE ROW EXCLUSIVE MODE;
+DELETE FROM pipeline_stage_count_entries;
+INSERT INTO pipeline_stage_count_entries
+    (organization_id, business_unit_id, job_id, stage_id, delta, folded)
+SELECT organization_id, business_unit_id, job_id, current_stage_id, count(*), true
+FROM applications
+GROUP BY organization_id, business_unit_id, job_id, current_stage_id;
+COMMIT;
+```
 
 ## Checking an install
 

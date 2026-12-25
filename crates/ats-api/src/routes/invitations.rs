@@ -23,7 +23,9 @@ use ats_core::auth::link_token::LinkToken;
 use ats_core::auth::permissions::{BusinessUnitRole, OrgPermission};
 use ats_core::auth::team::{self, Standing};
 use ats_core::auth::validate;
+use ats_core::country_packs::NoticeLocale;
 use ats_core::email::{EmailError, EmailSender, OutboundEmail};
+use ats_core::extensions::license::EnterpriseModule;
 use ats_core::ids::{BusinessUnitId, InvitationId};
 use ats_core::repo;
 use ats_core::repo::invitations::{Invitation, NewInvitation};
@@ -45,6 +47,7 @@ use crate::emails;
 use crate::error::{ApiError, ApiJson, FieldError, ProblemDetails};
 use crate::request_id::RequestId;
 use crate::routes::auth::{OrgRoleName, load_me, trace_id};
+use crate::routes::countries::NoticeLocaleName;
 use crate::routes::roles::{org_role, org_role_name};
 use crate::routes::team::{
     MembershipBody, OVERLAP, actor_fields, caller_error, check_membership_list,
@@ -108,12 +111,28 @@ pub struct CreateInvitation {
     #[serde(default)]
     #[schema(max_items = 100)]
     pub memberships: Vec<MembershipBody>,
+    /// The language of the invitation email: the one of the interface that sends the request.
+    /// Default `en-US`.
+    #[serde(default)]
+    #[schema(value_type = Option<NoticeLocaleName>)]
+    pub locale: Option<NoticeLocale>,
 }
 
 impl std::fmt::Debug for CreateInvitation {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("CreateInvitation([REDACTED])")
     }
+}
+
+/// How to resend an invitation. The whole body is optional.
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ResendInvitation {
+    /// The language of the invitation email: the one of the interface that sends the request.
+    /// Default `en-US`, whatever the language of the earlier emails.
+    #[serde(default)]
+    #[schema(value_type = Option<NoticeLocaleName>)]
+    pub locale: Option<NoticeLocale>,
 }
 
 /// An invitation token, from the link's fragment.
@@ -271,6 +290,7 @@ struct Prepared {
     expires_at: Timestamp,
     organization_name: String,
     inviter_name: Option<String>,
+    locale: NoticeLocale,
 }
 
 async fn guarded(state: &AppState, ctx: &AuthContext) -> Result<(TenantTx, Standing), ApiError> {
@@ -284,17 +304,22 @@ async fn guarded(state: &AppState, ctx: &AuthContext) -> Result<(TenantTx, Stand
     Ok((tx, standing))
 }
 
+/// Whether the caller's organization may grant `client_reviewer`.
+fn white_label(ctx: &AuthContext) -> bool {
+    ctx.enterprise_module(EnterpriseModule::WhiteLabelRpo)
+}
+
 /// Every guard of a creation or a replacement. In the first transaction (`observed` is `None`)
 /// the units come before the permissions, as everywhere (`routes/team.rs`); in the second, the
 /// checks that depend only on the caller come first, then the comparison with the observed state,
 /// so a caller who lost a permission never learns that someone else changed the address
 /// (ADR 0007 §2 step 3).
 async fn create_guards(
-    state: &AppState,
     tx: &mut TenantTx,
     standing: &Standing,
     request: &CreateInvitation,
     observed: Option<Observed>,
+    white_label_rpo: bool,
 ) -> Result<
     (
         String,
@@ -334,7 +359,7 @@ async fn create_guards(
         Some(resolved) => resolved,
         None => resolve_memberships(tx, &request.memberships).await?,
     };
-    resolved.check_edition(state.extensions.edition)?;
+    resolved.check_license(white_label_rpo, &BTreeMap::new())?;
     let mut errors = Vec::new();
     let email = email
         .map_err(|reason| {
@@ -347,7 +372,7 @@ async fn create_guards(
         })
         .ok();
     let memberships = resolved
-        .validate(role, state.extensions.edition, "/memberships")
+        .validate(role, "/memberships")
         .map_err(|issues| errors.extend(issues))
         .ok();
     let (Some(email), Some(memberships)) = (email, memberships) else {
@@ -383,7 +408,7 @@ async fn create(
     let prepared = {
         let (mut tx, standing) = guarded(state, ctx).await?;
         let (email, _memberships, newest) =
-            create_guards(state, &mut tx, &standing, &request, None).await?;
+            create_guards(&mut tx, &standing, &request, None, white_label(ctx)).await?;
         mail_setup(state)?;
         let organization = repo::organizations::current(&mut tx)
             .await?
@@ -398,6 +423,7 @@ async fn create(
             expires_at: invitations::expiry(sent_at),
             organization_name: organization.name,
             inviter_name,
+            locale: request.locale.unwrap_or(NoticeLocale::EnUs),
         };
         tx.commit()
             .await
@@ -411,8 +437,14 @@ async fn create(
 
     // Step 3: write, after the caller and every guard are checked again.
     let (mut tx, standing) = guarded(state, ctx).await?;
-    let (email, memberships, newest) =
-        create_guards(state, &mut tx, &standing, &request, Some(prepared.observed)).await?;
+    let (email, memberships, newest) = create_guards(
+        &mut tx,
+        &standing,
+        &request,
+        Some(prepared.observed),
+        white_label(ctx),
+    )
+    .await?;
     let replaced = match newest.as_ref().filter(|invitation| invitation.is_pending()) {
         Some(pending) => {
             if !repo::invitations::revoke_observed(
@@ -479,6 +511,7 @@ async fn deliver(state: &AppState, prepared: &Prepared, token: &LinkToken) -> Re
         sent_at: prepared.sent_at,
         expires_at: prepared.expires_at,
         issuance_id: Uuid::new_v4(),
+        locale: prepared.locale,
     })
     .map_err(emails::send_error)?;
     send(sender, state.email_send_deadline, email).await
@@ -497,6 +530,7 @@ async fn resend(
     state: &AppState,
     ctx: &AuthContext,
     raw_id: &str,
+    locale: NoticeLocale,
     trace_id: &str,
 ) -> Result<Json<InvitationBody>, ApiError> {
     path_id(raw_id)?;
@@ -522,6 +556,7 @@ async fn resend(
             expires_at: invitations::expiry(sent_at),
             organization_name: organization.name,
             inviter_name,
+            locale,
         };
         tx.commit()
             .await
@@ -684,12 +719,14 @@ pub async fn list_invitations(
     tag = "team",
     operation_id = "resendInvitation",
     params(("invitation_id" = String, Path, format = "uuid", description = "The invitation's ID.")),
+    request_body = Option<ResendInvitation>,
     responses(
         (status = 200, description = "The invitation with its new expiry; the email was sent.", body = InvitationBody),
         (status = 401, description = "Unauthenticated: no session or API key, or it expired or ended.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "Forbidden: the role lacks `users.manage`, or `owners.manage` for an owner invitation; an API key on a pending `owner` or `admin` invitation; or CSRF Rejected: `Origin` is missing or not the public origin.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "Not Found: no pending invitation with this ID in the caller's organization.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 409, description = "Conflict: an overlapping request for the same invitation committed first, or a revocation committed during the send. Nothing changed.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Validation Failed: the body has an unknown field, or `locale` is not `en-US` or `pt-BR`.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 502, description = "Upstream Failed: the email service failed. The previous link still works.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 503, description = "Service Unavailable: email sending is not configured, or a lock wait timed out (`Retry-After` says when to retry). The previous link still works.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
@@ -699,8 +736,12 @@ pub async fn resend_invitation(
     request_id: Option<Extension<RequestId>>,
     caller: DeferredSession,
     Path(raw_id): Path<String>,
+    request: Option<ApiJson<ResendInvitation>>,
 ) -> Result<Json<InvitationBody>, ApiError> {
-    let result = resend(&state, &caller.0, &raw_id, trace_id(&request_id)).await;
+    let locale = request
+        .and_then(|ApiJson(request)| request.locale)
+        .unwrap_or(NoticeLocale::EnUs);
+    let result = resend(&state, &caller.0, &raw_id, locale, trace_id(&request_id)).await;
     if credential_accepted(&result) {
         caller.record_accepted(&state).await;
     }
@@ -816,7 +857,7 @@ pub async fn accept_invitation(
         &state.pool,
         state.passwords.clone(),
         &state.auth.sessions,
-        state.extensions.edition,
+        state.extensions.license.as_ref(),
         Acceptance {
             token,
             display_name: request.display_name,
@@ -873,17 +914,15 @@ pub async fn accept_invitation(
         trace_id,
         "security event"
     );
-    let ctx = {
-        let license = state.license_status(principal.organization_id());
-        AuthContext::for_session(
-            principal,
-            accepted.staff_principal,
-            state.pool.clone(),
-            license,
-        )
-        .await?
-    };
-    let me = load_me(&ctx, state.extensions.edition).await?;
+    // The status the grant was decided under: one instant for the commit and its `Me`.
+    let ctx = AuthContext::for_session(
+        principal,
+        accepted.staff_principal,
+        state.pool.clone(),
+        accepted.license,
+    )
+    .await?;
+    let me = load_me(&ctx).await?;
     let mut response = Json(me).into_response();
     let headers = response.headers_mut();
     headers.insert(SET_COOKIE, session_cookie(&accepted.token));

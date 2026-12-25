@@ -1,0 +1,140 @@
+import { infiniteQueryOptions, type QueryClient, queryOptions } from "@tanstack/react-query";
+
+import { apiClient } from "@/lib/api-client";
+import type { components } from "@/lib/api-types.gen";
+
+type Schema = components["schemas"];
+export type Offer = Schema["Offer"];
+export type OfferStatus = Schema["OfferStatus"];
+export type OfferFields = Schema["OfferFields"];
+
+export const OFFER_STATUSES = [
+  "draft",
+  "pending_approver",
+  "approved",
+  "sent_to_candidate",
+  "accepted",
+  "declined",
+  "withdrawn",
+] as const satisfies readonly OfferStatus[];
+
+/** An offer that still holds its opening; an application has at most one. */
+export function isLive(status: OfferStatus): boolean {
+  return status !== "declined" && status !== "withdrawn";
+}
+
+/** The offers page spans units: My approvals is open to an approver whatever the active unit. */
+export const OFFERS_PAGE_ACCESS = { unit: "offers.read", orAnyUnit: "offers.approve" } as const;
+
+export const OFFERS_QUERY_KEY = ["offers"] as const;
+
+export function applicationOffersQuery(unit: string, application: string) {
+  return queryOptions({
+    queryKey: [...OFFERS_QUERY_KEY, unit, "application", application],
+    queryFn: ({ signal }) =>
+      apiClient.GET("/v1/business-units/{business_unit_id}/applications/{application_id}/offers", {
+        params: { path: { business_unit_id: unit, application_id: application } },
+        signal,
+      }),
+  });
+}
+
+export function unitOffersQuery(unit: string, status: OfferStatus | undefined) {
+  return infiniteQueryOptions({
+    queryKey: [...OFFERS_QUERY_KEY, unit, "list", status ?? "all"],
+    initialPageParam: null as string | null,
+    queryFn: ({ signal, pageParam }) =>
+      apiClient.GET("/v1/business-units/{business_unit_id}/offers", {
+        params: {
+          path: { business_unit_id: unit },
+          query: { ...(status ? { status } : {}), ...(pageParam ? { cursor: pageParam } : {}) },
+        },
+        signal,
+      }),
+    getNextPageParam: (page) => page.next_cursor ?? undefined,
+  });
+}
+
+/** Offers of every unit that wait for the signed-in user's decision. */
+export function myApprovalsQuery(user: string) {
+  return infiniteQueryOptions({
+    queryKey: [...OFFERS_QUERY_KEY, "mine", user],
+    initialPageParam: null as string | null,
+    queryFn: ({ signal, pageParam }) =>
+      apiClient.GET("/v1/me/offer-approvals", {
+        params: { query: pageParam ? { cursor: pageParam } : {} },
+        signal,
+      }),
+    getNextPageParam: (page) => page.next_cursor ?? undefined,
+  });
+}
+
+export function membersQuery(unit: string) {
+  return queryOptions({
+    queryKey: [...OFFERS_QUERY_KEY, unit, "members"],
+    queryFn: ({ signal }) =>
+      apiClient.GET("/v1/business-units/{business_unit_id}/members", {
+        params: { path: { business_unit_id: unit } },
+        signal,
+      }),
+  });
+}
+
+/** Organization roles with every unit, and hiring managers, hold `offers.approve` (spec §7.1). */
+export function mayApproveOffers(member: Pick<Schema["MemberBody"], "access">): boolean {
+  return member.access === "organization" || member.access === "hiring_manager";
+}
+
+export function createOffer(unit: string, application: string, opening: string) {
+  return apiClient.POST("/v1/business-units/{business_unit_id}/applications/{application_id}/offers", {
+    params: { path: { business_unit_id: unit, application_id: application } },
+    body: { job_opening_id: opening },
+  });
+}
+
+export function updateOffer(unit: string, offer: string, body: OfferFields) {
+  return apiClient.PATCH("/v1/business-units/{business_unit_id}/offers/{offer_id}", {
+    params: { path: { business_unit_id: unit, offer_id: offer } },
+    body,
+  });
+}
+
+export type OfferAction =
+  | { action: "submit" | "recall" | "reopen" | "withdraw" | "send" | "resend" | "share" }
+  | { action: "approve"; recipientTag: string }
+  | { action: "reject"; comment: string };
+
+export function runOfferAction(
+  unit: string,
+  offer: Offer,
+  request: OfferAction,
+): Promise<Offer | Schema["SharedOffer"]> {
+  const params = { path: { business_unit_id: unit, offer_id: offer.id } };
+  switch (request.action) {
+    case "approve":
+      return apiClient.POST("/v1/business-units/{business_unit_id}/offers/{offer_id}/approve", {
+        params,
+        body: { revision: offer.revision, recipient_tag: request.recipientTag },
+      });
+    case "reject":
+      return apiClient.POST("/v1/business-units/{business_unit_id}/offers/{offer_id}/reject", {
+        params,
+        body: { revision: offer.revision, comment: request.comment },
+      });
+    case "send":
+    case "resend":
+      return apiClient.POST(`/v1/business-units/{business_unit_id}/offers/{offer_id}/${request.action}`, {
+        params,
+        body: {},
+      });
+    case "share":
+      // The plain share only: it never names a `contact` (spec §7.6, no phone-bound dispatch in v1).
+      return apiClient.POST("/v1/business-units/{business_unit_id}/offers/{offer_id}/share", { params, body: {} });
+    default:
+      return apiClient.POST(`/v1/business-units/{business_unit_id}/offers/{offer_id}/${request.action}`, { params });
+  }
+}
+
+export function refreshOffers(client: QueryClient) {
+  return client.invalidateQueries({ queryKey: OFFERS_QUERY_KEY });
+}

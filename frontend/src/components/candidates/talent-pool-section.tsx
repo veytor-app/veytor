@@ -18,7 +18,6 @@ import { minorToInput, parseAmount } from "@/lib/jobs/money";
 import { currencyExponent } from "@/lib/jobs/reference-data";
 import {
   type JobPreferences,
-  jobPreferencesOf,
   missingTalentConsents,
   resumeParsesQueryOptions,
   saveJobPreferences,
@@ -31,7 +30,8 @@ import {
 export function TalentPoolSection({ unit, candidate }: { unit: MeBusinessUnit; candidate: Candidate }) {
   const { t } = useTranslation();
   const me = useMe();
-  const preferences = jobPreferencesOf(candidate);
+  // `null` when masked for the caller; nothing on file is an object with a `null` pay.
+  const preferences = candidate.job_preferences;
   const editable = hasUnitPermission(me, unit.id, "candidates.manage") && candidate.masked_fields.length === 0;
 
   return (

@@ -51,6 +51,7 @@ fn gateway(
         model: "fake-model".to_owned(),
         api_key: Secret::default(),
         embedding_model: Some("fake-embed".to_owned()),
+        account_generation: None,
     };
     let gateway = LlmGateway::new(
         settings,
@@ -623,6 +624,8 @@ async fn no_migration_adds_another_vector_column_or_stores_provider_keys() {
     let default_stage_key = "pipeline_stages.default_key";
     // The notice outbox's key kind is restricted to a contact channel.
     let notice_key_kind = "key_notice_outcomes.key_kind";
+    // Names one outbound AI call of a parse, so its outcome is written once.
+    let call_attempt_key = "ai_call_finalizations.call_attempt_key";
     let allowed_notice_kinds: String = sqlx::query_scalar(
         "SELECT pg_get_constraintdef(oid) FROM pg_constraint
          WHERE conrelid = 'key_notice_outcomes'::regclass
@@ -644,6 +647,7 @@ async fn no_migration_adds_another_vector_column_or_stores_provider_keys() {
                 && column.as_str() != public_key_id
                 && column.as_str() != default_stage_key
                 && column.as_str() != notice_key_kind
+                && column.as_str() != call_attempt_key
         })
         .collect();
     assert!(key_columns.is_empty(), "{key_columns:?}");

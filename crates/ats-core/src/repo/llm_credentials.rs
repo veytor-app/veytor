@@ -23,6 +23,8 @@ pub struct StoredLlmCredentials {
     pub api_key_ciphertext: Option<Vec<u8>>,
     pub updated_at: Timestamp,
     pub updated_by: UserId,
+    /// Rotated when the key or the endpoint changes.
+    pub account_generation: uuid::Uuid,
 }
 
 impl std::fmt::Debug for StoredLlmCredentials {
@@ -35,6 +37,7 @@ impl std::fmt::Debug for StoredLlmCredentials {
             .field("api_key_set", &self.api_key_ciphertext.is_some())
             .field("updated_at", &self.updated_at)
             .field("updated_by", &self.updated_by)
+            .field("account_generation", &self.account_generation)
             .finish()
     }
 }
@@ -62,9 +65,26 @@ pub struct NewLlmCredentials {
 
 const GET: &str = "\
 SELECT provider, base_url, model, embedding_model, api_key_ciphertext,
-    (extract(epoch FROM updated_at) * 1000000)::bigint AS updated_at, updated_by
+    (extract(epoch FROM updated_at) * 1000000)::bigint AS updated_at, updated_by,
+    account_generation
 FROM llm_credentials
 WHERE /*tenant*/organization_id = $1";
+
+const GET_FOR_SHARE: &str = "\
+SELECT provider, base_url, model, embedding_model, api_key_ciphertext,
+    (extract(epoch FROM updated_at) * 1000000)::bigint AS updated_at, updated_by,
+    account_generation
+FROM llm_credentials
+WHERE /*tenant*/organization_id = $1
+FOR SHARE";
+
+/// The configuration fence (ADR 0012 section 1). A row lock cannot hold back the first save of an
+/// organization, which has no row yet, so writers and fenced readers also take an advisory lock.
+const FENCE_SHARED: &str = "\
+SELECT pg_advisory_xact_lock_shared(hashtextextended('llm_credentials:' || $1::text, 0))";
+
+const FENCE_EXCLUSIVE: &str = "\
+SELECT pg_advisory_xact_lock(hashtextextended('llm_credentials:' || $1::text, 0))";
 
 const UPSERT: &str = "\
 INSERT INTO llm_credentials AS c
@@ -79,17 +99,22 @@ ON CONFLICT (organization_id) DO UPDATE SET
     embedding_model = EXCLUDED.embedding_model,
     api_key_ciphertext = CASE WHEN $6 THEN EXCLUDED.api_key_ciphertext ELSE c.api_key_ciphertext END,
     updated_at = EXCLUDED.updated_at,
-    updated_by = EXCLUDED.updated_by
+    updated_by = EXCLUDED.updated_by,
+    account_generation = CASE
+        WHEN $6 OR c.provider IS DISTINCT FROM EXCLUDED.provider
+            OR c.base_url IS DISTINCT FROM EXCLUDED.base_url
+        THEN gen_random_uuid() ELSE c.account_generation END
 WHERE /*tenant*/c.organization_id = $1
 RETURNING provider, base_url, model, embedding_model, api_key_ciphertext,
-    (extract(epoch FROM updated_at) * 1000000)::bigint AS updated_at, updated_by";
+    (extract(epoch FROM updated_at) * 1000000)::bigint AS updated_at, updated_by,
+    account_generation";
 
 const DELETE: &str = "\
 DELETE FROM llm_credentials
 WHERE /*tenant*/organization_id = $1";
 
 /// Every query of this module, so a test can prove it ran each one (REL-01).
-pub const QUERIES: [&str; 3] = [GET, UPSERT, DELETE];
+pub const QUERIES: [&str; 4] = [GET, GET_FOR_SHARE, UPSERT, DELETE];
 
 fn stored(row: &PgRow) -> Result<StoredLlmCredentials, DbError> {
     let provider: String = row.try_get("provider")?;
@@ -103,6 +128,7 @@ fn stored(row: &PgRow) -> Result<StoredLlmCredentials, DbError> {
         api_key_ciphertext: row.try_get("api_key_ciphertext")?,
         updated_at: from_micros(row.try_get("updated_at")?),
         updated_by: UserId::from_uuid(row.try_get("updated_by")?),
+        account_generation: row.try_get("account_generation")?,
     })
 }
 
@@ -114,6 +140,29 @@ pub async fn get(tx: &mut TenantTx) -> Result<Option<StoredLlmCredentials>, DbEr
         .fetch_optional(tx.conn())
         .await?;
     row.as_ref().map(stored).transpose()
+}
+
+/// [`get`], holding back every change of the configuration until the transaction ends.
+pub async fn get_for_share(tx: &mut TenantTx) -> Result<Option<StoredLlmCredentials>, DbError> {
+    let organization_id = tx.organization_id();
+    sqlx::query(FENCE_SHARED)
+        .bind(organization_id.as_uuid())
+        .execute(tx.conn())
+        .await?;
+    let row = sqlx::query(&tenant_sql(GET_FOR_SHARE))
+        .bind(organization_id.as_uuid())
+        .fetch_optional(tx.conn())
+        .await?;
+    row.as_ref().map(stored).transpose()
+}
+
+async fn fence(tx: &mut TenantTx) -> Result<(), DbError> {
+    let organization_id = tx.organization_id();
+    sqlx::query(FENCE_EXCLUSIVE)
+        .bind(organization_id.as_uuid())
+        .execute(tx.conn())
+        .await?;
+    Ok(())
 }
 
 /// Stores the transaction's organization's configuration, replacing any previous one. Returns
@@ -130,6 +179,7 @@ pub async fn save(
         KeyChange::Replace(ciphertext) => (true, Some(ciphertext.as_slice())),
         KeyChange::Remove => (true, None),
     };
+    fence(tx).await?;
     let row = sqlx::query(&tenant_sql(UPSERT))
         .bind(organization_id.as_uuid())
         .bind(credentials.provider.as_str())
@@ -148,6 +198,7 @@ pub async fn save(
 /// Removes the transaction's organization's configuration. Returns whether one existed.
 pub async fn delete(tx: &mut TenantTx) -> Result<bool, DbError> {
     let organization_id = tx.organization_id();
+    fence(tx).await?;
     let result = sqlx::query(&tenant_sql(DELETE))
         .bind(organization_id.as_uuid())
         .execute(tx.conn())

@@ -439,6 +439,20 @@ async fn privacy_queries_filter_on_the_organization_the_unit_and_the_candidate()
     }
     tx.commit().await.unwrap();
 
+    // The multi-row append stays in the organization of the transaction. Rolled back.
+    let mut tx = open(w.a).await;
+    repo::audit_logs::append_all(&mut tx, &[audit_entry(w.a1, w.in_a1)])
+        .await
+        .unwrap();
+    assert_eq!(
+        repo::audit_logs::list(&mut tx, &AuditFilter::default(), None, 100)
+            .await
+            .unwrap()
+            .len(),
+        3
+    );
+    drop(tx);
+
     // The trail: the organization's rows only, also when filtered on another's subject.
     let mut tx = open(w.a).await;
     let all = repo::audit_logs::list(&mut tx, &AuditFilter::default(), None, 100)

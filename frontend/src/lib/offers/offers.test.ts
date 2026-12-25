@@ -1,0 +1,134 @@
+import { describe, expect, it } from "vitest";
+
+import { ApiError } from "@/lib/api-client";
+import ptBR from "@/locales/pt-BR.json";
+
+import { offerErrorKey } from "./errors";
+import { type OfferForm, offerBody, offerPatch } from "./form";
+import { letterBlocks, missingTerms, previewLetter } from "./letter";
+
+const form: OfferForm = {
+  job_opening_id: "opening",
+  contract_type: "clt",
+  start_date: "",
+  currency: "BRL",
+  base_salary_cents: "0,29",
+  sign_on_bonus_cents: "",
+  variable_pay_target_cents: "1000.5",
+  salary_period: "month",
+  additional_terms: "",
+  letter_body: "Hello",
+  approver_user_ids: [],
+  expires_in_days: "7",
+};
+
+describe("missingTerms", () => {
+  const offer = {
+    letter_body: "{{base_salary} and {additional_terms}",
+    sign_on_bonus_cents: 0,
+    variable_pay_target_cents: null,
+    additional_terms: "Laptop",
+  };
+
+  it("names each required or set term the letter does not show; escaped braces show nothing", () => {
+    expect(missingTerms(offer)).toEqual(["base_salary", "start_date", "sign_on_bonus"]);
+  });
+});
+
+describe("the opening field's name", () => {
+  it("is the word the options and errors use", () => {
+    expect(ptBR.offers.opening.numbered).toContain(ptBR.offers.fields.job_opening_id);
+  });
+});
+
+describe("offerBody", () => {
+  it("converts major units exactly and clears empty values", () => {
+    const result = offerBody(form);
+    expect(result).toEqual({
+      ok: true,
+      body: expect.objectContaining({
+        base_salary_cents: 29,
+        sign_on_bonus_cents: null,
+        variable_pay_target_cents: 100050,
+        start_date: null,
+        expires_in_days: 7,
+      }),
+    });
+  });
+
+  it("uses the currency exponent", () => {
+    const result = offerBody({ ...form, currency: "JPY", variable_pay_target_cents: "" });
+    expect(result).toEqual({ ok: false, errors: { base_salary_cents: "offers.editor.amount.too_many_decimals" } });
+  });
+});
+
+describe("offerPatch", () => {
+  const patch = (initial: Partial<OfferForm>, changes: Partial<OfferForm>) =>
+    offerPatch({ ...form, ...initial }, { ...form, ...initial, ...changes });
+
+  const money = {
+    currency: "BRL",
+    salary_period: "month",
+    base_salary_cents: 29,
+    sign_on_bonus_cents: null,
+    variable_pay_target_cents: 100050,
+  };
+
+  it("leaves the default letter to the server when only a term changes", () => {
+    expect(patch({}, { sign_on_bonus_cents: "500" })).toEqual({
+      ok: true,
+      body: { ...money, sign_on_bonus_cents: 50000 },
+    });
+  });
+
+  it("sends the currency and period with any changed amount, and no money otherwise", () => {
+    expect(patch({}, { base_salary_cents: "12000" })).toEqual({
+      ok: true,
+      body: { ...money, base_salary_cents: 1200000 },
+    });
+    expect(patch({}, { salary_period: "year" })).toEqual({ ok: true, body: { ...money, salary_period: "year" } });
+    expect(patch({}, { additional_terms: "Remote" })).toEqual({ ok: true, body: { additional_terms: "Remote" } });
+  });
+
+  it("sends an edited letter", () => {
+    expect(patch({}, { letter_body: "Hi" })).toEqual({ ok: true, body: { letter_body: "Hi" } });
+  });
+
+  it("sends an empty list when every approver is removed", () => {
+    expect(patch({ approver_user_ids: ["a"] }, { approver_user_ids: [] })).toEqual({
+      ok: true,
+      body: { approver_user_ids: [] },
+    });
+  });
+
+  it("converts the amounts again in another currency", () => {
+    expect(patch({}, { currency: "USD" })).toEqual({
+      ok: true,
+      body: expect.objectContaining({ currency: "USD", base_salary_cents: 29 }),
+    });
+  });
+});
+
+describe("offerErrorKey", () => {
+  const conflict = new ApiError({ type: "urn:talvoro:problem:offer-state-conflict", title: "Conflict", status: 409 });
+
+  it("names the rejected stage only where nothing else can conflict", () => {
+    expect(offerErrorKey(conflict, { rejectedStage: true })).toBe("offers.errors.applicationRejected");
+    expect(offerErrorKey(conflict)).toBe("offers.errors.stateConflict");
+  });
+});
+
+describe("letter preview", () => {
+  it("fills known values, keeps missing placeholders, and unescapes braces", () => {
+    expect(previewLetter("{{x}} {job_title} {start_date}", { job_title: "Engineer" })).toBe(
+      "{x} Engineer {start_date}",
+    );
+  });
+
+  it("splits paragraphs and lists", () => {
+    expect(letterBlocks("Hi\nthere\n\n- one\n- two")).toEqual([
+      { kind: "paragraph", text: "Hi\nthere" },
+      { kind: "list", items: ["one", "two"] },
+    ]);
+  });
+});

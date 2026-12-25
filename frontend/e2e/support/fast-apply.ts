@@ -6,6 +6,9 @@ import type { components } from "../../src/lib/api-types.gen";
 
 type Schema = components["schemas"];
 
+/** The one code the fixture accepts. */
+export const fastApplyFixtureCode = "123456";
+
 function id(number: number): string {
   return `30000000-0000-4000-8000-${String(number).padStart(12, "0")}`;
 }
@@ -32,7 +35,7 @@ const at = "2026-01-01T09:00:00Z";
 const sha256 = "a".repeat(64);
 const title = "Product Designer";
 
-const form: Schema["ApplicationForm"] = {
+export const fastApplyForm: Schema["ApplicationForm"] = {
   job: { id: ids.job, title, language: "en-US" },
   form_revision: "fixture-revision",
   knockout_questions: [{ id: ids.question, question: "Can you work in this country?" }],
@@ -91,16 +94,34 @@ export const fastApplyIntake: Schema["ApplicationIntake"] = {
 export type FastApplyFixtureOptions = {
   /** Which contact key the applicant used. A phone gets a confirmation token and a code. */
   contact?: "email" | "phone";
+  /** Whether the organization has a code channel. Defaults to true for a phone applicant. */
+  phoneForm?: boolean;
+  /** Confirming a submission answers that its job closed, which deletes it. */
+  jobClosed?: boolean;
+  /** Confirming a submission answers that it is gone, as after 48 hours. */
+  expired?: boolean;
+  /** The `consent` outcome the phone code answers with. */
+  codeConsent?: Schema["ApplicationConsentOutcome"];
+  /** The first submission answers with this problem; later ones are accepted. */
+  submitProblem?: { status: number; type: "form-changed" | "notice-changed" | "rate-limited" | "service-unavailable" };
 };
 
 function problem(status: number, type: string): Response {
   return Response.json(
-    { type: `https://example.test/problems/${type}`, title: type, status },
+    { type: `urn:talvoro:problem:${type}`, title: type, status },
     { status, headers: { "content-type": "application/problem+json" } },
   );
 }
 
-export function fastApplyFixture({ contact = "email" }: FastApplyFixtureOptions = {}) {
+export function fastApplyFixture({
+  contact = "email",
+  phoneForm = contact === "phone",
+  submitProblem,
+  jobClosed = false,
+  expired = false,
+  codeConsent = "none_ticked",
+}: FastApplyFixtureOptions = {}) {
+  let refusal = submitProblem;
   let confirmed: Schema["ApplicationConfirmation"] | undefined;
   let session = false;
   let ceiling = 1000;
@@ -134,8 +155,13 @@ export function fastApplyFixture({ contact = "email" }: FastApplyFixtureOptions 
     const route = `${request.method} ${pathname}`;
     switch (route) {
       case `GET ${jobPath}/application-form`:
-        return Response.json(form);
-      case `POST ${jobPath}/applications`:
+        return Response.json(fastApplyForm);
+      case `POST ${jobPath}/applications`: {
+        if (refusal) {
+          const { status, type } = refusal;
+          refusal = undefined;
+          return problem(status, type);
+        }
         return Response.json(
           {
             reference: "0123-ABCD",
@@ -144,6 +170,19 @@ export function fastApplyFixture({ contact = "email" }: FastApplyFixtureOptions 
           } satisfies Schema["ApplicationReceipt"],
           { status: 202 },
         );
+      }
+      case "GET /v1/portal/capabilities":
+        return Response.json({
+          phone_form: phoneForm,
+          phone_sign_in: phoneForm,
+        } satisfies Schema["PortalCapabilities"]);
+      // The code of a submission answers with its confirmation and opens no portal session.
+      case "POST /v1/portal/codes/verify": {
+        const { code }: Schema["PortalCodeVerifyRequest"] = await request.json();
+        if (code !== fastApplyFixtureCode) return problem(422, "code.invalid");
+        confirmed ??= { confirmed_at: at, consent: codeConsent, granted: [] };
+        return Response.json(confirmed);
+      }
       case `POST ${codesPath}`:
         return Response.json(
           { challenge_token: "fixture-challenge-token" } satisfies Schema["ApplicationCodeChallenge"],
@@ -156,8 +195,19 @@ export function fastApplyFixture({ contact = "email" }: FastApplyFixtureOptions 
         return session ? Response.json(unconfirmed()) : problem(401, "unauthenticated");
       case `POST ${submissionsPath}/${ids.submission}/confirmation`:
         if (!session) return problem(401, "unauthenticated");
+        if (expired) {
+          confirmed = { confirmed_at: at, consent: "none_ticked", granted: [] };
+          return problem(404, "not-found");
+        }
+        if (jobClosed) {
+          confirmed = { confirmed_at: at, consent: "none_ticked", granted: [] };
+          return problem(409, "job-state-conflict");
+        }
         confirmed ??= { confirmed_at: at, consent: "granted", granted: ["ai_scoring"] };
         return Response.json(confirmed);
+      case "DELETE /v1/portal/sessions/current":
+        session = false;
+        return new Response(null, { status: 204 });
       case `GET ${documentsPath}`:
         return Response.json({
           items: [
@@ -169,6 +219,11 @@ export function fastApplyFixture({ contact = "email" }: FastApplyFixtureOptions 
               file_name: "resume.pdf",
               application_id: ids.application,
               submission_id: ids.submission,
+              can_download: true,
+              channel: "fast_apply",
+              review_status: "accepted",
+              sender_authentication: null,
+              posted_by: null,
               created_at: at,
             },
           ],
@@ -199,16 +254,22 @@ export function fastApplyFixture({ contact = "email" }: FastApplyFixtureOptions 
   };
 }
 
+/** The fixture's staff reads, for a page whose unit, job, and candidate come from another fixture. */
+export const fastApplyStaffPaths = { documents: documentsPath, drops: dropsPath };
+
 /** Intercept the fixture's Fast Apply requests. */
-export async function useFastApplyFixture(page: Page, options?: FastApplyFixtureOptions) {
+export async function installFastApplyFixture(page: Page, options?: FastApplyFixtureOptions) {
   const fetchFastApply = fastApplyFixture(options);
   const paths = [
     `${jobPath}/application-form`,
     `${jobPath}/applications`,
     codesPath,
     "/v1/portal/application-confirmations",
+    "/v1/portal/capabilities",
+    "/v1/portal/codes/verify",
     submissionsPath,
     `${submissionsPath}/${ids.submission}/confirmation`,
+    "/v1/portal/sessions/current",
     documentsPath,
     `${documentsPath}/${ids.document}/download`,
     dropsPath,
@@ -228,7 +289,7 @@ export async function useFastApplyFixture(page: Page, options?: FastApplyFixture
       await route.fulfill({
         status: response.status,
         headers: Object.fromEntries(response.headers),
-        body: await response.text(),
+        body: response.status === 204 ? "" : await response.text(),
       });
     },
   );

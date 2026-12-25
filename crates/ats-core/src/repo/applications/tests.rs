@@ -59,6 +59,7 @@ async fn board_and_column_queries_use_the_indexes_at_volume() {
     .execute(tx.conn())
     .await.unwrap();
     tx.commit().await.unwrap();
+    crate::pipeline::counts::fold(&pool).await.unwrap();
     testing::vacuum_all_visible(&pool, "applications").await;
     testing::vacuum_all_visible(&pool, "candidates").await;
 
@@ -124,10 +125,20 @@ async fn board_and_column_queries_use_the_indexes_at_volume() {
         .fetch_one(tx.conn())
         .await
         .unwrap();
+    // The counts come from one stored row per stage; no node reads more applications than the
+    // cards of a page, so none counts them.
+    let nodes = plan_nodes(&plan[0]["Plan"]);
+    let counted: Vec<_> = nodes
+        .iter()
+        .filter(|node| node["Relation Name"] == "pipeline_stage_count_entries")
+        .collect();
+    assert_eq!(counted.len(), 1, "{plan}");
+    assert!(counted[0]["Actual Rows"].as_f64().unwrap() <= 1.0, "{plan}");
     assert!(
-        plan_nodes(&plan[0]["Plan"]).iter().any(|node| {
-            node["Node Type"] == "Index Only Scan" && node["Index Name"] == "applications_board_idx"
-        }),
+        nodes
+            .iter()
+            .filter(|node| node["Relation Name"] == "applications")
+            .all(|node| node["Actual Rows"].as_f64().unwrap() <= 8.0),
         "{plan}"
     );
 
@@ -214,6 +225,39 @@ async fn board_and_column_queries_use_the_indexes_at_volume() {
         .await
         .unwrap();
     }
+    // The stored counts are summed once, however many stages read the total.
+    let staged: Value = sqlx::query_scalar(&board_sql)
+        .bind(org.as_uuid())
+        .bind(unit.as_uuid())
+        .bind(job.as_uuid())
+        .bind(8_i64)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+    let unscored_sql = format!(
+        "EXPLAIN (ANALYZE, FORMAT JSON) {}",
+        super::search::BOARD_UNSCORED
+    );
+    let unscored: Value = sqlx::query_scalar(&unscored_sql)
+        .bind(org.as_uuid())
+        .bind(unit.as_uuid())
+        .bind(job.as_uuid())
+        .bind(8_i64)
+        .bind(None::<i64>)
+        .bind(None::<i64>)
+        .bind("none")
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+    for plan in [&staged, &unscored] {
+        assert!(
+            plan_nodes(&plan[0]["Plan"])
+                .iter()
+                .filter(|node| node["Relation Name"] == "pipeline_stage_count_entries")
+                .all(|node| node["Actual Loops"] == 1),
+            "{plan}"
+        );
+    }
     tx.commit().await.unwrap();
 
     let queue = testing::pipeline::stage_entry_queue(&pool).await;
@@ -243,6 +287,7 @@ async fn board_and_column_queries_use_the_indexes_at_volume() {
                 items: vec![MoveItem {
                     application: ApplicationId::from_uuid(application),
                     from_stage: PipelineStageId::from_uuid(stage),
+                    expected_revision: 0,
                 }],
                 moved_by: CreatedBy::User(UserId::from_uuid(Uuid::nil())),
                 trace_id: None,
@@ -272,6 +317,7 @@ async fn board_and_column_queries_use_the_indexes_at_volume() {
                 ("audit_logs".into(), 1, 0),
                 ("candidates".into(), 0, 1),
                 ("pipeline_events".into(), 1, 0),
+                ("pipeline_stage_count_entries".into(), 2, 0),
                 ("stage_transitions".into(), 1, 0),
                 ("task".into(), 1, 0),
             ]
@@ -314,6 +360,7 @@ fn pipeline_reads_never_use_offset() {
         GET_CARD,
         super::search::BOARD_FILTERED_SQL,
         super::search::BOARD_SEARCHED_SQL,
+        super::search::BOARD_UNSCORED,
         super::search::COLUMN_FILTERED_SQL,
         super::search::COLUMN_SEARCHED_SQL,
     ] {

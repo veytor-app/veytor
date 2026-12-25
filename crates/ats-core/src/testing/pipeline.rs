@@ -131,6 +131,17 @@ pub async fn insert_application(
 pub struct TestStageEntryQueue(underway::Job<crate::pipeline::automations::StageEntryInput, ()>);
 
 impl crate::pipeline::automations::StageEntryQueue for TestStageEntryQueue {
+    fn enqueue_all<'a>(
+        &'a self,
+        connection: &'a mut sqlx::PgConnection,
+        inputs: &'a [crate::pipeline::automations::StageEntryInput],
+    ) -> Pin<Box<dyn Future<Output = Result<(), crate::db::DbError>> + Send + 'a>> {
+        Box::pin(async move {
+            crate::pipeline::automations::enqueue_job(connection, &self.0, inputs).await?;
+            Ok(())
+        })
+    }
+
     fn enqueue<'a>(
         &'a self,
         connection: &'a mut sqlx::PgConnection,
@@ -192,4 +203,46 @@ pub async fn queued_stage_entry_jobs(pool: &PgPool) -> Vec<Uuid> {
     .fetch_all(pool)
     .await
     .unwrap()
+}
+
+/// Seeds a draft offer on the fixture's application, with the opening it names. The offer's ID is
+/// the application's, so a test can name another organization's offer from its fixture.
+pub async fn insert_draft_offer(
+    pool: &PgPool,
+    org: OrganizationId,
+    unit: BusinessUnitId,
+    fixture: &PipelineApplicationFixture,
+) {
+    let mut tx = tenant_tx(pool, org).await;
+    let opening: Uuid = sqlx::query_scalar(
+        "INSERT INTO job_openings (id, organization_id, business_unit_id, job_id, created_at)
+         VALUES (gen_random_uuid(), $1, $2, $3, TIMESTAMPTZ '2026-01-01 00:00:00+00')
+         RETURNING id",
+    )
+    .bind(org.as_uuid())
+    .bind(unit.as_uuid())
+    .bind(fixture.job_id)
+    .fetch_one(tx.conn())
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO job_offers
+            (id, organization_id, business_unit_id, job_id, application_id, candidate_id,
+             job_opening_id, contract_type, currency, salary_period, letter_body, created_by,
+             created_at, updated_at)
+         VALUES ($4, $1, $2, $3, $4, $5, $6, 'full_time', 'USD', 'year', 'Seeded letter',
+                 jsonb_build_object('kind', 'user', 'id', $7::uuid),
+                 TIMESTAMPTZ '2026-01-01 00:00:00+00', TIMESTAMPTZ '2026-01-01 00:00:00+00')",
+    )
+    .bind(org.as_uuid())
+    .bind(unit.as_uuid())
+    .bind(fixture.job_id)
+    .bind(fixture.application_id)
+    .bind(fixture.candidate_id.as_uuid())
+    .bind(opening)
+    .bind(Uuid::nil())
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
 }

@@ -267,7 +267,10 @@ function readPipelineConflict(status: number, body: Record<string, unknown>): Pi
       const entry = item as Record<string, unknown>;
       const application_id = conflictId(entry.application_id);
       const current_stage_id = conflictId(entry.current_stage_id);
-      return application_id && current_stage_id ? [{ application_id, current_stage_id }] : [];
+      const { revision } = entry;
+      return application_id && current_stage_id && typeof revision === "number"
+        ? [{ application_id, current_stage_id, revision }]
+        : [];
     });
     if (items.length) return { items };
   }

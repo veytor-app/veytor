@@ -9,13 +9,13 @@ use crate::candidates;
 use crate::country_packs::CountryCode;
 use crate::db::DbError;
 use crate::ids::ReferralLinkId;
-use crate::ids::{ApplicationId, BusinessUnitId, CandidateId, JobId, PipelineStageId};
+use crate::ids::{ApplicationId, BusinessUnitId, CandidateId, JobId, JobOfferId, PipelineStageId};
 use crate::jobs::{JobStatus, accepts_applications};
 use crate::pipeline::automations::{self, StageEntryDispatch, StageEntryPurpose};
 use crate::pipeline::events::{self, EventKind, NewEvent};
 use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject, TraceId};
 use crate::repo;
-use crate::repo::applications::{NewApplication, NewTransition};
+use crate::repo::applications::{NewApplication, NewTransition, Transitions};
 use crate::repo::candidates::{Candidate, CreatedBy};
 use crate::tenancy::TenantTx;
 
@@ -45,6 +45,9 @@ pub enum ApplicationError {
     ArchivedTarget,
     #[error("an application has changed stages")]
     Stale(Vec<StaleMove>),
+    /// A live offer holds the application, so it cannot be rejected (offers spec §7.15).
+    #[error("a live offer holds an application")]
+    OfferLive(Vec<(ApplicationId, JobOfferId)>),
 }
 
 /// Staff intake enqueues automations; held intake waits for release.
@@ -124,7 +127,7 @@ pub async fn create(
             tx,
             queue,
             unit,
-            transition,
+            &[transition],
             input.at,
             StageEntryPurpose::Create,
         )
@@ -195,8 +198,15 @@ pub async fn release(
             .filter(|latest| latest.from_stage_id.is_none())
         {
             repo::applications::lock_target(tx, unit, creation.to_stage_id).await?;
-            automations::enqueue(tx, queue, unit, creation.id, at, StageEntryPurpose::Release)
-                .await?;
+            automations::enqueue(
+                tx,
+                queue,
+                unit,
+                &[creation.id],
+                at,
+                StageEntryPurpose::Release,
+            )
+            .await?;
         }
     }
     Ok(released)
@@ -208,26 +218,46 @@ pub(crate) async fn record_activity(
     candidate: &Candidate,
     at: Timestamp,
 ) -> Result<(), ApplicationError> {
-    // The candidate is already locked. Read the controller without taking a unit lock, since
+    record_activities(tx, unit, &[candidate], at).await
+}
+
+async fn record_activities(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    locked: &[&Candidate],
+    at: Timestamp,
+) -> Result<(), ApplicationError> {
+    // The candidates are already locked. Read the controller without taking a unit lock, since
     // changing the retention policy locks the unit before updating its candidates.
     let controller = repo::business_units::get(tx, unit)
         .await?
         .ok_or(ApplicationError::NotFound)?;
     let country = CountryCode::parse(&controller.country_code)
         .ok_or_else(|| DbError::Query("invalid business-unit country".into()))?;
-    let profile = candidates::effective_profile(country, candidate.country);
-    let at = at.max(candidate.last_activity_at);
-    let retention = candidates::retention_until(
-        at,
-        candidates::retention_days(&profile, controller.retention_days),
-    );
-    repo::applications::set_activity(tx, unit, candidate.id, at, retention).await?;
+    let activities: Vec<_> = locked
+        .iter()
+        .map(|candidate| {
+            let profile = candidates::effective_profile(country, candidate.country);
+            let at = at.max(candidate.last_activity_at);
+            repo::applications::Activity {
+                candidate: candidate.id,
+                at,
+                retention_until: candidates::retention_until(
+                    at,
+                    candidates::retention_days(&profile, controller.retention_days),
+                ),
+            }
+        })
+        .collect();
+    repo::applications::set_activity(tx, unit, &activities).await?;
     Ok(())
 }
 
 pub struct MoveItem {
     pub application: ApplicationId,
     pub from_stage: PipelineStageId,
+    /// The revision the caller read.
+    pub expected_revision: i64,
 }
 
 pub struct Move {
@@ -244,6 +274,7 @@ pub struct Move {
 pub struct StaleMove {
     pub application: ApplicationId,
     pub current_stage: PipelineStageId,
+    pub revision: i64,
 }
 
 pub struct Moved {
@@ -265,7 +296,12 @@ pub async fn move_stage(
     let expected: BTreeMap<_, _> = input
         .items
         .iter()
-        .map(|item| (item.application.as_uuid(), item.from_stage.as_uuid()))
+        .map(|item| {
+            (
+                item.application.as_uuid(),
+                (item.from_stage.as_uuid(), item.expected_revision),
+            )
+        })
         .collect();
     if expected.len() != input.items.len() {
         return Err(ApplicationError::InvalidItems);
@@ -273,7 +309,7 @@ pub async fn move_stage(
     if input.job.is_none()
         && expected
             .values()
-            .any(|stage| *stage == input.to_stage.as_uuid())
+            .any(|(stage, _)| *stage == input.to_stage.as_uuid())
     {
         return Err(ApplicationError::SameStage);
     }
@@ -295,20 +331,19 @@ pub async fn move_stage(
         return Err(ApplicationError::WrongJob);
     }
 
-    let candidates: BTreeSet<_> = located
-        .iter()
-        .map(|row| CandidateId::from_uuid(row.candidate_id))
-        .collect();
-    let mut locked_candidates = BTreeMap::new();
-    for id in candidates {
-        let candidate = repo::candidates::get_for_update(tx, unit, id)
-            .await?
-            .ok_or(ApplicationError::NotFound)?;
-        if candidate.anonymized_at.is_some() {
-            return Err(ApplicationError::Anonymized);
-        }
-        locked_candidates.insert(id.as_uuid(), candidate);
+    let candidates: BTreeSet<_> = located.iter().map(|row| row.candidate_id).collect();
+    let candidates: Vec<_> = candidates.into_iter().collect();
+    let locked = repo::candidates::get_many_for_update(tx, unit, &candidates).await?;
+    if locked.len() != candidates.len() {
+        return Err(ApplicationError::NotFound);
     }
+    if locked.iter().any(|c| c.anonymized_at.is_some()) {
+        return Err(ApplicationError::Anonymized);
+    }
+    let locked_candidates: BTreeMap<_, _> = locked
+        .into_iter()
+        .map(|candidate| (candidate.id.as_uuid(), candidate))
+        .collect();
     let applications = repo::applications::move_rows(tx, unit, &ids, true).await?;
     if applications.len() != ids.len() {
         return Err(ApplicationError::NotFound);
@@ -316,16 +351,24 @@ pub async fn move_stage(
     let stale: Vec<_> = applications
         .iter()
         .filter(|row| {
-            expected[&row.id] != row.current_stage_id
+            expected[&row.id] != (row.current_stage_id, row.revision)
                 || row.current_stage_id == input.to_stage.as_uuid()
         })
         .map(|row| StaleMove {
             application: ApplicationId::from_uuid(row.id),
             current_stage: PipelineStageId::from_uuid(row.current_stage_id),
+            revision: row.revision,
         })
         .collect();
     if !stale.is_empty() {
         return Err(ApplicationError::Stale(stale));
+    }
+    // Read under the application locks and before the stage lock (offers spec §7.15).
+    if repo::applications::is_rejected_stage(tx, unit, input.to_stage.as_uuid()).await? {
+        let held = crate::offers::holding(tx, unit, &ids).await?;
+        if !held.is_empty() {
+            return Err(ApplicationError::OfferLive(held));
+        }
     }
     match repo::applications::lock_target(tx, unit, input.to_stage.as_uuid()).await? {
         None => return Err(ApplicationError::NotFound),
@@ -344,51 +387,63 @@ pub async fn move_stage(
     let actor = audit_actor(input.moved_by);
     let principal = actor.to_json();
     let mut moved_stage_ids = vec![input.to_stage.as_uuid()];
-    let mut moved_application_ids = Vec::with_capacity(applications.len());
-    for row in applications {
+    for row in &applications {
         if !moved_stage_ids.contains(&row.current_stage_id) {
             moved_stage_ids.push(row.current_stage_id);
         }
-        moved_application_ids.push(row.id);
-        repo::applications::move_to(tx, unit, job, row.id, input.to_stage.as_uuid(), at).await?;
-        let transition = repo::applications::append_transition(
-            tx,
-            unit,
-            NewTransition {
-                job,
-                application: row.id,
-                from: Some(row.current_stage_id),
-                to: input.to_stage.as_uuid(),
-                actor: &principal,
-                at,
-                bulk_move,
-            },
-        )
-        .await?;
-        if !row.automations_held {
-            automations::enqueue(tx, queue, unit, transition, at, StageEntryPurpose::Move).await?;
-        }
-        let candidate = &locked_candidates[&row.candidate_id];
-        record_activity(tx, unit, candidate, at).await?;
-        repo::audit_logs::append(
-            tx,
-            &NewAuditEntry {
-                business_unit_id: Some(unit),
-                actor,
-                subject: Subject::Candidate(candidate.id),
-                event: AuditEvent::ApplicationStageMoved {
-                    application_id: row.id,
-                    job_id: job,
-                    from_stage_id: row.current_stage_id,
-                    to_stage_id: input.to_stage.as_uuid(),
-                    bulk_move_id: bulk_move,
-                },
-                trace_id: input.trace_id.clone(),
-                occurred_at: at,
-            },
-        )
-        .await?;
     }
+    // Set-based writes: the number of statements does not grow with the number of applications.
+    let moved_application_ids: Vec<_> = applications.iter().map(|row| row.id).collect();
+    let left: Vec<_> = applications
+        .iter()
+        .map(|row| (row.id, row.current_stage_id))
+        .collect();
+    let to = input.to_stage.as_uuid();
+    repo::applications::move_to(tx, unit, job, &moved_application_ids, to, at).await?;
+    let transitions = repo::applications::append_transitions(
+        tx,
+        unit,
+        Transitions {
+            job,
+            applications: &left,
+            to,
+            actor: &principal,
+            at,
+            bulk_move,
+        },
+    )
+    .await?;
+    let released: Vec<_> = applications
+        .iter()
+        .zip(&transitions)
+        .filter(|(row, _)| !row.automations_held)
+        .map(|(_, transition)| *transition)
+        .collect();
+    automations::enqueue(tx, queue, unit, &released, at, StageEntryPurpose::Move).await?;
+    let moved_candidates: Vec<_> = applications
+        .iter()
+        .map(|row| &locked_candidates[&row.candidate_id])
+        .collect();
+    record_activities(tx, unit, &moved_candidates, at).await?;
+    let entries: Vec<_> = applications
+        .iter()
+        .zip(&moved_candidates)
+        .map(|(row, candidate)| NewAuditEntry {
+            business_unit_id: Some(unit),
+            actor,
+            subject: Subject::Candidate(candidate.id),
+            event: AuditEvent::ApplicationStageMoved {
+                application_id: row.id,
+                job_id: job,
+                from_stage_id: row.current_stage_id,
+                to_stage_id: to,
+                bulk_move_id: bulk_move,
+            },
+            trace_id: input.trace_id.clone(),
+            occurred_at: at,
+        })
+        .collect();
+    repo::audit_logs::append_all(tx, &entries).await?;
     // One event for the whole move, single or bulk (ADR 0009 §2).
     events::record(
         tx,

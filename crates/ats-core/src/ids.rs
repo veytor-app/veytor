@@ -49,6 +49,20 @@ impl From<Uuid> for StageAutomationRunId {
 }
 
 typed_ids! {
+    /// An offer of employment to the candidate of one application.
+    JobOfferId;
+    /// One approver's row for one submitted revision of an offer.
+    OfferApprovalId;
+    /// One row of the offers' email outbox.
+    OfferEmailId;
+    /// One staff share of an offer or an onboarding checklist.
+    LinkShareGrantId;
+    /// A candidate's digital onboarding checklist.
+    OnboardingChecklistId;
+    /// One document of an onboarding checklist.
+    OnboardingDocumentId;
+    /// One one-time code challenge.
+    IdentityChallengeId;
     /// The searchable profile of one candidate in the talent pool.
     TalentProfileId;
     /// One automatic rediscovery run of a job.

@@ -114,6 +114,49 @@ async fn readyz_requires_the_approval_migration_when_upgrading_from_the_previous
     pool.close().await;
 }
 
+/// A branch can merge a migration that sorts before ones already applied: the newest applied
+/// version then matches while a table is still missing.
+#[tokio::test]
+async fn readyz_fails_on_a_database_with_a_gap_below_its_newest_migration() {
+    let test_db = TestDatabase::create().await;
+    let pool = db::connect(&test_db.settings()).await.expect("connect");
+    // No later migration builds on this one, so every other migration applies without it.
+    const SKIPPED_VERSION: i64 = 20261230000200;
+    assert!(SKIPPED_VERSION < db::latest_embedded_version());
+    let gapped = sqlx::migrate::Migrator {
+        migrations: Cow::Owned(
+            db::MIGRATOR
+                .iter()
+                .filter(|migration| migration.version != SKIPPED_VERSION)
+                .cloned()
+                .collect(),
+        ),
+        ..sqlx::migrate::Migrator::DEFAULT
+    };
+    gapped
+        .run(&pool)
+        .await
+        .expect("apply all but one migration");
+    assert_eq!(
+        db::latest_applied_version(&pool).await.unwrap(),
+        Some(db::latest_embedded_version())
+    );
+    let router = app::router(common::state(pool.clone()), LayerConfig::default());
+
+    let before = get(&router, "/readyz").await;
+    before.assert_problem("urn:talvoro:problem:not-ready", "Not Ready", 503, "/readyz");
+    assert_eq!(
+        before.json()["checks"][1],
+        json!({ "name": "migrations", "status": "fail" })
+    );
+
+    db::migrate(&pool)
+        .await
+        .expect("apply the missing migration");
+    assert_eq!(get(&router, "/readyz").await.status, 200);
+    pool.close().await;
+}
+
 #[tokio::test]
 async fn readyz_fails_migrations_on_an_unmigrated_database() {
     let test_db = TestDatabase::create().await;

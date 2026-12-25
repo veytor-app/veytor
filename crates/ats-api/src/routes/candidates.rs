@@ -13,12 +13,14 @@
 //! candidate's country of residence, and is recomputed whenever the record changes. Every PII
 //! field of a response passes through the build's PII masker.
 
+use ats_core::resumes::hooks::{Hooks, has_resume_data};
 use std::fmt;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use ats_core::auth::permissions::UnitPermission;
 use ats_core::candidates::identity::KeyKind;
+use ats_core::candidates::preferences;
 use ats_core::candidates::{
     self, CandidateDraft, ListCursor, TaxIdInput, ValidCandidate, ValidationContext,
 };
@@ -47,11 +49,14 @@ use crate::app::AppState;
 use crate::auth::{AuthContext, BusinessUnitScope};
 use crate::error::{ApiError, ApiJson, FieldError, KeyConflict, ProblemDetails};
 use crate::request_id::RequestId;
+use crate::resume_matching_contract::CandidateResumeSummary;
 use crate::routes::auth::trace_id;
 use crate::routes::masking::PersonMasker;
 use crate::routes::patch::present;
 use crate::routes::portal::ConsentSummary;
+use crate::routes::resumes::candidate_summaries;
 use crate::routes::team::database_error;
+use crate::talent_pool_contract::{DesiredPay, JobPreferences};
 
 /// The default and the largest page of the list.
 pub const DEFAULT_LIMIT: u32 = 50;
@@ -115,6 +120,10 @@ pub struct CandidateBody {
     /// Country of residence, ISO 3166-1 alpha-2. Selects the second privacy profile.
     pub country_code: Option<String>,
     pub locale: CandidateLocale,
+    /// The pay and contract types the candidate wants, as staff recorded them. `null` once
+    /// anonymized, or when masked for the caller (listed in `masked_fields`).
+    #[schema(required = true)]
+    pub job_preferences: Option<JobPreferences>,
     /// Incremented by every write that changes or clears the phone. A staff statement that names
     /// the phone carries the value the user saw (`409 candidate.phone_changed` otherwise).
     pub phone_revision: i32,
@@ -142,9 +151,12 @@ pub struct CandidateBody {
     pub consents: ConsentSummary,
     /// The fields masked for the caller, written as `null`. Always empty in the Community
     /// Edition; in the Enterprise Edition a `client_reviewer` of an external-client unit gets
-    /// `email`, `phone`, `tax_id` and `linkedin_url` here and a `full_name` shortened to the
-    /// given name and the last name's initial.
+    /// `email`, `phone`, `tax_id`, `linkedin_url`, `postal_code` and `job_preferences` here and a
+    /// `full_name` shortened to the given name and the last name's initial.
     pub masked_fields: Vec<String>,
+    /// The candidate's resumes. `null` for a candidate with no document.
+    #[schema(required = true)]
+    pub resume: Option<CandidateResumeSummary>,
 }
 
 /// The privacy notice of a candidate: whether it was given, and whether it is overdue.
@@ -221,6 +233,7 @@ impl fmt::Debug for CandidateBody {
             .field("postal_code", &"[REDACTED]")
             .field("country_code", &self.country_code)
             .field("locale", &self.locale)
+            .field("job_preferences", &"[REDACTED]")
             .field("phone_revision", &self.phone_revision)
             .field("anonymized_at", &self.anonymized_at)
             .field("consents", &self.consents)
@@ -274,6 +287,10 @@ pub struct CreateCandidate {
     /// Default `en-US`.
     #[serde(default)]
     pub locale: Option<CandidateLocale>,
+    /// Contract type IDs come from the pack of `country_code`, else of the unit's country.
+    #[serde(default)]
+    #[schema(nullable = false)]
+    pub job_preferences: Option<JobPreferences>,
 }
 
 impl fmt::Debug for CreateCandidate {
@@ -325,6 +342,11 @@ pub struct UpdateCandidate {
     #[serde(default)]
     #[schema(nullable = false)]
     pub locale: Option<CandidateLocale>,
+    /// Replaces both preferences; a `null` `desired_pay` clears the pay. A missing member keeps
+    /// what is on file.
+    #[serde(default)]
+    #[schema(nullable = false)]
+    pub job_preferences: Option<JobPreferences>,
 }
 
 impl fmt::Debug for UpdateCandidate {
@@ -369,6 +391,41 @@ fn validate(
         },
     )
     .map_err(|issues| ApiError::Validation(issues.into_iter().map(FieldError::from).collect()))
+}
+
+/// The requested preferences, checked against the pack of the candidate's country, else the
+/// unit's.
+fn validate_preferences(
+    requested: JobPreferences,
+    candidate: &ValidCandidate,
+    controller_country: &str,
+) -> Result<preferences::JobPreferences, ApiError> {
+    let country = match candidate.country {
+        Some(country) => country,
+        None => CountryCode::parse(controller_country)
+            .ok_or_else(|| ApiError::internal("a business unit holds an unknown country code"))?,
+    };
+    preferences::JobPreferences {
+        desired_pay: requested.desired_pay.map(|pay| preferences::DesiredPay {
+            min_cents: pay.min_cents,
+            currency: pay.currency,
+            period: pay.period.into(),
+        }),
+        contract_types: requested.contract_types,
+    }
+    .validate(country)
+    .map_err(|issues| ApiError::Validation(issues.into_iter().map(FieldError::from).collect()))
+}
+
+fn preferences_body(stored: preferences::JobPreferences) -> JobPreferences {
+    JobPreferences {
+        desired_pay: stored.desired_pay.map(|pay| DesiredPay {
+            min_cents: pay.min_cents,
+            currency: pay.currency,
+            period: pay.period.into(),
+        }),
+        contract_types: stored.contract_types,
+    }
 }
 
 /// The PII field that governs what a caller sees of a key (ADR 0010 section 3).
@@ -810,7 +867,9 @@ pub(crate) fn body(
     state: &AppState,
     candidate: Candidate,
     consents: ConsentSummary,
+    resumes: &HashMap<CandidateId, CandidateResumeSummary>,
 ) -> CandidateBody {
+    let resume = resumes.get(&candidate.id).cloned();
     let masker = PersonMasker {
         masker: state.extensions.pii_masker.as_ref(),
         viewer: scope.ctx.viewer(),
@@ -858,7 +917,17 @@ pub(crate) fn body(
         candidate.postal_code.as_deref(),
         &mut masked_fields,
     );
+    let job_preferences = masker
+        .field(
+            PiiField::JobPreferences,
+            "job_preferences",
+            "",
+            &mut masked_fields,
+        )
+        .filter(|_| candidate.anonymized_at.is_none())
+        .map(|_| preferences_body(candidate.job_preferences));
     CandidateBody {
+        job_preferences,
         id: candidate.id.as_uuid(),
         business_unit_id: candidate.business_unit_id.as_uuid(),
         full_name,
@@ -884,6 +953,7 @@ pub(crate) fn body(
         }),
         consents,
         masked_fields,
+        resume,
     }
 }
 
@@ -950,6 +1020,10 @@ pub async fn create_candidate(
                 .map(|locale| NoticeLocale::from(locale).as_str().to_owned()),
         },
     )?;
+    let preferences = request
+        .job_preferences
+        .map(|requested| validate_preferences(requested, &valid, &unit_country))
+        .transpose()?;
     let retention_until = retention_until(&unit_country, unit_days, &valid, now)?;
     // The number lock is the last lock of the transaction (ADR 0010 section 5).
     repo::number_locks::lock(
@@ -986,6 +1060,16 @@ pub async fn create_candidate(
         }
         Err(WriteError::Database(error)) => return Err(write_error(error)),
     };
+    if let Some(preferences) = &preferences {
+        repo::candidates::set_job_preferences(
+            &mut tx,
+            scope.business_unit.id,
+            candidate.id,
+            preferences,
+        )
+        .await
+        .map_err(write_error)?;
+    }
     audit(
         &mut tx,
         &scope,
@@ -1043,7 +1127,7 @@ pub async fn create_candidate(
     send_notice(&state, &scope, candidate.id, attempt, &request_id);
     send_phone_notice(&state, scope.ctx.organization_id, candidate.id);
     let consents = summary_of(&summaries, candidate.id);
-    let body = body(&scope, &state, candidate, consents);
+    let body = body(&scope, &state, candidate, consents, &HashMap::new());
     Ok((StatusCode::CREATED, Json(body)))
 }
 
@@ -1099,6 +1183,7 @@ pub async fn list_candidates(
     let more = found.len() > limit as usize;
     found.truncate(limit as usize);
     let summaries = consent_summaries(&mut tx, &scope, &found, state.clock.now()).await?;
+    let resumes = candidate_summaries(&mut tx, &state, scope.business_unit.id, &found).await?;
     tx.commit().await?;
     let next_cursor = found
         .last()
@@ -1109,7 +1194,7 @@ pub async fn list_candidates(
             .into_iter()
             .map(|candidate| {
                 let consents = summary_of(&summaries, candidate.id);
-                body(&scope, &state, candidate, consents)
+                body(&scope, &state, candidate, consents, &resumes)
             })
             .collect(),
         next_cursor,
@@ -1155,9 +1240,16 @@ pub async fn get_candidate(
         state.clock.now(),
     )
     .await?;
+    let resumes = candidate_summaries(
+        &mut tx,
+        &state,
+        scope.business_unit.id,
+        std::slice::from_ref(&candidate),
+    )
+    .await?;
     tx.commit().await?;
     let consents = summary_of(&summaries, candidate.id);
-    Ok(Json(body(&scope, &state, candidate, consents)))
+    Ok(Json(body(&scope, &state, candidate, consents, &resumes)))
 }
 
 /// How and when staff gave an outstanding privacy notice outside Veytor.
@@ -1267,12 +1359,20 @@ pub async fn record_privacy_notice(
     });
     let summaries =
         consent_summaries(&mut tx, &scope, std::slice::from_ref(&candidate), now).await?;
+    let resumes = candidate_summaries(
+        &mut tx,
+        &state,
+        scope.business_unit.id,
+        std::slice::from_ref(&candidate),
+    )
+    .await?;
     tx.commit().await.map_err(ApiError::commit_failed)?;
     Ok(Json(body(
         &scope,
         &state,
         candidate,
         summary_of(&summaries, id),
+        &resumes,
     )))
 }
 
@@ -1312,6 +1412,20 @@ pub async fn update_candidate(
 ) -> Result<Json<CandidateBody>, ApiError> {
     let id = candidate_id(&raw_id)?;
     let unit = scope.business_unit.id;
+    // Only a candidate with a resume needs the resume queue. Its first use registers it through
+    // the pool, so this is read before the transaction that writes holds a connection.
+    let resumes = if request.email.is_some() || request.phone.is_some() {
+        let mut read = scope.ctx.guarded_tx(state.lock_timeout).await?;
+        let held = has_resume_data(&mut read, unit, id).await?;
+        drop(read);
+        if held {
+            Some(state.resume_queue().await?)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
     let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
     let write_error = |error| database_error(error, state.lock_timeout);
     // The candidate's row is locked first (spec §4, lock order).
@@ -1367,14 +1481,22 @@ pub async fn update_candidate(
     if keep_postal_code {
         valid.postal_code.clone_from(&stored.postal_code);
     }
+    // Only preferences that differ from the stored ones are written.
+    let preferences = request
+        .job_preferences
+        .map(|requested| validate_preferences(requested, &valid, &controller.country_code))
+        .transpose()?
+        .filter(|requested| *requested != current.job_preferences);
     let now = state.clock.now();
-    if valid == stored {
+    if valid == stored && preferences.is_none() {
         let summaries =
             consent_summaries(&mut tx, &scope, std::slice::from_ref(&current), now).await?;
+        let resumes =
+            candidate_summaries(&mut tx, &state, unit, std::slice::from_ref(&current)).await?;
         tx.commit().await?;
         state.live.notify_poll();
         let consents = summary_of(&summaries, current.id);
-        return Ok(Json(body(&scope, &state, current, consents)));
+        return Ok(Json(body(&scope, &state, current, consents, &resumes)));
     }
     let retention_until = retention_until(
         &controller.country_code,
@@ -1420,6 +1542,11 @@ pub async fn update_candidate(
         }
         Err(WriteError::Database(error)) => return Err(write_error(error)),
     };
+    if let Some(preferences) = &preferences {
+        repo::candidates::set_job_preferences(&mut tx, unit, id, preferences)
+            .await
+            .map_err(write_error)?;
+    }
     // A change of the name or email reaches every open board of the candidate's
     // jobs as one IDs-only event (spec §7.10). The candidate row is locked.
     if stored.full_name != valid.full_name || stored.email != valid.email {
@@ -1427,13 +1554,15 @@ pub async fn update_candidate(
             .await
             .map_err(write_error)?;
     }
+    let mut fields = changed_fields(&stored, &valid);
+    if preferences.is_some() {
+        fields.push(CandidateField::JobPreferences);
+    }
     audit(
         &mut tx,
         &scope,
         id,
-        AuditEvent::CandidateUpdated {
-            fields: changed_fields(&stored, &valid),
-        },
+        AuditEvent::CandidateUpdated { fields },
         &request_id,
         now,
     )
@@ -1484,7 +1613,26 @@ pub async fn update_candidate(
         email_attempt.or(phone_attempt)
     };
     enqueue_notice(&state, &mut tx, unit, id, attempt).await?;
-    let candidate = if contact_changed {
+    // Which resumes an AI call may read follows the keys (resume matching spec §7.11).
+    if contact_changed
+        && has_resume_data(&mut tx, unit, id)
+            .await
+            .map_err(write_error)?
+    {
+        // A resume stored since the read above: nothing is written, and a retry finds it.
+        let queue = resumes.ok_or_else(|| {
+            ApiError::service_unavailable("a resume was stored while the contact keys changed")
+        })?;
+        Hooks {
+            keys: &state.digest_keys,
+            queue,
+        }
+        .key_changed(&mut tx, unit, id, now)
+        .await
+        .map_err(write_error)?;
+    }
+    // The row as `update` returned it does not hold preferences written after it.
+    let candidate = if contact_changed || preferences.is_some() {
         repo::candidates::get(&mut tx, unit, id)
             .await?
             .ok_or(ApiError::NotFound)?
@@ -1493,13 +1641,15 @@ pub async fn update_candidate(
     };
     let summaries =
         consent_summaries(&mut tx, &scope, std::slice::from_ref(&candidate), now).await?;
+    let resumes =
+        candidate_summaries(&mut tx, &state, unit, std::slice::from_ref(&candidate)).await?;
     tx.commit().await.map_err(ApiError::commit_failed)?;
     send_notice(&state, &scope, id, attempt, &request_id);
     send_phone_notice(&state, scope.ctx.organization_id, id);
     send_key_notices(&state, scope.ctx.organization_id, key_notices);
     tracing::info!(candidate_id = %id, business_unit_id = %unit, "candidate updated");
     let consents = summary_of(&summaries, candidate.id);
-    Ok(Json(body(&scope, &state, candidate, consents)))
+    Ok(Json(body(&scope, &state, candidate, consents, &resumes)))
 }
 
 #[cfg(test)]
@@ -1528,6 +1678,8 @@ mod tests {
         )
         .unwrap();
         let body = CandidateBody {
+            resume: None,
+            job_preferences: None,
             id: Uuid::nil(),
             business_unit_id: Uuid::nil(),
             full_name: Some("Ana Souza".to_owned()),

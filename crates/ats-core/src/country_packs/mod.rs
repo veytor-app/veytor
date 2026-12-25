@@ -19,6 +19,7 @@
 
 mod br;
 mod currencies;
+mod disclosures;
 mod eu;
 mod generic;
 pub mod job_rules;
@@ -33,6 +34,8 @@ mod test_support;
 mod us;
 
 pub use currencies::Currency;
+pub(crate) use disclosures::disclosure_version;
+pub use disclosures::{Disclosure, current_disclosure, disclosure};
 pub use job_rules::{
     FieldKind, JobRule, JobRuleFiles, PackJobRules, PayTransparencyRule, RangeRequired,
     RuleCategory, RuleScope, Severity, VectorField,
@@ -209,6 +212,12 @@ pub trait CountryPack: Send + Sync {
         None
     }
 
+    /// The one form of an E.164 mobile number of the pack's countries, for a number that
+    /// providers also write another way (ADR 0018 A6). `None` for every other number.
+    fn canonical_mobile(&self, _e164: &str) -> Option<String> {
+        None
+    }
+
     /// The tax ID kinds used in `country`, the organization kind first. Empty for a country
     /// this pack does not cover.
     fn tax_id_kinds(&self, country: CountryCode) -> &'static [TaxIdKind];
@@ -249,6 +258,12 @@ pub trait CountryPack: Send + Sync {
     /// §4).
     fn job_rule_files(&self) -> &'static JobRuleFiles;
 
+    /// The pack's lists of instructions aimed at an AI system, one for each language it owns
+    /// (resume parsing spec §6.3). English has its list in `resumes`.
+    fn injection_phrases(&self) -> &'static [crate::resumes::authenticity::PhraseList] {
+        &[]
+    }
+
     /// The pack's own guardrail rules and phrases, parsed once. The generic pack's are the
     /// baseline every job is also checked against ([`CountryPackRegistry::baseline_job_rules`]).
     fn job_rules(&self) -> &'static PackJobRules;
@@ -260,6 +275,10 @@ pub trait CountryPack: Send + Sync {
     /// The channels a screening of a job in `country` may use, in the order routing tries them
     /// (async screening spec §7.2, decision P4): the employer's market decides.
     fn screening_channels(&self, country: CountryCode) -> &'static [ChannelKind];
+
+    /// Every e-signature disclosure the pack ever published (offers spec §6.4), from its
+    /// `offers` directory.
+    fn offer_disclosures(&self) -> &'static [Disclosure];
 
     /// The pack's screening messages and stop keywords (async screening spec §6.3).
     fn messaging_files(&self) -> &'static MessageFiles;

@@ -5,6 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 
 import { USER_CONTENT } from "@/components/jobs/user-content";
+import { OfferSection } from "@/components/offers/offer-section";
 import { useFormatDateTime } from "@/components/privacy/portal-format";
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -15,6 +16,7 @@ import { applicationQuery, pipelineKey, stagesQuery } from "@/lib/pipeline/api";
 import { scorecardsQuery } from "@/lib/pipeline/scorecards";
 import { shouldRetryQuery } from "@/lib/query-client";
 
+import { ApplicationIntakeSection } from "./application-intake";
 import { ApplicationScorecardsSection } from "./application-scorecards";
 import { AutomationRuns } from "./automation-runs";
 import { cardName, pipelineError, stageName } from "./labels";
@@ -161,6 +163,13 @@ function ApplicationDetails({ unit, job, id }: { unit: string; job: string; id: 
           {t("pipeline.currentStage", { stage: name(application.data.stage_id) })}
         </p>
       </div>
+      {application.data.intake && (
+        <ApplicationIntakeSection
+          intake={application.data.intake}
+          unit={unit}
+          candidate={application.data.candidate.id}
+        />
+      )}
       <div>
         <h3 className="font-display mb-2 text-sm font-semibold">{t("pipeline.history")}</h3>
         <ol className="bg-card divide-y rounded-md border">
@@ -179,6 +188,7 @@ function ApplicationDetails({ unit, job, id }: { unit: string; job: string; id: 
         </ol>
       </div>
       <AutomationRuns runs={application.data.automation_runs} history={application.data.history} stageName={name} />
+      <OfferSection unit={unit} job={job} applicationId={id} />
       <DrawerDraft.Provider value={draft}>
         <ApplicationScorecardsSection
           scorecards={scorecards.isSuccess ? scorecards.data : undefined}

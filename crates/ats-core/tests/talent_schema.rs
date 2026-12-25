@@ -10,7 +10,7 @@ use ats_core::db;
 use ats_core::ids::{OrganizationId, UserId};
 use ats_core::portal::sessions;
 use ats_core::privacy::ExportAudience;
-use ats_core::privacy::registry::{self, CandidateRef, CurrentKeys, PROVIDERS};
+use ats_core::privacy::registry::{CandidateRef, CurrentKeys, PROVIDERS};
 use ats_core::testing::{self, TestDatabase, tenant_tx};
 use sqlx::{Connection, PgConnection, PgPool, Postgres, Transaction};
 use uuid::Uuid;
@@ -281,7 +281,7 @@ async fn keys_and_checks_hold() {
 }
 
 #[tokio::test]
-async fn a_candidate_with_a_profile_is_never_exported_or_erased_without_it() {
+async fn a_candidates_own_export_answers_and_their_erasure_takes_the_profile() {
     let (_database, pool) = database().await;
     let a = tenant(&pool, "talent-privacy").await;
     seed(&pool, a).await;
@@ -294,13 +294,6 @@ async fn a_candidate_with_a_profile_is_never_exported_or_erased_without_it() {
         .iter()
         .find(|provider| provider.tables().contains(&"talent_profiles"))
         .unwrap();
-    let mut tx = tenant_tx(&pool, a.org).await;
-    let erased = provider
-        .erase(&mut tx, &reference, &CurrentKeys::default())
-        .await;
-    assert!(matches!(erased, Err(registry::PrivacyError::Database(_))));
-    drop(tx);
-
     let at = reference.at;
     let (_, token) = testing::insert_portal_session(
         &pool,
@@ -320,8 +313,18 @@ async fn a_candidate_with_a_profile_is_never_exported_or_erased_without_it() {
     let mut tx = tenant_tx(&pool, a.org).await;
     let exported = provider
         .export(&mut tx, &reference, &audience, &CurrentKeys::default())
-        .await;
-    assert!(matches!(exported, Err(registry::PrivacyError::Database(_))));
+        .await
+        .expect("export");
+    assert_eq!(exported["talent_pool"]["in_talent_pool"], false);
+
+    provider
+        .erase(&mut tx, &reference, &CurrentKeys::default())
+        .await
+        .expect("erase");
+    tx.commit().await.unwrap();
+    let mut tx = scoped(&pool, a.org).await;
+    assert_eq!(count(&mut tx, "talent_profiles").await, 0);
+    assert_eq!(count(&mut tx, EMBEDDINGS).await, 0);
 }
 
 #[tokio::test]

@@ -2,6 +2,7 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 
 import type { components } from "../src/lib/api-types.gen";
 import type { AppOptions } from "./support/app-test";
+import { chooseLocale } from "./support/locale";
 import { translate } from "./support/locale-bundles";
 import { pipelineFixtureIds as ids, installPipelineFixture, pipelineFixture } from "./support/pipeline";
 
@@ -52,6 +53,12 @@ async function openFixture(page: Page, fetchPipeline: ReturnType<typeof pipeline
   return me;
 }
 
+async function switchLocale(page: Page, locale: AppOptions["appLocale"]) {
+  if (locale === "en-US") return;
+  await chooseLocale(page, locale);
+  await expect(page.locator("html")).toHaveAttribute("lang", locale);
+}
+
 async function mouseDrag(page: Page, from: Locator, to: Locator) {
   await from.scrollIntoViewIfNeeded();
   const source = await from.boundingBox();
@@ -68,11 +75,7 @@ scenario(
   "moves with the pointer and keyboard, confirms history, and edits stages",
   async ({ page, appLocale }, testInfo) => {
     await openFixture(page, pipelineFixture(2));
-    if (appLocale !== "en-US") {
-      await page.getByTestId("locale-switcher").click();
-      await page.getByTestId(`locale-option-${appLocale}`).click();
-      await expect(page.locator("html")).toHaveAttribute("lang", appLocale);
-    }
+    await switchLocale(page, appLocale);
     const screening = page.getByTestId(`pipeline-column-${ids.screening}`);
     await expect(screening.getByRole("heading")).toHaveText(translate(appLocale, "pipeline.stages.screening"));
     const source = page.getByTestId(`pipeline-column-${ids.applied}`);
@@ -130,6 +133,8 @@ scenario(
     const renamed = page.getByTestId(/^pipeline-stage-[0-9a-f-]+$/).filter({ hasText: "Technical exercise" });
     await expect(renamed).toBeVisible();
     await renamed.getByTestId(/^pipeline-stage-automation-/).click();
+    // A dialog that animates its size on a viewport change leaves a scroll made meanwhile short of Save.
+    await expect(page.getByTestId("pipeline-automation-dialog")).toHaveCSS("transition-property", "none");
     await page.getByTestId("pipeline-automation-add").click();
     await page.getByTestId("pipeline-automation-subject-0").fill("Update for {{candidate_name}}");
     await page.getByTestId("pipeline-automation-body-0").fill("Thank you for applying to {{job_title}}.");
@@ -271,7 +276,7 @@ scenario("keeps affected cards and counts together when an unrelated column refr
         const peerMove = await fetch(
           new Request(url.href.replace(ids.application, peerApplication), {
             method: "POST",
-            body: JSON.stringify({ from_stage_id: ids.applied, to_stage_id: ids.screening }),
+            body: JSON.stringify({ from_stage_id: ids.applied, to_stage_id: ids.screening, expected_revision: 0 }),
           }),
         );
         expect(peerMove.status).toBe(200);
@@ -322,30 +327,116 @@ scenario("keeps affected cards and counts together when an unrelated column refr
   }
 });
 
-scenario("keeps a pending move when an older board read completes", async ({ page }) => {
+scenario("reads the board again after a poll that found an older read in flight", async ({ page, appLocale }) => {
+  const older = latch();
+  const held = latch();
+  const fetch = pipelineFixture();
+  let boardReads = 0;
+  await page.clock.install();
+  try {
+    await openFixture(page, async (request) => {
+      if (!new URL(request.url).pathname.endsWith("/pipeline")) return fetch(request);
+      boardReads += 1;
+      const read = boardReads;
+      const response = await fetch(request);
+      // The first read loads the board; the second follows the ended stream and stays in flight.
+      if (read === 1) return response;
+      const board: components["schemas"]["PipelineBoard"] = await response.json();
+      if (read === 2) {
+        held.release();
+        await older.wait;
+        return Response.json({ ...board, job: { ...board.job, title: "Older answer" } });
+      }
+      return Response.json({ ...board, job: { ...board.job, title: "Newer answer" } });
+    });
+    await held.wait;
+    await switchLocale(page, appLocale);
+    await expect(page.getByTestId("pipeline-live-status")).toHaveAttribute("data-live", "false");
+    // The 15-second poll comes due while the older read is unanswered.
+    await page.clock.fastForward(16_000);
+    older.release();
+    // No more time is advanced, so only the dropped poll's own follow-up can bring this.
+    await expect(page.getByRole("heading", { name: "Newer answer" })).toBeVisible();
+  } finally {
+    older.release();
+  }
+});
+
+scenario("lets a column slower than the poll finish, then reads it once more", async ({ page, appLocale }) => {
+  const slow = latch();
+  const held = latch();
+  const silent = latch();
+  let streams = 0;
+  const fetch = pipelineFixture();
+  let reads = 0;
+  let cancelled = 0;
+  const appliedColumn = (url: string) =>
+    new URL(url).pathname.endsWith("/applications") && new URL(url).searchParams.get("stage_id") === ids.applied;
+  page.on("requestfailed", (request) => {
+    if (appliedColumn(request.url())) cancelled += 1;
+  });
+  await page.clock.install();
+  try {
+    await openFixture(page, async (request) => {
+      // Only the first stream ends; a retry stays unanswered, so the polls alone ask for more.
+      if (new URL(request.url).pathname.endsWith("/pipeline/events") && ++streams > 1) await silent.wait;
+      if (!appliedColumn(request.url)) return fetch(request);
+      reads += 1;
+      held.release();
+      await slow.wait;
+      return fetch(request);
+    });
+    await held.wait;
+    await switchLocale(page, appLocale);
+    await expect(page.getByTestId("pipeline-live-status")).toHaveAttribute("data-live", "false");
+    // Two polls come due while the column is still unanswered.
+    await page.clock.fastForward(16_000);
+    await page.clock.fastForward(16_000);
+    slow.release();
+    // No more time is advanced, so only the waiting polls can bring the second read.
+    await expect.poll(() => reads).toBe(2);
+    expect(cancelled).toBe(0);
+  } finally {
+    slow.release();
+    silent.release();
+  }
+});
+
+scenario("keeps a pending move when an older board read completes", async ({ page, appLocale }) => {
   const read = latch();
   const write = latch();
+  const holding = latch();
+  const later = latch();
   const fetch = pipelineFixture();
   let delayRead = false;
   let staleResponse: Promise<Response> | undefined;
+  let boardAnswers = 0;
+  page.on("requestfinished", (request) => {
+    if (new URL(request.url()).pathname.endsWith("/pipeline")) boardAnswers += 1;
+  });
   await page.clock.install();
   try {
     await openFixture(page, async (request) => {
       const path = new URL(request.url).pathname;
       if (delayRead && !staleResponse && path.endsWith("/pipeline")) {
         staleResponse = fetch(request);
+        holding.release();
         await read.wait;
         const stale: components["schemas"]["PipelineBoard"] = await (await staleResponse).json();
         return Response.json({ ...stale, job: { ...stale.job, title: "Background read completed" } });
       }
+      // The board reads again after the held read; hold that too, so the old answer stays visible.
+      if (staleResponse && path.endsWith("/pipeline")) await later.wait;
       if (path.endsWith("/move-stage")) await write.wait;
       return fetch(request);
     });
-    const boardRead = page.waitForRequest((request) => request.url().includes("/pipeline?"));
+    // The board reads once to appear and once more when the fixture ends its stream.
+    await expect.poll(() => boardAnswers).toBeGreaterThanOrEqual(2);
+    await switchLocale(page, appLocale);
     delayRead = true;
     await page.clock.fastForward(31_000);
     await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
-    await boardRead;
+    await holding.wait;
     const posted = page.waitForRequest((request) => request.url().endsWith("/move-stage"));
     await page.getByTestId(`pipeline-move-${ids.application}`).click();
     await page.getByTestId(`pipeline-move-${ids.application}-${ids.screening}`).click();
@@ -356,10 +447,12 @@ scenario("keeps a pending move when an older board read completes", async ({ pag
     await expect(page.getByRole("heading", { name: "Background read completed" })).toBeVisible();
     await expect(screening.getByTestId(`pipeline-card-${ids.application}`)).toBeVisible();
     await expect(page.getByTestId(`pipeline-count-${ids.screening}`)).toHaveText("1");
+    later.release();
     write.release();
     await expect(page.getByTestId(`drag-${ids.application}`)).not.toHaveAttribute("aria-disabled", "true");
   } finally {
     read.release();
+    later.release();
     write.release();
   }
 });
@@ -378,8 +471,7 @@ scenario(
       return fetch(request);
     });
     if (appLocale !== "en-US") {
-      await page.getByTestId("locale-switcher").click();
-      await page.getByTestId(`locale-option-${appLocale}`).click();
+      await chooseLocale(page, appLocale);
       await expect(page.locator("html")).toHaveAttribute("lang", appLocale);
       // Start the keyboard journey with the saved locale and no dropdown focus restoration pending.
       await page.reload();

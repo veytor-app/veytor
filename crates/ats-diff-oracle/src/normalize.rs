@@ -10,12 +10,19 @@
 //! - **Cookies**: the value of the session cookie and of the portal session cookie in
 //!   `Set-Cookie` becomes `<cookie>`; its attributes stay.
 //! - **API keys**: a JSON string that is an API key (`tlv_…`) becomes `<api-key>`.
+//! - **Recipient tags**: an offer's `recipient.tag`, and the `recipient_tag` an approval sends
+//!   back, is a MAC over the offer's ID and becomes `<recipient-tag>`.
 //! - **Webhook secrets**: a JSON string that is a signing secret (`whsec_…`) becomes
 //!   `<webhook-secret>`.
 //! - **Referral codes**: the random code after `?ref=` of a link's URL becomes `<referral-code>`.
 //! - **The edition**: the `edition` field of `Me` and the public edition response becomes `<edition>`. The `edition` of
 //!   a role in `GET /v1/roles` is the same in both builds and stays.
+//!   The `edition` of `GET /v1/license` reads as `community`, its `active_modules` and `Me`'s
+//!   `enterprise_modules` as empty, so a licensed run reproduces the same transcript.
 //! - **The license**: `build`, `state`, `license`, and `rejected_keys` of `GET /v1/license`.
+//!
+//! The fallback runs ([`Editions::Keep`], enterprise license spec §10) leave the edition and the
+//! modules as the server answered them.
 
 use std::collections::HashMap;
 
@@ -26,16 +33,35 @@ const SESSION_COOKIE: &str = "__Host-talvoro_session";
 /// The name of the privacy portal's session cookie.
 const PORTAL_COOKIE: &str = "__Host-talvoro_portal";
 
+/// What a normalizer does with the edition and the modules a server reports.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Editions {
+    /// Replaced, so a licensed Enterprise run and a Community run read the same.
+    #[default]
+    Normalize,
+    /// Left as answered. `public_as_community` still rewrites the install-wide
+    /// `GET /v1/edition`, for a run whose install holds another organization's valid license.
+    Keep { public_as_community: bool },
+}
+
 /// Replaces IDs, timestamps, cookies, API keys, webhook secrets, and the reported edition. One normalizer is used
 /// for a whole transcript, so ID numbers are consistent across it.
 #[derive(Debug, Default)]
 pub struct Normalizer {
     ids: HashMap<String, usize>,
+    editions: Editions,
 }
 
 impl Normalizer {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn with_editions(editions: Editions) -> Self {
+        Self {
+            editions,
+            ..Self::default()
+        }
     }
 
     /// Text with every UUID replaced by its `<id-N>`.
@@ -57,21 +83,57 @@ impl Normalizer {
     /// A response or request body. The edition reported by `Me` or the public edition
     /// endpoint is replaced.
     pub fn body(&mut self, body: &Value) -> Value {
-        let mut normalized = self.value(body);
-        if let Value::Object(object) = &mut normalized
-            && (object.contains_key("user") || object.len() == 1)
-            && let Some(edition) = object.get_mut("edition")
-        {
-            *edition = Value::String("<edition>".to_owned());
-        }
+        let mut body = body.clone();
+        // Before the IDs are numbered, so a license's own ID takes no number.
         // The license status names the build and its license (enterprise license spec §10).
-        if let Value::Object(object) = &mut normalized
+        if let Value::Object(object) = &mut body
             && object.contains_key("build")
             && object.contains_key("state")
         {
+            if self.editions == Editions::Normalize {
+                if let Some(edition) = object.get_mut("edition") {
+                    *edition = Value::String("community".to_owned());
+                }
+                if let Some(modules) = object.get_mut("active_modules") {
+                    *modules = Value::Array(Vec::new());
+                }
+            }
             for field in ["build", "state", "license", "rejected_keys"] {
                 if let Some(value) = object.get_mut(field) {
                     *value = Value::String(format!("<{field}>"));
+                }
+            }
+        }
+        let mut normalized = self.value(&body);
+        // The webhook verify token is random and shown once.
+        if let Some(token) = normalized.get_mut("verify_token")
+            && token.as_str().is_some_and(|token| !token.is_empty())
+        {
+            *token = Value::String("<verify-token>".to_owned());
+        }
+        if let Value::Object(object) = &mut normalized {
+            let me = object.contains_key("user");
+            let public = object.len() == 1;
+            match self.editions {
+                Editions::Normalize => {
+                    if (me || public)
+                        && let Some(edition) = object.get_mut("edition")
+                    {
+                        *edition = Value::String("<edition>".to_owned());
+                    }
+                    if me && let Some(modules) = object.get_mut("enterprise_modules") {
+                        *modules = Value::Array(Vec::new());
+                    }
+                }
+                Editions::Keep {
+                    public_as_community,
+                } => {
+                    if public_as_community
+                        && public
+                        && let Some(edition) = object.get_mut("edition")
+                    {
+                        *edition = Value::String("community".to_owned());
+                    }
                 }
             }
         }
@@ -85,7 +147,15 @@ impl Normalizer {
             Value::Object(object) => Value::Object(
                 object
                     .iter()
-                    .map(|(key, v)| (self.text(key), self.value(v)))
+                    .map(|(key, v)| {
+                        let value =
+                            if matches!(key.as_str(), "tag" | "recipient_tag") && v.is_string() {
+                                Value::String("<recipient-tag>".to_owned())
+                            } else {
+                                self.value(v)
+                            };
+                        (self.text(key), value)
+                    })
                     .collect(),
             ),
             other => other.clone(),
@@ -238,6 +308,20 @@ mod tests {
         );
         let cleared = "__Host-talvoro_portal=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0";
         assert_eq!(n.set_cookie(cleared), cleared);
+    }
+
+    #[test]
+    fn a_missing_verify_token_is_not_masked() {
+        let mut n = Normalizer::new();
+        for token in [json!(null), json!("")] {
+            let body = json!({ "verify_token": token });
+            assert_eq!(n.body(&body), body);
+        }
+        assert_eq!(n.body(&json!({})), json!({}));
+        assert_eq!(
+            n.body(&json!({ "verify_token": "abc" })),
+            json!({ "verify_token": "<verify-token>" })
+        );
     }
 
     proptest! {

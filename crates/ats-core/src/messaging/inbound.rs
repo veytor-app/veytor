@@ -30,6 +30,7 @@ use crate::queue::{
     MessageDeliveryInput, MessageDeliveryQueue, ScreeningTurnInput, ScreeningTurnQueue,
 };
 use crate::repo::{self, messaging_sessions as sessions};
+use crate::resumes::hooks::Hooks;
 use crate::secret::Secret;
 use crate::tenancy::TenantTx;
 
@@ -75,6 +76,8 @@ pub struct Services<'a> {
     pub delivery: &'a dyn MessageDeliveryQueue,
     pub turns: &'a dyn ScreeningTurnQueue,
     pub page_key: &'a PageTokenKey,
+    /// A grant made here runs the parses that waited for it (resume matching spec §7.11).
+    pub resumes: Hooks<'a>,
 }
 
 /// What happened to the message.
@@ -400,7 +403,11 @@ async fn apply(
     // next prompt's send), and the deadline must not end the session meanwhile.
     if matches!(
         decision,
-        Decision::Choose(_) | Decision::Answer | Decision::ResumeReply | Decision::Hold
+        Decision::Choose(_)
+            | Decision::Answer
+            | Decision::ResumeReply
+            | Decision::Hold
+            | Decision::Ignore { reprompt: true }
     ) {
         sessions::extend_reply_deadline(tx, held.unit, held.id, now, REPLY_GRACE).await?;
     }
@@ -760,7 +767,7 @@ async fn choose(
     let mut acknowledgement = MessageKind::ConsentAck;
     progress.ai_review = Some("declined");
     if choice == Choice::AiReview {
-        if grant(tx, held, message, now).await? {
+        if grant(tx, services, held, message, now).await? {
             progress.ai_review = Some("granted");
         } else {
             progress.ai_review_refusal = Some("number_unverified");
@@ -815,6 +822,7 @@ pub(super) async fn ask(
 /// refuses the proof (spec §5.7). A purpose already active gets no second row.
 async fn grant(
     tx: &mut TenantTx,
+    services: &Services<'_>,
     held: &Held,
     message: Uuid,
     now: Timestamp,
@@ -872,6 +880,10 @@ async fn grant(
         )
         .await?;
     }
+    services
+        .resumes
+        .consent_granted(tx, held.unit, held.candidate)
+        .await?;
     Ok(true)
 }
 

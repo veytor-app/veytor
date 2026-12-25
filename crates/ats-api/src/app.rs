@@ -28,6 +28,7 @@ use ats_core::jobs::architect;
 use ats_core::llm_credentials::{CredentialsFallback, PrivateEndpoints, StoredKeyCheckError};
 use ats_core::messaging::ChannelKind;
 use ats_core::messaging::hash_key::{HashKey, HashKeyError};
+use ats_core::offers::links::OfferLinkKey;
 use ats_core::pipeline::automations::StageEntryDispatch;
 use ats_core::pipeline::events::{CursorKeys, LiveSettings};
 use ats_core::privacy::erasure::Erasure;
@@ -37,6 +38,8 @@ use ats_core::secrets::SecretKeys;
 use ats_core::storage::{ConfiguredStore, StorageError, StorageSettings};
 use ats_core::webhooks::WebhookQueue;
 use ats_core::webhooks::settings::WebhookSettings;
+use ats_workers::offers::OfferEmailProducer;
+use ats_workers::resume_jobs::{ResumeQueues, ResumeSettings, SandboxExtractor};
 use ats_workers::screening::{ScreeningQueues, ScreeningSettings};
 use ats_workers::stage_entry::{StageEntryJob, StageEntrySettings};
 use ats_workers::webhook_transport::HttpWebhookTransport;
@@ -58,6 +61,7 @@ use crate::health::ReadinessConfig;
 use crate::live::LiveHub;
 use crate::request_id::{self, RequestId};
 use crate::screening::ScreeningConfig;
+use ats_core::messaging::adapters::whatsapp_cloud::WhatsappCloud;
 
 /// The default of `VEYTOR_EMAIL_SEND_DEADLINE_SECS`.
 pub const DEFAULT_EMAIL_SEND_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
@@ -92,6 +96,8 @@ pub struct ApiConfig {
     pub screening_hash_key: Option<HashKey>,
     /// `SCREENING_PAGE_TOKEN_KEY` and the turn settings; `None` while the key is unset.
     pub screening: Option<ScreeningConfig>,
+    /// The WhatsApp adapter, which also checks an account before it is stored.
+    pub whatsapp: WhatsappCloud,
     /// Transactional email (`EMAIL_BACKEND`, `EMAIL_FROM`, `SMTP_*`, `RESEND_*`). `None` when
     /// `EMAIL_BACKEND` is unset. Parsed at startup so an unknown backend or a missing value
     /// stops the process before it serves.
@@ -111,6 +117,9 @@ pub struct ApiConfig {
     /// `POSTAL_CODES_PATH`: a postal code file in the GeoNames format, loaded once at startup
     /// (ADR 0016 A8). `None` when unset: every distance is then unknown.
     pub postal_codes_path: Option<PathBuf>,
+    /// `TALENT_REPAIR_BATCH`: the profiles one daily talent pool repair of an organization
+    /// refreshes, and the ones it purges (ADR 0012 section 1). Default 2,000.
+    pub talent_repair_batch: u32,
     /// Sign-in, sessions, and the CSRF check.
     pub auth: AuthConfig,
     /// `DATABASE_ALLOW_RLS_BYPASS` (`true` or `false`), default `false`. When `true`, the API
@@ -135,6 +144,9 @@ pub struct ApiConfig {
     pub pipeline_cursor_previous_key: Option<Secret<String>>,
     /// The live board's intervals and limits (ADR 0009 §2, §4, §6).
     pub live: LiveSettings,
+    /// `OFFER_LINK_KEY`: 32 bytes, base64url, shared by every API instance (offers spec §7.6).
+    /// Required: the API refuses to start without it.
+    pub offer_link_key: Secret<String>,
 }
 
 /// Settings of authentication and its HTTP checks (spec §7.1, §7.3).
@@ -241,7 +253,21 @@ impl ApiConfig {
             webhooks: WebhookSettings::from_lookup(&lookup)?,
             screening_hash_key: HashKey::from_lookup(&lookup)?,
             screening: ScreeningConfig::from_lookup(&lookup)?,
+            whatsapp: crate::screening::whatsapp(&lookup)?,
             postal_codes_path: lookup_var(&lookup, "POSTAL_CODES_PATH").map(PathBuf::from),
+            talent_repair_batch: {
+                let batch: u32 = parse_var(
+                    &lookup,
+                    "TALENT_REPAIR_BATCH",
+                    ats_core::talent::jobs::DEFAULT_REPAIR_BATCH,
+                )?;
+                if batch == 0 {
+                    return Err(ConfigError::Invalid {
+                        name: "TALENT_REPAIR_BATCH",
+                    });
+                }
+                batch
+            },
             email: EmailSettings::from_lookup(&lookup)?,
             email_send_deadline: {
                 let secs: u64 = parse_var(
@@ -306,6 +332,12 @@ impl ApiConfig {
             )
             .map(Secret::new),
             live: LiveSettings::from_lookup(&lookup)?,
+            offer_link_key: {
+                let name = ats_core::offers::links::KEY_VARIABLE;
+                let raw = ats_core::config::require_var(&lookup, name)?;
+                OfferLinkKey::parse(&raw).map_err(|_| ConfigError::Invalid { name })?;
+                Secret::new(raw)
+            },
         })
     }
 }
@@ -402,8 +434,12 @@ pub struct AppState {
     /// What screening sends with; `None` while screening messaging is not configured.
     pub screening: Option<ScreeningConfig>,
     screening_queues: Arc<OnceCell<ScreeningQueues>>,
+    offer_emails: Arc<OnceCell<OfferEmailProducer>>,
+    /// `OFFER_LINK_KEY`, which derives every offer link (offers spec §7.6).
+    pub offer_link_key: OfferLinkKey,
     /// Where postal codes are (resume matching spec §6.5). Empty without `POSTAL_CODES_PATH`.
     pub geocoder: Arc<dyn PostalGeocoder>,
+    resume_queues: Arc<OnceCell<ResumeQueues>>,
     /// Erases candidates (consent and privacy spec §7.6) and enqueues the deletion of their
     /// stored objects on the job queue of `pool`.
     pub erasure: Erasure,
@@ -489,7 +525,11 @@ impl AppState {
             screening_hash_key: None,
             screening: None,
             screening_queues: Arc::new(OnceCell::new()),
+            offer_emails: Arc::new(OnceCell::new()),
+            // As the cursor key above: the configuration replaces it.
+            offer_link_key: OfferLinkKey::new([0x42; 32]),
             geocoder: Arc::new(TsvPostalGeocoder::default()),
+            resume_queues: Arc::new(OnceCell::new()),
             lock_timeout: DatabaseSettings::DEFAULT_LOCK_TIMEOUT,
             email_send_deadline: DEFAULT_EMAIL_SEND_DEADLINE,
             llm_gateway: None,
@@ -579,6 +619,14 @@ impl AppState {
         })
     }
 
+    /// The producer of the resume jobs.
+    pub(crate) async fn resume_queue(&self) -> Result<&ResumeQueues, ApiError> {
+        self.resume_queues
+            .get_or_try_init(|| ResumeQueues::build(self.pool.clone()))
+            .await
+            .map_err(|error| ApiError::Internal(Box::new(error)))
+    }
+
     /// Production takes the queue from its running worker; a directly composed router registers
     /// its producer on first use.
     pub(crate) async fn webhook_queue(&self) -> Result<&dyn WebhookQueue, ApiError> {
@@ -616,6 +664,27 @@ impl AppState {
 
     /// What sends the confirmation emails of applications: `None` without an email provider or
     /// a `PUBLIC_ORIGIN`.
+    fn offer_mail_settings(&self) -> Option<ats_core::offers::delivery::Settings> {
+        Some(ats_core::offers::delivery::Settings {
+            sender: self.email.clone()?,
+            public_origin: self.auth.public_origin.clone()?,
+            link_key: self.offer_link_key.clone(),
+            digest_keys: self.digest_keys.clone(),
+            lock_timeout: self.lock_timeout,
+        })
+    }
+
+    /// The producer of `offers.email`, built on first use.
+    pub(crate) async fn offer_emails(&self) -> Result<&OfferEmailProducer, ApiError> {
+        self.offer_emails
+            .get_or_try_init(|| async {
+                OfferEmailProducer::build(self.pool.clone())
+                    .await
+                    .map_err(ApiError::internal)
+            })
+            .await
+    }
+
     fn confirmation_mail(&self) -> Option<ConfirmationMail> {
         Some(ConfirmationMail::new(
             self.pool.clone(),
@@ -784,6 +853,8 @@ pub enum StartupError {
     Workers(#[from] WorkerError),
     #[error(transparent)]
     WebhookTls(#[from] ats_workers::webhook_transport::TlsSetupError),
+    #[error("cannot find the server's own executable")]
+    Executable(#[source] std::io::Error),
     #[error("cannot set up the object store")]
     Storage(#[source] StorageError),
     #[error(transparent)]
@@ -931,6 +1002,7 @@ pub struct PreparedApi {
     state: AppState,
     layers: LayerConfig,
     retention_sweep_schedule: String,
+    talent: ats_workers::talent_jobs::TalentSettings,
 }
 
 impl PreparedApi {
@@ -1024,6 +1096,16 @@ impl PreparedApi {
         state.webhooks = Arc::new(config.webhooks.clone());
         state.screening_hash_key = config.screening_hash_key.clone();
         state.screening = config.screening.clone();
+        state = state.with_account_validators(
+            ats_core::messaging::accounts::AccountValidators::default()
+                .with(ChannelKind::Whatsapp, Arc::new(config.whatsapp.clone())),
+        );
+        state.offer_link_key =
+            OfferLinkKey::parse(config.offer_link_key.expose()).map_err(|_| {
+                ConfigError::Invalid {
+                    name: ats_core::offers::links::KEY_VARIABLE,
+                }
+            })?;
         state.geocoder = Arc::new(geocoder);
         // The live board: its cursor key, its limits, and a one-connection pool for the
         // poller so streams and refetches cannot starve it (ADR 0009 §2).
@@ -1059,7 +1141,26 @@ impl PreparedApi {
                 return Err(err);
             }
         }
+        let talent = ats_workers::talent_jobs::TalentSettings {
+            ai: state
+                .llm_gateway
+                .clone()
+                .map(|gateway| ats_core::talent::jobs::TalentAi {
+                    gateway,
+                    credentials: Arc::new(
+                        ats_core::llm_credentials::DbCredentialResolver::new(
+                            state.pool.clone(),
+                            config.secrets.clone(),
+                        )
+                        .with_fallback(config.llm_credentials_fallback, config.llm.clone()),
+                    ),
+                }),
+            geocoder: state.geocoder.clone(),
+            lock_timeout: state.lock_timeout,
+            repair_batch: config.talent_repair_batch,
+        };
         Ok(Self {
+            talent,
             state,
             layers: config.layers,
             retention_sweep_schedule: config.retention_sweep_schedule.clone(),
@@ -1089,7 +1190,19 @@ impl PreparedApi {
         listener: TcpListener,
         shutdown: impl Future<Output = ()> + Send + 'static,
     ) -> Result<(), StartupError> {
+        let resumes = match &self.state.llm_gateway {
+            Some(gateway) => Some(ResumeSettings {
+                gateway: gateway.clone(),
+                extractor: Arc::new(SandboxExtractor::of_server(
+                    std::env::current_exe().map_err(StartupError::Executable)?,
+                )),
+                lock_timeout: self.state.lock_timeout,
+            }),
+            None => None,
+        };
         let settings = WorkerSettings {
+            resumes,
+            talent: self.talent.clone(),
             digest_keys: self.state.digest_keys.clone(),
             clock: self.state.clock.clone(),
             storage: self.state.storage.as_ref().map(ConfiguredStore::store),
@@ -1100,6 +1213,7 @@ impl PreparedApi {
             stage_entry: Some(self.state.stage_entry_settings()),
             screening: self.state.screening_settings(),
             confirmation_mail: self.state.confirmation_mail(),
+            offer_mail: self.state.offer_mail_settings(),
             webhooks: Some(WebhookWorkerSettings {
                 keys: self.state.secrets.clone(),
                 settings: self.state.webhooks.clone(),
@@ -1128,6 +1242,9 @@ impl PreparedApi {
         }
         if let Some(jobs) = workers.screening() {
             self.state.screening_queues = Arc::new(OnceCell::new_with(Some(jobs.queues().clone())));
+        }
+        if let Some(jobs) = workers.resumes() {
+            self.state.resume_queues = Arc::new(OnceCell::new_with(Some(jobs.queues().clone())));
         }
         let app = self.router();
         if let Ok(addr) = listener.local_addr() {
@@ -1181,6 +1298,7 @@ fn served_fake() -> FakeProvider {
     let fake = FakeProvider::non_recording();
     architect::register_fixtures(&fake);
     ats_core::career_site::generate::register_fixtures(&fake);
+    ats_core::resumes::fixtures::register_fixtures(&fake);
     fake
 }
 
@@ -1195,6 +1313,7 @@ async fn served_fake_discards_prompts_and_embeddings() {
         model: "fake-model".into(),
         api_key: Default::default(),
         embedding_model: None,
+        account_generation: None,
     };
     let request = ProviderRequest {
         purpose: architect::PURPOSE,

@@ -48,6 +48,9 @@ enum Requirement {
     /// caller who holds it gets depends on the job's state (`200`, `409`, or `422`), which the
     /// workflow tests cover. Each request gets a fresh draft job.
     UnitTransition(UnitPermission),
+    /// Approving or rejecting an offer: `403 not-an-approver` exactly when the matrix denies
+    /// `offers.approve` (offers spec §7.3).
+    OfferDecision,
     /// A permission in the unit of the path on an operation that depends on a screening session
     /// (async screening spec §7.5): `403` exactly when the matrix denies it. The outcomes of a
     /// caller who holds it are the session tests'.
@@ -77,6 +80,19 @@ fn requirement(
     use Requirement::*;
     Some(match (method, path) {
         ("get", "/healthz") => (Nothing, "GET", "/healthz", None),
+        // Messaging webhooks: public, authenticated by the account's secrets.
+        ("get", "/v1/webhooks/messaging/whatsapp_cloud/{account_id}") => (
+            Nothing,
+            "GET",
+            "/v1/webhooks/messaging/whatsapp_cloud/00000000-0000-0000-0000-000000000000",
+            None,
+        ),
+        ("post", "/v1/webhooks/messaging/whatsapp_cloud/{account_id}") => (
+            Nothing,
+            "POST",
+            "/v1/webhooks/messaging/whatsapp_cloud/00000000-0000-0000-0000-000000000000",
+            Some(json!({})),
+        ),
         ("get", "/readyz") => (Nothing, "GET", "/readyz", None),
         ("get", "/openapi.json") => (Nothing, "GET", "/openapi.json", None),
         ("get", "/v1/countries") => (Nothing, "GET", "/v1/countries", None),
@@ -260,6 +276,92 @@ fn requirement(
             "/v1/business-units/{u}/jobs/{j}/architect",
             Some(json!({ "brief": "Draft this role {k}" })),
         ),
+        ("get", "/v1/business-units/{business_unit_id}/applications/{application_id}/offers") => (
+            Unit(UnitPermission::OffersRead),
+            "GET",
+            "/v1/business-units/{u}/applications/{pa}/offers",
+            None,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/applications/{application_id}/offers") => (
+            UnitTransition(UnitPermission::OffersManage),
+            "POST",
+            "/v1/business-units/{u}/applications/{pa}/offers",
+            Some(json!({ "job_opening_id": "00000000-0000-4000-8000-000000000000" })),
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/offers") => (
+            Unit(UnitPermission::OffersRead),
+            "GET",
+            "/v1/business-units/{u}/offers",
+            None,
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/offers/{offer_id}") => (
+            UnitTransition(UnitPermission::OffersRead),
+            "GET",
+            "/v1/business-units/{u}/offers/00000000-0000-4000-8000-000000000000",
+            None,
+        ),
+        ("patch", "/v1/business-units/{business_unit_id}/offers/{offer_id}") => (
+            UnitTransition(UnitPermission::OffersManage),
+            "PATCH",
+            "/v1/business-units/{u}/offers/00000000-0000-4000-8000-000000000000",
+            Some(json!({})),
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/offers/{offer_id}/submit") => (
+            UnitTransition(UnitPermission::OffersManage),
+            "POST",
+            "/v1/business-units/{u}/offers/00000000-0000-4000-8000-000000000000/submit",
+            None,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/offers/{offer_id}/recall") => (
+            UnitTransition(UnitPermission::OffersManage),
+            "POST",
+            "/v1/business-units/{u}/offers/00000000-0000-4000-8000-000000000000/recall",
+            None,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/offers/{offer_id}/reopen") => (
+            UnitTransition(UnitPermission::OffersManage),
+            "POST",
+            "/v1/business-units/{u}/offers/00000000-0000-4000-8000-000000000000/reopen",
+            None,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/offers/{offer_id}/withdraw") => (
+            UnitTransition(UnitPermission::OffersManage),
+            "POST",
+            "/v1/business-units/{u}/offers/00000000-0000-4000-8000-000000000000/withdraw",
+            None,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/offers/{offer_id}/approve") => (
+            OfferDecision,
+            "POST",
+            "/v1/business-units/{u}/offers/00000000-0000-4000-8000-000000000000/approve",
+            Some(json!({ "revision": 1, "recipient_tag": "none" })),
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/offers/{offer_id}/reject") => (
+            OfferDecision,
+            "POST",
+            "/v1/business-units/{u}/offers/00000000-0000-4000-8000-000000000000/reject",
+            Some(json!({ "revision": 1, "comment": "Not now." })),
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/offers/{offer_id}/send") => (
+            UnitTransition(UnitPermission::OffersManage),
+            "POST",
+            "/v1/business-units/{u}/offers/00000000-0000-4000-8000-000000000000/send",
+            Some(json!({})),
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/offers/{offer_id}/resend") => (
+            UnitTransition(UnitPermission::OffersManage),
+            "POST",
+            "/v1/business-units/{u}/offers/00000000-0000-4000-8000-000000000000/resend",
+            Some(json!({})),
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/offers/{offer_id}/share") => (
+            UnitTransition(UnitPermission::OffersManage),
+            "POST",
+            "/v1/business-units/{u}/offers/00000000-0000-4000-8000-000000000000/share",
+            Some(json!({})),
+        ),
+        ("get", "/v1/offers/current") => (Nothing, "GET", "/v1/offers/current", None),
+        ("get", "/v1/me/offer-approvals") => (Nothing, "GET", "/v1/me/offer-approvals", None),
         // Career site spec §7.3 to §7.5: users with `career_site.manage` only.
         ("get", "/v1/business-units/{business_unit_id}/career-site") => (
             Unit(UnitPermission::CareerSiteManage),
@@ -518,7 +620,7 @@ fn requirement(
             UnitTransition(UnitPermission::ApplicationsManage),
             "POST",
             "/v1/business-units/{u}/applications/{pa}/move-stage",
-            Some(json!({"from_stage_id":"{ps}","to_stage_id":"{pt}"})),
+            Some(json!({"from_stage_id":"{ps}","to_stage_id":"{pt}","expected_revision":0})),
         ),
         ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications/move-stage") => {
             (
@@ -526,7 +628,7 @@ fn requirement(
                 "POST",
                 "/v1/business-units/{u}/jobs/{pj}/applications/move-stage",
                 Some(
-                    json!({"to_stage_id":"{pt}","items":[{"application_id":"{pa}","from_stage_id":"{ps}"}]}),
+                    json!({"to_stage_id":"{pt}","items":[{"application_id":"{pa}","from_stage_id":"{ps}","expected_revision":0}]}),
                 ),
             )
         }
@@ -990,6 +1092,48 @@ fn requirement(
             "/v1/business-units/{u}/jobs/{pj}/intake-drops",
             None,
         ),
+        ("post", "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents") => (
+            Unit(UnitPermission::CandidatesManage),
+            "POST",
+            "/v1/business-units/{u}/candidates/{c}/documents",
+            None,
+        ),
+        (
+            "put",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/resume-document",
+        ) => (
+            Unit(UnitPermission::ApplicationsManage),
+            "PUT",
+            "/v1/business-units/{u}/applications/{pa}/resume-document",
+            Some(json!({"document_id": "00000000-0000-0000-0000-000000000000"})),
+        ),
+        (
+            "get",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/resume-parses",
+        ) => (
+            Unit(UnitPermission::CandidatesRead),
+            "GET",
+            "/v1/business-units/{u}/candidates/{c}/resume-parses",
+            None,
+        ),
+        (
+            "get",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/resume-parses/{parse_id}",
+        ) => (
+            Unit(UnitPermission::CandidatesRead),
+            "GET",
+            "/v1/business-units/{u}/candidates/{c}/resume-parses/00000000-0000-0000-0000-000000000000",
+            None,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/resume-parses",
+        ) => (
+            Unit(UnitPermission::CandidatesManage),
+            "POST",
+            "/v1/business-units/{u}/candidates/{c}/resume-parses",
+            Some(json!({"document_id": "00000000-0000-0000-0000-000000000000"})),
+        ),
         ("get", "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents") => (
             Unit(UnitPermission::CandidatesRead),
             "GET",
@@ -1196,6 +1340,36 @@ fn every_documented_operation_has_a_requirement() {
         missing.is_empty(),
         "operations without a requirement: {missing:?}"
     );
+}
+
+/// Enterprise license spec §6.5, coverage (a): the operations the Community build refuses as
+/// Enterprise features for their normal request are exactly those annotated
+/// `x-enterprise-module`. The matrix below proves each requirement's answer, and fails on any
+/// other operation that answers `enterprise-feature`. The invitation and membership routes
+/// answer it only for a `client_reviewer` request, so they carry neither.
+#[test]
+fn the_enterprise_operations_are_exactly_the_annotated_ones() {
+    let document = serde_json::to_value(ats_api::openapi::document()).expect("the document");
+    let operations = documented_operations();
+    let refused: Vec<_> = operations
+        .iter()
+        .filter(|(method, path)| {
+            matches!(
+                requirement(method, path),
+                Some((
+                    Requirement::EnterpriseFeature | Requirement::EnterpriseOrganization(_),
+                    ..
+                ))
+            )
+        })
+        .collect();
+    let annotated: Vec<_> = operations
+        .iter()
+        .filter(|(method, path)| {
+            document["paths"][path.as_str()][*method]["x-enterprise-module"].is_string()
+        })
+        .collect();
+    assert_eq!(annotated, refused);
 }
 
 #[derive(Debug, Clone)]
@@ -1602,6 +1776,23 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                                 "POST",
                                 "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents/{document_id}/download",
                             ) => 404,
+                            // The matrix sends no file, and names no stored document or parse.
+                            (
+                                "POST",
+                                "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents",
+                            ) => 415,
+                            (
+                                "POST",
+                                "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/resume-parses",
+                            )
+                            | (
+                                "PUT",
+                                "/v1/business-units/{business_unit_id}/applications/{application_id}/resume-document",
+                            ) => 422,
+                            (
+                                "GET",
+                                "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/resume-parses/{parse_id}",
+                            ) => 404,
                             ("POST", _) => 201,
                             _ => 200,
                         };
@@ -1622,6 +1813,18 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                     assert_eq!(response.status, 404, "{what}");
                 } else {
                     let allowed = spec_matrix::user_holds_in(user.role, membership, permission);
+                    assert_eq!(response.status == 403, !allowed, "{what}");
+                }
+            }
+            Requirement::OfferDecision => {
+                if archived && !holds(OrgPermission::BusinessUnitsManage) {
+                    assert_eq!(response.status, 404, "{what}");
+                } else {
+                    let allowed = spec_matrix::user_holds_in(
+                        user.role,
+                        membership,
+                        UnitPermission::OffersApprove,
+                    );
                     assert_eq!(response.status == 403, !allowed, "{what}");
                 }
             }
@@ -1697,6 +1900,16 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                 response.json()["type"],
                 match needs {
                     Requirement::EnterpriseFeature => "urn:talvoro:problem:enterprise-feature",
+                    // A caller who cannot read the unit is refused by the unit scope itself.
+                    Requirement::OfferDecision
+                        if spec_matrix::user_holds_in(
+                            user.role,
+                            membership,
+                            UnitPermission::BusinessUnitRead,
+                        ) =>
+                    {
+                        "urn:talvoro:problem:not-an-approver"
+                    }
                     _ => "urn:talvoro:problem:forbidden",
                 },
                 "{what}"
@@ -1716,7 +1929,11 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
 fn forbidden_exactly_when_the_matrix_denies() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let email = std::sync::Arc::new(ats_core::email::RecordingEmailSender::new());
-    let app = runtime.block_on(common::AuthApp::with_email(email));
+    let mut app = runtime.block_on(common::AuthApp::with_email(email));
+    // The generated users hold `client_reviewer` memberships. The matrix proves what that role
+    // may do, so the license allows its module; inert memberships are `inert_reviewers.rs`.
+    // Every Enterprise route still answers from the Community implementations.
+    app.license_white_label();
     runtime.block_on(common::assert_rls_applies(&app.pool));
     let mut runner = TestRunner::new(Config {
         cases: 64,

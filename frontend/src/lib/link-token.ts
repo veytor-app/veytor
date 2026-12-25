@@ -6,9 +6,11 @@
  * - reads the token from the fragment once, when it opens, and keeps it in component state only;
  * - removes the fragment from the address bar and from the current history entry at once, so the
  *   token is not left in history, in the router's location, or in a `redirect` built from it;
- * - sends it to the API only in a request body (`POST /v1/invitations/lookup`, `/accept`,
- *   `/auth/password-reset/confirm`, `/v1/portal/sessions`), never in a query string, a header, or a
- *   log line.
+ * - sends it to the API in a request body (`POST /v1/invitations/lookup`, `/accept`,
+ *   `/auth/password-reset/confirm`, `/v1/portal/sessions`,
+ *   `/v1/portal/application-confirmations`), never in a query string or a log line. The one page
+ *   that sends it in a header is `/offer/open` (offers spec §7.6): its API calls carry the token
+ *   in `Authorization: Offer <token>`.
  */
 import { useEffect, useState } from "react";
 
@@ -20,6 +22,12 @@ export function readLinkToken(hash: string): string | null {
   return token ? token : null;
 }
 
+/** Whether the fragment names a `token` and gives it no value, as a link cut short does. */
+export function isEmptyLinkToken(hash: string): boolean {
+  const token = new URLSearchParams(hash.replace(/^#/, "")).get("token");
+  return token !== null && token.trim() === "";
+}
+
 /** Recovery messages use a bare, URL-safe handle instead of an email token parameter. */
 export function readRecoveryHandle(hash: string): string | null {
   return /^#[A-Za-z0-9_-]+$/.test(hash) ? hash.slice(1) : null;
@@ -28,7 +36,9 @@ export function readRecoveryHandle(hash: string): string | null {
 export type LinkTokenPath =
   | "/auth/accept-invitation"
   | "/auth/reset-password"
+  | "/offer/open"
   | "/privacy/$organizationSlug/open"
+  | "/privacy/$organizationSlug/confirm"
   | "/privacy/$organizationSlug/recover";
 
 /**
@@ -52,13 +62,15 @@ export function useLinkToken(path: LinkTokenPath): string | null {
 
   useEffect(() => {
     const onHashChange = () => {
-      if (read(window.location.hash)) {
+      const { hash } = window.location;
+      // The offer page keeps its token for the tab, so it must also hear of a broken link.
+      if (read(hash) || (path === "/offer/open" && isEmptyLinkToken(hash))) {
         window.location.reload();
       }
     };
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
-  }, [read]);
+  }, [read, path]);
 
   return token;
 }

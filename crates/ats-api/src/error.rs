@@ -189,7 +189,10 @@ pub enum ApiError {
     #[error("application exists")]
     ApplicationExists { application_id: uuid::Uuid },
     #[error("stage conflict")]
-    StageConflict { current_stage: uuid::Uuid },
+    StageConflict {
+        current_stage: uuid::Uuid,
+        revision: i64,
+    },
     /// A publish or a slug change lost against the state of the career site (career site spec
     /// §4). `current` is present for a stale publish expectation.
     #[error("career site conflict")]
@@ -201,6 +204,38 @@ pub enum ApiError {
     BulkStageConflict {
         items: Vec<crate::pipeline_contract::StalePipelineApplication>,
     },
+    /// The offer's status, or its application's stage, does not allow the operation (offers
+    /// spec §4).
+    #[error("offer state conflict")]
+    OfferStateConflict { detail: &'static str },
+    #[error("offer exists")]
+    OfferExists { offer_id: uuid::Uuid },
+    /// A move to a `rejected` stage of an application with a live offer (offers spec §7.15).
+    #[error("offer live")]
+    OfferLive { offer_id: uuid::Uuid },
+    #[error("offers live")]
+    BulkOfferLive {
+        items: Vec<crate::pipeline_contract::LiveOfferApplication>,
+    },
+    #[error("offer not ready")]
+    OfferNotReady(Vec<FieldError>),
+    #[error("not an approver")]
+    NotAnApprover,
+    #[error("offer self approval not allowed")]
+    OfferSelfApproval,
+    #[error("offer recipient changed")]
+    OfferRecipientChanged,
+    #[error("recipient change needs a user")]
+    RecipientChangeNeedsUser,
+    /// An answer to an offer past its expiry (offers spec §7.6).
+    #[error("offer expired")]
+    OfferExpired,
+    /// A phone share that the phone cannot carry (offers spec §7.6).
+    #[error("offer contact unavailable")]
+    OfferContactUnavailable,
+    /// A job or opening operation a live offer refuses (offers spec §7.14).
+    #[error("an offer holds the opening")]
+    OfferHoldsOpening,
     /// A write targets a candidate whose personal data was erased (consent and privacy spec
     /// §4).
     #[error("candidate anonymized")]
@@ -215,6 +250,9 @@ pub enum ApiError {
     ScreeningSessionActive { session_id: uuid::Uuid },
     #[error("screening is not configured")]
     ScreeningNotConfigured,
+    /// A messaging webhook that does not authenticate (async screening spec §7.6).
+    #[error("webhook signature invalid")]
+    WebhookSignatureInvalid,
     /// A consent grant names a notice version or hash that is no longer current (consent and
     /// privacy spec §4).
     #[error("notice changed")]
@@ -393,6 +431,7 @@ impl ApiError {
             Self::MessagingChannelUnavailable { .. } => &MESSAGING_CHANNEL_UNAVAILABLE,
             Self::ScreeningSessionActive { .. } => &SCREENING_SESSION_ACTIVE,
             Self::ScreeningNotConfigured => &SCREENING_NOT_CONFIGURED,
+            Self::WebhookSignatureInvalid => &WEBHOOK_SIGNATURE_INVALID,
             Self::NoticeChanged => &NOTICE_CHANGED,
             Self::FormChanged => &FORM_CHANGED,
             Self::UnsupportedFile | Self::ResumeTooLarge => &UNSUPPORTED_FILE,
@@ -408,7 +447,17 @@ impl ApiError {
             Self::JobStateConflict { .. }
             | Self::JobTransitionConflict { .. }
             | Self::OpeningStateConflict { .. } => &JOB_STATE_CONFLICT,
-            Self::SelfApprovalNotAllowed => &SELF_APPROVAL_NOT_ALLOWED,
+            Self::SelfApprovalNotAllowed | Self::OfferSelfApproval => &SELF_APPROVAL_NOT_ALLOWED,
+            Self::OfferStateConflict { .. } => &OFFER_STATE_CONFLICT,
+            Self::OfferExists { .. } => &OFFER_EXISTS,
+            Self::OfferLive { .. } | Self::BulkOfferLive { .. } => &OFFER_LIVE,
+            Self::OfferNotReady(_) => &OFFER_NOT_READY,
+            Self::NotAnApprover => &NOT_AN_APPROVER,
+            Self::OfferRecipientChanged => &OFFER_RECIPIENT_CHANGED,
+            Self::RecipientChangeNeedsUser => &RECIPIENT_CHANGE_NEEDS_USER,
+            Self::OfferExpired => &OFFER_EXPIRED,
+            Self::OfferContactUnavailable => &OFFER_CONTACT_UNAVAILABLE,
+            Self::OfferHoldsOpening => &JOB_STATE_CONFLICT,
             Self::JobNotReady(_) => &JOB_NOT_READY,
             Self::RateLimited { .. } => &RATE_LIMITED,
             Self::TooManyStreams { .. } => &TOO_MANY_STREAMS,
@@ -431,7 +480,10 @@ impl ApiError {
         match self {
             Self::Conflict { detail }
             | Self::PipelineConflict { detail }
+            | Self::OfferStateConflict { detail }
             | Self::CareerSiteConflict { detail, .. } => detail,
+            Self::OfferSelfApproval => "You submitted this offer, so another user must approve it.",
+            Self::OfferHoldsOpening => "An offer holds the opening. Withdraw the offer first.",
             Self::JobStateConflict { status } => job_state_detail(*status),
             Self::ResumeTooLarge => "A resume file can be at most 10 MiB.",
             Self::JobTransitionConflict { status } => job_transition_detail(*status),
@@ -687,6 +739,8 @@ kinds! {
         "This application already has an open screening session.";
     SCREENING_NOT_CONFIGURED: "screening-not-configured", CONFLICT, "Screening Not Configured",
         "This job has no screening questions, or the messaging account has no opening template.";
+    WEBHOOK_SIGNATURE_INVALID: "webhook-signature-invalid", UNAUTHORIZED, "Webhook Signature Invalid",
+        "The webhook is not authenticated.";
     FORM_CHANGED: "form-changed", CONFLICT, "Form Changed",
         "The application form changed. Load it again and answer it.";
     UNSUPPORTED_FILE: "unsupported-file", UNPROCESSABLE_ENTITY, "Unsupported File",
@@ -715,6 +769,24 @@ kinds! {
         "This application already has the most submissions it can hold. What you sent was deleted.";
     SELF_APPROVAL_NOT_ALLOWED: "self-approval-not-allowed", FORBIDDEN, "Self Approval Not Allowed",
         "You submitted this job, so another user must approve it.";
+    OFFER_STATE_CONFLICT: "offer-state-conflict", CONFLICT, "Offer State Conflict",
+        "The operation is not allowed in the offer's current status.";
+    OFFER_EXISTS: "offer-exists", CONFLICT, "Offer Exists",
+        "This application already has a live offer.";
+    OFFER_LIVE: "offer-live", CONFLICT, "Offer Live",
+        "A live offer holds the application. Withdraw the offer before you reject the application.";
+    OFFER_NOT_READY: "offer-not-ready", UNPROCESSABLE_ENTITY, "Offer Not Ready",
+        "The offer is incomplete or invalid. See errors for details.";
+    NOT_AN_APPROVER: "not-an-approver", FORBIDDEN, "Not an Approver",
+        "You are not a pending approver of this offer revision.";
+    OFFER_RECIPIENT_CHANGED: "offer-recipient-changed", CONFLICT, "Offer Recipient Changed",
+        "The candidate's contact changed since the offer was submitted. Recall it and submit it again.";
+    RECIPIENT_CHANGE_NEEDS_USER: "recipient-change-needs-user", FORBIDDEN, "Recipient Change Needs a User",
+        "The candidate's contact changed since approval, so a user must send the offer.";
+    OFFER_EXPIRED: "offer-expired", CONFLICT, "Offer Expired",
+        "This offer has expired.";
+    OFFER_CONTACT_UNAVAILABLE: "offer-contact-unavailable", CONFLICT, "Offer Contact Unavailable",
+        "This phone cannot receive a code. Share the link instead.";
     JOB_NOT_READY: "job-not-ready", UNPROCESSABLE_ENTITY, "Job Not Ready",
         "The job is incomplete or breaks a legal guardrail rule. See errors for details.";
     RATE_LIMITED: "rate-limited", TOO_MANY_REQUESTS, "Rate Limited",
@@ -813,7 +885,9 @@ fn problem_bytes(error: &ApiError, instance: Option<&str>, trace_id: Option<&str
         instance,
         trace_id,
         errors: match error {
-            ApiError::Validation(errors) | ApiError::JobNotReady(errors) => Some(errors),
+            ApiError::Validation(errors)
+            | ApiError::JobNotReady(errors)
+            | ApiError::OfferNotReady(errors) => Some(errors),
             _ => None,
         },
         conflicts: match error {
@@ -832,16 +906,41 @@ fn problem_bytes(error: &ApiError, instance: Option<&str>, trace_id: Option<&str
                 application_id: Some(*application_id),
             })
         }
-        ApiError::StageConflict { current_stage } => {
-            serde_json::to_vec(&crate::pipeline_contract::PipelineMoveConflict {
+        ApiError::OfferExists { offer_id } => {
+            serde_json::to_vec(&crate::pipeline_contract::OfferProblem {
                 problem: body,
-                current_stage_id: Some(*current_stage),
+                offer_id: Some(*offer_id),
             })
         }
+        ApiError::OfferLive { offer_id } => {
+            serde_json::to_vec(&crate::pipeline_contract::PipelineMoveConflict {
+                problem: body,
+                current_stage_id: None,
+                revision: None,
+                offer_id: Some(*offer_id),
+            })
+        }
+        ApiError::BulkOfferLive { items } => {
+            serde_json::to_vec(&crate::pipeline_contract::BulkPipelineMoveConflict {
+                problem: body,
+                items: None,
+                offers: Some(items.clone()),
+            })
+        }
+        ApiError::StageConflict {
+            current_stage,
+            revision,
+        } => serde_json::to_vec(&crate::pipeline_contract::PipelineMoveConflict {
+            problem: body,
+            current_stage_id: Some(*current_stage),
+            revision: Some(*revision),
+            offer_id: None,
+        }),
         ApiError::BulkStageConflict { items } => {
             serde_json::to_vec(&crate::pipeline_contract::BulkPipelineMoveConflict {
                 problem: body,
                 items: Some(items.clone()),
+                offers: None,
             })
         }
         ApiError::CareerSiteConflict { current, .. } => {

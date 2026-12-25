@@ -471,8 +471,12 @@ const exportMembers = {
   consents: rows,
   files: rows,
   requests: rows,
+  offers: rows,
+  offers_status: z.enum(["complete", "partial"]),
+  offers_note: z.string().optional(),
   screenings: rows,
   application_submissions: rows,
+  resume_parses: rows,
   status: z.enum(["complete", "partial"]),
   omitted: rows,
 } satisfies Record<keyof CandidateExport, z.ZodType>;

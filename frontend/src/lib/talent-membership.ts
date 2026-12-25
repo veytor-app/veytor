@@ -10,21 +10,13 @@ import { type Candidate, type UpdateCandidate, updateCandidate } from "./candida
 
 export type JobPreferences = components["schemas"]["JobPreferences"];
 
-/**
- * The candidate's job preferences, or `undefined` when the API does not send the member yet: the
- * natural-language search slice adds it to the candidate (spec §9 S2).
- */
-export function jobPreferencesOf(candidate: Candidate & { job_preferences?: JobPreferences }) {
-  return candidate.job_preferences;
-}
-
 export function saveJobPreferences(
   queryClient: QueryClient,
   candidate: Candidate,
   preferences: JobPreferences,
   client: ApiClient = apiClient,
 ) {
-  const body: UpdateCandidate & { job_preferences: JobPreferences } = { job_preferences: preferences };
+  const body: UpdateCandidate = { job_preferences: preferences };
   return updateCandidate(queryClient, candidate, body, client);
 }
 

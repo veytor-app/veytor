@@ -13,6 +13,8 @@ use ats_core::storage::{ContentKind, LocalFsObjectStore, ObjectKey, ObjectStore}
 use serde_json::{Value, json};
 
 use super::*;
+use ats_core::country_packs::Purpose;
+use ats_core::privacy::consents::ConsentAction;
 
 /// A confirmed candidate of [`EMAIL`] with one submission and its resume.
 async fn confirmed(fixture: &Fixture) -> CandidateId {
@@ -192,6 +194,10 @@ async fn a_submission_confirmed_under_a_previous_address_is_left_out_and_said_so
     assert_eq!(
         document["omitted"],
         json!([{
+            "section": "resume_parses",
+            "count": 1,
+            "reason": "confirmed_under_previous_address",
+        }, {
             "section": "application_submissions",
             "count": 1,
             "reason": "confirmed_under_previous_address",
@@ -264,4 +270,42 @@ fn one_provider_claims_both_tables() {
         .filter(|provider| provider.tables().contains(&"application_submissions"))
         .count();
     assert_eq!(claimants, 1);
+}
+
+#[tokio::test]
+async fn an_export_gives_a_profile_only_under_the_grant_active_now() {
+    let fixture = fixture().await;
+    let candidate = confirmed(&fixture).await;
+    let grant = |action| {
+        testing::ai_feature::append_consent(
+            &fixture.pool,
+            fixture.org,
+            fixture.unit,
+            candidate,
+            Purpose::AiScoring,
+            action,
+            1,
+            None,
+            fixture.clock_now(),
+        )
+    };
+    let first = grant(ConsentAction::Granted).await;
+    fixture
+        .run(&format!(
+            "UPDATE resume_parses SET status = 'succeeded', source_text = 'text',
+                 source_text_sha256 = sha256('text'), consent_grant_id = '{}',
+                 parsed_profile_json = '{{\"version\": 1}}'",
+            first.id.as_uuid()
+        ))
+        .await;
+
+    let document = fixture.export(candidate, Duration::ZERO).await.unwrap();
+    assert_eq!(document["resume_parses"][0]["profile"]["version"], 1);
+
+    // Withdrawn and granted again, before any purge ran.
+    grant(ConsentAction::Withdrawn).await;
+    grant(ConsentAction::Granted).await;
+    let document = fixture.export(candidate, Duration::ZERO).await.unwrap();
+    assert_eq!(document["resume_parses"][0]["status"], "succeeded");
+    assert_eq!(document["resume_parses"][0]["profile"], Value::Null);
 }

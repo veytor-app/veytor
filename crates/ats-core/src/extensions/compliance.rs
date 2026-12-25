@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use crate::ai::BoxFuture;
 use crate::db::DbError;
+use crate::ids::OrganizationId;
 use crate::privacy::reports::{Verification, Window};
 use crate::tenancy::TenantTx;
 
@@ -98,9 +99,9 @@ pub enum ComplianceError {
 
 /// Exports a compliance pack from the data the transaction's organization holds.
 pub trait ComplianceExporter: Send + Sync + fmt::Debug {
-    /// Whether this build exports packs. The route checks it before it counts a run toward the
-    /// verification limit.
-    fn available(&self) -> bool;
+    /// Whether this build exports packs for `organization` at `now`. The route checks it before
+    /// it counts a run toward the verification limit.
+    fn available(&self, organization: OrganizationId, now: jiff::Timestamp) -> bool;
 
     /// Prepare the output before the caller charges quota or opens the report transaction.
     fn prepare(
@@ -125,7 +126,7 @@ pub trait PreparedComplianceExport: Send {
 pub struct CommunityExporter;
 
 impl ComplianceExporter for CommunityExporter {
-    fn available(&self) -> bool {
+    fn available(&self, _organization: OrganizationId, _now: jiff::Timestamp) -> bool {
         false
     }
 
@@ -153,6 +154,6 @@ mod tests {
 
     #[test]
     fn the_community_exporter_is_not_available() {
-        assert!(!CommunityExporter.available());
+        assert!(!CommunityExporter.available(OrganizationId::new(), jiff::Timestamp::UNIX_EPOCH));
     }
 }

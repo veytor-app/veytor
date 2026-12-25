@@ -12,7 +12,10 @@ use axum::http::{Method, Request};
 /// listed too: AC 7 requires `204` without a session. Routes of later slices join their
 /// entries here: the privacy portal's link request, link redemption, and sign-out (consent and
 /// privacy spec §7.3), the last also `204` without a session.
-const PUBLIC: [(&str, &str); 33] = [
+const PUBLIC: [(&str, &str); 36] = [
+    // Authenticated by the account's secrets (async screening spec §7.6).
+    ("get", "/v1/webhooks/messaging/whatsapp_cloud/{account_id}"),
+    ("post", "/v1/webhooks/messaging/whatsapp_cloud/{account_id}"),
     (
         "post",
         "/v1/public/organizations/{organization_slug}/jobs/{job_id}/applications",
@@ -45,6 +48,8 @@ const PUBLIC: [(&str, &str); 33] = [
     ("post", "/v1/portal/codes/recover"),
     ("post", "/v1/portal/codes/select"),
     ("get", "/v1/portal/capabilities"),
+    // The link token is the credential (offers spec §7.6).
+    ("get", "/v1/offers/current"),
     ("delete", "/v1/portal/sessions/current"),
     ("get", "/v1/public/organizations/{organization_slug}/jobs"),
     (

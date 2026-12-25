@@ -56,7 +56,7 @@ function QueryErrorMessage({
     <div role="alert" data-testid={testId} className="bg-card flex items-center gap-3 rounded-md border p-4">
       <CircleAlert size={16} strokeWidth={1.75} aria-hidden="true" className="text-destructive shrink-0" />
       <p className="text-card-foreground flex-1 text-sm">{message}</p>
-      <Button variant="outline" size="sm" onClick={onRetry} data-testid={`${testId}-retry`}>
+      <Button type="button" variant="outline" size="sm" onClick={onRetry} data-testid={`${testId}-retry`}>
         <RotateCw size={16} strokeWidth={1.75} aria-hidden="true" />
         {retryLabel}
       </Button>

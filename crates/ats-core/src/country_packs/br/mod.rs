@@ -13,6 +13,7 @@
 
 mod privacy;
 
+use super::{Disclosure, disclosure_version};
 use std::sync::LazyLock;
 
 use super::job_rules::{self, JobRuleFiles, PackJobRules, PayTransparencyRule, RuleFile};
@@ -249,6 +250,13 @@ static MESSAGES: MessageFiles = MessageFiles {
 };
 
 impl CountryPack for BrPack {
+    fn injection_phrases(&self) -> &'static [crate::resumes::authenticity::PhraseList] {
+        &[crate::resumes::authenticity::PhraseList {
+            phrases: include_str!("injection_phrases.pt-BR.tsv"),
+            vectors: include_str!("injection_vectors.pt-BR.tsv"),
+        }]
+    }
+
     /// The eight digits of a CEP, stored as `NNNNN-NNN`.
     fn normalize_postal_code(&self, _country: CountryCode, input: &str) -> Option<String> {
         let input = input.trim();
@@ -259,6 +267,17 @@ impl CountryPack for BrPack {
         };
         (digits.len() == 8 && digits.bytes().all(|byte| byte.is_ascii_digit()))
             .then(|| format!("{}-{}", &digits[..5], &digits[5..]))
+    }
+
+    /// Inserts the ninth digit into a `+55` mobile written without it, as `WhatsApp` can
+    /// report one: an area code, then 8 digits that start with 6 to 9.
+    fn canonical_mobile(&self, e164: &str) -> Option<String> {
+        let national = e164.strip_prefix("+55")?;
+        if national.len() != 10 || !national.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        let (area, subscriber) = national.split_at(2);
+        matches!(subscriber.as_bytes()[0], b'6'..=b'9').then(|| format!("+55{area}9{subscriber}"))
     }
 
     fn job_rule_files(&self) -> &'static JobRuleFiles {
@@ -272,6 +291,15 @@ impl CountryPack for BrPack {
     fn screening_channels(&self, _country: CountryCode) -> &'static [ChannelKind] {
         static CHANNELS: [ChannelKind; 2] = [ChannelKind::Whatsapp, ChannelKind::Email];
         &CHANNELS
+    }
+
+    fn offer_disclosures(&self) -> &'static [Disclosure] {
+        static TEXTS: [Disclosure; 2] = disclosure_version!(
+            1,
+            "offers/esign_disclosure.1.en-US.txt",
+            "offers/esign_disclosure.1.pt-BR.txt"
+        );
+        &TEXTS
     }
 
     fn messaging_files(&self) -> &'static MessageFiles {

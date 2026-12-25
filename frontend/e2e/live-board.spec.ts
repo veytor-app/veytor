@@ -141,7 +141,7 @@ test.describe("Live board", () => {
       const unitUrl = `${writer}/v1/business-units/${unit}`;
       const moved = await page.request.post(`${unitUrl}/applications/${application.id}/move-stage`, {
         headers: { Origin: writer },
-        data: { to_stage_id: screening, from_stage_id: applied },
+        data: { to_stage_id: screening, from_stage_id: applied, expected_revision: application.revision },
       });
       expect(moved.status(), "move the application").toBe(200);
 
@@ -247,7 +247,7 @@ test.describe("Live board", () => {
       const unitUrl = job.url.slice(0, job.url.indexOf("/jobs/"));
       const moved = await page.request.post(`${unitUrl}/applications/${application.id}/move-stage`, {
         headers: { Origin: origin },
-        data: { to_stage_id: screening, from_stage_id: applied },
+        data: { to_stage_id: screening, from_stage_id: applied, expected_revision: application.revision },
       });
       expect(moved.status()).toBe(200);
       await second.context.setOffline(false);
@@ -404,7 +404,7 @@ test.describe("Live board", () => {
       const unitUrl = job.url.slice(0, job.url.indexOf("/jobs/"));
       const moved = await page.request.post(`${unitUrl}/applications/${application.id}/move-stage`, {
         headers: { Origin: origin },
-        data: { to_stage_id: screening, from_stage_id: applied },
+        data: { to_stage_id: screening, from_stage_id: applied, expected_revision: application.revision },
       });
       expect(moved.status()).toBe(200);
 
@@ -461,12 +461,14 @@ test("a composite snapshot catches a move and later Interview feedback updates O
     },
   });
   expect(template.status()).toBe(200);
+  let revision = card.revision;
   const move = async (from: string, to: string) => {
     const response = await page.request.post(`${application}/move-stage`, {
       headers,
-      data: { from_stage_id: from, to_stage_id: to },
+      data: { from_stage_id: from, to_stage_id: to, expected_revision: revision },
     });
     expect(response.status()).toBe(200);
+    revision += 1;
   };
   await move(job.stage("applied"), interview);
   const context = await browser.newContext({ baseURL: origin, colorScheme: appTheme });
@@ -806,6 +808,7 @@ test.describe("Live client access", () => {
       const initial = denial();
       await reader.getByTestId(`application-open-${card.id}`).click();
       await initial;
+      let revision = card.revision;
       for (const [from, to] of [
         [job.stage("applied"), job.stage("screening")],
         [job.stage("screening"), job.stage("interview")],
@@ -813,9 +816,10 @@ test.describe("Live client access", () => {
         const denied = denial();
         const moved = await page.request.post(`${detail}/move-stage`, {
           headers,
-          data: { from_stage_id: from, to_stage_id: to },
+          data: { from_stage_id: from, to_stage_id: to, expected_revision: revision },
         });
         expect(moved.status()).toBe(200);
+        revision += 1;
         expect((await denied).request().headers()["x-talvoro-background"]).toBe("1");
         await expect(reader.getByTestId(`pipeline-column-${to}`).getByTestId(`pipeline-card-${card.id}`)).toBeVisible();
         await expect(reader.getByTestId("pipeline-application-sheet")).toBeVisible();

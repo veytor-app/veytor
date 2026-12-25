@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { jobPreferencesFixture, talentSearchFixture } from "../e2e/support/talent-pool";
-import { jobPreferencesOf, missingTalentConsents } from "../src/lib/talent-membership";
+import { talentSearchFixture } from "../e2e/support/talent-pool";
+import { missingTalentConsents } from "../src/lib/talent-membership";
 import {
   chipRefs,
   contactLine,
@@ -80,10 +80,5 @@ describe("talent pool membership", () => {
   it("names the consents that are not active", () => {
     const consents = { talent_pool: { status: "withdrawn" }, ai_scoring: { status: "active" } };
     expect(missingTalentConsents({ consents } as never)).toEqual(["talent_pool"]);
-  });
-
-  it("reads job preferences only once the API sends them", () => {
-    expect(jobPreferencesOf({} as never)).toBeUndefined();
-    expect(jobPreferencesOf({ job_preferences: jobPreferencesFixture } as never)).toBe(jobPreferencesFixture);
   });
 });

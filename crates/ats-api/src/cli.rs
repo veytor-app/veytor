@@ -44,6 +44,18 @@ pub fn main(extensions: Extensions) -> ExitCode {
     if command == Some("mcp-tools") && args.len() == 1 {
         return print(&crate::openapi::mcp_tools_json(), "the MCP tool catalog");
     }
+    // The extraction child (ADR 0016 A1): it isolates itself before anything starts a thread and
+    // before the first byte of the document is read. It never returns.
+    if command == Some(ats_workers::resume_jobs::EXTRACT_COMMAND) && args.len() == 2 {
+        let format = match args[1].as_str() {
+            "pdf" => ats_workers::extraction::Format::Pdf,
+            "docx" => ats_workers::extraction::Format::Docx,
+            _ => return usage_error("unknown document format"),
+        };
+        ats_workers::extraction::child_main(move |document| {
+            ats_workers::extraction::answer(format, document)
+        });
+    }
     init_logging();
 
     let runtime = match tokio::runtime::Runtime::new() {
@@ -258,9 +270,8 @@ fn run_bootstrap(runtime: &tokio::runtime::Runtime, args: BootstrapArgs) -> Exit
     };
     let outcome = runtime.block_on(async {
         let pool = db::connect(&config).await.map_err(BootstrapError::from)?;
-        let current = db::latest_applied_version(&pool).await;
-        let result = match current {
-            Ok(Some(version)) if version >= db::latest_embedded_version() => {
+        let result = match db::first_unapplied_version(&pool).await {
+            Ok(None) => {
                 bootstrap::bootstrap_with_id(
                     &pool,
                     Arc::new(Argon2Passwords::new()),
@@ -270,8 +281,8 @@ fn run_bootstrap(runtime: &tokio::runtime::Runtime, args: BootstrapArgs) -> Exit
                 )
                 .await
             }
-            Ok(_) => Err(BootstrapError::Database(db::DbError::Migration {
-                version: db::latest_embedded_version(),
+            Ok(Some(version)) => Err(BootstrapError::Database(db::DbError::Migration {
+                version,
                 source: None,
             })),
             Err(err) => Err(err.into()),

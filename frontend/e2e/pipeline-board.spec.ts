@@ -3,6 +3,7 @@ import type { Locator, Page } from "@playwright/test";
 import type { components } from "../src/lib/api-types.gen";
 import { expect, test } from "./support/app-test";
 import { animationsFinished, findContrastFailures } from "./support/audits";
+import { chooseLocale } from "./support/locale";
 import { openJob } from "./support/pipeline-job";
 import { OwnerApi, signInAs, uniqueEmail } from "./support/team-api";
 import { execFileSync } from "node:child_process";
@@ -149,6 +150,9 @@ test("recruiters intake and move applications, manage stages, and reconcile stal
     await page.getByTestId("field-candidate-email").fill(uniqueEmail(account, "pipeline-new"));
     await page.getByTestId("candidate-create-submit").click();
     await expect(applied.getByText("Morgan Example", { exact: true })).toBeVisible();
+    // A card that just arrived says so in words, never as zero hours.
+    await expect(applied.getByText(app.t("pipeline.underAnHour"), { exact: true })).toHaveCount(2);
+    await page.screenshot({ path: info.outputPath("pipeline-new-arrivals.png") });
 
     const boardResponse = await page.request.get(`${job.url}/pipeline`);
     expect(boardResponse.status()).toBe(200);
@@ -313,7 +317,7 @@ test("recruiters intake and move applications, manage stages, and reconcile stal
     });
     await other.goto(job.path);
     if (appLocale !== "en-US") {
-      await choose(other, "locale-switcher", `locale-option-${appLocale}`);
+      await chooseLocale(other, appLocale);
     }
     await expect(other.locator("html")).toHaveAttribute("lang", appLocale);
     await expect(

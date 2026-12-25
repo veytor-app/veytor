@@ -1,0 +1,10 @@
+{
+  "country": "DE",
+  "city": "Berlin",
+  "subdivision": null,
+  "workplace": "onsite",
+  "currency": "EUR",
+  "contract_type": "permanent",
+  "canonical": "{\"letter\":\"Dear Ada Example,\\n\\nExample Group is pleased to offer you the position of Backend Engineer at Example Unit.\\n\\n- Contract type: Permanent contract\\n- Work location: Berlin, DE (On-site)\\n- Start date: January 5, 2027\\n- Base pay: EUR 120,000.00 per year\\n- Sign-on bonus: EUR 5,000.00\\n\\nAdditional terms:\\n\\nEquity: \\\"100\\\" units.\\nBadge {A}.\\n\\nThe written employment contract sets out the remaining conditions required by the law of the country of employment.\\n\\nSincerely,\\nExample Group\\n\",\"terms\":{\"additional_terms\":\"Equity: \\\"100\\\" units.\\nBadge {A}.\",\"base_salary_cents\":12000000,\"contract_type\":\"permanent\",\"contract_type_label\":\"Permanent contract\",\"currency\":\"EUR\",\"salary_period\":\"year\",\"sign_on_bonus_cents\":500000,\"start_date\":\"2027-01-05\",\"variable_pay_target_cents\":null},\"v\":1}",
+  "sha256": "049845dbca680e8162adf4aec640c7bd7f05357bd064c2e25a707208ff55abcf"
+}

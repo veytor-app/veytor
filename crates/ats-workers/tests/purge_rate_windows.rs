@@ -1,6 +1,8 @@
 //! The `llm.purge_rate_windows` job deletes expired LLM rate windows, sessions, and login
 //! throttling windows on a real PostgreSQL 17 queue, and `Workers::start` records its schedule.
 
+mod common;
+
 use std::sync::Arc;
 
 use ats_core::ai::usage::rate_window;
@@ -21,10 +23,6 @@ use sqlx::PgPool;
 use sqlx::postgres::PgListener;
 
 const DONE_CHANNEL: &str = "talvoro_test_task_done";
-
-/// The longest the test waits for the job's completion notification. It is a bound on the
-/// wait, not a delay: the notification normally arrives in milliseconds.
-const DONE_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// Notifies `DONE_CHANNEL` when a task reaches a terminal state, so the test waits on the
 /// queue's committed state instead of a timer.
@@ -86,14 +84,8 @@ async fn the_purge_job_deletes_windows_before_the_current_minute() {
         .enqueue(&PurgeRateWindows {})
         .await
         .expect("enqueue");
-    let notification = tokio::time::timeout(DONE_WAIT, done.recv())
-        .await
-        .expect("the job finishes within the wait bound")
-        .expect("task completion notification");
-    assert_eq!(
-        notification.payload(),
-        format!("{PURGE_RATE_WINDOWS_JOB}:succeeded")
-    );
+    let done = common::done_of(&mut done, PURGE_RATE_WINDOWS_JOB).await;
+    assert_eq!(done, format!("{PURGE_RATE_WINDOWS_JOB}:succeeded"));
 
     let left: Vec<f64> =
         sqlx::query_scalar("SELECT extract(epoch FROM window_start)::float8 FROM llm_rate_windows")
@@ -236,14 +228,8 @@ async fn the_purge_job_also_deletes_expired_sessions_and_throttle_windows() {
         .enqueue(&PurgeRateWindows {})
         .await
         .expect("enqueue");
-    let notification = tokio::time::timeout(DONE_WAIT, done.recv())
-        .await
-        .expect("the job finishes within the wait bound")
-        .expect("task completion notification");
-    assert_eq!(
-        notification.payload(),
-        format!("{PURGE_RATE_WINDOWS_JOB}:succeeded")
-    );
+    let done = common::done_of(&mut done, PURGE_RATE_WINDOWS_JOB).await;
+    assert_eq!(done, format!("{PURGE_RATE_WINDOWS_JOB}:succeeded"));
 
     assert_eq!(sessions(&pool).await, 1, "the 22:20 session is kept");
     assert_eq!(

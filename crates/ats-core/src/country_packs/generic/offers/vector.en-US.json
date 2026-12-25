@@ -1,0 +1,10 @@
+{
+  "country": "JP",
+  "city": "Tokyo",
+  "subdivision": null,
+  "workplace": "onsite",
+  "currency": "JPY",
+  "contract_type": "full_time",
+  "canonical": "{\"letter\":\"Dear Ada Example,\\n\\nExample Group is pleased to offer you the position of Backend Engineer at Example Unit.\\n\\n- Contract type: Full-time\\n- Work location: Tokyo, JP (On-site)\\n- Start date: January 5, 2027\\n- Base pay: JPY 12,000,000 per year\\n- Sign-on bonus: JPY 500,000\\n\\nAdditional terms:\\n\\nEquity: \\\"100\\\" units.\\nBadge {A}.\\n\\nThis offer is subject to the employment laws that apply where you will work.\\n\\nSincerely,\\nExample Group\\n\",\"terms\":{\"additional_terms\":\"Equity: \\\"100\\\" units.\\nBadge {A}.\",\"base_salary_cents\":12000000,\"contract_type\":\"full_time\",\"contract_type_label\":\"Full-time\",\"currency\":\"JPY\",\"salary_period\":\"year\",\"sign_on_bonus_cents\":500000,\"start_date\":\"2027-01-05\",\"variable_pay_target_cents\":null},\"v\":1}",
+  "sha256": "54e5b40dd565c40a63f32604c1a7b7500fc10cd6bf9f7f338de4280b65b3d9f2"
+}

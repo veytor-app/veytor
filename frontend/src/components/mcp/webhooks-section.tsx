@@ -107,12 +107,15 @@ function EndpointRow({
   const queryClient = useQueryClient();
   const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
   const [showLog, setShowLog] = useState(false);
+  // Offline, fail at once: a paused write would be sent on reconnect, even after the page was left.
   const toggle = useMutation({
     mutationFn: (enabled: boolean) => updateWebhookEndpoint(queryClient, endpoint.id, { enabled }),
+    networkMode: "always",
   });
   const test = useMutation({
     mutationFn: () => sendWebhookTest(queryClient, endpoint.id),
     onSuccess: () => setShowLog(true),
+    networkMode: "always",
   });
   const failed = toggle.error ?? test.error;
   const rotate = () => {
@@ -149,7 +152,11 @@ function EndpointRow({
           <Switch
             checked={endpoint.enabled}
             disabled={toggle.isPending}
-            onCheckedChange={(enabled) => toggle.mutate(enabled)}
+            onCheckedChange={(enabled) => {
+              // A send still in flight keeps its pending state; only an old error is cleared.
+              if (test.isError) test.reset();
+              toggle.mutate(enabled);
+            }}
             aria-label={t("settings.webhooks.enabledLabel", { url: endpoint.url })}
             data-testid="webhook-enabled"
           />
@@ -161,7 +168,10 @@ function EndpointRow({
           variant="outline"
           size="sm"
           disabled={test.isPending}
-          onClick={() => test.mutate()}
+          onClick={() => {
+            if (toggle.isError) toggle.reset();
+            test.mutate();
+          }}
           data-testid="webhook-test"
         >
           <Send size={16} strokeWidth={1.75} aria-hidden="true" />

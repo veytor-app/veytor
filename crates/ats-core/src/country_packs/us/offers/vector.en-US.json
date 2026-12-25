@@ -1,0 +1,10 @@
+{
+  "country": "US",
+  "city": "Austin",
+  "subdivision": "US-TX",
+  "workplace": "hybrid",
+  "currency": "USD",
+  "contract_type": "full_time",
+  "canonical": "{\"letter\":\"Dear Ada Example,\\n\\nExample Group is pleased to offer you the position of Backend Engineer at Example Unit.\\n\\n- Position type: Full-time employee\\n- Work location: Austin, US-TX, US (Hybrid)\\n- Start date: January 5, 2027\\n- Base pay: USD 120,000.00 per year\\n- Sign-on bonus: USD 5,000.00\\n\\nAdditional terms:\\n\\nEquity: \\\"100\\\" units.\\nBadge {A}.\\n\\nUnless a written agreement signed by both parties says otherwise, employment is at will.\\n\\nSincerely,\\nExample Group\\n\",\"terms\":{\"additional_terms\":\"Equity: \\\"100\\\" units.\\nBadge {A}.\",\"base_salary_cents\":12000000,\"contract_type\":\"full_time\",\"contract_type_label\":\"Full-time employee\",\"currency\":\"USD\",\"salary_period\":\"year\",\"sign_on_bonus_cents\":500000,\"start_date\":\"2027-01-05\",\"variable_pay_target_cents\":null},\"v\":1}",
+  "sha256": "525300d11825c4bd6231563437f0575445199e74f38bcd5768a95156d5cf0220"
+}

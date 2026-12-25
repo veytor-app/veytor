@@ -9,7 +9,17 @@ import { FRONTEND_ROOT, listFiles, readSource } from "./source-files";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-const ROUTE_NAMESPACES = ["overview", "jobs", "candidates", "pipeline", "interviews", "inbox", "documents", "settings"];
+const ROUTE_NAMESPACES = [
+  "overview",
+  "jobs",
+  "candidates",
+  "pipeline",
+  "interviews",
+  "inbox",
+  "documents",
+  "referrals",
+  "settings",
+];
 const NAMESPACES = [
   "common",
   "nav",
@@ -18,7 +28,9 @@ const NAMESPACES = [
   "businessUnit",
   "auth",
   "privacy",
+  "offerPage",
   "errors",
+  "offers",
   "locale",
   "theme",
   "talentPool",

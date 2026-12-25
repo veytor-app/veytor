@@ -1,4 +1,4 @@
-import type { Query, QueryClient, QueryKey } from "@tanstack/react-query";
+import { isCancelledError, type Query, type QueryClient, type QueryKey } from "@tanstack/react-query";
 
 // TanStack stores this object by identity for one fetch, including its retries
 // and every page of an infinite refetch. A user fetch gets its own metadata.
@@ -35,10 +35,40 @@ export function refreshActive(client: QueryClient, queryKey: QueryKey, clear = f
   );
 }
 
+// Keyed by the fetch in flight, so a read that replaces it can still be followed up.
+const awaited = new WeakSet<Promise<unknown>>();
+
+// A read already in flight may have been answered before this refresh was asked for, so read
+// once more after it. Cancelling it instead would starve a board on a slow connection. A read
+// that is replaced or cancelled meanwhile gets no follow-up.
+export function readAfter<T, E, D, K extends QueryKey>(query: Query<T, E, D, K>, read: () => void) {
+  void query.fetch(undefined, { cancelRefetch: false }).catch(() => undefined);
+  // The fetch's own promise rejects as soon as it is cancelled or replaced. The one `fetch`
+  // returns then settles with the replacement, or with the data from before the cancel.
+  const flight = query.promise;
+  if (!flight || awaited.has(flight)) return;
+  awaited.add(flight);
+  void flight
+    .then(
+      () => true,
+      (error: unknown) => !isCancelledError(error),
+    )
+    .then((settled) => {
+      if (settled && query.isActive() && query.state.fetchStatus === "idle") read();
+    });
+}
+
+// Every observer of a query hears the same focus or reconnect.
+const heard = new WeakSet<object>();
+
 // Start stale focus/reconnect reads with the marker and suppress the
 // observer's unmarked refetch. Multiple observers share one in-flight read.
 export function backgroundRefetch<T, E, D, K extends QueryKey>(query: Query<T, E, D, K>) {
-  if (query.isStale() && query.state.fetchStatus === "idle")
-    void query.fetch(undefined, { meta: automatic }).catch(() => undefined);
+  if (!query.isStale() || heard.has(query)) return false;
+  heard.add(query);
+  queueMicrotask(() => heard.delete(query));
+  const read = () => void query.fetch(undefined, { meta: automatic }).catch(() => undefined);
+  if (query.state.fetchStatus === "idle") read();
+  else readAfter(query, read);
   return false;
 }

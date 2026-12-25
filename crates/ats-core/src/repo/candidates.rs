@@ -13,10 +13,12 @@ use sqlx::postgres::PgRow;
 use uuid::Uuid;
 
 use crate::candidates::identity::{Digest, DigestKeys, KeyKind, LookupQuery, ProofKind};
+use crate::candidates::preferences::{DesiredPay, JobPreferences};
 use crate::candidates::{ListCursor, StoredTaxId, ValidCandidate};
 use crate::country_packs::{CountryCode, NoticeLocale};
 use crate::db::DbError;
 use crate::ids::{ApiKeyId, BusinessUnitId, CandidateId, UserId};
+use crate::jobs::SalaryPeriod;
 use crate::privacy::notice::{NoticeOutcome, NoticeStatus, PublicNotice};
 use crate::repo::{from_micros, micros, record_query, tenant_sql};
 use crate::tenancy::TenantTx;
@@ -74,6 +76,8 @@ pub struct Candidate {
     pub postal_code: Option<String>,
     pub country: Option<CountryCode>,
     pub locale: NoticeLocale,
+    /// States nothing once anonymized.
+    pub job_preferences: JobPreferences,
     /// `None` for a candidate who was never owed a privacy notice.
     pub privacy_notice: Option<PublicNotice>,
     pub created_by: CreatedBy,
@@ -135,6 +139,7 @@ impl fmt::Debug for Candidate {
             .field("postal_code", &redacted(&self.postal_code))
             .field("country", &self.country)
             .field("locale", &self.locale)
+            .field("job_preferences", &self.job_preferences)
             .field("privacy_notice", &self.privacy_notice)
             .field("created_by", &self.created_by)
             .field("phone_revision", &self.phone_revision)
@@ -215,6 +220,7 @@ macro_rules! columns {
     () => {
         "id, business_unit_id, full_name, email, phone, tax_id_kind, tax_id_digest, linkedin_url,
        postal_code, country_code, locale, created_by::text AS created_by,
+       desired_pay_min_cents, desired_pay_currency, desired_pay_period, desired_contract_types,
        privacy_notice_status, privacy_notice_outcome, phone_revision,
        (extract(epoch FROM phone_enrolled_at) * 1000000)::bigint AS phone_enrolled_at,
        (extract(epoch FROM privacy_notice_due_at) * 1000000)::bigint AS privacy_notice_due_at,
@@ -241,6 +247,17 @@ const GET_FOR_UPDATE: &str = concat!(
     "
 FROM candidates
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+FOR UPDATE"
+);
+
+/// [`GET_FOR_UPDATE`] for several candidates, locked in ascending ID order (ADR 0008 §3).
+const GET_MANY_FOR_UPDATE: &str = concat!(
+    "SELECT ",
+    columns!(),
+    "
+FROM candidates
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = ANY($3)
+ORDER BY id
 FOR UPDATE"
 );
 
@@ -275,7 +292,7 @@ INSERT INTO candidates (
 
 const UPDATE: &str = "\
 WITH previous AS (
-    SELECT id, email, phone, phone_digest FROM candidates
+    SELECT id, email, phone, phone_digest, country_code, postal_code, locale FROM candidates
     WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
       AND anonymized_at IS NULL
     FOR UPDATE
@@ -296,7 +313,16 @@ FROM previous
 WHERE /*tenant*/c.organization_id = $1 AND c.business_unit_id = $2 AND c.id = previous.id
 RETURNING previous.email IS DISTINCT FROM c.email AS email_changed,
           previous.phone IS DISTINCT FROM c.phone AS phone_changed,
-          previous.phone_digest AS old_phone_digest";
+          previous.phone_digest AS old_phone_digest,
+          (previous.country_code, previous.postal_code, previous.locale)
+              IS DISTINCT FROM (c.country_code, c.postal_code, c.locale) AS location_changed";
+
+const SET_JOB_PREFERENCES: &str = "\
+UPDATE candidates
+SET desired_pay_min_cents = $4, desired_pay_currency = $5, desired_pay_period = $6,
+    desired_contract_types = $7
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+  AND anonymized_at IS NULL";
 
 /// The other candidates of the unit, not anonymized, that hold one of the keys of a write. Run in
 /// the write's transaction before the write (ADR 0010 section 3); the unique indexes stay the
@@ -324,15 +350,17 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2
 
 /// The queries of this module. The REL-01 test runs each of them through this module's
 /// functions and proves they filter on both the organization and the unit.
-pub const UNIT_QUERIES: [&str; 8] = [
+pub const UNIT_QUERIES: [&str; 10] = [
     GET,
     GET_FOR_UPDATE,
+    GET_MANY_FOR_UPDATE,
     LIST,
     INSERT,
     UPDATE,
     CONFLICTS,
     COUNTRIES,
     SET_RETENTION,
+    SET_JOB_PREFERENCES,
 ];
 
 /// The keyed digest of a phone that a write stores beside it, so the sending job finds the holders
@@ -379,7 +407,23 @@ fn read(row: PgRow) -> Result<Candidate, DbError> {
             })
         })
         .transpose()?;
+    let pay_min: Option<i64> = row.try_get("desired_pay_min_cents")?;
+    let pay_currency: Option<String> = row.try_get("desired_pay_currency")?;
+    let pay_period: Option<String> = row.try_get("desired_pay_period")?;
+    let desired_pay = match (pay_min, pay_currency, pay_period) {
+        (Some(min_cents), Some(currency), Some(period)) => Some(DesiredPay {
+            min_cents,
+            currency,
+            period: SalaryPeriod::parse(&period).ok_or_else(|| unknown("desired_pay_period"))?,
+        }),
+        _ => None,
+    };
+    let job_preferences = JobPreferences {
+        desired_pay,
+        contract_types: row.try_get("desired_contract_types")?,
+    };
     Ok(Candidate {
+        job_preferences,
         id: CandidateId::from_uuid(row.try_get("id")?),
         business_unit_id: BusinessUnitId::from_uuid(row.try_get("business_unit_id")?),
         full_name: row.try_get("full_name")?,
@@ -422,6 +466,22 @@ pub async fn get_for_update(
     id: CandidateId,
 ) -> Result<Option<Candidate>, DbError> {
     fetch_one(tx, GET_FOR_UPDATE, unit, id).await
+}
+
+/// Locks and reads the rows, in ascending ID order, in one statement. A missing ID has no row.
+pub async fn get_many_for_update(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    ids: &[Uuid],
+) -> Result<Vec<Candidate>, DbError> {
+    let organization_id = tx.organization_id();
+    let rows = sqlx::query(&tenant_sql(GET_MANY_FOR_UPDATE))
+        .bind(organization_id.as_uuid())
+        .bind(unit.as_uuid())
+        .bind(ids)
+        .fetch_all(tx.conn())
+        .await?;
+    rows.into_iter().map(read).collect()
 }
 
 /// Reads the row under a shared lock until the transaction ends.
@@ -519,6 +579,29 @@ pub async fn create(
         .expect("the candidate was just created"))
 }
 
+/// Replaces the job preferences of one candidate of `unit` that is not anonymized. The caller
+/// validates them and holds the candidate's row lock.
+pub async fn set_job_preferences(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    id: CandidateId,
+    preferences: &JobPreferences,
+) -> Result<(), DbError> {
+    let organization_id = tx.organization_id();
+    let pay = preferences.desired_pay.as_ref();
+    sqlx::query(&tenant_sql(SET_JOB_PREFERENCES))
+        .bind(organization_id.as_uuid())
+        .bind(unit.as_uuid())
+        .bind(id.as_uuid())
+        .bind(pay.map(|pay| pay.min_cents))
+        .bind(pay.map(|pay| pay.currency.as_str()))
+        .bind(pay.map(|pay| pay.period.as_str()))
+        .bind(&preferences.contract_types)
+        .execute(tx.conn())
+        .await?;
+    Ok(())
+}
+
 /// Which contact keys an [`update`] changed, for the audit trail and the portal credentials.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ContactChange {
@@ -606,6 +689,10 @@ pub async fn update(
     retention_until: Timestamp,
 ) -> Result<Option<(Candidate, ContactChange)>, WriteError> {
     let organization_id = tx.organization_id();
+    // Read under the row lock, to tell whether this write changes what links are bound to.
+    let Some(before) = get_for_update(tx, unit, id).await? else {
+        return Ok(None);
+    };
     let new_digest = phone_digest(keys, organization_id, candidate.phone.as_deref());
     let changed = sqlx::query(&tenant_sql(UPDATE))
         .bind(organization_id.as_uuid())
@@ -633,6 +720,10 @@ pub async fn update(
     let Some(changed) = changed else {
         return Ok(None);
     };
+    // Inputs of the talent profile (talent pool search spec §6.1).
+    if changed.try_get("location_changed").map_err(DbError::from)? {
+        crate::talent::enqueue_refresh(tx, unit, id).await?;
+    }
     let change = ContactChange {
         email: changed.try_get("email_changed").map_err(DbError::from)?,
         phone: changed.try_get("phone_changed").map_err(DbError::from)?,
@@ -666,6 +757,14 @@ pub async fn update(
     )
     .await?;
     let updated = get(tx, unit, id).await?;
+    // Offer links and queued emails of the old contact end with this write (offers spec §7.6,
+    // **A correction ends every link**). Here, for the same reason.
+    if let Some(updated) = &updated
+        && crate::offers::contact_binding(keys, organization_id, &before)
+            != crate::offers::contact_binding(keys, organization_id, updated)
+    {
+        crate::offers::correct_links(tx, unit, id, last_activity_at).await?;
+    }
     Ok(updated.map(|candidate| (candidate, change)))
 }
 

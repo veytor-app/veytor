@@ -64,17 +64,21 @@ enum Answer {
 #[derive(Debug)]
 pub struct FakeProvider {
     record: bool,
+    kind: ProviderKind,
     dimensions: usize,
     embeddings: bool,
+    embed_batch_limit: usize,
     state: Mutex<State>,
 }
 
 #[derive(Debug, Default)]
 struct State {
+    rules: HashMap<&'static str, fn(&ProviderRequest) -> Value>,
     responses: HashMap<&'static str, Value>,
     marker_responses: Vec<(&'static str, String, Value)>,
     completions: VecDeque<FakeStep>,
     embeds: VecDeque<LlmError>,
+    embed_gates: VecDeque<(Arc<Notify>, Arc<Notify>)>,
     requests: Vec<ProviderRequest>,
     embed_requests: Vec<ProviderEmbedRequest>,
 }
@@ -90,7 +94,9 @@ impl FakeProvider {
         Self {
             dimensions: DEFAULT_FAKE_DIMENSIONS,
             record: true,
+            kind: ProviderKind::Fake,
             embeddings: true,
+            embed_batch_limit: usize::MAX,
             state: Mutex::new(State::default()),
         }
     }
@@ -103,9 +109,20 @@ impl FakeProvider {
         }
     }
 
+    /// Serves the organizations configured for `kind`, so a test can give one its own account.
+    pub fn answering_as(mut self, kind: ProviderKind) -> Self {
+        self.kind = kind;
+        self
+    }
+
     /// Embeddings with `dimensions` values per vector.
     pub fn with_dimensions(mut self, dimensions: usize) -> Self {
         self.dimensions = dimensions;
+        self
+    }
+
+    pub fn with_embed_batch_limit(mut self, limit: usize) -> Self {
+        self.embed_batch_limit = limit;
         self
     }
 
@@ -131,6 +148,12 @@ impl FakeProvider {
             .push((purpose, marker.to_owned(), response));
     }
 
+    /// Answers calls with `purpose` with what `rule` reads from the request (ADR 0016 A9).
+    /// Scripted steps and registered responses keep their precedence.
+    pub fn respond_with(&self, purpose: &'static str, rule: fn(&ProviderRequest) -> Value) {
+        self.lock().rules.insert(purpose, rule);
+    }
+
     /// Queues the next completion answer.
     pub fn script(&self, step: FakeStep) {
         self.lock().completions.push_back(step);
@@ -139,6 +162,12 @@ impl FakeProvider {
     /// Queues a failure for the next embeddings call.
     pub fn script_embed_failure(&self, error: LlmError) {
         self.lock().embeds.push_back(error);
+    }
+
+    /// Holds the next embeddings call: it signals `started` when the request arrives and answers
+    /// once the test signals `release`.
+    pub fn gate_embed(&self, started: Arc<Notify>, release: Arc<Notify>) {
+        self.lock().embed_gates.push_back((started, release));
     }
 
     /// Every completion request received, in order.
@@ -193,6 +222,7 @@ impl FakeProvider {
                             })
                             .map(|(_, _, response)| response.clone())
                     })
+                    .or_else(|| state.rules.get(request.purpose).map(|rule| rule(request)))
                     .unwrap_or_else(|| minimal_instance(&request.schema, &request.schema));
                 Ok((value.to_string(), None))
             }
@@ -202,7 +232,7 @@ impl FakeProvider {
 
 impl LlmProvider for FakeProvider {
     fn kind(&self) -> ProviderKind {
-        ProviderKind::Fake
+        self.kind
     }
 
     fn complete<'a>(
@@ -241,6 +271,10 @@ impl LlmProvider for FakeProvider {
         self.embeddings
     }
 
+    fn max_embed_inputs(&self) -> usize {
+        self.embed_batch_limit
+    }
+
     fn embed<'a>(
         &'a self,
         _config: &'a ProviderConfig,
@@ -253,7 +287,7 @@ impl LlmProvider for FakeProvider {
                 }
                 .into());
             }
-            {
+            let gate = {
                 let mut state = self.lock();
                 if self.record {
                     state.embed_requests.push(request.clone());
@@ -261,6 +295,11 @@ impl LlmProvider for FakeProvider {
                 if let Some(error) = state.embeds.pop_front() {
                     return Err(error.into());
                 }
+                state.embed_gates.pop_front()
+            };
+            if let Some((started, release)) = gate {
+                started.notify_one();
+                release.notified().await;
             }
             let chars = request.inputs.iter().map(|t| t.chars().count()).sum();
             Ok(ProviderEmbeddings {

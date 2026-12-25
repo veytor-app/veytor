@@ -31,9 +31,10 @@ use crate::routes::{
     ai_audit_logs, api_keys, application_submissions, audit_logs, auth, business_units,
     candidate_exports, candidates, career_site, code_channel, compliance_exports, countries,
     erasure, fast_apply, files, invitations, job_workflow, jobs, license, llm_credentials,
-    mcp_keys, messaging_accounts, organization, password_reset, phone_enrollment, pipeline, portal,
-    portal_codes, privacy_requests, public_jobs, recorded_requests, recovery_code, referral_links,
-    roles, scorecards, screening_questions, screening_sessions, sso, staff_intake,
+    mcp_keys, messaging_accounts, offer_page, offers, organization, password_reset,
+    phone_enrollment, pipeline, portal, portal_codes, privacy_requests, public_jobs,
+    recorded_requests, recovery_code, referral_links, resumes, roles, scorecards,
+    screening_questions, screening_sessions, screening_webhooks, sso, staff_intake,
     submission_erasure, users, webhooks,
 };
 
@@ -61,6 +62,7 @@ use crate::routes::{
         (name = "public-jobs", description = "Public job pages: the open jobs of an organization, with no credential."),
         (name = "jobs", description = "Job requisitions of a business unit: drafts, content, and openings."),
         (name = "license", description = "The license status of the organization."),
+        (name = "offers", description = "Offers of employment and their human approval gate."),
         (name = "roles", description = "The built-in roles and the role matrix."),
         (name = "api-keys", description = "Management of an organization's API keys."),
         (name = "team", description = "Invitations, users, roles, and business unit memberships."),
@@ -163,6 +165,23 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(career_site::get_public_career_site))
         .routes(routes!(public_jobs::list_public_jobs))
         .routes(routes!(public_jobs::get_public_job))
+        .routes(routes!(
+            offers::create_offer,
+            offers::list_application_offers
+        ))
+        .routes(routes!(offers::list_offers))
+        .routes(routes!(offers::get_offer, offers::update_offer))
+        .routes(routes!(offers::submit_offer))
+        .routes(routes!(offers::recall_offer))
+        .routes(routes!(offers::approve_offer))
+        .routes(routes!(offers::reject_offer))
+        .routes(routes!(offers::reopen_offer))
+        .routes(routes!(offers::withdraw_offer))
+        .routes(routes!(offers::send_offer))
+        .routes(routes!(offers::resend_offer))
+        .routes(routes!(offers::share_offer))
+        .routes(routes!(offer_page::get_current_offer))
+        .routes(routes!(offers::list_my_offer_approvals))
         .routes(routes!(public_jobs::get_job_feed))
         .routes(routes!(referral_links::create_referral_link))
         .routes(routes!(referral_links::list_referral_links))
@@ -258,6 +277,16 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(staff_intake::get_job_intake_drops))
         .routes(routes!(staff_intake::list_candidate_documents))
         .routes(routes!(staff_intake::download_candidate_document))
+        .routes(
+            routes!(resumes::upload_candidate_document)
+                .layer(DefaultBodyLimit::max(resumes::MAX_UPLOAD_BODY_BYTES)),
+        )
+        .routes(routes!(resumes::select_resume_document))
+        .routes(routes!(
+            resumes::list_resume_parses,
+            resumes::create_resume_parse
+        ))
+        .routes(routes!(resumes::get_resume_parse))
         .routes(routes!(recorded_requests::identity_check))
         .routes(routes!(recorded_requests::record_request))
         .routes(routes!(recorded_requests::record_withdrawal))
@@ -280,6 +309,12 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         ))
         .routes(routes!(messaging_accounts::update_messaging_account))
         .routes(routes!(messaging_accounts::disable_messaging_account))
+        .routes(routes!(screening_webhooks::verify_whatsapp_webhook))
+        .routes(
+            routes!(screening_webhooks::receive_whatsapp_webhook).layer(DefaultBodyLimit::max(
+                screening_webhooks::MAX_WHATSAPP_BODY_BYTES,
+            )),
+        )
         .routes(routes!(
             screening_questions::get_screening_questions,
             screening_questions::put_screening_questions
@@ -316,6 +351,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
     );
     document.merge(crate::pipeline_contract::document());
     crate::pipeline_contract::enforce_automation_input_schema(&mut document);
+    crate::offer_contract::add_to(&mut document);
     crate::resume_matching_contract::add_to(&mut document);
     crate::talent_pool_contract::add_to(&mut document);
     for item in document.paths.paths.values_mut() {

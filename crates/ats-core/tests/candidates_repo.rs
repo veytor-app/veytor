@@ -166,6 +166,14 @@ async fn every_candidate_query_filters_on_the_organization_and_the_unit() {
             found.then_some(id),
             "get_for_update {unit} {id}"
         );
+        let many = repo::candidates::get_many_for_update(&mut tx, unit, &[id.as_uuid()])
+            .await
+            .unwrap();
+        assert_eq!(
+            many.first().map(|c| c.id),
+            found.then_some(id),
+            "get_many_for_update {unit} {id}"
+        );
     }
     tx.commit().await.unwrap();
 
@@ -325,6 +333,12 @@ async fn every_candidate_query_filters_on_the_organization_and_the_unit() {
         }]
     );
     assert!(except_self.is_empty());
+
+    let mut tx = testing::tenant_tx(&pool, w.a).await;
+    repo::candidates::set_job_preferences(&mut tx, w.a1, w.in_a1, &Default::default())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
 
     // Every query of the module ran above.
     let ran = testing::recorded_queries();

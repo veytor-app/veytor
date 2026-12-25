@@ -37,7 +37,7 @@ These identifiers keep `talvoro` and are not renamed in the breaking-change wind
 - **Applied migrations.** Files under `migrations/` are immutable once applied. SQLx checks their checksums.
 - **Versioned hash, HMAC and key-derivation domains.** These strings are inputs to stored hashes, hash chains, signatures and derived keys. Changing one invalidates the AI audit chain, signed download links, derived secrets and stored digests. They are:
   - the AI audit domains `talvoro.ai-audit.v1`, `talvoro.ai-audit.v2`, `talvoro.ai-audit-verify.v1` and `talvoro.ai-inputs.v1`;
-  - the digest domains `talvoro.criteria-digest.v2`, `talvoro.embedding-config.v2` and `talvoro.rediscovery-query.v1`;
+  - the digest domains `talvoro.criteria-digest.v2` and `talvoro.rediscovery-query.v1` (the embedding configuration digest is not in this list: no release stored a `talvoro.embedding-config.v2` digest, and its first stored version is `veytor.embedding-config.v3`, ADR 0012 section 2);
   - the `talvoro.login-throttle.*`, `talvoro.password-reset.*` and `talvoro.portal-link.*` domains;
   - `talvoro-secret:v1`, `talvoro-file-download-v1` and `talvoro/identity/v1`.
 

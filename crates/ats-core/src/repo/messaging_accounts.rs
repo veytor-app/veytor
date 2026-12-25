@@ -9,15 +9,15 @@
 use std::fmt;
 
 use jiff::Timestamp;
-use sqlx::Row;
 use sqlx::postgres::PgRow;
+use sqlx::{PgPool, Row};
 
 use crate::db::DbError;
 use crate::ids::{ChannelAccountId, OrganizationId};
 use crate::messaging::ChannelKind;
 use crate::messaging::accounts::{AccountStatus, Templates};
 use crate::repo::{from_micros, micros, tenant_sql};
-use crate::tenancy::TenantTx;
+use crate::tenancy::{SystemTx, TenantTx};
 
 /// An account as stored. `Debug` leaves the secrets and the staff text out.
 #[derive(Clone, PartialEq, Eq)]
@@ -177,7 +177,10 @@ RETURNING id, organization_id, kind, display_name, sender_id, provider_account_i
     (extract(epoch FROM updated_at) * 1000000)::bigint AS updated_at";
 
 /// Every query of this module, so a test can prove it ran each one (REL-01).
-pub const QUERIES: [&str; 5] = [LIST, GET, GET_FOR_UPDATE, UPDATE, DISABLE];
+const HAS_OPEN_SESSION: &str = "SELECT EXISTS (SELECT 1 FROM messaging_sessions
+WHERE /*tenant*/organization_id = $1 AND account_id = $2
+    AND status IN ('initiated', 'awaiting_consent', 'in_question_loop'))";
+pub const QUERIES: [&str; 6] = [LIST, GET, GET_FOR_UPDATE, UPDATE, DISABLE, HAS_OPEN_SESSION];
 
 fn unknown(column: &'static str) -> DbError {
     #[derive(Debug, thiserror::Error)]
@@ -212,6 +215,45 @@ fn stored(row: &PgRow) -> Result<StoredAccount, DbError> {
 
 fn templates_json(templates: &Templates) -> Result<String, DbError> {
     serde_json::to_string(templates).map_err(|err| DbError::Query(Box::new(err)))
+}
+
+/// What authenticates a webhook, read by the account ID of its path before any tenant scope
+/// exists (ADR 0018 A2). The secrets are still encrypted.
+pub(crate) struct WebhookMaterial {
+    pub organization_id: OrganizationId,
+    pub sender_id: String,
+    pub provider_account_id: String,
+    pub webhook_secret: Option<Vec<u8>>,
+    pub verify_token: Option<Vec<u8>>,
+    pub verification_revision: i64,
+}
+
+/// The material of an `active` WhatsApp account; `None` for any other ID.
+pub(crate) async fn webhook_material(
+    pool: &PgPool,
+    id: ChannelAccountId,
+) -> Result<Option<WebhookMaterial>, DbError> {
+    const MATERIAL: &str = "SELECT organization_id, sender_id, provider_account_id,
+    webhook_secret, verify_token, verification_revision
+FROM messaging_channel_accounts
+WHERE id = $1 AND kind = 'whatsapp' AND status = 'active'";
+    let mut tx = SystemTx::begin(pool).await?;
+    let row = sqlx::query(MATERIAL)
+        .bind(id.as_uuid())
+        .fetch_optional(tx.conn())
+        .await?;
+    tx.commit().await?;
+    row.map(|row| {
+        Ok(WebhookMaterial {
+            organization_id: OrganizationId::from_uuid(row.try_get("organization_id")?),
+            sender_id: row.try_get("sender_id")?,
+            provider_account_id: row.try_get("provider_account_id")?,
+            webhook_secret: row.try_get("webhook_secret")?,
+            verify_token: row.try_get("verify_token")?,
+            verification_revision: row.try_get("verification_revision")?,
+        })
+    })
+    .transpose()
 }
 
 /// The organization's accounts, oldest first.
@@ -250,20 +292,17 @@ pub async fn get_for_update(
     row.as_ref().map(stored).transpose()
 }
 
-/// Stores a new `active` account at revision 1.
 /// Whether an open screening session, in any unit, runs on the account. Under the account's
 /// `FOR UPDATE` lock the answer holds until commit: a start's session insert waits for that lock.
 pub async fn has_open_session(tx: &mut TenantTx, id: ChannelAccountId) -> Result<bool, DbError> {
-    const OPEN: &str = "SELECT EXISTS (SELECT 1 FROM messaging_sessions
-WHERE /*tenant*/organization_id = $1 AND account_id = $2
-    AND status IN ('initiated', 'awaiting_consent', 'in_question_loop'))";
-    Ok(sqlx::query_scalar(&tenant_sql(OPEN))
+    Ok(sqlx::query_scalar(&tenant_sql(HAS_OPEN_SESSION))
         .bind(tx.organization_id().as_uuid())
         .bind(id.as_uuid())
         .fetch_one(tx.conn())
         .await?)
 }
 
+/// Stores a new `active` account at revision 1.
 pub async fn insert(
     tx: &mut TenantTx,
     account: &NewStoredAccount,

@@ -11,6 +11,7 @@ use ats_core::ids::{ApplicationId, CandidateDocumentId, CandidateId, JobId};
 use ats_core::privacy::audit::{AuditEvent, NewAuditEntry, Subject, TraceId};
 use ats_core::repo;
 use ats_core::repo::candidates::KeySet;
+use ats_core::resumes::staff as resumes;
 use ats_core::tenancy::TenantTx;
 use axum::extract::{Path, State};
 use axum::response::IntoResponse;
@@ -194,7 +195,7 @@ pub async fn get_job_intake_drops(
     }))
 }
 
-fn masker<'a>(state: &'a AppState, scope: &'a BusinessUnitScope) -> PersonMasker<'a> {
+pub(crate) fn masker<'a>(state: &'a AppState, scope: &'a BusinessUnitScope) -> PersonMasker<'a> {
     PersonMasker {
         masker: state.extensions.pii_masker.as_ref(),
         viewer: scope.ctx.viewer(),
@@ -204,7 +205,7 @@ fn masker<'a>(state: &'a AppState, scope: &'a BusinessUnitScope) -> PersonMasker
 
 /// A document holds everything about its person, so only a viewer who sees their contact
 /// details sees its name or opens it.
-fn sees_documents(masker: &PersonMasker<'_>) -> bool {
+pub(crate) fn sees_documents(masker: &PersonMasker<'_>) -> bool {
     masker.reveals(PiiField::Email) && masker.reveals(PiiField::Phone)
 }
 
@@ -222,6 +223,33 @@ async fn candidate(
         .ctx
         .require_in(scope.business_unit.id, UnitPermission::CandidatesRead)?;
     Ok(candidate)
+}
+
+/// A document as the viewer sees it. `can_download` answers as the download route does.
+pub(crate) fn document_item(
+    document: resumes::Document,
+    named: bool,
+) -> Result<CandidateDocumentItem, ApiError> {
+    Ok(CandidateDocumentItem {
+        id: document.id.as_uuid(),
+        kind: decode(json!(document.kind.as_str()))?,
+        content_kind: decode(json!(document.content_kind.as_str()))?,
+        size_bytes: u64::try_from(document.size_bytes)
+            .map_err(|_| ApiError::internal("invalid document size"))?,
+        file_name: document.file_name.filter(|_| named),
+        can_download: named,
+        application_id: document.application_id,
+        submission_id: document.submission_id,
+        channel: decode(json!(document.channel.as_str()))?,
+        review_status: decode(json!(document.review_status.as_str()))?,
+        sender_authentication: document
+            .sender_authentication
+            .as_deref()
+            .map(json_column)
+            .transpose()?,
+        posted_by: document.posted_by.as_deref().map(json_column).transpose()?,
+        created_at: document.created_at.to_string(),
+    })
 }
 
 /// A candidate's documents, newest first.
@@ -245,24 +273,12 @@ pub async fn list_candidate_documents(
 ) -> Result<impl IntoResponse, ApiError> {
     let mut tx = scope.ctx.tenant_read_snapshot().await?;
     let candidate = candidate(&mut tx, &scope, &raw_candidate).await?;
-    let documents = staff::documents(&mut tx, scope.business_unit.id, candidate.id).await?;
+    let documents = resumes::documents(&mut tx, scope.business_unit.id, candidate.id).await?;
     tx.commit().await?;
     let named = sees_documents(&masker(&state, &scope));
     let items = documents
         .into_iter()
-        .map(|document| {
-            Ok(CandidateDocumentItem {
-                id: document.id.as_uuid(),
-                kind: decode(json!(document.kind.as_str()))?,
-                content_kind: decode(json!(document.content_kind.as_str()))?,
-                size_bytes: u64::try_from(document.size_bytes)
-                    .map_err(|_| ApiError::internal("invalid document size"))?,
-                file_name: document.file_name.filter(|_| named),
-                application_id: document.application_id,
-                submission_id: document.submission_id,
-                created_at: document.created_at.to_string(),
-            })
-        })
+        .map(|document| document_item(document, named))
         .collect::<Result<_, ApiError>>()?;
     Ok(no_store(CandidateDocumentList { items }))
 }

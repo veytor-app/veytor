@@ -10,7 +10,16 @@ const BRAND_DIR = join(import.meta.dirname, "..", "..", "assets", "brand");
 const SIDEBAR_EXPANDED_PX = 240;
 const SIDEBAR_COLLAPSED_PX = 56;
 const HEADER_HEIGHT_PX = 52;
-const WORKSPACE_NAV = ["overview", "jobs", "candidates", "pipeline", "interviews", "inbox", "documents"] as const;
+const WORKSPACE_NAV = [
+  "overview",
+  "jobs",
+  "candidates",
+  "pipeline",
+  "interviews",
+  "inbox",
+  "documents",
+  "referrals",
+] as const;
 
 const BACKGROUND: Record<AppTheme, string> = { light: "rgb(248, 250, 252)", dark: "rgb(9, 9, 11)" };
 

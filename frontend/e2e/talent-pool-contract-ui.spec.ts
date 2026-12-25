@@ -17,7 +17,8 @@ const scenario = test.extend<AppOptions>({
   appTheme: ["light", { option: true }],
 });
 
-type Me = components["schemas"]["Me"];
+type Schema = components["schemas"];
+type Me = Schema["Me"];
 
 const me: Me = {
   business_units: [
@@ -185,7 +186,9 @@ scenario("keeps a shared link's text out of the sign-in URL", async ({ page }) =
 
 const consent = (status: "active" | "none") => ({ status, since: null, expires_at: null });
 
-scenario("shows why a candidate is not in the pool and saves job preferences", async ({ page, appLocale }) => {
+const storedPay = { min_cents: 16000000, currency: "USD", period: "year" };
+
+async function serveCandidate(page: Page, preferences: Schema["CandidateBody"]["job_preferences"]) {
   const candidate = {
     id: ids.candidate,
     business_unit_id: ids.businessUnit,
@@ -204,7 +207,7 @@ scenario("shows why a candidate is not in the pool and saves job preferences", a
     retention_until: "2028-01-01T09:00:00Z",
     anonymized_at: null,
     privacy_notice: null,
-    job_preferences: { desired_pay: { min_cents: 16000000, currency: "USD", period: "year" }, contract_types: [] },
+    job_preferences: preferences,
   };
   const path = `**/v1/business-units/${ids.businessUnit}`;
   await page.route(`${path}/candidates/${ids.candidate}`, (route) =>
@@ -216,6 +219,10 @@ scenario("shows why a candidate is not in the pool and saves job preferences", a
     route.fulfill({ json: { items: [], latest_parse_id: null } }),
   );
   await page.route(`${path}/privacy-requests`, (route) => route.fulfill({ json: { items: [] } }));
+}
+
+scenario("shows why a candidate is not in the pool and saves job preferences", async ({ page, appLocale }) => {
+  await serveCandidate(page, { desired_pay: storedPay as Schema["DesiredPay"], contract_types: [] });
   await open(page, appLocale, `/candidates/${ids.candidate}`);
 
   await expect(page.getByTestId("candidate-talent-pool-status")).toHaveAttribute("data-status", "out");
@@ -236,4 +243,41 @@ scenario("shows why a candidate is not in the pool and saves job preferences", a
   await expect(page.getByTestId("job-preferences-status")).toHaveText(
     translate(appLocale, "talentPool.preferences.saved"),
   );
+});
+
+async function savedBody(page: Page) {
+  const saved = page.waitForRequest((request) => request.method() === "PATCH");
+  await page.getByTestId("job-preferences-save").click();
+  return (await saved).postDataJSON();
+}
+
+scenario("sends both job preferences for one change and clears the pay", async ({ page, appLocale }) => {
+  await serveCandidate(page, { desired_pay: storedPay as Schema["DesiredPay"], contract_types: ["full_time"] });
+  await open(page, appLocale, `/candidates/${ids.candidate}`);
+
+  await expect(page.getByTestId("job-preferences-pay")).toHaveValue("160000");
+  await page.getByTestId("job-preferences-contract-full_time").click();
+  expect(await savedBody(page)).toEqual({ job_preferences: { desired_pay: storedPay, contract_types: [] } });
+  await expect(page.getByTestId("job-preferences-status")).toHaveText(
+    translate(appLocale, "talentPool.preferences.saved"),
+  );
+
+  await page.getByTestId("job-preferences-pay").fill("");
+  expect(await savedBody(page)).toEqual({ job_preferences: { desired_pay: null, contract_types: [] } });
+});
+
+scenario("shows empty job preference fields when nothing is on file", async ({ page, appLocale }) => {
+  await serveCandidate(page, { desired_pay: null, contract_types: [] });
+  await open(page, appLocale, `/candidates/${ids.candidate}`);
+
+  await expect(page.getByTestId("job-preferences-pay")).toHaveValue("");
+  await expect(page.getByTestId("job-preferences-contract-full_time")).not.toBeChecked();
+});
+
+scenario("hides the job preferences that are masked for the caller", async ({ page, appLocale }) => {
+  await serveCandidate(page, null);
+  await open(page, appLocale, `/candidates/${ids.candidate}`);
+
+  await expect(page.getByTestId("candidate-talent-pool-status")).toBeVisible();
+  await expect(page.getByTestId("job-preferences")).toHaveCount(0);
 });

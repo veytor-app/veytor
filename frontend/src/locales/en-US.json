@@ -277,7 +277,9 @@
     "settingsSso": "Single sign-on",
     "settingsPrivacy": "Privacy",
     "settingsLicense": "License",
-    "settingsMcp": "MCP and webhooks"
+    "settingsMcp": "MCP and webhooks",
+    "referrals": "Referrals",
+    "offers": "Offers"
   },
   "shell": {
     "home": "Veytor home",
@@ -431,16 +433,95 @@
           },
           "location": {
             "subdivision_required": "Choose a state for the work location."
+          },
+          "age": {
+            "preference": "Remove the preference about age."
+          },
+          "sex": {
+            "preference": "Remove the preference about sex or gender."
+          },
+          "citizenship": {
+            "requirement": "Check the citizenship requirement."
+          },
+          "knockout": {
+            "disability": "Do not ask about disability before an offer."
           }
         },
         "eu": {
           "pay": {
             "range_required": "Add a salary range."
+          },
+          "age": {
+            "preference": "Remove the preference about age."
+          },
+          "origin": {
+            "nationality": "Check the nationality requirement."
           }
         },
         "br": {
           "pay": {
             "range_recommended": "Consider including a salary range."
+          },
+          "appearance": {
+            "good_appearance": "Remove the requirement about appearance."
+          },
+          "sex": {
+            "military_certificate": "Check the military service certificate requirement, which can exclude by sex."
+          },
+          "origin": {
+            "nationality": "Check the nationality requirement."
+          }
+        },
+        "generic": {
+          "sex": {
+            "preference": "Remove the preference for one sex or gender."
+          },
+          "age": {
+            "limit": "Remove the age limit.",
+            "range": "Check whether this age range is needed.",
+            "youth_preference": "Check wording that favors younger people.",
+            "digital_native": "Describe the digital skills, not “digital native”.",
+            "recent_graduate": "Check whether only recent graduates can apply."
+          },
+          "pregnancy": {
+            "exclusion": "Remove the condition about pregnancy.",
+            "test": "Remove the requirement for a pregnancy test, a sterility test or a sterilization certificate."
+          },
+          "family": {
+            "children": "Remove the condition about children."
+          },
+          "marital": {
+            "status": "Remove the condition about marital status."
+          },
+          "religion": {
+            "preference": "Remove the preference about religion."
+          },
+          "race": {
+            "preference": "Remove the preference about race or color."
+          },
+          "origin": {
+            "exclusion": "Remove the exclusion by national origin.",
+            "native_speaker": "State the language level needed, not “native speaker”."
+          },
+          "disability": {
+            "exclusion": "Remove the exclusion of people with disabilities."
+          },
+          "orientation": {
+            "preference": "Remove the preference about sexual orientation."
+          },
+          "knockout": {
+            "pregnancy": "Do not ask about pregnancy.",
+            "children": "Do not ask about children.",
+            "marital_status": "Do not ask about marital status.",
+            "sex": "Do not ask about sex or gender.",
+            "age": "Do not ask about age.",
+            "age_bound": "Check whether this minimum or maximum age question is allowed.",
+            "religion": "Do not ask about religion.",
+            "race": "Do not ask about race or color.",
+            "origin": "Do not ask about national origin.",
+            "nationality": "Check whether this nationality question is allowed.",
+            "sexual_orientation": "Do not ask about sexual orientation.",
+            "disability": "Check whether this disability question is allowed."
           }
         },
         "talent_search": {
@@ -481,6 +562,15 @@
         "withdrawn": "Withdrawn"
       },
       "selfApproved": "Owner self-approval",
+      "submittedBy": "Submitted by {{name}}",
+      "decidedBy": {
+        "approved": "Approved by {{name}}",
+        "rejected": "Rejected by {{name}}",
+        "withdrawn": "Withdrawn by {{name}}"
+      },
+      "apiKeyName": "{{name}} (API key)",
+      "unknownUser": "an unknown user",
+      "unknownApiKey": "an unknown API key",
       "submittedHeadcount": "Submitted headcount",
       "submittedPay": "Submitted pay",
       "saveFirst": "Save your changes before submitting or closing this job.",
@@ -804,6 +894,187 @@
       "clearedLinks": "This apply clears the criterion link of: {{names}}.",
       "unsavedContext": "Some job details have unsaved changes. The proposal uses the saved job. Save your changes before generating.",
       "stale": "Some job details differ from those used to generate and check this proposal. Save the job if needed, then generate again before you apply."
+    },
+    "fastApply": {
+      "loading": "Loading the application form",
+      "loadFailed": "The application form could not be loaded.",
+      "backToJob": "Back to the job",
+      "applyFor": "Apply for",
+      "apply": "Apply",
+      "optional": " (optional)",
+      "usePhone": "Use my phone instead",
+      "useEmail": "Use my email instead",
+      "jobCountry": "The job's country",
+      "fields": {
+        "fullName": "Full name",
+        "email": "Email",
+        "phone": "Phone",
+        "phoneCountry": "Phone country",
+        "linkedin": "LinkedIn profile URL",
+        "resume": "Resume"
+      },
+      "resumeHint": "PDF, DOCX, JPEG, or PNG, up to {{megabytes}} MB. A clear photo of your resume works.",
+      "questions": "Questions from the employer",
+      "answers": {
+        "yes": "Yes",
+        "no": "No"
+      },
+      "privacy": "Privacy and consent",
+      "readNotice": "Read the privacy notice of {{organization}}",
+      "privacyContact": "Privacy questions:",
+      "purposes": {
+        "ai_scoring": "AI-assisted evaluation of my application",
+        "talent_pool": "Keep me in the talent pool for future roles"
+      },
+      "consentOptional": "Both choices are optional. You can apply without ticking them.",
+      "submit": "Send application",
+      "sending": "Sending…",
+      "errors": {
+        "invalid": "Check the marked fields.",
+        "nameRequired": "Enter your name.",
+        "nameTooLong": "Use 200 characters or fewer.",
+        "nameInvalid": "Check your name.",
+        "emailRequired": "Enter your email address.",
+        "email": "Enter a valid email address.",
+        "contactRequired": "Enter an email address: this organization cannot send codes to phones",
+        "phoneRequired": "Enter your phone number.",
+        "phone": "Check the phone number and its country.",
+        "linkedin": "Enter the address of your LinkedIn profile.",
+        "taxId": "Check this number.",
+        "resumeRequired": "Add your resume.",
+        "resumeType": "Use a PDF, DOCX, JPEG, or PNG file.",
+        "resumeSize": "This file is too large.",
+        "answer": "Answer this question.",
+        "formChanged": "The employer changed the questions. Answer them again, then send.",
+        "noticeChanged": "The privacy text changed. Read it, choose again, then send.",
+        "rateLimited": "Too many applications from this connection. Try again later.",
+        "closed": "This job no longer accepts applications.",
+        "csrf": "The page could not send your application. Reload it and try again.",
+        "unavailable": "Your application was not sent. Try again in a few minutes.",
+        "unknownOutcome": "We do not know whether your application was sent. Check for the confirmation message before you send it again."
+      },
+      "receipt": {
+        "emailTitle": "Check your email",
+        "phoneTitle": "Check your phone",
+        "email": "A confirmation link is on its way. Confirm the application whose reference matches this one.",
+        "emailFallback": "If no email arrives within an hour, open the link of a confirmation email this organization sent you earlier, or sign in to its privacy portal with an email link: either lists every application made under your email in the last 48 hours, this one included. Otherwise apply again after 24 hours, or ask the organization.",
+        "phone": "A code is on its way by text message. Enter it here. A code that does not arrive can be requested again later, or asked of the organization.",
+        "reference": "Your reference"
+      },
+      "code": {
+        "label": "6-digit code",
+        "confirm": "Confirm application",
+        "resend": "Send a new code",
+        "resent": "If a new code can be sent, it is on its way.",
+        "errors": {
+          "code": "That code did not work. Check it, or ask for a new one.",
+          "rateLimited": "Too many attempts. Try again later.",
+          "unavailable": "That did not work. Try again in a few minutes.",
+          "jobClosed": "This job closed before you confirmed. Your application was not sent, and what you submitted for it has been deleted.",
+          "cap": "This application already has the most submissions allowed, so this one was not added.",
+          "gone": "This application can no longer be confirmed. An application waits 48 hours for confirmation. Apply again if you still want the job."
+        }
+      },
+      "outcome": {
+        "title": "Application confirmed",
+        "granted": "You gave consent for: {{purposes}}.",
+        "none_ticked": "You gave no optional consent.",
+        "not_recorded": "Your application is confirmed. Your consent choice was not recorded, because this phone number is shared with another record. To give consent, ask {{organization}} to check your identity, or sign in to its privacy portal with a link sent to an email address the organization has for you.",
+        "portal_only": "Your application is confirmed. Consent cannot be given with this phone number alone. To give consent, ask {{organization}} to check your identity, or sign in to its privacy portal with a link sent to an email address the organization has for you."
+      },
+      "toConfirm": {
+        "title": "Applications to confirm",
+        "description": "An application is sent to the employer only after you confirm it. Confirm only the ones you made: check the reference.",
+        "loading": "Loading your applications",
+        "loadFailed": "Your applications could not be loaded.",
+        "retry": "Try again",
+        "empty": "There is nothing left to confirm.",
+        "linked": "From the link you opened",
+        "reference": "Reference",
+        "submitted": "Submitted",
+        "file": "File name (typed by the sender)",
+        "noFile": "No file name",
+        "answers": "Answers",
+        "purposes": "Consent you ticked",
+        "noPurposes": "No optional consent ticked",
+        "confirm": "Confirm application",
+        "confirming": "Confirming…",
+        "failed": "That did not work. Try again in a few minutes.",
+        "invalidTitle": "This link cannot be used",
+        "invalid": "A confirmation link works once and for a limited time. Open the link of another confirmation email, or sign in to the privacy portal with an email link.",
+        "toPortal": "Go to the privacy portal",
+        "signOut": "Sign out",
+        "signOutFailed": "You could not be signed out. Try again.",
+        "opening": "Opening your link",
+        "openFailed": "The link could not be opened. Try again.",
+        "theOrganization": "the organization"
+      },
+      "documents": {
+        "title": "Documents",
+        "loading": "Loading documents",
+        "loadFailed": "The documents could not be loaded.",
+        "empty": "No documents yet.",
+        "resume": "Resume",
+        "download": "Download",
+        "downloadFailed": "The download failed. Try again."
+      },
+      "intake": {
+        "title": "Application intake",
+        "knockoutFlag": "Knockout answer",
+        "source": "Source",
+        "referrer": "Referred by",
+        "sources": {
+          "staff": "Added by staff",
+          "talent_rediscovery": "Talent rediscovery",
+          "career_site": "Career site",
+          "job_board": "Job board",
+          "referral": "Referral"
+        },
+        "kinds": {
+          "initial": "First submission",
+          "resubmission": "Resubmission"
+        },
+        "confirmedVia": {
+          "email_link": "Confirmed by email link",
+          "phone_code": "Confirmed by phone code"
+        },
+        "fields": {
+          "full_name": "Full name",
+          "email": "Email",
+          "phone": "Phone",
+          "linkedin_url": "LinkedIn profile",
+          "country": "Country",
+          "tax_id": "Tax ID"
+        },
+        "question": "Question",
+        "mismatch": "Differs from the candidate record",
+        "duplicates": "Possible duplicates",
+        "otherCandidate": "Candidate",
+        "shares": "shares: {{keys}}",
+        "notice": "Privacy notice"
+      },
+      "drops": {
+        "loadFailed": "The dropped submissions could not be loaded.",
+        "ceiling": "The confirmation email limit was reached. Applicants get no confirmation email until 00:00 UTC. Reached:",
+        "reasons": {
+          "limit_one": "{{count}} submission dropped over an intake limit",
+          "limit_other": "{{count}} submissions dropped over an intake limit",
+          "cap_one": "{{count}} submission dropped at the per-application cap",
+          "cap_other": "{{count}} submissions dropped at the per-application cap",
+          "expired_one": "{{count}} unconfirmed submission expired",
+          "expired_other": "{{count}} unconfirmed submissions expired"
+        }
+      },
+      "emails": {
+        "title": "Confirmation emails",
+        "description": "The most confirmation emails the organization sends in a UTC day, across all business units.",
+        "loadFailed": "The email limit could not be loaded.",
+        "sent": "Sent today:",
+        "ceiling": "Daily limit (100 to 100,000)",
+        "save": "Save limit",
+        "saveFailed": "The limit could not be saved."
+      },
+      "languageFailed": "The form could not be loaded in this language. What you entered is kept."
     }
   },
   "candidates": {
@@ -1172,6 +1443,7 @@
         "candidate_erased": "The candidate's data was erased.",
         "no_email": "The candidate has no email address.",
         "no_recipient": "The recipient can no longer read this application.",
+        "shared_record": "Not sent: the offer was signed through a shared link.",
         "send_failed": "The email could not be sent."
       }
     },
@@ -1228,7 +1500,8 @@
         "add": "Add attribute",
         "remove": "Remove"
       }
-    }
+    },
+    "underAnHour": "less than an hour ago"
   },
   "interviews": {
     "description": "The scorecards you are asked to fill in, and the ones you submitted.",
@@ -2402,6 +2675,29 @@
         "required": "Add at least one email domain.",
         "too_many": "Use at most 20 email domains.",
         "invalid": "Enter a domain such as example.com."
+      },
+      "offer": {
+        "additional_terms_too_long": "The additional terms are too long.",
+        "amount_out_of_range": "The amount is out of range.",
+        "approver_not_eligible": "One of these people cannot approve offers.",
+        "approvers_invalid": "Choose 1 to 3 different people.",
+        "approvers_required": "Choose at least one approver.",
+        "base_salary_required": "Enter the base salary.",
+        "contract_type_required": "Choose the contract type.",
+        "contract_type_unknown": "This contract type is not valid for the job's country.",
+        "control_characters": "Remove the control characters.",
+        "currency_unknown": "Choose a valid currency.",
+        "expires_in_days_out_of_range": "Enter from 1 to 30 days.",
+        "letter_too_long": "The letter is too long.",
+        "opening_required": "Choose an opening.",
+        "opening_unknown": "This opening is not available.",
+        "placeholder_without_value": "The letter uses a field that has no value.",
+        "salary_period_unknown": "Choose a pay period.",
+        "self_approver_not_allowed": "You cannot name yourself as approver.",
+        "start_date_in_past": "The start date is in the past.",
+        "start_date_required": "Enter the start date.",
+        "term_missing_from_letter": "The letter does not show one of the offer's terms. Add its placeholder.",
+        "unknown_placeholder": "The letter has an unknown placeholder."
       }
     }
   },
@@ -2899,6 +3195,289 @@
       "saved": "Preferences saved.",
       "invalid": "Enter a valid amount and currency code.",
       "failed": "The preferences could not be saved."
+    }
+  },
+  "referrals": {
+    "description": "Your personal links to open jobs in this business unit. Applications from a link count once the applicant confirms them.",
+    "loading": "Loading your referral links",
+    "loadFailed": "Your referral links could not be loaded.",
+    "retry": "Try again",
+    "more": "Load more",
+    "copy": "Copy",
+    "copyFor": "Copy the referral link for {{title}}",
+    "copyLink": "Copy the referral link",
+    "copied": "Copied",
+    "failed": "Could not copy. Select the link and copy it.",
+    "get": "Get referral link",
+    "getFailed": "The referral link could not be created. Try again.",
+    "jobNotOpen": "This job is no longer open, so it has no new referral link.",
+    "columns": {
+      "job": "Job",
+      "applications": "Applications",
+      "link": "Link"
+    },
+    "empty": {
+      "title": "No referral links yet",
+      "description": "Open a published job and choose Get referral link."
+    }
+  },
+  "offers": {
+    "loading": "Loading offers…",
+    "retry": "Try again",
+    "notSet": "Not set",
+    "revision": "Revision {{revision}}",
+    "days_one": "{{count}} day",
+    "days_other": "{{count}} days",
+    "history": "Earlier decisions",
+    "selfApproved": "Self-approved",
+    "section": {
+      "title": "Offer",
+      "empty": "No offer yet.",
+      "noOpening": "This job has no open opening for a new offer."
+    },
+    "opening": {
+      "numbered": "Opening {{number}}",
+      "dated": "Opening {{number}} · starts {{date}}"
+    },
+    "statuses": {
+      "draft": "Draft",
+      "pending_approver": "Waiting for approval",
+      "approved": "Approved",
+      "sent_to_candidate": "Sent to candidate",
+      "accepted": "Accepted",
+      "declined": "Declined",
+      "withdrawn": "Withdrawn"
+    },
+    "decisions": {
+      "none": "No decision yet",
+      "approved": "Approved",
+      "rejected": "Rejected",
+      "superseded": "Superseded",
+      "pending": "No decision yet"
+    },
+    "fields": {
+      "job_opening_id": "Opening",
+      "contract_type": "Contract type",
+      "start_date": "Start date",
+      "currency": "Currency",
+      "base_salary_cents": "Base salary",
+      "salary_period": "Pay period",
+      "sign_on_bonus_cents": "Sign-on bonus",
+      "variable_pay_target_cents": "Variable pay target (per year)",
+      "additional_terms": "Additional terms",
+      "letter_body": "Offer letter",
+      "approver_user_ids": "Approvers",
+      "expires_in_days": "Days to answer"
+    },
+    "findings": {
+      "outside_job_range": "The base salary is outside the job's salary range.",
+      "currency_differs": "The currency is not the job's currency, so the pay is not compared.",
+      "period_differs": "The pay period is not the job's pay period.",
+      "job_has_no_range": "The job has no salary range to compare."
+    },
+    "actions": {
+      "create": "Create offer",
+      "edit": "Edit offer",
+      "save": "Save offer",
+      "cancel": "Cancel",
+      "submit": "Submit for approval",
+      "approve": "Approve",
+      "reject": "Reject",
+      "recall": "Recall",
+      "reopen": "Reopen",
+      "withdraw": "Withdraw offer",
+      "send": "Send to candidate",
+      "resend": "Resend",
+      "share": "Share link"
+    },
+    "confirm": {
+      "recall": {
+        "title": "Recall this offer?",
+        "description": "The offer returns to draft. Pending approvals end."
+      },
+      "reopen": {
+        "title": "Reopen this offer?",
+        "description": "The offer returns to draft and must be approved again."
+      },
+      "withdraw": {
+        "title": "Withdraw this offer?",
+        "description": "This is final. You cannot undo it."
+      },
+      "reject": {
+        "title": "Reject this offer?",
+        "description": "The offer returns to draft. Say what must change.",
+        "comment": "Comment (required)"
+      },
+      "send": {
+        "title": "Send this offer?",
+        "description": "The candidate gets the offer. You cannot reopen it after this.",
+        "descriptionNoEmail": "This candidate has no email, so nothing is sent. Share the link next. You cannot reopen the offer after this."
+      },
+      "resend": {
+        "title": "Resend this offer?",
+        "description": "A new link is emailed to the candidate. Every older link stops working.",
+        "descriptionNoEmail": "This candidate has no email, so nothing is emailed. Every older link stops working, including one you shared."
+      },
+      "share": {
+        "title": "Create a link to share?",
+        "description": "Every older link stops working. Anyone holding the new link can sign the offer."
+      }
+    },
+    "recipient": {
+      "title": "This approval is for",
+      "share": "This candidate has no email. Staff will share the link.",
+      "changed": "The candidate's contact changed. The offer must be recalled and submitted again."
+    },
+    "editor": {
+      "title": "Edit offer",
+      "description": "Every change after a submission needs a new approval.",
+      "preview": "Preview",
+      "previewHint": "An approximation. The final letter is produced when you submit.",
+      "placeholders": "Placeholders: {{list}}",
+      "approversHint": "Choose 1 to 3 people.",
+      "amount": {
+        "format": "Enter an amount without thousands separators.",
+        "too_many_decimals": "This currency does not allow that many decimals."
+      },
+      "approversLoading": "Loading the people who can approve",
+      "approversError": "The list of approvers could not be loaded.",
+      "ineligible": "No longer allowed to approve. Uncheck to remove."
+    },
+    "page": {
+      "description": "Offers of the active unit, and the ones that wait for your decision.",
+      "mineDescription": "Offers that wait for your decision.",
+      "all": "All offers",
+      "mine": "My approvals",
+      "anyStatus": "Any status",
+      "empty": "No offers here.",
+      "candidate": "Candidate",
+      "job": "Job",
+      "status": "Status",
+      "unnamed": "Unnamed candidate",
+      "more": "Load more"
+    },
+    "errors": {
+      "generic": "The action failed. Try again.",
+      "load": "The offers could not be loaded.",
+      "stateConflict": "This offer changed. Its current status is: {{status}}.",
+      "recipientChanged": "The candidate's contact changed. The offer must be submitted again.",
+      "exists": "This application already has an offer.",
+      "notReady": "The offer is not ready to submit.",
+      "notAnApprover": "You cannot approve this offer.",
+      "selfApproval": "You cannot approve an offer that you submitted.",
+      "jobState": "The job or the opening is no longer open.",
+      "anonymized": "This candidate's data was erased.",
+      "validation": "Correct the marked fields.",
+      "termMissing": "The letter does not show this term: {{term}}. Add {{placeholder}} to the letter.",
+      "applicationRejected": "The application is in a rejected stage. Move it to another stage first.",
+      "recipientChangeNeedsUser": "The candidate's contact changed after the approval. A signed-in user must send this offer."
+    },
+    "share": {
+      "title": "Offer link",
+      "description": "This link is shown only once. Anyone holding it can sign the offer, so give it only to the candidate.",
+      "link": "Offer link",
+      "copy": "Copy link",
+      "copied": "Link copied.",
+      "failed": "The link could not be copied. Select it and copy it.",
+      "close": "Close"
+    },
+    "delivery": {
+      "noEmail": "Not sent: this candidate has no email. Share the link.",
+      "shared": "Shared by link. Anyone holding it can sign.",
+      "email": {
+        "queued": "The offer email is queued.",
+        "sent": "The offer was emailed to the candidate.",
+        "failed": "The offer email could not be sent.",
+        "recipientChanged": "Not sent: the candidate's contact changed. Resend the offer.",
+        "skipped": "The offer email was not sent."
+      },
+      "receipt": {
+        "queued": "The receipt email is queued.",
+        "sent": "The receipt was emailed to the candidate.",
+        "failed": "The receipt could not be sent.",
+        "noEmail": "Receipt not sent: no email",
+        "sharedRecord": "Receipt not sent: signed through a shared link",
+        "skipped": "The receipt was not sent."
+      }
+    }
+  },
+  "offerPage": {
+    "title": "Your offer",
+    "loading": "Opening your offer…",
+    "loadFailed": "We could not load this page.",
+    "retry": "Try again",
+    "privacy": "Privacy portal",
+    "invalid": {
+      "title": "This link is not valid",
+      "body": "Ask the hiring team for a new link."
+    },
+    "expired": {
+      "title": "This offer has expired",
+      "body": "Contact the hiring team at {{organization}} if you still want to talk about it."
+    },
+    "heading": "Offer from {{organization}}",
+    "terms": "Terms",
+    "letter": "Offer letter",
+    "fields": {
+      "contractType": "Contract type",
+      "startDate": "Start date",
+      "baseSalary": "Base salary",
+      "signOnBonus": "Sign-on bonus",
+      "variablePay": "Variable pay target",
+      "additionalTerms": "Additional terms",
+      "expires": "Answer by"
+    },
+    "periods": {
+      "year": "per year",
+      "month": "per month",
+      "week": "per week",
+      "day": "per day",
+      "hour": "per hour"
+    },
+    "sign": {
+      "title": "Sign and accept",
+      "disclosure": "Electronic signature disclosure",
+      "name": "Type your full name",
+      "nameError": "Type your full name, from 2 to 200 characters.",
+      "agree": "I agree to sign electronically",
+      "accept": "Accept offer",
+      "declineInstead": "Decline this offer",
+      "agreeError": "Tick the box to sign electronically."
+    },
+    "decline": {
+      "title": "Decline this offer",
+      "reason": "Reason",
+      "choose": "Choose a reason",
+      "note": "Note (optional)",
+      "confirm": "Decline offer",
+      "back": "Back to the offer",
+      "reasonError": "Choose a reason."
+    },
+    "reasons": {
+      "compensation": "Compensation",
+      "accepted_other_offer": "I accepted another offer",
+      "role_or_scope": "Role or scope",
+      "location_or_remote": "Location or remote work",
+      "start_date": "Start date",
+      "personal": "Personal reasons",
+      "other": "Other"
+    },
+    "changed": "This offer changed. Read it again before you answer.",
+    "errors": {
+      "unconfirmed": "We could not confirm your answer. It may already be recorded. You can send it again.",
+      "offline": "You are offline, so your answer was not sent. Send it again when you are back online.",
+      "rateLimited": "Too many attempts. Wait a moment and try again."
+    },
+    "accepted": {
+      "title": "You accepted this offer",
+      "signedBy": "Signed by",
+      "signedAt": "Signed on",
+      "noReceipt": "No receipt will be emailed. Print or save this page.",
+      "print": "Print or save"
+    },
+    "declined": {
+      "title": "You declined this offer",
+      "at": "Declined on"
     }
   }
 }

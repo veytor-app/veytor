@@ -16,11 +16,13 @@ use std::fmt;
 
 use ats_core::auth::OrgRole;
 use ats_core::auth::permissions::UnitPermission;
+use ats_core::extensions::pii::PiiField;
 use ats_core::ids::{JobApprovalId, JobId, JobOpeningId};
 use ats_core::jobs::workflow::{self, Approver, Context, Transition, WorkflowError};
 use ats_core::jobs::{JobStatus, openings};
 use ats_core::privacy::audit::TraceId;
 use ats_core::repo;
+use ats_core::repo::candidates::CreatedBy;
 use ats_core::repo::job_workflow::JobApproval;
 use ats_core::tenancy::TenantTx;
 use axum::extract::{Path, State};
@@ -38,6 +40,8 @@ use crate::routes::jobs::{
     ApprovalDecisionName, CreatedByBody, JobBody, SalaryPeriodName, body, created_by_body, job_id,
     require_manage,
 };
+use crate::routes::masking::PersonMasker;
+use crate::routes::team::database_error;
 
 /// Withdraw the submission the caller saw.
 #[derive(Debug, Deserialize, ToSchema)]
@@ -129,6 +133,10 @@ pub struct ApprovalBody {
     #[schema(value_type = String, format = "uuid")]
     pub id: Uuid,
     pub submitted_by: CreatedByBody,
+    /// The name of the user or API key that submitted. A user's name passes the unit's PII
+    /// masking; `null` when it is masked or not found.
+    #[schema(required)]
+    pub submitted_by_name: Option<String>,
     #[schema(format = "date-time")]
     pub submitted_at: String,
     /// The openings that were not cancelled at submission.
@@ -142,6 +150,10 @@ pub struct ApprovalBody {
     pub decision: Option<ApprovalDecisionName>,
     /// A `withdrawn` decision may name an API key; an approval or rejection names a user.
     pub decided_by: Option<CreatedByBody>,
+    /// The name of the user or API key that decided, masked as `submitted_by_name` is; `null`
+    /// while the approval is pending, and when it is masked or not found.
+    #[schema(required)]
+    pub decided_by_name: Option<String>,
     #[schema(format = "date-time")]
     pub decided_at: Option<String>,
     /// The approver's reason; required to reject.
@@ -166,8 +178,16 @@ pub struct ApprovalList {
     pub items: Vec<ApprovalBody>,
 }
 
-fn approval_body(approval: JobApproval) -> ApprovalBody {
+fn approval_body(approval: JobApproval, names: &[(CreatedBy, String)]) -> ApprovalBody {
+    let name_of = |principal: CreatedBy| {
+        names
+            .iter()
+            .find(|(of, _)| *of == principal)
+            .map(|(_, name)| name.clone())
+    };
     ApprovalBody {
+        submitted_by_name: name_of(approval.submitted_by),
+        decided_by_name: approval.decided_by.and_then(name_of),
         id: approval.id.as_uuid(),
         submitted_by: created_by_body(approval.submitted_by),
         submitted_at: approval.submitted_at.to_string(),
@@ -249,6 +269,7 @@ fn conflict(err: WorkflowError) -> ApiError {
         WorkflowError::JobState(status) => ApiError::JobTransitionConflict { status },
         WorkflowError::OpeningState(status) => ApiError::OpeningStateConflict { status },
         WorkflowError::SelfApproval => ApiError::SelfApprovalNotAllowed,
+        WorkflowError::OfferHoldsOpening => ApiError::OfferHoldsOpening,
         WorkflowError::NotReady(issues) => ApiError::JobNotReady(
             issues
                 .into_iter()
@@ -263,6 +284,15 @@ fn conflict(err: WorkflowError) -> ApiError {
         ),
         WorkflowError::Defect(what) => ApiError::internal(what),
         WorkflowError::Db(err) => err.into(),
+    }
+}
+
+/// [`conflict`] for a transition that shares the job's lock with offers (offers spec §7.14): its
+/// lock waits are bounded (ADR 0007 §1), and the answer carries the configured wait.
+fn guarded_conflict(err: WorkflowError, lock_timeout: std::time::Duration) -> ApiError {
+    match err {
+        WorkflowError::Db(err) => database_error(err, lock_timeout),
+        other => conflict(other),
     }
 }
 
@@ -396,6 +426,7 @@ pub async fn withdraw_job(
         (status = 403, description = "Forbidden: the caller may not read the unit or lacks `jobs.manage` in it; or CSRF Rejected: `Origin` is missing or not the public origin.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), or no such job in the unit.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 409, description = "Job State Conflict: the job's or the opening's status does not allow the operation. `detail` names the status.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Retryable lock timeout.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn unpublish_job(
@@ -405,12 +436,12 @@ pub async fn unpublish_job(
     Path((_, raw_id)): Path<(String, String)>,
 ) -> Result<Json<JobBody>, ApiError> {
     let id = job_id(&raw_id)?;
-    let mut tx = scope.ctx.tenant_write_committed().await?;
+    let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
     require_manage(&mut tx, &scope, id).await?;
     let ctx = context(&state, &request_id, &scope);
     let done = workflow::unpublish(&mut tx, &ctx, id)
         .await
-        .map_err(conflict)?;
+        .map_err(|error| guarded_conflict(error, state.lock_timeout))?;
     respond(tx, &scope, done, "unpublish").await
 }
 
@@ -433,6 +464,7 @@ pub async fn unpublish_job(
         (status = 403, description = "Forbidden: the caller may not read the unit or lacks `jobs.manage` in it; or CSRF Rejected: `Origin` is missing or not the public origin.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), or no such job in the unit.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 409, description = "Job State Conflict: the job's or the opening's status does not allow the operation. `detail` names the status.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Retryable lock timeout.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn close_job(
@@ -442,10 +474,12 @@ pub async fn close_job(
     Path((_, raw_id)): Path<(String, String)>,
 ) -> Result<Json<JobBody>, ApiError> {
     let id = job_id(&raw_id)?;
-    let mut tx = scope.ctx.tenant_write_committed().await?;
+    let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
     require_manage(&mut tx, &scope, id).await?;
     let ctx = context(&state, &request_id, &scope);
-    let done = workflow::close(&mut tx, &ctx, id).await.map_err(conflict)?;
+    let done = workflow::close(&mut tx, &ctx, id)
+        .await
+        .map_err(|error| guarded_conflict(error, state.lock_timeout))?;
     respond(tx, &scope, done, "close").await
 }
 
@@ -568,6 +602,7 @@ pub async fn reject_job(
     ),
 )]
 pub async fn list_job_approvals(
+    State(state): State<AppState>,
     scope: BusinessUnitScope,
     Path((_, raw_id)): Path<(String, String)>,
 ) -> Result<Json<ApprovalList>, ApiError> {
@@ -579,9 +614,33 @@ pub async fn list_job_approvals(
         .ok_or(ApiError::NotFound)?;
     scope.ctx.require_in(unit, UnitPermission::JobsRead)?;
     let approvals = repo::job_workflow::list(&mut tx, unit, id).await?;
+    let principals: Vec<_> = approvals
+        .iter()
+        .flat_map(|approval| [Some(approval.submitted_by), approval.decided_by])
+        .flatten()
+        .collect();
+    let names = repo::job_workflow::principal_names(&mut tx, &principals).await?;
     tx.commit().await?;
+    let masker = PersonMasker {
+        masker: state.extensions.pii_masker.as_ref(),
+        viewer: scope.ctx.viewer(),
+        business_unit: unit,
+    };
+    // A user's name is personal data (spec §9.1); an API key's name is not.
+    let names: Vec<_> = names
+        .into_iter()
+        .filter_map(|(principal, name)| match principal {
+            CreatedBy::User(_) => masker
+                .field(PiiField::FullName, "name", &name, &mut Vec::new())
+                .map(|shown| (principal, shown)),
+            CreatedBy::ApiKey(_) | CreatedBy::Candidate(_) => Some((principal, name)),
+        })
+        .collect();
     Ok(Json(ApprovalList {
-        items: approvals.into_iter().map(approval_body).collect(),
+        items: approvals
+            .into_iter()
+            .map(|approval| approval_body(approval, &names))
+            .collect(),
     }))
 }
 
@@ -605,6 +664,7 @@ pub async fn list_job_approvals(
         (status = 403, description = "Forbidden: the caller may not read the unit or lacks `jobs.manage` in it; or CSRF Rejected: `Origin` is missing or not the public origin.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), no such job in the unit, or no such opening in the job.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 409, description = "Job State Conflict: the job's or the opening's status does not allow the operation. `detail` names the status.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Retryable lock timeout.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn fill_job_opening(
@@ -615,12 +675,12 @@ pub async fn fill_job_opening(
 ) -> Result<Json<JobBody>, ApiError> {
     let id = job_id(&raw_id)?;
     let opening = opening_id(&raw_opening)?;
-    let mut tx = scope.ctx.tenant_write_committed().await?;
+    let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
     require_manage(&mut tx, &scope, id).await?;
     let ctx = context(&state, &request_id, &scope);
     let done = openings::fill(&mut tx, &ctx, id, opening)
         .await
-        .map_err(conflict)?;
+        .map_err(|error| guarded_conflict(error, state.lock_timeout))?;
     respond(tx, &scope, done, "opening fill").await
 }
 
@@ -645,6 +705,7 @@ pub async fn fill_job_opening(
         (status = 403, description = "Forbidden: the caller may not read the unit or lacks `jobs.manage` in it; or CSRF Rejected: `Origin` is missing or not the public origin.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), no such job in the unit, or no such opening in the job.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 409, description = "Job State Conflict: the job's or the opening's status does not allow the operation. `detail` names the status.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Retryable lock timeout.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn cancel_job_opening(
@@ -655,12 +716,12 @@ pub async fn cancel_job_opening(
 ) -> Result<Json<JobBody>, ApiError> {
     let id = job_id(&raw_id)?;
     let opening = opening_id(&raw_opening)?;
-    let mut tx = scope.ctx.tenant_write_committed().await?;
+    let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
     require_manage(&mut tx, &scope, id).await?;
     let ctx = context(&state, &request_id, &scope);
     let done = openings::cancel(&mut tx, &ctx, id, opening)
         .await
-        .map_err(conflict)?;
+        .map_err(|error| guarded_conflict(error, state.lock_timeout))?;
     respond(tx, &scope, done, "opening cancel").await
 }
 

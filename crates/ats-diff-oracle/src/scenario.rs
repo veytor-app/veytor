@@ -19,7 +19,9 @@ use reqwest::Method;
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, COOKIE, ORIGIN, SET_COOKIE};
 use serde_json::{Value, json};
 
-use crate::normalize::Normalizer;
+use crate::normalize::{Editions, Normalizer};
+use ats_channel_inspector::{Inspector, OPENING, RESUME, WhatsappAccount};
+
 use crate::server::{self, Binary, EmailApi, Server};
 
 const OWNER_PASSWORD: &str = "parity owner long password";
@@ -48,6 +50,8 @@ struct Request {
     shown_body: Option<Value>,
     without_origin: bool,
     portal_session_reference: Option<String>,
+    /// The token of an offer link, never shown.
+    offer_token: Option<String>,
 }
 
 impl Request {
@@ -68,6 +72,9 @@ struct Answer {
     portal_cookie: Option<String>,
     body: Value,
 }
+
+/// The ID of the scenario's first organization, which a license names.
+pub const ORGANIZATION_ID: &str = "0199c0de-0000-7000-8000-000000000001";
 
 /// Runs the scenario and writes the transcript.
 struct Run {
@@ -115,6 +122,9 @@ impl Run {
             }
             As::Anonymous => {}
         }
+        if request.offer_token.is_some() {
+            let _ = writeln!(self.out, "> authorization: Offer <offer-token>");
+        }
         if request.without_origin {
             let _ = writeln!(self.out, "> (no Origin)");
         }
@@ -144,6 +154,9 @@ impl Run {
                 builder = builder.header(AUTHORIZATION, format!("Bearer {key}"));
             }
             As::Anonymous => {}
+        }
+        if let Some(token) = &request.offer_token {
+            builder = builder.header(AUTHORIZATION, format!("Offer {token}"));
         }
         if let Some(reference) = &request.portal_session_reference {
             builder = builder.header("talvoro-portal-session-reference", reference);
@@ -248,10 +261,11 @@ impl Run {
         answer.session_cookie.expect("a session cookie")
     }
 
-    fn bootstrap(&mut self, binary: &Binary, args: &[&str], password: &str) {
+    /// `hidden` arguments fix what a run needs without appearing in the transcript.
+    fn bootstrap(&mut self, binary: &Binary, args: &[&str], hidden: &[&str], password: &str) {
         self.heading("bootstrap");
         let _ = writeln!(self.out, "$ <binary> bootstrap {}", args.join(" "));
-        let output = binary.bootstrap(args, password);
+        let output = binary.bootstrap(&[args, hidden].concat(), password);
         let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
         assert!(
             output.status.success(),
@@ -304,6 +318,26 @@ fn link_token(message: &Value) -> String {
         .to_owned()
 }
 
+/// Waits for the offer email to `to` and returns the token of its link.
+async fn offer_link_token(email: &EmailApi, to: &str) -> String {
+    let recipient = json!([to]);
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Some(message) = email.sent().iter().find(|message| {
+                message["to"] == recipient
+                    && message["text"]
+                        .as_str()
+                        .is_some_and(|text| text.contains("/offer/open#token="))
+            }) {
+                return link_token(message);
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the offer email")
+}
+
 /// Waits for the recipient and message kind, even if another candidate's email was sent after it.
 async fn candidate_email(email: &EmailApi, to: &str, kind: &str) -> Value {
     let recipient = json!([to]);
@@ -325,9 +359,128 @@ async fn candidate_email(email: &EmailApi, to: &str, kind: &str) -> Value {
     .expect("the recipient's email")
 }
 
+/// A screening session started on WhatsApp (ATS-008 S2): a Brazilian job, the messaging
+/// account, and a candidate with a phone. It comes last, because the opening is delivered in the
+/// background: nothing recorded depends on when.
+async fn started_screening(run: &mut Run, owner: As<'_>, engineering: &str) {
+    let jobs = format!("/v1/business-units/{engineering}/jobs");
+    let created = run
+        .call(
+            "create a job draft in Brazil",
+            owner,
+            Method::POST,
+            &jobs,
+            Request::json(json!({
+                "title": "Support Analyst",
+                "description": "Answer customers.",
+                "contract_type": "clt",
+                "location_country_code": "BR",
+                "location_subdivision_code": "BR-SP",
+                "requirements_json": { "criteria": [
+                    { "name": "Portuguese", "description": "Native.", "weight": 100, "must_have": true },
+                ] },
+            })),
+        )
+        .await;
+    assert_eq!(created.status, 201, "{}", created.body);
+    let job = format!("{jobs}/{}", id(&created.body["id"]));
+    let submitted = run
+        .call(
+            "submit the Brazilian job for approval",
+            owner,
+            Method::POST,
+            &format!("{job}/submit"),
+            Request::default(),
+        )
+        .await;
+    assert_eq!(submitted.status, 200, "{}", submitted.body);
+    let approved = run
+        .call(
+            "the owner approves the Brazilian job",
+            owner,
+            Method::POST,
+            &format!("{job}/approve"),
+            Request::json(json!({ "approval_id": submitted.body["pending_approval"]["id"] })),
+        )
+        .await;
+    assert_eq!(approved.status, 200, "{}", approved.body);
+    let saved = run
+        .call(
+            "the owner saves screening questions on the Brazilian job",
+            owner,
+            Method::PUT,
+            &format!("{job}/screening-questions"),
+            Request::json(json!({ "questions": [{
+                "text": "Which shifts can you work?",
+                "criteria": [{ "text": "Names at least one shift" }],
+            }] })),
+        )
+        .await;
+    assert_eq!(saved.status, 200, "{}", saved.body);
+    let languages = json!({ "en-US": "en_US", "pt-BR": "pt_BR" });
+    let account = run
+        .call(
+            "the owner adds the WhatsApp account",
+            owner,
+            Method::POST,
+            "/v1/messaging/accounts",
+            Request::json(json!({
+                "kind": "whatsapp",
+                "display_name": "Recruiting",
+                "sender_id": "100",
+                "provider_account_id": "200",
+                "access_secret": "parity-access-token",
+                "webhook_secret": "parity-app-secret",
+                "templates": {
+                    "opening": { "name": OPENING, "languages": languages },
+                    "resume": { "name": RESUME, "languages": languages },
+                },
+            })),
+        )
+        .await;
+    assert_eq!(account.status, 201, "{}", account.body);
+    let candidate = run
+        .call(
+            "the owner creates a candidate with a Brazilian phone",
+            owner,
+            Method::POST,
+            &format!("/v1/business-units/{engineering}/candidates"),
+            Request::json(json!({
+                "full_name": "Bruna Screening",
+                "phone": "+5511987650000",
+                "locale": "pt-BR",
+            })),
+        )
+        .await;
+    assert_eq!(candidate.status, 201, "{}", candidate.body);
+    let application = run
+        .call(
+            "the owner adds the candidate to the Brazilian job",
+            owner,
+            Method::POST,
+            &format!("{job}/applications"),
+            Request::json(json!({ "candidate_id": candidate.body["id"] })),
+        )
+        .await;
+    assert_eq!(application.status, 201, "{}", application.body);
+    let started = run
+        .call(
+            "the owner starts a screening on WhatsApp",
+            owner,
+            Method::POST,
+            &format!(
+                "/v1/business-units/{engineering}/applications/{}/screening-sessions",
+                id(&application.body["id"])
+            ),
+            Request::json(json!({ "contact_attestation": true })),
+        )
+        .await;
+    assert_eq!(started.status, 201, "{}", started.body);
+}
+
 /// Runs the scenario against `binary` on a fresh database and returns the normalized
 /// transcript.
-pub async fn run(binary: &Binary) -> String {
+pub async fn run(binary: &Binary, editions: Editions) -> String {
     let email = EmailApi::start().await;
     let mut run = Run {
         client: reqwest::Client::builder()
@@ -339,7 +492,7 @@ pub async fn run(binary: &Binary) -> String {
             .build()
             .expect("an HTTP client"),
         server: None,
-        normalizer: Normalizer::new(),
+        normalizer: Normalizer::with_editions(editions),
         out: String::from(
             "# Edition parity transcript (spec §9.3)\n\
              #\n\
@@ -349,8 +502,16 @@ pub async fn run(binary: &Binary) -> String {
         ),
         step: 0,
     };
+    let inspector = Inspector::start(vec![WhatsappAccount::new(
+        "100",
+        "200",
+        "parity-access-token",
+        "parity-app-secret",
+    )])
+    .await
+    .expect("the WhatsApp stand-in");
     // `serve` migrates the database before it serves; bootstrap needs the schema.
-    run.server = Some(binary.serve(&email.base_url));
+    run.server = Some(binary.serve(&email.base_url, &inspector.graph_url()));
 
     run.bootstrap(
         binary,
@@ -366,6 +527,7 @@ pub async fn run(binary: &Binary) -> String {
             "--owner-name",
             "Olivia Owner",
         ],
+        &["--org-id", ORGANIZATION_ID],
         OWNER_PASSWORD,
     );
     run.bootstrap(
@@ -382,6 +544,7 @@ pub async fn run(binary: &Binary) -> String {
             "--owner-name",
             "Gabriel Globex",
         ],
+        &[],
         OTHER_PASSWORD,
     );
 
@@ -1253,7 +1416,15 @@ pub async fn run(binary: &Binary) -> String {
         )
         .await;
     assert_eq!(edition.status, 200, "{}", edition.body);
-    assert_eq!(edition.body["edition"], me.body["edition"]);
+    // The public edition is install-wide: another organization's license changes it alone.
+    if editions == Editions::Normalize
+        || editions
+            == (Editions::Keep {
+                public_as_community: false,
+            })
+    {
+        assert_eq!(edition.body["edition"], me.body["edition"]);
+    }
     let jobs = format!("/v1/business-units/{engineering}/jobs");
     let created = run
         .call(
@@ -1430,7 +1601,7 @@ pub async fn run(binary: &Binary) -> String {
                 "/v1/business-units/{engineering}/applications/{}/move-stage",
                 id(&application.body["id"])
             ),
-            Request::json(json!({ "from_stage_id": applied, "to_stage_id": screening })),
+            Request::json(json!({ "from_stage_id": applied, "to_stage_id": screening, "expected_revision": 0 })),
         )
         .await;
     assert_eq!(moved.status, 200, "{}", moved.body);
@@ -1455,6 +1626,80 @@ pub async fn run(binary: &Binary) -> String {
         "email to {}: {}",
         message["to"], message["subject"]
     );
+
+    // Offers (ATS-015 S1): created, submitted, and approved in both editions.
+    let created_offer = run
+        .call(
+            "the owner drafts an offer",
+            owner,
+            Method::POST,
+            &format!(
+                "/v1/business-units/{engineering}/applications/{}/offers",
+                id(&application.body["id"])
+            ),
+            Request::json(json!({
+                "job_opening_id": approved.body["openings"][0]["id"],
+                "start_date": "2099-01-05",
+                "base_salary_cents": 12_000_000,
+                "approver_user_ids": [approved.body["created_by"]["id"]],
+            })),
+        )
+        .await;
+    assert_eq!(created_offer.status, 201, "{}", created_offer.body);
+    let offer = format!(
+        "/v1/business-units/{engineering}/offers/{}",
+        id(&created_offer.body["id"])
+    );
+    let pending_offer = run
+        .call(
+            "the owner submits the offer",
+            owner,
+            Method::POST,
+            &format!("{offer}/submit"),
+            Request::default(),
+        )
+        .await;
+    assert_eq!(pending_offer.status, 200, "{}", pending_offer.body);
+    let approved_offer = run
+        .call(
+            "the owner approves their own offer",
+            owner,
+            Method::POST,
+            &format!("{offer}/approve"),
+            Request::json(json!({
+                "revision": pending_offer.body["revision"],
+                "recipient_tag": pending_offer.body["recipient"]["tag"],
+            })),
+        )
+        .await;
+    assert_eq!(approved_offer.status, 200, "{}", approved_offer.body);
+    assert_eq!(approved_offer.body["status"], "approved");
+
+    // Offer dispatch (ATS-015 S2): sent by email, then read with the link, in both editions.
+    let sent_offer = run
+        .call(
+            "the owner sends the offer",
+            owner,
+            Method::POST,
+            &format!("{offer}/send"),
+            Request::json(json!({})),
+        )
+        .await;
+    assert_eq!(sent_offer.status, 200, "{}", sent_offer.body);
+    let offer_token = offer_link_token(&email, "carla@candidates.example").await;
+    let read_offer = run
+        .call(
+            "the candidate reads the offer with the link",
+            As::Anonymous,
+            Method::GET,
+            "/v1/offers/current",
+            Request {
+                offer_token: Some(offer_token),
+                ..Request::default()
+            },
+        )
+        .await;
+    assert_eq!(read_offer.status, 200, "{}", read_offer.body);
 
     // Blind scorecards (ATS-004 S3): the same lock and instant unlock hold in both editions.
     let membership = run
@@ -1653,6 +1898,7 @@ pub async fn run(binary: &Binary) -> String {
         )
         .await;
     assert_eq!(endpoint.status, 201, "{}", endpoint.body);
+    started_screening(&mut run, owner, &engineering).await;
     // Stops the server.
     run.server = None;
     run.out

@@ -145,6 +145,36 @@ fn client_reviewers_alone_lose_the_directory_and_the_roles_page() {
 }
 
 #[test]
+fn inert_reviewer_memberships_grant_nothing_and_never_become_the_member_row() {
+    let [a, b] = unit_ids(2).try_into().unwrap();
+    let mut only = BTreeMap::from([(a, ClientReviewer), (b, ClientReviewer)]);
+    let inert = Permissions::for_licensed_user(OrgRole::Member, &mut only, false);
+    assert!(only.is_empty());
+    assert!(inert.has(OrgPermission::OrganizationRead));
+    assert!(!inert.has(OrgPermission::UsersRead));
+    assert!(!inert.has(OrgPermission::RolesRead));
+    assert_eq!(
+        inert.visible_business_units(),
+        BusinessUnitFilter::Only(BTreeSet::new())
+    );
+
+    let mut mixed = BTreeMap::from([(a, ClientReviewer), (b, Interviewer)]);
+    let left = Permissions::for_licensed_user(OrgRole::Member, &mut mixed, false);
+    assert_eq!(mixed, BTreeMap::from([(b, Interviewer)]));
+    assert!(left.is_inert_in(a) && !left.is_inert_in(b));
+    assert!(left.has(OrgPermission::UsersRead));
+    assert!(left.has_in(b, UnitPermission::BusinessUnitRead));
+    assert!(!left.has_in(a, UnitPermission::BusinessUnitRead));
+
+    let mut licensed = BTreeMap::from([(a, ClientReviewer)]);
+    let active = Permissions::for_licensed_user(OrgRole::Member, &mut licensed, true);
+    assert!(active.has_in(a, UnitPermission::CandidatesRead));
+
+    let unassigned = Permissions::for_licensed_user(OrgRole::Member, &mut BTreeMap::new(), false);
+    assert!(unassigned.has(OrgPermission::UsersRead));
+}
+
+#[test]
 fn visible_units_are_every_unit_for_owners_and_admins_and_the_memberships_otherwise() {
     let [a, b] = unit_ids(2).try_into().unwrap();
     assert_eq!(
@@ -253,25 +283,23 @@ fn business_unit_roles_round_trip_and_only_client_reviewer_is_enterprise() {
 }
 
 /// Spec §9.1, the one rule for invitation, assignment, and acceptance: `client_reviewer` is
-/// granted only by the Enterprise build and only in an external-client unit. The Community
-/// build refuses it as an Enterprise feature in every unit; the Enterprise build refuses it in
-/// any other unit. Every other role is granted in both editions, in every unit.
+/// granted only with `white_label_rpo` and only in an external-client unit. Without the module
+/// it is refused as an Enterprise feature in every unit; with it, in any other unit. Every
+/// other role is always granted, in every unit.
 #[test]
-fn client_reviewer_is_granted_only_by_the_enterprise_build_in_an_external_client_unit() {
+fn client_reviewer_is_granted_only_with_white_label_rpo_in_an_external_client_unit() {
     for role in BusinessUnitRole::ALL {
-        for edition in [Edition::Community, Edition::Enterprise] {
+        for white_label_rpo in [false, true] {
             for external_client in [false, true] {
-                let expected = match (role, edition, external_client) {
-                    (ClientReviewer, Edition::Community, _) => Err(NotGrantable::EnterpriseOnly),
-                    (ClientReviewer, Edition::Enterprise, false) => {
-                        Err(NotGrantable::NotExternalClient)
-                    }
+                let expected = match (role, white_label_rpo, external_client) {
+                    (ClientReviewer, false, _) => Err(NotGrantable::EnterpriseOnly),
+                    (ClientReviewer, true, false) => Err(NotGrantable::NotExternalClient),
                     _ => Ok(()),
                 };
                 assert_eq!(
-                    role.grantable_in(edition, external_client),
+                    role.grantable_in(white_label_rpo, external_client),
                     expected,
-                    "{role:?} in {edition:?}, external client: {external_client}"
+                    "{role:?}, white_label_rpo: {white_label_rpo}, external client: {external_client}"
                 );
             }
         }
@@ -279,6 +307,20 @@ fn client_reviewer_is_granted_only_by_the_enterprise_build_in_an_external_client
 }
 
 proptest! {
+    /// No key grant can approve an offer, so a person always signs off; an organization-wide
+    /// `admin` key still reads and manages offers (offers spec §7.1).
+    #[test]
+    fn offer_approval_is_user_only(role in unit_role()) {
+        let unit = BusinessUnitId::new();
+        let admin = Permissions::for_api_key(&ApiKeyGrant::OrganizationAdmin);
+        prop_assert!(admin.has_in(unit, UnitPermission::OffersRead));
+        prop_assert!(admin.has_in(unit, UnitPermission::OffersManage));
+        prop_assert!(!admin.has_in(unit, UnitPermission::OffersApprove));
+        let grant = ApiKeyGrant::BusinessUnit { business_unit_id: unit, role };
+        prop_assert!(!Permissions::for_api_key(&grant).has_in(unit, UnitPermission::OffersApprove));
+        prop_assert!(api_key_grants(Permission::BusinessUnit(UnitPermission::OffersApprove)).is_empty());
+    }
+
     /// No key grant can carry the permission that unlocks another panelist's evaluation.
     #[test]
     fn scorecard_content_permission_is_user_only(
