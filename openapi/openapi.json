@@ -7663,6 +7663,11 @@
           "similarity": {
             "$ref": "#/components/schemas/SimilarityBounds"
           },
+          "version": {
+            "description": "Grows with each change of the weights, the window or the level.",
+            "format": "int32",
+            "type": "integer"
+          },
           "weights": {
             "$ref": "#/components/schemas/MatchWeightsBody"
           }
@@ -7673,7 +7678,8 @@
           "seniority_level",
           "similarity",
           "seniority_levels",
-          "candidate_explanation_visible"
+          "candidate_explanation_visible",
+          "version"
         ],
         "type": "object"
       },
@@ -8284,6 +8290,54 @@
             "description": "Whether candidates see their AI evaluation. A write that leaves it out, or sends null,\nkeeps the stored value. The ranking does not send it.",
             "type": [
               "boolean",
+              "null"
+            ]
+          },
+          "recency_window_months": {
+            "format": "int32",
+            "maximum": 60,
+            "minimum": 12,
+            "type": "integer"
+          },
+          "seniority_level": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MatchSeniorityLevel",
+                "description": "Null leaves seniority out of the score. The member is required, so that a write without\nit does not clear the level."
+              }
+            ]
+          },
+          "weights": {
+            "$ref": "#/components/schemas/MatchWeightsBody"
+          }
+        },
+        "required": [
+          "weights",
+          "recency_window_months",
+          "seniority_level"
+        ],
+        "type": "object"
+      },
+      "MatchSettingsUpdate": {
+        "additionalProperties": false,
+        "description": "A save of the settings: `MatchSettings`, and the version of the form it was made from.",
+        "properties": {
+          "candidate_explanation_visible": {
+            "description": "Whether candidates see their AI evaluation. A write that leaves it out, or sends null,\nkeeps the stored value.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "expected_version": {
+            "description": "The `version` that was read. When it is no longer the stored one and the write would change\nthe scoring settings, it is refused. Left out or null, the write replaces what is stored.",
+            "format": "int32",
+            "minimum": 1,
+            "type": [
+              "integer",
               "null"
             ]
           },
@@ -25434,7 +25488,7 @@
         ]
       },
       "put": {
-        "description": "Replace the job's match settings. A change to the scoring settings scores its applications again; candidate_explanation_visible alone does not, and stays as stored when left out. Requires jobs.manage.",
+        "description": "Replace the job's match settings. A change to the scoring settings scores its applications again, and is refused when expected_version is no longer the stored version; candidate_explanation_visible alone does not, and stays as stored when left out. Requires jobs.manage.",
         "operationId": "updateMatchSettings",
         "parameters": [
           {
@@ -25460,7 +25514,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/MatchSettings"
+                "$ref": "#/components/schemas/MatchSettingsUpdate"
               }
             }
           },
@@ -25506,6 +25560,16 @@
               }
             },
             "description": "Not found."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "`match-settings-changed`. Nothing was stored."
           },
           "422": {
             "content": {

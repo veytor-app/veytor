@@ -833,3 +833,28 @@ async fn criteria_saved_while_the_call_is_prepared_wait_for_it() {
     assert_eq!(f.explain_requests(), 0);
     assert_eq!(f.count("fit_explanations").await, 0);
 }
+
+#[tokio::test]
+async fn an_explanation_that_times_out_at_the_job_gate_commits_on_a_retry_of_one_call() {
+    let mut f = fixture().await;
+    f.jobs.lock_timeout = Duration::from_millis(500);
+    f.scored().await;
+    let (started, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    f.fake.script(FakeStep::Gated {
+        output: one_real_quote(),
+        started: started.clone(),
+        release: release.clone(),
+    });
+    let gate = writer_at_the_gate(f.job);
+
+    f.against_a_lock(
+        &gate,
+        started.notified(),
+        Some(release.clone()),
+        f.explain(),
+    )
+    .await;
+
+    assert_eq!(f.explain_requests(), 1);
+    assert_eq!(f.status().await, Some(ExplanationStatus::Succeeded));
+}

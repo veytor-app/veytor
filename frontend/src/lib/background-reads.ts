@@ -50,8 +50,9 @@ export function refreshActive(
 }
 
 /**
- * Starts the first read of a view that nobody asked for, such as the one the app moves to when
- * access to the shown one is lost. The view's observer joins this read instead of sending its own.
+ * Starts a read that nobody asked for: the first read of a view, such as the one the app moves to when
+ * access to the shown one is lost, or ahead of an observer that the app mounts again. The observer
+ * joins this read instead of sending its own.
  */
 export function readInBackground<T, E, D, K extends QueryKey>(
   client: QueryClient,

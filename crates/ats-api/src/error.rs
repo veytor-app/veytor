@@ -266,6 +266,9 @@ pub enum ApiError {
     /// privacy spec §4).
     #[error("notice changed")]
     NoticeChanged,
+    /// A match settings save from a form that is out of date (resume matching spec §7.5).
+    #[error("match settings changed")]
+    MatchSettingsChanged,
     /// The job's knockout questions changed after the applicant read the form
     /// (career-site-and-fast-apply §7.6).
     #[error("form changed")]
@@ -444,6 +447,7 @@ impl ApiError {
             Self::ScreeningNotConfigured => &SCREENING_NOT_CONFIGURED,
             Self::WebhookSignatureInvalid => &WEBHOOK_SIGNATURE_INVALID,
             Self::NoticeChanged => &NOTICE_CHANGED,
+            Self::MatchSettingsChanged => &MATCH_SETTINGS_CHANGED,
             Self::FormChanged => &FORM_CHANGED,
             Self::UnsupportedFile | Self::ResumeTooLarge => &UNSUPPORTED_FILE,
             Self::PortalSessionChanged => &PORTAL_SESSION_CHANGED,
@@ -762,6 +766,8 @@ kinds! {
         "The application form changed. Load it again and answer it.";
     UNSUPPORTED_FILE: "unsupported-file", UNPROCESSABLE_ENTITY, "Unsupported File",
         "Send the resume as a PDF, DOCX, JPEG, or PNG file.";
+    MATCH_SETTINGS_CHANGED: "match-settings-changed", CONFLICT, "Match Settings Changed",
+        "The match settings changed since you read them. Read them again before saving.";
     NOTICE_CHANGED: "notice-changed", CONFLICT, "Notice Changed",
         "The notice changed since it was shown. Read the current notice and decide again.";
     PORTAL_SESSION_CHANGED: "portal-session-changed", CONFLICT, "Portal Session Changed",

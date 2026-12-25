@@ -15,9 +15,9 @@ use crate::ai::Clock;
 use crate::db::DbError;
 use crate::fit::job::{FitJobs, Retry};
 use crate::fit::read;
-use crate::ids::{BusinessUnitId, OrganizationId};
+use crate::ids::{BusinessUnitId, JobId, OrganizationId};
 use crate::queue::{EVALUATE_FIT_QUEUE, EvaluateFitInput, RescoreJobInput, ResumeQueue};
-use crate::repo::tenant_sql;
+use crate::repo::{job_gate, tenant_sql};
 use crate::tenancy::{SystemTx, TenantScope, TenantTx};
 
 /// The applications of one page of a pass.
@@ -118,6 +118,7 @@ struct Run {
 
 /// Locks the job and then the run. `None` when the job left `open` or either version moved.
 async fn lock_run(tx: &mut TenantTx, input: &RescoreJobInput) -> Result<Option<Run>, DbError> {
+    job_gate::share(tx.conn(), JobId::from_uuid(input.job_id)).await?;
     let job: Option<(String, i32)> = sqlx::query_as(&tenant_sql(
         "SELECT status, match_settings_version FROM jobs
          WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3

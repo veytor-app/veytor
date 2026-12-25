@@ -269,14 +269,29 @@ test("an offer needs the approver's decision on the revision they read", async (
       await expect(status(page)).toHaveAttribute("data-status", "pending_approver");
       await openFromMyApprovals();
 
-      // The contact changes after the approver loaded the page.
+      // The contact changes after the approver loaded the page. A live refresh would show that
+      // before the click, so the approver's read of the offers is held until the server refused it.
+      let release = () => {};
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await approverPage.route(
+        new URL(`v1/business-units/${unit}/applications/${application}/offers`, app.monitor.apiBase).toString(),
+        async (route) => {
+          await held;
+          await route.fallback();
+        },
+      );
       await owner.changeCandidateEmail(unit, candidateId, `offer-${randomUUID()}@example.com`);
       const offer = await approverPage.getByTestId("offer-summary").getAttribute("data-offer");
       approver.monitor.expectErrorResponse({
         url: new URL(`v1/business-units/${unit}/offers/${offer}/approve`, app.monitor.apiBase).toString(),
         status: 409,
       });
+      const refused = approverPage.waitForResponse((response) => response.url().endsWith(`/offers/${offer}/approve`));
       await approverPage.getByTestId("offer-approve").click();
+      expect((await refused).status()).toBe(409);
+      release();
       await expect(approverPage.getByTestId("offer-action-error")).toContainText(
         app.t("offers.errors.recipientChanged"),
       );
@@ -426,8 +441,6 @@ test("staff send, resend and share an approved offer from the drawer", async ({ 
 
     await test.step("a send started offline fails at once and never goes out later", async () => {
       await openDrawer(mailed.application);
-      const send = api(`/offers/${mailed.id}/send`);
-      app.monitor.expectFailedRequest(send);
       await page.context().setOffline(true);
       await confirmAction("send");
       // A paused action would leave the confirmation open and send on reconnect.

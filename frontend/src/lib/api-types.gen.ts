@@ -1304,7 +1304,7 @@ export interface paths {
         };
         /** @description The job's match settings. Requires jobs.read. */
         get: operations["getMatchSettings"];
-        /** @description Replace the job's match settings. A change to the scoring settings scores its applications again; candidate_explanation_visible alone does not, and stays as stored when left out. Requires jobs.manage. */
+        /** @description Replace the job's match settings. A change to the scoring settings scores its applications again, and is refused when expected_version is no longer the stored version; candidate_explanation_visible alone does not, and stays as stored when left out. Requires jobs.manage. */
         put: operations["updateMatchSettings"];
         post?: never;
         delete?: never;
@@ -6269,6 +6269,11 @@ export interface components {
             seniority_level: null | components["schemas"]["MatchSeniorityLevel"];
             seniority_levels: components["schemas"]["SeniorityLevelYears"][];
             similarity: components["schemas"]["SimilarityBounds"];
+            /**
+             * Format: int32
+             * @description Grows with each change of the weights, the window or the level.
+             */
+            version: number;
             weights: components["schemas"]["MatchWeightsBody"];
         };
         JobPreferences: {
@@ -6453,6 +6458,24 @@ export interface components {
              *     keeps the stored value. The ranking does not send it.
              */
             candidate_explanation_visible?: boolean | null;
+            /** Format: int32 */
+            recency_window_months: number;
+            seniority_level: null | components["schemas"]["MatchSeniorityLevel"];
+            weights: components["schemas"]["MatchWeightsBody"];
+        };
+        /** @description A save of the settings: `MatchSettings`, and the version of the form it was made from. */
+        MatchSettingsUpdate: {
+            /**
+             * @description Whether candidates see their AI evaluation. A write that leaves it out, or sends null,
+             *     keeps the stored value.
+             */
+            candidate_explanation_visible?: boolean | null;
+            /**
+             * Format: int32
+             * @description The `version` that was read. When it is no longer the stored one and the write would change
+             *     the scoring settings, it is refused. Left out or null, the write replaces what is stored.
+             */
+            expected_version?: number | null;
             /** Format: int32 */
             recency_window_months: number;
             seniority_level: null | components["schemas"]["MatchSeniorityLevel"];
@@ -15379,7 +15402,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["MatchSettings"];
+                "application/json": components["schemas"]["MatchSettingsUpdate"];
             };
         };
         responses: {
@@ -15412,6 +15435,15 @@ export interface operations {
             };
             /** @description Not found. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `match-settings-changed`. Nothing was stored. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

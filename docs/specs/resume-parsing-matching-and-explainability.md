@@ -415,9 +415,11 @@ Every value is an integer per mille, so the score is the same on every machine (
 
 | Operation | Permission | Request | Success | Errors |
 | :--- | :--- | :--- | :--- | :--- |
-| `GET …/jobs/{job_id}/match-settings` | `jobs.read` | — | `200 MatchSettings + { similarity: { floor: 0.30, ceiling: 0.85 }, seniority_levels: [ { level, min_years } ], candidate_explanation_visible }` | `404` |
-| `PUT …/jobs/{job_id}/match-settings` | `jobs.manage` | `MatchSettings` (S4 adds `candidate_explanation_visible`, an optional boolean: left out or `null`, the stored value stays) | `200` | `422` |
+| `GET …/jobs/{job_id}/match-settings` | `jobs.read` | — | `200 MatchSettings + { similarity: { floor: 0.30, ceiling: 0.85 }, seniority_levels: [ { level, min_years } ], candidate_explanation_visible, version }` | `404` |
+| `PUT …/jobs/{job_id}/match-settings` | `jobs.manage` | `MatchSettings` (S4 adds `candidate_explanation_visible`, an optional boolean: left out or `null`, the stored value stays), and an optional `expected_version` (integer, at least 1) | `200`, the body of `GET` | `404`, `409 match-settings-changed`, `422` |
 
+- `version` is `jobs.match_settings_version` (§5.6), after the write for `PUT`. The ranking and fit answers carry neither `version` nor `expected_version`.
+- **A form that is out of date.** Under the job's row lock and after the permission re-check, `PUT` answers `409 match-settings-changed` when `expected_version` is not the stored version **and** `weights`, `recency_window_months`, or `seniority_level` differ from the stored ones. Nothing is written: no settings, no visibility, no re-score run, no audit entry. When the three equal the stored ones, the write goes on as usual, so a resend after a lost answer succeeds and starts no second run. Without `expected_version` (left out or `null`), the write replaces what is stored.
 - A change of `weights`, `recency_window_months`, or `seniority_level` enqueues `rescore_job_fit` (§6.8); a change of `candidate_explanation_visible` alone does not.
 - `audit_logs`: `job.match_settings_updated` with the old and new values (they describe the job, not a person).
 
