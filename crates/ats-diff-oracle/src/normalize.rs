@@ -14,6 +14,8 @@
 //!   back, is a MAC over the offer's ID and becomes `<recipient-tag>`.
 //! - **Webhook secrets**: a JSON string that is a signing secret (`whsec_…`) becomes
 //!   `<webhook-secret>`.
+//! - **Access versions**: a user's `access_version` is a digest over unit IDs and becomes
+//!   `<access-version>`; `null` stays.
 //! - **Referral codes**: the random code after `?ref=` of a link's URL becomes `<referral-code>`.
 //! - **The edition**: the `edition` field of `Me` and the public edition response becomes `<edition>`. The `edition` of
 //!   a role in `GET /v1/roles` is the same in both builds and stays.
@@ -151,6 +153,8 @@ impl Normalizer {
                         let value =
                             if matches!(key.as_str(), "tag" | "recipient_tag") && v.is_string() {
                                 Value::String("<recipient-tag>".to_owned())
+                            } else if key == "access_version" && v.is_string() {
+                                Value::String("<access-version>".to_owned())
                             } else {
                                 self.value(v)
                             };
@@ -228,6 +232,17 @@ mod tests {
 
     const A: &str = "0b9e3f8e-6c2a-4f4e-9a59-1d2a3b4c5d6e";
     const B: &str = "7F1C2D3E-4A5B-4C6D-8E9F-A0B1C2D3E4F5";
+
+    #[test]
+    fn an_access_version_is_replaced_and_a_null_one_stays() {
+        let mut normalizer = Normalizer::new();
+        let body =
+            serde_json::json!([{ "access_version": "0f".repeat(32) }, { "access_version": null }]);
+        assert_eq!(
+            normalizer.body(&body),
+            serde_json::json!([{ "access_version": "<access-version>" }, { "access_version": null }])
+        );
+    }
 
     #[test]
     fn ids_are_numbered_by_first_appearance_everywhere() {

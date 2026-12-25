@@ -9,6 +9,7 @@ use ats_core::auth::permissions::OrgPermission;
 use ats_core::auth::sso::{ConfigurationError, OidcConfiguration};
 use ats_core::auth::{OrgRole, UserStatus};
 use ats_core::config::ConfigError;
+use ats_core::config_version;
 use ats_core::extensions::sso::{DiscoveryError, DiscoveryMode, SsoProvider};
 use ats_core::repo::{self, sso};
 use ats_core::secret::Secret;
@@ -26,6 +27,7 @@ use crate::auth::{AuthContext, DeferredSession};
 use crate::error::{ApiError, ApiJson, FieldError, ProblemDetails};
 use crate::request_id::RequestId;
 use crate::routes::auth::trace_id;
+use crate::routes::patch::{check_expected_version, present};
 
 /// An organization's OIDC provider configuration without its client secret.
 #[derive(Debug, Serialize, ToSchema)]
@@ -36,6 +38,8 @@ pub struct SsoConfiguration {
     pub allowed_email_domains: Vec<String>,
     pub enabled: bool,
     pub redirect_uri: String,
+    /// Opaque. Send it back as `expected_version` to save over this state only.
+    pub version: String,
     #[schema(format = "date-time")]
     pub updated_at: String,
     #[schema(value_type = String, format = "uuid")]
@@ -54,10 +58,16 @@ pub struct PutSsoConfiguration {
     pub client_secret: Option<String>,
     pub allowed_email_domains: Vec<String>,
     pub enabled: bool,
+    /// The `version` the caller read, or `null` when it saw no configuration. Leave it out to
+    /// replace whatever is stored.
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<String>)]
+    pub expected_version: Option<Option<String>>,
 }
 
 fn configuration_body(saved: sso::StoredConfiguration, redirect_uri: String) -> SsoConfiguration {
     SsoConfiguration {
+        version: saved.version(),
         issuer: saved.issuer,
         client_id: saved.client_id,
         client_secret_set: true,
@@ -100,6 +110,11 @@ fn owner_provider<'a>(
     }
     caller.require(OrgPermission::SsoManage)?;
     Ok(provider)
+}
+
+fn is_stale(expected: &Option<Option<String>>, stored: Option<&sso::StoredConfiguration>) -> bool {
+    let current = stored.map(sso::StoredConfiguration::version);
+    config_version::is_stale(expected.as_ref().map(Option::as_deref), current.as_deref())
 }
 
 async fn check_owner_under_lock(
@@ -212,7 +227,10 @@ pub async fn get_configuration(
 }
 
 /// Save the organization's OIDC configuration. A new issuer or client ID requires a client
-/// secret, even when a secret is already stored for the previous provider identity.
+/// secret, even when a secret is already stored for the previous provider identity. With
+/// `expected_version`, a save over another state fails with `409 sso-configuration-changed` and
+/// stores nothing, unless the request has no `client_secret` and every member equals the stored
+/// one.
 #[utoipa::path(
     put,
     path = "/v1/sso/oidc",
@@ -224,6 +242,7 @@ pub async fn get_configuration(
         (status = 200, description = "The saved configuration without the client secret.", body = SsoConfiguration),
         (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "Forbidden, CSRF Rejected, or Enterprise Feature.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "SSO Configuration Changed: the stored configuration is not the `expected_version`. Nothing was stored.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, description = "The configuration or the issuer's discovery document is invalid.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 503, description = "Encryption Not Configured.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
@@ -239,10 +258,13 @@ pub async fn put_configuration(
     let user_id = caller.0.user_id().ok_or(ApiError::Forbidden)?;
     let redirect_uri = callback_uri(&state)?;
 
+    check_expected_version(&input.expected_version)?;
+    let expected = input.expected_version;
+
     let mut tx = caller.0.tenant_tx().await?;
     let stored = sso::get(&mut tx).await?;
     tx.commit().await?;
-    let input = OidcConfiguration {
+    let validated = OidcConfiguration {
         issuer: input.issuer,
         client_id: input.client_id,
         client_secret: input.client_secret.map(Secret::new),
@@ -254,15 +276,43 @@ pub async fn put_configuration(
             .as_ref()
             .map(|row| (row.issuer.as_str(), row.client_id.as_str())),
         provider.allows_private_issuers(),
-    )
-    .map_err(invalid_configuration)?;
+    );
+    // Before the validation result: an outdated page must not be told to enter a secret.
+    if is_stale(&expected, stored.as_ref()) {
+        return match (stored, validated) {
+            (Some(stored), Ok(input)) if stored.is_unchanged_by(&input) => {
+                caller.record_accepted(&state).await;
+                Ok(Json(configuration_body(stored, redirect_uri)))
+            }
+            _ => {
+                caller.record_accepted(&state).await;
+                Err(ApiError::SsoConfigurationChanged)
+            }
+        };
+    }
+    let input = validated.map_err(invalid_configuration)?;
     provider
         .discover(&input.issuer, DiscoveryMode::Refresh, state.clock.now())
         .await
         .map_err(invalid_discovery)?;
 
     let mut tx = caller.0.guarded_tx(state.lock_timeout).await?;
+    // Serializes the saves and the removal of one organization, so the compared row holds.
+    repo::organizations::lock(&mut tx).await?;
     let now = check_owner_under_lock(&mut tx, &state, &caller.0).await?;
+    let stored = sso::get(&mut tx).await?;
+    if is_stale(&expected, stored.as_ref()) {
+        // Nothing was written. The locks end here: the activity is recorded outside them
+        // (ADR 0007 §1).
+        tx.commit().await?;
+        caller.record_accepted(&state).await;
+        return match stored {
+            Some(stored) if stored.is_unchanged_by(&input) => {
+                Ok(Json(configuration_body(stored, redirect_uri)))
+            }
+            _ => Err(ApiError::SsoConfigurationChanged),
+        };
+    }
     let saved = sso::save(&mut tx, &input, user_id, now, state.secrets.as_deref())
         .await
         .map_err(save_error)?;
@@ -300,6 +350,7 @@ pub async fn delete_configuration(
     owner_provider(&state, &caller.0)?;
     let user_id = caller.0.user_id().ok_or(ApiError::Forbidden)?;
     let mut tx = caller.0.guarded_tx(state.lock_timeout).await?;
+    repo::organizations::lock(&mut tx).await?;
     check_owner_under_lock(&mut tx, &state, &caller.0).await?;
     sso::delete(&mut tx).await?;
     tx.commit().await?;
