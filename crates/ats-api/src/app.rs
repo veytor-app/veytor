@@ -410,6 +410,12 @@ impl Default for LayerConfig {
 /// The longest the work of a portal link request waits for its capacity.
 const DEFAULT_LINK_WORK_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// The longest a portal request waits for a permit of the public portal gate.
+const DEFAULT_PORTAL_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// The most portal requests that wait for the public portal gate at once, in one API process.
+const PORTAL_WAITING_PLACES: usize = 64;
+
 /// The permits of the public portal gate and of the link work, for a pool of `max_connections`.
 /// Together they are at most half of a pool of 4 or more; a smaller pool gets one of each.
 fn portal_capacity(max_connections: u32) -> (usize, usize) {
@@ -423,6 +429,10 @@ fn portal_capacity(max_connections: u32) -> (usize, usize) {
 pub struct AppState {
     pub pool: PgPool,
     pub(crate) portal_admission: Arc<Semaphore>,
+    /// The places of the requests that wait for `portal_admission`.
+    pub(crate) portal_waiting: Arc<Semaphore>,
+    /// How long such a request waits before it is refused.
+    pub(crate) portal_wait: std::time::Duration,
     /// The work a portal link request leaves for after its response. Separate from
     /// `portal_admission`, so what that work does for one account never changes the answer to
     /// another request.
@@ -534,6 +544,8 @@ impl AppState {
             erasure: Erasure::new(pool.clone(), digest_keys.clone()),
             digest_keys,
             portal_admission: Arc::new(Semaphore::new(portal)),
+            portal_waiting: Arc::new(Semaphore::new(PORTAL_WAITING_PLACES)),
+            portal_wait: DEFAULT_PORTAL_WAIT,
             link_work_admission: Arc::new(Semaphore::new(link_work)),
             link_work_wait: DEFAULT_LINK_WORK_WAIT,
             // Keep export transactions and temporary downloads bounded per API process.
@@ -775,6 +787,21 @@ impl AppState {
 
     pub fn with_erasure_limits(mut self, limits: Limits) -> Self {
         self.erasure_admission = Arc::new(Admission::new(limits));
+        self
+    }
+
+    /// The capacity of the public portal gate.
+    pub fn portal_admission(&self) -> Arc<Semaphore> {
+        self.portal_admission.clone()
+    }
+
+    /// The free places for requests that wait for the public portal gate.
+    pub fn portal_waiting_places(&self) -> Arc<Semaphore> {
+        self.portal_waiting.clone()
+    }
+
+    pub fn with_portal_wait(mut self, wait: std::time::Duration) -> Self {
+        self.portal_wait = wait;
         self
     }
 

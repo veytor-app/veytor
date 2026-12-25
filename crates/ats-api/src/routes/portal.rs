@@ -515,11 +515,11 @@ pub async fn request_portal_link(
             })
         })
         .transpose()?;
-    let now = state.clock.now();
     // Admission comes before the first pool connection, so a
     // burst of link requests cannot take the connections unrelated requests need. The answer to
     // "no capacity" does not depend on the account, so the uniform `202` is not weakened.
-    let admission = admit_portal_request(&state)?;
+    let admission = admit_portal_request(&state).await?;
+    let now = state.clock.now();
     if let Err(retry_after) = PortalLinkThrottle::new(state.pool.clone())
         .take_ip(client_ip, now)
         .await?
@@ -704,7 +704,7 @@ pub async fn create_portal_session(
 ) -> Result<Response, ApiError> {
     let trace = trace_id(&request_id).to_owned();
     let token = LinkToken::parse(&request.token).ok_or(ApiError::InvalidToken)?;
-    let _admission = admit_portal_request(&state)?;
+    let _admission = admit_portal_request(&state).await?;
     let redeemed = links::redeem(
         &state.pool,
         &state.digest_keys,
@@ -802,7 +802,7 @@ pub async fn delete_current_portal_session(
     let keyed = headers.contains_key(AUTHORIZATION);
     let portal = portal_token(&headers).filter(|_| !keyed);
     let confirmation = confirmation_token(&headers).filter(|_| !keyed);
-    let _admission = admit_portal_request(&state)?;
+    let _admission = admit_portal_request(&state).await?;
     let ended = ats_core::fast_apply::session::sign_out(
         &state.pool,
         portal.as_ref(),
