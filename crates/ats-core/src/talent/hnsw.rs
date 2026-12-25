@@ -33,6 +33,9 @@ const SESSION: [(&str, &str); 3] = [
     ("statement_timeout", "0"),
     ("talvoro.system_access", "on"),
 ];
+/// The advisory lock of the one build or drop that may run on the embeddings table: PostgreSQL
+/// runs one concurrent index statement per table, and one that waits can deadlock the one that runs.
+const TABLE_LOCK: &str = "talent_hnsw_table";
 /// The startup message of an executor whose role does not own the embeddings table.
 pub const NOT_THE_OWNER: &str =
     "the index executor's role does not own talent_profile_embeddings; see the deployment guide";
@@ -310,7 +313,7 @@ impl Registered {
 
 /// Builds and drops the registered indexes, as the owner of `talent_profile_embeddings`. Every
 /// row gets a connection of its own, closed when its work ends or is cancelled, so its session
-/// lock never outlives it.
+/// locks never outlive it. One build or drop runs at a time, across every executor.
 #[derive(Clone)]
 pub struct IndexExecutor {
     options: Secret<PgConnectOptions>,
@@ -364,7 +367,11 @@ impl IndexExecutor {
         for id in pending {
             let mut connection = self.connect().await?;
             let worked = self.work(&mut connection, id).await;
-            // Closing releases the session lock, whether the work succeeded or not.
+            // Unlocked here, because the server sees a closed connection only later and the next
+            // row would be skipped. A connection that cannot unlock releases by closing.
+            let _ = sqlx::query("SELECT pg_advisory_unlock_all()")
+                .execute(&mut connection)
+                .await;
             let closed = connection.close().await;
             if let Err(error) = worked.and(closed) {
                 tracing::warn!(
@@ -382,14 +389,16 @@ impl IndexExecutor {
     }
 
     async fn work(&self, connection: &mut PgConnection, id: Uuid) -> Result<(), sqlx::Error> {
-        let held: bool = sqlx::query_scalar(
-            "SELECT pg_try_advisory_lock(hashtextextended('talent_hnsw:' || $1::text, 0))",
-        )
-        .bind(id)
-        .fetch_one(&mut *connection)
-        .await?;
-        if !held {
-            return Ok(());
+        // Neither lock waits: a row that cannot be worked on now is left for a later pass.
+        for key in [TABLE_LOCK.to_owned(), format!("talent_hnsw:{id}")] {
+            let held: bool =
+                sqlx::query_scalar("SELECT pg_try_advisory_lock(hashtextextended($1, 0))")
+                    .bind(key)
+                    .fetch_one(&mut *connection)
+                    .await?;
+            if !held {
+                return Ok(());
+            }
         }
         // Read under the lock: the row may have changed since it was listed.
         let Some(row) = sqlx::query(&format!("{ROW} WHERE id = $1"))

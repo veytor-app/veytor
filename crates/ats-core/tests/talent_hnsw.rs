@@ -1,5 +1,8 @@
 //! The dedicated vector indexes of the talent pool (ADR 0012 section 2): registration, the cap per
-//! organization and the executor's lifecycle. The role split is in `talent_schema.rs`.
+//! organization and the executor's lifecycle, with the deployment guide's role split: the executor
+//! connects as the index role. What the role is refused is in `talent_schema.rs`.
+
+mod index_role;
 
 use std::sync::Arc;
 
@@ -9,10 +12,12 @@ use ats_core::country_packs::Purpose;
 use ats_core::db;
 use ats_core::ids::{BusinessUnitId, CandidateId, OrganizationId, TalentHnswIndexId, UserId};
 use ats_core::privacy::consents::ConsentAction;
+use ats_core::secret::Secret;
 use ats_core::talent::EmbeddingConfiguration;
 use ats_core::talent::hnsw::{self, IndexExecutor, IndexPolicy, index_name};
 use ats_core::testing::ai_feature::append_consent;
 use ats_core::testing::{self, TestDatabase};
+use index_role::IndexRole;
 use jiff::{SignedDuration, Timestamp};
 use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
@@ -42,6 +47,7 @@ struct World {
     org: OrganizationId,
     unit: BusinessUnitId,
     user: UserId,
+    role: IndexRole,
 }
 
 struct Member {
@@ -55,16 +61,24 @@ async fn world() -> World {
     db::migrate(&pool).await.expect("migrate");
     let (org, unit) = testing::create_organization(&pool, "acme").await;
     let user = testing::insert_user(&pool, org, "owner@acme.test", OrgRole::Owner, None).await;
+    let role = IndexRole::create(&pool).await;
+    role.adopt(&pool).await;
     World {
         database,
         pool,
         org,
         unit,
         user,
+        role,
     }
 }
 
 impl World {
+    /// Roles outlive the test database.
+    async fn close(self) {
+        self.role.drop(&self.pool).await;
+    }
+
     async fn raw(&self) -> Transaction<'static, Postgres> {
         let mut tx = self.pool.begin().await.expect("begin");
         sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
@@ -228,7 +242,7 @@ impl World {
 
     fn executor(&self) -> IndexExecutor {
         IndexExecutor::new(
-            self.database.settings().connect_options,
+            Secret::new(self.role.options(&self.database)),
             Arc::new(ManualClock::new(start())),
         )
     }
@@ -293,6 +307,7 @@ async fn a_scope_gets_an_index_above_the_limit_and_loses_it_under_half() {
     w.execute().await;
     assert_eq!(w.states().await, Vec::<String>::new());
     assert_eq!(w.index_is_valid(id).await, None);
+    w.close().await;
 }
 
 #[tokio::test]
@@ -325,6 +340,7 @@ async fn a_stale_configuration_or_a_missing_unit_retires_the_index() {
     tx.commit().await.expect("commit");
     w.maintain_with(None, POLICY).await;
     assert_eq!(w.states().await, ["dropping"]);
+    w.close().await;
 }
 
 #[tokio::test]
@@ -373,6 +389,7 @@ async fn the_cap_counts_every_row_of_one_organization_dropping_ones_included() {
     let rows = w.rows().await;
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].1, second.as_uuid());
+    w.close().await;
 }
 
 #[tokio::test]
@@ -390,6 +407,7 @@ async fn a_row_another_session_works_on_is_skipped() {
     assert_eq!(w.states().await, ["building"]);
     assert_eq!(w.index_is_valid(id).await, None);
     holder.close().await.expect("close");
+    w.close().await;
 }
 
 #[tokio::test]
@@ -406,6 +424,7 @@ async fn a_valid_index_whose_readiness_was_lost_is_marked_ready() {
 
     w.execute().await;
     assert_eq!(w.states().await, ["ready"]);
+    w.close().await;
 }
 
 #[tokio::test]
@@ -441,6 +460,7 @@ async fn a_cancelled_build_is_taken_over_and_ends_with_one_valid_index() {
     .await
     .expect("count");
     assert_eq!(indexes, 1);
+    w.close().await;
 }
 
 #[tokio::test]
@@ -458,4 +478,35 @@ async fn a_build_whose_row_was_retired_meanwhile_drops_its_index() {
     build.await.expect("join").expect("a pass");
     assert_eq!(w.states().await, ["dropping"]);
     assert_eq!(w.index_is_valid(id).await, None);
+    w.close().await;
+}
+
+#[tokio::test]
+async fn one_index_of_the_table_is_built_at_a_time() {
+    let w = world().await;
+    let (first, _) = w.registered().await;
+    let writer = w.writer().await;
+    let executor = w.executor();
+    let build = tokio::spawn(async move { executor.run_once().await });
+    w.build_started(first).await;
+    let second = testing::create_business_unit(&w.pool, w.org, "second").await;
+    w.members(second, "model-a", 5).await;
+    w.maintain().await;
+    let rows = w.rows().await;
+    let other = rows
+        .iter()
+        .find(|row| row.0 != first)
+        .expect("a second row")
+        .0;
+
+    w.execute().await;
+    assert_eq!(w.states().await, ["building", "building"]);
+    assert_eq!(w.index_is_valid(other).await, None);
+
+    writer.commit().await.expect("commit");
+    build.await.expect("join").expect("a pass");
+    w.execute().await;
+    assert_eq!(w.states().await, ["ready", "ready"]);
+    assert_eq!(w.index_is_valid(other).await, Some(true));
+    w.close().await;
 }
