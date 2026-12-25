@@ -7,13 +7,25 @@ use std::sync::Arc;
 
 use ats_core::ai::ManualClock;
 use ats_core::auth::OrgRole;
+use ats_core::candidates::{CandidateDraft, ValidationContext, validate};
+use ats_core::country_packs::CountryCode;
 use ats_core::db;
+use ats_core::email::RecordingEmailSender;
+use ats_core::identity::channel::RecordingCodeChannel;
+use ats_core::identity::notice::NoticeLane;
+use ats_core::ids::{BusinessUnitId, CandidateId, OrganizationId};
+use ats_core::privacy::audit::Actor;
 use ats_core::privacy::erasure::Erasure;
 use ats_core::privacy::jobs::{self, RETENTION_SWEEP_JOB, RetentionSweep, SWEEP_ORGANIZATION_JOB};
+use ats_core::privacy::notice::{self, AuditContext, Dispatcher, PhoneChannel};
+use ats_core::repo;
+use ats_core::repo::candidates::CreatedBy;
 use ats_core::testing::{self, TestDatabase};
 use ats_workers::{WorkerSettings, Workers, retention_sweep_schedule};
 use jiff::{SignedDuration, Timestamp};
 use sqlx::PgPool;
+
+const ORIGIN: &str = "https://ats.veytor.test";
 
 async fn sweep_inputs(pool: &PgPool) -> Vec<String> {
     sqlx::query_scalar(
@@ -125,10 +137,8 @@ async fn the_daily_sweep_enqueues_one_job_per_organization_with_due_work() {
 
 #[tokio::test]
 async fn a_failed_key_notice_audit_does_not_stop_privacy_notice_delivery() {
-    use ats_core::email::RecordingEmailSender;
-    use ats_core::privacy::audit::{Actor, ContactKey};
+    use ats_core::privacy::audit::ContactKey;
     use ats_core::privacy::key_notices;
-    use ats_core::privacy::notice::{self, AuditContext, Dispatcher};
 
     let db = TestDatabase::create().await;
     let pool = db::connect(&db.settings()).await.unwrap();
@@ -148,7 +158,7 @@ async fn a_failed_key_notice_audit_does_not_stop_privacy_notice_delivery() {
     )
     .await;
     let keys = testing::digest_keys();
-    let origin = "https://ats.veytor.test";
+    let origin = ORIGIN;
     let audit = AuditContext {
         actor: Actor::User(owner),
         trace_id: None,
@@ -538,4 +548,333 @@ async fn delayed_sweep_and_retry_keep_the_daily_dispatch_cutoff() {
             .count(),
         1
     );
+}
+
+/// A candidate with a scheduled erasure that is due, one whose retention ended, and one of each
+/// kind of pending privacy notice (email and phone), with the daily and the organization job.
+struct SkipWorld {
+    _db: TestDatabase,
+    pool: PgPool,
+    org: OrganizationId,
+    unit: BusinessUnitId,
+    scheduled: CandidateId,
+    expired: CandidateId,
+    email: Arc<RecordingEmailSender>,
+    phone: Arc<RecordingCodeChannel>,
+    daily: jobs::RetentionSweepJob,
+    sweep: jobs::SweepOrganizationJob,
+}
+
+impl SkipWorld {
+    async fn new() -> Self {
+        let db = TestDatabase::create().await;
+        let pool = db::connect(&db.settings()).await.unwrap();
+        db::migrate(&pool).await.unwrap();
+        let now: Timestamp = "2026-12-01T03:00:00Z".parse().unwrap();
+        let clock = Arc::new(ManualClock::new(now));
+        let keys = testing::digest_keys();
+        let (org, unit) = testing::create_organization(&pool, "skipped").await;
+        let owner =
+            testing::insert_user(&pool, org, "owner@example.test", OrgRole::Owner, None).await;
+        let scheduled = testing::insert_candidate(
+            &pool,
+            org,
+            unit,
+            owner,
+            "Scheduled",
+            "scheduled@example.test",
+            now - SignedDuration::from_hours(400 * 24),
+        )
+        .await;
+        let expired = testing::insert_candidate(
+            &pool,
+            org,
+            unit,
+            owner,
+            "Expired",
+            "expired@example.test",
+            now - SignedDuration::from_hours(400 * 24),
+        )
+        .await;
+        let mut tx = testing::tenant_tx(&pool, org).await;
+        testing::execute_plain(
+            &mut tx,
+            &format!(
+                "INSERT INTO privacy_requests (id, organization_id, business_unit_id,
+                 candidate_id, kind, status, requested_by, due_at, execute_after, created_at)
+                 VALUES ('{}', '{org}', '{unit}', '{scheduled}', 'erasure', 'scheduled',
+                 'candidate', '{now}', '{now}', '{now}')",
+                uuid::Uuid::new_v4()
+            ),
+        )
+        .await;
+        // Past its legal hold, but kept: only the scheduled request makes this candidate due.
+        testing::execute_plain(
+            &mut tx,
+            &format!(
+                "UPDATE candidates SET retention_until = '2030-01-01Z' WHERE id = '{scheduled}'"
+            ),
+        )
+        .await;
+        let audit = AuditContext {
+            actor: Actor::User(owner),
+            trace_id: None,
+        };
+        for (email, phone, channel) in [
+            (Some("notice@example.test"), None, PhoneChannel::None),
+            (None, Some("+14155550123"), PhoneChannel::Configured),
+        ] {
+            let valid = validate(
+                CandidateDraft {
+                    full_name: "Pending Notice".to_owned(),
+                    email: email.map(str::to_owned),
+                    phone: phone.map(str::to_owned),
+                    phone_country_code: None,
+                    tax_id: None,
+                    linkedin_url: None,
+                    postal_code: None,
+                    country_code: None,
+                    locale: None,
+                },
+                &ValidationContext {
+                    organization: org,
+                    unit_country: CountryCode::parse("US").unwrap(),
+                    keys: &keys,
+                },
+            )
+            .unwrap();
+            let created = repo::candidates::create(
+                &mut tx,
+                &keys,
+                unit,
+                CandidateId::new(),
+                &valid,
+                CreatedBy::User(owner),
+                now,
+                now,
+            )
+            .await
+            .unwrap();
+            notice::on_created(
+                &mut tx,
+                &keys,
+                unit,
+                created.id,
+                valid.email.as_deref(),
+                channel,
+                Some(ORIGIN),
+                &audit,
+                now,
+            )
+            .await
+            .unwrap();
+        }
+        tx.commit().await.unwrap();
+
+        let email = Arc::new(RecordingEmailSender::new());
+        let phone = Arc::new(RecordingCodeChannel::new());
+        let sweep = jobs::sweep_organization_job(
+            Erasure::new(pool.clone(), keys.clone()),
+            clock.clone(),
+            Some(Dispatcher {
+                pool: pool.clone(),
+                keys,
+                sender: email.clone(),
+                clock: clock.clone(),
+                public_origin: ORIGIN.to_owned(),
+                trusted_origins: Vec::new(),
+                recovery_origin: None,
+            }),
+            Some(NoticeLane {
+                channel: phone.clone(),
+                clock: clock.clone(),
+                origin: ORIGIN.to_owned(),
+            }),
+        )
+        .await
+        .unwrap();
+        let recovery = jobs::recover_key_notices_job(pool.clone(), clock.clone())
+            .await
+            .unwrap();
+        let daily = jobs::retention_sweep_job(pool.clone(), sweep.clone(), recovery, clock)
+            .await
+            .unwrap();
+        Self {
+            _db: db,
+            pool,
+            org,
+            unit,
+            scheduled,
+            expired,
+            email,
+            phone,
+            daily,
+            sweep,
+        }
+    }
+
+    /// Makes the erasure of the scheduled candidate fail with a cancelled statement while
+    /// `condition` holds. The sequence counts the tries: a rollback does not take them back.
+    async fn fail_scheduled_erasure_while(&self, condition: &str) {
+        sqlx::raw_sql(&format!(
+            "CREATE SEQUENCE erasure_tries;
+             GRANT ALL ON SEQUENCE erasure_tries TO PUBLIC;
+             CREATE FUNCTION cancel_erasure() RETURNS trigger LANGUAGE plpgsql AS $$
+             BEGIN
+                 IF NEW.id = '{}' AND NEW.anonymized_at IS NOT NULL THEN
+                     IF nextval('erasure_tries') {condition} THEN
+                         RAISE EXCEPTION 'cancelled' USING ERRCODE = 'query_canceled';
+                     END IF;
+                 END IF;
+                 RETURN NEW;
+             END $$;
+             CREATE TRIGGER cancel_erasure BEFORE UPDATE ON candidates
+                 FOR EACH ROW EXECUTE FUNCTION cancel_erasure();",
+            self.scheduled
+        ))
+        .execute(&self.pool)
+        .await
+        .unwrap();
+    }
+
+    async fn run_daily_sweep(&self) {
+        self.daily.enqueue(&RetentionSweep {}).await.unwrap();
+        assert!(
+            self.daily
+                .worker()
+                .process_next_task()
+                .await
+                .unwrap()
+                .is_some()
+        );
+    }
+
+    /// Runs the next organization task, then makes its retry, if any, eligible now.
+    async fn attempt(&self) -> Option<uuid::Uuid> {
+        let task = self.sweep.worker().process_next_task().await.unwrap()?;
+        sqlx::query(
+            "UPDATE underway.task SET delay = interval '0'
+             WHERE task_queue_name = $1 AND id = $2",
+        )
+        .bind(SWEEP_ORGANIZATION_JOB)
+        .bind(*task)
+        .execute(&self.pool)
+        .await
+        .unwrap();
+        Some(*task)
+    }
+
+    async fn state(&self, task: uuid::Uuid) -> String {
+        sqlx::query_scalar(
+            "SELECT state::text FROM underway.task WHERE task_queue_name = $1 AND id = $2",
+        )
+        .bind(SWEEP_ORGANIZATION_JOB)
+        .bind(task)
+        .fetch_one(&self.pool)
+        .await
+        .unwrap()
+    }
+
+    async fn errors(&self, task: uuid::Uuid) -> Vec<String> {
+        sqlx::query_scalar(
+            "SELECT error_message FROM underway.task_attempt
+             WHERE task_queue_name = $1 AND task_id = $2 AND state = 'failed'",
+        )
+        .bind(SWEEP_ORGANIZATION_JOB)
+        .bind(task)
+        .fetch_all(&self.pool)
+        .await
+        .unwrap()
+    }
+
+    async fn anonymized(&self, candidate: CandidateId) -> bool {
+        let mut tx = testing::tenant_tx(&self.pool, self.org).await;
+        let found = repo::candidates::get(&mut tx, self.unit, candidate)
+            .await
+            .unwrap()
+            .unwrap();
+        tx.commit().await.unwrap();
+        found.anonymized_at.is_some()
+    }
+
+    async fn erasure_audits(&self, candidate: CandidateId) -> usize {
+        testing::snapshot(&self.pool, "audit_logs")
+            .await
+            .iter()
+            .filter(|row| {
+                (row.contains("erasure.completed") || row.contains("retention.anonymized"))
+                    && row.contains(&candidate.to_string())
+            })
+            .count()
+    }
+
+    fn assert_both_notices_sent_once(&self) {
+        assert_eq!(self.email.sent().len(), 1);
+        assert_eq!(self.phone.sent().len(), 1);
+    }
+}
+
+const SKIPPED: &str = "sweeping an organization skipped a candidate whose erasure failed";
+
+#[tokio::test]
+async fn a_due_erasure_that_fails_once_is_done_by_the_jobs_retry() {
+    let world = SkipWorld::new().await;
+    world.fail_scheduled_erasure_while("= 1").await;
+    world.run_daily_sweep().await;
+
+    let task = world.attempt().await.unwrap();
+    assert!(world.anonymized(world.expired).await);
+    assert!(!world.anonymized(world.scheduled).await);
+    world.assert_both_notices_sent_once();
+    let expired_audits = world.erasure_audits(world.expired).await;
+
+    assert_eq!(world.attempt().await, Some(task));
+    assert_eq!(world.state(task).await, "succeeded");
+    assert!(world.anonymized(world.scheduled).await);
+    assert!(world.anonymized(world.expired).await);
+    assert_eq!(world.erasure_audits(world.expired).await, expired_audits);
+    assert_eq!(world.erasure_audits(world.scheduled).await, 1);
+    world.assert_both_notices_sent_once();
+    let errors = world.errors(task).await;
+    assert_eq!(errors.len(), 1);
+    assert!(errors[0].contains(SKIPPED), "{errors:?}");
+    assert!(!errors[0].contains("example.test") && !errors[0].contains("cancelled"));
+}
+
+#[tokio::test]
+async fn a_candidate_that_always_fails_ends_the_job_after_its_attempts() {
+    let world = SkipWorld::new().await;
+    world.fail_scheduled_erasure_while("> 0").await;
+    world.run_daily_sweep().await;
+
+    let task = world.attempt().await.unwrap();
+    let mut attempts = 1;
+    while let Some(next) = world.attempt().await {
+        assert_eq!(next, task);
+        attempts += 1;
+        assert!(attempts <= 5, "the retries are not bounded");
+    }
+    assert_eq!(attempts, 5);
+    assert_eq!(world.state(task).await, "failed");
+    assert!(world.anonymized(world.expired).await);
+    assert!(!world.anonymized(world.scheduled).await);
+    assert_eq!(world.erasure_audits(world.expired).await, 1);
+    world.assert_both_notices_sent_once();
+    assert_eq!(world.errors(task).await.len(), 5);
+
+    world.run_daily_sweep().await;
+    assert_ne!(world.attempt().await.unwrap(), task);
+}
+
+#[tokio::test]
+async fn a_sweep_without_skipped_candidates_completes_at_its_first_attempt() {
+    let world = SkipWorld::new().await;
+    world.run_daily_sweep().await;
+
+    let task = world.attempt().await.unwrap();
+    assert_eq!(world.state(task).await, "succeeded");
+    assert!(world.errors(task).await.is_empty());
+    assert!(world.anonymized(world.scheduled).await);
+    assert!(world.anonymized(world.expired).await);
+    world.assert_both_notices_sent_once();
 }

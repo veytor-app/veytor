@@ -159,6 +159,8 @@ pub enum PrivacyJobFailed {
     StorageNotConfigured,
     #[error("sweeping an organization failed")]
     Sweep,
+    #[error("sweeping an organization skipped a candidate whose erasure failed")]
+    CandidatesSkipped,
     #[error("recording the daily privacy sweep cutoff failed")]
     DispatchCutoff,
     #[error("listing the organizations with due privacy work failed")]
@@ -288,6 +290,9 @@ pub async fn delete_objects_job(
 }
 
 /// Sweep only work eligible at dispatch. Underway keeps the job ID across attempts.
+///
+/// A skipped candidate fails the task after all other work is done, so a brief error gets a retry
+/// within Underway's attempts instead of waiting for the next daily sweep.
 /// Tasks queued before the cutoff column existed use their original enqueue time.
 pub async fn sweep_organization_job(
     erasure: Erasure,
@@ -317,7 +322,7 @@ pub async fn sweep_organization_job(
                 .map_err(|_| failed())?;
                 let cutoff = jiff::Timestamp::from_microsecond(micros).map_err(|_| failed())?;
                 let now = clock.now();
-                sweep::sweep_dispatched(&erasure, organization, cutoff.min(now), now)
+                let report = sweep::sweep_dispatched(&erasure, organization, cutoff.min(now), now)
                     .await
                     .map_err(|_| failed())?;
                 if let Some(dispatcher) = dispatcher {
@@ -337,6 +342,11 @@ pub async fn sweep_organization_job(
                                 "sweeping phone privacy notices failed".to_owned(),
                             )
                         })?;
+                }
+                if report.skipped_candidates > 0 {
+                    return Err(underway::task::Error::Retryable(
+                        PrivacyJobFailed::CandidatesSkipped.to_string(),
+                    ));
                 }
                 To::done()
             }
