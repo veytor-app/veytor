@@ -6,6 +6,10 @@
 //! skills and take the ticket for the one candidate call. The committing transaction checks every
 //! input again, so a score of superseded inputs is never stored.
 
+mod explain;
+
+pub use explain::request_explanation;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 use std::time::Duration;
@@ -605,6 +609,9 @@ impl FitJobs {
             .as_ref()
             .is_some_and(|stored| stored.is_current(&subject, &job, &support))
         {
+            // A change that keeps the score can still make the explanation stale (§7.9).
+            request_explanation(&*self.queue, &mut tx, target.unit, target.application).await?;
+            tx.commit().await?;
             return Ok(None);
         }
         let EmbeddingSupport::Configured(configuration) = support else {
@@ -783,7 +790,7 @@ impl FitJobs {
             .await
             .map_err(|_| DbError::Query("the embedding configuration cannot be read".into()))?;
         let dispatched = end.dispatched();
-        if dispatched && !claim(&mut tx, call, now).await? {
+        if dispatched && !claim(&mut tx, call.target, &call.attempt_key, now).await? {
             return Ok(());
         }
         let same_grant = proof
@@ -822,7 +829,10 @@ impl FitJobs {
                         .await?;
                 }
                 match stored {
-                    Stored::Score => {}
+                    Stored::Score => {
+                        request_explanation(&*self.queue, &mut tx, target.unit, target.application)
+                            .await?;
+                    }
                     Stored::Superseded => {
                         self.discard(&mut tx, call, end, None, now).await?;
                         self.enqueue(&mut tx, target).await?;
@@ -1229,7 +1239,9 @@ impl FitJobs {
                 let current = evaluations
                     .get(&subject.application)
                     .is_some_and(|stored| stored.is_current(&subject, &job, &support));
-                if subject.eligible().is_some() && !current {
+                if current {
+                    request_explanation(&*self.queue, &mut tx, unit, subject.application).await?;
+                } else if subject.eligible().is_some() {
                     let target = Target {
                         organization,
                         unit,
@@ -1409,16 +1421,21 @@ async fn write(
 }
 
 /// Claims the call's key. `false`: its one outcome is already written.
-async fn claim(tx: &mut TenantTx, call: &Call, now: Timestamp) -> Result<bool, DbError> {
+async fn claim(
+    tx: &mut TenantTx,
+    target: Target,
+    attempt_key: &str,
+    now: Timestamp,
+) -> Result<bool, DbError> {
     let inserted = sqlx::query(
         "INSERT INTO ai_call_finalizations (organization_id, subject_kind, subject_id,
              call_attempt_key, created_at)
          VALUES ($1, 'application', $2, $3, to_timestamp($4::float8 / 1000000))
          ON CONFLICT DO NOTHING",
     )
-    .bind(call.target.organization.as_uuid())
-    .bind(call.target.application)
-    .bind(&call.attempt_key)
+    .bind(target.organization.as_uuid())
+    .bind(target.application)
+    .bind(attempt_key)
     .bind(now.as_microsecond() as f64)
     .execute(tx.conn())
     .await?;

@@ -7,6 +7,7 @@ use sqlx::Row;
 use uuid::Uuid;
 
 use super::input_hash::{ExplanationInput, explanation_input_hash};
+use crate::ai::EmbeddingSupport;
 use crate::candidates::identity::DigestKeys;
 use crate::db::DbError;
 use crate::ids::BusinessUnitId;
@@ -41,14 +42,19 @@ pub struct CurrentInput {
 }
 
 /// The current input of the explanation of `application`, or `None`: the unit has no such
-/// application, or it has no eligible resume document with a succeeded parse. It does not check
+/// application, it has no eligible resume document with a succeeded parse, or `support` has no
+/// embedding configuration. It does not check
 /// consent: [`super::current_explanation`] and the job do.
 pub async fn current_explanation_input(
     tx: &mut TenantTx,
     keys: &DigestKeys,
+    support: &EmbeddingSupport,
     unit: BusinessUnitId,
     application: Uuid,
 ) -> Result<Option<CurrentInput>, DbError> {
+    let EmbeddingSupport::Configured(configuration) = support else {
+        return Ok(None);
+    };
     let organization = tx.organization_id();
     let documents = application_documents(tx, keys, unit, &[application]).await?;
     let Some(&document) = documents.get(&application) else {
@@ -86,6 +92,7 @@ pub async fn current_explanation_input(
         calibration_version: None,
         resume_parse_id,
         source_text_sha256: Sha256::digest(source_text.as_bytes()).into(),
+        embedding_configuration: &configuration.digest(0),
     });
     Ok(Some(CurrentInput {
         input_hash,
