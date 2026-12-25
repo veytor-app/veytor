@@ -11,13 +11,19 @@
 
 mod common;
 
+use std::collections::BTreeMap;
 use std::io::Write;
 use std::sync::{Arc, Mutex};
 
 use ats_core::auth::OrgRole;
 use ats_core::auth::permissions::BusinessUnitRole;
+use ats_core::candidates::identity::LookupQuery;
+use ats_core::country_packs::CountryCode;
+use ats_core::extensions::pii::{PiiField, PiiMasker, Viewer};
 use ats_core::ids::CandidateId;
+use ats_core::repo;
 use ats_core::testing;
+use ats_ee::pii::ExternalClientMasker;
 use serde_json::{Value, json};
 
 use common::{EnterpriseApp, Response};
@@ -213,6 +219,44 @@ async fn a_client_reviewer_sees_shortened_names_and_no_contact_details() {
         assert!(!body.contains("@candidates.example"), "{body}");
         for dropped in DROPPED {
             assert!(!body.contains(dropped), "{body}");
+        }
+    }
+
+    // ATS-007 spec §9 S1 item 7: the key lookup refuses the reviewer, and the exact lookup
+    // by key, run with what the reviewer sees, matches none of the keys masked for them.
+    let refused = app
+        .send(
+            "POST",
+            &format!("/v1/business-units/{unit}/talent-pool/lookup"),
+            Some(&reviewer),
+            json!({ "key": CANDIDATES[1].2 }),
+        )
+        .await;
+    common::assert_problem(&refused, 403, "forbidden");
+
+    for (role, found) in [
+        (BusinessUnitRole::Recruiter, 1),
+        (BusinessUnitRole::ClientReviewer, 0),
+    ] {
+        let roles = BTreeMap::from([(unit, role)]);
+        for (key, field) in [
+            (CANDIDATES[1].2, PiiField::Email),
+            ("+447700900123", PiiField::Phone),
+        ] {
+            let query = LookupQuery::parse(
+                key,
+                CountryCode::parse("GB").unwrap(),
+                app.organization,
+                &testing::digest_keys(),
+            );
+            let mut tx = testing::tenant_tx(&app.pool, app.organization).await;
+            let holders = repo::candidates::lookup_by_key(&mut tx, unit, &query, |_| {
+                ExternalClientMasker.reveals(Viewer::new(&roles), unit, &[field])
+            })
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            assert_eq!(holders.len(), found, "{role:?} {field:?}");
         }
     }
 
