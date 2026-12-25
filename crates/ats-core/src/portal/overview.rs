@@ -14,6 +14,7 @@ use crate::country_packs::{
 };
 use crate::db::DbError;
 use crate::portal::{PortalPrincipal, ProofGrade, portal_path};
+use crate::privacy::ai_audit::EvaluationCursor;
 use crate::privacy::ai_audit::{self, AiEvaluationSummary};
 use crate::privacy::audit::ReceivedVia;
 use crate::privacy::consents::ConsentState;
@@ -25,6 +26,9 @@ use crate::repo::organizations::Organization;
 use crate::repo::phone_state::GrantRefusal;
 use crate::repo::privacy_requests;
 use crate::tenancy::TenantTx;
+
+/// How many AI evaluations the overview holds; the older ones are read page by page.
+pub const LATEST_EVALUATIONS: u32 = 50;
 
 /// The records a portal response is built from, read in the principal's tenant transaction.
 pub(crate) struct PortalContext {
@@ -180,6 +184,8 @@ pub struct PortalOverview {
     /// The AI evaluations of the candidate's data, newest first (from the AI audit log). `None` in
     /// a phone session.
     pub ai_evaluations: Option<Vec<AiEvaluationSummary>>,
+    /// Where the older evaluations start, when there are more than [`LATEST_EVALUATIONS`].
+    pub ai_evaluations_next: Option<EvaluationCursor>,
     pub requests: Vec<RequestSummary>,
 }
 
@@ -271,11 +277,19 @@ pub async fn overview(
         );
         consents.insert(purpose, state);
     }
-    let ai_evaluations = match phone_proof {
-        Some(_) => None,
-        None => Some(
-            ai_audit::for_candidate(tx, principal.business_unit_id, principal.candidate_id).await?,
-        ),
+    let (ai_evaluations, ai_evaluations_next) = match phone_proof {
+        Some(_) => (None, None),
+        None => {
+            let page = ai_audit::for_candidate(
+                tx,
+                principal.business_unit_id,
+                principal.candidate_id,
+                None,
+                LATEST_EVALUATIONS,
+            )
+            .await?;
+            (Some(page.items), page.next)
+        }
     };
     let requests = privacy_requests::list(
         tx,
@@ -352,6 +366,7 @@ pub async fn overview(
         notices,
         consents,
         ai_evaluations,
+        ai_evaluations_next,
         requests,
     }))
 }

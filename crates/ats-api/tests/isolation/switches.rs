@@ -2648,7 +2648,8 @@ async fn switch(
                 );
             }
             // A fresh switch candidate has no consents or evaluations yet, no files, and the
-            // one request this export itself recorded, completed.
+            // one request this export itself recorded: `open` in the document, which is built
+            // before the download ends, and `completed` in the database afterwards.
             assert!(
                 json["consents"]
                     .as_array()
@@ -2674,7 +2675,16 @@ async fn switch(
                 "exactly the export's own request: {what}"
             );
             assert_eq!(requests[0]["kind"], "export", "{what}");
-            assert_eq!(requests[0]["status"], "completed", "{what}");
+            assert_eq!(requests[0]["status"], "open", "{what}");
+            let stored = one_row(
+                &app.pool,
+                "privacy_requests",
+                "candidate_id",
+                &candidate,
+                &what,
+            )
+            .await;
+            assert_eq!(stored["status"], "completed", "{what}");
         }
         ("patch", "/v1/business-units/{business_unit_id}/jobs/{job_id}") => {
             let row = one_row(

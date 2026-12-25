@@ -41,8 +41,8 @@ const HOLDER: &str = "SELECT id FROM candidates
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND email = $3
   AND anonymized_at IS NULL";
 
-const RECEIPT: &str =
-    "SELECT candidate_id, candidate_created, document_ids FROM inbound_email_receipts
+const RECEIPT: &str = "SELECT candidate_id, candidate_created, document_ids, content_digest
+FROM inbound_email_receipts
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND message_digest = $3
   AND job_id IS NOT DISTINCT FROM $4";
 
@@ -57,9 +57,9 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_cre
 
 const INSERT_RECEIPT: &str = "INSERT INTO inbound_email_receipts
     (id, organization_id, business_unit_id, message_digest, job_id, sender_authentication,
-     candidate_created, candidate_id, document_ids, created_by, created_at)
+     candidate_created, candidate_id, document_ids, created_by, created_at, content_digest)
 VALUES ($3, $1, $2, $4, $5, $6::jsonb, $7, $8, $9, $10::jsonb,
-    to_timestamp($11::float8 / 1000000))";
+    to_timestamp($11::float8 / 1000000), $12)";
 
 /// Who posted a message, for which unit and destination, and when.
 pub struct Delivery<'a> {
@@ -138,6 +138,25 @@ async fn lock_unit(tx: &mut TenantTx, unit: BusinessUnitId) -> Result<(), DbErro
     Ok(())
 }
 
+/// What a receipt keeps of its message's sender and files, to tell a retry from another message
+/// after its documents are gone. It holds the keyed digest of the sender, so without the key it
+/// matches no file.
+fn content_digest(sender: &[u8], message: &Inbound) -> [u8; 32] {
+    let mut files: Vec<[u8; 32]> = message
+        .attachments
+        .iter()
+        .map(|attachment| Sha256::digest(&attachment.bytes).into())
+        .collect();
+    files.sort_unstable();
+    let mut hasher = Sha256::new();
+    hasher.update(b"veytor.inbound-content.v1\0");
+    for field in std::iter::once(sender).chain(files.iter().map(<[u8; 32]>::as_slice)) {
+        hasher.update((field.len() as u64).to_be_bytes());
+        hasher.update(field);
+    }
+    hasher.finalize().into()
+}
+
 /// The earlier result of the delivery's receipt key. A message that differs from the stored one
 /// in its sender or files is a [`IntakeError::Collision`], so it is not taken for a retry and
 /// lost: the sender chooses the `Message-ID`.
@@ -162,17 +181,25 @@ async fn replay(
         created: row.try_get("candidate_created")?,
         documents: row.try_get("document_ids")?,
     };
-    // A rejected document is gone, so only the documents still stored are compared.
+    let sender =
+        hooks
+            .keys
+            .proof_key_digest(organization, ProofKind::Email, &delivery.message.email);
+    if let Some(kept) = row.try_get::<Option<Vec<u8>>, _>("content_digest")? {
+        return if kept == content_digest(sender.as_bytes(), delivery.message) {
+            Ok(Some(received))
+        } else {
+            Err(IntakeError::Collision)
+        };
+    }
+    // A receipt without a digest: a rejected document is gone, so only the documents still
+    // stored are compared.
     let stored = sqlx::query(&tenant_sql(RECEIPT_DOCUMENTS))
         .bind(organization.as_uuid())
         .bind(delivery.unit.as_uuid())
         .bind(&received.documents)
         .fetch_all(tx.conn())
         .await?;
-    let sender =
-        hooks
-            .keys
-            .proof_key_digest(organization, ProofKind::Email, &delivery.message.email);
     let mut files: Vec<String> = delivery
         .message
         .attachments
@@ -376,6 +403,7 @@ pub async fn receive(
         .bind(&documents)
         .bind(delivery.posted_by.to_json())
         .bind(micros(now))
+        .bind(&content_digest(email_digest.as_bytes(), delivery.message)[..])
         .execute(tx.conn())
         .await?;
     repo::audit_logs::append(

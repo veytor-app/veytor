@@ -739,7 +739,7 @@ async fn a_waiting_export_is_handed_over_by_staff_after_the_check() {
     let items = completed.json()["items"].as_array().unwrap().clone();
     assert_eq!(items.len(), 1, "{}", completed.text);
     assert_eq!(items[0]["id"].as_str().unwrap(), request);
-    // The same request cannot be completed twice.
+    // A repeat inside a day is the same download again: the request completes only once.
     let twice = f
         .staff(
             "POST",
@@ -747,7 +747,11 @@ async fn a_waiting_export_is_handed_over_by_staff_after_the_check() {
             Some(json!({ "privacy_request_id": request })),
         )
         .await;
-    assert_eq!(twice.status, 404, "{}", twice.text);
+    assert_eq!(twice.status, 200, "{}", twice.text);
+    let trail = testing::snapshot(&f.app.pool, "audit_logs").await;
+    let written = |action| trail.iter().filter(|row| row.contains(action)).count();
+    assert_eq!(written("export.generated"), 1);
+    assert_eq!(written("export.redelivered"), 1);
 }
 
 #[tokio::test]
@@ -810,7 +814,11 @@ async fn the_same_candidate_confirms_a_waiting_request_after_an_email_link_sign_
         Some(json!({ "confirm": true })),
     )
     .await;
-    assert_eq!(twice.status, 409, "{}", twice.text);
+    assert_eq!(
+        twice.status, 200,
+        "an interrupted download is repeated: {}",
+        twice.text
+    );
 
     // An erasure runs under the 15-minute rule.
     f.app.clock.advance(std::time::Duration::from_secs(16 * 60));

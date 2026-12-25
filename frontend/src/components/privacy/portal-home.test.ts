@@ -10,6 +10,7 @@ import { createI18n } from "@/lib/i18n";
 import { type ApiPortalMe, CONSENT_PURPOSES } from "@/lib/portal";
 
 import { PortalHome } from "./portal-home";
+import type { ErasureConfirmation } from "./use-erasure-confirmation";
 
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-router")>()),
@@ -43,7 +44,7 @@ describe.each(["en-US", "pt-BR"] as const)("phone session home in %s", (locale) 
         createElement(
           I18nextProvider,
           { i18n },
-          createElement(PortalHome, { organizationSlug: "north", me, readAt: 0, onErased: () => {} }),
+          createElement(PortalHome, { organizationSlug: "north", me, readAt: 0, erasure: {} as ErasureConfirmation }),
         ),
       ),
     );

@@ -58,7 +58,11 @@ pub enum AuditAction {
     ConsentExpired,
     PortalLinkSent,
     PortalSignedIn,
+    /// The first part of a candidate export was released to its caller.
+    ExportStarted,
     ExportGenerated,
+    /// A completed export was downloaded again.
+    ExportRedelivered,
     ComplianceExportGenerated,
     PrivacyRequestCreated,
     /// A user with `privacy.manage` recorded that they checked the person of a request filed in
@@ -194,7 +198,7 @@ pub enum AuditAction {
 }
 
 impl AuditAction {
-    pub const ALL: [Self; 102] = [
+    pub const ALL: [Self; 104] = [
         Self::ScreeningCancelled,
         Self::ScreeningRecipientConfirmed,
         Self::CandidateCreated,
@@ -215,7 +219,9 @@ impl AuditAction {
         Self::ConsentExpired,
         Self::PortalLinkSent,
         Self::PortalSignedIn,
+        Self::ExportStarted,
         Self::ExportGenerated,
+        Self::ExportRedelivered,
         Self::ComplianceExportGenerated,
         Self::PrivacyRequestCreated,
         Self::PrivacyRequestIdentityChecked,
@@ -320,7 +326,9 @@ impl AuditAction {
             Self::ConsentExpired => "consent.expired",
             Self::PortalLinkSent => "portal.link_sent",
             Self::PortalSignedIn => "portal.signed_in",
+            Self::ExportStarted => "export.started",
             Self::ExportGenerated => "export.generated",
+            Self::ExportRedelivered => "export.redelivered",
             Self::ComplianceExportGenerated => "compliance_export.generated",
             Self::PrivacyRequestCreated => "privacy_request.created",
             Self::PrivacyRequestIdentityChecked => "privacy_request.identity_checked",
@@ -1137,7 +1145,15 @@ pub enum AuditEvent {
         broken_reason: Option<&'static str>,
         first_broken_entry_id: Option<AiAuditEntryId>,
     },
+    ExportStarted {
+        request_id: Uuid,
+        /// The portal or staff session that asked.
+        session_id: Uuid,
+    },
     ExportGenerated {
+        request_id: Uuid,
+    },
+    ExportRedelivered {
         request_id: Uuid,
     },
     /// A generated compliance pack, identified by its kind and requested time window.
@@ -1380,7 +1396,9 @@ impl AuditEvent {
             Self::AiDiscardedSuperseded { .. } => AuditAction::AiDiscardedSuperseded,
             Self::AiFailedAfterCall { .. } => AuditAction::AiFailedAfterCall,
             Self::AiAuditChainVerified { .. } => AuditAction::AiAuditChainVerified,
+            Self::ExportStarted { .. } => AuditAction::ExportStarted,
             Self::ExportGenerated { .. } => AuditAction::ExportGenerated,
+            Self::ExportRedelivered { .. } => AuditAction::ExportRedelivered,
             Self::ComplianceExportGenerated { .. } => AuditAction::ComplianceExportGenerated,
             Self::PrivacyRequestCreated { .. } | Self::PrivacyRequestRecorded { .. } => {
                 AuditAction::PrivacyRequestCreated
@@ -1853,7 +1871,13 @@ impl AuditEvent {
                 "broken_reason": broken_reason,
                 "first_broken_entry_id": first_broken_entry_id,
             }),
-            Self::ExportGenerated { request_id } => json!({ "request_id": request_id }),
+            Self::ExportStarted {
+                request_id,
+                session_id,
+            } => json!({ "request_id": request_id, "session_id": session_id }),
+            Self::ExportGenerated { request_id } | Self::ExportRedelivered { request_id } => {
+                json!({ "request_id": request_id })
+            }
             Self::ComplianceExportGenerated { pack, from, to } => json!({
                 "pack": pack.as_str(),
                 "from": from.to_string(),
@@ -2164,7 +2188,9 @@ mod tests {
                 AuditEvent::BusinessUnitRetentionChanged { previous_days: None, retention_days: Some(version), candidates: u64::from(version) },
                 AuditEvent::PortalLinkSent { link_id: PortalLinkId::new(), reason: LinkReason::SignIn },
                 AuditEvent::PortalSignedIn { portal_session_id: PortalSessionId::new(), link_id: PortalLinkId::new() },
+                AuditEvent::ExportStarted { request_id: Uuid::new_v4(), session_id: Uuid::new_v4() },
                 AuditEvent::ExportGenerated { request_id: Uuid::new_v4() },
+                AuditEvent::ExportRedelivered { request_id: Uuid::new_v4() },
                 AuditEvent::ComplianceExportGenerated {
                     pack,
                     from: Timestamp::UNIX_EPOCH,

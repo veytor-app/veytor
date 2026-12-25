@@ -23,9 +23,9 @@ use ats_core::ids::{BusinessUnitId, CandidateId, OrganizationId, UserId};
 use ats_core::privacy::ai_inputs;
 use ats_core::privacy::consents::ConsentAction;
 use ats_core::privacy::erasure::{Erasure, Requester};
+use ats_core::privacy::export;
 use ats_core::privacy::guard::require_active_consent;
 use ats_core::privacy::registry::{self, CandidateRef};
-use ats_core::privacy::requests::RequestedBy;
 use ats_core::privacy::{ExportAudience, audit::Actor, sweep};
 use ats_core::queue::{
     PURGE_AI_DERIVED_QUEUE, ParseResumeInput, PurgeAiDerivedInput, RecoverResumesInput,
@@ -274,15 +274,17 @@ impl Fixture {
             .1
             .unwrap();
         let mut tx = testing::tenant_tx(&self.pool, self.org).await;
-        let exported = registry::export(
+        let exported = testing::export_document(
             &mut tx,
             &self.reference(),
-            &ExportAudience::Staff(staff),
-            RequestedBy::Staff,
-            Actor::User(user),
-            registry::ExportFor::NewRequest,
-            None,
+            &export::Caller {
+                audience: &ExportAudience::Staff(staff),
+                actor: Actor::User(user),
+                trace_id: None,
+            },
+            export::ExportFor::NewRequest,
             &registry::ExportContext {
+                white_label_rpo: false,
                 keys: &testing::digest_keys(),
                 store: Some(self.store.as_ref()),
                 clock: self.jobs.clock.as_ref(),
@@ -1405,18 +1407,21 @@ async fn the_export_leaves_out_what_a_parse_found_under_a_previous_address() {
         .unwrap();
     let export = async || {
         let mut tx = testing::tenant_tx(&f.pool, f.org).await;
-        let exported = registry::export(
+        let audience = ExportAudience::Staff(staff.clone());
+        let exported = testing::export_document(
             &mut tx,
             &f.reference(),
-            &ExportAudience::Staff(staff.clone()),
-            RequestedBy::Staff,
-            Actor::User(user),
-            registry::ExportFor::NewRequest,
-            None,
+            &export::Caller {
+                audience: &audience,
+                actor: Actor::User(user),
+                trace_id: None,
+            },
+            export::ExportFor::NewRequest,
             &registry::ExportContext {
                 keys: &testing::digest_keys(),
                 store: Some(f.store.as_ref()),
                 clock: f.jobs.clock.as_ref(),
+                white_label_rpo: false,
                 share_grant: None,
             },
         )

@@ -2324,6 +2324,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 < set-cookie: __Host-talvoro_portal=<cookie>; HttpOnly; Secure; SameSite=Lax; Path=/
 < {
 <   "ai_evaluations": [],
+<   "ai_evaluations_next_cursor": null,
 <   "can_grant_consent": true,
 <   "candidate": {
 <     "email": "paula@candidates.example",
@@ -2401,6 +2402,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 < 200 application/json
 < {
 <   "ai_evaluations": [],
+<   "ai_evaluations_next_cursor": null,
 <   "can_grant_consent": true,
 <   "candidate": {
 <     "email": "paula@candidates.example",
@@ -2672,20 +2674,6 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <       "created_at": "<timestamp>",
 <       "due_at": "<timestamp>",
 <       "execute_after": null,
-<       "has_response": false,
-<       "id": "<id-46>",
-<       "kind": "export",
-<       "message": null,
-<       "requested_by": "candidate",
-<       "resolution": null,
-<       "status": "completed"
-<     },
-<     {
-<       "ai_audit_entry_id": null,
-<       "completed_at": "<timestamp>",
-<       "created_at": "<timestamp>",
-<       "due_at": "<timestamp>",
-<       "execute_after": null,
 <       "has_response": true,
 <       "id": "<id-43>",
 <       "kind": "human_review",
@@ -2748,17 +2736,17 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "requests": [
 <     {
 <       "ai_audit_entry_id": null,
-<       "completed_at": "<timestamp>",
+<       "completed_at": null,
 <       "created_at": "<timestamp>",
 <       "due_at": "<timestamp>",
 <       "execute_after": null,
 <       "has_response": false,
-<       "id": "<id-47>",
+<       "id": "<id-46>",
 <       "kind": "export",
 <       "message": null,
 <       "requested_by": "staff",
 <       "resolution": null,
-<       "status": "completed"
+<       "status": "open"
 <     },
 <     {
 <       "ai_audit_entry_id": null,
@@ -2767,7 +2755,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <       "due_at": "<timestamp>",
 <       "execute_after": null,
 <       "has_response": false,
-<       "id": "<id-46>",
+<       "id": "<id-47>",
 <       "kind": "export",
 <       "message": null,
 <       "requested_by": "candidate",

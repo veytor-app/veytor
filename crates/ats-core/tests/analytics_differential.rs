@@ -56,6 +56,16 @@ fn time() -> impl Strategy<Value = Timestamp> {
     prop_oneof![1 => edge, 4 => any]
 }
 
+/// Kind, status, creation, due date, completion and origin of a privacy request.
+type RequestSpec = (
+    &'static str,
+    &'static str,
+    Timestamp,
+    Timestamp,
+    Timestamp,
+    Option<&'static str>,
+);
+
 /// The stages of a job: the defaults in some order, custom stages, and archived ones.
 #[derive(Debug, Clone)]
 struct JobSpec {
@@ -140,7 +150,7 @@ struct ApplicationSpec {
         Timestamp,
         Option<Timestamp>,
     )>,
-    requests: Vec<(&'static str, &'static str, Timestamp, Timestamp, Timestamp)>,
+    requests: Vec<RequestSpec>,
 }
 
 fn application_spec() -> impl Strategy<Value = ApplicationSpec> {
@@ -166,6 +176,7 @@ fn application_spec() -> impl Strategy<Value = ApplicationSpec> {
         time(),
         time(),
         time(),
+        prop_oneof![Just(None), Just(Some("portal_export")), Just(Some("staff"))],
     );
     (
         (
@@ -359,7 +370,7 @@ fn build(history: &History) -> FoldInput {
             }
         }
         let mut erasure = false;
-        for (kind, status, created_at, due_at, completed_at) in &spec.requests {
+        for (kind, status, created_at, due_at, completed_at, origin) in &spec.requests {
             // Only an erasure is scheduled, and a candidate has at most one.
             if *kind == "erasure" && std::mem::replace(&mut erasure, true) {
                 continue;
@@ -377,6 +388,7 @@ fn build(history: &History) -> FoldInput {
                 created_at: *created_at,
                 due_at: *due_at,
                 completed_at: (status == "completed").then_some(*completed_at),
+                origin: origin.filter(|_| *kind == "export"),
             });
         }
     }

@@ -189,15 +189,17 @@ async fn the_export_holds_an_explanation_only_under_its_grant_and_address() {
         .unwrap();
     let export = async || {
         let mut tx = testing::tenant_tx(&f.pool, f.org).await;
-        let exported = registry::export(
+        let exported = testing::export_document(
             &mut tx,
             &f.reference(),
-            &ExportAudience::Staff(staff.clone()),
-            RequestedBy::Staff,
-            Actor::User(user),
-            registry::ExportFor::NewRequest,
-            None,
+            &export::Caller {
+                audience: &ExportAudience::Staff(staff.clone()),
+                actor: Actor::User(user),
+                trace_id: None,
+            },
+            export::ExportFor::NewRequest,
             &registry::ExportContext {
+                white_label_rpo: false,
                 keys: &testing::digest_keys(),
                 store: Some(f.store.as_ref()),
                 clock: f.jobs.clock.as_ref(),
