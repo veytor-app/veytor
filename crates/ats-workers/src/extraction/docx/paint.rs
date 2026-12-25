@@ -51,13 +51,33 @@ const SCHEME: [&str; 12] = [
     "hlink", "folHlink",
 ];
 
-/// The colour scheme of the document. A package without a theme part has white and black.
+/// The typeface a font slot names.
+#[derive(Debug, Clone)]
+pub(super) enum Font {
+    Named(String),
+    /// A theme font without a typeface of its own: the application takes one of the theme's
+    /// fonts for scripts, and which is not known. Empty when the theme names none.
+    Scripts(Vec<String>),
+}
+
+impl Default for Font {
+    fn default() -> Self {
+        Self::Scripts(Vec::new())
+    }
+}
+
+/// The typefaces of a theme, the major and the minor font, each latin, East Asian and complex.
+const TYPEFACES: [&str; 3] = ["latin", "ea", "cs"];
+
+/// The colour scheme and the fonts of the document. A package without a theme part has white,
+/// black and no font.
 pub(super) struct Theme {
     colors: [Option<Rgb>; 12],
     /// The scheme colour each name of [`MAPPED`] stands for, when the settings say.
     mapping: [Option<String>; 12],
     /// The colours the theme defines in a way that is not read.
     unread: [bool; 12],
+    fonts: [[Font; 3]; 2],
 }
 
 impl Default for Theme {
@@ -69,6 +89,7 @@ impl Default for Theme {
             colors,
             mapping: Default::default(),
             unread: [false; 12],
+            fonts: Default::default(),
         }
     }
 }
@@ -99,7 +120,51 @@ impl Theme {
             });
             theme.unread[slot] = theme.colors[slot].is_none();
         }
+        for (group, name) in ["majorFont", "minorFont"].into_iter().enumerate() {
+            let Some(fonts) = document
+                .descendants()
+                .find(|node| node.has_tag_name((A, name)))
+            else {
+                continue;
+            };
+            let fonts = elements(fonts);
+            let typeface = |font: &Node<'_, '_>| {
+                font.attribute("typeface")
+                    .filter(|typeface| !typeface.is_empty())
+                    .map(str::to_owned)
+            };
+            let scripts: Vec<String> = fonts
+                .iter()
+                .filter(|font| font.has_tag_name((A, "font")))
+                .filter_map(&typeface)
+                .collect();
+            theme.fonts[group] = TYPEFACES.map(|face| {
+                fonts
+                    .iter()
+                    .find(|font| font.has_tag_name((A, face)))
+                    .and_then(&typeface)
+                    .map_or_else(|| Font::Scripts(scripts.clone()), Font::Named)
+            });
+        }
         theme
+    }
+
+    /// The typeface of a theme font attribute, such as `minorEastAsia`.
+    pub(super) fn font(&self, name: &str) -> Font {
+        let group = ["major", "minor"]
+            .iter()
+            .enumerate()
+            .find_map(|(group, prefix)| Some((group, name.strip_prefix(prefix)?)));
+        let face = group.and_then(|(group, face)| {
+            let face = match face {
+                "Ascii" | "HAnsi" => 0,
+                "EastAsia" => 1,
+                "Bidi" => 2,
+                _ => return None,
+            };
+            Some(self.fonts[group][face].clone())
+        });
+        face.unwrap_or_default()
     }
 
     /// Takes the `w:clrSchemeMapping` of the settings.

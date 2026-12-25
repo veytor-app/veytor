@@ -1884,3 +1884,243 @@ fn floating_content_of_a_footer_stays_on_the_page() {
         assert_eq!(extraction.hidden_text_removed, 0);
     }
 }
+
+fn limited(extraction: &docx::Extraction, code: HiddenTextLimit) -> bool {
+    codes(extraction).contains(&code)
+}
+
+#[test]
+fn a_run_moved_out_from_under_a_shape_in_front_is_kept_with_a_limit() {
+    for position in ["48", "-48"] {
+        let moved = format!(r#"<w:position w:val="{position}"/>"#);
+        let body = paragraph(&run(&moved, "Secret"))
+            + &paragraph(&run("<w:vanish/>", "gone"))
+            + &line("Seen")
+            + &paragraph(&band(0, 260, &rectangle("101010", 100_000)));
+        let extraction = read_parts(&body, &[]);
+        assert_eq!(extraction.source_text, "Secret\nSeen", "{position}");
+        assert_eq!(extraction.hidden_text, "gone", "{position}");
+        assert!(limited(&extraction, HiddenTextLimit::UnreadConstruct));
+    }
+}
+
+#[test]
+fn a_moved_header_run_under_a_shape_of_the_body_is_kept_with_a_limit() {
+    let header = paragraph(&run(r#"<w:position w:val="-96"/>"#, "Name"));
+    let body = page_band(0, "FFFFFF", 1300)
+        + &line("Body")
+        + &section(&reference("header", "default", "h"));
+    let extraction = read_parts(&body, &[Part("h", "header", "header1.xml", header)]);
+    assert_eq!(extraction.source_text, "Name\nBody");
+    assert!(limited(&extraction, HiddenTextLimit::UnreadConstruct));
+}
+
+/// A group holding one rectangle of `color`.
+fn group(color: &str) -> String {
+    format!(
+        r#"<wpg:wgp xmlns:wpg="http://schemas.microsoft.com/office/word/2010/wordprocessingGroup">{}</wpg:wgp>"#,
+        rectangle(color, 100_000)
+    )
+}
+
+#[test]
+fn white_text_over_a_group_behind_it_is_kept_with_a_limit() {
+    let body = paragraph(&white("Secret"))
+        + &paragraph(&run("<w:vanish/>", "gone"))
+        + &line("Seen").repeat(4)
+        + &paragraph(&white("Below"))
+        + &paragraph(&band(1, 260, &group("101010")));
+    let extraction = read_parts(&body, &[]);
+    assert_eq!(extraction.source_text, "Secret\nSeen\nSeen\nSeen\nSeen");
+    assert_eq!(extraction.hidden_text, "gone Below");
+    assert!(limited(&extraction, HiddenTextLimit::PictureBackground));
+}
+
+#[test]
+fn white_text_over_a_group_of_the_header_is_kept_with_a_limit() {
+    let header = paragraph(&anchored(1, (0, 0), (12_240, 4000), &group("101010")));
+    let references = reference("header", "default", "h");
+    let body = paragraph(&white("Ada Lovelace")) + &section(&references);
+    let parts = [Part("h", "header", "header1.xml", header.clone())];
+    assert_eq!(read_parts(&body, &parts).source_text, "Ada Lovelace");
+    // A header of a later section has no place on a page.
+    let body =
+        line("One") + &section_end("") + &paragraph(&white("Ada Lovelace")) + &section(&references);
+    let parts = [Part("h", "header", "header1.xml", header)];
+    let extraction = read_parts(&body, &parts);
+    assert!(extraction.source_text.contains("Ada Lovelace"));
+}
+
+/// A theme with these major and minor fonts.
+fn font_theme(major: &str, minor: &str) -> String {
+    format!(
+        r#"<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:themeElements><a:fontScheme name="f"><a:majorFont>{major}</a:majorFont><a:minorFont>{minor}</a:minorFont></a:fontScheme></a:themeElements></a:theme>"#
+    )
+}
+
+fn typefaces(latin: &str, east_asian: &str, complex: &str) -> String {
+    format!(
+        r#"<a:latin typeface="{latin}"/><a:ea typeface="{east_asian}"/><a:cs typeface="{complex}"/>"#
+    )
+}
+
+fn read_in_theme(theme: Option<&str>, properties: &str, text: &str) -> docx::Extraction {
+    let body = document(&(paragraph(&run(properties, text)) + &line("Seen")));
+    let mut parts = vec![("word/document.xml", body.as_str())];
+    parts.extend(theme.map(|theme| ("word/theme/theme1.xml", theme)));
+    docx::extract(&package(&parts)).unwrap()
+}
+
+fn theme_fonts(slot: &str) -> String {
+    format!(
+        r#"<w:rFonts w:asciiTheme="{slot}Ascii" w:hAnsiTheme="{slot}HAnsi" w:eastAsiaTheme="{slot}EastAsia" w:cstheme="{slot}Bidi"/>"#
+    )
+}
+
+#[test]
+fn a_theme_font_is_resolved_from_the_theme() {
+    let theme = font_theme(
+        &typefaces("Wingdings", "Webdings", "Symbol"),
+        &typefaces("Calibri", "SimSun", "Arial"),
+    );
+    let chinese = "\u{4f60}\u{597d}";
+    let hebrew = "\u{5e9}\u{5dc}";
+    for (properties, text) in [
+        (theme_fonts("major"), "Secret"),
+        (theme_fonts("major"), chinese),
+        (theme_fonts("major") + "<w:rtl/>", hebrew),
+    ] {
+        let symbols = read_in_theme(Some(&theme), &properties, text);
+        assert_eq!(symbols.source_text, "Seen", "{text}");
+        assert_eq!(symbols.hidden_text, text);
+        let plain = read_in_theme(Some(&theme), &properties.replace("major", "minor"), text);
+        assert_eq!(plain.hidden_text, "", "{text}");
+        assert_eq!(codes(&plain), vec![], "{text}");
+    }
+}
+
+#[test]
+fn a_theme_font_that_cannot_be_resolved_keeps_its_text_with_a_limit() {
+    let fonts = theme_fonts("minor");
+    let no_scheme = theme();
+    let empty = font_theme("", &typefaces("", "", ""));
+    for theme in [None, Some(no_scheme.as_str()), Some(empty.as_str())] {
+        let extraction = read_in_theme(theme, &fonts, "Secret");
+        assert_eq!(extraction.source_text, "Secret\nSeen");
+        assert_eq!(codes(&extraction), vec![HiddenTextLimit::UnreadConstruct]);
+    }
+}
+
+#[test]
+fn an_empty_theme_typeface_stands_for_the_fonts_of_its_scripts() {
+    let chinese = "\u{4f60}\u{597d}";
+    let theme = |scripts: &str| font_theme("", &(typefaces("Calibri", "", "") + scripts));
+    let fonts = theme_fonts("minor");
+    let readable = theme(r#"<a:font script="Hans" typeface="SimSun"/>"#);
+    let extraction = read_in_theme(Some(&readable), &fonts, chinese);
+    assert_eq!(codes(&extraction), vec![]);
+    // Which script's font is taken is not known.
+    let mixed = theme(r#"<a:font script="Hans" typeface="Wingdings"/>"#);
+    let extraction = read_in_theme(Some(&mixed), &fonts, chinese);
+    assert_eq!(extraction.hidden_text, "");
+    assert_eq!(codes(&extraction), vec![HiddenTextLimit::UnreadConstruct]);
+    // A slot that no character takes says nothing.
+    let bare = theme("");
+    assert_eq!(codes(&read_in_theme(Some(&bare), &fonts, "Secret")), vec![]);
+}
+
+#[test]
+fn a_note_that_is_not_shown_adds_no_shape() {
+    let body = paragraph(&(run("", "Body") + &refer("footnote", 1, "<w:vanish/>")))
+        + &paragraph(&white("Secret"));
+    let shape = page_band(1, "101010", 100);
+    let note = note_of("footnote", 1, &shape);
+    let extraction = read_parts(&body, &[Part("n", "footnotes", "footnotes.xml", note)]);
+    assert_eq!(extraction.source_text, "Body");
+    assert_eq!(extraction.hidden_text, "Secret");
+}
+
+/// A header and a footer, the footer also shown by a later section when `shared`.
+fn read_header_and_footer(header: String, footer: String, shared: bool) -> docx::Extraction {
+    let references = reference("header", "default", "h") + &reference("footer", "default", "f");
+    let first = if shared {
+        line("One") + &section_end(&references)
+    } else {
+        String::new()
+    };
+    let body = first + &line("Body") + &section(&references);
+    let parts = [
+        Part("h", "header", "header1.xml", header),
+        Part("f", "footer", "footer1.xml", footer),
+    ];
+    read_parts(&body, &parts)
+}
+
+#[test]
+fn a_line_hidden_with_and_without_the_other_parts_shapes_is_removed() {
+    let text = paragraph(&white("Secret"));
+    for (behind, shared) in [("1", true), ("0", false), ("0", true)] {
+        let shape = page_band(behind.parse().unwrap(), "FFFFFF", 15_840);
+        for extraction in [
+            read_header_and_footer(shape.clone(), text.clone(), shared),
+            read_header_and_footer(text.clone(), shape, shared),
+        ] {
+            assert_eq!(extraction.hidden_text, "Secret", "{behind} {shared}");
+        }
+    }
+}
+
+#[test]
+fn a_line_that_the_other_parts_shape_may_show_is_kept() {
+    let text = paragraph(&white("Secret"));
+    for (behind, shared) in [(1, true), (0, false), (0, true)] {
+        let dark = page_band(behind, "101010", 15_840);
+        let extraction = read_header_and_footer(dark, text.clone(), shared);
+        assert!(
+            extraction.source_text.contains("Secret"),
+            "{behind} {shared}"
+        );
+        assert_eq!(extraction.hidden_text, "", "{behind} {shared}");
+    }
+}
+
+#[test]
+fn a_note_referenced_only_inside_a_note_is_a_limit() {
+    let read = |body_refs: &str, footnotes: String, endnotes: String| {
+        let body = paragraph(&(run("", "Body") + body_refs));
+        let parts = [
+            Part("n", "footnotes", "footnotes.xml", footnotes),
+            Part("e", "endnotes", "endnotes.xml", endnotes),
+        ];
+        read_parts(&body, &parts)
+    };
+    let noted = |kind: &str, id, refers: String| {
+        note_of(kind, id, &paragraph(&(run("", "Note") + &refers)))
+    };
+    let second = note_of("footnote", 2, &line("Deeper"));
+    for (body, footnotes, endnotes) in [
+        (
+            refer("footnote", 1, ""),
+            noted("footnote", 1, refer("footnote", 2, "")) + &second,
+            String::new(),
+        ),
+        (
+            refer("endnote", 1, ""),
+            second.clone(),
+            noted("endnote", 1, refer("footnote", 2, "")),
+        ),
+    ] {
+        let extraction = read(&body, footnotes, endnotes);
+        assert!(limited(&extraction, HiddenTextLimit::UnreadConstruct));
+    }
+    // A note that is read anyway, and an endnote of a footnote, lose nothing.
+    let footnotes = noted(
+        "footnote",
+        1,
+        refer("footnote", 2, "") + &refer("endnote", 1, ""),
+    ) + &second;
+    let both = refer("footnote", 1, "") + &refer("footnote", 2, "");
+    let extraction = read(&both, footnotes, noted("endnote", 1, String::new()));
+    assert_eq!(extraction.source_text, "Body\nNote\nDeeper\nNote");
+    assert!(!limited(&extraction, HiddenTextLimit::UnreadConstruct));
+}
