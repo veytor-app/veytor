@@ -57,7 +57,7 @@ pub struct CandidateExport {
     pub resume_parses: Vec<ExportResumeParse>,
     /// The match scores of the candidate's applications.
     pub application_fit_evaluations: Vec<ExportFitEvaluation>,
-    /// The stored explanations of those scores.
+    /// The explanations of those match scores.
     pub fit_explanations: Vec<ExportFitExplanation>,
     pub application_submissions: Vec<ExportSubmission>,
     /// `complete`, or `partial` when `omitted` or `offers_status` says that something was left out.
@@ -117,6 +117,18 @@ pub struct ExportFitEvaluation {
     pub evaluated_at: String,
 }
 
+/// The stored explanation of one application's match score.
+#[derive(ToSchema)]
+pub struct ExportFitExplanation {
+    #[schema(format = "uuid")]
+    pub application_id: String,
+    pub items: Vec<ExplanationItem>,
+    /// Claimed quotes that were not found in their source.
+    pub downgraded_count: u32,
+    #[schema(format = "date-time")]
+    pub generated_at: String,
+}
+
 #[derive(ToSchema)]
 pub struct ExportFitCriterion {
     #[schema(format = "uuid")]
@@ -132,17 +144,6 @@ pub struct ExportFitCriterion {
     #[schema(required = true)]
     pub months_since_used: Option<u16>,
     pub recency_factor: u16,
-}
-
-/// The stored explanation of one application's score.
-#[derive(ToSchema)]
-pub struct ExportFitExplanation {
-    #[schema(format = "uuid")]
-    pub application_id: String,
-    pub items: Vec<ExplanationItem>,
-    pub downgraded_count: u32,
-    #[schema(format = "date-time")]
-    pub generated_at: String,
 }
 
 /// One screening session. An unverified recipient's entry has no `ai_review`, `questions`, or

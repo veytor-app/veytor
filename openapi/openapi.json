@@ -2044,7 +2044,7 @@
             "type": "array"
           },
           "fit_explanations": {
-            "description": "The stored explanations of those scores.",
+            "description": "The explanations of those match scores.",
             "items": {
               "$ref": "#/components/schemas/ExportFitExplanation"
             },
@@ -5594,13 +5594,14 @@
         "type": "object"
       },
       "ExportFitExplanation": {
-        "description": "The stored explanation of one application's score.",
+        "description": "The stored explanation of one application's match score.",
         "properties": {
           "application_id": {
             "format": "uuid",
             "type": "string"
           },
           "downgraded_count": {
+            "description": "Claimed quotes that were not found in their source.",
             "format": "int32",
             "minimum": 0,
             "type": "integer"

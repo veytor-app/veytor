@@ -11,6 +11,9 @@ mod current;
 pub mod explain;
 mod explanation;
 mod input_hash;
+pub mod job;
+pub mod read;
+pub mod score;
 mod store;
 mod verify;
 
@@ -28,9 +31,6 @@ pub use verify::{
     Claim, ClaimedPolarity, MIN_QUOTE_CHARS, MISSING_CLAIM_MAX_SIMILARITY, Source,
     UnverifiedReason, Verification, verify_claim, verify_quote_exists_in_source,
 };
-pub mod job;
-pub mod read;
-pub mod score;
 
 stored_names! {
     /// `application_fit_evaluations.tier` (§6.7).
