@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -25,6 +25,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { isApiError } from "@/lib/api-client";
 import { countriesQueryOptions } from "@/lib/business-units";
+import { isCandidateWriteOutcomeUnknown } from "@/lib/candidates";
 import {
   DISQUALIFYING_ANSWERS,
   JOB_LANGUAGES,
@@ -35,6 +36,7 @@ import {
   jobProfileQueryOptions,
   SALARY_PERIODS,
   saveJob,
+  type UpdateJob,
   WORKPLACE_TYPES,
 } from "@/lib/jobs/api";
 import { CURRENCY_CODES, subdivisionsOf } from "@/lib/jobs/reference-data";
@@ -77,20 +79,36 @@ export type JobEditorProps = {
 export function JobEditor({ businessUnitId, job, unitCurrency, transitioning, workflow }: JobEditorProps) {
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
-  const form = useForm<JobFormValues>({
-    resolver: zodResolver(jobFormSchema),
-    defaultValues: jobFormValues(job, unitCurrency),
-  });
+  // The values the edit started from: a save sends what differs from them, never from a later read.
+  const [baseline, setBaseline] = useState(() => jobFormValues(job, unitCurrency));
+  // Members of a save that failed after the server may have stored them.
+  const unconfirmed = useRef(new Set<keyof UpdateJob>());
+  const form = useForm<JobFormValues>({ resolver: zodResolver(jobFormSchema), defaultValues: baseline });
   const [savedAt, setSavedAt] = useState<string | null>(null);
   // Set when parts of an AI proposal went into the form; cleared by the next save.
   const [aiApplied, setAiApplied] = useState(false);
 
   const mutation = useMutation({
-    mutationFn: (values: JobFormValues) =>
-      saveJob(queryClient, businessUnitId, job.id, updateJobBody(values, job), openingsBody(values, job)),
+    mutationFn: async (values: JobFormValues) => {
+      const content = updateJobBody(values, baseline, unconfirmed.current);
+      try {
+        return await saveJob(queryClient, businessUnitId, job.id, content, openingsBody(values, baseline));
+      } catch (error) {
+        if (
+          error instanceof JobSaveError &&
+          (error.step === "openings" || isCandidateWriteOutcomeUnknown(error.cause))
+        ) {
+          for (const name of Object.keys(content)) unconfirmed.current.add(name as keyof UpdateJob);
+        }
+        throw error;
+      }
+    },
     onSuccess: (saved, values) => {
+      unconfirmed.current.clear();
       // Without a salary the job body states no currency: keep the one the person chose.
-      form.reset(jobFormValues(saved, saved.salary ? unitCurrency : values.currency));
+      const next = jobFormValues(saved, saved.salary ? unitCurrency : values.currency);
+      setBaseline(next);
+      form.reset(next);
       setSavedAt(saved.updated_at);
       setAiApplied(false);
     },
@@ -126,10 +144,17 @@ export function JobEditor({ businessUnitId, job, unitCurrency, transitioning, wo
 
   const onSubmit = form.handleSubmit(
     (values) => {
-      if (!transitioning && !mutation.isPending) {
-        setSavedAt(null);
-        mutation.mutate(values);
+      if (transitioning || mutation.isPending) return;
+      const content = updateJobBody(values, baseline, unconfirmed.current);
+      if (Object.keys(content).length === 0 && !openingsBody(values, baseline)) {
+        // Nothing to send: the form goes back to the values it started from.
+        mutation.reset();
+        form.reset(baseline);
+        setSavedAt(job.updated_at);
+        return;
       }
+      setSavedAt(null);
+      mutation.mutate(values);
     },
     () => setSavedAt(null),
   );

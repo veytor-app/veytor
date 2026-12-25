@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
@@ -14,16 +14,20 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { Input } from "@/components/ui/input";
 import { isApiError } from "@/lib/api-client";
 import { CONFLICT_TYPE } from "@/lib/business-units";
+import { isCandidateWriteOutcomeUnknown } from "@/lib/candidates";
 import { isTranslationKey } from "@/lib/i18n";
+import { isNotSent, onlineWrites } from "@/lib/not-sent";
 import { resolveLocale } from "@/lib/preferences";
 import { fieldErrorKey, serverFieldErrors } from "@/lib/server-errors";
 import {
+  INVITATIONS_QUERY_KEY,
   type Invitation,
   invite,
   type MeBusinessUnit,
   type Membership,
   membershipsFor,
   type OrgRole,
+  USERS_QUERY_KEY,
 } from "@/lib/team";
 
 import { AccessFields } from "./access-fields";
@@ -90,17 +94,29 @@ function InviteForm({
   const form = useForm<InviteValues>({ resolver: zodResolver(inviteSchema), defaultValues: { email: "" } });
   const { errors } = form.formState;
 
+  const [write] = useState(() => onlineWrites(isCandidateWriteOutcomeUnknown));
+  // The address of an attempt whose answer was lost: the server may have stored it.
+  const unconfirmedEmail = useRef<string | null>(null);
+  const retried = (email: string) => unconfirmedEmail.current === email.toLowerCase();
   const mutation = useMutation({
     mutationFn: (values: InviteValues) =>
-      invite(queryClient, {
-        email: values.email,
-        org_role: role,
-        memberships: membershipsFor(role, memberships, units),
-        locale: resolveLocale(i18n.resolvedLanguage ?? null),
-      }),
+      write(() =>
+        invite(queryClient, {
+          email: values.email,
+          org_role: role,
+          memberships: membershipsFor(role, memberships, units),
+          locale: resolveLocale(i18n.resolvedLanguage ?? null),
+        }),
+      ),
     onSuccess: (invitation) => onDone(invitation),
-    onError: (error) => {
-      if (!isApiError(error)) {
+    onError: (error, values) => {
+      if (isCandidateWriteOutcomeUnknown(error)) {
+        unconfirmedEmail.current = values.email.toLowerCase();
+        void queryClient.invalidateQueries({ queryKey: INVITATIONS_QUERY_KEY });
+        void queryClient.invalidateQueries({ queryKey: USERS_QUERY_KEY });
+        return;
+      }
+      if (!isApiError(error) || (error.type === CONFLICT_TYPE && retried(values.email))) {
         return;
       }
       const [emailError] = serverFieldErrors(error, ["email"]);
@@ -121,8 +137,16 @@ function InviteForm({
       : emailError
         ? t("errors.fields.invalid")
         : undefined;
-  const generalError =
-    mutation.isError && !errors.email ? t(teamErrorKey(i18n, mutation.error, "settings.team.errors.emailTaken")) : null;
+  const generalError = (() => {
+    if (!mutation.isError || errors.email) return null;
+    const { error, variables } = mutation;
+    if (isNotSent(error)) return t("errors.notSent");
+    if (isCandidateWriteOutcomeUnknown(error)) return t("settings.team.errors.inviteUnconfirmed");
+    if (isApiError(error) && error.type === CONFLICT_TYPE && retried(variables.email)) {
+      return t("settings.team.errors.inviteUnconfirmedRetry");
+    }
+    return t(teamErrorKey(i18n, error, "settings.team.errors.emailTaken"));
+  })();
   const onSubmit = form.handleSubmit((values) => mutation.mutate(values));
 
   return (
