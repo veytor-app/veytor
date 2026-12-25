@@ -140,6 +140,30 @@ async function expectKeyRequired(app: AppDriver, required: boolean): Promise<voi
   ).toHaveCount(required ? 1 : 0);
 }
 
+/** A read of the configuration that the page starts by itself, as after a minute in the background. */
+async function backgroundRead(page: Page, url: string): Promise<void> {
+  await page.clock.fastForward("01:00");
+  const read = page.waitForResponse((response) => response.url() === url);
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  await read;
+}
+
+/** Lets the server take the next `PUT` to `url` and store it, then drops the answer. */
+async function loseNextAnswer(app: AppDriver, url: string): Promise<void> {
+  let lost = false;
+  app.monitor.expectFailedRequest(url);
+  await app.page.route(url, async (route) => {
+    if (lost || route.request().method() !== "PUT") {
+      await route.fallback();
+      return;
+    }
+    lost = true;
+    const response = await route.fetch();
+    expect(response.ok(), "the server stored the write").toBe(true);
+    await route.abort();
+  });
+}
+
 test.describe("AI provider settings", () => {
   // One configuration per organization: the scenarios must not change it at the same time.
   test.describe.configure({ mode: "serial" });
@@ -308,6 +332,100 @@ test.describe("AI provider settings", () => {
       await expectKeyNowhere(app, key, answers, lines);
       await app.expectGlobalCriteria("nav.settingsAi", { apiRequests: [url] });
       await screenshot(page, `ai-settings-removed-${testInfo.project.name}.png`, (name) => testInfo.outputPath(name));
+    } finally {
+      await api.dispose();
+    }
+  });
+
+  test("an out-of-date save is refused, keeps the person's change and shows the colleague's", async ({
+    app,
+    page,
+  }, testInfo) => {
+    const url = credentialsUrl(app);
+    const api = await CredentialsApi.signIn(app);
+    const config = { provider: "openai-compatible", base_url: BASE_URL, model: "model-e2e-a" };
+    try {
+      await api.save({ ...config, embedding_model: "embed-e2e-a", api_key: fakeKey() });
+      const seen = (await api.read())?.version;
+      await page.clock.install();
+      await app.open("/settings/ai");
+      await expect(page.getByTestId("field-model")).toHaveValue("model-e2e-a");
+
+      // With no open edit, a newer configuration replaces the values with no notice.
+      await api.save({ ...config, embedding_model: "embed-e2e-b" });
+      await backgroundRead(page, url);
+      await expect(page.getByTestId("field-embedding-model")).toHaveValue("embed-e2e-b");
+      await expect(page.getByTestId("ai-settings-save-notice")).toHaveCount(0);
+      const started = (await api.read())?.version;
+      expect(started).not.toBe(seen);
+
+      // With an open edit, the save carries the version the edit started from.
+      await page.getByTestId("field-model").fill("model-e2e-mine");
+      await api.save({ ...config, embedding_model: "embed-e2e-theirs" });
+      await backgroundRead(page, url);
+      app.monitor.expectErrorResponse({ url, status: 409 });
+      const refused = await save(app);
+      expect(refused.status).toBe(409);
+      expect(refused.body).toMatchObject({ expected_version: started });
+      const notice = page.getByTestId("ai-settings-save-notice");
+      await expect(notice).toHaveText(app.t("settings.ai.notice.changed"));
+      await expect(page.getByTestId("field-model")).toHaveValue("model-e2e-mine");
+      await expect(page.getByTestId("field-embedding-model")).toHaveValue("embed-e2e-theirs");
+      await expect(page.getByTestId("ai-settings-outcome")).toHaveCount(0);
+      expect(await api.read()).toMatchObject({ model: "model-e2e-a" });
+      await screenshot(page, `ai-settings-changed-${testInfo.project.name}.png`, (name) => testInfo.outputPath(name));
+
+      const again = await save(app);
+      expect(again.status).toBe(200);
+      expect(await api.read()).toMatchObject({ model: "model-e2e-mine", embedding_model: "embed-e2e-theirs" });
+      await expect(notice).toHaveCount(0);
+
+      // A typed key never follows a configuration that a colleague moved to another endpoint.
+      const typed = fakeKey();
+      await page.getByTestId("field-api-key").fill(typed);
+      await api.save({ ...config, base_url: MOVED_BASE_URL, api_key: fakeKey() });
+      app.monitor.expectErrorResponse({ url, status: 409 });
+      expect((await save(app)).status).toBe(409);
+      await expect(notice).toContainText(app.t("settings.ai.notice.keyCleared"));
+      await expect(page.getByTestId("field-api-key")).toHaveValue("");
+      await expect(page.getByTestId("field-base-url")).toHaveValue(MOVED_BASE_URL);
+      const afterwards = await save(app);
+      expect(afterwards.status).toBe(200);
+      expect(afterwards.body).not.toHaveProperty("api_key");
+    } finally {
+      await api.dispose();
+    }
+  });
+
+  test("a save whose answer is lost is reported as unconfirmed, with what is stored", async ({
+    app,
+    page,
+  }, testInfo) => {
+    const url = credentialsUrl(app);
+    const api = await CredentialsApi.signIn(app);
+    try {
+      await api.remove();
+      app.monitor.expectErrorResponse({ url, status: 404 });
+      await app.open("/settings/ai");
+      await page.getByTestId("field-base-url").fill(BASE_URL);
+      await page.getByTestId("field-model").fill("model-e2e-lost");
+      await page.getByTestId("field-api-key").fill(fakeKey());
+      await loseNextAnswer(app, url);
+      const sent = page.waitForRequest((request) => request.url() === url && request.method() === "PUT");
+      await page.getByTestId("ai-settings-save").click();
+      expect((await sent).postDataJSON()).toMatchObject({ expected_version: null });
+
+      const notice = page.getByTestId("ai-settings-save-notice");
+      await expect(notice).toContainText(app.t("settings.ai.notice.unconfirmed"));
+      await expect(notice).toContainText(app.t("settings.ai.notice.keyUnchecked"));
+      await expect(page.getByTestId("ai-settings-outcome")).toHaveCount(0);
+      await expect(page.getByTestId("ai-settings-form-error")).toHaveCount(0);
+      await expect(page.getByTestId("ai-settings-configured")).toHaveText(app.t("settings.ai.status.configured"));
+      await expect(page.getByTestId("field-model")).toHaveValue("model-e2e-lost");
+      await expect(page.getByTestId("field-api-key")).toHaveValue("");
+      await screenshot(page, `ai-settings-unconfirmed-${testInfo.project.name}.png`, (name) =>
+        testInfo.outputPath(name),
+      );
     } finally {
       await api.dispose();
     }
