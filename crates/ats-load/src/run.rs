@@ -13,11 +13,13 @@ use sqlx::{Connection, PgConnection};
 use std::str::FromStr;
 use uuid::Uuid;
 
-use crate::api::{ApiProcess, ApiSettings};
+use crate::api::{ApiProcess, ApiSettings, RequestLine};
 use crate::budgets::Budgets;
-use crate::cpu::Snapshot;
+use crate::cpu::{CpuTime, Snapshot};
+use crate::probe::{Probe, Sampler};
 use crate::report::{Report, Runner, SlowestStatement, Tally, evaluate};
 use crate::scenario::{analytics, match_ranking, pipeline_board};
+use crate::stats::percentile;
 use ats_core::candidates::identity::DigestKeys;
 
 /// The command line of a run.
@@ -180,34 +182,51 @@ async fn measure_ranking(
 
     let share = options.operations / match_ranking::OPERATIONS.len() as u64;
     let base = format!("http://{}", options.listen_addr);
-    let runner = Runner::detect();
+    let load = RankingLoad {
+        settings,
+        connect_options: &connect_options,
+        dataset: &dataset,
+        base: &base,
+        key: key.expose(),
+        runner: Runner::detect(),
+    };
+    let one = match_ranking::ONE_SESSION_REQUESTS;
     let (mut results, mut failures) = (Vec::new(), Vec::new());
+    let mut probes = Vec::new();
     let mut elapsed = 0.0;
     let mut cpu = None;
     for spec in &match_ranking::OPERATIONS {
-        // The save makes every stored score stale, so the scored rows are compared before it.
-        if spec.name == "match_settings_save" {
+        let save = spec.name == "match_settings_save";
+        if save {
+            // The save makes every stored score stale, so the scored rows are compared, and the
+            // reads right after a criteria edit are measured, before it.
             failures.extend(
                 match_ranking::check_states(&pool, &keys, key.expose(), &dataset, true).await?,
             );
+            match_ranking::rename_criterion(&pool, &dataset, "Rust edited").await?;
+            for read in match_ranking::OPERATIONS
+                .iter()
+                .filter(|o| o.method == "GET")
+            {
+                let pass = load
+                    .pass(read.name, "one session, after a criteria edit", 1, one)
+                    .await?;
+                failures.extend(pass.errors());
+                probes.push(pass.probe);
+            }
+            match_ranking::rename_criterion(&pool, &dataset, "Rust").await?;
+        } else {
+            let pass = load.pass(spec.name, "one session", 1, one).await?;
+            failures.extend(pass.errors());
+            probes.push(pass.probe);
         }
-        let mut phase = ApiProcess::start(settings, Duration::from_secs(300))?;
-        let before = Snapshot::take(phase.pid());
-        let started = Instant::now();
-        let tally = match_ranking::drive(
-            &dataset,
-            &base,
-            key.expose(),
-            spec.name,
-            options.sessions,
-            share,
-        )
-        .await?;
-        let took = started.elapsed().as_secs_f64();
+        // The pass that the budgets judge.
+        let pass = load
+            .pass(spec.name, "loaded", options.sessions, share)
+            .await?;
         // The report shows the CPU of the slowest phase.
-        let used = Snapshot::take(phase.pid()).since(&before, took, runner.cpus);
-        if took > elapsed {
-            (elapsed, cpu) = (took, Some(used));
+        if pass.took > elapsed {
+            (elapsed, cpu) = (pass.took, Some(pass.cpu));
         }
         let only = Budgets {
             p95_ms: budgets
@@ -218,16 +237,33 @@ async fn measure_ranking(
                 .collect(),
             ..budgets.clone()
         };
-        let (result, failed) = evaluate(std::slice::from_ref(spec), &only, &phase.stop(), &tally);
+        let (result, failed) = evaluate(
+            std::slice::from_ref(spec),
+            &only,
+            &pass.requests,
+            &pass.tally,
+        );
         results.extend(result);
         failures.extend(failed);
-        failures.extend(tally.samples.iter().map(|s| format!("error sample: {s}")));
+        failures.extend(
+            pass.tally
+                .samples
+                .iter()
+                .map(|s| format!("error sample: {s}")),
+        );
+        probes.push(pass.probe);
+        if save {
+            match_ranking::drop_tasks(&pool).await?;
+            let pass = load.pass(spec.name, "one session", 1, one).await?;
+            failures.extend(pass.errors());
+            probes.push(pass.probe);
+        }
     }
     failures
         .extend(match_ranking::check_states(&pool, &keys, key.expose(), &dataset, false).await?);
     Ok(Report {
         scenario: options.scenario.clone(),
-        runner,
+        runner: load.runner,
         seed: options.seed,
         sessions: options.sessions,
         operations: options.operations,
@@ -236,9 +272,110 @@ async fn measure_ranking(
         heap_fetches: Vec::new(),
         cpu: cpu.ok_or("no phase ran")?,
         slowest_statement: None,
+        probes,
         passed: failures.is_empty(),
         failures,
     })
+}
+
+/// What every pass of the ranking scenario runs with.
+struct RankingLoad<'a> {
+    settings: &'a ApiSettings<'a>,
+    connect_options: &'a PgConnectOptions,
+    dataset: &'a match_ranking::Dataset,
+    base: &'a str,
+    key: &'a str,
+    runner: Runner,
+}
+
+/// One operation run on its own API process.
+struct Pass {
+    probe: Probe,
+    tally: Tally,
+    requests: Vec<RequestLine>,
+    cpu: Vec<CpuTime>,
+    took: f64,
+}
+
+impl Pass {
+    fn errors(&self) -> Vec<String> {
+        let count: u64 = self.tally.errors.values().sum();
+        (count > 0)
+            .then(|| {
+                format!(
+                    "{} ({}) had {count} errors: {:?}",
+                    self.probe.operation, self.probe.pass, self.tally.samples
+                )
+            })
+            .into_iter()
+            .collect()
+    }
+}
+
+impl RankingLoad<'_> {
+    /// A pass with one session also logs each statement, for its time; a loaded pass runs the
+    /// API as it ships.
+    async fn pass(
+        &self,
+        operation: &'static str,
+        name: &'static str,
+        sessions: usize,
+        operations: u64,
+    ) -> Result<Pass, String> {
+        let mut env = self.settings.env.to_vec();
+        if name != "loaded" {
+            env.push(("RUST_LOG", "info,sqlx::query=debug"));
+        }
+        let settings = ApiSettings {
+            env: &env,
+            ..*self.settings
+        };
+        let mut api = ApiProcess::start(&settings, Duration::from_secs(300))?;
+        api.statements.lock().expect("the statements").clear();
+        let sampler = Sampler::start(self.connect_options).await?;
+        let before = Snapshot::take(api.pid());
+        let started = Instant::now();
+        let tally = match_ranking::drive(
+            self.dataset,
+            self.base,
+            self.key,
+            operation,
+            sessions,
+            operations,
+        )
+        .await?;
+        let took = started.elapsed().as_secs_f64();
+        let cpu = Snapshot::take(api.pid()).since(&before, took, self.runner.cpus);
+        let (waits, looked) = sampler.stop().await?;
+        let requests = api.stop();
+        let mut latencies: Vec<u64> = requests.iter().map(|line| line.latency_us).collect();
+        latencies.sort_unstable();
+        let (backend_ms, top_waits) = waits.per_request(looked, operations);
+        let mut probe = Probe {
+            operation: operation.to_owned(),
+            pass: name,
+            sessions,
+            requests: operations,
+            p50_us: percentile(&latencies, 50),
+            p95_us: percentile(&latencies, 95),
+            api_cpu_ms: None,
+            postgres_cpu_ms: None,
+            load_cpu_ms: None,
+            cpu_share_percent: 0.0,
+            backend_ms,
+            top_waits,
+            statements: Vec::new(),
+        };
+        probe.set_cpu(&cpu);
+        probe.set_statements(&api.statements.lock().expect("the statements"));
+        Ok(Pass {
+            probe,
+            tally,
+            requests,
+            cpu,
+            took,
+        })
+    }
 }
 
 async fn measure(
@@ -323,6 +460,7 @@ async fn measure(
         heap_fetches: heap,
         cpu,
         slowest_statement: None,
+        probes: Vec::new(),
         passed: failures.is_empty(),
         failures,
     })
@@ -418,6 +556,7 @@ async fn measure_analytics(
         heap_fetches: Vec::new(),
         cpu: Vec::new(),
         slowest_statement,
+        probes: Vec::new(),
         passed: failures.is_empty(),
         failures,
     })

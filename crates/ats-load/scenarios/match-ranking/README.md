@@ -22,6 +22,16 @@ job. The run compares every stored ranking state of both jobs with the full rule
 the save phase, while the scores are current, and again after the load. It fails on a difference,
 and when the first comparison finds a job with no scored row.
 
+## Where the time goes
+
+Each operation also runs with one session (50 requests, the API logging its statements), and each
+read once more with one session after the criterion is renamed in SQL, as right after a criteria
+edit. The background tasks that the saves leave are dropped before the save runs with one session.
+For each pass the report gives the CPU of each process per request, the time the database's
+backends spent running and waiting (`pg_stat_activity`, looked at every 20 ms), and the time of
+each statement. The pass with all the sessions is the one the budgets judge; the looks at the
+backends run beside it.
+
 ## Run
 
 ```sh

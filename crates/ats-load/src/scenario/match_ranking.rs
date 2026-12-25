@@ -42,6 +42,51 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 /// A cursor for every this many scored rows, and every this many applications.
 const CURSOR_EVERY: i64 = 2_000;
 
+/// The requests of a pass with one session.
+pub const ONE_SESSION_REQUESTS: u64 = 50;
+
+/// Changes the name of the criterion of both jobs, or changes it back: every stored score is
+/// stale while the name differs, as right after a criteria edit.
+pub async fn rename_criterion(
+    pool: &PgPool,
+    scope_job: &Dataset,
+    name: &str,
+) -> Result<(), String> {
+    let mut connection = pool.acquire().await.map_err(|error| error.to_string())?;
+    sqlx::query("SELECT set_config('talvoro.system_access', 'on', false)")
+        .execute(&mut *connection)
+        .await
+        .map_err(|error| error.to_string())?;
+    let changed = sqlx::query(
+        "UPDATE jobs SET requirements_json =
+             jsonb_set(requirements_json, '{criteria,0,name}', to_jsonb($2::text))
+         WHERE id = ANY($1)",
+    )
+    .bind(vec![scope_job.job, scope_job.scored_job])
+    .bind(name)
+    .execute(&mut *connection)
+    .await
+    .map_err(|error| error.to_string())?
+    .rows_affected();
+    sqlx::query("SELECT set_config('talvoro.system_access', 'off', false)")
+        .execute(&mut *connection)
+        .await
+        .map_err(|error| error.to_string())?;
+    if changed != 2 {
+        return Err(format!("the criteria edit changed {changed} jobs, not 2"));
+    }
+    Ok(())
+}
+
+/// Drops the background tasks that the saves of a phase left, so the next pass does not run them.
+pub async fn drop_tasks(pool: &PgPool) -> Result<(), String> {
+    sqlx::query("DELETE FROM underway.task WHERE state IN ('pending', 'in_progress')")
+        .execute(pool)
+        .await
+        .map_err(|error| format!("cannot drop the background tasks: {error}"))?;
+    Ok(())
+}
+
 /// In the order they run.
 pub const OPERATIONS: [OperationSpec; 8] = [
     OperationSpec {

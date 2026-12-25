@@ -102,6 +102,8 @@ pub struct Report {
     pub heap_fetches: Vec<HeapFetches>,
     pub cpu: Vec<CpuTime>,
     pub slowest_statement: Option<SlowestStatement>,
+    /// Where the time of each operation goes, when the scenario measures it.
+    pub probes: Vec<crate::probe::Probe>,
     pub failures: Vec<String>,
     pub passed: bool,
 }
@@ -270,6 +272,7 @@ impl Report {
                 );
             }
         }
+        out.push_str(&crate::probe::markdown(&self.probes));
         if !self.failures.is_empty() {
             let _ = writeln!(out, "\nFailures:");
             for failure in &self.failures {
