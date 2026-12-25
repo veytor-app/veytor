@@ -415,6 +415,7 @@ async fn every_started_job_is_supervised_with_its_scheduler() {
         digest_keys: testing::digest_keys(),
         lock_timeout: WAIT,
         monotonic: Arc::new(std::time::Instant::now),
+        clock: fixture.clock.clone(),
     });
     settings.resumes = Some(ResumeSettings {
         gateway: fake_gateway(Arc::new(FakeProvider::new()), fixture.clock.clone())
