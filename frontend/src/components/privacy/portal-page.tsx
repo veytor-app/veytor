@@ -64,6 +64,7 @@ export function PortalPage() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const sessionChanged = notice === "session-changed";
+  const [visit, setVisit] = useState(0);
   if (sessionChanged) {
     return (
       <AuthCard
@@ -96,10 +97,11 @@ export function PortalPage() {
 
   // A query reset clears its fetch count. Mount a fresh observer after the warning
   // so the replacement overview must pass its own post-mount freshness check.
-  return <PortalOverview notice={notice} />;
+  // Leaving an erasure's result does the same, on the same route.
+  return <PortalOverview key={visit} notice={notice} onLeaveErasure={() => setVisit((count) => count + 1)} />;
 }
 
-function PortalOverview({ notice }: { notice?: PortalRequestReason }) {
+function PortalOverview({ notice, onLeaveErasure }: { notice?: PortalRequestReason; onLeaveErasure: () => void }) {
   const { organizationSlug } = useParams({ from: "/privacy/$organizationSlug/" });
   const { t } = useTranslation();
   const [erased, setErased] = useState<Erased | null>(null);
@@ -114,6 +116,10 @@ function PortalOverview({ notice }: { notice?: PortalRequestReason }) {
   if ((me.isError || me.current) && wasSignedOut !== signedOut) setWasSignedOut(signedOut);
   const erasure = useErasureConfirmation(organizationSlug, me.current?.session_reference, setErased);
   const overviewGone = signedOut || (wasSignedOut && !me.isError && !me.current);
+  const leaveErasure = () => {
+    erasure.clear();
+    onLeaveErasure();
+  };
   if (erased)
     return <ErasureReceiptView erased={erased} organizationSlug={organizationSlug} onBack={() => setErased(null)} />;
 
@@ -125,12 +131,12 @@ function PortalOverview({ notice }: { notice?: PortalRequestReason }) {
         organizationSlug={organizationSlug}
         requestId={erasure.accepted.receipt.request_id}
         known={{ executeAfter: erasure.accepted.receipt.execute_after ?? null }}
-        onLeave={erasure.clear}
+        onLeave={leaveErasure}
       />
     );
   }
   if (erasure.ended || (erasure.lost && overviewGone)) {
-    return <ErasureUnknownView organizationSlug={organizationSlug} onLeave={erasure.clear} />;
+    return <ErasureUnknownView organizationSlug={organizationSlug} onLeave={leaveErasure} />;
   }
   if (erasure.action.isPending && overviewGone) {
     return <ErasureWaitingView />;
