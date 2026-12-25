@@ -34,7 +34,9 @@ async function redactCreatedKeys(page: Page): Promise<void> {
 
 /** The API URLs this journey makes the page call. */
 function apiRequests(app: AppDriver): string[] {
-  return app.monitor.apiRequests().filter((url) => /\/(v1\/me\/mcp-keys|v1\/me\/gate-proposals|mcp)(\/[0-9a-f-]{36})?$/.test(url));
+  return app.monitor
+    .apiRequests()
+    .filter((url) => /\/(v1\/me\/mcp-keys|v1\/me\/gate-proposals|mcp)(\/[0-9a-f-]{36})?$/.test(url));
 }
 
 async function runTool(app: AppDriver, confirm: boolean): Promise<void> {
@@ -353,6 +355,51 @@ test("a proposed job approval waits for the person, who confirms or cancels it",
         page.getByTestId("mcp-decision-notice").filter({ hasText: app.t("settings.mcp.decisions.refusals.stale") }),
       ).toBeVisible();
       await section.screenshot({ path: testInfo.outputPath("decisions-stale.png") });
+    });
+
+    // Expiry, a second page and a failed read cannot be made on demand against the real API.
+    await test.step("a second page is offered, and an expiry on screen stays said", async () => {
+      const proposal = (id: string, expiresIn: number) => ({
+        id,
+        gate: "job_approval",
+        subject_id: confirmed.id,
+        business_unit_id: unit,
+        decision: "reject",
+        comment: null,
+        via_key_prefix: "tlv_abc123",
+        expires_at: new Date(Date.now() + expiresIn).toISOString(),
+        status: "pending",
+      });
+      const expiring = proposal(randomUUID(), 4_000);
+      const later = proposal(randomUUID(), 3_600_000);
+      let expired = false;
+      await page.route(/\/v1\/me\/gate-proposals(\?.*)?$/, async (route) => {
+        const second = route.request().url().includes("cursor=next");
+        expired ||= Date.now() >= Date.parse(expiring.expires_at);
+        await route.fulfill({
+          json: second
+            ? { items: [later], next_cursor: null }
+            : { items: expired ? [] : [expiring], next_cursor: "next" },
+        });
+      });
+      await page.reload();
+      await page.getByTestId("mcp-decisions-more").click();
+      await expect(rows).toHaveCount(2);
+      await expect(rows.first().getByTestId("mcp-decision-key")).toHaveText("tlv_abc123");
+      await expect(page.getByTestId("mcp-decision-notice")).toHaveText(
+        app.t("settings.mcp.decisions.refusals.expired"),
+      );
+      await expect(rows).toHaveCount(1);
+    });
+
+    await test.step("a list that cannot be read offers to retry", async () => {
+      await page.unrouteAll({ behavior: "wait" });
+      const url = new URL("v1/me/gate-proposals", app.monitor.apiBase).toString();
+      app.monitor.expectErrorResponse({ url, status: 403 });
+      await page.route(url, (route) => route.fulfill({ status: 403, json: { status: 403 } }), { times: 1 });
+      await page.reload();
+      await page.getByTestId("mcp-decisions-error").getByRole("button").click();
+      await expect(page.getByTestId("mcp-decisions-empty")).toBeVisible();
     });
   } finally {
     await owner.dispose();
