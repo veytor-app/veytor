@@ -11,7 +11,9 @@ import { useTranslation } from "react-i18next";
 import { FieldShell } from "@/components/forms/field-shell";
 import { USER_CONTENT } from "@/components/jobs/user-content";
 import { RemoveConfigurationDialog } from "@/components/settings/remove-configuration-dialog";
+import { SaveNoticeMessage } from "@/components/settings/save-notice";
 import { useErrorText, useFormatDateTime } from "@/components/settings/settings-fields";
+import { useVersionedForm } from "@/components/settings/use-versioned-form";
 import { PageHeader } from "@/components/shell/page-header";
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { Badge } from "@/components/ui/badge";
@@ -22,6 +24,7 @@ import { isApiError } from "@/lib/api-client";
 import { FORBIDDEN_TYPE } from "@/lib/business-units";
 import {
   ENCRYPTION_NOT_CONFIGURED_TYPE,
+  endpointChanges,
   formValuesOf,
   type KeyRule,
   keyRule,
@@ -36,8 +39,10 @@ import {
   putBody,
   saveLlmCredentials,
 } from "@/lib/llm-credentials";
+import { assertOnline, isNotSent } from "@/lib/not-sent";
 import { FALLBACK_FIELD_ERROR_KEY, fieldErrorKey, serverFieldErrors } from "@/lib/server-errors";
 import { settingsSave, submission } from "@/lib/settings-save";
+import { isOutdatedSave, isSaveOutcomeUnknown } from "@/lib/versioned-save";
 
 import { aiSettingsSchema } from "./ai-settings-schema";
 
@@ -61,7 +66,7 @@ export function AiSettingsPage() {
     <div data-testid="page-settings-ai" className="flex flex-col">
       <PageHeader title={t("nav.settingsAi")} description={t("settings.ai.description")} />
       {credentials.isPending ? <QueryLoading testId="ai-settings-loading" label={t("settings.ai.loading")} /> : null}
-      {credentials.isError ? (
+      {credentials.isError && credentials.data === undefined ? (
         <QueryError
           error={credentials.error}
           testId="ai-settings-error"
@@ -70,7 +75,7 @@ export function AiSettingsPage() {
           onRetry={() => void credentials.refetch()}
         />
       ) : null}
-      {credentials.isSuccess ? (
+      {credentials.data !== undefined ? (
         <div className="flex max-w-3xl flex-col gap-6">
           <StatusCard stored={credentials.data} outcome={outcome} />
           <AiSettingsForm stored={credentials.data} onOutcome={setOutcome} />
@@ -146,6 +151,18 @@ function StatusCard({ stored, outcome }: { stored: LlmCredentials | null; outcom
   );
 }
 
+function sameKeyEndpoint(mine: LlmCredentialsFormValues, theirs: LlmCredentialsFormValues): boolean {
+  return !endpointChanges(mine, theirs);
+}
+
+/** The second line of a notice, when a key was typed. */
+const SECRET_LINE = {
+  changed: "keyCleared",
+  changedUnread: "keyCleared",
+  unconfirmed: "keyUnchecked",
+  unconfirmedUnread: "keyUnchecked",
+} as const;
+
 /** The key field's hint for the current rule. */
 function keyHintKey(rule: KeyRule): ParseKeys {
   if (rule.kind === "required") {
@@ -181,6 +198,15 @@ function AiSettingsForm({
   const provider = form.watch("provider");
   const baseUrl = form.watch("base_url");
   const rule = keyRule(stored, { provider, base_url: baseUrl });
+  const versioned = useVersionedForm({
+    form,
+    stored,
+    query: llmCredentialsQueryOptions(),
+    valuesOf: formValuesOf,
+    secret: "api_key",
+    sameEndpoint: sameKeyEndpoint,
+  });
+  const { notice } = versioned;
   const keyRequired = rule.kind === "required";
 
   // A "key required" message goes away once the key is optional again (the endpoint is back).
@@ -191,13 +217,20 @@ function AiSettingsForm({
   }, [keyRequired, form]);
 
   const mutation = useMutation({
-    ...settingsSave((values: LlmCredentialsFormValues) => saveLlmCredentials(queryClient, putBody(values))),
+    ...settingsSave(
+      async ({ values, expected_version }: { values: LlmCredentialsFormValues; expected_version: string | null }) => {
+        assertOnline();
+        return saveLlmCredentials(queryClient, { ...putBody(values), expected_version });
+      },
+    ),
     onSuccess: (saved) => {
       // The typed key is dropped at once; the field never shows a stored key.
-      form.reset(formValuesOf(saved));
+      versioned.adopt(saved);
       onOutcome("saved");
     },
-    onError: (error) => {
+    // The button stays busy until the configuration was read again.
+    onError: async (error) => {
+      await versioned.recover(error);
       if (!isApiError(error)) {
         return;
       }
@@ -218,6 +251,12 @@ function AiSettingsForm({
       return null;
     }
     const error = mutation.error;
+    if (isNotSent(error)) {
+      return t("errors.notSent");
+    }
+    if (isOutdatedSave(error) || isSaveOutcomeUnknown(error)) {
+      return null;
+    }
     if (!isApiError(error)) {
       return t("settings.ai.errors.failed");
     }
@@ -238,18 +277,20 @@ function AiSettingsForm({
 
   const onSubmit = form.handleSubmit((values) => {
     onOutcome(null);
+    versioned.clearNotice();
     if (rule.kind === "required" && values.api_key.trim() === "") {
       form.setError("api_key", { type: "required", message: KEY_REQUIRED_KEY });
       form.setFocus("api_key");
       return;
     }
-    mutation.mutate(submission(values));
+    mutation.mutate(submission({ values, expected_version: versioned.expectedVersion() }));
   });
 
   const onRemoved = () => {
     setRemoving(false);
     mutation.reset();
-    form.reset(formValuesOf(null));
+    versioned.clearNotice();
+    versioned.adopt(null);
     onOutcome("removed");
   };
 
@@ -375,6 +416,17 @@ function AiSettingsForm({
             />
           )}
         </FieldShell>
+
+        {notice ? (
+          <SaveNoticeMessage
+            testId="ai-settings-save-notice"
+            kind={notice.kind}
+            lines={[
+              t(`settings.ai.notice.${notice.kind}`),
+              ...(notice.secretTyped ? [t(`settings.ai.notice.${SECRET_LINE[notice.kind]}`)] : []),
+            ]}
+          />
+        ) : null}
 
         {generalError ? (
           <p

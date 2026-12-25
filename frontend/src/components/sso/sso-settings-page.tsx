@@ -11,7 +11,9 @@ import { useTranslation } from "react-i18next";
 import { FieldShell } from "@/components/forms/field-shell";
 import { USER_CONTENT } from "@/components/jobs/user-content";
 import { RemoveConfigurationDialog } from "@/components/settings/remove-configuration-dialog";
+import { SaveNoticeMessage } from "@/components/settings/save-notice";
 import { useErrorText, useFormatDateTime } from "@/components/settings/settings-fields";
+import { useVersionedForm } from "@/components/settings/use-versioned-form";
 import { PageHeader } from "@/components/shell/page-header";
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { Badge } from "@/components/ui/badge";
@@ -24,6 +26,7 @@ import { isApiError } from "@/lib/api-client";
 import { FORBIDDEN_TYPE } from "@/lib/business-units";
 import { hasEnterpriseModule } from "@/lib/license";
 import { ENCRYPTION_NOT_CONFIGURED_TYPE } from "@/lib/llm-credentials";
+import { assertOnline, isNotSent } from "@/lib/not-sent";
 import { FALLBACK_FIELD_ERROR_KEY, fieldErrorKey, serverFieldErrors } from "@/lib/server-errors";
 import { settingsSave, submission } from "@/lib/settings-save";
 import {
@@ -42,6 +45,7 @@ import {
   secretRule,
   ssoConfigurationQueryOptions,
 } from "@/lib/sso";
+import { isOutdatedSave, isSaveOutcomeUnknown } from "@/lib/versioned-save";
 
 import { ssoSettingsSchema } from "./sso-settings-schema";
 
@@ -95,7 +99,7 @@ function SsoConfigurationPanel() {
   return (
     <>
       {configuration.isPending ? <QueryLoading testId="sso-loading" label={t("settings.sso.loading")} /> : null}
-      {configuration.isError ? (
+      {configuration.isError && configuration.data === undefined ? (
         <QueryError
           error={configuration.error}
           testId="sso-error"
@@ -104,7 +108,7 @@ function SsoConfigurationPanel() {
           onRetry={() => void configuration.refetch()}
         />
       ) : null}
-      {configuration.isSuccess ? (
+      {configuration.data !== undefined ? (
         <div className="flex max-w-3xl flex-col gap-6">
           <StatusCard stored={configuration.data} outcome={outcome} />
           <SsoSettingsForm stored={configuration.data} onOutcome={setOutcome} />
@@ -187,6 +191,18 @@ function StatusCard({ stored, outcome }: { stored: SsoConfiguration | null; outc
   );
 }
 
+function sameProviderClient(mine: SsoFormValues, theirs: SsoFormValues): boolean {
+  return mine.issuer.trim() === theirs.issuer && mine.client_id === theirs.client_id;
+}
+
+/** The second line of a notice, when a secret was typed. */
+const SECRET_LINE = {
+  changed: "secretCleared",
+  changedUnread: "secretCleared",
+  unconfirmed: "secretUnchecked",
+  unconfirmedUnread: "secretUnchecked",
+} as const;
+
 /** The `/allowed_email_domains/<index>` items of a validation answer: which entries the API refused. */
 function refusedDomainIndexes(error: unknown): number[] {
   if (!isApiError(error)) {
@@ -266,6 +282,16 @@ function SsoSettingsForm({
   const enabled = form.watch("enabled");
   const rule = secretRule(stored, { issuer, client_id: clientId });
   const secretRequired = rule.kind === "required";
+  const versioned = useVersionedForm({
+    form,
+    stored,
+    query: ssoConfigurationQueryOptions(),
+    valuesOf: formValuesOf,
+    secret: "client_secret",
+    sameEndpoint: sameProviderClient,
+    openOutsideForm: draft.trim() !== "",
+  });
+  const { notice } = versioned;
 
   // A "secret required" message goes away once the secret is optional again.
   useEffect(() => {
@@ -275,15 +301,22 @@ function SsoSettingsForm({
   }, [secretRequired, form]);
 
   const mutation = useMutation({
-    ...settingsSave((values: SsoFormValues) => saveSsoConfiguration(queryClient, putBody(values))),
+    ...settingsSave(
+      async ({ values, expected_version }: { values: SsoFormValues; expected_version: string | null }) => {
+        assertOnline();
+        return saveSsoConfiguration(queryClient, { ...putBody(values), expected_version });
+      },
+    ),
     onMutate: () => [...form.getValues("allowed_email_domains")],
     onSuccess: (saved) => {
       // The typed secret is dropped at once; the field never shows a stored secret.
-      form.reset(formValuesOf(saved));
+      versioned.adopt(saved);
       setRefusedDomains([]);
       onOutcome("saved");
     },
-    onError: (error, _input, domains) => {
+    // The button stays busy until the configuration was read again.
+    onError: async (error, _input, domains) => {
+      await versioned.recover(error);
       if (!isApiError(error)) {
         return;
       }
@@ -305,6 +338,12 @@ function SsoSettingsForm({
       return null;
     }
     const error = mutation.error;
+    if (isNotSent(error)) {
+      return t("errors.notSent");
+    }
+    if (isOutdatedSave(error) || isSaveOutcomeUnknown(error)) {
+      return null;
+    }
     if (!isApiError(error)) {
       return t("settings.sso.errors.failed");
     }
@@ -356,12 +395,13 @@ function SsoSettingsForm({
 
   const submit = form.handleSubmit((values) => {
     onOutcome(null);
+    versioned.clearNotice();
     if (rule.kind === "required" && values.client_secret === "") {
       form.setError("client_secret", { type: "required", message: SECRET_REQUIRED_KEY });
       form.setFocus("client_secret");
       return;
     }
-    mutation.mutate(submission(values));
+    mutation.mutate(submission({ values, expected_version: versioned.expectedVersion() }));
   });
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
@@ -375,7 +415,8 @@ function SsoSettingsForm({
   const onRemoved = () => {
     setRemoving(false);
     mutation.reset();
-    form.reset(formValuesOf(null));
+    versioned.clearNotice();
+    versioned.adopt(null);
     setDraft("");
     setRefusedDomains([]);
     onOutcome("removed");
@@ -563,6 +604,17 @@ function SsoSettingsForm({
             </p>
           </div>
         </div>
+
+        {notice ? (
+          <SaveNoticeMessage
+            testId="sso-save-notice"
+            kind={notice.kind}
+            lines={[
+              t(`settings.sso.notice.${notice.kind}`),
+              ...(notice.secretTyped ? [t(`settings.sso.notice.${SECRET_LINE[notice.kind]}`)] : []),
+            ]}
+          />
+        ) : null}
 
         {generalError ? (
           <p

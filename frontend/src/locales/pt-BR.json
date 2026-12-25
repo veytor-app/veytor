@@ -2287,6 +2287,14 @@
         "failed": "Não deu certo. Tente novamente em instantes.",
         "forbidden": "O seu papel não permite esta alteração.",
         "encryptionNotConfigured": "Este servidor ainda não pode armazenar chaves de API: o administrador precisa configurar a criptografia de segredos primeiro. Nada foi salvo."
+      },
+      "notice": {
+        "changed": "A configuração foi alterada nesse meio-tempo, por isso nada foi salvo. Os campos que você não alterou agora mostram o que está armazenado. Confira e salve novamente.",
+        "changedUnread": "A configuração foi alterada nesse meio-tempo, por isso nada foi salvo. Não foi possível lê-la novamente: tente salvar mais uma vez.",
+        "unconfirmed": "Não foi possível confirmar se a configuração foi salva. O formulário agora mostra o que está armazenado.",
+        "unconfirmedUnread": "Não foi possível confirmar se a configuração foi salva nem ler o que está armazenado agora. Recarregue a página para conferir.",
+        "keyCleared": "A chave de API digitada foi apagada, para que não seja enviada a um endereço para o qual você não a informou. Digite-a novamente se ainda for necessária.",
+        "keyUnchecked": "Não é possível conferir uma chave armazenada. Se você informou uma nova, digite-a novamente e salve."
       }
     },
     "privacy": {
@@ -2372,6 +2380,14 @@
         "failed": "Não funcionou. Tente novamente em instantes.",
         "forbidden": "Só um proprietário pode alterar o login único.",
         "encryptionNotConfigured": "Este servidor ainda não consegue guardar segredos: o administrador precisa configurar a criptografia de segredos antes. Nada foi salvo."
+      },
+      "notice": {
+        "changed": "A configuração foi alterada nesse meio-tempo, por isso nada foi salvo. Os campos que você não alterou agora mostram o que está armazenado. Confira e salve novamente.",
+        "changedUnread": "A configuração foi alterada nesse meio-tempo, por isso nada foi salvo. Não foi possível lê-la novamente: tente salvar mais uma vez.",
+        "unconfirmed": "Não foi possível confirmar se a configuração foi salva. O formulário agora mostra o que está armazenado.",
+        "unconfirmedUnread": "Não foi possível confirmar se a configuração foi salva nem ler o que está armazenado agora. Recarregue a página para conferir.",
+        "secretCleared": "O segredo do cliente digitado foi apagado, para que não seja enviado a um provedor para o qual você não o informou. Digite-o novamente se ainda for necessário.",
+        "secretUnchecked": "Não é possível conferir um segredo armazenado. Se você informou um novo, digite-o novamente e salve."
       }
     },
     "license": {

@@ -68,7 +68,7 @@ export class OwnerApi {
   }
 
   /** A write as a second person: another session than the browser's. */
-  async write<T>(method: "post" | "patch" | "delete", path: string, data?: unknown): Promise<T> {
+  async write<T>(method: "post" | "put" | "patch" | "delete", path: string, data?: unknown): Promise<T> {
     const response = await this.context[method](path, data === undefined ? {} : { data });
     expect(response.ok(), `${method.toUpperCase()} ${path} answered ${response.status()}`).toBe(true);
     const text = await response.text();
