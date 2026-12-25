@@ -47,6 +47,8 @@ pub fn extensions_with_keys(
             license.clone(),
         ))),
         code_channel: Arc::new(ats_core::identity::UnavailableCodeChannel),
+        // The Enterprise launch comes with the onboarding checklists (offers spec S3).
+        onboarding: Arc::new(ats_core::extensions::onboarding::CommunityOnboarding),
         license,
     })
 }

@@ -473,6 +473,21 @@ fn pipeline_plans(
             None,
             UnitPermission::ApplicationsRead,
         ),
+        ("get", "/v1/business-units/{business_unit_id}/applications/{application_id}/fit") => (
+            "GET",
+            format!("/applications/{application}/fit"),
+            None,
+            UnitPermission::ApplicationsRead,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/fit/evaluate",
+        ) => (
+            "POST",
+            format!("/applications/{application}/fit/evaluate"),
+            None,
+            UnitPermission::ApplicationsManage,
+        ),
         ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/referral-links") => (
             "POST",
             format!("/jobs/{job}/referral-links"),
@@ -1624,6 +1639,19 @@ fn plans(
         ("get", "/v1/offers/current") => {
             vec![Plan::own("GET", "/v1/offers/current", None)]
         }
+        ("post", "/v1/offers/current/accept") => vec![Plan::own(
+            "POST",
+            "/v1/offers/current/accept",
+            Some(json!({
+                "signature_name": "Nobody", "letter_sha256": "x", "disclosure_version": 1,
+                "disclosure_sha256": "x", "agree_to_electronic_signature": true,
+            })),
+        )],
+        ("post", "/v1/offers/current/decline") => vec![Plan::own(
+            "POST",
+            "/v1/offers/current/decline",
+            Some(json!({ "reason": "other" })),
+        )],
         // A staff session is not a portal session: `401`, whatever the IDs.
         ("get", "/v1/portal/me") => vec![Plan::own("GET", "/v1/portal/me", None)],
         ("put", "/v1/portal/consents/{purpose}") => vec![Plan::own(
@@ -2455,6 +2483,8 @@ fn key_open(method: &str, path: &str) -> bool {
             | ("post", "/v1/compliance-exports")
             // Its link token names the only offer it reads: the offer tests cover a foreign one.
             | ("get", "/v1/offers/current")
+            | ("post", "/v1/offers/current/accept")
+            | ("post", "/v1/offers/current/decline")
     )
 }
 

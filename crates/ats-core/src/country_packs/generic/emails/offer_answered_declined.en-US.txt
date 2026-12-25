@@ -1,0 +1,5 @@
+An offer was declined
+---
+{candidate_name} declined the offer for the position of {job_title}. Reason code: {reason}
+
+{link}

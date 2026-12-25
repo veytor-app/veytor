@@ -146,6 +146,12 @@ async fn the_board_and_column_page_keep_timestamp_ties_and_scope_the_cursor() {
         column["items"][1]["scorecards"],
         json!({"requested": 0, "submitted": 0})
     );
+    // No provider and no consent: the card says why it has no score.
+    assert_eq!(
+        column["items"][0]["fit"],
+        json!({"status": "not_scored", "score": null, "score_100": null, "tier": null,
+               "reason": "no_consent"})
+    );
     let cursor = column["next_cursor"].as_str().unwrap();
 
     let read_page = |stage: &str, cursor: &str| {
@@ -1029,6 +1035,11 @@ async fn live_board_candidate_edits_and_all_three_erasure_paths_invalidate_the_c
             .call("PATCH", &uri, Some(json!({"full_name":"Updated Canary"})))
             .await;
         assert_eq!(edited.status, 200, "{}", edited.text);
+        // The phone decides which resumes count for the card, so it is announced too.
+        let phoned = board
+            .call("PATCH", &uri, Some(json!({"phone":"+5511912345678"})))
+            .await;
+        assert_eq!(phoned.status, 200, "{}", phoned.text);
         let read = format!("{}/pipeline", board.job_path());
         let before = board.call("GET", &read, None).await.json();
         assert_eq!(
@@ -1104,6 +1115,7 @@ async fn live_board_candidate_edits_and_all_three_erasure_paths_invalidate_the_c
                         ids.clone(),
                     ),
                     ("candidates_changed", json!([]), ids.clone()),
+                    ("candidates_changed", json!([]), ids.clone()),
                     ("candidates_changed", json!([]), ids),
                 ],
             )
@@ -1124,7 +1136,7 @@ async fn live_board_candidate_edits_and_all_three_erasure_paths_invalidate_the_c
             .iter()
             .filter(|e| e.kind == EventKind::CandidatesChanged)
             .collect();
-        assert_eq!(changes.len(), 2, "{path}");
+        assert_eq!(changes.len(), 3, "{path}");
         for event in changes {
             assert_eq!(json!(event.application_ids), json!([card["id"]]));
             assert!(event.stage_ids.is_empty());

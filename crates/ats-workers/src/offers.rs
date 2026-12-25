@@ -9,9 +9,10 @@ use ats_core::db::DbError;
 use ats_core::offers::delivery::{self, Outcome, Settings};
 use ats_core::queue::{OfferEmailInput, OfferEmailQueue};
 use sqlx::{PgConnection, PgPool};
-use underway::job::JobHandle;
 use underway::task::RetryPolicy;
 use underway::{Job, To};
+
+use crate::supervisor::Supervisor;
 
 /// Queue name of the job that sends one email of an offer.
 pub const EMAIL_JOB: &str = "offers.email";
@@ -63,11 +64,12 @@ impl OfferEmailQueue for OfferEmailProducer {
     }
 }
 
-/// The running job. The step error is logged, so it is fixed text.
-pub(crate) async fn start(
+/// Builds the job and hands it to `supervisor`. The step error is logged, so it is fixed text.
+pub(crate) async fn add(
+    supervisor: &mut Supervisor,
     pool: PgPool,
     settings: Settings,
-) -> Result<JobHandle, crate::WorkerError> {
+) -> Result<(), crate::WorkerError> {
     let worker_pool = pool.clone();
     let settings = Arc::new(settings);
     let job = Job::builder()
@@ -90,5 +92,6 @@ pub(crate) async fn start(
         .pool(pool)
         .build()
         .await?;
-    Ok(job.start())
+    supervisor.add(EMAIL_JOB, &job);
+    Ok(())
 }

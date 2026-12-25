@@ -383,9 +383,290 @@ async fn a_searched_board_joins_the_matches_to_the_applications_once() {
 
     let plan = explain_board(&mut tx, unit, job, &filters).await;
     let nodes = plan_nodes(&plan[0]["Plan"]);
-    // One read for the matches; the stage totals are stored counts.
-    let scans = application_scans(&nodes);
-    assert_eq!(scans.len(), 1, "{plan}");
+    // The matches are read once, from the unique index on the job and the candidate. The stage
+    // totals are stored counts, and each stage reads back only the rows of its page.
+    let (matches, pages): (Vec<_>, Vec<_>) = application_scans(&nodes)
+        .into_iter()
+        .partition(|node| node["Index Name"] == "applications_job_candidate_key");
+    assert_eq!(matches.len(), 1, "{plan}");
+    assert_eq!(matches[0]["Node Type"], "Index Only Scan", "{plan}");
+    assert_eq!(matches[0]["Actual Loops"], 1, "{plan}");
+    for page in pages {
+        assert!(page["Actual Rows"].as_f64().unwrap() <= 1.0, "{plan}");
+    }
+}
+
+#[tokio::test]
+async fn a_common_term_fills_the_column_page_without_reading_the_whole_match_set() {
+    let database = TestDatabase::create().await;
+    let pool = db::connect(&database.settings()).await.unwrap();
+    db::migrate(&pool).await.unwrap();
+    let (org, unit) = testing::create_organization(&pool, "pipeline-search-common").await;
+    let (job, stage) = seed_volume(&pool, org, unit).await;
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    let filters = SearchFilters {
+        q: Some("candidate".into()),
+        ..SearchFilters::default()
+    };
+
+    let plan = explain_column(&mut tx, unit, job, stage, None, &filters).await;
+    let nodes = plan_nodes(&plan[0]["Plan"]);
+    let function = nodes
+        .iter()
+        .find(|node| node["Function Name"] == "talvoro_search_candidates")
+        .unwrap();
+    assert_eq!(function["Actual Loops"], 0, "{plan}");
+    assert!(!has_seq_scan_on(&nodes, "applications"), "{plan}");
+    assert!(!has_seq_scan_on(&nodes, "candidates"), "{plan}");
+    let walk = index_node(&nodes, "applications_board_idx").unwrap();
+    assert!(walk["Actual Rows"].as_f64().unwrap() <= 16.0, "{plan}");
+}
+
+/// Adds one application per name to `stage`, `stage_entered_at` one second apart from `first`.
+async fn seed_names(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    job: JobId,
+    stage: Uuid,
+    first: i64,
+    names: &[String],
+) {
+    let ids: Vec<Uuid> = names.iter().map(|_| Uuid::new_v4()).collect();
+    let organization = tx.organization_id().as_uuid();
+    sqlx::query(
+        "WITH input AS (
+             SELECT * FROM unnest($5::uuid[], $6::text[]) WITH ORDINALITY AS i(id, name, n)
+         ), people AS (
+             INSERT INTO candidates (id, organization_id, business_unit_id, full_name, email,
+                                     created_by, last_activity_at, retention_until, created_at)
+             SELECT id, $1, $2, name, id || '@example.test',
+                    jsonb_build_object('kind', 'user', 'id', $1::uuid), now(), now(), now()
+             FROM input
+             RETURNING id, created_by
+         )
+         INSERT INTO applications (id, organization_id, business_unit_id, job_id, candidate_id,
+                                   current_stage_id, stage_entered_at, source, created_by,
+                                   created_at, updated_at)
+         SELECT i.id, $1, $2, $3, i.id, $4, to_timestamp(($7 + i.n)::float8), 'staff',
+                p.created_by, now(), now()
+         FROM input i JOIN people p USING (id)",
+    )
+    .bind(organization)
+    .bind(unit.as_uuid())
+    .bind(job.as_uuid())
+    .bind(stage)
+    .bind(ids)
+    .bind(names.to_vec())
+    .bind(first)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+}
+
+/// Every page of a searched column, as application IDs.
+async fn all_pages(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    job: JobId,
+    stage: Uuid,
+    limit: u16,
+    filters: &SearchFilters,
+) -> Vec<Uuid> {
+    let mut found = Vec::new();
+    let mut cursor = None;
+    loop {
+        let Searched::Found(Some(mut cards)) =
+            column_page_filtered(tx, unit, job, stage, cursor, limit + 1, filters)
+                .await
+                .unwrap()
+        else {
+            panic!("the column exists and the term is usable");
+        };
+        let more = cards.len() > usize::from(limit);
+        cards.truncate(usize::from(limit));
+        found.extend(cards.iter().map(|card| card.id));
+        if !more {
+            return found;
+        }
+        cursor = Cursor::decode(&cards.last().unwrap().cursor());
+    }
+}
+
+/// The matches of a stage as the statements that the stored key replaces found them: the key is
+/// folded again from the name and the email.
+async fn replaced_matches(tx: &mut TenantTx, stage: Uuid, filters: &SearchFilters) -> Vec<Uuid> {
+    sqlx::query_scalar(
+        "SELECT a.id FROM applications a
+         JOIN candidates c ON c.id = a.candidate_id
+         WHERE a.current_stage_id = $1
+           AND ($3::bigint IS NULL OR a.stage_entered_at >= to_timestamp($3::bigint / 1000000))
+           AND ($4::bigint IS NULL OR a.stage_entered_at < to_timestamp($4::bigint / 1000000))
+           AND public.talvoro_candidate_search_key(c.full_name, c.email) LIKE '%' ||
+               replace(replace(replace(public.talvoro_search_fold($2), '\\', '\\\\'),
+                               '%', '\\%'), '_', '\\_') || '%'
+         ORDER BY a.stage_entered_at, a.id",
+    )
+    .bind(stage)
+    .bind(filters.q.clone())
+    .bind(filters.entered_after.map(micros))
+    .bind(filters.entered_before.map(micros))
+    .fetch_all(tx.conn())
+    .await
+    .unwrap()
+}
+
+/// The matches lie on both sides of the 2,000 cards that a column page walks, so one paging run
+/// crosses from a page that the walk fills to pages that the match set answers.
+#[tokio::test]
+async fn pages_are_the_same_on_both_sides_of_the_walk() {
+    let database = TestDatabase::create().await;
+    let pool = db::connect(&database.settings()).await.unwrap();
+    db::migrate(&pool).await.unwrap();
+    let (org, unit) = testing::create_organization(&pool, "pipeline-search-walk").await;
+    let job = JobId::from_uuid(testing::pipeline::insert_job(&pool, org, unit).await);
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    let stage = stages::create(&mut tx, unit, job, "Screening", None, Timestamp::UNIX_EPOCH)
+        .await
+        .unwrap()
+        .id;
+    let names: Vec<String> = (0..4_500)
+        .map(|n| match n {
+            0..6 | 1_998..2_004 | 4_490.. => format!("Jos\u{e9} {n}"),
+            _ => format!("Nobody {n}"),
+        })
+        .collect();
+    seed_names(&mut tx, unit, job, stage, 0, &names).await;
+
+    for term in ["jose", "nobody", "zzz"] {
+        let filters = SearchFilters {
+            q: Some(term.to_owned()),
+            ..SearchFilters::default()
+        };
+        let expected = replaced_matches(&mut tx, stage, &filters).await;
+        let limit = if term == "nobody" { 100 } else { 4 };
+        assert_eq!(
+            all_pages(&mut tx, unit, job, stage, limit, &filters).await,
+            expected,
+            "{term}"
+        );
+    }
+}
+
+#[test]
+fn searched_reads_find_what_the_replaced_statements_found() {
+    use proptest::prelude::*;
+    use proptest::test_runner::{Config, TestRunner};
+
+    const NAMES: [&str; 9] = [
+        "Jos\u{e9} Alvarez",
+        "JOSE\u{301} Lima",
+        "Ana Lima",
+        "100% Remote",
+        "snake_case Person",
+        "Back\\slash Person",
+        "\u{141}ukasz \u{d8}re",
+        "Stra\u{df}e Weiss",
+        "Zoe Nobody",
+    ];
+    const TERMS: [&str; 16] = [
+        "jose",
+        "JOS\u{c9}",
+        "jose\u{301}",
+        "lim",
+        "person",
+        "example",
+        "100% r",
+        "ake_cas",
+        "ack\\s",
+        "lukasz",
+        "strasse",
+        "nobody",
+        "zzz",
+        "ab",
+        "@@@",
+        "e\u{301}e\u{301}",
+    ];
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (_database, pool, org, unit, job, stage) = runtime.block_on(async {
+        let database = TestDatabase::create().await;
+        let pool = db::connect(&database.settings()).await.unwrap();
+        db::migrate(&pool).await.unwrap();
+        let (org, unit) = testing::create_organization(&pool, "pipeline-search-same").await;
+        let job = JobId::from_uuid(testing::pipeline::insert_job(&pool, org, unit).await);
+        let mut tx = testing::tenant_tx(&pool, org).await;
+        let stage = stages::create(&mut tx, unit, job, "Screening", None, Timestamp::UNIX_EPOCH)
+            .await
+            .unwrap()
+            .id;
+        tx.commit().await.unwrap();
+        (database, pool, org, unit, job, stage)
+    });
+
+    let cases = (
+        prop::collection::vec(0..NAMES.len(), 1..=30),
+        1_u16..=6,
+        0..TERMS.len(),
+        prop::option::of(0_i64..20),
+        prop::option::of(0_i64..30),
+    );
+    TestRunner::new(Config::with_cases(60))
+        .run(&cases, |(people, limit, term, after, before)| {
+            runtime.block_on(async {
+                let mut tx = testing::tenant_tx(&pool, org).await;
+                let names: Vec<String> = people
+                    .iter()
+                    .map(|&person| NAMES[person].to_owned())
+                    .collect();
+                seed_names(&mut tx, unit, job, stage, 0, &names).await;
+                let filters = SearchFilters {
+                    q: Some(TERMS[term].to_owned()),
+                    entered_after: after.map(|s| Timestamp::from_second(s).unwrap()),
+                    entered_before: before.map(|s| Timestamp::from_second(s).unwrap()),
+                    scorecards: None,
+                };
+                let board = board_filtered(&mut tx, unit, job, limit + 1, &filters)
+                    .await
+                    .unwrap();
+                // Terms without three letters or digits, the last three, scan nothing.
+                if term >= TERMS.len() - 3 {
+                    prop_assert!(matches!(board, Searched::TermTooShort));
+                    let column =
+                        column_page_filtered(&mut tx, unit, job, stage, None, limit + 1, &filters)
+                            .await
+                            .unwrap();
+                    prop_assert!(matches!(column, Searched::TermTooShort));
+                    return Ok(());
+                }
+                let expected = replaced_matches(&mut tx, stage, &filters).await;
+                prop_assert_eq!(
+                    &all_pages(&mut tx, unit, job, stage, limit, &filters).await,
+                    &expected
+                );
+                let Searched::Found(columns) = board else {
+                    panic!("the term is usable");
+                };
+                let column = columns
+                    .iter()
+                    .find(|column| column.stage.as_ref().is_some_and(|s| s.id == stage))
+                    .unwrap();
+                prop_assert_eq!(
+                    column.matched_count,
+                    Some(i64::try_from(expected.len()).unwrap())
+                );
+                let first: Vec<Uuid> = column.cards.iter().map(|card| card.id).collect();
+                prop_assert_eq!(
+                    &first[..],
+                    &expected[..expected.len().min(usize::from(limit) + 1)]
+                );
+                Ok(())
+            })
+        })
+        .unwrap();
+    runtime.block_on(pool.close());
 }
 
 #[tokio::test]
