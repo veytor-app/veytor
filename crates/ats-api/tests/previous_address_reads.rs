@@ -15,9 +15,10 @@ use ats_core::privacy::audit::Actor;
 use ats_core::privacy::consents::ConsentAction;
 use ats_core::testing;
 use ats_core::testing::ai_feature::{self, ScoreOutcome, ScoringFeature, append_consent};
-use common::portal::{create_candidate, portal_call};
+use axum::http::HeaderValue;
+use common::portal::{create_candidate, portal_call, portal_request};
 use common::team::{Org, assert_problem, org};
-use common::{AuthApp, call};
+use common::{AuthApp, call, send};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -148,7 +149,25 @@ impl World {
         .await;
     }
 
+    /// A new portal session, which proves the phone the candidate holds now.
+    async fn sign_in_by_phone(&self) -> String {
+        let (_, token) = common::portal::insert_phone_portal_session(
+            &self.app.pool,
+            self.org.id,
+            self.org.unit,
+            self.candidate,
+            "session@ats.veytor.test",
+            self.app.clock.now(),
+        )
+        .await;
+        token.cookie_value().to_owned()
+    }
+
     async fn correct_email(&self, email: &str) {
+        self.correct(json!({ "email": email })).await;
+    }
+
+    async fn correct(&self, change: Value) {
         let changed = call(
             &self.app.router,
             "PATCH",
@@ -157,7 +176,7 @@ impl World {
                 self.org.unit, self.candidate
             ),
             &self.org.owner_token,
-            Some(json!({ "email": email })),
+            Some(change),
         )
         .await;
         assert_eq!(changed.status, 200, "{}", changed.text);
@@ -377,6 +396,73 @@ async fn a_portal_request_without_an_entry_is_read_only_under_the_key_that_filed
             assert_eq!(
                 omitted(&export, "privacy_requests"),
                 if holds_the_key { 1 } else { 2 }
+            );
+        }
+    }
+}
+
+fn next_peer() -> String {
+    "203.0.113.7".to_owned()
+}
+
+#[tokio::test]
+async fn a_replay_of_a_withheld_request_answers_not_found() {
+    let w = World::new("previous-replay").await;
+    let session = w.sign_in().await;
+    let key = Uuid::new_v4().to_string();
+    let body = json!({ "kind": "human_review", "message": "MARKER-replay" });
+    let file = async |session: &str| {
+        let mut request = portal_request(
+            "POST",
+            "/v1/portal/requests",
+            Some(session),
+            Some(&body),
+            &next_peer(),
+        );
+        request
+            .headers_mut()
+            .insert("idempotency-key", HeaderValue::from_str(&key).unwrap());
+        send(&w.app.router, request).await
+    };
+    let created = file(&session).await;
+    assert_eq!(created.status, 201, "{}", created.text);
+    let id = created.json()["id"].clone();
+
+    w.correct_email(NEW).await;
+    let replayed = file(&w.sign_in().await).await;
+    assert_problem(&replayed, 404, "not-found");
+    assert!(!replayed.text.contains("MARKER"), "{}", replayed.text);
+
+    w.correct_email(OLD).await;
+    let replayed = file(&w.sign_in().await).await;
+    assert_eq!(replayed.status, 200, "{}", replayed.text);
+    assert_eq!(replayed.json()["id"], id);
+}
+
+#[tokio::test]
+async fn a_request_filed_by_phone_is_read_only_while_that_phone_is_held() {
+    const PHONE: &str = "+5511912345678";
+    const OTHER_PHONE: &str = "+5511987654321";
+    let w = World::new("previous-phone").await;
+    w.correct(json!({ "phone": PHONE })).await;
+    let session = w.sign_in_by_phone().await;
+    let filed = w.answered_request(&session, None, "MARKER-phone").await;
+
+    for (phone, holds_the_key) in [(PHONE, true), (OTHER_PHONE, false), (PHONE, true)] {
+        w.correct(json!({ "phone": phone })).await;
+        // An email session reads it too: the rule is about the keys held, not the session's.
+        for session in [w.sign_in_by_phone().await, w.sign_in().await] {
+            let me = w.get(&session, "/v1/portal/me").await;
+            assert_eq!(me.status, 200, "{}", me.text);
+            assert_eq!(listed(&me.json()["requests"], &filed), holds_the_key);
+            let detail = w
+                .get(&session, &format!("/v1/portal/requests/{filed}"))
+                .await;
+            assert_eq!(
+                detail.status,
+                if holds_the_key { 200 } else { 404 },
+                "{}",
+                detail.text
             );
         }
     }
