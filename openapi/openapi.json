@@ -6027,7 +6027,7 @@
             "type": "string"
           },
           "section": {
-            "description": "`application_submissions`, `candidate_documents`, `resume_parses`,\n`application_fit_evaluations` or `ai_audit_entries`.",
+            "description": "`application_submissions`, `candidate_documents`, `resume_parses`,\n`application_fit_evaluations`, `ai_audit_entries` or `privacy_requests`.",
             "type": "string"
           }
         },
@@ -35429,7 +35429,7 @@
                 }
               }
             },
-            "description": "The evaluation does not belong to this candidate."
+            "description": "The evaluation does not belong to this candidate, or the request a replay names was filed under an email or phone the candidate no longer holds."
           },
           "409": {
             "content": {

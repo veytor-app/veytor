@@ -8,6 +8,10 @@ pub mod roles;
 pub mod team;
 pub mod world;
 
+use ats_core::storage::{
+    ConfiguredStore, ContentKind, DEFAULT_MAX_OBJECT_BYTES, LocalFsObjectStore, ObjectKey,
+    ObjectStore as _,
+};
 use std::io::Write;
 use std::sync::{Arc, Mutex};
 
@@ -549,6 +553,49 @@ fn router_with_gateway(
     state.geocoder = Arc::new(ats_core::geo::FixturePostalGeocoder);
     state.screening_hash_key = Some(ats_core::testing::screening_hash_key());
     ats_api::app::router(state, LayerConfig::default())
+}
+
+/// A router on `app` whose object store holds a file for each candidate document, so that an
+/// export can sign their links. Each document's key becomes a canonical one. Keep the directory
+/// for as long as the router is used.
+pub async fn router_with_stored_files(app: &AuthApp) -> (tempfile::TempDir, Router) {
+    let files = tempfile::tempdir().expect("temp dir");
+    let store = LocalFsObjectStore::new(
+        files.path().to_path_buf(),
+        b"0123456789abcdef0123456789abcdef".to_vec().into(),
+        DEFAULT_MAX_OBJECT_BYTES,
+        app.clock.clone(),
+    );
+    let mut tx = app.pool.begin().await.expect("begin");
+    sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+        .execute(&mut *tx)
+        .await
+        .expect("system access");
+    let documents: Vec<(uuid::Uuid, uuid::Uuid)> = sqlx::query_as(
+        "UPDATE candidate_documents
+         SET object_key = 'orgs/' || organization_id || '/resumes/' || id
+         RETURNING organization_id, id",
+    )
+    .fetch_all(&mut *tx)
+    .await
+    .expect("documents");
+    tx.commit().await.expect("commit");
+    for (organization, document) in documents {
+        let key = ObjectKey::for_organization(organization, "resumes", &document.to_string())
+            .expect("key");
+        store
+            .put(&key, b"%PDF-1.4\n", ContentKind::Pdf)
+            .await
+            .expect("put");
+    }
+    let state = AppState::new(app.pool.clone(), ats_core::testing::digest_keys())
+        .with_clock(app.clock.clone())
+        .with_auth(AuthConfig {
+            public_origin: Some(ORIGIN.to_owned()),
+            ..AuthConfig::default()
+        })
+        .with_storage(ConfiguredStore::Local(Arc::new(store)));
+    (files, ats_api::app::router(state, LayerConfig::default()))
 }
 
 /// The Community extensions under a license that allows `white_label_rpo`.

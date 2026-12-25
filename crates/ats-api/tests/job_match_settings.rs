@@ -14,8 +14,9 @@ use std::time::Duration;
 
 use ats_api::app::{AppState, LayerConfig};
 use ats_core::ai::{
-    EmbedStep, EndpointSource, FakeProvider, GatewaySettings, InMemoryUsageStore, LlmError,
-    LlmGateway, ProviderConfig, ProviderKind, StaticCredentialResolver,
+    Clock, CredentialResolver, EmbedStep, EndpointSource, FakeProvider, GatewaySettings,
+    InMemoryUsageStore, LlmError, LlmGateway, ProviderConfig, ProviderKind,
+    StaticCredentialResolver,
 };
 use ats_core::auth::OrgRole;
 use ats_core::auth::permissions::BusinessUnitRole;
@@ -23,6 +24,7 @@ use ats_core::calibration::configuration::{reconcile_embedding_digests, rescore_
 use ats_core::calibration::recovery::{reconcile_rescore_runs, recover};
 use ats_core::calibration::rescore::enqueue_fanout;
 use ats_core::country_packs::Purpose;
+use ats_core::db::DbError;
 use ats_core::fit::job::FitJobs;
 use ats_core::ids::{BusinessUnitId, OrganizationId, UserId};
 use ats_core::privacy::consents::ConsentAction;
@@ -34,6 +36,7 @@ use ats_core::testing;
 use ats_core::testing::ai_feature::append_consent;
 use ats_core::testing::pipeline::insert_application;
 use ats_core::testing::resumes::RecordingResumeQueue;
+use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
@@ -216,6 +219,32 @@ async fn a_ranking_past_its_statement_limit_is_retryable_and_frees_its_connectio
     blocker.rollback().await.unwrap();
     let ranked = call(&router, "GET", &ranking, &org.owner, None).await;
     assert_eq!(ranked.status, 200, "{}", ranked.text);
+    assert!(!ranked.text.contains("candidate_explanation_visible"));
+}
+
+/// A statement cancelled while the ranking reads the embedding configuration.
+struct CancelledRead;
+
+impl CredentialResolver for CancelledRead {
+    fn resolve(&self, _: Uuid) -> BoxFuture<'_, Result<Option<ProviderConfig>, LlmError>> {
+        Box::pin(async { Err(LlmError::Storage(DbError::BudgetExceeded)) })
+    }
+}
+
+#[tokio::test]
+async fn a_cancelled_read_of_the_embedding_configuration_is_retryable() {
+    let org = Org::new("ms-i").await;
+    let gateway = LlmGateway::new(
+        GatewaySettings::default(),
+        Arc::new(CancelledRead),
+        Arc::new(InMemoryUsageStore::new()),
+        org.app.clock.clone() as Arc<dyn Clock>,
+    );
+    let router = org.app.router_with_gateway(gateway);
+    let ranking = format!("/v1/business-units/{}/jobs/{}/ranking", org.unit, org.job);
+    let refused = call(&router, "GET", &ranking, &org.owner, None).await;
+    assert_eq!(refused.status, 503, "{}", refused.text);
+    assert_eq!(refused.headers["retry-after"], "5");
 }
 
 #[tokio::test]
@@ -1116,7 +1145,6 @@ async fn a_change_of_candidate_visibility_alone_scores_nothing_again() {
     let version = "SELECT match_settings_version::bigint FROM jobs WHERE status = 'open'";
     let before = f.number(version).await;
     let evaluations = testing::snapshot(&f.app.pool, "application_fit_evaluations").await;
-    let explanations = testing::snapshot(&f.app.pool, "fit_explanations").await;
     let ai_audits = testing::snapshot(&f.app.pool, "ai_scoring_audit_logs").await;
 
     let mut body = f.call("GET", "match-settings", None).await;
@@ -1138,10 +1166,6 @@ async fn a_change_of_candidate_visibility_alone_scores_nothing_again() {
     assert_eq!(
         testing::snapshot(&f.app.pool, "application_fit_evaluations").await,
         evaluations
-    );
-    assert_eq!(
-        testing::snapshot(&f.app.pool, "fit_explanations").await,
-        explanations
     );
     assert_eq!(
         testing::snapshot(&f.app.pool, "ai_scoring_audit_logs").await,

@@ -12,7 +12,7 @@
 //!
 //! Security events are logged with IDs only: never an organization slug, an email, or a token.
 
-use ats_core::privacy::ai_audit::{self, AiEvaluationSummary, EvaluationCursor};
+use ats_core::privacy::ai_audit::{AiEvaluationSummary, EvaluationCursor};
 use ats_core::resumes::hooks::Hooks;
 use std::fmt;
 use std::sync::Arc;
@@ -943,14 +943,8 @@ pub async fn list_portal_ai_evaluations(
         .map(|text| EvaluationCursor::decode(text).ok_or(ApiError::MalformedRequest))
         .transpose()?;
     let mut tx = ctx.tenant_tx(PortalAccess::Read).await?;
-    let page = ai_audit::for_candidate(
-        &mut tx,
-        ctx.principal.business_unit_id,
-        ctx.principal.candidate_id,
-        after,
-        limit,
-    )
-    .await?;
+    let now = state.clock.now();
+    let page = overview::evaluations(&mut tx, &ctx.principal, now, after, limit).await?;
     tx.commit().await?;
     Ok(Json(PortalAiEvaluationList {
         items: page.items.iter().filter_map(evaluation_body).collect(),

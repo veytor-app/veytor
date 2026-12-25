@@ -497,8 +497,22 @@ async fn a_request_read_rechecks_the_session_after_authentication() {
         Err(ApiError::Unauthenticated)
     ));
 
+    // The request was filed under the previous address, so the new one does not read it.
     let fresh_cookie = portal_session(&app, &org, id).await;
-    let visible = portal_call(&app.router, "GET", &path, &fresh_cookie, None).await;
+    let withheld = portal_call(&app.router, "GET", &path, &fresh_cookie, None).await;
+    assert_problem(&withheld, 404, "not-found");
+
+    let restored = call(
+        &app.router,
+        "PATCH",
+        &format!("/v1/business-units/{}/candidates/{id}", org.unit),
+        &org.owner_token,
+        Some(json!({ "email": "previous@example.com" })),
+    )
+    .await;
+    assert_eq!(restored.status, 200, "{}", restored.text);
+    let cookie = portal_session(&app, &org, id).await;
+    let visible = portal_call(&app.router, "GET", &path, &cookie, None).await;
     assert_eq!(visible.status, 200, "{}", visible.text);
 }
 
