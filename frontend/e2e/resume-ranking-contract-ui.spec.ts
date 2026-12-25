@@ -333,6 +333,8 @@ scenario("stops reading after a 503 until Retry", async ({ page, appLocale }) =>
   await page.getByTestId("match-weight-recent_skill").fill("70");
   await expect(page.getByTestId("matches-error")).toBeVisible({ timeout: 15_000 });
   await expect(page.getByTestId("matches-table")).toBeVisible();
+  // Nor does the repeated read.
+  await page.clock.runFor(61_000);
   expect(reads).toBe(2);
   await page.getByTestId("matches-error-retry").click();
   await expect(page.getByTestId("matches-error")).toHaveCount(0);
@@ -731,3 +733,22 @@ for (const conflicts of [1, 2]) {
     expect(versions).toEqual([first, (first as number) + 1]);
   });
 }
+
+scenario("drops a candidate erased while the ranking is open", async ({ page, appLocale }) => {
+  await page.clock.install();
+  await openMatches(page, appLocale);
+  await expect(page.getByTestId("matches-row")).toHaveCount(1);
+  const marks: (string | undefined)[] = [];
+  await page.route(
+    ({ pathname }) => pathname.endsWith(rankingPath),
+    (route) => {
+      marks.push(route.request().headers()["x-talvoro-background"]);
+      return route.fulfill({ json: { ...rankingFixture, items: [], preview: false } });
+    },
+  );
+
+  await page.clock.runFor(61_000);
+
+  await expect(page.getByTestId("matches-row")).toHaveCount(0);
+  expect(marks).toEqual(["1"]);
+});

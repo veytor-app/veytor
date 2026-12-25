@@ -62,18 +62,22 @@ function useDebounced<T>(value: T): T {
 }
 
 // Automatic reads go through `refreshActive`, which marks them so they never extend the session.
-function usePendingReads(unit: string, job: string, pending: boolean) {
+/** Nothing announces an erasure to an open ranking, so it reads again by itself. */
+const RANKING_REFRESH_MS = 60_000;
+
+/** Reads the ranking again every `every` milliseconds, or never for `null`. */
+function useRepeatedReads(unit: string, job: string, every: number | null) {
   const client = useQueryClient();
   useEffect(() => {
-    if (!pending) return;
+    if (every === null) return;
     const timer = setInterval(() => {
       const key = rankingKey(unit, job);
       // A hidden page reads nothing; the read on focus catches up.
       if (focusManager.isFocused() && !client.isFetching({ queryKey: key }))
         void refreshActive(client, key).catch(() => undefined);
-    }, FIT_POLL_MS);
+    }, every);
     return () => clearInterval(timer);
-  }, [client, unit, job, pending]);
+  }, [client, unit, job, every]);
 }
 
 function UnitMatches({ unit, job, view, changeView }: Props & { unit: string }) {
@@ -114,7 +118,9 @@ function UnitMatches({ unit, job, view, changeView }: Props & { unit: string }) 
   // A table read before the last save shows the old order, so a failed re-read is said.
   // An error kept from before the save says nothing about the read that follows it.
   const outdated = ranking.dataUpdatedAt < savedAt && ranking.errorUpdatedAt >= savedAt;
-  usePendingReads(unit, job, !unavailable && (ranking.data?.pending_count ?? 0) > 0);
+  const pending = (ranking.data?.pending_count ?? 0) > 0;
+  // A `503` is not repeated by itself.
+  useRepeatedReads(unit, job, unavailable ? null : pending ? FIT_POLL_MS : RANKING_REFRESH_MS);
 
   // A cursor belongs to the order it was read in, so new weights start at the first page.
   const changeDraft = (weights: MatchWeights | null) => {
