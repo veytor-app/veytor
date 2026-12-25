@@ -8,11 +8,11 @@ import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import type { PortalMe } from "@/lib/portal";
 
-import type { Erased } from "./erasure-receipt";
 import { PortalConfirmation } from "./portal-confirmation";
 import { MONO_CLASSES, USER_CONTENT, useFormatDate } from "./portal-format";
 import { PortalRequestStatus } from "./portal-request-status";
 import { PortalSection } from "./portal-section";
+import type { ErasureConfirmation } from "./use-erasure-confirmation";
 
 /**
  * The candidate's privacy requests (spec §7.3 `requests`, §9 S8 AC 1): each with its kind, status,
@@ -21,11 +21,11 @@ import { PortalSection } from "./portal-section";
 export function PortalRequests({
   organizationSlug,
   me,
-  onErased,
+  erasure,
 }: {
   organizationSlug: string;
   me: PortalMe;
-  onErased: (value: Erased) => void;
+  erasure: ErasureConfirmation;
 }) {
   const { t } = useTranslation();
   const { requests } = me;
@@ -90,7 +90,7 @@ export function PortalRequests({
                         organizationSlug={organizationSlug}
                         id={request.id}
                         kind={request.kind}
-                        onErased={onErased}
+                        erasure={erasure}
                       />
                     ) : null}
                     {request.has_response ? (

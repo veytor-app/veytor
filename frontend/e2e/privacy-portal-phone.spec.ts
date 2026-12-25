@@ -26,6 +26,14 @@ test("recovery clears the fragment and masks the code", async ({ app, account, p
   await expect(page.getByTestId("portal-phone")).toHaveCount(0);
 });
 
+function latch(): { opened: Promise<void>; open: () => void } {
+  let open!: () => void;
+  const opened = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return { opened, open };
+}
+
 async function rejectWrongCode(app: AppDriver, page: Page, code: string) {
   const url = apiUrl(app, "v1/portal/codes/verify");
   app.monitor.expectErrorResponse({ url, status: 422 });
@@ -201,27 +209,34 @@ for (const scenario of [
   "review",
   "stale-export",
   "stale-erasure",
+  "held-completed",
+  "held-lost",
+  "held-scheduled",
 ] as const) {
   const consentScenario = scenario === "consent" || scenario === "receipt-retry";
   const staleFiling = scenario === "stale-export" || scenario === "stale-erasure";
+  // The confirmation from the request list, while its session ends or changes under it.
+  const held = scenario === "held-completed" || scenario === "held-lost" || scenario === "held-scheduled";
   const kind = consentScenario
     ? "consent"
-    : scenario === "erasure" || scenario === "stale-erasure"
+    : scenario === "erasure" || scenario === "stale-erasure" || held
       ? "erasure"
       : "export";
-  const title = staleFiling
-    ? `refresh a stale phone session before filing ${kind}`
-    : scenario === "review"
-      ? "a completed human review reveals its answer only after email sign-in"
-      : scenario === "staff"
-        ? "staff check identity and complete a waiting phone export"
-        : scenario === "receipt-retry"
-          ? "a phone grant receipt survives a failed overview only in its original session"
-          : consentScenario
-            ? "a fresh code after staff verification allows consent, a receipt and withdrawal"
-            : scenario === "replaced"
-              ? "a delayed phone request export cannot download after the email session changes"
-              : `file ${kind} by phone and confirm from the emailed link`;
+  const title = held
+    ? `an erasure confirmed from the request list outlives its overview: ${scenario.slice("held-".length)}`
+    : staleFiling
+      ? `refresh a stale phone session before filing ${kind}`
+      : scenario === "review"
+        ? "a completed human review reveals its answer only after email sign-in"
+        : scenario === "staff"
+          ? "staff check identity and complete a waiting phone export"
+          : scenario === "receipt-retry"
+            ? "a phone grant receipt survives a failed overview only in its original session"
+            : consentScenario
+              ? "a fresh code after staff verification allows consent, a receipt and withdrawal"
+              : scenario === "replaced"
+                ? "a delayed phone request export cannot download after the email session changes"
+                : `file ${kind} by phone and confirm from the emailed link`;
   test(title, async ({ app, account, page }) => {
     const owner = await OwnerApi.signIn(app.monitor.appOrigin, account);
     const destination = `+55119${randomInt(10000000, 100000000)}`;
@@ -640,6 +655,123 @@ for (const scenario of [
     await page.goto(link.toString());
     const session = (await (await opened).json()) as PortalMe;
     expect(session.session_reference).not.toBe(phone.session_reference);
+    if (held) {
+      const endpoint = url(`requests/${request.id}/confirm`);
+      const problem = (status: number) => ({
+        status,
+        contentType: "application/problem+json",
+        json: { type: "about:blank", title: "Problem", status },
+      });
+      const focusAgain = () => page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+      const erase = async () => {
+        await confirm.click();
+        await page.getByTestId("privacy-confirm-erase").click();
+        await expect(page.getByRole("alertdialog")).toHaveCount(0);
+      };
+      // Nothing on the page may deny a change, or show the candidate of the overview that is gone.
+      const expectNoOverview = async () => {
+        await expect(page.getByText(app.t("privacy.request.sessionEnded"))).toHaveCount(0);
+        await expect(page.getByText(email)).toHaveCount(0);
+        await expect(page.getByTestId("privacy-portal")).toHaveCount(0);
+      };
+      await expect(confirm).toBeVisible();
+
+      if (scenario === "held-scheduled") {
+        // Another session takes over: the confirmation is cancelled and its overview is gone.
+        const release = latch();
+        await page.route(endpoint, async (route) => {
+          await release.opened;
+          await route.abort("aborted");
+        });
+        const cancelled = page.waitForEvent("requestfailed", (r) => r.url() === endpoint);
+        app.monitor.expectFailedRequest(endpoint);
+        await erase();
+        await replacePortalSession(app, account, email, (await messageCount(email)) + 1);
+        await focusAgain();
+        expect((await cancelled).failure()?.errorText).toContain("ABORTED");
+        release.open();
+        await page.unroute(endpoint);
+        await expect(confirm).toBeEnabled();
+        await expect(page.getByTestId("privacy-confirm-error")).toHaveCount(0);
+
+        // A second attempt after a lost answer that answers 401 stays unconfirmed.
+        app.monitor.expectErrorResponse({ url: endpoint, status: 500 });
+        await page.route(endpoint, (route) => route.fulfill(problem(500)), { times: 1 });
+        await erase();
+        await expect(page.getByTestId("privacy-confirm-error")).toHaveText(
+          app.t("privacy.erase.unconfirmedDescription"),
+        );
+        app.monitor.expectErrorResponse({ url: endpoint, status: 401 });
+        await page.route(endpoint, (route) => route.fulfill(problem(401)), { times: 1 });
+        await erase();
+        await expect(page.getByTestId("privacy-erase-unconfirmed")).toBeVisible();
+        await expectNoOverview();
+        await page.getByTestId("privacy-erase-unconfirmed-check").click();
+        await expect(confirm).toBeVisible();
+
+        // The API accepts a scheduled erasure, and the overview read that follows answers 401.
+        app.monitor.expectErrorResponse({ url: url("me"), status: 401 });
+        await page.route(endpoint, async (route) => {
+          await page.route(url("me"), (read) => read.fulfill(problem(401)));
+          await route.fulfill({
+            status: 200,
+            json: {
+              request_id: request.id,
+              status: "scheduled",
+              execute_after: "2031-01-01T00:00:00Z",
+              notice: "Scheduled",
+            },
+          });
+        });
+        await erase();
+        await expect(page.getByTestId("privacy-erasure-scheduled-id")).toHaveText(request.id);
+        await expectNoOverview();
+        return;
+      }
+
+      const proceed = latch();
+      const committed = latch();
+      const release = latch();
+      await page.route(endpoint, async (route) => {
+        await proceed.opened;
+        const response = await route.fetch();
+        expect(response.status()).toBe(200);
+        committed.open();
+        await release.opened;
+        await (scenario === "held-lost" ? route.abort("connectionreset") : route.fulfill({ response }));
+      });
+      await erase();
+      await expect(confirm).toBeDisabled();
+
+      // A 401 of the applications read stays inside its own section.
+      const applications = url("applications");
+      app.monitor.expectErrorResponse({ url: applications, status: 401 });
+      await page.route(applications, (route) => route.fulfill(problem(401)));
+      await focusAgain();
+      await expect(page.getByTestId("privacy-applications-error")).toBeVisible();
+      await expect(confirm).toBeDisabled();
+      await page.unroute(applications);
+
+      proceed.open();
+      await committed.opened;
+      app.monitor.expectErrorResponse({ url: url("me"), status: 401 });
+      expect(await answerTo(page, "GET", url("me"), focusAgain)).toBe(401);
+      await expect(page.getByTestId("privacy-erase-waiting")).toBeVisible();
+      await expectNoOverview();
+
+      if (scenario === "held-completed") {
+        release.open();
+        await expect(page.getByTestId("privacy-erasure-receipt")).toBeVisible();
+        return;
+      }
+      app.monitor.expectFailedRequest(endpoint);
+      release.open();
+      await expect(page.getByTestId("privacy-erase-unconfirmed")).toBeVisible();
+      expect(await answerTo(page, "GET", url("me"), focusAgain)).toBe(401);
+      await expect(page.getByTestId("privacy-erase-unconfirmed")).toBeVisible();
+      await expectNoOverview();
+      return;
+    }
     if (scenario === "replaced") {
       const downloads: string[] = [];
       page.on("download", (file) => downloads.push(file.suggestedFilename()));

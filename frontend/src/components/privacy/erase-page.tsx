@@ -1,13 +1,12 @@
 import { useEffect, useState } from "react";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useParams } from "@tanstack/react-router";
+import { type UseMutationResult, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useParams } from "@tanstack/react-router";
 
 import { CircleAlert, Mail, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { AuthNotice } from "@/components/auth/auth-card";
-import { QueryError } from "@/components/shell/query-status";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -19,19 +18,16 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
 import {
   type ErasureReceipt,
   endPortalSession,
   eraseMyData,
-  fetchPortalRequest,
   isErasureRefused,
   isPortalSessionChanged,
   isRecentSignInRequired,
   isSignedOutOfPortal,
   PORTAL_ME_QUERY_KEY,
   type PortalMe,
-  portalRequestQueryKey,
   requestPortalLink,
 } from "@/lib/portal";
 import { clearPortalSessionRecord } from "@/lib/portal-session";
@@ -48,6 +44,7 @@ const KEPT = ["counts", "consents", "requests", "audit"] as const;
 import { assertOnline, isNotSent, onlineWrites } from "@/lib/not-sent";
 
 import { type Erased, ErasureReceiptView } from "./erasure-receipt";
+import { ErasureScheduledView, ErasureUnknownView, ErasureWaitingView, UnconfirmedNotice } from "./erasure-states";
 /**
  * `/privacy/{organization_slug}/erase` (spec §7.6, §9 S8 AC 2, R2): what erasure removes and keeps,
  * a confirmation step before anything happens, a new link when the portal session is older than 15
@@ -56,6 +53,10 @@ import { type Erased, ErasureReceiptView } from "./erasure-receipt";
  * The erasure sends the session reference of the overview this page shows. A completed erasure
  * ends the portal session on the server, so the page keeps the receipt from the API's answer and
  * forgets everything else the portal loaded.
+ *
+ * The erasure and its result live here, above the overview gate: the erasure ends the session, so
+ * an overview read can answer `401` before the erasure's own answer arrives, or after it is lost.
+ * Neither may replace the page with one that says nothing was changed.
  */
 export function ErasePage() {
   const { organizationSlug } = useParams({ from: "/privacy/$organizationSlug/erase" });
@@ -64,63 +65,25 @@ export function ErasePage() {
   // The overview an open confirmation started with. It lives above the overview gate: a page that
   // is replaced while another session takes over still knows which session the action began in.
   const [pinned, setPinned] = useState<PortalMe | null>(null);
-
-  if (erased) {
-    return <ErasureReceiptView organizationSlug={organizationSlug} erased={erased} />;
-  }
-  return (
-    <PortalMeGate organizationSlug={organizationSlug} testId="page-privacy-erase" title={t("privacy.erase.title")}>
-      {(me) => (
-        <EraseView
-          // A new session starts a new page: no result, link or scheduled state of the previous one carries over.
-          key={me.session_reference}
-          organizationSlug={organizationSlug}
-          me={me}
-          pinned={pinned}
-          setPinned={setPinned}
-          onErased={setErased}
-        />
-      )}
-    </PortalMeGate>
-  );
-}
-
-function EraseView({
-  organizationSlug,
-  me,
-  pinned,
-  setPinned,
-  onErased,
-}: {
-  organizationSlug: string;
-  me: PortalMe;
-  /** The overview the open confirmation started with, or `null` while it is closed. */
-  pinned: PortalMe | null;
-  setPinned: (pinned: PortalMe | null) => void;
-  onErased: (erased: Erased) => void;
-}) {
-  const { t } = useTranslation();
+  const [scheduled, setScheduled] = useState<ErasureReceipt | null>(null);
+  // An attempt's answer was lost: it may have erased the data and ended the session.
+  const [lostAttempt, setLostAttempt] = useState(false);
+  // A later attempt answered that the session is over: nothing more can be learned here.
+  const [ended, setEnded] = useState(false);
   const queryClient = useQueryClient();
   const leavePortal = useLeavePortal(organizationSlug);
-  const formatDate = useFormatDate();
-  // The confirmation shows the overview it opened with: its rows and its reference are the
-  // action's, whatever a later refresh of the live overview answers (spec §7.6, S8b).
-  const confirming = pinned !== null;
-  const [scheduled, setScheduled] = useState<ErasureReceipt | null>(null);
-  const email = me.candidate.email;
-  const holdUntil = me.profile.legal_hold_until ?? null;
-  const underHold = holdUntil !== null && new Date(holdUntil).getTime() > Date.now();
   // An erasure whose answer was lost stays unknown, whatever a later offline attempt does.
   const [write] = useState(() => onlineWrites((error) => !isErasureRefused(error)));
   const erase = useMutation({
-    // The reference of the overview on screen, whatever session is current now.
-    mutationFn: () => write(() => eraseMyData((pinned ?? me).session_reference)),
-    onSuccess: (receipt) => {
+    // The reference of the overview the person confirmed, whatever session is current now.
+    mutationFn: ({ session }: Attempt) => write(() => eraseMyData(session)),
+    onSuccess: (receipt, { organizationName }) => {
       setPinned(null);
+      setLostAttempt(false);
       if (receipt.status === "completed") {
         clearPortalSessionRecord();
         endPortalSession(queryClient);
-        onErased({ receipt, organizationName: (pinned ?? me).controller.organization_name });
+        setErased({ receipt, organizationName });
         return;
       }
       setScheduled(receipt);
@@ -129,6 +92,12 @@ function EraseView({
     },
     onError: (error) => {
       if (isSignedOutOfPortal(error) || isPortalSessionChanged(error)) {
+        if (lostAttempt) {
+          // The lost attempt may be what ended the session: its result stays unconfirmed.
+          setPinned(null);
+          setEnded(true);
+          return;
+        }
         // Another session is current, or none: discard this overview and its action. The home
         // page shows the translated state and needs a fresh overview and a new action.
         leavePortal(isPortalSessionChanged(error) ? "session-changed" : "session-ended");
@@ -136,9 +105,88 @@ function EraseView({
       }
       if (isRecentSignInRequired(error)) {
         setPinned(null);
+      } else if (!isErasureRefused(error) && !isNotSent(error)) {
+        setLostAttempt(true);
       }
     },
   });
+
+  if (erased) {
+    return <ErasureReceiptView organizationSlug={organizationSlug} erased={erased} />;
+  }
+  // The date is the request's own `execute_after`, never a copy of the hold's end.
+  if (scheduled) {
+    return (
+      <ErasureScheduledView
+        organizationSlug={organizationSlug}
+        requestId={scheduled.request_id}
+        known={{ executeAfter: scheduled.execute_after ?? null }}
+      />
+    );
+  }
+  if (ended) {
+    return <ErasureUnknownView organizationSlug={organizationSlug} />;
+  }
+  const unsettled = erase.isPending || lostAttempt;
+  return (
+    <PortalMeGate
+      organizationSlug={organizationSlug}
+      testId="page-privacy-erase"
+      title={t("privacy.erase.title")}
+      held={
+        unsettled && erase.variables
+          ? {
+              session: erase.variables.session,
+              fallback: lostAttempt ? (
+                <ErasureUnknownView organizationSlug={organizationSlug} />
+              ) : (
+                <ErasureWaitingView />
+              ),
+            }
+          : null
+      }
+    >
+      {(me) => (
+        <EraseView
+          // A new session starts a new page: no result, link or scheduled state of the previous one carries over.
+          key={me.session_reference}
+          organizationSlug={organizationSlug}
+          me={me}
+          pinned={pinned}
+          setPinned={setPinned}
+          erase={erase}
+        />
+      )}
+    </PortalMeGate>
+  );
+}
+
+/** One confirmed erasure: the session it was confirmed in, and the name its receipt shows. */
+type Attempt = { session: string; organizationName: string };
+
+function EraseView({
+  organizationSlug,
+  me,
+  pinned,
+  setPinned,
+  erase,
+}: {
+  organizationSlug: string;
+  me: PortalMe;
+  /** The overview the open confirmation started with, or `null` while it is closed. */
+  pinned: PortalMe | null;
+  setPinned: (pinned: PortalMe | null) => void;
+  erase: UseMutationResult<ErasureReceipt, Error, Attempt>;
+}) {
+  const { t } = useTranslation();
+  const leavePortal = useLeavePortal(organizationSlug);
+  const formatDate = useFormatDate();
+  // The confirmation shows the overview it opened with: its rows and its reference are the
+  // action's, whatever a later refresh of the live overview answers (spec §7.6, S8b).
+  const confirming = pinned !== null;
+  const email = me.candidate.email;
+  const holdUntil = me.profile.legal_hold_until ?? null;
+  const underHold = holdUntil !== null && new Date(holdUntil).getTime() > Date.now();
   const sessionChanged = pinned !== null && pinned.session_reference !== me.session_reference;
   useEffect(() => {
     if (!sessionChanged) {
@@ -157,20 +205,15 @@ function EraseView({
   });
 
   const pending = me.requests.find((request) => request.kind === "erasure" && request.status === "scheduled");
-  if (scheduled || pending) {
-    // The date is the request's own `execute_after`, never a copy of the hold's end.
-    return (
-      <ErasureScheduledView
-        organizationSlug={organizationSlug}
-        requestId={scheduled?.request_id ?? pending?.id ?? ""}
-        known={scheduled ? { executeAfter: scheduled.execute_after ?? null } : null}
-      />
-    );
+  if (pending) {
+    return <ErasureScheduledView organizationSlug={organizationSlug} requestId={pending.id} known={null} />;
   }
 
   const shown = pinned ?? me;
-  const recentSignIn = erase.isError && isRecentSignInRequired(erase.error);
-  const failed = erase.isError && !recentSignIn;
+  // A refusal of another session's attempt says nothing about this one.
+  const answered = erase.isError && erase.variables?.session === shown.session_reference;
+  const recentSignIn = answered && isRecentSignInRequired(erase.error);
+  const failed = answered && !recentSignIn;
   // "Nothing was erased" only after a definitive refusal; a lost answer leaves the result unknown.
   const failure = !failed
     ? null
@@ -248,24 +291,7 @@ function EraseView({
             <p>{t("errors.notSent")}</p>
           </AuthNotice>
         ) : null}
-        {failure === "unconfirmed" ? (
-          <AuthNotice testId="privacy-erase-unconfirmed" tone="error">
-            <p className="font-medium">{t("privacy.erase.unconfirmedTitle")}</p>
-            <p>{t("privacy.erase.unconfirmedDescription")}</p>
-            <p>
-              <Link
-                to="/privacy/$organizationSlug"
-                params={{ organizationSlug }}
-                data-testid="privacy-erase-unconfirmed-check"
-                // The cached overview predates the erasure: the home page reads it again.
-                onClick={() => void queryClient.resetQueries({ queryKey: PORTAL_ME_QUERY_KEY })}
-                className="text-foreground focus-visible:ring-ring/50 rounded-sm font-medium underline underline-offset-4 outline-hidden focus-visible:ring-[3px]"
-              >
-                {t("privacy.erase.unconfirmedCheck")}
-              </Link>
-            </p>
-          </AuthNotice>
-        ) : null}
+        {failure === "unconfirmed" ? <UnconfirmedNotice organizationSlug={organizationSlug} /> : null}
       </div>
       <div className="empty:hidden" role="alert">
         {newLink.isError ? (
@@ -363,7 +389,12 @@ function EraseView({
                   variant="destructive"
                   data-testid="privacy-erase-confirm"
                   disabled={erase.isPending}
-                  onClick={() => erase.mutate()}
+                  onClick={() =>
+                    erase.mutate({
+                      session: shown.session_reference,
+                      organizationName: shown.controller.organization_name,
+                    })
+                  }
                 >
                   {erase.isPending ? t("privacy.erase.erasing") : t("privacy.erase.confirm")}
                 </Button>
@@ -372,76 +403,6 @@ function EraseView({
           </AlertDialog>
         )}
       </div>
-    </section>
-  );
-}
-
-/** An erasure that waits for the end of a legal hold: the date is the request's own `execute_after`. */
-function ErasureScheduledView({
-  organizationSlug,
-  requestId,
-  known,
-}: {
-  organizationSlug: string;
-  requestId: string;
-  /** The date of the erasure the API just answered with; `null` when the page is read on a return visit. */
-  known: { executeAfter: string | null } | null;
-}) {
-  const { t } = useTranslation();
-  const formatDate = useFormatDate();
-  const request = useQuery({
-    queryKey: portalRequestQueryKey(requestId),
-    queryFn: ({ signal }) => fetchPortalRequest(requestId, signal),
-    enabled: known === null && requestId !== "",
-    // The date is fixed when the erasure is scheduled, but a visit always reads it afresh.
-    staleTime: 0,
-    refetchOnMount: "always",
-  });
-  const executeAfter = known
-    ? known.executeAfter
-    : request.data && "execute_after" in request.data
-      ? (request.data.execute_after ?? null)
-      : null;
-
-  return (
-    <section
-      data-testid="privacy-erasure-scheduled"
-      aria-labelledby="privacy-erasure-scheduled-title"
-      className="flex w-full max-w-3xl flex-col gap-6"
-    >
-      <PortalBackLink organizationSlug={organizationSlug} testId="privacy-erase-back" />
-      <PortalPageHeader
-        id="privacy-erasure-scheduled-title"
-        title={t("privacy.erase.scheduledTitle")}
-        description={t("privacy.erase.scheduledDescription")}
-      />
-      <dl className="bg-card text-card-foreground rounded-md border px-5 py-2">
-        <PortalRow label={t("privacy.erase.scheduledFor")} testId="privacy-erasure-scheduled-date">
-          {known === null && request.isError ? (
-            <QueryError
-              error={request.error}
-              testId="privacy-erasure-scheduled-date-error"
-              message={t("privacy.home.loadFailed")}
-              retryLabel={t("privacy.home.retry")}
-              onRetry={() => void request.refetch()}
-            />
-          ) : known === null && request.isPending ? (
-            <div role="status" data-testid="privacy-erasure-scheduled-date-loading">
-              <span className="sr-only">{t("privacy.home.loading")}</span>
-              <Skeleton className="h-5 w-28" />
-            </div>
-          ) : executeAfter ? (
-            <span className={MONO_CLASSES} {...USER_CONTENT}>
-              {formatDate(executeAfter)}
-            </span>
-          ) : null}
-        </PortalRow>
-        <PortalRow label={t("privacy.receipt.receiptId")} testId="privacy-erasure-scheduled-id">
-          <span className={`${MONO_CLASSES} break-all`} {...USER_CONTENT}>
-            {requestId}
-          </span>
-        </PortalRow>
-      </dl>
     </section>
   );
 }

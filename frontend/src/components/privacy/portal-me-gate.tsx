@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 
 import { Navigate } from "@tanstack/react-router";
 
@@ -22,26 +22,48 @@ import { PortalRequestCard } from "./portal-request-card";
  * mount already read (`last`): the form below then keeps its draft, its lock and the key of the
  * submission it may have sent. Data from before the mount never shows, and a `401` still ends the
  * session.
+ *
+ * `held` keeps a page's unfinished or unconfirmed action on screen: once the overview of that
+ * session is gone (signed out, or another session), `fallback` shows instead, and none of the
+ * branches above can replace it or say what happened to the action.
  */
 export function PortalMeGate({
   organizationSlug,
   testId,
   title,
+  held,
   children,
 }: {
   organizationSlug: string;
   /** The page's `data-testid` while it loads or fails. */
   testId: string;
   title: string;
+  held?: { session: string; fallback: ReactNode } | null;
   children: (me: PortalMe) => ReactNode;
 }) {
   const { t } = useTranslation();
   const me = usePortalMe();
-
-  if (me.isError && isSignedOutOfPortal(me.error)) {
+  const signedOut = me.isError && isSignedOutOfPortal(me.error);
+  const shown = me.current ?? (me.isError ? me.last : undefined);
+  // A lost overview stays lost while the action is held: a later read cannot bring its data back.
+  const [lost, setLost] = useState(false);
+  const gone =
+    !!held &&
+    (lost ||
+      signedOut ||
+      (!!shown &&
+        (shown.session_reference !== held.session ||
+          shown.signed_in_with !== "email_link" ||
+          !isRecordedForAddress(organizationSlug, shown.controller))));
+  if (lost !== gone) {
+    setLost(gone);
+  }
+  if (held && gone) {
+    return held.fallback;
+  }
+  if (signedOut) {
     return <PortalRequestCard organizationSlug={organizationSlug} reason="session-ended" />;
   }
-  const shown = me.current ?? (me.isError ? me.last : undefined);
   if (shown && shown.signed_in_with !== "email_link") {
     return <Navigate to="/privacy/$organizationSlug" params={{ organizationSlug }} search={{}} replace />;
   }
