@@ -400,6 +400,55 @@ async fn a_save_scores_the_job_again_from_the_stored_vectors() {
     assert_eq!(f.fake.embed_requests().len(), requests);
 }
 
+/// A save pays for no application that was never scored.
+#[tokio::test]
+async fn a_save_scores_again_only_the_applications_that_have_an_evaluation() {
+    let f = Scored::new().await;
+    for table in ["application_fit_evaluations", "candidate_skill_embeddings"] {
+        execute(
+            &f.app.pool,
+            &format!(
+                "DELETE FROM {table} WHERE candidate_id =
+                     (SELECT id FROM candidates WHERE email = 'bia@example.com')"
+            ),
+        )
+        .await;
+    }
+    let scored: Uuid = scalar(
+        &f.app.pool,
+        "SELECT application_id FROM application_fit_evaluations",
+    )
+    .await;
+    let requests = f.fake.embed_requests().len();
+    let asked = "SELECT count(*) FROM underway.task WHERE task_queue_name IN
+        ('fit.evaluate_application', 'fit.rescore_application', 'fit.reevaluate_job')";
+
+    f.call(
+        "PUT",
+        "match-settings",
+        Some(settings(50, 30, 20, json!("senior"))),
+    )
+    .await;
+    let fanout = *f.rescores().await.last().expect("a fan-out");
+    enqueue_fanout(&f.jobs, fanout).await.expect("the fan-out");
+    let children = f.queue.take_rescored_applications();
+    assert_eq!(
+        children
+            .iter()
+            .map(|c| c.application_id)
+            .collect::<Vec<_>>(),
+        [scored]
+    );
+    for child in children {
+        f.jobs.rescore(child).await.expect("the re-score");
+    }
+
+    assert!(f.queue.take_evaluations().is_empty());
+    assert_eq!(f.number(asked).await, 0);
+    assert_eq!(f.fake.embed_requests().len(), requests);
+    assert_eq!(f.counts().await, (1, 1));
+}
+
 #[tokio::test]
 async fn a_save_hands_superseded_evidence_and_missing_vectors_to_a_full_evaluation() {
     let f = Scored::new().await;

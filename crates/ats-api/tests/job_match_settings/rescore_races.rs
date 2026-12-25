@@ -23,12 +23,25 @@ async fn settled() -> Scored {
     f
 }
 
-/// A new candidate and their application without a resume, copies of existing rows.
-const NEW_CANDIDATE: &str = "\
-INSERT INTO candidates
-SELECT (jsonb_populate_record(c, jsonb_build_object(
-    'id', gen_random_uuid(), 'email', 'new@example.com'))).*
-FROM candidates c LIMIT 1";
+/// A new candidate and their application without a resume, copies of existing rows. A
+/// generated column takes no value, so the candidate's columns are read first.
+async fn new_candidate(pool: &sqlx::PgPool) -> String {
+    let columns: String = scalar(
+        pool,
+        "SELECT string_agg(column_name, ', ' ORDER BY ordinal_position)
+         FROM information_schema.columns
+         WHERE table_name = 'candidates' AND is_generated = 'NEVER'",
+    )
+    .await;
+    format!(
+        "INSERT INTO candidates ({columns})
+         SELECT {columns} FROM (
+             SELECT (jsonb_populate_record(c, jsonb_build_object(
+                 'id', gen_random_uuid(), 'email', 'new@example.com'))).*
+             FROM candidates c LIMIT 1
+         ) copy"
+    )
+}
 const NEW_APPLICATION: &str = "\
 INSERT INTO applications
 SELECT (jsonb_populate_record(a, jsonb_build_object(
@@ -43,8 +56,9 @@ async fn a_write_that_makes_nothing_eligible_leaves_the_run_alone() {
     // Setting the resume reopened the run, as it must.
     execute(&f.app.pool, SETTLE_AGAIN).await;
     let before = f.run_row().await;
+    let new_candidate = new_candidate(&f.app.pool).await;
     for write in [
-        NEW_CANDIDATE,
+        new_candidate.as_str(),
         NEW_APPLICATION,
         // What a withdrawal purge and an erasure remove.
         "DELETE FROM application_fit_evaluations",
