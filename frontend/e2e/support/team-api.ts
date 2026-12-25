@@ -62,6 +62,19 @@ export class OwnerApi {
     await this.context.dispose();
   }
 
+  /** A read as the owner, in this session. */
+  async read<T>(path: string): Promise<T> {
+    return ok(await this.context.get(path), `GET ${path}`, 200);
+  }
+
+  /** A write as a second person: another session than the browser's. */
+  async write<T>(method: "post" | "patch" | "delete", path: string, data?: unknown): Promise<T> {
+    const response = await this.context[method](path, data === undefined ? {} : { data });
+    expect(response.ok(), `${method.toUpperCase()} ${path} answered ${response.status()}`).toBe(true);
+    const text = await response.text();
+    return (text ? JSON.parse(text) : undefined) as T;
+  }
+
   async organizationId(): Promise<string> {
     const me = await ok<components["schemas"]["Me"]>(await this.context.get("/v1/me"), "read organization", 200);
     return me.organization.id;

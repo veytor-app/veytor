@@ -702,7 +702,8 @@
       "cancel": "Cancel",
       "submit": "Create draft",
       "creating": "Creating",
-      "failed": "The job could not be created. Try again."
+      "failed": "The job could not be created. Try again.",
+      "unconfirmed": "We could not confirm that the job was created. It may already exist: check the job list before you try again."
     },
     "details": {
       "notSet": "Not set",
@@ -1925,7 +1926,9 @@
         "deactivateConflict": "You cannot deactivate your own account or the last active owner.",
         "enterpriseFeature": "Client reviewer is an Enterprise Edition role and cannot be given here.",
         "forbidden": "Your role does not allow this change.",
-        "gone": "This was changed or removed in the meantime. Reload the page and try again."
+        "gone": "This was changed or removed in the meantime. Reload the page and try again.",
+        "inviteUnconfirmed": "We could not confirm that the invitation was sent. Check the list before you try again.",
+        "inviteUnconfirmedRetry": "Your earlier attempt may have worked. Check the list before you try again."
       }
     },
     "roles": {
@@ -2130,7 +2133,9 @@
         "nameTaken": "Another active business unit already uses this name.",
         "updateConflict": "Another active unit already uses this name, or this unit still has client reviewers.",
         "lastActive": "You cannot archive the last active business unit.",
-        "failed": "The change could not be saved. Try again."
+        "failed": "The change could not be saved. Try again.",
+        "unconfirmed": "We could not confirm that the change was saved. Check the list before you try again.",
+        "unconfirmedRetry": "Your earlier attempt may have created this unit. Check the list before you try again."
       },
       "archiveDialog": {
         "title": "Archive {{name}}?",
@@ -2731,7 +2736,10 @@
       "submit": "Set password",
       "submitting": "Setting password…",
       "failed": "The password could not be set right now. Try again in a moment.",
-      "backToSignIn": "Back to sign in"
+      "backToSignIn": "Back to sign in",
+      "unconfirmed": "We could not confirm that your password was set. It may already be set: try to sign in first.",
+      "unconfirmedTitle": "Your password may already be set",
+      "unconfirmedDescription": "If you cannot sign in, ask for a new reset link."
     },
     "acceptInvitation": {
       "title": "Join your team",
@@ -2745,7 +2753,10 @@
       "submit": "Create account",
       "submitting": "Creating account…",
       "emailTaken": "This organization already has an account with this email. Sign in instead.",
-      "failed": "Your account could not be created right now. Try again in a moment."
+      "failed": "Your account could not be created right now. Try again in a moment.",
+      "unconfirmed": "We could not confirm that your account was created. It may already exist: try to sign in first.",
+      "unconfirmedTitle": "Your account may already exist",
+      "unconfirmedDescription": "If you cannot sign in, ask an owner or admin of your organization for a new invitation."
     },
     "invalidLink": {
       "invitationTitle": "This invitation link does not work",
