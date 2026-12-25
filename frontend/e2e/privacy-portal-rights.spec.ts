@@ -12,6 +12,7 @@ import type { Page, Request } from "@playwright/test";
 import { expect, test } from "./support/app-test";
 import { useOwnClientAddress } from "./support/client-address";
 import { messageCount, waitForMessages } from "./support/mailpit";
+import { actOffline } from "./support/offline";
 import {
   answerTo,
   apiUrl,
@@ -156,12 +157,11 @@ test.describe("Privacy portal export", () => {
     await page.getByTestId("privacy-request-submit").click();
     await expect(page.getByTestId("privacy-request-offline")).toHaveText(app.t("privacy.request.offline"));
     await screenshot(page, "privacy-request-offline");
-    // Reconnecting reads the overview again, and the signed-out form starts over.
+    // Reconnecting reads the overview again; the form keeps what was typed.
     const reread = page.waitForResponse(apiUrl(app, "v1/portal/me"));
     await page.context().setOffline(false);
     await reread;
-    await expect(page.getByTestId("privacy-request-offline")).toHaveCount(0);
-    await page.getByTestId("field-email").fill("nobody@example.test");
+    await expect(page.getByTestId("field-email")).toHaveValue("nobody@example.test");
     await page.getByTestId("privacy-request-submit").click();
     await expect(page.getByTestId("privacy-request-confirmation")).toBeVisible();
   });
@@ -180,7 +180,7 @@ test.describe("Privacy portal export", () => {
 
     await page.context().setOffline(true);
     await download.click();
-    await expect(page.getByTestId("privacy-export-error")).toHaveText(app.t("privacy.export.failed"));
+    await expect(page.getByTestId("privacy-export-error")).toHaveText(app.t("errors.notSent"));
     await screenshot(page, "privacy-export-offline");
     // The browser reports the attempt that failed offline; nothing else may follow it.
     const attempted = [...watched.references];
@@ -390,6 +390,10 @@ test.describe("Privacy portal rights: review and dispute", () => {
 
     const message = `Please have a person look at my application ${randomUUID().slice(0, 8)}.`;
     await form.getByTestId("field-review-message").fill(message);
+    // Offline, nothing is sent and the form stays open.
+    const send = () => page.getByTestId("privacy-review-submit").click();
+    await actOffline(page, send, page.getByTestId("privacy-review-error"), app.t("errors.notSent"));
+    await expect(form).not.toHaveAttribute("data-locked", "true");
     const created = page.waitForResponse((response) => response.url() === requestsUrl);
     await page.getByTestId("privacy-review-submit").click();
     const createdResponse = await created;
@@ -518,6 +522,7 @@ test.describe("Privacy portal rights: review and dispute", () => {
     );
     await app.expectGlobalCriteria("privacy.review.title", { apiRequests: [...baseRequests, requestsUrl] });
     await screenshot(page, "privacy-review-unconfirmed");
+    await actOffline(page, () => submit.click(), notice, app.t("privacy.review.unconfirmed"));
 
     // The same submission again: the API answers `200` with the request it stored the first time.
     const replay = page.waitForResponse((response) => response.url() === requestsUrl);
