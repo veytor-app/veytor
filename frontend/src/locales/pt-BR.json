@@ -1898,7 +1898,11 @@
         "archivedNote": "Esta pessoa também tem papéis em unidades de negócio arquivadas. Salvar uma alteração no papel ou nas unidades de negócio dela remove esses papéis.",
         "save": "Salvar",
         "saving": "Salvando…",
-        "cancel": "Cancelar"
+        "cancel": "Cancelar",
+        "changed": "Outra pessoa alterou o acesso desta pessoa nesse meio-tempo, por isso sua alteração não foi aplicada por completo.",
+        "unconfirmed": "Não foi possível confirmar se a alteração foi salva.",
+        "unread": "Não foi possível carregar o acesso salvo agora.",
+        "shown": "O acesso salvo agora está sendo exibido: confira antes de salvar novamente."
       },
       "deactivateDialog": {
         "title": "Desativar {{name}}?",
