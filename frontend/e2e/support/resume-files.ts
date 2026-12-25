@@ -5,9 +5,15 @@ import { crc32 } from "node:zlib";
 
 export const RESUME_MARKER = "VEYTOR-RESUME-FIXTURE 1";
 
-/** A one-page PDF with `lines` as visible text. The lines hold no parenthesis or backslash. */
-export function pdfResume(lines: string[]): Buffer {
-  const content = lines.map((line, index) => `BT /F1 12 Tf 72 ${720 - index * 20} Td (${line}) Tj ET`).join("\n");
+/**
+ * A one-page PDF with `lines` as visible text and `hidden` as `#FEFEFE` text on the white page.
+ * The lines hold no parenthesis or backslash.
+ */
+export function pdfResume(lines: string[], hidden?: string): Buffer {
+  const show = (line: string, index: number) => `BT /F1 12 Tf 72 ${720 - index * 20} Td (${line}) Tj ET`;
+  const content = [...lines.map(show), ...(hidden ? [`0.996 0.996 0.996 rg ${show(hidden, lines.length)}`] : [])].join(
+    "\n",
+  );
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
     "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
@@ -32,11 +38,38 @@ const WORD = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const RELATIONSHIPS = "http://schemas.openxmlformats.org/package/2006/relationships";
 const OFFICE_DOCUMENT = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument";
 
-/** A DOCX with `lines` as visible paragraphs and `hidden` as white text on the white page. */
-export function docxResume(lines: string[], hidden: string): Buffer {
+const DRAWING = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
+const GRAPHICS = "http://schemas.openxmlformats.org/drawingml/2006/main";
+const SHAPE = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape";
+
+/** English Metric Units per twip, the unit of a DOCX drawing. */
+const EMU = 635;
+
+/**
+ * An opaque white rectangle in front of the text, over the first line of the default page: from the
+ * top margin, the whole text width, one line high.
+ */
+function cover(): string {
+  const [x, y, width, height] = [1000, 1440, 10_000, 260].map((twips) => twips * EMU);
+  return (
+    '<w:p><w:r><w:drawing><wp:anchor behindDoc="0" relativeHeight="1">' +
+    `<wp:positionH relativeFrom="page"><wp:posOffset>${x}</wp:posOffset></wp:positionH>` +
+    `<wp:positionV relativeFrom="page"><wp:posOffset>${y}</wp:posOffset></wp:positionV>` +
+    `<wp:extent cx="${width}" cy="${height}"/><wp:wrapNone/><a:graphic><a:graphicData><wps:wsp><wps:spPr>` +
+    '<a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill></wps:spPr><wps:bodyPr/></wps:wsp>' +
+    "</a:graphicData></a:graphic></wp:anchor></w:drawing></w:r></w:p>"
+  );
+}
+
+/**
+ * A DOCX with `lines` as visible paragraphs and `hidden` as text nobody sees: white text on the white
+ * page after them, or, with `shape`, black text before them under an opaque shape.
+ */
+export function docxResume(lines: string[], hidden: string, under: "white-text" | "shape" = "white-text"): Buffer {
   const run = (text: string, properties = "") =>
     `<w:p><w:r><w:rPr>${properties}</w:rPr><w:t xml:space="preserve">${text}</w:t></w:r></w:p>`;
-  const body = lines.map((line) => run(line)).join("") + run(hidden, '<w:color w:val="FFFFFF"/>');
+  const visible = lines.map((line) => run(line)).join("");
+  const body = under === "shape" ? run(hidden) + visible + cover() : visible + run(hidden, '<w:color w:val="FFFFFF"/>');
   return zip({
     "[Content_Types].xml":
       '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
@@ -44,7 +77,7 @@ export function docxResume(lines: string[], hidden: string): Buffer {
       '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>' +
       "</Types>",
     "_rels/.rels": `<Relationships xmlns="${RELATIONSHIPS}"><Relationship Id="rId1" Type="${OFFICE_DOCUMENT}" Target="word/document.xml"/></Relationships>`,
-    "word/document.xml": `<w:document xmlns:w="${WORD}"><w:body>${body}</w:body></w:document>`,
+    "word/document.xml": `<w:document xmlns:w="${WORD}" xmlns:wp="${DRAWING}" xmlns:a="${GRAPHICS}" xmlns:wps="${SHAPE}"><w:body>${body}</w:body></w:document>`,
   });
 }
 
