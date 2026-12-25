@@ -1208,7 +1208,7 @@
         "label": "Show candidates the criteria of their evaluation",
         "help": "For this job. It is saved as soon as you change it.",
         "confirmTitle": "Show candidates the criteria?",
-        "confirmWhat": "Candidates see the criteria of their evaluation, with each statement and the quotes from their resume, and they can ask for a human review. They never see a score, tier, weight or rank.",
+        "confirmWhat": "Candidates see the criteria of their evaluation, with each statement, whether it counts for or against them, and the quotes from their resume, and they can ask for a human review. They never see a score, tier, weight or rank.",
         "confirmWhen": "They see this after signing in by an email link, while their consent to AI scoring is active.",
         "cancel": "Cancel",
         "confirm": "Show the criteria",

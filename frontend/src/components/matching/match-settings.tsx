@@ -104,7 +104,8 @@ export function MatchSettingsPanel({
     },
     onError: async (error, sent) => {
       const unknown = isCandidateWriteOutcomeUnknown(error);
-      setLost(unknown ? { sent, error } : null);
+      // Offline after a lost answer, the same error is thrown again and nothing left: the earlier send stays.
+      if (error !== lost?.error) setLost(unknown ? { sent, error } : null);
       if (unknown || (isApiError(error) && error.type === MATCH_SETTINGS_CHANGED))
         await client.refetchQueries({ queryKey: matchSettingsKey(unit, job), exact: true });
     },
@@ -118,6 +119,8 @@ export function MatchSettingsPanel({
       base.current = null;
       if (movedOn) setMovedOn(false);
       if (lost) setLost(null);
+      // The failure was about the edit that is gone.
+      if (save.isError) save.reset();
       return;
     }
     if (confirmed) setConfirmed(false);
@@ -129,6 +132,7 @@ export function MatchSettingsPanel({
       if (sameScoring(stored, current)) {
         clearEdit();
         setConfirmed(true);
+        onSaved();
         void client.invalidateQueries({ queryKey: pipelineKey(unit) });
       }
       return;

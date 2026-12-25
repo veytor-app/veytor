@@ -73,7 +73,7 @@ test("a recruiter accepts and rejects mailed-in resumes", async ({ app, account 
     await page.getByTestId(`application-open-${application?.id}`).click();
     await expect(page.getByTestId("application-source")).toContainText(app.t("jobs.fastApply.intake.sources.email"));
     await expect(page.getByTestId("resume-choice")).toContainText("mailed.pdf");
-    await page.screenshot({ path: test.info().outputPath("mailed-drawer.png") });
+    await page.screenshot({ path: test.info().outputPath("mailed-drawer.png"), animations: "disabled" });
   });
 
   await test.step("Reject asks first, removes the document, and creates no application", async () => {

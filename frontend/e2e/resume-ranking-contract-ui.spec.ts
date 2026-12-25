@@ -576,6 +576,66 @@ scenario("keeps the edit when a lost save was not stored", async ({ page, appLoc
   await expect(page.getByTestId("match-settings-save")).toBeEnabled();
 });
 
+scenario("sends the settings stored now with a visibility save", async ({ page }) => {
+  const fixture = await openMatches(page, "en-US");
+  await colleagueSaves(fixture, { weights: { overall_skill: 60, recent_skill: 30, seniority: 10 } });
+  await page.getByTestId("match-candidate-visibility").click();
+  const sent = page.waitForRequest((request) => request.method() === "PUT" && isSettings(new URL(request.url())));
+  await page.getByTestId("match-candidate-visibility-confirm").click();
+  expect((await sent).postDataJSON()).toMatchObject({
+    weights: { overall_skill: 60, recent_skill: 30, seniority: 10 },
+    expected_version: 2,
+  });
+});
+
+scenario("drops the failure of a refused save on reset", async ({ page }) => {
+  const fixture = await openMatches(page, "en-US");
+  await page.getByTestId("match-recency").fill("24");
+  await colleagueSaves(fixture, { recency_window_months: 48 });
+  await page.getByTestId("match-settings-save").click();
+  await expect(page.getByTestId("match-settings-moved")).toBeVisible();
+  await page.getByTestId("match-settings-reset").click();
+  await expect(page.getByTestId("match-recency")).toHaveValue("48");
+  await expect(page.getByTestId("match-settings-error")).toHaveCount(0);
+});
+
+scenario("drops the failure of a lost save on reset", async ({ page }) => {
+  await openMatches(page, "en-US");
+  await page.route(isSettings, (route) => (route.request().method() === "PUT" ? route.abort() : route.fallback()));
+  await page.getByTestId("match-recency").fill("24");
+  await page.getByTestId("match-settings-save").click();
+  await expect(page.getByTestId("match-settings-error")).toBeVisible();
+  await page.getByTestId("match-settings-reset").click();
+  await expect(page.getByTestId("match-settings-error")).toHaveCount(0);
+});
+
+scenario("remembers a lost save through an offline attempt", async ({ page, context }) => {
+  const fixture = await openMatches(page, "en-US");
+  let lost = false;
+  await page.route(isSettings, async (route) => {
+    const request = route.request();
+    if (request.method() !== "PUT") return lost ? route.abort() : route.fallback();
+    lost = true;
+    await fixture(new Request(settingsUrl, { method: "PUT", body: request.postData() }));
+    return route.abort();
+  });
+  await page.getByTestId("match-recency").fill("24");
+  await page.getByTestId("match-settings-save").click();
+  // The save stays pending while the read after it is retried.
+  await expect(page.getByTestId("match-settings-save")).toBeEnabled({ timeout: 30_000 });
+  await page.getByTestId("match-weight-overall_skill").fill("50");
+  await page.getByTestId("match-weight-recent_skill").fill("30");
+  await context.setOffline(true);
+  await page.getByTestId("match-settings-save").click();
+  await expect(page.getByTestId("match-settings-save")).toBeEnabled();
+  await page.unroute(isSettings);
+  await context.setOffline(false);
+  // The read shows the first save as stored: its failure goes, and it was nobody else's change.
+  await expect(page.getByTestId("match-settings-error")).toHaveCount(0, { timeout: 30_000 });
+  await expect(page.getByTestId("match-settings-moved")).toHaveCount(0);
+  await expect(page.getByTestId("match-weight-overall_skill")).toHaveValue("50");
+});
+
 scenario(
   "shows candidates their criteria only after a confirmation, with the stored settings",
   async ({ page, appLocale }, testInfo) => {

@@ -539,9 +539,13 @@ scenario.describe("for staff", () => {
       };
       return Response.json({ ...(await response.json()), intake });
     });
-    await page.route("**/candidates/*/documents", async (route) =>
-      route.fulfill({ json: await staff(fastApplyStaffPaths.documents) }),
-    );
+    // The first list is older than the submission: the drawer reads it again by itself.
+    let documentReads = 0;
+    await page.route("**/candidates/*/documents", async (route) => {
+      const list: components["schemas"]["CandidateDocumentList"] = await staff(fastApplyStaffPaths.documents);
+      documentReads += 1;
+      return route.fulfill({ json: documentReads === 1 ? { ...list, items: [] } : list });
+    });
     await page.goto(`/jobs/${pipeline.job}/pipeline`);
     await expect(page.getByTestId("pipeline-board")).toBeVisible();
     if (appLocale !== "en-US") {

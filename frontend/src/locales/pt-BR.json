@@ -1208,7 +1208,7 @@
         "label": "Mostrar aos candidatos os critérios da avaliação",
         "help": "Para esta vaga. É salvo assim que você altera.",
         "confirmTitle": "Mostrar os critérios aos candidatos?",
-        "confirmWhat": "Os candidatos veem os critérios da própria avaliação, com cada afirmação e os trechos citados do currículo, e podem pedir uma revisão humana. Eles nunca veem pontuação, faixa, peso ou posição no ranking.",
+        "confirmWhat": "Os candidatos veem os critérios da própria avaliação, com cada afirmação, se ela conta a favor ou contra, e os trechos citados do currículo, e podem pedir uma revisão humana. Eles nunca veem pontuação, faixa, peso ou posição no ranking.",
         "confirmWhen": "Eles veem isso depois de entrar por um link enviado por e-mail, enquanto o consentimento para avaliação por IA estiver ativo.",
         "cancel": "Cancelar",
         "confirm": "Mostrar os critérios",
