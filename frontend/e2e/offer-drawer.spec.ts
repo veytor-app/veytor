@@ -16,6 +16,8 @@ const user = "10000000-0000-4000-8000-000000000011";
 const offerId = "10000000-0000-4000-8000-000000000012";
 const link = "https://careers.example.test/offer#token=synthetic";
 const at = "2026-01-01T00:00:00Z";
+/** A read of the application that fails is made this often: once, then its two retries. */
+const failedReadAttempts = 3;
 
 function offer(status: Offer["status"]): Offer {
   return {
@@ -57,7 +59,12 @@ function offer(status: Offer["status"]): Offer {
 }
 
 async function openDrawer(page: Page, status: Offer["status"]) {
-  const state: { reload: Reload; held: (() => void)[]; reads: number } = { reload: "current", held: [], reads: 0 };
+  const state: { reload: Reload; held: (() => void)[]; reads: number; failures: number } = {
+    reload: "current",
+    held: [],
+    reads: 0,
+    failures: 0,
+  };
   const me: Schema["Me"] = {
     business_units: [
       {
@@ -88,7 +95,10 @@ async function openDrawer(page: Page, status: Offer["status"]) {
     if (!new URL(request.url).pathname.endsWith(`/applications/${ids.application}`)) return fetch(request);
     state.reads += 1;
     if (state.reload === "held") await new Promise<void>((resolve) => state.held.push(resolve));
-    if (state.reload === "failing") return Response.json({ status: 500 }, { status: 500 });
+    if (state.reload === "failing") {
+      state.failures += 1;
+      return Response.json({ status: 500 }, { status: 500 });
+    }
     if (state.reload === "gone") return Response.json({ status: 404 }, { status: 404 });
     const response = await fetch(request);
     if (state.reload !== "erased") return response;
@@ -128,25 +138,33 @@ async function openDrawer(page: Page, status: Offer["status"]) {
     for (const resolve of state.held.splice(0)) resolve();
   }
 
+  /** Lets the reload that `start` sets off fail with its retries, until the drawer says so. */
+  async function failReload(start: () => unknown) {
+    const before = state.failures;
+    await start();
+    // The clock moves for the retry delays only: the next poll starts the read again and hides the error.
+    await expect
+      .poll(async () => {
+        if (state.failures - before < failedReadAttempts) await page.clock.fastForward(1_000);
+        return state.failures - before;
+      })
+      .toBeGreaterThanOrEqual(failedReadAttempts);
+    await expect(page.getByTestId("pipeline-application-error")).toBeVisible();
+  }
+
   /** The reload stays unanswered, then fails with its retries, then succeeds; `check` holds throughout. */
   async function surviveReload(check: () => Promise<void>) {
     await poll("held");
     await expect(page.getByTestId("pipeline-application-loading")).toBeAttached();
     await check();
-    release("failing");
-    await expect
-      .poll(async () => {
-        await page.clock.fastForward(5_000);
-        return page.getByTestId("pipeline-application-error").count();
-      })
-      .toBe(1);
+    await failReload(() => release("failing"));
     await check();
     await poll("current");
     await expect(page.getByTestId("pipeline-application-stage")).toBeAttached();
     await check();
   }
 
-  return { poll, surviveReload };
+  return { poll, failReload, surviveReload };
 }
 
 test("a reload of the application keeps the confirm dialog", async ({ page }) => {
@@ -174,13 +192,7 @@ test("a reload of the application keeps the share link", async ({ page }) => {
 test("the offer is not shown while the application cannot be read again", async ({ page }) => {
   const drawer = await openDrawer(page, "sent_to_candidate");
   // The candidate may have been erased since the last read, so the letter must not stay up.
-  await drawer.poll("failing");
-  await expect
-    .poll(async () => {
-      await page.clock.fastForward(5_000);
-      return page.getByTestId("pipeline-application-error").count();
-    })
-    .toBe(1);
+  await drawer.failReload(() => drawer.poll("failing"));
   await expect(page.getByTestId("offer-summary")).toBeHidden();
   await drawer.poll("current");
   await expect(page.getByTestId("offer-summary")).toBeVisible();
