@@ -312,8 +312,9 @@ export function jobBody(values: JobFormValues): UpdateJob {
 /**
  * The `PUT …/openings` body when the person changed the openings, else `null`. Filled openings are
  * not in the editor (only a draft is edited, and a draft has none), so the list is the whole set.
+ * `resend` sends the list even when unchanged: an earlier save may have stored another one.
  */
-export function openingsBody(values: JobFormValues, baseline: JobFormValues): OpeningRequest[] | null {
+export function openingsBody(values: JobFormValues, baseline: JobFormValues, resend = false): OpeningRequest[] | null {
   const same =
     baseline.openings.length === values.openings.length &&
     baseline.openings.every(
@@ -321,7 +322,7 @@ export function openingsBody(values: JobFormValues, baseline: JobFormValues): Op
         opening.id === values.openings[index]?.id &&
         opening.target_start_date === values.openings[index]?.target_start_date,
     );
-  if (same) {
+  if (same && !resend) {
     return null;
   }
   return values.openings.map((opening) => ({
