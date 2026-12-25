@@ -15,9 +15,9 @@ use ats_core::privacy::jobs as privacy;
 use ats_core::queue::{
     EVALUATE_FIT_QUEUE, EvaluateFitInput, MessageDeliveryInput, OfferEmailInput,
     PARSE_RESUME_QUEUE, PURGE_AI_DERIVED_QUEUE, ParseResumeInput, PurgeAiDerivedInput,
-    RECOVER_RESCORE_QUEUE, REEVALUATE_FIT_QUEUE, RESCORE_APPLICATION_QUEUE, RESCORE_JOB_QUEUE,
-    RESCORE_ORGANIZATION_QUEUE, ReevaluateFitInput, RescoreJobInput, RescoreOrganizationInput,
-    ScreeningTurnInput, StageEntryInput,
+    RECOVER_RESCORE_QUEUE, RECOVER_RESUMES_QUEUE, REEVALUATE_FIT_QUEUE, RESCORE_APPLICATION_QUEUE,
+    RESCORE_JOB_QUEUE, RESCORE_ORGANIZATION_QUEUE, RecoverResumesInput, ReevaluateFitInput,
+    RescoreJobInput, RescoreOrganizationInput, ScreeningTurnInput, StageEntryInput,
 };
 use ats_core::secret::Secret;
 use ats_core::testing::{self, TestDatabase};
@@ -152,6 +152,13 @@ fn queue_inputs() -> BTreeMap<&'static str, Value> {
             value(serde_json::to_value(RescoreOrganizationInput {
                 organization_id: org,
                 target: None,
+            })),
+        ),
+        (
+            RECOVER_RESUMES_QUEUE,
+            value(serde_json::to_value(RecoverResumesInput {
+                organization_id: Some(org),
+                after_candidate_id: Some(id),
             })),
         ),
         (

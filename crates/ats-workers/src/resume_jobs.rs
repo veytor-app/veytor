@@ -4,17 +4,18 @@
 //! sandboxed extraction behind them. Every input holds IDs only.
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock, Weak};
 use std::time::Duration;
 
 use ats_core::ai::{BoxFuture, Clock, ImageFailure, ImageFormat, ImageSanitizer, LlmGateway};
 use ats_core::db::DbError;
 use ats_core::fit::job::FitJobs;
 use ats_core::queue::{
-    EVALUATE_FIT_QUEUE, Enqueued, EnqueuedIfAbsent, EvaluateFitInput, PARSE_RESUME_QUEUE,
+    EVALUATE_FIT_QUEUE, Enqueued, EnqueuedIfAbsent, EvaluateFitInput, Liveness, PARSE_RESUME_QUEUE,
     PURGE_AI_DERIVED_QUEUE, ParseResumeInput, PurgeAiDerivedInput, RECOVER_RESCORE_QUEUE,
-    REEVALUATE_FIT_QUEUE, RESCORE_APPLICATION_QUEUE, RESCORE_JOB_QUEUE, RESCORE_ORGANIZATION_QUEUE,
-    ReevaluateFitInput, RescoreJobInput, RescoreOrganizationInput, ResumeQueue,
+    RECOVER_RESUMES_QUEUE, REEVALUATE_FIT_QUEUE, RESCORE_APPLICATION_QUEUE, RESCORE_JOB_QUEUE,
+    RESCORE_ORGANIZATION_QUEUE, RecoverResumesInput, ReevaluateFitInput, RescoreJobInput,
+    RescoreOrganizationInput, ResumeQueue, purge_retry_policy,
 };
 use ats_core::resumes::job::{Extracted, ExtractionFailure, ResumeJobs, TextExtractor};
 use ats_core::resumes::{Extractor, ParseFailureCode};
@@ -37,6 +38,12 @@ pub const PARSE_CONCURRENCY: usize = 3;
 
 /// The purges one server runs at a time, for the same reason.
 pub const PURGE_CONCURRENCY: usize = 1;
+
+/// When `resumes.recover` runs: daily, after the privacy sweep has expired the grants.
+pub const RECOVER_RESUMES_SCHEDULE: &str = "0 0 4 * * *[UTC]";
+
+/// The daily recovery. One run is a chain of tasks, one batch each.
+pub type RecoverResumesJob = Job<RecoverResumesInput, ()>;
 
 /// What the resume jobs need besides what every worker has.
 #[derive(Clone)]
@@ -193,15 +200,6 @@ fn recover_retry_policy() -> RetryPolicy {
     RetryPolicy::builder().max_attempts(1).build()
 }
 
-fn purge_retry_policy() -> RetryPolicy {
-    RetryPolicy::builder()
-        .max_attempts(5)
-        .initial_interval_ms(30_000)
-        .max_interval_ms(900_000)
-        .backoff_coefficient(3.0)
-        .build()
-}
-
 impl ResumeQueues {
     pub async fn build(pool: PgPool) -> Result<Self, underway::job::Error> {
         let parse = Job::builder()
@@ -303,6 +301,26 @@ impl ResumeQueue for ResumeQueues {
                 .await
                 .map_err(queue_error)?;
             Ok(())
+        })
+    }
+
+    fn parse_is_live<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        input: &'a ParseResumeInput,
+    ) -> Liveness<'a> {
+        Box::pin(async move {
+            Ok(sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM underway.task
+                 WHERE task_queue_name = $1 AND state IN ('pending', 'in_progress')
+                   AND input -> 'step_input' ->> 'organization_id' = $2::uuid::text
+                   AND input -> 'step_input' ->> 'parse_id' = $3::uuid::text)",
+            )
+            .bind(PARSE_RESUME_QUEUE)
+            .bind(input.organization_id)
+            .bind(input.parse_id)
+            .fetch_one(connection)
+            .await?)
         })
     }
 
@@ -518,6 +536,42 @@ pub struct ResumeWorkers {
     rescore_application: Job<EvaluateFitInput, ()>,
     recover: Job<RescoreJobInput, ()>,
     organization: Job<RescoreOrganizationInput, ()>,
+    recover_resumes: Arc<RecoverResumesJob>,
+}
+
+/// Builds `resumes.recover`. A task enqueues its continuation on this same job; the weak
+/// reference avoids a cycle.
+async fn recover_job(
+    pool: PgPool,
+    jobs: Arc<ResumeJobs>,
+) -> Result<Arc<RecoverResumesJob>, underway::job::Error> {
+    let job_ref = Arc::new(OnceLock::<Weak<RecoverResumesJob>>::new());
+    let continuation = job_ref.clone();
+    let job = Arc::new(
+        Job::builder()
+            .step(move |_, input: RecoverResumesInput| {
+                let (jobs, continuation) = (jobs.clone(), continuation.clone());
+                async move {
+                    if let Some(next) = jobs.recover(input).await.map_err(retry)? {
+                        let failed = || retry(ats_core::resumes::job::Retry);
+                        let job = continuation
+                            .get()
+                            .and_then(Weak::upgrade)
+                            .ok_or_else(failed)?;
+                        job.enqueue(&next).await.map_err(|_| failed())?;
+                    }
+                    To::done()
+                }
+            })
+            .name(RECOVER_RESUMES_QUEUE)
+            .pool(pool)
+            .build()
+            .await?,
+    );
+    job_ref
+        .set(Arc::downgrade(&job))
+        .expect("new job reference");
+    Ok(job)
 }
 
 impl ResumeWorkers {
@@ -528,6 +582,13 @@ impl ResumeWorkers {
         let queues = ResumeQueues::build(pool.clone()).await?;
         let (jobs, fit) = jobs(Arc::new(queues.clone()));
         let (jobs, fit) = (Arc::new(jobs), Arc::new(fit));
+        let recover_resumes = recover_job(pool.clone(), jobs.clone()).await?;
+        let schedule = RECOVER_RESUMES_SCHEDULE
+            .parse()
+            .map_err(|_| crate::WorkerError::Schedule)?;
+        recover_resumes
+            .schedule(&schedule, &RecoverResumesInput::default())
+            .await?;
         let step = jobs.clone();
         let parse = Job::builder()
             .step(move |_, input: ParseResumeInput| {
@@ -660,7 +721,13 @@ impl ResumeWorkers {
             reevaluate,
             rescore_job,
             rescore_application,
+            recover_resumes,
         })
+    }
+
+    /// The `resumes.recover` job, for enqueueing a run outside its schedule.
+    pub fn recover(&self) -> &RecoverResumesJob {
+        &self.recover_resumes
     }
 
     /// Hands the jobs to `supervisor`, each with its concurrency limit.
@@ -693,6 +760,7 @@ impl ResumeWorkers {
             &self.organization,
             REEVALUATION_CONCURRENCY,
         );
+        supervisor.add(RECOVER_RESUMES_QUEUE, &self.recover_resumes);
     }
 
     /// The producers, for the request handlers.

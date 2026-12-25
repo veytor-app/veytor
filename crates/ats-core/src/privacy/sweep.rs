@@ -148,7 +148,7 @@ pub(super) async fn sweep_dispatched(
 ) -> Result<SweepReport, PrivacyError> {
     let scope = TenantScope::new(organization);
     let mut report = SweepReport {
-        expired_grants: expire_grants(erasure.pool(), &scope, now).await?,
+        expired_grants: expire_grants(erasure, &scope, now).await?,
         ..SweepReport::default()
     };
     let scheduled = erase_each(erasure, &scope, SweepStep::ScheduledErasures, cutoff, now).await?;
@@ -165,13 +165,13 @@ pub(super) async fn sweep_dispatched(
 /// pair, after locking the candidate's row (ADR 0004 §1). A grant already followed by any row is
 /// left alone.
 async fn expire_grants(
-    pool: &PgPool,
+    erasure: &Erasure,
     scope: &TenantScope,
     now: Timestamp,
 ) -> Result<u64, PrivacyError> {
     let mut written = 0;
     loop {
-        let mut tx = TenantTx::begin(pool, scope).await?;
+        let mut tx = TenantTx::begin(erasure.pool(), scope).await?;
         let batch = repo::candidate_data::lock_sweep_batch(
             &mut tx,
             SweepStep::ExpiredGrants,
@@ -184,13 +184,14 @@ async fn expire_grants(
             return Ok(written);
         }
         for (unit, candidate) in batch {
-            written += expire_candidate_grants(&mut tx, unit, candidate, now).await?;
+            written += expire_candidate_grants(erasure, &mut tx, unit, candidate, now).await?;
         }
         tx.commit().await?;
     }
 }
 
 async fn expire_candidate_grants(
+    erasure: &Erasure,
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     candidate: CandidateId,
@@ -239,6 +240,11 @@ async fn expire_candidate_grants(
             },
         )
         .await?;
+        // Expiry purges like a withdrawal (resume matching spec §7.11).
+        if purpose == Purpose::AiScoring {
+            erasure.enqueue_purge(tx, unit, candidate).await?;
+            crate::pipeline::events::record_candidates_changed(tx, unit, candidate).await?;
+        }
         written += 1;
     }
     Ok(written)

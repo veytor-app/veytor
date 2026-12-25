@@ -7,9 +7,9 @@ use uuid::Uuid;
 
 use crate::candidates::identity::DigestKeys;
 use crate::queue::{
-    EVALUATE_FIT_QUEUE, Enqueued, EnqueuedIfAbsent, EvaluateFitInput, PURGE_AI_DERIVED_QUEUE,
-    ParseResumeInput, PurgeAiDerivedInput, ReevaluateFitInput, RescoreJobInput,
-    RescoreOrganizationInput, ResumeQueue,
+    EVALUATE_FIT_QUEUE, Enqueued, EnqueuedIfAbsent, EvaluateFitInput, Liveness,
+    PURGE_AI_DERIVED_QUEUE, ParseResumeInput, PurgeAiDerivedInput, ReevaluateFitInput,
+    RescoreJobInput, RescoreOrganizationInput, ResumeQueue,
 };
 use crate::resumes::hooks::Hooks;
 
@@ -114,6 +114,15 @@ impl ResumeQueue for RecordingResumeQueue {
             self.purges.lock().expect("the purges").push(*input);
             Ok(())
         })
+    }
+
+    /// A parse recorded and not yet taken is a job that still waits.
+    fn parse_is_live<'a>(
+        &'a self,
+        _connection: &'a mut PgConnection,
+        input: &'a ParseResumeInput,
+    ) -> Liveness<'a> {
+        Box::pin(async move { Ok(self.parses.lock().expect("the parses").contains(input)) })
     }
 
     fn evaluate_fit<'a>(
