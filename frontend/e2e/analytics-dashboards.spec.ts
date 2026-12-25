@@ -4,6 +4,7 @@ import type { components } from "../src/lib/api-types.gen";
 import { analyticsAccountFor } from "./support/accounts";
 import { test as base, expect } from "./support/app-test";
 import { animationsFinished, expectLocalizedStrings, findContrastFailures } from "./support/audits";
+import { holdRequest } from "./support/held-request";
 import { openJob } from "./support/pipeline-job";
 import { seedSources } from "./support/pipeline-seed";
 import { OwnerApi, uniqueEmail } from "./support/team-api";
@@ -16,6 +17,9 @@ const test = base.extend({
     await use(analyticsAccountFor(info.project.name));
   },
 });
+
+// West of UTC, so a date shown in local time would be the day before.
+test.use({ timezoneId: "America/Sao_Paulo" });
 
 const WIDTHS = [1440, 1024, 768, 390];
 
@@ -60,6 +64,7 @@ test("dashboards show the exact numbers of a known history, list the application
     ] as const;
     const ids: Record<string, string> = {};
     const revisions: Record<string, number> = {};
+    const candidates: Record<string, string> = {};
     const move = async (job: typeof first, id: string, from: string, to: string, revision: number) => {
       const moved = await page.request.post(`${unitUrl}/applications/${id}/move-stage`, {
         headers,
@@ -83,6 +88,7 @@ test("dashboards show the exact numbers of a known history, list the application
         data: { candidate_id: candidate },
       });
       expect(added.status(), `add ${person.key}`).toBe(201);
+      candidates[person.key] = candidate;
       let { id, revision }: Schema["PipelineApplication"] = await added.json();
       ids[person.key] = id;
       let from = "applied";
@@ -276,17 +282,20 @@ test("dashboards show the exact numbers of a known history, list the application
       url.searchParams.delete("cursor");
       const response = await route.fetch({ url: url.toString() });
       const body: Schema["AnalyticsDrilldown"] = await response.json();
-      const items = cursor ? body.items.slice(1) : body.items.slice(0, 1);
+      const page = cursor ? body.items.slice(1) : body.items.slice(0, 1);
+      const items = page.map((item) => ({ ...item, event_at: "2026-01-15T00:30:00Z" }));
       await route.fulfill({ response, json: { ...body, items, next_cursor: cursor ? null : "second" } });
     });
     const referrals = page.getByTestId("analytics-cell-sources-referral-applications");
     await referrals.click();
     await listed(["caio", "dora"]);
     expect(cursors).toEqual([null, "second"]);
+    // A row shows the UTC day, as the period does.
+    await expect(page.getByTestId(`analytics-application-${ids.caio}`).locator("time")).toContainText("15");
     await page.getByTestId("analytics-drilldown-close").click();
     await page.unroute(drilldown);
 
-    // A list that cannot be read again says so, and the retry reads it from the start.
+    // A list that cannot be read says so, and the retry reads it from the start.
     app.monitor.expectErrorResponse({ url: drilldown, status: 503 });
     await page.route(drilldown, (route) => route.fulfill({ status: 503 }));
     await referrals.click();
@@ -303,14 +312,16 @@ test("dashboards show the exact numbers of a known history, list the application
     await page.getByTestId("analytics-drilldown-close").click();
     await page.screenshot({ path: info.outputPath("analytics-sourcing.png"), fullPage: true });
 
-    // A list that is refused shows none of the rows it had read.
+    // A list that is refused closes, while its dashboard still answers.
+    await referrals.click();
+    await listed(["caio", "dora"]);
     app.monitor.expectErrorResponse({ url: drilldown, status: 403 });
     await page.route(drilldown, (route) => route.fulfill({ status: 403 }));
-    await referrals.click();
-    await expect(page.getByTestId("analytics-drilldown").getByTestId("forbidden-page")).toBeVisible();
-    await expect(rows).toHaveCount(0);
-    await expect(page.getByTestId("analytics-drilldown-total")).toHaveCount(0);
-    await page.getByTestId("analytics-drilldown-close").click();
+    await expect(async () => {
+      await page.clock.runFor(61_000);
+      await expect(page.getByTestId("analytics-drilldown")).toBeHidden({ timeout: 1_000 });
+    }).toPass();
+    await expect(referrals).toBeVisible();
     await page.unroute(drilldown);
 
     await page.getByTestId("analytics-tab-talent_privacy").click();
@@ -406,6 +417,71 @@ test("dashboards show the exact numbers of a known history, list the application
     await expect(page.getByTestId("analytics-period-90")).toHaveAttribute("aria-pressed", "true");
     await expect(page.getByTestId("analytics-period-custom")).toHaveAttribute("aria-pressed", "false");
     await expect(page.getByTestId("analytics-from")).toHaveCount(0);
+
+    // An open list is read again, so a candidate erased meanwhile leaves it without a click.
+    // Only those repeated reads carry the background mark.
+    const marks: (string | undefined)[] = [];
+    page.on("request", (request) => {
+      if (drilldown.test(request.url())) marks.push(request.headers()["x-talvoro-background"]);
+    });
+    const list = page.getByTestId("analytics-drilldown");
+    await interview.click();
+    await listed(["ada", "caio", "enzo", "flor"]);
+    await expect(list).toContainText("ada Example");
+    expect(marks).toEqual([undefined]);
+    await owner.eraseCandidate(unit, candidates.ada ?? "");
+    await expect(async () => {
+      await page.clock.runFor(61_000);
+      await expect(list).not.toContainText("ada Example", { timeout: 1_000 });
+    }).toPass();
+    expect(marks.length).toBeGreaterThan(1);
+    expect(marks.slice(1).every((mark) => mark === "1")).toBe(true);
+
+    // A closed list is dropped: reopening it shows no old name while the new read is slow.
+    await expect(list).toContainText("enzo Example");
+    await page.getByTestId("analytics-drilldown-close").click();
+    await owner.eraseCandidate(unit, candidates.enzo ?? "");
+    const slow = await holdRequest(page, drilldown, () => true);
+    marks.length = 0;
+    await interview.click();
+    await slow.answered;
+    await expect(page.getByTestId("analytics-drilldown-loading")).toBeVisible();
+    await expect(rows).toHaveCount(0);
+    expect(marks).toEqual([undefined]);
+    await slow.release();
+    await expect(list).toContainText("flor Example");
+    await expect(list).not.toContainText("enzo Example");
+    await page.unroute(drilldown);
+
+    // A refused dashboard closes the list for good: it does not come back with the numbers.
+    const executiveReads = /\/v1\/analytics\/dashboards\/executive/;
+    app.monitor.expectErrorResponse({ url: executiveReads, status: 403 });
+    await page.route(executiveReads, (route) => route.fulfill({ status: 403 }));
+    await expect(async () => {
+      await page.clock.runFor(61_000);
+      await expect(page.getByTestId("forbidden-page")).toBeVisible({ timeout: 1_000 });
+    }).toPass();
+    await page.unroute(executiveReads);
+    await expect(async () => {
+      await page.clock.runFor(61_000);
+      await expect(interview).toBeVisible({ timeout: 1_000 });
+    }).toPass();
+    await expect(list).toHaveCount(0);
+
+    // Access to the shown tab is lost: the page moves on by itself, and marks that read.
+    await app.open("/analytics?tab=talent_privacy");
+    await expect(page.getByTestId("analytics-value-talent_pool_size")).toBeVisible();
+    await page.route("**/v1/me", async (route) => {
+      const response = await route.fetch();
+      const me: Schema["Me"] = await response.json();
+      const organization = me.permissions.organization.filter((permission) => permission !== "privacy.read");
+      await route.fulfill({ response, json: { ...me, permissions: { ...me.permissions, organization } } });
+    });
+    const movedTo = page.waitForRequest((request) => executiveReads.test(request.url()));
+    await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+    expect((await movedTo).headers()["x-talvoro-background"]).toBe("1");
+    await expect(page.getByTestId("analytics-reached-applied")).toBeVisible();
+    await page.unroute("**/v1/me");
   } finally {
     await owner.dispose();
   }

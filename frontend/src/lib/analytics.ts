@@ -140,6 +140,8 @@ export type DrilldownTarget = {
   measure: Measure;
 };
 
+export const drilldownKey = [...analyticsKey, "drilldown"] as const;
+
 export function drilldownQuery(
   user: string,
   target: DrilldownTarget,
@@ -151,15 +153,17 @@ export function drilldownQuery(
   if (target.widget !== "funnel") delete filters.job_id;
   const query = { ...target, ...period, ...filters };
   return infiniteQueryOptions({
-    queryKey: [...analyticsKey, "drilldown", user, query] as const,
+    queryKey: [...drilldownKey, user, query] as const,
+    ...liveReads,
     staleTime: 0,
-    refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
+    // The rows are personal data: a closed list is dropped, so it never shows again from the cache.
+    gcTime: 0,
     initialPageParam: null as string | null,
-    queryFn: ({ pageParam, signal }) =>
+    queryFn: (context) =>
       apiClient.GET("/v1/analytics/drilldown", {
-        params: { query: { ...query, ...(pageParam ? { cursor: pageParam } : {}) } },
-        signal,
+        params: { query: { ...query, ...(context.pageParam ? { cursor: context.pageParam } : {}) } },
+        signal: context.signal,
+        ...backgroundHeaders(context),
       }),
     getNextPageParam: (page) => page.next_cursor ?? null,
   });
