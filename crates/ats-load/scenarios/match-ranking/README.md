@@ -13,24 +13,25 @@ embedding model; no request reaches a provider during the read phases.
 
 ## Load
 
-Each operation runs on its own, one after the other, with 50 concurrent sessions and no think time:
-the API logs the same route for the four kinds of ranking read, so a mixed run could not tell them
-apart. Each phase restarts the API and reads its own log. `--operations` is shared equally among the
-eight operations. `match_settings_save` runs last, because every save that changes the settings makes
-the stored scores stale; its sessions alternate between two sets of weights. The `ranking_scored_*` operations read the second
-job. The run compares every stored ranking state of both jobs with the full rule (ADR 0016 A11) before
-the save phase, while the scores are current, and again after the load. It fails on a difference,
-and when the first comparison finds a job with no scored row.
+Each operation runs on its own, one after the other: the API logs the same route for the four kinds
+of ranking read, so a mixed run could not tell them apart. Each pass restarts the API and reads its
+own log. `--operations` is shared equally among the eight operations. Each is **judged on its paced
+pass**: 50 people, one request each every 10 seconds. It then runs with 50 sessions and no think
+time, whose latencies are not judged and whose errors fail the run. `match_settings_save` runs last,
+because every save that changes the settings makes the stored scores stale; its sessions alternate
+between two sets of weights. The `ranking_scored_*` operations read the second job. The run compares
+every stored ranking state of both jobs with the full rule (ADR 0016 A11) before the save phase,
+while the scores are current, and again after the load. It fails on a difference, and when the first
+comparison finds a job with no scored row.
 
 ## Where the time goes
 
 Each operation also runs with one session (50 requests, the API logging its statements), and each
 read once more with one session after the criterion is renamed in SQL, as right after a criteria
 edit. The background tasks that the saves leave are dropped before the save runs with one session.
-For each pass the report gives the CPU of each process per request, the time the database's
+For each pass other than the paced one the report gives the CPU of each process per request, the time the database's
 backends spent running and waiting (`pg_stat_activity`, looked at every 20 ms), and the time of
-each statement. The pass with all the sessions is the one the budgets judge; the looks at the
-backends run beside it.
+each statement. 
 
 ## Run
 

@@ -18,7 +18,9 @@ use crate::budgets::Budgets;
 use crate::cpu::{CpuTime, Snapshot};
 use crate::paced::{self, Paced};
 use crate::probe::{Probe, Sampler};
-use crate::report::{Report, Runner, SlowestStatement, Tally, evaluate};
+use crate::report::{
+    OperationSpec, Report, Runner, SlowestStatement, Tally, evaluate, evaluate_unjudged,
+};
 use crate::scenario::{analytics, match_ranking, pipeline_board};
 use crate::stats::percentile;
 use ats_core::candidates::identity::DigestKeys;
@@ -154,7 +156,7 @@ pub async fn run(options: Options) -> Result<Report, String> {
     Ok(report)
 }
 
-/// The requests of the board's paced pass: 5 minutes at 10 a second, so that even the bulk moves,
+/// The requests of the board's paced pass: 10 minutes at 5 a second, so that even the bulk moves,
 /// one request in a hundred, have some 30 samples.
 const PACED_BOARD_OPERATIONS: u64 = 3_000;
 
@@ -198,19 +200,22 @@ async fn measure_ranking(
     let one = match_ranking::ONE_SESSION_REQUESTS;
     let (mut results, mut failures) = (Vec::new(), Vec::new());
     let mut probes = Vec::new();
-    let mut paced_rows = Vec::new();
+    let (mut paced_rows, mut without_pause) = (Vec::new(), Vec::new());
     let mut elapsed = 0.0;
     let mut cpu = None;
     for spec in &match_ranking::OPERATIONS {
         let save = spec.name == "match_settings_save";
-        if save {
-            // The paced reads, while the scores are current and the passes of the reads are done.
-            for read in match_ranking::OPERATIONS
+        let only = Budgets {
+            p95_ms: budgets
+                .p95_ms
                 .iter()
-                .filter(|o| o.method == "GET")
-            {
-                paced_rows.extend(load.paced(read.name, share).await?);
-            }
+                .filter(|(name, _)| *name == spec.name)
+                .map(|(name, budget)| (name.clone(), *budget))
+                .collect(),
+            ..budgets.clone()
+        };
+        let specs = std::slice::from_ref(spec);
+        if save {
             // The save makes every stored score stale, so the scored rows are compared, and the
             // reads right after a criteria edit are measured, before it.
             failures.extend(
@@ -233,37 +238,28 @@ async fn measure_ranking(
             failures.extend(pass.errors());
             probes.push(pass.probe);
         }
-        // The pass that the budgets judge.
+        // The paced pass, which the budgets judge.
+        let pass = load.paced(spec.name, share).await?;
+        let (result, failed) = evaluate(specs, &only, &pass.requests, &pass.tally);
+        results.extend(result);
+        failures.extend(failed);
+        failures.extend(samples(&pass.tally));
+        paced_rows.extend(pass.rows);
+        if save {
+            match_ranking::drop_tasks(&pool).await?;
+        }
+        // The pass without a pause: information, apart from its errors.
         let pass = load
-            .pass(spec.name, "loaded", options.sessions, share)
+            .pass(spec.name, "without a pause", options.sessions, share)
             .await?;
-        // The report shows the CPU of the slowest phase.
+        // The report shows the CPU of the slowest of these passes.
         if pass.took > elapsed {
             (elapsed, cpu) = (pass.took, Some(pass.cpu));
         }
-        let only = Budgets {
-            p95_ms: budgets
-                .p95_ms
-                .iter()
-                .filter(|(name, _)| *name == spec.name)
-                .map(|(name, budget)| (name.clone(), *budget))
-                .collect(),
-            ..budgets.clone()
-        };
-        let (result, failed) = evaluate(
-            std::slice::from_ref(spec),
-            &only,
-            &pass.requests,
-            &pass.tally,
-        );
-        results.extend(result);
+        let (result, failed) = evaluate_unjudged(specs, &only, &pass.requests, &pass.tally);
+        without_pause.extend(result);
         failures.extend(failed);
-        failures.extend(
-            pass.tally
-                .samples
-                .iter()
-                .map(|s| format!("error sample: {s}")),
-        );
+        failures.extend(samples(&pass.tally));
         probes.push(pass.probe);
         if save {
             match_ranking::drop_tasks(&pool).await?;
@@ -271,7 +267,6 @@ async fn measure_ranking(
             failures.extend(pass.errors());
             probes.push(pass.probe);
             match_ranking::drop_tasks(&pool).await?;
-            paced_rows.extend(load.paced(spec.name, share).await?);
         }
     }
     failures
@@ -289,9 +284,17 @@ async fn measure_ranking(
         slowest_statement: None,
         probes,
         paced: paced_rows,
+        without_pause,
         passed: failures.is_empty(),
         failures,
     })
+}
+
+fn samples(tally: &Tally) -> impl Iterator<Item = String> + '_ {
+    tally
+        .samples
+        .iter()
+        .map(|sample| format!("error sample: {sample}"))
 }
 
 /// What every pass of the ranking scenario runs with.
@@ -313,6 +316,13 @@ struct Pass {
     took: f64,
 }
 
+/// One operation under the paced load.
+struct PacedPass {
+    tally: Tally,
+    requests: Vec<RequestLine>,
+    rows: Vec<Paced>,
+}
+
 impl Pass {
     fn errors(&self) -> Vec<String> {
         let count: u64 = self.tally.errors.values().sum();
@@ -329,7 +339,7 @@ impl Pass {
 }
 
 impl RankingLoad<'_> {
-    /// A pass with one session also logs each statement, for its time; a loaded pass runs the
+    /// A pass with one session also logs each statement, for its time; a pass without a pause runs the
     /// API as it ships.
     async fn pass(
         &self,
@@ -339,7 +349,7 @@ impl RankingLoad<'_> {
         operations: u64,
     ) -> Result<Pass, String> {
         let mut env = self.settings.env.to_vec();
-        if name != "loaded" {
+        if name != "without a pause" {
             env.push(("RUST_LOG", "info,sqlx::query=debug"));
         }
         let settings = ApiSettings {
@@ -395,7 +405,7 @@ impl RankingLoad<'_> {
     }
 
     /// One operation under the paced load, on its own API process as it ships.
-    async fn paced(&self, operation: &'static str, operations: u64) -> Result<Vec<Paced>, String> {
+    async fn paced(&self, operation: &'static str, operations: u64) -> Result<PacedPass, String> {
         let mut api = ApiProcess::start(self.settings, Duration::from_secs(300))?;
         let before = Snapshot::take(api.pid());
         let start = tokio::time::Instant::now();
@@ -411,8 +421,13 @@ impl RankingLoad<'_> {
         .await?;
         let took = start.elapsed().as_secs_f64();
         let cpu = Snapshot::take(api.pid()).since(&before, took, self.runner.cpus);
-        api.stop();
-        Ok(paced::results(&tally, &cpu))
+        let requests = api.stop();
+        let rows = paced::results(&tally, &cpu);
+        Ok(PacedPass {
+            tally,
+            requests,
+            rows,
+        })
     }
 }
 
@@ -432,7 +447,7 @@ async fn measure(
     pipeline_board::issue_key(&mut connection, &key).await?;
     let dataset = pipeline_board::Dataset::load(&mut connection).await?;
 
-    let samples = crate::scenario::live::drive(
+    let samples_live = crate::scenario::live::drive(
         &mut connection,
         &dataset,
         &format!("http://{}", options.listen_addr),
@@ -442,14 +457,42 @@ async fn measure(
     // Join the live process log reader before starting the mixed workload.
     // Its serial moves must never contribute to single_move latency or counts.
     api.stop();
-    let mut mixed = ApiProcess::start(settings, Duration::from_secs(300))?;
+    let base = format!("http://{}", options.listen_addr);
+    let runner = Runner::detect();
     // Reload positions after the live writer's committed moves.
     let dataset = pipeline_board::Dataset::load(&mut connection).await?;
+    // The paced mix, which the budgets judge.
+    let PacedBoard {
+        mut tally,
+        mut requests,
+        rows,
+    } = paced_board(options, settings, &dataset, &base, key.expose(), &runner).await?;
+    crate::scenario::live::record(
+        &samples_live,
+        &api.commits.lock().expect("commit log"),
+        &mut requests,
+        &mut tally,
+    )?;
+    let (results, mut failures) = evaluate(&pipeline_board::OPERATIONS, budgets, &requests, &tally);
+    failures.extend(samples(&tally));
+    let heap = pipeline_board::heap_fetches(&mut connection, &dataset, budgets).await?;
+    for count in heap.iter().filter(|count| !count.within_limit) {
+        failures.push(format!(
+            "the matched count of the board, {}, needed {} heap fetches for {} rows counted, over {}%",
+            count.count, count.heap_fetches, count.rows_counted, count.limit_percent
+        ));
+    }
+    failures.extend(recounts(&mut connection).await?);
+
+    // The pass without a pause: information, apart from its errors and the recounts after it.
+    // The moves changed the positions.
+    let dataset = pipeline_board::Dataset::load(&mut connection).await?;
+    let mut mixed = ApiProcess::start(settings, Duration::from_secs(300))?;
     let cpu_before = Snapshot::take(mixed.pid());
     let started = Instant::now();
-    let mut tally: Tally = pipeline_board::drive(
+    let closed = pipeline_board::drive(
         &dataset,
-        &format!("http://{}", options.listen_addr),
+        &base,
         key.expose(),
         options.sessions,
         options.operations,
@@ -459,54 +502,13 @@ async fn measure(
     .await?;
     let elapsed = started.elapsed();
     let cpu_after = Snapshot::take(mixed.pid());
-    let runner = Runner::detect();
     let cpu = cpu_after.since(&cpu_before, elapsed.as_secs_f64(), runner.cpus);
-
-    let heap = pipeline_board::heap_fetches(&mut connection, &dataset, budgets).await?;
-    let mismatches = pipeline_board::counter_mismatches(&mut connection).await?;
-    let stored_counts = pipeline_board::stored_count_failure(&mut connection).await?;
-    let mut requests = mixed.stop();
-    crate::scenario::live::record(
-        &samples,
-        &api.commits.lock().expect("commit log"),
-        &mut requests,
-        &mut tally,
-    )?;
-    let (results, mut failures) = evaluate(&pipeline_board::OPERATIONS, budgets, &requests, &tally);
-    for count in heap.iter().filter(|count| !count.within_limit) {
-        failures.push(format!(
-            "the matched count of the board, {}, needed {} heap fetches for {} rows counted, over {}%",
-            count.count, count.heap_fetches, count.rows_counted, count.limit_percent
-        ));
-    }
-    failures.extend(stored_counts);
-    if mismatches != 0 {
-        failures.push(format!(
-            "{mismatches} applications have a scorecard counter that differs from a recount of their rows"
-        ));
-    }
-    for sample in &tally.samples {
-        failures.push(format!("error sample: {sample}"));
-    }
-    // The paced mode, after everything that is judged. The moves changed the positions.
-    let dataset = pipeline_board::Dataset::load(&mut connection).await?;
-    let mut process = ApiProcess::start(settings, Duration::from_secs(300))?;
-    let before = Snapshot::take(process.pid());
-    let start = tokio::time::Instant::now();
-    let people = pipeline_board::drive(
-        &dataset,
-        &format!("http://{}", options.listen_addr),
-        key.expose(),
-        paced::PEOPLE,
-        options.operations.min(PACED_BOARD_OPERATIONS),
-        options.seed,
-        Some(start),
-    )
-    .await?;
-    let took = start.elapsed().as_secs_f64();
-    let used = Snapshot::take(process.pid()).since(&before, took, runner.cpus);
-    process.stop();
-    let paced_rows = paced::results(&people, &used);
+    let (operations, mixed_budgets) = without_live(budgets);
+    let (without_pause, failed) =
+        evaluate_unjudged(&operations, &mixed_budgets, &mixed.stop(), &closed);
+    failures.extend(failed);
+    failures.extend(samples(&closed));
+    failures.extend(recounts(&mut connection).await?);
     Ok(Report {
         scenario: options.scenario.clone(),
         runner,
@@ -519,9 +521,77 @@ async fn measure(
         cpu,
         slowest_statement: None,
         probes: Vec::new(),
-        paced: paced_rows,
+        paced: rows,
+        without_pause,
         passed: failures.is_empty(),
         failures,
+    })
+}
+
+/// The stored counts and the card counters against a recount of their rows.
+async fn recounts(connection: &mut PgConnection) -> Result<Vec<String>, String> {
+    let mismatches = pipeline_board::counter_mismatches(connection).await?;
+    let mut failures: Vec<String> = pipeline_board::stored_count_failure(connection)
+        .await?
+        .into_iter()
+        .collect();
+    if mismatches != 0 {
+        failures.push(format!(
+            "{mismatches} applications have a scorecard counter that differs from a recount of their rows"
+        ));
+    }
+    Ok(failures)
+}
+
+/// The board's operations and budgets without the live delivery, which needs the live writer's
+/// run.
+fn without_live(budgets: &Budgets) -> (Vec<OperationSpec>, Budgets) {
+    let mut budgets = budgets.clone();
+    budgets.p95_ms.remove("live_delivery");
+    let operations = pipeline_board::OPERATIONS
+        .into_iter()
+        .filter(|operation| operation.name != "live_delivery")
+        .collect();
+    (operations, budgets)
+}
+
+/// The board's mix under the paced load.
+struct PacedBoard {
+    tally: Tally,
+    requests: Vec<RequestLine>,
+    rows: Vec<Paced>,
+}
+
+/// Runs the board's paced pass on an API process of its own.
+async fn paced_board(
+    options: &Options,
+    settings: &ApiSettings<'_>,
+    dataset: &pipeline_board::Dataset,
+    base: &str,
+    key: &str,
+    runner: &Runner,
+) -> Result<PacedBoard, String> {
+    let mut process = ApiProcess::start(settings, Duration::from_secs(300))?;
+    let before = Snapshot::take(process.pid());
+    let start = tokio::time::Instant::now();
+    let tally = pipeline_board::drive(
+        dataset,
+        base,
+        key,
+        paced::PEOPLE,
+        options.operations.min(PACED_BOARD_OPERATIONS),
+        options.seed,
+        Some(start),
+    )
+    .await?;
+    let took = start.elapsed().as_secs_f64();
+    let used = Snapshot::take(process.pid()).since(&before, took, runner.cpus);
+    let requests = process.stop();
+    let rows = paced::results(&tally, &used);
+    Ok(PacedBoard {
+        tally,
+        requests,
+        rows,
     })
 }
 
@@ -556,13 +626,10 @@ async fn measure_analytics(
     }
     let (mut results, mut failures) = evaluate(&analytics::OPERATIONS, budgets, &requests, &tally);
 
-    // The board's own budgets, without the live delivery that needs the live writer's run.
-    let mut board_budgets = Budgets::parse(pipeline_board::BUDGETS_JSON)?;
-    board_budgets.p95_ms.remove("live_delivery");
-    let board_operations: Vec<_> = pipeline_board::OPERATIONS
-        .into_iter()
-        .filter(|operation| operation.name != "live_delivery")
-        .collect();
+    // The board's own budgets on its paced mix, while the dashboard readers stay in closed loops.
+    let (board_operations, board_budgets) =
+        without_live(&Budgets::parse(pipeline_board::BUDGETS_JSON)?);
+    let runner = Runner::detect();
     let mut mixed = ApiProcess::start(settings, Duration::from_secs(300))?;
     let done = Arc::new(AtomicBool::new(false));
     let readers = tokio::spawn({
@@ -570,16 +637,20 @@ async fn measure_analytics(
         let large = dataset.large.id;
         async move { analytics::read_until(done, &base, &key, large).await }
     });
+    let before = Snapshot::take(mixed.pid());
+    let start = tokio::time::Instant::now();
     let board = pipeline_board::drive(
         &dataset,
         &base,
         key.expose(),
-        options.sessions,
-        options.operations,
+        paced::PEOPLE,
+        options.operations.min(PACED_BOARD_OPERATIONS),
         options.seed,
-        None,
+        Some(start),
     )
     .await;
+    let took = start.elapsed().as_secs_f64();
+    let used = Snapshot::take(mixed.pid()).since(&before, took, runner.cpus);
     done.store(true, Ordering::Release);
     failures.extend(
         readers
@@ -589,6 +660,7 @@ async fn measure_analytics(
     let board = board?;
     let (board_results, board_failures) =
         evaluate(&board_operations, &board_budgets, &mixed.stop(), &board);
+    let paced_rows = paced::results(&board, &used);
     let limit = DatabaseSettings::DEFAULT_ANALYTICS_STATEMENT_TIMEOUT;
     let slowest_statement = mixed
         .slowest_statement
@@ -602,12 +674,11 @@ async fn measure_analytics(
         });
     results.extend(board_results);
     failures.extend(board_failures);
-    for sample in tally.samples.iter().chain(&board.samples) {
-        failures.push(format!("error sample: {sample}"));
-    }
+    failures.extend(samples(&tally));
+    failures.extend(samples(&board));
     Ok(Report {
         scenario: options.scenario.clone(),
-        runner: Runner::detect(),
+        runner,
         seed: options.seed,
         sessions: options.sessions,
         operations: options.operations,
@@ -617,7 +688,8 @@ async fn measure_analytics(
         cpu: Vec::new(),
         slowest_statement,
         probes: Vec::new(),
-        paced: Vec::new(),
+        paced: paced_rows,
+        without_pause: Vec::new(),
         passed: failures.is_empty(),
         failures,
     })

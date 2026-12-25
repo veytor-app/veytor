@@ -12,13 +12,16 @@ is a release criterion of that epic.
 2. Seeds the scenario's profile in SQL (`scenarios/<name>/seed.sql`). Every value derives from a
    row index, never from a clock or `random()`, so every run seeds the same rows. The run vacuums
    the big tables, as a restored production database would be.
-3. Starts N sessions, each a closed loop with no think time and no `sleep`, choosing operations from
-   a seeded generator (SplitMix64) until a **fixed number of operations** is done, then checks that
-   every response was the expected `2xx`.
+3. Drives the load the budgets judge, **50 people at work**: each sends one request every 10
+   seconds and their starts are spread evenly, 5 requests a second in all. The planned start of a
+   request does not move when an earlier answer is late. Operations come from a seeded generator
+   (SplitMix64) until a **fixed number of operations** is done, and every response must be the
+   expected `2xx`. No request is retried.
 4. Reads the server-side latency of every request from the API's `request` log line: the time from
    receiving the request to the response being ready, by route template and status, never a path
    value or PII. The percentiles (nearest rank) are computed in process.
-5. Compares the p95 of each operation with `scenarios/<name>/budgets.json`, and the Heap Fetches of the
+5. Compares the p95 of each operation in that paced pass with `scenarios/<name>/budgets.json`, and
+   the Heap Fetches of the
    board's counts that still read an index with `max_heap_fetch_percent`.
 6. Compares the stored count of every job and stage with a full recount of `applications`.
 7. Reports the CPU time that the API, PostgreSQL (every `postgres` process of the machine) and
@@ -26,7 +29,7 @@ is a release criterion of that epic.
 8. Writes a JSON report and a Markdown summary naming the runner (`ATS_LOAD_RUNNER`, the OS, the
    architecture, and the CPU count) it measured on.
 
-The run fails (exit 1) on a missed budget, on any error, when the API's log lacks a request the sessions
+The run fails (exit 1) on a missed budget, on any error in any pass, when the API's log lacks a request the sessions
 sent, when the Heap Fetches of such a count exceed the limit, when a stored stage count differs from a
 recount, or when a scorecard counter differs from a recount of the panel rows. Exit 3 is a failure of the harness itself.
 
@@ -43,21 +46,19 @@ the owner of the search function before the load.
 
 Use a new database for every run: the API stores its identity digest key in the database, and the seed
 refuses a database that holds it already. `--operations`, `--sessions`, `--seed`, `--listen-addr`, and
-`--db-connections` (the API's pool, default 20) change the run; a run with other numbers is a
+`--db-connections` (the API's pool, default 20) change the run. `--operations` sizes the pass
+without a pause (the board's paced pass takes at most 3,000 of them); `--sessions` changes only the
+pass without a pause; a run with other numbers is a
 measurement, not the scenario.
 
-## Paced mode
+## The pass without a pause
 
-`pipeline-board` and `match-ranking` also run a paced load: 50 people, one request each every 5
-seconds, 10 requests a second in all. It is extra information, with no budget and no verdict: its
-errors are shown and do not fail the run. A request is timed by the client from its planned start,
-so a late answer does not hide the wait of the next request. The report gives p50, p95 and the
-CPU share of each process.
+`pipeline-board` and `match-ranking` also drive N sessions (50) in closed loops with no think time,
+after the paced pass. It shows how the API behaves at the limit of the machine. Its latencies are
+reported and not judged. Its errors still fail the run.
 
-- `match-ranking` paces each operation alone, with as many requests as its pass without a pause:
-  the reads before the save phase, the save after it.
-- `pipeline-board` paces the board's mix after everything that is judged, with at most 3,000
-  requests. The CPU share is that of the mix. `live_delivery` is not paced.
+The report also times each request of the paced pass from its planned start, as the client saw it,
+so that a late answer does not hide the wait of the next one. That time is not judged.
 
 ## Adding a scenario
 

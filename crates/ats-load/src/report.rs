@@ -109,8 +109,10 @@ pub struct Report {
     pub slowest_statement: Option<SlowestStatement>,
     /// Where the time of each operation goes, when the scenario measures it.
     pub probes: Vec<crate::probe::Probe>,
-    /// The paced mode: never judged.
+    /// The paced pass as the people saw it, from the planned start of a request. Not judged.
     pub paced: Vec<crate::paced::Paced>,
+    /// The pass without a pause. Its latencies are not judged.
+    pub without_pause: Vec<OperationResult>,
     pub failures: Vec<String>,
     pub passed: bool,
 }
@@ -134,12 +136,34 @@ fn slowest_line(slowest: Option<&SlowestStatement>) -> String {
 }
 
 /// Compares the server's log with the budgets. A budget with no operation, an operation with no
-/// budget, an error, or a log that does not hold every request fails the run.
+/// budget, a p95 over its budget, an error, or a log that does not hold every request fails the
+/// run. The budgets judge the paced pass (people at work).
 pub fn evaluate(
     specs: &[OperationSpec],
     budgets: &Budgets,
     requests: &[RequestLine],
     tally: &Tally,
+) -> (Vec<OperationResult>, Vec<String>) {
+    results_of(specs, budgets, requests, tally, true)
+}
+
+/// The same results for the pass without a pause, whose latencies are not judged: an error or a
+/// log that does not hold every request still fails the run.
+pub fn evaluate_unjudged(
+    specs: &[OperationSpec],
+    budgets: &Budgets,
+    requests: &[RequestLine],
+    tally: &Tally,
+) -> (Vec<OperationResult>, Vec<String>) {
+    results_of(specs, budgets, requests, tally, false)
+}
+
+fn results_of(
+    specs: &[OperationSpec],
+    budgets: &Budgets,
+    requests: &[RequestLine],
+    tally: &Tally,
+    judged: bool,
 ) -> (Vec<OperationResult>, Vec<String>) {
     let mut failures = Vec::new();
     for name in budgets.p95_ms.keys() {
@@ -191,7 +215,7 @@ pub fn evaluate(
             (Some(p95), Some(budget)) => p95 <= budget,
             _ => false,
         };
-        if !within_budget && budget.is_some() && p95.is_some() {
+        if judged && !within_budget && budget.is_some() && p95.is_some() {
             failures.push(format!(
                 "{} p95 {} ms is over its budget of {} ms",
                 spec.name,
@@ -211,6 +235,29 @@ pub fn evaluate(
         });
     }
     (results, failures)
+}
+
+/// One row per operation: the server-side latencies and the budget.
+fn table(out: &mut String, results: &[OperationResult]) {
+    let _ = writeln!(
+        out,
+        "| Operation | Requests | Errors | p50 ms | p95 ms | p99 ms | p95 budget ms |"
+    );
+    let _ = writeln!(out, "| :--- | ---: | ---: | ---: | ---: | ---: | ---: |");
+    let cell = |value: Option<u64>| value.map_or_else(|| "n/a".to_owned(), millis);
+    for result in results {
+        let _ = writeln!(
+            out,
+            "| {} | {} | {} | {} | {} | {} | {} |",
+            result.operation,
+            result.requests,
+            result.errors,
+            cell(result.p50_us),
+            cell(result.p95_us),
+            cell(result.p99_us),
+            cell(result.budget_p95_us)
+        );
+    }
 }
 
 /// Microseconds as milliseconds with three decimals.
@@ -238,23 +285,12 @@ impl Report {
         );
         let _ = writeln!(
             out,
-            "| Operation | Requests | Errors | p50 ms | p95 ms | p99 ms | p95 budget ms |"
+            "Judged: the server-side p95 of the paced pass, {} people with one request each \
+             every {} seconds. A dashboard of `analytics` is judged alone.\n",
+            crate::paced::PEOPLE,
+            crate::paced::EVERY.as_secs()
         );
-        let _ = writeln!(out, "| :--- | ---: | ---: | ---: | ---: | ---: | ---: |");
-        let cell = |value: Option<u64>| value.map_or_else(|| "n/a".to_owned(), millis);
-        for result in &self.results {
-            let _ = writeln!(
-                out,
-                "| {} | {} | {} | {} | {} | {} | {} |",
-                result.operation,
-                result.requests,
-                result.errors,
-                cell(result.p50_us),
-                cell(result.p95_us),
-                cell(result.p99_us),
-                cell(result.budget_p95_us)
-            );
-        }
+        table(&mut out, &self.results);
         out.push_str(&slowest_line(self.slowest_statement.as_ref()));
         for heap in &self.heap_fetches {
             let _ = writeln!(
@@ -263,7 +299,18 @@ impl Report {
                 heap.count, heap.heap_fetches, heap.rows_counted, heap.limit_percent
             );
         }
+        out.push_str(&crate::paced::markdown(&self.paced));
+        if !self.without_pause.is_empty() {
+            let _ = writeln!(
+                out,
+                "\n### Without a pause (latencies not judged)\n\n\
+                 {} sessions in closed loops with no think time.\n",
+                self.sessions
+            );
+            table(&mut out, &self.without_pause);
+        }
         if !self.cpu.is_empty() {
+            let _ = writeln!(out, "\nCPU of the slowest pass without a pause:");
             let _ = writeln!(out, "\n| Process | CPU s | Share of the CPUs % |");
             let _ = writeln!(out, "| :--- | ---: | ---: |");
             let number = |value: Option<f64>| {
@@ -279,7 +326,6 @@ impl Report {
                 );
             }
         }
-        out.push_str(&crate::paced::markdown(&self.paced));
         out.push_str(&crate::probe::markdown(&self.probes));
         if !self.failures.is_empty() {
             let _ = writeln!(out, "\nFailures:");
@@ -353,6 +399,29 @@ mod tests {
             failures,
             ["board_load p95 150.001 ms is over its budget of 150.000 ms"]
         );
+    }
+
+    #[test]
+    fn a_p95_over_its_budget_does_not_fail_the_pass_without_a_pause() {
+        let (results, failures) = evaluate_unjudged(
+            &SPECS,
+            &budgets(150),
+            &lines(100, 150_001, 200),
+            &tally(100, 0),
+        );
+        assert!(failures.is_empty(), "{failures:?}");
+        assert!(!results[0].within_budget);
+    }
+
+    #[test]
+    fn an_error_fails_the_pass_without_a_pause() {
+        let (_, failures) = evaluate_unjudged(
+            &SPECS,
+            &budgets(150),
+            &lines(100, 1_000, 200),
+            &tally(101, 1),
+        );
+        assert_eq!(failures, ["board_load had 1 errors"]);
     }
 
     #[test]

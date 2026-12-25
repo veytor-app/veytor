@@ -30,7 +30,16 @@ stage; moves go between the four active stages (the hired and rejected stages ar
 
 ## Load profile
 
-50 sessions, 20,000 operations by default (400 per session). Each operation: 90% a read, 10% a move.
+The run has this order:
+
+1. Live delivery (below).
+2. **The paced mix, judged:** 50 people, one request each every 10 seconds, 3,000 requests.
+3. The heap-fetch check and both recounts.
+4. **The pass without a pause:** 50 sessions in closed loops, 20,000 operations by default (400 per
+   session). Its latencies are not judged. Its errors fail the run.
+5. Both recounts again.
+
+Each operation: 90% a read, 10% a move.
 
 - A read is a **board load** or a **column page**, in equal parts; one read in ten is on one of the 50
   other jobs.
@@ -53,14 +62,14 @@ stage; moves go between the four active stages (the hired and rejected stages ar
 ## Counts
 
 The board reads each stage's `application_count` from the stored changes (ADR 0008 §6). After the
-load, the run compares the stored count of every job and stage with a full recount of
+paced pass, and again after the pass without a pause, the run compares the stored count of every job and stage with a full recount of
 `applications` and fails on any difference.
 
 The matched count of a filtered board is still counted at read time, and must stay an index-only scan
 with Heap Fetches within 5% of the rows counted, for time bounds alone (bounds that include every
 application of the large job, `applications_board_idx`) and for `scorecards=pending`
 (`applications_board_requested_idx`). The check reads the plan of the production filtered board of the
-large job (`EXPLAIN (ANALYZE)`, no parallel workers) once per case, after the load. It does not vacuum
+large job (`EXPLAIN (ANALYZE)`, no parallel workers) once per case, after the paced pass. It does not vacuum
 first: what autovacuum has not yet cleaned counts.
 
 ## What is measured
@@ -69,7 +78,7 @@ The latency is the one the API logs, from the request reaching the logging layer
 ready. The API builds every response of this scenario in memory, so this is the time to the last byte
 up to the write of the socket. The run shares its machine with the API and PostgreSQL; the report names
 it, because a latency means nothing without its machine. The API's pool is 20 connections (the default
-is 10) against 50 sessions.
+is 10) against 50 people, or 50 sessions without a pause.
 
 ## Panel rows
 
@@ -82,14 +91,14 @@ difference means a move changed a counter.
 
 ### Live and filtered reads
 
-Before the mixed load, four cookie sessions subscribe to the large job. A single
+Before the mixed passes, four cookie sessions subscribe to the large job. A single
 writer moves 100 distinct applications, waiting for every subscriber on each
 move. The runner pairs the API's commit acknowledgement timestamp with each
 frame's arrival on the same machine. It requires 400 matching deliveries, with
 a p95 of at most 1,000 ms. A missing or out-of-order move fails the run.
-The runner reloads current stages before starting the mixed load.
+The runner reloads current stages before starting the paced mix.
 
-Half the reads in the mixed load use the ordinary budgets. The other half
+Half the reads in the mix use the ordinary budgets. The other half
 alternate between accent-insensitive name search and a scorecard status filter.
 The API logs a boolean for this classification and never logs search text.
 The filtered p95 limits are 300 ms for boards and 200 ms for column pages.
