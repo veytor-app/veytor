@@ -351,7 +351,7 @@ function ApplicationCard({
           </Button>
         )}
       </div>
-      <CardFit fit={card.fit} id={card.id} />
+      <CardFit fit={card.fit} id={card.id} onReasonKeyDown={(event) => moveFocus(event, false)} />
       <div className="flex items-center justify-between gap-1">
         <time dateTime={card.stage_entered_at} className="text-muted-foreground font-mono text-xs tabular-nums">
           {hours === 0

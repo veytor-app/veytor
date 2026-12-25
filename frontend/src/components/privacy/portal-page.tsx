@@ -179,6 +179,7 @@ function PortalOverview({ notice, onLeaveErasure }: { notice?: PortalRequestReas
             erasure={erasure}
             organizationSlug={organizationSlug}
             me={current}
+            readAt={me.dataUpdatedAt}
           />
         </div>
         {me.isPlaceholderData && <QueryLoading testId="privacy-portal-loading" label={t("privacy.home.loading")} />}

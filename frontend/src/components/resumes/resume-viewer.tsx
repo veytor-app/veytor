@@ -334,18 +334,21 @@ function SourceText({
   const warned = parse.authenticity.warnings
     .map((warning, index) => ({ span: spanOf(warning), index }))
     .flatMap(({ span, index }) => (span ? [{ ...span, index }] : []))
-    .sort((left, right) => left.start - right.start);
-  // Offsets are UTF-16 code units, which `slice` counts.
-  const marked = (first: number, last: number) => {
+    // Of two spans with one start, the longer comes first and holds the other.
+    .sort((left, right) => left.start - right.start || right.end - left.end);
+  // Offsets are UTF-16 code units, which `slice` counts. A span inside an earlier one is a mark
+  // inside its mark, so every warning has its own target.
+  const marked = (first: number, last: number, spans = warned, segment = first): React.ReactNode => {
     let at = first;
-    const parts = warned.map((span) => {
+    const parts = spans.map((span, order) => {
       const from = Math.max(at, span.start);
       const to = Math.min(span.end, last);
       if (to <= from) return null;
       const before = text.slice(at, from);
       at = to;
       // A span that the citation cuts in two is one target: its first piece.
-      const head = span.start >= first;
+      const head = span.start >= segment;
+      const inner = spans.slice(order + 1).filter((other) => Math.min(other.end, last) <= to);
       return (
         <span key={span.index}>
           {before}
@@ -355,7 +358,7 @@ function SourceText({
             className="bg-warning-subtle text-foreground"
             data-testid={head ? `resume-viewer-span-${span.index}` : undefined}
           >
-            {text.slice(from, to)}
+            {marked(from, to, inner, segment)}
           </mark>
         </span>
       );

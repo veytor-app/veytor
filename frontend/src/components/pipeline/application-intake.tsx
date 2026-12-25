@@ -1,4 +1,6 @@
-import { useQuery } from "@tanstack/react-query";
+import { useEffect } from "react";
+
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 
 import { Flag } from "lucide-react";
@@ -9,6 +11,7 @@ import { DocumentDownload, DocumentName } from "@/components/candidates/candidat
 import { MONO_CLASSES, USER_CONTENT, useFormatDateTime } from "@/components/privacy/portal-format";
 import { Badge } from "@/components/ui/badge";
 import { hasUnitPermission, useMe } from "@/lib/access";
+import { readInBackground } from "@/lib/background-reads";
 import { type ApplicationIntake, candidateDocumentsQueryOptions } from "@/lib/fast-apply";
 
 type Submission = ApplicationIntake["submissions"][number];
@@ -169,6 +172,12 @@ function Resume({ unit, candidate, id }: { unit: string; candidate: string; id: 
   // background marker. The resume section stays mounted and keeps this query live.
   const documents = useQuery({ ...candidateDocumentsQueryOptions(unit, candidate), refetchOnMount: false });
   const document = documents.data?.items.find((item) => item.id === id);
+  // Without that section's observer the cached list can be older than the submission.
+  const client = useQueryClient();
+  const missing = documents.isSuccess && !document;
+  useEffect(() => {
+    if (missing) readInBackground(client, candidateDocumentsQueryOptions(unit, candidate));
+  }, [client, unit, candidate, missing]);
   if (!document) return null;
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
