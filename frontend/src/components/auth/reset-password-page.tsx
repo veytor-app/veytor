@@ -1,3 +1,5 @@
+import { useState } from "react";
+
 import { useMutation } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 
@@ -8,7 +10,9 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { confirmPasswordReset, isInvalidLink } from "@/lib/account-links";
 import { isApiError } from "@/lib/api-client";
+import { isCandidateWriteOutcomeUnknown } from "@/lib/candidates";
 import { useLinkToken } from "@/lib/link-token";
+import { isNotSent, onlineWrites } from "@/lib/not-sent";
 import { serverFieldErrors } from "@/lib/server-errors";
 
 import { AuthCard, AuthNotice } from "./auth-card";
@@ -33,13 +37,17 @@ export function ResetPasswordPage() {
   });
   const { errors } = form.formState;
 
+  const [write] = useState(() => onlineWrites(isCandidateWriteOutcomeUnknown));
+  // An answer was lost: whatever a later attempt is told, the password may already be set.
+  const [unconfirmed, setUnconfirmed] = useState(false);
   const mutation = useMutation({
-    mutationFn: (values: ResetPasswordValues) => confirmPasswordReset(token ?? "", values.password),
+    mutationFn: (values: ResetPasswordValues) => write(() => confirmPasswordReset(token ?? "", values.password)),
     onSuccess: () => {
       void navigate({ to: "/auth/sign-in", search: { notice: "password-reset" }, replace: true });
     },
     onError: (error) => {
       form.resetField("password");
+      if (isCandidateWriteOutcomeUnknown(error)) setUnconfirmed(true);
       if (!isApiError(error)) {
         return;
       }
@@ -52,11 +60,12 @@ export function ResetPasswordPage() {
   });
 
   if (!token || (mutation.isError && isInvalidLink(mutation.error))) {
-    return <InvalidLinkCard kind="reset" />;
+    return <InvalidLinkCard kind="reset" unconfirmed={unconfirmed} />;
   }
 
   const onSubmit = form.handleSubmit((values) => mutation.mutate(values));
   const failed = mutation.isError && !(isApiError(mutation.error) && mutation.error.status === 422);
+  const failure = isNotSent(mutation.error) ? t("errors.notSent") : t("auth.resetPassword.failed");
 
   return (
     <AuthCard
@@ -64,9 +73,11 @@ export function ResetPasswordPage() {
       title={t("auth.resetPassword.title")}
       description={t("auth.resetPassword.description")}
       footer={
-        <AuthLink to="/auth/sign-in" testId="auth-link-sign-in">
-          {t("auth.resetPassword.backToSignIn")}
-        </AuthLink>
+        unconfirmed ? null : (
+          <AuthLink to="/auth/sign-in" testId="auth-link-sign-in">
+            {t("auth.resetPassword.backToSignIn")}
+          </AuthLink>
+        )
       }
     >
       <form noValidate onSubmit={onSubmit} data-testid="auth-form" className="flex flex-col gap-4">
@@ -82,7 +93,12 @@ export function ResetPasswordPage() {
         <div role="alert" aria-live="assertive">
           {failed ? (
             <AuthNotice testId="auth-error" tone="error">
-              <p>{t("auth.resetPassword.failed")}</p>
+              <p>{unconfirmed ? t("auth.resetPassword.unconfirmed") : failure}</p>
+              {unconfirmed ? (
+                <AuthLink to="/auth/sign-in" testId="auth-link-sign-in">
+                  {t("auth.invalidLink.signIn")}
+                </AuthLink>
+              ) : null}
             </AuthNotice>
           ) : null}
         </div>

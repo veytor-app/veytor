@@ -30,6 +30,9 @@ export const UNIT_ROLES: readonly UnitRole[] = ["recruiter", "hiring_manager", "
 /** An Enterprise feature asked of the Community build, such as assigning `client_reviewer` (spec §4). */
 export const ENTERPRISE_FEATURE_TYPE = "urn:talvoro:problem:enterprise-feature";
 
+/** The `expected_access_version` sent with a save is out of date: the user's access changed since it was read. */
+export const USER_ACCESS_CHANGED_TYPE = "urn:talvoro:problem:user-access-changed";
+
 export const USERS_QUERY_KEY = ["users"] as const;
 export const INVITATIONS_QUERY_KEY = ["invitations"] as const;
 
@@ -203,23 +206,31 @@ export type UserAccessChange = {
  * `PUT /v1/users/{id}/memberships`). Promoting a member removes their memberships on the server, so
  * memberships are only sent for a user who is a member after the role change. The session is
  * refreshed too: the signed-in user may have changed their own access.
+ *
+ * `accessVersion` is the version of the record the change was made from, so the server refuses it
+ * when someone else changed the access since. After a role change, the memberships carry the version
+ * of that answer, which `onRoleStored` also hands to the caller.
  */
 export async function changeUserAccess(
   queryClient: QueryClient,
   userId: string,
   change: UserAccessChange,
+  { accessVersion, onRoleStored }: { accessVersion?: string | null; onRoleStored?: (user: TeamUser) => void } = {},
   client: ApiClient = apiClient,
 ): Promise<void> {
+  let version = accessVersion ?? undefined;
   try {
     if (change.orgRole !== undefined) {
-      await client.PATCH("/v1/users/{user_id}", {
+      const stored = await client.PATCH("/v1/users/{user_id}", {
         params: { path: { user_id: userId } },
-        body: { org_role: change.orgRole },
+        body: { org_role: change.orgRole, expected_access_version: version },
       });
+      version = stored.access_version ?? undefined;
+      onRoleStored?.(stored);
     }
     if (change.memberships !== undefined) {
       await client.PUT("/v1/users/{user_id}/memberships", {
-        params: { path: { user_id: userId } },
+        params: { path: { user_id: userId }, query: { expected_access_version: version } },
         body: change.memberships,
       });
     }
