@@ -411,7 +411,7 @@ Every value is an integer per mille, so the score is the same on every machine (
 | Operation | Permission | Request | Success | Errors |
 | :--- | :--- | :--- | :--- | :--- |
 | `GET …/jobs/{job_id}/match-settings` | `jobs.read` | — | `200 MatchSettings + { similarity: { floor: 0.30, ceiling: 0.85 }, seniority_levels: [ { level, min_years } ], candidate_explanation_visible }` | `404` |
-| `PUT …/jobs/{job_id}/match-settings` | `jobs.manage` | `MatchSettings` (S4 adds `candidate_explanation_visible`) | `200` | `422` |
+| `PUT …/jobs/{job_id}/match-settings` | `jobs.manage` | `MatchSettings` (S4 adds `candidate_explanation_visible`, an optional boolean: left out or `null`, the stored value stays) | `200` | `422` |
 
 - A change of `weights`, `recency_window_months`, or `seniority_level` enqueues `rescore_job_fit` (§6.8); a change of `candidate_explanation_visible` alone does not.
 - `audit_logs`: `job.match_settings_updated` with the old and new values (they describe the job, not a person).
