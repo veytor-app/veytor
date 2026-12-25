@@ -153,7 +153,11 @@ async fn a_job_that_is_not_open_is_not_explained() {
         assert!(f.swept().await.is_empty(), "{status}");
     }
     assert_eq!(f.explain_requests(), 0);
-    f.open_job().await;
+    f.run(&format!(
+        "UPDATE jobs SET closed_at = NULL, status = 'open', opened_at = now() WHERE id = '{}'",
+        f.job
+    ))
+    .await;
     assert_eq!(f.swept().await.len(), 1);
 }
 
@@ -168,7 +172,8 @@ async fn the_sweep_asks_nothing_after_a_withdrawal_or_under_another_grant() {
 
 #[tokio::test]
 async fn one_run_of_the_sweep_asks_for_at_most_500_and_the_next_for_the_rest() {
-    let f = Fixture::unexplained().await;
+    let f = fixture().await;
+    let (grant, ..) = f.scored().await;
     let mut applications = vec![f.application];
     for _ in 0..501 {
         let application = insert_application(&f.pool, f.org, f.unit, f.candidate, f.owner, f.now)
@@ -182,6 +187,9 @@ async fn one_run_of_the_sweep_asks_for_at_most_500_and_the_next_for_the_rest() {
     )
     .await;
     for application in &applications[1..] {
+        let document = f.document(*application, None).await;
+        let parse = f.parse(document, grant, &["Rust"]).await;
+        f.text(parse, RESUME).await;
         f.jobs
             .evaluate(f.input(*application))
             .await

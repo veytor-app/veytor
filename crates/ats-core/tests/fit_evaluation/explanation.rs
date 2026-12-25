@@ -786,11 +786,6 @@ async fn criteria_saved_while_the_call_is_prepared_wait_for_it() {
     let mut f = fixture().await;
     let configuration = f.switchable();
     f.scored().await;
-    f.run(&format!(
-        "UPDATE jobs SET status = 'draft' WHERE id = '{}'",
-        f.job
-    ))
-    .await;
     // The read of the call's preparation, then the check before the request.
     let gate = || (Arc::new(Notify::new()), Arc::new(Notify::new()));
     let ((reached, resume), (checking, send)) = (gate(), gate());
