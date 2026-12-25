@@ -8,6 +8,7 @@ import { FieldShell } from "@/components/forms/field-shell";
 import { useErrorText } from "@/components/jobs/form-controls";
 import { useJobLabels } from "@/components/jobs/job-labels";
 import { USER_CONTENT } from "@/components/jobs/user-content";
+import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -20,7 +21,7 @@ import { isApiError } from "@/lib/api-client";
 import { jobProfileQueryOptions, jobQueryOptions } from "@/lib/jobs/api";
 import { CURRENCY_CODES } from "@/lib/jobs/reference-data";
 import { mayApproveOffers, membersQuery, type Offer, refreshOffers, updateOffer } from "@/lib/offers/api";
-import { offerErrorKey } from "@/lib/offers/errors";
+import { offerErrorKey, offerErrorWait } from "@/lib/offers/errors";
 import { FORM_FIELDS, type OfferField, type OfferForm, offerBody, offerForm, offerPatch } from "@/lib/offers/form";
 import { PLACEHOLDERS, previewLetter } from "@/lib/offers/letter";
 import { fieldErrorKey } from "@/lib/server-errors";
@@ -76,6 +77,7 @@ export function OfferEditor({
   const members = useQuery(membersQuery(unit));
   const save = useMutation({
     mutationFn: (body: Parameters<typeof updateOffer>[2]) => updateOffer(unit, offer.id, body),
+    networkMode: "always",
     onSuccess: async () => {
       await refreshOffers(client);
       close();
@@ -267,6 +269,18 @@ export function OfferEditor({
             <fieldset className="space-y-2" data-testid="offer-approver-picker">
               <legend className="mb-2 text-sm font-medium">{t("offers.fields.approver_user_ids")}</legend>
               <p className="text-muted-foreground text-xs">{t("offers.editor.approversHint")}</p>
+              {members.isPending ? (
+                <QueryLoading testId="offer-approvers-loading" label={t("offers.editor.approversLoading")} />
+              ) : null}
+              {members.isError ? (
+                <QueryError
+                  error={members.error}
+                  testId="offer-approvers-error"
+                  message={t("offers.editor.approversError")}
+                  retryLabel={t("offers.retry")}
+                  onRetry={() => void members.refetch()}
+                />
+              ) : null}
               {eligible.map((member) => (
                 <Label key={member.user_id} className="flex items-center gap-2 font-normal">
                   <Checkbox
@@ -315,7 +329,10 @@ export function OfferEditor({
           <div className="flex flex-wrap items-center justify-end gap-2 border-t px-5 py-3">
             {save.isError ? (
               <p role="alert" data-testid="offer-editor-error" className="text-destructive mr-auto text-sm font-medium">
-                {t(offerErrorKey(save.error), { status: t(`offers.statuses.${offer.status}`) })}
+                {t(offerErrorKey(save.error), {
+                  status: t(`offers.statuses.${offer.status}`),
+                  ...offerErrorWait(save.error),
+                })}
               </p>
             ) : null}
             <Button type="button" variant="outline" data-testid="offer-editor-cancel" onClick={close}>

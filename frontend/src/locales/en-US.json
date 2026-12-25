@@ -432,16 +432,95 @@
           },
           "location": {
             "subdivision_required": "Choose a state for the work location."
+          },
+          "age": {
+            "preference": "Remove the preference about age."
+          },
+          "sex": {
+            "preference": "Remove the preference about sex or gender."
+          },
+          "citizenship": {
+            "requirement": "Check the citizenship requirement."
+          },
+          "knockout": {
+            "disability": "Do not ask about disability before an offer."
           }
         },
         "eu": {
           "pay": {
             "range_required": "Add a salary range."
+          },
+          "age": {
+            "preference": "Remove the preference about age."
+          },
+          "origin": {
+            "nationality": "Check the nationality requirement."
           }
         },
         "br": {
           "pay": {
             "range_recommended": "Consider including a salary range."
+          },
+          "appearance": {
+            "good_appearance": "Remove the requirement about appearance."
+          },
+          "sex": {
+            "military_certificate": "Check the military service certificate requirement, which can exclude by sex."
+          },
+          "origin": {
+            "nationality": "Check the nationality requirement."
+          }
+        },
+        "generic": {
+          "sex": {
+            "preference": "Remove the preference for one sex or gender."
+          },
+          "age": {
+            "limit": "Remove the age limit.",
+            "range": "Check whether this age range is needed.",
+            "youth_preference": "Check wording that favors younger people.",
+            "digital_native": "Describe the digital skills, not “digital native”.",
+            "recent_graduate": "Check whether only recent graduates can apply."
+          },
+          "pregnancy": {
+            "exclusion": "Remove the condition about pregnancy.",
+            "test": "Remove the requirement for a pregnancy test, a sterility test or a sterilization certificate."
+          },
+          "family": {
+            "children": "Remove the condition about children."
+          },
+          "marital": {
+            "status": "Remove the condition about marital status."
+          },
+          "religion": {
+            "preference": "Remove the preference about religion."
+          },
+          "race": {
+            "preference": "Remove the preference about race or color."
+          },
+          "origin": {
+            "exclusion": "Remove the exclusion by national origin.",
+            "native_speaker": "State the language level needed, not “native speaker”."
+          },
+          "disability": {
+            "exclusion": "Remove the exclusion of people with disabilities."
+          },
+          "orientation": {
+            "preference": "Remove the preference about sexual orientation."
+          },
+          "knockout": {
+            "pregnancy": "Do not ask about pregnancy.",
+            "children": "Do not ask about children.",
+            "marital_status": "Do not ask about marital status.",
+            "sex": "Do not ask about sex or gender.",
+            "age": "Do not ask about age.",
+            "age_bound": "Check whether this minimum or maximum age question is allowed.",
+            "religion": "Do not ask about religion.",
+            "race": "Do not ask about race or color.",
+            "origin": "Do not ask about national origin.",
+            "nationality": "Check whether this nationality question is allowed.",
+            "sexual_orientation": "Do not ask about sexual orientation.",
+            "disability": "Check whether this disability question is allowed."
           }
         }
       },
@@ -478,6 +557,15 @@
         "withdrawn": "Withdrawn"
       },
       "selfApproved": "Owner self-approval",
+      "submittedBy": "Submitted by {{name}}",
+      "decidedBy": {
+        "approved": "Approved by {{name}}",
+        "rejected": "Rejected by {{name}}",
+        "withdrawn": "Withdrawn by {{name}}"
+      },
+      "apiKeyName": "{{name}} (API key)",
+      "unknownUser": "an unknown user",
+      "unknownApiKey": "an unknown API key",
       "submittedHeadcount": "Submitted headcount",
       "submittedPay": "Submitted pay",
       "saveFirst": "Save your changes before submitting or closing this job.",
@@ -1173,6 +1261,106 @@
       "date": "Date given",
       "save": "Save record",
       "failed": "The delivery could not be recorded. Check the current notice status before trying again."
+    },
+    "resume": {
+      "title": "Resume",
+      "loading": "Loading resume",
+      "loadFailed": "The resume could not be loaded.",
+      "retry": "Try again",
+      "empty": "No resume has been read for this candidate.",
+      "view": "View resume",
+      "parseAgain": "Parse again",
+      "parseAgainFailed": "The resume could not be queued for parsing.",
+      "parseAgainIneligible": "This document can no longer be parsed.",
+      "upload": {
+        "action": "Upload resume",
+        "uploading": "Uploading…",
+        "failed": "The resume could not be uploaded.",
+        "unsupported": "Upload a PDF, DOCX, JPEG, or PNG file.",
+        "tooLarge": "The file is larger than 10 MB.",
+        "anonymized": "This candidate was anonymized, so no file can be added.",
+        "unknownOutcome": "We do not know whether the resume was uploaded. Check the resume here before you upload it again."
+      },
+      "status": {
+        "pending": "Parsing",
+        "awaiting_consent": "Waiting for AI consent",
+        "succeeded": "Parsed",
+        "failed": "Parsing failed"
+      },
+      "failures": {
+        "no_text_layer": "The file has no text layer.",
+        "unreadable": "The file could not be read.",
+        "too_large": "The document is too long to parse.",
+        "no_text": "No text was found in the file.",
+        "invalid_profile": "A valid profile could not be built from the text.",
+        "ai_not_configured": "No AI provider is configured.",
+        "capability_unsupported": "The configured AI provider cannot read this file type.",
+        "provider_error": "The AI provider returned an error."
+      },
+      "warnings": {
+        "title": "Authenticity warnings",
+        "review": "Review these signals yourself. They never reject or move an application.",
+        "count_one": "{{count}} authenticity warning",
+        "count_other": "{{count}} authenticity warnings",
+        "hiddenRemoved": "Hidden text removed",
+        "excerpt": "Excerpt",
+        "removedCount_one": "{{count}} hidden character was removed from the text.",
+        "removedCount_other": "{{count}} hidden characters were removed from the text.",
+        "codes": {
+          "hidden_text": "Hidden text",
+          "prompt_injection": "Instructions aimed at AI",
+          "hidden_text_unchecked": "Hidden text could not be fully checked",
+          "delimiter_spoofing": "Imitation of system delimiters"
+        },
+        "limits": {
+          "multi_shape_cover": "Text covered by several shapes",
+          "composite_clip": "Combined clipping areas",
+          "non_uniform_background": "Uneven background",
+          "soft_mask": "Soft mask",
+          "group_alpha": "Group transparency",
+          "blend_mode": "Blend mode",
+          "annotation_over_text": "Annotation over text",
+          "empty_glyph": "Empty characters",
+          "type3_no_paint": "Font that draws nothing",
+          "unverified_encoding": "Unverified character encoding",
+          "picture_background": "Picture behind the text",
+          "vml_shape": "Legacy drawing shape",
+          "embedded_font": "Embedded font",
+          "unplaced_line": "Line with no position",
+          "unread_construct": "Formatting we could not check",
+          "photo": "Photo of a document"
+        }
+      },
+      "viewer": {
+        "title": "Resume",
+        "description": "Extracted text, warnings, and profile.",
+        "close": "Close",
+        "page": "Page {{page}}",
+        "imageAlt": "Photo of the resume",
+        "imageFailed": "The image could not be loaded.",
+        "noText": "No text is available for this resume.",
+        "masked": "Your role cannot see the resume text."
+      },
+      "profile": {
+        "title": "Parsed profile",
+        "positions": "Positions",
+        "skills": "Skills",
+        "languages": "Languages",
+        "present": "Present",
+        "noConsent": {
+          "title": "No AI consent",
+          "description": "The text is shown, but no profile is built or shown without the candidate's consent to AI scoring."
+        },
+        "noProfile": {
+          "title": "No profile yet",
+          "description": "A profile appears when parsing succeeds."
+        },
+        "masked": {
+          "title": "Profile hidden",
+          "description": "Your role cannot see the parsed profile."
+        },
+        "consent": "AI consent"
+      }
     }
   },
   "pipeline": {
@@ -1350,6 +1538,7 @@
         "candidate_erased": "The candidate's data was erased.",
         "no_email": "The candidate has no email address.",
         "no_recipient": "The recipient can no longer read this application.",
+        "shared_record": "Not sent: the offer was signed through a shared link.",
         "send_failed": "The email could not be sent."
       }
     },
@@ -1406,7 +1595,9 @@
         "add": "Add attribute",
         "remove": "Remove"
       }
-    }
+    },
+    "underAnHour": "less than an hour ago",
+    "authenticityWarning": "Resume authenticity warning. Review it yourself."
   },
   "interviews": {
     "description": "The scorecards you are asked to fill in, and the ones you submitted.",
@@ -3067,7 +3258,10 @@
       "reject": "Reject",
       "recall": "Recall",
       "reopen": "Reopen",
-      "withdraw": "Withdraw offer"
+      "withdraw": "Withdraw offer",
+      "send": "Send to candidate",
+      "resend": "Resend",
+      "share": "Share link"
     },
     "confirm": {
       "recall": {
@@ -3086,7 +3280,22 @@
         "title": "Reject this offer?",
         "description": "The offer returns to draft. Say what must change.",
         "comment": "Comment (required)"
-      }
+      },
+      "send": {
+        "title": "Send this offer?",
+        "description": "The candidate gets the offer. You cannot reopen it after this.",
+        "descriptionNoEmail": "This candidate has no email, so nothing is sent. Share the link next. You cannot reopen the offer after this."
+      },
+      "resend": {
+        "title": "Resend this offer?",
+        "description": "A new link is emailed to the candidate. Every older link stops working.",
+        "descriptionNoEmail": "This candidate has no email, so nothing is emailed. Every older link stops working, including one you shared."
+      },
+      "share": {
+        "title": "Create a link to share?",
+        "description": "Every older link stops working. Anyone holding the new link can sign the offer."
+      },
+      "contactChanged": "The candidate's contact changed after the approval. This is not the contact that the approver saw."
     },
     "recipient": {
       "title": "This approval is for",
@@ -3104,10 +3313,13 @@
         "format": "Enter an amount without thousands separators.",
         "too_many_decimals": "This currency does not allow that many decimals."
       },
+      "approversLoading": "Loading the people who can approve",
+      "approversError": "The list of approvers could not be loaded.",
       "ineligible": "No longer allowed to approve. Uncheck to remove."
     },
     "page": {
       "description": "Offers of the active unit, and the ones that wait for your decision.",
+      "mineDescription": "Offers that wait for your decision.",
       "all": "All offers",
       "mine": "My approvals",
       "anyStatus": "Any status",
@@ -3130,7 +3342,123 @@
       "jobState": "The job or the opening is no longer open.",
       "anonymized": "This candidate's data was erased.",
       "validation": "Correct the marked fields.",
-      "applicationRejected": "The application is in a rejected stage. Move it to another stage first."
+      "termMissing": "The letter does not show this term: {{term}}. Add {{placeholder}} to the letter.",
+      "applicationRejected": "The application is in a rejected stage. Move it to another stage first.",
+      "recipientChangeNeedsUser": "The candidate's contact changed after the approval. A signed-in user must send this offer.",
+      "rateLimited_one": "Too many requests. Try again in {{count}} second.",
+      "rateLimited_other": "Too many requests. Try again in {{count}} seconds.",
+      "busy_one": "The server is busy. Try again in {{count}} second.",
+      "busy_other": "The server is busy. Try again in {{count}} seconds.",
+      "outcomeUnknown": "The change may or may not have been saved. Check the offer before you try again."
+    },
+    "share": {
+      "title": "Offer link",
+      "description": "This link is shown only once. Anyone holding it can sign the offer, so give it only to the candidate.",
+      "link": "Offer link",
+      "copy": "Copy link",
+      "copied": "Link copied.",
+      "failed": "The link could not be copied. Select it and copy it.",
+      "close": "Close"
+    },
+    "delivery": {
+      "noEmail": "Not sent: this candidate has no email. Share the link.",
+      "shared": "Shared by link. Anyone holding it can sign.",
+      "email": {
+        "queued": "The offer email is queued.",
+        "sent": "The offer was emailed to the candidate.",
+        "failed": "The offer email could not be sent.",
+        "recipientChanged": "Not sent: the candidate's contact changed. Resend the offer.",
+        "skipped": "The offer email was not sent."
+      },
+      "receipt": {
+        "queued": "The receipt email is queued.",
+        "sent": "The receipt was emailed to the candidate.",
+        "failed": "The receipt could not be sent.",
+        "noEmail": "Receipt not sent: no email",
+        "sharedRecord": "Receipt not sent: signed through a shared link",
+        "skipped": "The receipt was not sent."
+      },
+      "sharedEarlier": "Shared by link.",
+      "contactChanged": "The candidate's contact changed after the approval. A link made before that change no longer works. If you have not resent or shared the offer since the change, do it now."
+    }
+  },
+  "offerPage": {
+    "title": "Your offer",
+    "loading": "Opening your offer…",
+    "loadFailed": "We could not load this page.",
+    "retry": "Try again",
+    "privacy": "Privacy portal",
+    "invalid": {
+      "title": "This link is not valid",
+      "body": "Ask the hiring team for a new link."
+    },
+    "expired": {
+      "title": "This offer has expired",
+      "body": "Contact the hiring team at {{organization}} if you still want to talk about it."
+    },
+    "heading": "Offer from {{organization}}",
+    "terms": "Terms",
+    "letter": "Offer letter",
+    "fields": {
+      "contractType": "Contract type",
+      "startDate": "Start date",
+      "baseSalary": "Base salary",
+      "signOnBonus": "Sign-on bonus",
+      "variablePay": "Variable pay target",
+      "additionalTerms": "Additional terms",
+      "expires": "Answer by"
+    },
+    "periods": {
+      "year": "per year",
+      "month": "per month",
+      "week": "per week",
+      "day": "per day",
+      "hour": "per hour"
+    },
+    "sign": {
+      "title": "Sign and accept",
+      "disclosure": "Electronic signature disclosure",
+      "name": "Type your full name",
+      "nameError": "Type your full name, from 2 to 200 characters.",
+      "agree": "I agree to sign electronically",
+      "accept": "Accept offer",
+      "declineInstead": "Decline this offer",
+      "agreeError": "Tick the box to sign electronically."
+    },
+    "decline": {
+      "title": "Decline this offer",
+      "reason": "Reason",
+      "choose": "Choose a reason",
+      "note": "Note (optional)",
+      "confirm": "Decline offer",
+      "back": "Back to the offer",
+      "reasonError": "Choose a reason."
+    },
+    "reasons": {
+      "compensation": "Compensation",
+      "accepted_other_offer": "I accepted another offer",
+      "role_or_scope": "Role or scope",
+      "location_or_remote": "Location or remote work",
+      "start_date": "Start date",
+      "personal": "Personal reasons",
+      "other": "Other"
+    },
+    "changed": "This offer changed. Read it again before you answer.",
+    "errors": {
+      "unconfirmed": "We could not confirm your answer. It may already be recorded. You can send it again.",
+      "offline": "You are offline, so your answer was not sent. Send it again when you are back online.",
+      "rateLimited": "Too many attempts. Wait a moment and try again."
+    },
+    "accepted": {
+      "title": "You accepted this offer",
+      "signedBy": "Signed by",
+      "signedAt": "Signed on",
+      "noReceipt": "No receipt will be emailed. Print or save this page.",
+      "print": "Print or save"
+    },
+    "declined": {
+      "title": "You declined this offer",
+      "at": "Declined on"
     }
   }
 }

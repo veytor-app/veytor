@@ -7,7 +7,7 @@ import { MONO_CLASSES, USER_CONTENT, useFormatDate } from "@/components/privacy/
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { Button } from "@/components/ui/button";
 import { hasUnitPermission, useMe } from "@/lib/access";
-import { candidateDocumentsQueryOptions, documentDownload } from "@/lib/fast-apply";
+import { candidateDocumentsQueryOptions, documentDownloadMutation } from "@/lib/fast-apply";
 
 export function DocumentDownload({
   unit,
@@ -20,7 +20,7 @@ export function DocumentDownload({
 }) {
   const { t } = useTranslation();
   const download = useMutation({
-    mutationFn: () => documentDownload(unit, candidate, documentId),
+    ...documentDownloadMutation(unit, candidate, documentId),
     onSuccess: ({ url }) => {
       const link = document.createElement("a");
       link.href = url;
@@ -47,6 +47,16 @@ export function DocumentDownload({
           {t("jobs.fastApply.documents.downloadFailed")}
         </span>
       )}
+    </span>
+  );
+}
+
+/** The uploaded name, or the generic label for a document without one or with a masked one. */
+export function DocumentName({ name }: { name: string | null }) {
+  const { t } = useTranslation();
+  return (
+    <span className="min-w-0 font-medium break-all">
+      {name === null ? t("jobs.fastApply.documents.resume") : <bdi {...USER_CONTENT}>{name}</bdi>}
     </span>
   );
 }
@@ -88,19 +98,12 @@ function CandidateDocuments({ unit, candidate }: { unit: string; candidate: stri
                 data-testid={`candidate-document-${item.id}`}
               >
                 <span className="grid min-w-0 gap-0.5">
-                  <span className="font-medium break-all">
-                    {item.file_name === null ? (
-                      t("jobs.fastApply.documents.resume")
-                    ) : (
-                      <bdi {...USER_CONTENT}>{item.file_name}</bdi>
-                    )}
-                  </span>
+                  <DocumentName name={item.file_name} />
                   <time className={`text-muted-foreground ${MONO_CLASSES}`} dateTime={item.created_at}>
                     {format(item.created_at)}
                   </time>
                 </span>
-                {/* A masked file name means a viewer the API refuses the download to. */}
-                {item.file_name !== null && <DocumentDownload unit={unit} candidate={candidate} document={item.id} />}
+                {item.can_download && <DocumentDownload unit={unit} candidate={candidate} document={item.id} />}
               </li>
             ))}
           </ul>

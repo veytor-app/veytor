@@ -19,7 +19,7 @@ use crate::db::DbError;
 use crate::ids::BusinessUnitId;
 use crate::jobs::{Criterion, Requirements};
 use crate::repo::tenant_sql;
-use crate::resumes::location::under_keys;
+use crate::resumes::location::under_current_key;
 use crate::tenancy::TenantTx;
 
 /// Each application with the accepted resume documents it can use, the selected one first, then
@@ -231,7 +231,7 @@ pub(crate) async fn subjects(
         let email: Option<String> = row.try_get("email")?;
         let phone: Option<String> = row.try_get("phone")?;
         if !documents.contains_key(&application)
-            && under_keys(keys, organization, email.as_deref(), phone.as_deref(), row)?
+            && under_current_key(keys, organization, email.as_deref(), phone.as_deref(), row)?
         {
             documents.insert(application, document);
         }

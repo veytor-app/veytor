@@ -1,6 +1,6 @@
 //! Authenticated pipeline routes.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 use serde::Deserialize as _;
 use serde::de::IntoDeserializer;
@@ -16,6 +16,7 @@ use ats_core::pipeline::automations;
 use ats_core::pipeline::stages::{self, Automation, StageError, StagePatch};
 use ats_core::privacy::audit::{AuditEvent, NewAuditEntry, PipelineStageField, Subject, TraceId};
 use ats_core::repo;
+use ats_core::resumes::staff as resumes;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::http::header::{AUTHORIZATION, HeaderMap};
@@ -536,6 +537,7 @@ fn card_body(
     state: &AppState,
     scope: &BusinessUnitScope,
     card: repo::applications::Card,
+    warned: &HashSet<Uuid>,
     fits: &Fits,
 ) -> Result<PipelineApplicationCard, ApiError> {
     let masker = state.extensions.pii_masker.as_ref();
@@ -569,10 +571,32 @@ fn card_body(
         fit: fits.of(card.id),
         unconfirmed: card.automations_held,
         confirmed_after_move: false,
+        authenticity_warning: warned.contains(&card.id),
     })
 }
 
-async fn application_body(
+/// The cards whose resume document warns.
+async fn warned<'a>(
+    tx: &mut TenantTx,
+    state: &AppState,
+    unit: BusinessUnitId,
+    cards: impl IntoIterator<Item = &'a repo::applications::Card>,
+) -> Result<HashSet<Uuid>, ApiError> {
+    let applications: Vec<Uuid> = cards.into_iter().map(|card| card.id).collect();
+    if applications.is_empty() {
+        return Ok(HashSet::new());
+    }
+    Ok(resumes::warned_applications(
+        tx,
+        &state.digest_keys,
+        unit,
+        &applications,
+        state.clock.now(),
+    )
+    .await?)
+}
+
+pub(crate) async fn application_body(
     tx: &mut TenantTx,
     state: &AppState,
     scope: &BusinessUnitScope,
@@ -636,7 +660,10 @@ async fn application_body(
     let fits = Fits::read(tx, state, unit, &[card.id]).await?;
     Ok(PipelineApplication {
         automation_runs,
-        card: card_body(state, scope, card, &fits)?,
+        card: {
+            let warned = warned(tx, state, unit, [&card]).await?;
+            card_body(state, scope, card, &warned, &fits)?
+        },
         history,
         intake: crate::routes::staff_intake::application_intake(tx, state, scope, application)
             .await?,
@@ -796,6 +823,7 @@ fn application_page(
     scope: &BusinessUnitScope,
     mut cards: Vec<repo::applications::Card>,
     limit: u16,
+    warned: &HashSet<Uuid>,
     fits: &Fits,
 ) -> Result<PipelineApplicationPage, ApiError> {
     let limit = usize::from(limit);
@@ -804,7 +832,7 @@ fn application_page(
     let next_cursor = cards.last().filter(|_| more).map(|card| card.cursor());
     let items = cards
         .into_iter()
-        .map(|card| card_body(state, scope, card, fits))
+        .map(|card| card_body(state, scope, card, warned, fits))
         .collect::<Result<_, _>>()?;
     Ok(PipelineApplicationPage { items, next_cursor })
 }
@@ -856,6 +884,13 @@ pub async fn get_pipeline_board(
     } else {
         repo::applications::board(&mut tx, unit, job, limit + 1).await?
     };
+    let warned = warned(
+        &mut tx,
+        &state,
+        unit,
+        rows.iter().flat_map(|row| &row.cards.0),
+    )
+    .await?;
     // One read for the cards of every column, without each column's extra row.
     let shown: Vec<Uuid> = rows
         .iter()
@@ -892,7 +927,7 @@ pub async fn get_pipeline_board(
                 } else {
                     None
                 },
-                page: application_page(&state, &scope, row.cards.0, limit, &fits)?,
+                page: application_page(&state, &scope, row.cards.0, limit, &warned, &fits)?,
             })
         })
         .collect::<Result<_, ApiError>>()?;
@@ -1049,10 +1084,13 @@ pub async fn list_pipeline_applications(
         }
     }
     .ok_or(ApiError::NotFound)?;
+    let warned = warned(&mut tx, &state, unit, &cards).await?;
     let shown: Vec<Uuid> = cards.iter().map(|card| card.id).collect();
     let fits = Fits::read(&mut tx, &state, unit, &shown).await?;
     tx.commit().await?;
-    Ok(Json(application_page(&state, &scope, cards, limit, &fits)?))
+    Ok(Json(application_page(
+        &state, &scope, cards, limit, &warned, &fits,
+    )?))
 }
 
 #[utoipa::path(
@@ -1114,12 +1152,13 @@ pub async fn list_candidate_applications(
         .await?
         .ok_or(ApiError::NotFound)?;
     let cards = repo::applications::for_candidate(&mut tx, unit, candidate).await?;
+    let warned = warned(&mut tx, &state, unit, &cards).await?;
     let shown: Vec<Uuid> = cards.iter().map(|card| card.id).collect();
     let fits = Fits::read(&mut tx, &state, unit, &shown).await?;
     tx.commit().await?;
     let items = cards
         .into_iter()
-        .map(|card| card_body(&state, &scope, card, &fits))
+        .map(|card| card_body(&state, &scope, card, &warned, &fits))
         .collect::<Result<_, _>>()?;
     Ok(Json(CandidateApplications { items }))
 }
@@ -1195,6 +1234,7 @@ pub async fn move_pipeline_application(
         moved_by: created_by(&scope.ctx),
         trace_id: TraceId::parse(trace_id(&request_id)),
         at: state.clock.now(),
+        candidate_message_provenance: None,
     };
     applications::move_stage(&mut tx, unit, input, queue)
         .await
@@ -1260,6 +1300,7 @@ pub async fn move_pipeline_applications(
         moved_by: created_by(&scope.ctx),
         trace_id: TraceId::parse(trace_id(&request_id)),
         at: state.clock.now(),
+        candidate_message_provenance: None,
     };
     let moved = applications::move_stage(&mut tx, unit, input, queue)
         .await

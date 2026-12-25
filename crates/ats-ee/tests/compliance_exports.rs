@@ -20,10 +20,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use ats_core::ai::BoxFuture;
 use ats_core::auth::OrgRole;
+use ats_core::country_packs::Purpose;
 use ats_core::extensions::compliance::{
     ComplianceDocument, ComplianceError, ComplianceExportRequest, ComplianceExporter,
     PreparedComplianceExport,
 };
+use ats_core::privacy::guard::require_active_consent;
 use ats_core::tenancy::TenantTx;
 use ats_core::testing::compliance::{ComplianceSeed, PII, at, seed, seed_in};
 use ats_core::testing::{self, ai_feature};
@@ -252,6 +254,56 @@ async fn the_eu_ai_act_pack_matches_its_committed_document() {
     let notes = response.json["notes"].to_string();
     assert!(notes.contains("comparison only"), "{notes}");
     assert_matches_fixture("compliance-eu-ai-act.json", &response.json);
+}
+
+/// The criteria of the entry `id` in a new EU AI Act export.
+async fn exported_criteria(w: &World, id: &str) -> Value {
+    let response = export(w, &w.owner, body("eu_ai_act")).await;
+    assert_eq!(response.status, 200, "{}", response.text);
+    let entries = response.json["ai_audit_log"]["entries"]
+        .as_array()
+        .expect("entries");
+    let entry = entries
+        .iter()
+        .find(|entry| entry["id"] == id)
+        .expect("entry");
+    entry["weights"].clone()
+}
+
+#[tokio::test]
+async fn an_export_never_shows_an_empty_criterion() {
+    let w = world().await;
+    let (pool, org, unit) = (&w.app.pool, w.app.organization, w.app.unit);
+    let candidate = w.seeded.ana;
+    let now = at(7, 9);
+    let mut tx = testing::tenant_tx(pool, org).await;
+    let consent = require_active_consent(&mut tx, unit, candidate, Purpose::AiScoring, now)
+        .await
+        .expect("consent")
+        .consent_id();
+    tx.commit().await.expect("commit");
+    let v1 = ai_feature::append_version_1_row(pool, org, unit, candidate, consent, now)
+        .await
+        .to_string();
+    let criterion = uuid::Uuid::from_u128(1);
+    let score =
+        ai_feature::append_score_of_criterion(pool, org, unit, candidate, (criterion, "Rust"), now)
+            .await;
+
+    assert_eq!(
+        exported_criteria(&w, &score.to_string()).await,
+        json!([{ "criterion_id": criterion, "name": "Rust", "weight": 100 }])
+    );
+    assert_eq!(
+        exported_criteria(&w, &v1).await,
+        json!([{ "criterion_id": null, "name": "rust", "weight": 3 }])
+    );
+
+    ai_feature::erase_payload(pool, org, score).await;
+    assert_eq!(
+        exported_criteria(&w, &score.to_string()).await,
+        json!([{ "criterion_id": criterion, "name": criterion.to_string(), "weight": 100 }])
+    );
 }
 
 #[tokio::test]
@@ -557,7 +609,11 @@ async fn a_dpo_export_returns_every_event_beyond_ten_thousand_with_a_shared_time
 struct ExportWithConcurrentWrite(sqlx::PgPool, EnterpriseExporter);
 
 impl ComplianceExporter for ExportWithConcurrentWrite {
-    fn available(&self) -> bool {
+    fn available(
+        &self,
+        _organization: ats_core::ids::OrganizationId,
+        _now: jiff::Timestamp,
+    ) -> bool {
         true
     }
 
@@ -778,7 +834,11 @@ struct PausingExport {
 }
 
 impl ComplianceExporter for PausingExport {
-    fn available(&self) -> bool {
+    fn available(
+        &self,
+        _organization: ats_core::ids::OrganizationId,
+        _now: jiff::Timestamp,
+    ) -> bool {
         true
     }
 

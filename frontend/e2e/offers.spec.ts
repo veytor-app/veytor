@@ -1,11 +1,15 @@
 import type { Page } from "@playwright/test";
 
+import type { components } from "../src/lib/api-types.gen";
 import { STORAGE_KEYS } from "../src/lib/preferences";
 import { AppDriver, expect, test } from "./support/app-test";
 import { animationsFinished, findContrastFailures, PageMonitor } from "./support/audits";
+import { emailedOfferLink, linkToken } from "./support/mailpit";
 import { openJob } from "./support/pipeline-job";
 import { OwnerApi, signInAs } from "./support/team-api";
 import { randomUUID } from "node:crypto";
+
+type Schema = components["schemas"];
 
 test("an offer needs the approver's decision on the revision they read", async ({
   account,
@@ -30,8 +34,10 @@ test("an offer needs the approver's decision on the revision they read", async (
     const recruiter = await owner.createUser("offer-recruiter", "member", [
       { business_unit_id: unit, role: "recruiter" },
     ]);
+    const otherUnit = await owner.createUnit(`Offers elsewhere ${randomUUID().slice(0, 8)}`);
     const manager = await owner.createUser("offer-manager", "member", [
       { business_unit_id: unit, role: "hiring_manager" },
+      { business_unit_id: otherUnit, role: "interviewer" },
     ]);
     const candidate = `Offer Candidate ${randomUUID().slice(0, 8)}`;
     const candidateId = await owner.createCandidate(unit, {
@@ -84,7 +90,27 @@ test("an offer needs the approver's decision on the revision they read", async (
       await openDrawer();
       await page.getByTestId("offer-create").click();
       await expect(status(page)).toHaveAttribute("data-status", "draft");
+      const members = new URL(`v1/business-units/${unit}/members`, app.monitor.apiBase).toString();
+      let release = () => {};
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let failing = true;
+      await page.route(members, async (route) => {
+        if (!failing) return route.fallback();
+        await held;
+        // A 404 is not retried by the query client, so the error shows at once.
+        await route.fulfill({ status: 404 });
+      });
+      app.monitor.expectErrorResponse({ url: members, status: 404 });
       await page.getByTestId("offer-edit").click();
+      await expect(page.getByTestId("offer-approvers-loading")).toBeVisible();
+      release();
+      await expect(page.getByTestId("offer-approvers-error")).toContainText(app.t("offers.editor.approversError"));
+      failing = false;
+      await page.getByTestId("offer-approvers-error-retry").click();
+      await expect(page.getByTestId(`offer-approver-${manager.id}`)).toBeVisible();
+      await page.unroute(members);
       await page.getByTestId("field-offer-start_date").fill("2099-03-01");
       await page.getByTestId("field-offer-currency").click();
       await page.getByTestId("offer-currency-option-BRL").click();
@@ -109,6 +135,38 @@ test("an offer needs the approver's decision on the revision they read", async (
       await page.getByTestId("field-offer-sign_on_bonus_cents").fill("500");
       await page.getByTestId("offer-editor-save").click();
       await expect(page.getByTestId("offer-editor")).toHaveCount(0);
+      // A letter that lost its terms is refused with each missing one named.
+      await page.getByTestId("offer-edit").click();
+      const letter = page.getByTestId("field-offer-letter_body");
+      const complete = await letter.inputValue();
+      await letter.fill("Hello {candidate_name}");
+      await page.getByTestId("offer-editor-save").click();
+      await expect(page.getByTestId("offer-editor")).toHaveCount(0);
+      const offer = await page.getByTestId("offer-summary").getAttribute("data-offer");
+      app.monitor.expectErrorResponse({
+        url: new URL(`v1/business-units/${unit}/offers/${offer}/submit`, app.monitor.apiBase).toString(),
+        status: 422,
+      });
+      await page.getByTestId("offer-submit").click();
+      const terms = [
+        ["base_salary_cents", "{base_salary}"],
+        ["start_date", "{start_date}"],
+        ["sign_on_bonus_cents", "{sign_on_bonus}"],
+      ] as const;
+      await expect(page.getByTestId("offer-not-ready-item")).toHaveText(
+        terms.map(([field, placeholder]) =>
+          app
+            .t("offers.errors.termMissing")
+            .replace("{{term}}", app.t(`offers.fields.${field}`))
+            .replace("{{placeholder}}", placeholder),
+        ),
+      );
+      await captureLayouts(page, "not-ready");
+      await page.getByTestId("offer-edit").click();
+      await letter.fill(complete);
+      await page.getByTestId("offer-editor-save").click();
+      await expect(page.getByTestId("offer-editor")).toHaveCount(0);
+
       await page.getByTestId("offer-submit").click();
       await expect(status(page)).toHaveAttribute("data-status", "pending_approver");
       await expect(page.getByTestId("offer-approve")).toHaveCount(0);
@@ -116,6 +174,23 @@ test("an offer needs the approver's decision on the revision they read", async (
       await animationsFinished(page);
       expect(await findContrastFailures(page, '[data-testid="offer-section"]')).toEqual([]);
       await captureLayouts(page, "pending");
+    });
+
+    await test.step("an approver opens My approvals while another unit is active", async () => {
+      // The stored choice needs a page of the app's origin first.
+      await approver.open("/");
+      await approverPage.evaluate(({ key, value }) => localStorage.setItem(key, value), {
+        key: `${STORAGE_KEYS.activeBusinessUnit}.${manager.id}`,
+        value: otherUnit,
+      });
+      await approver.open("/offers");
+      await expect(approverPage.getByTestId("nav-offers")).toBeVisible();
+      await expect(approverPage.getByTestId("offers-view-approvals")).toHaveAttribute("aria-pressed", "true");
+      await expect(approverPage.getByTestId("offers-view-all")).toHaveCount(0);
+      await expect(approverPage.getByTestId("offers-page")).toContainText(app.t("offers.page.mineDescription"));
+      await expect(approverPage.getByTestId("offers-status-filters")).toHaveCount(0);
+      await expect(approverPage.getByTestId("offers-row").filter({ hasText: candidate })).toBeVisible();
+      await captureLayouts(approverPage, "my-approvals-other-unit");
     });
 
     await test.step("a rejection with a comment returns the offer to draft", async () => {
@@ -232,6 +307,220 @@ test("an offer needs the approver's decision on the revision they read", async (
     });
   } finally {
     await context.close();
+    await owner.dispose();
+  }
+});
+
+test("staff send, resend and share an approved offer from the drawer", async ({ account, app, page }, testInfo) => {
+  test.setTimeout(180_000);
+  const origin = app.monitor.appOrigin;
+  const headers = { Origin: origin };
+  const owner = await OwnerApi.signIn(origin, account);
+  try {
+    const unit = await owner.createUnit(`Offer sending ${randomUUID().slice(0, 8)}`);
+    const recruiter = await owner.createUser("offer-sender", "member", [{ business_unit_id: unit, role: "recruiter" }]);
+    const manager = await owner.createUser("offer-signer", "member", [
+      { business_unit_id: unit, role: "hiring_manager" },
+    ]);
+    const email = `offer-${randomUUID()}@example.com`;
+    const withEmail = await owner.createCandidate(unit, {
+      fullName: `Mailed Candidate ${randomUUID().slice(0, 8)}`,
+      email,
+      locale: app.locale,
+    });
+    const withoutEmail = await owner.createCandidate(unit, {
+      fullName: `Phone Candidate ${randomUUID().slice(0, 8)}`,
+      phone: `+55119${String(Math.floor(Math.random() * 1e8)).padStart(8, "0")}`,
+      locale: app.locale,
+    });
+    const job = await openJob(app, unit, recruiter, manager, [{}, {}]);
+    const api = (path: string) => new URL(`v1/business-units/${unit}${path}`, app.monitor.apiBase).toString();
+
+    /** An application of the candidate with an offer the manager approved, made through the API. */
+    async function approvedOffer(candidate: string) {
+      const added = await page.request.post(api(`/jobs/${job.id}/applications`), {
+        headers,
+        data: { candidate_id: candidate },
+      });
+      expect(added.status(), "add the application").toBe(201);
+      const { id: application }: { id: string } = await added.json();
+      const { openings }: Schema["JobBody"] = await (await page.request.get(api(`/jobs/${job.id}`))).json();
+      // Each live offer holds one opening.
+      const opening = openings.find((item) => item.status === "open" && !held.has(item.id));
+      expect(opening, "a free opening").toBeTruthy();
+      held.add(opening?.id ?? "");
+      const created = await page.request.post(api(`/applications/${application}/offers`), {
+        headers,
+        data: { job_opening_id: opening?.id },
+      });
+      expect(created.status(), "create the offer").toBe(201);
+      const { id }: Schema["Offer"] = await created.json();
+      const patched = await page.request.patch(api(`/offers/${id}`), {
+        headers,
+        data: {
+          start_date: "2099-03-01",
+          currency: "BRL",
+          salary_period: "month",
+          base_salary_cents: 1200000,
+          approver_user_ids: [manager.id],
+        },
+      });
+      expect(patched.status(), "complete the offer").toBe(200);
+      const submitted = await page.request.post(api(`/offers/${id}/submit`), { headers });
+      expect(submitted.status(), "submit the offer").toBe(200);
+      await signInAs(page, origin, manager);
+      const read: Schema["Offer"] = (await (await page.request.get(api(`/applications/${application}/offers`))).json())
+        .items[0];
+      const approved = await page.request.post(api(`/offers/${id}/approve`), {
+        headers,
+        data: { revision: read.revision, recipient_tag: read.recipient.tag },
+      });
+      expect(approved.status(), "approve the offer").toBe(200);
+      await signInAs(page, origin, recruiter);
+      return { application, id };
+    }
+    const held = new Set<string>();
+
+    const status = page.getByTestId("offer-status");
+    const delivery = page.getByTestId("offer-delivery-link");
+    async function openDrawer(application: string) {
+      await app.open(job.path);
+      await page.goto(`${job.path}?application=${application}`);
+      await expect(page.getByTestId("offer-summary")).toBeVisible();
+    }
+    async function confirmAction(name: "send" | "resend" | "share") {
+      await page.getByTestId(`offer-${name}`).click();
+      await page.getByTestId("offer-confirm-submit").click();
+    }
+    async function captureLayouts(name: string) {
+      const original = page.viewportSize();
+      await page.evaluate(() => document.fonts.ready.then(() => undefined));
+      for (const width of [1440, 1024, 768, 390]) {
+        await page.setViewportSize({ width, height: 1000 });
+        await animationsFinished(page);
+        await page.screenshot({ path: testInfo.outputPath(`${name}-${width}.png`) });
+      }
+      if (original) await page.setViewportSize(original);
+    }
+
+    const mailed = await approvedOffer(withEmail);
+    const shared = await approvedOffer(withoutEmail);
+
+    await test.step("a send started offline fails at once and never goes out later", async () => {
+      await openDrawer(mailed.application);
+      const send = api(`/offers/${mailed.id}/send`);
+      app.monitor.expectFailedRequest(send);
+      await page.context().setOffline(true);
+      await confirmAction("send");
+      // A paused action would leave the confirmation open and send on reconnect.
+      await expect(page.getByTestId("offer-confirm")).toHaveCount(0);
+      await expect(page.getByTestId("offer-action-error")).toHaveText(app.t("offers.errors.generic"));
+      await page.context().setOffline(false);
+      await openDrawer(mailed.application);
+      await expect(status).toHaveAttribute("data-status", "approved");
+    });
+
+    await test.step("an approved offer is sent and its link reaches the candidate's mailbox", async () => {
+      await openDrawer(mailed.application);
+      await expect(page.getByTestId("offer-share")).toHaveCount(0);
+      await confirmAction("send");
+      await expect(status).toHaveAttribute("data-status", "sent_to_candidate");
+      await expect(page.getByTestId("offer-send")).toHaveCount(0);
+      await expect(delivery).toHaveAttribute("data-delivery", "email");
+      // The privacy notice of the new candidate is the first message.
+      const first = await emailedOfferLink(email, 2);
+      await confirmAction("resend");
+      await expect(page.getByTestId("offer-confirm")).toHaveCount(0);
+      const second = await emailedOfferLink(email, 3);
+      expect(linkToken(second)).not.toBe(linkToken(first));
+      await openDrawer(mailed.application);
+      await expect(delivery).toHaveText(app.t("offers.delivery.email.sent"));
+      await delivery.scrollIntoViewIfNeeded();
+      await captureLayouts("sent");
+    });
+
+    await test.step("a stale page shows the current status, and the candidate has no email", async () => {
+      await openDrawer(shared.application);
+      await expect(page.getByTestId("offer-send")).toBeVisible();
+      const sent = await page.request.post(api(`/offers/${shared.id}/send`), { headers, data: {} });
+      expect(sent.status(), "send from elsewhere").toBe(200);
+      app.monitor.expectErrorResponse({ url: api(`/offers/${shared.id}/send`), status: 409 });
+      await page.getByTestId("offer-send").click();
+      await expect(page.getByTestId("offer-confirm")).toContainText(app.t("offers.confirm.send.descriptionNoEmail"));
+      await page.getByTestId("offer-confirm-submit").click();
+      await expect(page.getByTestId("offer-action-error")).toContainText(app.t("offers.statuses.sent_to_candidate"));
+      await expect(delivery).toHaveText(app.t("offers.delivery.noEmail"));
+      await delivery.scrollIntoViewIfNeeded();
+      await captureLayouts("no-email");
+      await page.getByTestId("offer-resend").click();
+      await expect(page.getByTestId("offer-confirm")).toContainText(app.t("offers.confirm.resend.descriptionNoEmail"));
+      await captureLayouts("resend-no-email");
+      await page.getByTestId("offer-confirm-cancel").click();
+    });
+
+    await test.step("a shared link is shown once, copied, and opens the offer", async () => {
+      await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+      const request = page.waitForRequest(api(`/offers/${shared.id}/share`));
+      await confirmAction("share");
+      expect((await request).postDataJSON()).toEqual({});
+      const url = page.getByTestId("offer-share-url");
+      await expect(url).toHaveValue(/\/offer\/open#token=/);
+      const link = await url.inputValue();
+      await expect(page.getByTestId("offer-share-dialog")).toContainText(app.t("offers.share.description"));
+      await page.getByTestId("offer-share-copy").click();
+      await expect(page.getByTestId("offer-share-copy-status")).toHaveText(app.t("offers.share.copied"));
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(link);
+      await animationsFinished(page);
+      expect(await findContrastFailures(page, '[data-testid="offer-share-dialog"]')).toEqual([]);
+      await captureLayouts("share-dialog");
+      const read = await page.request.get(new URL("v1/offers/current", app.monitor.apiBase).toString(), {
+        headers: { Authorization: `Offer ${linkToken(new URL(link))}` },
+      });
+      expect(read.status(), "the shared link reads the offer").toBe(200);
+      await page.getByTestId("offer-share-close").click();
+      await expect(url).toHaveCount(0);
+      await expect(page.getByTestId("offer-share")).toBeFocused();
+      await expect(delivery).toHaveText(app.t("offers.delivery.shared"));
+      await animationsFinished(page);
+      expect(await findContrastFailures(page, '[data-testid="offer-section"]')).toEqual([]);
+    });
+
+    // The backend writes no receipt and no user can be refused a changed contact yet: fixtures.
+    await test.step("receipt outcomes and a refused changed contact are translated", async () => {
+      const list = api(`/applications/${mailed.application}/offers`);
+      let reason: Schema["OfferDeliverySkipReason"] = "no_email";
+      await page.route(list, async (route) => {
+        const response = await route.fetch();
+        const body: Schema["OfferList"] = await response.json();
+        body.items[0]?.deliveries.push({
+          kind: "offer_accepted_receipt",
+          status: "skipped",
+          skip_reason: reason,
+          at: "2026-01-01T00:00:00Z",
+        });
+        await route.fulfill({ response, json: body });
+      });
+      const receipt = page.getByTestId("offer-delivery-receipt");
+      await openDrawer(mailed.application);
+      await expect(receipt).toHaveText(app.t("offers.delivery.receipt.noEmail"));
+      reason = "shared_record";
+      await openDrawer(mailed.application);
+      await expect(receipt).toHaveText(app.t("offers.delivery.receipt.sharedRecord"));
+      await page.unroute(list);
+
+      const resend = api(`/offers/${mailed.id}/resend`);
+      await page.route(resend, (route) =>
+        route.fulfill({
+          status: 403,
+          contentType: "application/problem+json",
+          json: { type: "urn:talvoro:problem:recipient-change-needs-user", title: "Forbidden", status: 403 },
+        }),
+      );
+      app.monitor.expectErrorResponse({ url: resend, status: 403 });
+      await confirmAction("resend");
+      await expect(page.getByTestId("offer-action-error")).toHaveText(app.t("offers.errors.recipientChangeNeedsUser"));
+    });
+  } finally {
     await owner.dispose();
   }
 });

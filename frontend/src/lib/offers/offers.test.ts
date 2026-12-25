@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import { ApiError } from "@/lib/api-client";
+import ptBR from "@/locales/pt-BR.json";
 
-import { offerErrorKey } from "./errors";
+import { offerErrorKey, offerErrorWait } from "./errors";
 import { type OfferForm, offerBody, offerPatch } from "./form";
-import { letterBlocks, previewLetter } from "./letter";
+import { letterBlocks, missingTerms, previewLetter } from "./letter";
 
 const form: OfferForm = {
   job_opening_id: "opening",
@@ -20,6 +21,25 @@ const form: OfferForm = {
   approver_user_ids: [],
   expires_in_days: "7",
 };
+
+describe("missingTerms", () => {
+  const offer = {
+    letter_body: "{{base_salary} and {additional_terms}",
+    sign_on_bonus_cents: 0,
+    variable_pay_target_cents: null,
+    additional_terms: "Laptop",
+  };
+
+  it("names each required or set term the letter does not show; escaped braces show nothing", () => {
+    expect(missingTerms(offer)).toEqual(["base_salary", "start_date", "sign_on_bonus"]);
+  });
+});
+
+describe("the opening field's name", () => {
+  it("is the word the options and errors use", () => {
+    expect(ptBR.offers.opening.numbered).toContain(ptBR.offers.fields.job_opening_id);
+  });
+});
 
 describe("offerBody", () => {
   it("converts major units exactly and clears empty values", () => {
@@ -90,6 +110,23 @@ describe("offerPatch", () => {
 });
 
 describe("offerErrorKey", () => {
+  it("names the wait after a rate limit or a busy server", () => {
+    const refusal = (status: number, retryAfterSeconds?: number) =>
+      new ApiError(
+        { type: "about:blank", title: "Refused", status },
+        retryAfterSeconds === undefined ? undefined : { retryAfterSeconds },
+      );
+    expect(offerErrorKey(refusal(429))).toBe("offers.errors.rateLimited");
+    expect(offerErrorKey(refusal(503))).toBe("offers.errors.busy");
+    expect(offerErrorWait(refusal(503, 5))).toEqual({ count: 5 });
+    expect(offerErrorWait(refusal(429))).toEqual({ count: 60 });
+  });
+
+  it("does not call a lost commit a busy server", () => {
+    const lost = new ApiError({ type: "urn:talvoro:problem:outcome-unknown", title: "Unknown", status: 503 });
+    expect(offerErrorKey(lost)).toBe("offers.errors.outcomeUnknown");
+  });
+
   const conflict = new ApiError({ type: "urn:talvoro:problem:offer-state-conflict", title: "Conflict", status: 409 });
 
   it("names the rejected stage only where nothing else can conflict", () => {

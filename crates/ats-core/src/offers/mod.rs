@@ -4,9 +4,16 @@
 //! offer, job, opening, writes with the status it expects in its `WHERE` clause, and records
 //! `audit_logs`. The caller owns the guarded transaction and commits.
 
+pub mod access;
+pub mod answering;
+pub mod delivery;
+pub mod dispatch;
 pub mod letter;
+pub mod links;
+mod outbox;
 pub(crate) mod privacy;
 mod repository;
+mod sending;
 mod transitions;
 mod view;
 
@@ -23,12 +30,13 @@ use crate::jobs::{JobStatus, OpeningStatus, drafts::JobIssue};
 use crate::repo::candidates::Candidate;
 use crate::tenancy::TenantTx;
 
+pub use sending::{Shared, correct_links, ensure_shareable_candidate, resend, send, share};
 pub use transitions::{
-    Decision, approve, create, recall, reject, reopen, send, submit, update, withdraw,
+    Decision, approve, create, recall, reject, reopen, submit, update, withdraw,
 };
 pub use view::{
-    ApprovalView, OfferPage, OfferView, PayFinding, Recipient, list, parse_cursor, pay_findings,
-    pending_for, view, views_for_application,
+    ApprovalView, Delivery, OfferPage, OfferView, PayFinding, Recipient, StaffAnswer, list,
+    parse_cursor, pay_findings, pending_for, view, views_for_application,
 };
 
 /// The most approvers an offer names.
@@ -201,6 +209,32 @@ pub fn contact_binding(
             .as_bytes(),
         ),
     }
+}
+
+/// Whether `grant` is a share of this candidate made under the contact they have now (§7.16).
+/// The caller holds the candidate's row lock.
+pub async fn is_current_share_grant(
+    tx: &mut TenantTx,
+    keys: &DigestKeys,
+    candidate: &Candidate,
+    grant: uuid::Uuid,
+) -> Result<bool, DbError> {
+    let binding = contact_binding(keys, tx.organization_id(), candidate);
+    repository::grant_bound_to(
+        tx,
+        candidate.business_unit_id,
+        candidate.id,
+        grant,
+        &binding,
+    )
+    .await
+}
+
+/// The shared form of a link provenance (§7.16): no digest begins with it.
+pub(crate) const SHARED_PROVENANCE: &str = "shared:";
+
+pub(crate) fn is_shared_provenance(provenance: &str) -> bool {
+    provenance.starts_with(SHARED_PROVENANCE)
 }
 
 /// Whether an offer holds `opening`, or any opening of `job` (spec §7.14). The caller holds the
