@@ -378,7 +378,7 @@ fn validate(
 }
 
 /// The PII field that governs what a caller sees of a key (ADR 0010 section 3).
-fn pii_field(key: KeyKind) -> PiiField {
+pub(crate) fn pii_field(key: KeyKind) -> PiiField {
     match key {
         KeyKind::Email => PiiField::Email,
         KeyKind::Phone => PiiField::Phone,
