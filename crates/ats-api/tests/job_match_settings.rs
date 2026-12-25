@@ -6,6 +6,7 @@ mod common;
 use std::sync::Arc;
 use std::time::Duration;
 
+use ats_api::app::{AppState, LayerConfig};
 use ats_core::ai::{
     EndpointSource, FakeProvider, GatewaySettings, InMemoryUsageStore, LlmGateway, ProviderConfig,
     ProviderKind, StaticCredentialResolver,
@@ -24,6 +25,7 @@ use ats_core::testing::pipeline::insert_application;
 use ats_core::testing::resumes::RecordingResumeQueue;
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use sqlx::postgres::PgPoolOptions;
 use uuid::Uuid;
 
 use common::{AuthApp, TestResponse, call};
@@ -148,6 +150,39 @@ async fn the_ranking_of_a_job_without_applications_and_its_refusals() {
         let refused = org.call("GET", &format!("ranking?{query}"), None).await;
         assert_eq!(refused.status, status, "{query}: {}", refused.text);
     }
+}
+
+#[tokio::test]
+async fn a_ranking_past_its_statement_limit_is_retryable_and_frees_its_connection() {
+    let org = Org::new("ms-h").await;
+    // One connection, so a later request proves the cancelled one was given back.
+    let pool = PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with(org.app.test_db.connect_options())
+        .await
+        .expect("connect on one connection");
+    let state = AppState::new(pool, testing::digest_keys())
+        .with_clock(org.app.clock.clone())
+        .with_ranking_statement_timeout(Duration::from_secs(1));
+    let router = ats_api::app::router(state, LayerConfig::default());
+    let base = format!("/v1/business-units/{}/jobs/{}", org.unit, org.job);
+    let ranking = format!("{base}/ranking");
+
+    let mut blocker = org.app.pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE applications IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *blocker)
+        .await
+        .unwrap();
+    let refused = call(&router, "GET", &ranking, &org.owner, None).await;
+    assert_eq!(refused.status, 503, "{}", refused.text);
+    assert_eq!(refused.headers["retry-after"], "5");
+    let settings = format!("{base}/match-settings");
+    let read = call(&router, "GET", &settings, &org.owner, None).await;
+    assert_eq!(read.status, 200, "{}", read.text);
+
+    blocker.rollback().await.unwrap();
+    let ranked = call(&router, "GET", &ranking, &org.owner, None).await;
+    assert_eq!(ranked.status, 200, "{}", ranked.text);
 }
 
 #[tokio::test]
