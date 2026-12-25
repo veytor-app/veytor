@@ -193,9 +193,16 @@ test("a blind scorecard unlocks the others' scorecards only after the reader sub
     await drawer.getByTestId("scorecard-notes-input").fill(drawerNote);
     const elsewhere = await drawer.request.post(
       `${unitUrl}/applications/${application.id}/stages/${interview}/scorecard`,
-      { headers, data: { ratings: [], recommendation: "yes" } },
+      {
+        headers,
+        data: {
+          ratings: [first, second].map(({ id }) => ({ attribute_id: id, rating: null, note: null })),
+          recommendation: "yes",
+          notes: null,
+        },
+      },
     );
-    expect(elsewhere.ok()).toBe(true);
+    expect(elsewhere.status(), await elsewhere.text()).toBe(201);
     await drawer.getByTestId("scorecard-submit").click();
     await drawer.getByTestId("scorecard-confirm").click();
     await expect(drawer.getByTestId(`scorecard-submission-${approver.id}`)).toBeVisible();
