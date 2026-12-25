@@ -8,7 +8,8 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { apiClient, isApiError, isWriteOutcomeUnknown } from "@/lib/api-client";
-import { isNotSent, onlineWrites } from "@/lib/not-sent";
+import { assertOnline, isNotSent } from "@/lib/not-sent";
+import { bindToIdentity } from "@/lib/session";
 import {
   accessChange,
   changeUserAccess,
@@ -79,35 +80,38 @@ function EditAccessForm({
   const [unread, setUnread] = useState(false);
 
   async function readStoredAccess() {
+    // A late answer must not fill the cache of whoever signed in meanwhile.
+    const sameIdentity = bindToIdentity();
     try {
       const { users } = await apiClient.GET("/v1/users");
-      queryClient.setQueryData(USERS_QUERY_KEY, users);
-      const stored = users.find((candidate) => candidate.id === base.id);
-      if (!stored) return;
-      setBase(stored);
-      setRole(stored.org_role);
-      setMemberships(stored.memberships);
-      setUnread(false);
+      sameIdentity(() => {
+        queryClient.setQueryData(USERS_QUERY_KEY, users);
+        const stored = users.find((candidate) => candidate.id === base.id);
+        if (!stored) return;
+        setBase(stored);
+        setRole(stored.org_role);
+        setMemberships(stored.memberships);
+        setUnread(false);
+      });
     } catch {
-      setUnread(true);
+      sameIdentity(() => setUnread(true));
     }
   }
   const reload = useMutation({ mutationFn: readStoredAccess });
 
-  const [write] = useState(() => onlineWrites(isWriteOutcomeUnknown));
   // The user as a role change that went through answered it.
   const roleStored = useRef<TeamUser | null>(null);
   const mutation = useMutation({
-    mutationFn: () => {
+    mutationFn: async () => {
       roleStored.current = null;
-      return write(() =>
-        changeUserAccess(queryClient, base.id, accessChange(base, role, memberships, units), {
-          accessVersion: base.access_version,
-          onRoleStored: (stored) => {
-            roleStored.current = stored;
-          },
-        }),
-      );
+      // No earlier lost answer is remembered: the form has read the stored access since, or Save is off.
+      assertOnline();
+      return changeUserAccess(queryClient, base.id, accessChange(base, role, memberships, units), {
+        accessVersion: base.access_version,
+        onRoleStored: (stored) => {
+          roleStored.current = stored;
+        },
+      });
     },
     onMutate: () => setOutOfDate(null),
     onSuccess: onDone,
