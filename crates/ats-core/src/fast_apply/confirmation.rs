@@ -46,6 +46,7 @@ use crate::repo::candidates::{Candidate, CreatedBy, WriteError};
 use crate::repo::phone_state;
 use crate::repo::{from_micros, micros, record_query, tenant_sql};
 use crate::resumes::hooks::Hooks;
+use crate::resumes::location::record_addresses;
 use crate::tenancy::{SystemTx, TenantScope, TenantTx};
 
 /// The submissions one application holds at most.
@@ -670,6 +671,7 @@ impl Confirming<'_> {
             keys: self.keys,
             queue: self.resumes,
         };
+        record_addresses(tx, self.keys, unit, candidate.id).await?;
         hooks
             .document_eligible(tx, unit, candidate.id, document.as_uuid(), now)
             .await?;

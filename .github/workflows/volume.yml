@@ -36,6 +36,8 @@ jobs:
           POSTGRES_USER: veytor
           POSTGRES_PASSWORD: veytor
           POSTGRES_DB: talvoro_test
+          # The API opens more than the default 100 connections; see ci.yml.
+          POSTGRES_INITDB_ARGS: "-c max_connections=300"
         ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -h 127.0.0.1 -U veytor -d talvoro_test"
@@ -135,6 +137,8 @@ jobs:
           POSTGRES_USER: veytor
           POSTGRES_PASSWORD: veytor
           POSTGRES_DB: talvoro_test
+          # The API opens more than the default 100 connections; see ci.yml.
+          POSTGRES_INITDB_ARGS: "-c max_connections=300"
         ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -h 127.0.0.1 -U veytor -d talvoro_test"

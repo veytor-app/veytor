@@ -55,6 +55,7 @@ async fn a_staff_withdrawal_writes_staff_recorded_and_the_guard_refuses_at_once(
         Purpose::AiScoring,
         user,
         ReceivedVia::InPerson,
+        jiff::civil::Date::constant(2026, 12, 7),
         now(),
         None,
     )
@@ -76,6 +77,7 @@ async fn a_staff_withdrawal_writes_staff_recorded_and_the_guard_refuses_at_once(
         Purpose::AiScoring,
         user,
         ReceivedVia::Letter,
+        jiff::civil::Date::constant(2026, 12, 7),
         now(),
         None,
     )

@@ -1,17 +1,37 @@
+import { useEffect, useRef, useState } from "react";
+
 import { useTranslation } from "react-i18next";
 
 import type { PortalAiEvaluation } from "@/lib/portal";
 
+import { OlderEvaluationsControl, useOlderEvaluations } from "./older-evaluations";
 import { MONO_CLASSES, USER_CONTENT, useFormatDateTime } from "./portal-format";
 import { PortalDetail, PortalSection } from "./portal-section";
 
 /**
  * The AI evaluations of the candidate's data, newest first (spec §7.3 `ai_evaluations`, §9 S8
- * AC 1). An evaluation never decides anything by itself, so the portal offers no action on it.
+ * AC 1). An evaluation never decides anything by itself, so the portal offers no action on it. The
+ * overview holds the latest ones; the older ones are added at the end on request.
  */
-export function PortalEvaluations({ evaluations }: { evaluations: PortalAiEvaluation[] }) {
+export function PortalEvaluations({
+  sessionReference,
+  latest,
+  olderCursor,
+}: {
+  sessionReference: string;
+  latest: PortalAiEvaluation[];
+  olderCursor: string | null;
+}) {
   const { t } = useTranslation();
   const formatDateTime = useFormatDateTime();
+  const older = useOlderEvaluations(sessionReference, olderCursor);
+  const evaluations = [...latest, ...older.items];
+  // The first row of a new page takes the focus: the reader goes on where the list grew.
+  const [focusId, setFocusId] = useState<string | null>(null);
+  const focusRow = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (focusId) focusRow.current?.focus();
+  }, [focusId]);
 
   return (
     <PortalSection
@@ -32,7 +52,9 @@ export function PortalEvaluations({ evaluations }: { evaluations: PortalAiEvalua
             <li
               key={evaluation.id}
               data-testid={`privacy-evaluation-${evaluation.id}`}
-              className="border-b p-4 last:border-b-0"
+              ref={evaluation.id === focusId ? focusRow : undefined}
+              tabIndex={evaluation.id === focusId ? -1 : undefined}
+              className="focus-visible:ring-ring/50 border-b p-4 outline-hidden last:border-b-0 focus-visible:ring-[3px]"
             >
               <dl className="grid min-w-0 gap-3 sm:grid-cols-3">
                 <PortalDetail
@@ -62,6 +84,9 @@ export function PortalEvaluations({ evaluations }: { evaluations: PortalAiEvalua
           ))}
         </ul>
       )}
+      {olderCursor ? (
+        <OlderEvaluationsControl older={older} onLoaded={(items) => setFocusId(items[0]?.id ?? null)} />
+      ) : null}
     </PortalSection>
   );
 }

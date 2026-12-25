@@ -6,8 +6,8 @@ use ats_core::ids::CandidateId;
 use ats_core::portal::PortalAccess;
 use ats_core::privacy::audit::Actor;
 use ats_core::privacy::erasure::{Erasure, ErasureStatus, Requester, UNCONFIRMED_PHONE_NOTICE};
-use ats_core::privacy::registry::{self, CandidateRef, ExportContext, ExportFor, PrivacyError};
-use ats_core::privacy::requests::RequestedBy;
+use ats_core::privacy::export::{Caller, ExportError, ExportFor};
+use ats_core::privacy::registry::{CandidateRef, ExportContext};
 use ats_core::privacy::{ExportAudience, registry::PROVIDERS};
 use ats_core::secret::Secret;
 use ats_core::storage::{ContentKind, LocalFsObjectStore, ObjectKey, ObjectStore};
@@ -45,11 +45,7 @@ impl Fixture {
     }
 
     /// The candidate's own export, `waited` after the session was authenticated.
-    async fn export(
-        &self,
-        candidate: CandidateId,
-        waited: Duration,
-    ) -> Result<Value, PrivacyError> {
+    async fn export(&self, candidate: CandidateId, waited: Duration) -> Result<Value, ExportError> {
         let (_, token) = testing::insert_portal_session(
             &self.pool,
             self.org,
@@ -90,18 +86,21 @@ impl Fixture {
                 ContentKind::Pdf,
             )
             .await;
-        let result = registry::export(
+        let audience = ExportAudience::Candidate(principal);
+        let result = testing::export_document(
             &mut tx,
             &self.reference(candidate, self.clock_now()),
-            &ExportAudience::Candidate(principal),
-            RequestedBy::Candidate,
-            Actor::Candidate(candidate),
+            &Caller {
+                audience: &audience,
+                actor: Actor::Candidate(candidate),
+                trace_id: None,
+            },
             ExportFor::NewRequest,
-            None,
             &ExportContext {
                 keys: &self.keys,
                 store: Some(&store),
                 clock: &self.clock,
+                white_label_rpo: false,
                 share_grant: None,
             },
         )
@@ -224,7 +223,7 @@ async fn a_session_that_expires_before_the_export_holds_the_candidate_exports_no
         .export(candidate, Duration::from_secs(48 * 3600))
         .await;
 
-    assert!(matches!(result, Err(PrivacyError::NotFound)));
+    assert!(matches!(result, Err(ExportError::SessionEnded)));
     assert_eq!(fixture.count("privacy_requests").await, 0);
 }
 

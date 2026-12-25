@@ -62,7 +62,7 @@ const scored: Schema["PortalApplication"] = {
 
 const complete: Schema["PortalApplicationList"] = { items: [scored, plain], status: "complete", omitted: [] };
 
-function overview(locale: AppLocale, signedInWith: "email_link" | "phone_code"): Schema["PortalMe"] {
+function overview(locale: AppLocale, signedInWith: "email_link" | "phone_code", enrolled = true): Schema["PortalMe"] {
   const notice = { version: 1, sha256: "a".repeat(64), text: "Fixture notice." };
   const none = { status: "none" } as const;
   const link = signedInWith === "email_link";
@@ -70,7 +70,8 @@ function overview(locale: AppLocale, signedInWith: "email_link" | "phone_code"):
     session_reference: "fixture-session",
     signed_in_with: signedInWith,
     can_grant_consent: link,
-    candidate: { full_name: "Example Candidate", email: "candidate@example.test", locale },
+    // An unenrolled phone is not told who the candidate is.
+    candidate: enrolled ? { full_name: "Example Candidate", email: "candidate@example.test", locale } : null,
     consents: { ai_scoring: none, interview_recording: none, talent_pool: none },
     controller: { organization_name: "Northstar", business_unit_name: "Engineering", country_code: "US" },
     notices: { privacy: notice, ai_scoring: notice, interview_recording: notice, talent_pool: notice },
@@ -87,6 +88,8 @@ type Options = {
   signedInWith?: "email_link" | "phone_code";
   list?: () => Schema["PortalApplicationList"] | null;
   scoring?: Schema["PortalConsentState"];
+  requests?: Schema["PortalPrivacyRequest"][];
+  enrolled?: boolean;
 };
 
 /** Every `/v1` call is answered here; a `null` list answers `500`. */
@@ -94,7 +97,7 @@ async function openPortal(
   page: Page,
   baseURL: string | undefined,
   appLocale: AppLocale,
-  { signedInWith = "email_link", list = () => complete, scoring }: Options = {},
+  { signedInWith = "email_link", list = () => complete, scoring, requests = [], enrolled }: Options = {},
 ) {
   const record = { organizationSlug: slug, organizationName: "Northstar", businessUnitName: "Engineering" };
   await page.context().addCookies([
@@ -112,7 +115,7 @@ async function openPortal(
   await page.route(
     ({ pathname }) => pathname === "/v1/portal/me",
     (route) => {
-      const me = overview(appLocale, signedInWith);
+      const me = { ...overview(appLocale, signedInWith, enrolled), requests };
       return route.fulfill({ json: scoring ? { ...me, consents: { ...me.consents, ai_scoring: scoring } } : me });
     },
   );
@@ -257,15 +260,78 @@ scenario("lists applications alone in an enrolled phone session", async ({ page,
   await expect(page.getByTestId(/^privacy-application-(evaluation|review)-/)).toHaveCount(0);
 });
 
+scenario("shows an enrolled phone session with no application the empty list", async ({ page, baseURL, appLocale }) => {
+  await openPortal(page, baseURL, appLocale, {
+    signedInWith: "phone_code",
+    list: () => ({ items: [], status: "complete", omitted: [] }),
+  });
+  await expect(page.getByTestId("privacy-applications-empty")).toHaveText(
+    translate(appLocale, "privacy.applications.empty"),
+  );
+});
+
 scenario("sends an unenrolled phone session to the email link", async ({ page, baseURL, appLocale }) => {
   await openPortal(page, baseURL, appLocale, {
     signedInWith: "phone_code",
+    enrolled: false,
     list: () => ({ items: [], status: "complete", omitted: [] }),
   });
   await expect(page.getByTestId("privacy-applications-phone")).toHaveText(
     translate(appLocale, "privacy.applications.signInByEmail"),
   );
 });
+
+scenario("keeps the applications when a withdrawal was never sent", async ({ page, baseURL, appLocale }) => {
+  await openPortal(page, baseURL, appLocale, { scoring: { status: "active", since: at } });
+  const evaluation = page.getByTestId(`privacy-application-evaluation-${ids.scored}`);
+  await expect(evaluation).toBeVisible();
+  await page.context().setOffline(true);
+  await page.getByTestId("consent-withdraw-ai_scoring").click();
+  await expect(page.getByTestId("consent-error-ai_scoring")).toContainText(translate(appLocale, "errors.notSent"));
+  await expect(evaluation).toBeVisible();
+  await page.context().setOffline(false);
+});
+
+scenario(
+  "offers no decision after a lost answer until the overview is read again",
+  async ({ page, baseURL, appLocale }) => {
+    await openPortal(page, baseURL, appLocale);
+    let grants = 0;
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(
+      ({ pathname }) => pathname === "/v1/portal/me",
+      async (route) => {
+        if (grants === 0) return route.fallback();
+        await held;
+        const me = overview(appLocale, "email_link");
+        const consents = { ...me.consents, ai_scoring: { status: "withdrawn", since: at } };
+        return route.fulfill({ json: { ...me, consents } });
+      },
+    );
+    await page.route(
+      ({ pathname }) => pathname === "/v1/portal/consents/ai_scoring",
+      (route) => {
+        grants += 1;
+        const problem = { type: "urn:talvoro:problem:outcome-unknown", title: "Outcome unknown", status: 503 };
+        return route.fulfill({ status: 503, contentType: "application/problem+json", body: JSON.stringify(problem) });
+      },
+    );
+    const card = page.getByTestId("consent-card-ai_scoring");
+    const grant = card.getByTestId("consent-grant-ai_scoring");
+    await grant.click();
+    await expect(page.getByTestId("consent-error-ai_scoring")).toContainText(
+      translate(appLocale, "privacy.consents.unconfirmed"),
+    );
+    await expect(grant).toBeDisabled();
+    release();
+    await expect(card).toHaveAttribute("data-status", "withdrawn");
+    await expect(grant).toBeEnabled();
+    expect(grants).toBe(1);
+  },
+);
 
 scenario("keeps a failed read inside its section", async ({ page, baseURL, appLocale }) => {
   let failing = true;
@@ -311,5 +377,47 @@ for (const [name, replyLost, readFails] of [
     ).toBeVisible();
     await expect(evaluation).toHaveCount(0);
     await expect(page.getByTestId(`privacy-application-review-${ids.scored}`)).toHaveCount(0);
+  });
+}
+
+for (const replyLost of [false, true]) {
+  const name = replyLost ? "whose reply is lost" : "that is scheduled";
+  scenario(`removes the evaluation after an erasure ${name}`, async ({ page, baseURL, appLocale }) => {
+    let erasing = false;
+    const hidden: Schema["PortalApplicationList"] = { ...complete, items: [{ ...scored, evaluation: null }, plain] };
+    await openPortal(page, baseURL, appLocale, {
+      list: () => (erasing ? hidden : complete),
+      requests: [
+        {
+          id: ids.request,
+          kind: "erasure",
+          status: "awaiting_identity_check",
+          received_via: "letter",
+          created_at: at,
+          due_at: at,
+        },
+      ],
+    });
+    await page.route(
+      ({ pathname }) => pathname === `/v1/portal/requests/${ids.request}/confirm`,
+      (route) => {
+        erasing = true;
+        const receipt: Schema["ErasureBody"] = {
+          request_id: ids.request,
+          status: "scheduled",
+          execute_after: "2028-01-01T09:00:00Z",
+          notice: "Fixture notice.",
+        };
+        return replyLost ? route.abort() : route.fulfill({ json: receipt });
+      },
+    );
+    const evaluation = page.getByTestId(`privacy-application-evaluation-${ids.scored}`);
+    await expect(evaluation).toBeVisible();
+
+    await page.getByTestId(`privacy-confirm-${ids.request}`).click();
+    await page.getByTestId("privacy-confirm-erase").click();
+
+    await expect(page.getByTestId(`privacy-application-${ids.scored}`)).toBeVisible();
+    await expect(evaluation).toHaveCount(0);
   });
 }

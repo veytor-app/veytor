@@ -8,6 +8,7 @@ use uuid::Uuid;
 use crate::fast_apply::stored_names;
 
 mod current;
+pub mod explain;
 mod explanation;
 mod input_hash;
 pub mod job;

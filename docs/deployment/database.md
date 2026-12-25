@@ -2295,22 +2295,23 @@ short transactions, never while the lock is held (ADR 0007). Three rules follow 
 One API process opens three connection pools with the same `DATABASE_URL`:
 
 - the API's own, of `VEYTOR_DB_MAX_CONNECTIONS` (default 10);
-- the job workers', of 70;
+- the job workers', of 96;
 - one connection that polls for the live pipeline boards.
 
-The workers' pool keeps up to 54 connections while idle: one notification listener for each job
-worker (up to 28 workers), and an advisory lock and a listener for each scheduler of a scheduled
-job (up to 13 schedulers). The other 16 serve the jobs that run, and 6 of them are sized for the
-match score jobs. The workers have their own pool, so they never take a connection that the API's
+The workers' pool keeps up to 68 connections while idle: one notification listener for each job
+worker (up to 36 workers), and an advisory lock and a listener for each scheduler of a scheduled
+job (up to 16 schedulers). The other 28 serve the jobs that run, and 18 of them are sized for the
+match score and explanation jobs. The workers have their own pool, so they never take a connection that the API's
 requests need, and its size does not follow `VEYTOR_DB_MAX_CONNECTIONS`.
 
-One API process therefore opens up to `VEYTOR_DB_MAX_CONNECTIONS` + 71 connections: 81 with the
+One API process therefore opens up to `VEYTOR_DB_MAX_CONNECTIONS` + 97 connections: 107 with the
 default. Size the server's `max_connections` for that per API process, counting the old and the
 new processes together during a rolling deploy, plus your other clients (the owner role that
 migrates, backups, monitoring), plus the connections the server reserves
 (`superuser_reserved_connections`, 3 by default, and `reserved_connections`). For example, two
-API processes with the default pool, deployed one at a time, need 3 × 81 = 243 connections, plus
-the other clients, plus 3. That is more than PostgreSQL's usual `max_connections` of 100. A
+API processes with the default pool, deployed one at a time, need 3 × 107 = 321 connections, plus
+the other clients, plus 3. Already one process with the default pool needs more than PostgreSQL's
+usual `max_connections` of 100, so raise it before you start the release. A
 process whose pools can open more than the server gives an ordinary role logs one warning when it
 starts, with both numbers; it counts only itself.
 
@@ -2389,3 +2390,52 @@ idempotency key for every attempt, so providers that honor it can suppress dupli
 SMTP recipients may receive duplicates. Erasure skips pending and claimed runs. An email
 that has already been handed to a provider cannot be recalled, and the audit trail records
 both successful sends and potentially incomplete delivery during erasure.
+
+## Re-scoring after a change of the match settings
+
+A save that changes how a job is scored re-scores every application of that job that has a score.
+The save itself answers at once, and the workers do the rest in the background. Until an
+application is scored again, the matches page counts it as pending and does not rank it.
+
+The time grows with the number of scored applications. Each API process re-scores two applications
+at a time. The volume run, on one machine with 4 CPUs that also ran PostgreSQL and the load
+generator, re-scored about 55 a second. These times are calculated from that rate:
+
+| Scored applications in the job | Until every score is current |
+| ---: | ---: |
+| 1,000 | about 20 seconds |
+| 10,000 | about 3 minutes |
+| 120,000 | about 35 minutes |
+
+Expect other times on other hardware. All organizations share the queue, so a change on a very
+large job can also delay the re-score of another job. Change the settings of a very large job when
+nobody needs its ranking for a while. Nothing has to be restarted or repaired while the scores
+settle.
+
+## Rebuilding the ranking state
+
+`application_ranking_states` holds, per application, the facts the ranked list of a job reads
+(ADR 0016 A11). Database triggers keep it, and it holds only copies of data stored elsewhere.
+Compute it again after a data-only restore (which loads rows with triggers off or in any order),
+after an identity digest key is retired, or when a comparison finds a difference.
+
+Run this as the database owner, in one transaction:
+
+```sql
+BEGIN;
+SET LOCAL talvoro.system_access = 'on';
+-- Every address is checked again by the worker. Until then it counts as a previous address.
+UPDATE candidate_documents SET under_previous_address = NULL
+WHERE under_previous_address IS NOT NULL AND channel IN ('fast_apply', 'inbound_email');
+SELECT veytor_refresh_ranking_states(organization_id, array_agg(DISTINCT candidate_id))
+FROM applications
+GROUP BY organization_id;
+COMMIT;
+```
+
+The worker task `matching.record_addresses` then fills the addresses, 500 candidates a minute.
+Scores from Fast Apply and inbound email resumes are listed again as it reaches them.
+
+The upgrade that adds the table starts the same way, with no address checked. Until the task has
+checked a stored resume, some applications are in neither list and in no count. A candidate whose
+check fails is logged and skipped, and the task tries it again on its next run.

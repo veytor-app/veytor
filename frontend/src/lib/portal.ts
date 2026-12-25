@@ -145,6 +145,42 @@ export async function refreshPhoneOverview(client: QueryClient) {
   await client.invalidateQueries(filters);
 }
 
+/**
+ * Writes a decision's result into the email-link overview on screen. It is not a read of the
+ * server, so the overview keeps the time of its last read, which a card with a lost answer waits
+ * to pass. A failed read is left alone: the page shows it, and only a new read replaces it.
+ * A read in flight may have been answered before the decision was saved, so it is cancelled
+ * first, and read again after the write.
+ * Returns whether the overview of that session took the write.
+ */
+export async function recordPortalConsent(
+  client: QueryClient,
+  sessionReference: string,
+  purpose: ConsentPurpose,
+  consent: PortalConsentState,
+): Promise<boolean> {
+  // Exact: the applications under this key have a reset of their own.
+  const filters = { queryKey: PORTAL_ME_QUERY_KEY, exact: true };
+  const reading = client.isFetching(filters) > 0;
+  if (reading) {
+    await client.cancelQueries(filters);
+  }
+  const read = client.getQueryState<ApiPortalMe>(PORTAL_ME_QUERY_KEY);
+  const taken = read?.status === "success" && read.data?.session_reference === sessionReference;
+  if (taken) {
+    client.setQueryData<ApiPortalMe>(
+      PORTAL_ME_QUERY_KEY,
+      (me) => (me ? { ...me, consents: { ...me.consents, [purpose]: consent } } : me),
+      { updatedAt: read.dataUpdatedAt },
+    );
+  }
+  if (reading) {
+    // Not awaited: the decision is done, and the card shows it while the overview is read.
+    void client.invalidateQueries(filters);
+  }
+  return taken;
+}
+
 export function portalRequestQueryKey(requestId: string) {
   return ["portal", "request", requestId] as const;
 }
@@ -311,6 +347,35 @@ export function lastPortalMe(
   return query.dataUpdatedAt >= mountedAt ? query.data : undefined;
 }
 
+/** The sign-in of the browser is no longer the one of the overview that the page shows. */
+export class PortalSessionReplaced extends Error {}
+
+export function portalEvaluationsQueryKey(sessionReference: string, cursor: string | null) {
+  return ["portal", "evaluations", sessionReference, cursor] as const;
+}
+
+/**
+ * `GET /v1/portal/ai-evaluations`: one page of the evaluations older than the ones the overview
+ * holds. The route names no session, and another sign-in in this browser replaces the cookie. So the
+ * overview is read again after the page: a page of another session is never shown.
+ */
+export async function fetchOlderEvaluations(
+  sessionReference: string,
+  cursor: string,
+  signal?: AbortSignal,
+  client: ApiClient = portalClient,
+): Promise<components["schemas"]["PortalAiEvaluationList"]> {
+  const page = await client.GET("/v1/portal/ai-evaluations", {
+    params: { query: { cursor } },
+    ...(signal ? { signal } : {}),
+  });
+  const me = await fetchPortalOverview(signal, client);
+  if (me.session_reference !== sessionReference) {
+    throw new PortalSessionReplaced();
+  }
+  return page;
+}
+
 /** `GET /v1/portal/requests/{id}`: the request itself, the one source of its `execute_after` date. */
 export async function fetchPortalRequest(
   requestId: string,
@@ -449,6 +514,7 @@ export async function signOutOfPortal(queryClient: QueryClient, client: ApiClien
 export function endPortalSession(queryClient: QueryClient): void {
   queryClient.removeQueries({ queryKey: ["portal", "receipt"] });
   queryClient.removeQueries({ queryKey: ["portal", "request"] });
+  queryClient.removeQueries({ queryKey: ["portal", "evaluations"] });
   // Removed, not reset with the overview: a reset reads an applications list that is still on
   // screen again, with the session that just ended.
   queryClient.removeQueries({ queryKey: PORTAL_APPLICATIONS_QUERY_KEY });

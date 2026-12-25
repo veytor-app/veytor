@@ -5,7 +5,7 @@ use sqlx::PgPool;
 
 use crate::ids::{BusinessUnitId, JobApprovalId, JobId, JobOpeningId, OrganizationId, UserId};
 use crate::jobs::{JobStatus, OpeningStatus};
-use crate::repo::micros;
+use crate::repo::{job_gate, micros};
 use crate::tenancy::SystemTx;
 
 /// Stores a draft job of `business_unit_id`, titled `title`, located in the unit's country and
@@ -126,6 +126,34 @@ pub async fn lock_job(pool: &PgPool, job_id: JobId) -> JobLock {
         .await
         .expect("lock job");
     assert!(locked.is_some(), "no job {job_id}");
+    JobLock(tx)
+}
+
+/// Holds job `job_id` as background scoring work does (ADR 0005 §1): the job gate shared, then
+/// the row `FOR SHARE`.
+pub async fn share_job(pool: &PgPool, job_id: JobId) -> JobLock {
+    let mut tx = SystemTx::begin(pool).await.expect("begin");
+    job_gate::share(tx.conn(), job_id).await.expect("the gate");
+    let locked = sqlx::query("SELECT id FROM jobs WHERE id = $1 FOR SHARE")
+        .bind(job_id.as_uuid())
+        .fetch_optional(tx.conn())
+        .await
+        .expect("share job");
+    assert!(locked.is_some(), "no job {job_id}");
+    JobLock(tx)
+}
+
+/// Holds only the gate of job `job_id`, shared, and no lock on its row.
+pub async fn share_job_gate(pool: &PgPool, job_id: JobId) -> JobLock {
+    let mut tx = SystemTx::begin(pool).await.expect("begin");
+    job_gate::share(tx.conn(), job_id).await.expect("the gate");
+    JobLock(tx)
+}
+
+/// Holds only the gate of job `job_id`, exclusive, as a waiting writer does.
+pub async fn lock_job_gate(pool: &PgPool, job_id: JobId) -> JobLock {
+    let mut tx = SystemTx::begin(pool).await.expect("begin");
+    job_gate::lock(tx.conn(), job_id).await.expect("the gate");
     JobLock(tx)
 }
 

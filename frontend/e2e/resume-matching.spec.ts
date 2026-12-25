@@ -9,6 +9,7 @@ import { expect, test } from "./support/app-test";
 import { createActiveUnit, createOpenJob } from "./support/career-journey";
 import { grantAiScoring } from "./support/portal-consent";
 import { docxResume, pdfResume, RESUME_MARKER } from "./support/resume-files";
+import { signInThroughApi } from "./support/session";
 import { OwnerApi, uniqueEmail } from "./support/team-api";
 import { randomUUID } from "node:crypto";
 
@@ -163,4 +164,70 @@ test("hidden text changes no score and the recency weight reorders the ranking",
     expect(await isAbove(present.application, past.application)).toBe(true);
     await page.screenshot({ path: testInfo.outputPath("resume-matching-saved.png"), fullPage: true });
   });
+});
+
+test("a save from an out-of-date page keeps the colleague's change", async ({
+  app,
+  account,
+  browser,
+  appTheme,
+}, testInfo) => {
+  const { page } = app;
+  const origin = app.monitor.appOrigin;
+  const owner = await OwnerApi.signIn(origin, account);
+  await app.signIn();
+  const unit = await createActiveUnit(app, owner);
+  const job = await createOpenJob(app, unit, "Platform Engineer", [{ name: "Engineering", weight: 100 }]);
+  await owner.dispose();
+  const settingsPath = `v1/business-units/${unit}/jobs/${job.id}/match-settings`;
+  const settingsUrl = new URL(settingsPath, app.monitor.apiBase).toString();
+
+  await app.open(`/jobs/${job.id}/matches`);
+  await expect(page.getByTestId("match-weight-recent_skill-value")).toHaveText("40");
+
+  const colleague = await browser.newContext({ baseURL: origin, colorScheme: appTheme });
+  try {
+    await test.step("a colleague, in their own session, saves a recency window", async () => {
+      const other = await colleague.newPage();
+      await signInThroughApi(other, origin, account);
+      const read = await other.request.get(settingsUrl);
+      expect(read.status()).toBe(200);
+      const stored = (await read.json()) as components["schemas"]["JobMatchSettings"];
+      const saved = await other.request.put(settingsUrl, {
+        headers: { Origin: origin },
+        data: {
+          weights: stored.weights,
+          recency_window_months: 24,
+          seniority_level: stored.seniority_level,
+          expected_version: stored.version,
+        },
+      });
+      expect(saved.status()).toBe(200);
+    });
+
+    await test.step("the out-of-date save is refused, and the edit stays beside the colleague's value", async () => {
+      await page.getByTestId("match-weight-overall_skill").fill("30");
+      await page.getByTestId("match-weight-recent_skill").fill("50");
+      app.monitor.expectErrorResponse({ url: settingsUrl, status: 409 });
+      const refused = page.waitForResponse((response) => response.request().method() === "PUT");
+      await page.getByTestId("match-settings-save").click();
+      expect((await refused).status()).toBe(409);
+      await expect(page.getByTestId("match-settings-moved")).toBeVisible();
+      await expect(page.getByTestId("match-settings-saved")).toHaveCount(0);
+      await expect(page.getByTestId("match-recency")).toHaveValue("24");
+      await expect(page.getByTestId("match-weight-recent_skill-value")).toHaveText("50");
+      await page.screenshot({ path: testInfo.outputPath("resume-matching-settings-moved.png"), fullPage: true });
+    });
+
+    await test.step("saving again stores both changes", async () => {
+      await page.getByTestId("match-settings-save").click();
+      await expect(page.getByTestId("match-settings-saved")).toBeVisible();
+      await page.reload();
+      await expect(page.getByTestId("match-recency")).toHaveValue("24");
+      await expect(page.getByTestId("match-weight-overall_skill-value")).toHaveText("30");
+      await expect(page.getByTestId("match-weight-recent_skill-value")).toHaveText("50");
+    });
+  } finally {
+    await colleague.close();
+  }
 });

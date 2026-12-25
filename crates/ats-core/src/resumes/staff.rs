@@ -41,24 +41,35 @@ pub struct Document {
     pub sender_authentication: Option<String>,
     /// Who posted the message, as stored. Set for an inbound email document only.
     pub posted_by: Option<String>,
+    /// The job the document's message asked for.
+    pub requested_job: Option<RequestedJob>,
     pub created_at: Timestamp,
+}
+
+pub struct RequestedJob {
+    pub id: Uuid,
+    pub title: String,
 }
 
 const DOCUMENTS: &str = "SELECT d.id, d.kind, d.content_kind, d.size_bytes, d.file_name,
     d.application_id, d.channel, d.review_status, s.id AS submission_id,
     r.sender_authentication::text AS sender_authentication, r.created_by::text AS posted_by,
+    j.id AS requested_job_id, j.title AS requested_job_title,
     (extract(epoch FROM d.created_at) * 1000000)::bigint AS created_at
 FROM candidate_documents d
 LEFT JOIN application_submissions s
   ON s.organization_id = d.organization_id AND s.business_unit_id = d.business_unit_id
   AND s.document_id = d.id
 LEFT JOIN LATERAL (
-    SELECT sender_authentication, created_by FROM inbound_email_receipts r
+    SELECT sender_authentication, created_by, job_id FROM inbound_email_receipts r
     WHERE d.channel = 'inbound_email' AND r.organization_id = d.organization_id
       AND r.business_unit_id = d.business_unit_id AND r.candidate_id = d.candidate_id
       AND d.id = ANY(r.document_ids)
     ORDER BY r.created_at, r.id LIMIT 1
 ) r ON true
+LEFT JOIN jobs j
+  ON j.organization_id = d.organization_id AND j.business_unit_id = d.business_unit_id
+  AND j.id = r.job_id
 WHERE /*tenant*/d.organization_id = $1 AND d.business_unit_id = $2 AND d.candidate_id = $3
   AND ($4::uuid IS NULL OR d.id = $4)
 ORDER BY d.created_at DESC, d.id DESC";
@@ -101,6 +112,15 @@ async fn read_documents(
                 review_status: named(row, "review_status", ReviewStatus::parse)?,
                 sender_authentication: row.try_get("sender_authentication")?,
                 posted_by: row.try_get("posted_by")?,
+                requested_job: row
+                    .try_get::<Option<Uuid>, _>("requested_job_id")?
+                    .map(|id| {
+                        Ok::<_, sqlx::Error>(RequestedJob {
+                            id,
+                            title: row.try_get("requested_job_title")?,
+                        })
+                    })
+                    .transpose()?,
                 created_at: from_micros(row.try_get("created_at")?),
             })
         })
@@ -474,7 +494,7 @@ WHERE /*tenant*/a.organization_id = $1 AND a.business_unit_id = $2 AND a.id = AN
 ORDER BY a.id, (d.id = a.resume_document_id) IS TRUE DESC, d.created_at DESC, d.id DESC";
 
 /// The resume document of each of `applications` that has one.
-pub(crate) async fn application_documents(
+pub async fn application_documents(
     tx: &mut TenantTx,
     keys: &DigestKeys,
     unit: BusinessUnitId,

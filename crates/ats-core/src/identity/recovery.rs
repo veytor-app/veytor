@@ -6,6 +6,7 @@
 //! replacement is recorded `sent` or `ambiguous` (`delivery::record_outcome`) or redeemed
 //! (`verify::finalize`).
 
+use jiff::civil::Date;
 use jiff::{SignedDuration, Timestamp};
 use sqlx::Row;
 use uuid::Uuid;
@@ -63,6 +64,8 @@ pub struct RecoverySend<'a> {
     pub user: UserId,
     pub seen_revision: i32,
     pub received_via: ReceivedVia,
+    /// The date staff entered for the identity check.
+    pub received_on: Date,
     pub locale: NoticeLocale,
     pub trace_id: Option<TraceId>,
     pub now: Timestamp,
@@ -116,6 +119,7 @@ pub async fn send_recovery(
         candidate,
         send.seen_revision,
         send.received_via,
+        Some(send.received_on),
         actor,
         send.trace_id.clone(),
         send.now,
@@ -160,6 +164,7 @@ pub async fn send_recovery(
             subject: Subject::Candidate(candidate.id),
             event: AuditEvent::PortalRecoveryCodeSent {
                 received_via: send.received_via,
+                received_on: send.received_on,
             },
             trace_id: send.trace_id.clone(),
             occurred_at: send.now,

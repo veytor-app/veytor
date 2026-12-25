@@ -1,7 +1,8 @@
 //! The candidate data registry's claim on the parsing and matching tables. Erasure deletes the
 //! parses, embeddings, evaluations, explanations and inbound email receipts; export gives each
 //! parse's profile and warnings, each score, each explanation and each receipt. Embeddings are not
-//! exported: they are numbers derived from the skills the profile already lists.
+//! exported: they are numbers derived from the skills the profile already lists. The stored ranking
+//! state is not exported: it holds copies of exported data only.
 //!
 //! An export leaves out, and counts, every parse and score of a document that came under an address the
 //! candidate no longer holds. What a consent covers is given only under the grant active now,
@@ -39,7 +40,7 @@ pub(crate) struct ResumeMatching;
 
 /// In order: the applications stop referring to a document, which the providers after this one
 /// delete and no foreign key action releases; then the rows that refer to a parse, then the parses.
-const ERASE: [&str; 6] = [
+const ERASE: [&str; 8] = [
     "DELETE FROM inbound_email_receipts
      WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3",
     "UPDATE applications SET resume_document_id = NULL
@@ -47,11 +48,19 @@ const ERASE: [&str; 6] = [
        AND resume_document_id IS NOT NULL",
     "DELETE FROM fit_explanations
      WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3",
+    // The applications stay, so no cascade removes their recovery attempts.
+    "DELETE FROM job_rescore_recovery_attempts t
+     WHERE /*tenant*/t.organization_id = $1 AND t.business_unit_id = $2
+       AND t.application_id IN (SELECT a.id FROM applications a
+         WHERE a.organization_id = $1 AND a.business_unit_id = $2 AND a.candidate_id = $3)",
     "DELETE FROM application_fit_evaluations
      WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3",
     "DELETE FROM candidate_skill_embeddings
      WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3",
     "DELETE FROM resume_parses
+     WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3",
+    // Last: the deletes above write blank rows, and so does the anonymization that follows.
+    "DELETE FROM application_ranking_states
      WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3",
 ];
 
@@ -181,11 +190,12 @@ LEFT JOIN application_submissions s
   ON s.organization_id = d.organization_id AND s.business_unit_id = d.business_unit_id
   AND s.document_id = d.id
 WHERE /*tenant*/f.organization_id = $1 AND p.business_unit_id = $2 AND p.candidate_id = $3
-  AND f.subject_kind = 'resume_parse' AND f.ai_audit_entry_id IS NOT NULL";
+  AND f.subject_kind = 'resume_parse' AND f.ai_audit_entry_id = ANY($4)";
 
-/// The AI audit entries of the candidate's scores, which name their parse in the erasable
-/// payload: a score from stored vectors has no finalization row (resume matching spec A6).
-const SCORE_ENTRIES: &str = "\
+/// The AI audit entries of the candidate's scores and explanations (`fit.score`, `fit.explain`),
+/// which name their parse in the erasable payload: a score from stored vectors has no
+/// finalization row (resume matching spec A6).
+pub(crate) const SCORE_ENTRIES: &str = "\
 SELECT y.entry_id AS ai_audit_entry_id, d.channel, d.sender_key_digest, s.contact_key_kind,
     s.contact_key_digest
 FROM ai_audit_payloads y
@@ -198,14 +208,15 @@ LEFT JOIN application_submissions s
   ON s.organization_id = d.organization_id AND s.business_unit_id = d.business_unit_id
   AND s.document_id = d.id
 WHERE /*tenant*/y.organization_id = $1 AND y.business_unit_id = $2 AND y.candidate_id = $3
-  AND p.candidate_id = y.candidate_id";
+  AND p.candidate_id = y.candidate_id AND y.entry_id = ANY($4)";
 
-/// The AI audit entries an export leaves out: what a parse found in a document that came under an
+/// Those of `page` that an export leaves out: what a parse found in a document that came under an
 /// address the candidate no longer holds.
 pub(crate) async fn previous_address_entries(
     tx: &mut TenantTx,
     candidate: &CandidateRef,
     current: &CurrentKeys,
+    page: &[Uuid],
 ) -> Result<HashSet<Uuid>, DbError> {
     let mut entries = HashSet::new();
     for sql in [PARSE_ENTRIES, SCORE_ENTRIES] {
@@ -213,6 +224,7 @@ pub(crate) async fn previous_address_entries(
             .bind(tx.organization_id().as_uuid())
             .bind(candidate.business_unit_id.as_uuid())
             .bind(candidate.candidate_id.as_uuid())
+            .bind(page)
             .fetch_all(tx.conn())
             .await?;
         for row in &rows {
@@ -222,6 +234,63 @@ pub(crate) async fn previous_address_entries(
         }
     }
     Ok(entries)
+}
+
+/// The review and dispute requests of one candidate, with what decides whether they read them.
+const REVIEW_REQUESTS: &str = "\
+SELECT id, ai_audit_entry_id, requested_by, proof_kind, proof_key_digest
+FROM privacy_requests
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
+  AND kind IN ('human_review', 'dispute')";
+
+/// The review and dispute requests that neither the candidate nor their export reads: those on
+/// an entry of [`previous_address_entries`], and those filed in the portal by a session that
+/// proved a key the candidate no longer holds, or that stored none. Staff read all of them.
+pub(crate) async fn withheld_requests(
+    tx: &mut TenantTx,
+    candidate: &CandidateRef,
+    current: &CurrentKeys,
+) -> Result<HashSet<Uuid>, DbError> {
+    let rows = sqlx::query(&tenant_sql(REVIEW_REQUESTS))
+        .bind(tx.organization_id().as_uuid())
+        .bind(candidate.business_unit_id.as_uuid())
+        .bind(candidate.candidate_id.as_uuid())
+        .fetch_all(tx.conn())
+        .await?;
+    let named = rows
+        .iter()
+        .map(|row| row.try_get::<Option<Uuid>, _>("ai_audit_entry_id"))
+        .collect::<Result<Vec<_>, _>>()?;
+    let named: Vec<Uuid> = named.into_iter().flatten().collect();
+    let entries = previous_address_entries(tx, candidate, current, &named).await?;
+    let mut requests = HashSet::new();
+    for row in &rows {
+        let on_previous = row
+            .try_get::<Option<Uuid>, _>("ai_audit_entry_id")?
+            .is_some_and(|entry| entries.contains(&entry));
+        let kind = match row.try_get::<Option<&str>, _>("proof_kind")? {
+            Some("email") => Some(ProofKind::Email),
+            Some("phone") => Some(ProofKind::Phone),
+            _ => None,
+        };
+        let digest: Option<Vec<u8>> = row.try_get("proof_key_digest")?;
+        // Staff record a request for the person they checked, whatever keys it arrived by.
+        let filed_under_previous = row.try_get::<&str, _>("requested_by")? == "candidate"
+            && !kind
+                .zip(digest)
+                .is_some_and(|(kind, digest)| holds(current, kind, &digest));
+        if on_previous || filed_under_previous {
+            requests.insert(row.try_get("id")?);
+        }
+    }
+    Ok(requests)
+}
+
+/// Whether the candidate still holds the key of `kind` with `digest`.
+fn holds(current: &CurrentKeys, kind: ProofKind, digest: &[u8]) -> bool {
+    current
+        .of_kind(kind)
+        .is_some_and(|held| held[..] == digest[..])
 }
 
 /// What an export counts in `omitted` for entries it leaves out of `section`.
@@ -371,10 +440,7 @@ fn under_current_key(row: &PgRow, current: &CurrentKeys) -> Result<bool, DbError
         "inbound_email" => (ProofKind::Email, row.try_get("sender_key_digest")?),
         _ => return Ok(true),
     };
-    Ok(current
-        .of_kind(kind)
-        .zip(digest)
-        .is_some_and(|(held, stored)| held[..] == stored[..]))
+    Ok(digest.is_some_and(|digest| holds(current, kind, &digest)))
 }
 
 fn json_column(row: &PgRow, column: &str) -> Result<Value, DbError> {
@@ -455,6 +521,8 @@ impl CandidateDataProvider for ResumeMatching {
             "resume_parses",
             "candidate_skill_embeddings",
             "application_fit_evaluations",
+            "job_rescore_recovery_attempts",
+            "application_ranking_states",
             "fit_explanations",
             "inbound_email_receipts",
         ]

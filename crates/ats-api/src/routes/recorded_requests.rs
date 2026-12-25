@@ -9,7 +9,8 @@ use ats_core::portal::PortalAccess;
 use ats_core::privacy::ExportAudience;
 use ats_core::privacy::audit::{Actor, AuditEvent, ReceivedVia, TraceId};
 use ats_core::privacy::erasure::Requester;
-use ats_core::privacy::registry::{self, CandidateRef, ExportContext, ExportFor, PrivacyError};
+use ats_core::privacy::export::{self, Caller, ExportFor};
+use ats_core::privacy::registry::{CandidateRef, PrivacyError};
 use ats_core::privacy::requests::{
     self, IdentityConfirmedVia, Intake, PrivacyRequest, RequestKind, RequestStatus, RequestedBy,
 };
@@ -31,7 +32,10 @@ use crate::auth::scope::BusinessUnitScope;
 use crate::error::{ApiError, ApiJson, FieldError, ProblemDetails};
 use crate::request_id::RequestId;
 use crate::routes::auth::trace_id;
-use crate::routes::candidate_exports::{CandidateExport, attachment};
+use crate::routes::candidate_exports::{
+    CandidateExport, ExportSessionContext, ExportStream, attachment, export_context,
+    portal_export_error,
+};
 use crate::routes::erasure::{ErasureBody, RECENT_SIGN_IN, confirmed};
 use crate::routes::portal::ConsentStateBody;
 use crate::routes::privacy_requests::{RequestEntry, no_store, validate_text};
@@ -189,6 +193,7 @@ pub async fn identity_check(
             &candidate,
             revision,
             via,
+            None,
             scope.ctx.actor(),
             trace.clone(),
             now,
@@ -370,6 +375,7 @@ pub async fn record_request(
             &candidate,
             revision,
             via,
+            None,
             scope.ctx.actor(),
             trace.clone(),
             now,
@@ -510,7 +516,9 @@ pub async fn record_withdrawal(
     })?;
     require_identity_statement(body.identity_checked)?;
     let now = state.clock.now();
-    received_on(&body.received_on, candidate.created_at, now)?;
+    let received = received_on(&body.received_on, candidate.created_at, now)?
+        .to_zoned(jiff::tz::TimeZone::UTC)
+        .date();
     let consent = ats_core::privacy::consents::withdraw_recorded(
         &mut tx,
         unit,
@@ -518,6 +526,7 @@ pub async fn record_withdrawal(
         purpose,
         user,
         via,
+        received,
         now,
         TraceId::parse(trace_id(&request_id)),
     )
@@ -570,7 +579,8 @@ pub enum PortalConfirmation {
 /// Confirm a request that was filed in a phone session.
 ///
 /// Needs a portal session opened by an email link of the same candidate. An export downloads in
-/// this session as `GET /v1/portal/export` does; an erasure runs under the 15-minute rule of
+/// this session as `GET /v1/portal/export` does, and this session may repeat it for 24 hours after it
+/// completed; an erasure runs under the 15-minute rule of
 /// `POST /v1/portal/erasure` and answers its receipt. Writes `privacy_request.identity_checked`
 /// with `identity_confirmed_via: email_link`.
 #[utoipa::path(
@@ -585,7 +595,7 @@ pub enum PortalConfirmation {
         (status = 401, description = "A valid portal session is required.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "Identity Check Required: the session was opened by a phone code. Recent Sign-In Required (erasure). CSRF Rejected.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "The candidate has no such request.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "Portal Session Changed; or Conflict: the request is not waiting for an identity check.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "Portal Session Changed; or Conflict: the request is not waiting for an identity check, or its export is no longer open to this session.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, description = "`confirm` is not `true`, or `session_reference` is missing.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 503, description = "Service Unavailable: the candidate's record stayed locked by another change, or too many portal requests are in progress. Nothing was done; retry the request.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
@@ -610,13 +620,19 @@ pub async fn confirm_portal_request(
     store::find(&mut tx, unit, id, Some(principal.candidate_id))
         .await?
         .ok_or(ApiError::NotFound)?;
-    let waiting = store::find_for_update(&mut tx, unit, id)
+    let request = store::find_for_update(&mut tx, unit, id)
         .await?
-        .filter(|request| request.status == RequestStatus::AwaitingIdentityCheck)
-        .ok_or(ApiError::Conflict {
+        .ok_or(ApiError::NotFound)?;
+    let waiting = request.status == RequestStatus::AwaitingIdentityCheck;
+    // A confirmed export whose download was interrupted is repeated without confirming again.
+    let repeated = request.kind == RequestKind::Export
+        && request.intake.identity_confirmed_via == Some(IdentityConfirmedVia::EmailLink);
+    if !waiting && !repeated {
+        return Err(ApiError::Conflict {
             detail: "The request is not waiting for an identity check.",
-        })?;
-    if waiting.kind == RequestKind::Erasure
+        });
+    }
+    if request.kind == RequestKind::Erasure
         && principal
             .created_at
             .checked_add(RECENT_SIGN_IN)
@@ -625,61 +641,72 @@ pub async fn confirm_portal_request(
         return Err(ApiError::RecentSignInRequired);
     }
     let trace = TraceId::parse(trace_id(&request_id));
-    let released = store::release(
-        &mut tx,
-        unit,
-        id,
-        Release {
-            via: IdentityConfirmedVia::EmailLink,
-            checked_by: None,
-            phone_revision: None,
-        },
-    )
-    .await?
-    .ok_or(ApiError::Conflict {
-        detail: "The request is not waiting for an identity check.",
-    })?;
-    released
-        .audit(
+    let kind = if waiting {
+        let released = store::release(
             &mut tx,
-            Actor::Candidate(principal.candidate_id),
-            AuditEvent::PrivacyRequestIdentityChecked {
-                request_id: id,
+            unit,
+            id,
+            Release {
                 via: IdentityConfirmedVia::EmailLink,
+                checked_by: None,
+                phone_revision: None,
             },
-            trace.clone(),
-            now,
         )
-        .await?;
+        .await?
+        .ok_or(ApiError::Conflict {
+            detail: "The request is not waiting for an identity check.",
+        })?;
+        released
+            .audit(
+                &mut tx,
+                Actor::Candidate(principal.candidate_id),
+                AuditEvent::PrivacyRequestIdentityChecked {
+                    request_id: id,
+                    via: IdentityConfirmedVia::EmailLink,
+                },
+                trace.clone(),
+                now,
+            )
+            .await?;
+        released.kind
+    } else {
+        request.kind
+    };
     let reference = CandidateRef {
         business_unit_id: unit,
         candidate_id: principal.candidate_id,
         at: now,
     };
-    let response = match released.kind {
+    match kind {
         RequestKind::Export => {
-            let document = registry::export(
+            let actor = Actor::Candidate(principal.candidate_id);
+            let audience = ExportAudience::Candidate(principal.clone());
+            let storage = state.storage.as_ref().map(ConfiguredStore::store);
+            let (export, sections) = export::begin(
                 &mut tx,
                 &reference,
-                &ExportAudience::Candidate(principal.clone()),
-                RequestedBy::Candidate,
-                Actor::Candidate(principal.candidate_id),
-                ExportFor::Request(id),
-                trace,
-                &ExportContext {
-                    keys: &state.digest_keys,
-                    store: state
-                        .storage
-                        .as_ref()
-                        .map(ConfiguredStore::store)
-                        .as_deref(),
-                    clock: state.clock.as_ref(),
-                    share_grant: None,
+                &Caller {
+                    audience: &audience,
+                    actor,
+                    trace_id: trace.clone(),
                 },
+                ExportFor::Request(id),
+                &export_context(&state, storage.as_deref(), principal.organization_id()),
             )
             .await
-            .map_err(privacy_error)?;
-            attachment(document).into_response()
+            .map_err(portal_export_error)?;
+            tx.commit().await.map_err(ApiError::commit_failed)?;
+            attachment(
+                ExportStream {
+                    state,
+                    session: ExportSessionContext::Portal(Box::new(ctx)),
+                    audience,
+                    actor,
+                    trace_id: trace,
+                    export,
+                },
+                sections,
+            )
         }
         RequestKind::Erasure => {
             let receipt = state
@@ -695,16 +722,13 @@ pub async fn confirm_portal_request(
                 )
                 .await
                 .map_err(privacy_error)?;
-            no_store(ErasureBody::from(receipt)).into_response()
+            tx.commit().await.map_err(ApiError::commit_failed)?;
+            Ok(no_store(ErasureBody::from(receipt)).into_response())
         }
-        RequestKind::HumanReview | RequestKind::Dispute => {
-            return Err(ApiError::Conflict {
-                detail: "The request is not waiting for an identity check.",
-            });
-        }
-    };
-    tx.commit().await.map_err(ApiError::commit_failed)?;
-    Ok(response)
+        RequestKind::HumanReview | RequestKind::Dispute => Err(ApiError::Conflict {
+            detail: "The request is not waiting for an identity check.",
+        }),
+    }
 }
 
 fn privacy_error(error: PrivacyError) -> ApiError {

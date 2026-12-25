@@ -7,6 +7,7 @@
 import type { ParseKeys } from "i18next";
 import { z } from "zod";
 
+import { changedMembers, type MemberGroup } from "@/lib/changed-members";
 import {
   type DisqualifyingAnswer,
   type Job,
@@ -41,6 +42,7 @@ export type JobFormValues = {
   location_country_code: string;
   location_subdivision_code: string;
   location_city: string;
+  location_postal_code: string;
   salary_min: string;
   salary_max: string;
   currency: string;
@@ -87,6 +89,7 @@ export const jobFormSchema = z
     location_city: z
       .string()
       .refine((value) => characterCount(value.trim()) <= 120, { error: key(`${V}.cityTooLong`) }),
+    location_postal_code: z.string(),
     salary_min: z.string(),
     salary_max: z.string(),
     currency: z.string().min(1, { error: key(`${V}.currencyRequired`) }),
@@ -197,6 +200,7 @@ export function jobFormValues(job: Job, unitCurrency: string): JobFormValues {
     location_country_code: job.location.country_code,
     location_subdivision_code: job.location.subdivision_code ?? "",
     location_city: job.location.city ?? "",
+    location_postal_code: job.location.postal_code ?? "",
     salary_min: job.salary ? amount(job.salary.min_cents) : "",
     salary_max: job.salary ? amount(job.salary.max_cents) : "",
     currency: job.salary?.currency ?? unitCurrency,
@@ -228,8 +232,33 @@ export function jobFormValues(job: Job, unitCurrency: string): JobFormValues {
 
 const orNull = (value: string) => (value.trim() === "" ? null : value.trim());
 
-/** The `PATCH` body: every content field of the editor, so the saved job is what the editor shows. */
-export function updateJobBody(values: JobFormValues, original?: Job): UpdateJob {
+/** Members the API validates together (job requisitions spec §5.1, §5.3). */
+const JOB_GROUPS: readonly MemberGroup<UpdateJob>[] = [
+  {
+    when: ["currency", "salary_min_cents", "salary_max_cents", "salary_period"],
+    send: ["currency", "salary_min_cents", "salary_max_cents", "salary_period"],
+  },
+  {
+    when: ["location_country_code"],
+    send: ["location_country_code", "location_subdivision_code", "contract_type"],
+  },
+  { when: ["requirements_json"], send: ["requirements_json", "scorecard_template"] },
+];
+
+/**
+ * The `PATCH` body: what differs from `baseline`, the values the edit started from, plus the members
+ * in `resend`. Never compared with a later read of the job, so a colleague's change stays.
+ */
+export function updateJobBody(
+  values: JobFormValues,
+  baseline: JobFormValues,
+  resend?: ReadonlySet<keyof UpdateJob>,
+): UpdateJob {
+  return changedMembers(jobBody(baseline), jobBody(values), JOB_GROUPS, resend);
+}
+
+/** Every content member the editor can send, for `values`. */
+export function jobBody(values: JobFormValues): UpdateJob {
   const exponent = currencyExponent(values.currency) ?? 0;
   const amount = (value: string) => {
     const parsed = parseAmount(value, exponent);
@@ -238,13 +267,14 @@ export function updateJobBody(values: JobFormValues, original?: Job): UpdateJob 
   const hasSalary = values.salary_min.trim() !== "" || values.salary_max.trim() !== "";
   return {
     title: values.title.trim(),
-    ...(values.department.trim() !== (original?.department ?? "") ? { department: orNull(values.department) } : {}),
+    department: orNull(values.department),
     language: values.language,
     contract_type: orNull(values.contract_type),
     workplace_type: values.workplace_type,
     location_country_code: values.location_country_code,
     location_subdivision_code: orNull(values.location_subdivision_code),
     location_city: orNull(values.location_city),
+    location_postal_code: orNull(values.location_postal_code),
     // The currency belongs to the salary: without one the job keeps the currency it has.
     ...(hasSalary ? { currency: values.currency } : {}),
     salary_min_cents: hasSalary ? amount(values.salary_min) : null,
@@ -280,21 +310,19 @@ export function updateJobBody(values: JobFormValues, original?: Job): UpdateJob 
 }
 
 /**
- * The `PUT …/openings` body when the openings changed, else `null`. Filled openings are not in the
- * editor (only a draft is edited, and a draft has none), so the list is the whole set.
+ * The `PUT …/openings` body when the person changed the openings, else `null`. Filled openings are
+ * not in the editor (only a draft is edited, and a draft has none), so the list is the whole set.
+ * `resend` sends the list even when unchanged: an earlier save may have stored another one.
  */
-export function openingsBody(values: JobFormValues, job: Job): OpeningRequest[] | null {
-  const current = job.openings
-    .filter((opening) => opening.status !== "cancelled")
-    .map((opening) => ({ id: opening.id, target_start_date: opening.target_start_date ?? "" }));
+export function openingsBody(values: JobFormValues, baseline: JobFormValues, resend = false): OpeningRequest[] | null {
   const same =
-    current.length === values.openings.length &&
-    current.every(
+    baseline.openings.length === values.openings.length &&
+    baseline.openings.every(
       (opening, index) =>
         opening.id === values.openings[index]?.id &&
         opening.target_start_date === values.openings[index]?.target_start_date,
     );
-  if (same) {
+  if (same && !resend) {
     return null;
   }
   return values.openings.map((opening) => ({

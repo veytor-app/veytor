@@ -702,7 +702,8 @@
       "cancel": "Cancelar",
       "submit": "Criar rascunho",
       "creating": "Criando",
-      "failed": "Não foi possível criar a vaga. Tente novamente."
+      "failed": "Não foi possível criar a vaga. Tente novamente.",
+      "unconfirmed": "Não foi possível confirmar que a vaga foi criada. Ela pode já existir: confira a lista de vagas antes de tentar de novo."
     },
     "details": {
       "notSet": "Não definido",
@@ -760,7 +761,8 @@
         "period": "Período",
         "periodNone": "Escolha um período",
         "description": "Descrição da vaga",
-        "descriptionHint": "Texto simples. Deixe uma linha em branco entre parágrafos e comece uma linha com hífen e espaço para um item de lista."
+        "descriptionHint": "Texto simples. Deixe uma linha em branco entre parágrafos e comece uma linha com hífen e espaço para um item de lista.",
+        "postalCode": "CEP ou código postal"
       },
       "openings": {
         "targetStartDate": "Posição {{number}}: data de início prevista",
@@ -1004,7 +1006,8 @@
         "signOutFailed": "Não foi possível sair. Tente novamente.",
         "opening": "Abrindo seu link",
         "openFailed": "Não foi possível abrir o link. Tente novamente.",
-        "theOrganization": "a organização"
+        "theOrganization": "a organização",
+        "unconfirmed": "Não foi possível confirmar sua candidatura. Ela pode já ter sido enviada. Tente novamente em alguns minutos."
       },
       "documents": {
         "title": "Documentos",
@@ -1189,6 +1192,8 @@
         "save": "Salvar",
         "reset": "Redefinir",
         "saved": "Salvo. As notas estão sendo atualizadas.",
+        "movedOn": "Estas configurações foram alteradas enquanto você editava. Suas edições foram mantidas. Salvo agora:",
+        "saveUnconfirmed": "Não foi possível confirmar o salvamento. Suas edições foram mantidas.",
         "saveFailed": "Não foi possível salvar as configurações."
       },
       "help": {
@@ -1199,6 +1204,18 @@
         "seniority": "A senioridade compara os anos de experiência com o mínimo do nível escolhido. Mais experiência nunca reduz o valor.",
         "level": "Nível",
         "minYears": "Anos mínimos"
+      },
+      "visibility": {
+        "label": "Mostrar aos candidatos os critérios da avaliação",
+        "help": "Para esta vaga. É salvo assim que você altera.",
+        "confirmTitle": "Mostrar os critérios aos candidatos?",
+        "confirmWhat": "Os candidatos veem os critérios da própria avaliação, com cada afirmação, se ela conta a favor ou contra, e os trechos citados do currículo, e podem pedir uma revisão humana. Eles nunca veem pontuação, faixa, peso ou posição no ranking.",
+        "confirmWhen": "Eles veem isso depois de entrar por um link enviado por e-mail, enquanto o consentimento para avaliação por IA estiver ativo.",
+        "cancel": "Cancelar",
+        "confirm": "Mostrar os critérios",
+        "saving": "Salvando",
+        "failed": "Esta configuração não foi salva.",
+        "unconfirmed": "Não foi possível confirmar se esta configuração foi salva. Recarregue a página para verificar."
       }
     }
   },
@@ -1234,7 +1251,8 @@
         "phoneCountry": "Código do país do telefone",
         "phoneCountryHint": "Para números locais, informe o código de país de duas letras. País padrão: {{country}}.",
         "cpf": "CPF",
-        "ssn": "Número de seguridade social (SSN)"
+        "ssn": "Número de seguridade social (SSN)",
+        "postalCode": "CEP ou código postal"
       },
       "submit": "Adicionar candidato",
       "cancel": "Cancelar",
@@ -1252,7 +1270,8 @@
         "phone": "Este telefone pertence a outra pessoa candidata.",
         "linkedin_url": "Este perfil do LinkedIn pertence a outra pessoa candidata.",
         "tax_id": "Este número de identificação fiscal pertence a outra pessoa candidata."
-      }
+      },
+      "unconfirmed": "Não foi possível confirmar a inclusão do candidato. Confira a lista de candidatos antes de tentar novamente."
     },
     "detail": {
       "pageTitle": "Candidato",
@@ -1272,7 +1291,8 @@
         "retentionUntil": "Mantido até",
         "id": "ID do candidato",
         "linkedin_url": "Perfil do LinkedIn",
-        "tax_id": "Identificação fiscal da pessoa"
+        "tax_id": "Identificação fiscal da pessoa",
+        "postalCode": "CEP ou código postal"
       },
       "consentTitle": "Consentimento",
       "consentDescription": "Só o candidato dá ou retira o consentimento, no portal de privacidade.",
@@ -1490,7 +1510,48 @@
           "description": "Seu perfil de acesso não permite ver o perfil extraído."
         },
         "consent": "Consentimento de IA"
-      }
+      },
+      "others": "Esta candidatura não tem currículo próprio. Estes são os outros currículos da pessoa.",
+      "choice": "Currículo desta candidatura",
+      "choosePlaceholder": "Escolha um currículo",
+      "unread": "Este currículo ainda não foi lido.",
+      "selectIneligible": "Este arquivo não pode ser o currículo desta candidatura: ele não foi confirmado ou chegou por um endereço que a pessoa não usa mais.",
+      "selectFailed": "O currículo não foi alterado. Tente novamente."
+    },
+    "documentReview": {
+      "waiting": "Aguardando revisão",
+      "channel": "Recebido por",
+      "channels": {
+        "staff_upload": "Envio da equipe",
+        "api_upload": "Envio por API",
+        "fast_apply": "Formulário de candidatura",
+        "inbound_email": "E-mail"
+      },
+      "postedBy": "Enviado por",
+      "posters": {
+        "user": "Pessoa da equipe",
+        "api_key": "Chave de API"
+      },
+      "sender": "Remetente",
+      "authenticated": "Autenticado pelo relay de e-mail (DMARC aprovado):",
+      "notAuthenticated": "Não autenticado. Nenhum relay de e-mail confirmou esta mensagem.",
+      "job": "Vaga solicitada",
+      "createsApplication": "Ao aceitar, a candidatura para esta vaga é criada, ou o arquivo é adicionado à que já existe.",
+      "needsApplications": "Aceitar criaria uma candidatura, por isso também é preciso ter permissão para gerenciar candidaturas.",
+      "accept": "Aceitar",
+      "acceptAndApply": "Aceitar e criar candidatura",
+      "reject": "Recusar",
+      "rejectDialog": {
+        "title": "Recusar este documento?",
+        "description": "O arquivo é excluído e nenhuma candidatura é criada. Não é possível desfazer.",
+        "cancel": "Cancelar",
+        "confirm": "Recusar e excluir"
+      },
+      "jobClosed": "Não aceito: a vaga não está aberta. O documento continua aqui; você pode recusá-lo.",
+      "pipelineNotReady": "Não aceito: o processo da vaga não tem etapa ativa. Adicione uma e aceite novamente.",
+      "alreadyReviewed": "Este documento já foi revisado.",
+      "forbidden": "Você não tem permissão para esta decisão.",
+      "failed": "A decisão não foi salva. Tente novamente."
     }
   },
   "pipeline": {
@@ -1548,6 +1609,7 @@
     },
     "error": {
       "generic": "A solicitação do funil falhou. Tente novamente.",
+      "offerLive": "Nada foi movido: uma oferta em aberto retém uma candidatura desta movimentação. Retire a oferta antes e mova novamente.",
       "stageConflict": "Alguém moveu uma candidatura antes da sua alteração. A movimentação foi cancelada.",
       "pipelineConflict": "A alteração de etapa conflita com o estado atual do funil.",
       "refreshBoard": "Não foi possível atualizar o funil. Tente novamente antes de mover outras candidaturas.",
@@ -1566,7 +1628,10 @@
       "anonymized": "Uma pessoa anonimizada não pode ser adicionada a uma vaga.",
       "placeholder": "Use apenas as variáveis disponíveis no editor.",
       "recipient": "Uma ou mais pessoas destinatárias não têm mais acesso aos dados da candidatura.",
-      "validation": "Verifique os valores e tente novamente."
+      "validation": "Verifique os valores e tente novamente.",
+      "moveUnconfirmed": "Não foi possível confirmar a movimentação. Confira onde estão os cartões antes de tentar novamente.",
+      "erasedInSelection": "Nada foi movido: os dados de uma pessoa candidata selecionada foram apagados. Confira a seleção e mova novamente.",
+      "erasedMove": "Nada foi movido: os dados desta pessoa candidata foram apagados."
     },
     "intake": {
       "addCandidate": "Adicionar pessoa candidata",
@@ -1710,7 +1775,8 @@
         "notPanelist": "Você não está no painel desta etapa.",
         "alreadyReadable": "Esta pessoa já pode ler as fichas enviadas desta etapa, por isso não pode entrar no painel.",
         "noTemplate": "Adicione primeiro um modelo de ficha a esta etapa.",
-        "userWithoutAccess": "Escolha apenas pessoas que podem dar feedback de entrevista nesta unidade de negócio."
+        "userWithoutAccess": "Escolha apenas pessoas que podem dar feedback de entrevista nesta unidade de negócio.",
+        "unconfirmed": "Não foi possível confirmar sua avaliação. Confira se ela foi enviada antes de tentar novamente."
       },
       "template": {
         "open": "Ficha",
@@ -1837,7 +1903,11 @@
         "archivedNote": "Esta pessoa também tem papéis em unidades de negócio arquivadas. Salvar uma alteração no papel ou nas unidades de negócio dela remove esses papéis.",
         "save": "Salvar",
         "saving": "Salvando…",
-        "cancel": "Cancelar"
+        "cancel": "Cancelar",
+        "changed": "Outra pessoa alterou o acesso desta pessoa nesse meio-tempo, por isso sua alteração não foi aplicada por completo.",
+        "unconfirmed": "Não foi possível confirmar se a alteração foi salva.",
+        "unread": "Não foi possível carregar o acesso salvo agora.",
+        "shown": "O acesso salvo agora está sendo exibido: confira antes de salvar novamente."
       },
       "deactivateDialog": {
         "title": "Desativar {{name}}?",
@@ -1864,7 +1934,9 @@
         "deactivateConflict": "Você não pode desativar a sua própria conta nem o último proprietário ativo.",
         "enterpriseFeature": "Revisor do cliente é um papel da Enterprise Edition e não pode ser atribuído aqui.",
         "forbidden": "Seu papel não permite esta alteração.",
-        "gone": "Isto foi alterado ou removido nesse meio-tempo. Recarregue a página e tente novamente."
+        "gone": "Isto foi alterado ou removido nesse meio-tempo. Recarregue a página e tente novamente.",
+        "inviteUnconfirmed": "Não foi possível confirmar que o convite foi enviado. Confira a lista antes de tentar de novo.",
+        "inviteUnconfirmedRetry": "Sua tentativa anterior pode ter funcionado. Confira a lista antes de tentar de novo."
       }
     },
     "roles": {
@@ -2069,7 +2141,9 @@
         "nameTaken": "Outra unidade de negócio ativa já usa este nome.",
         "updateConflict": "Outra unidade ativa já usa este nome, ou esta unidade ainda tem revisores do cliente.",
         "lastActive": "Não é possível arquivar a última unidade de negócio ativa.",
-        "failed": "Não foi possível salvar a alteração. Tente novamente."
+        "failed": "Não foi possível salvar a alteração. Tente novamente.",
+        "unconfirmed": "Não foi possível confirmar que a alteração foi salva. Confira a lista antes de tentar de novo.",
+        "unconfirmedRetry": "Sua tentativa anterior pode ter criado esta unidade. Confira a lista antes de tentar de novo."
       },
       "archiveDialog": {
         "title": "Arquivar {{name}}?",
@@ -2226,6 +2300,14 @@
         "failed": "Não deu certo. Tente novamente em instantes.",
         "forbidden": "O seu papel não permite esta alteração.",
         "encryptionNotConfigured": "Este servidor ainda não pode armazenar chaves de API: o administrador precisa configurar a criptografia de segredos primeiro. Nada foi salvo."
+      },
+      "notice": {
+        "changed": "A configuração foi alterada nesse meio-tempo, por isso nada foi salvo. Os campos que você não alterou agora mostram o que está armazenado. Confira e salve novamente.",
+        "changedUnread": "A configuração foi alterada nesse meio-tempo, por isso nada foi salvo. Não foi possível lê-la novamente: tente salvar mais uma vez.",
+        "unconfirmed": "Não foi possível confirmar se a configuração foi salva. O formulário agora mostra o que está armazenado.",
+        "unconfirmedUnread": "Não foi possível confirmar se a configuração foi salva nem ler o que está armazenado agora. Recarregue a página para conferir.",
+        "keyCleared": "A chave de API digitada foi apagada, para que não seja enviada a um endereço para o qual você não a informou. Digite-a novamente se ainda for necessária.",
+        "keyUnchecked": "Não é possível conferir uma chave armazenada. Se você informou uma nova, digite-a novamente e salve."
       }
     },
     "privacy": {
@@ -2311,6 +2393,14 @@
         "failed": "Não funcionou. Tente novamente em instantes.",
         "forbidden": "Só um proprietário pode alterar o login único.",
         "encryptionNotConfigured": "Este servidor ainda não consegue guardar segredos: o administrador precisa configurar a criptografia de segredos antes. Nada foi salvo."
+      },
+      "notice": {
+        "changed": "A configuração foi alterada nesse meio-tempo, por isso nada foi salvo. Os campos que você não alterou agora mostram o que está armazenado. Confira e salve novamente.",
+        "changedUnread": "A configuração foi alterada nesse meio-tempo, por isso nada foi salvo. Não foi possível lê-la novamente: tente salvar mais uma vez.",
+        "unconfirmed": "Não foi possível confirmar se a configuração foi salva. O formulário agora mostra o que está armazenado.",
+        "unconfirmedUnread": "Não foi possível confirmar se a configuração foi salva nem ler o que está armazenado agora. Recarregue a página para conferir.",
+        "secretCleared": "O segredo do cliente digitado foi apagado, para que não seja enviado a um provedor para o qual você não o informou. Digite-o novamente se ainda for necessário.",
+        "secretUnchecked": "Não é possível conferir um segredo armazenado. Se você informou um novo, digite-o novamente e salve."
       }
     },
     "license": {
@@ -2670,7 +2760,10 @@
       "submit": "Definir senha",
       "submitting": "Definindo senha…",
       "failed": "Não foi possível definir a senha agora. Tente novamente em instantes.",
-      "backToSignIn": "Voltar para o login"
+      "backToSignIn": "Voltar para o login",
+      "unconfirmed": "Não foi possível confirmar que sua senha foi definida. Ela pode já estar definida: tente entrar primeiro.",
+      "unconfirmedTitle": "Sua senha pode já estar definida",
+      "unconfirmedDescription": "Se não conseguir entrar, peça um novo link de redefinição."
     },
     "acceptInvitation": {
       "title": "Entre para a sua equipe",
@@ -2684,7 +2777,10 @@
       "submit": "Criar conta",
       "submitting": "Criando conta…",
       "emailTaken": "Esta organização já tem uma conta com este e-mail. Entre com ela.",
-      "failed": "Não foi possível criar sua conta agora. Tente novamente em instantes."
+      "failed": "Não foi possível criar sua conta agora. Tente novamente em instantes.",
+      "unconfirmed": "Não foi possível confirmar que sua conta foi criada. Ela pode já existir: tente entrar primeiro.",
+      "unconfirmedTitle": "Sua conta pode já existir",
+      "unconfirmedDescription": "Se não conseguir entrar, peça um novo convite a um proprietário ou administrador da sua organização."
     },
     "invalidLink": {
       "invitationTitle": "Este link de convite não funciona",
@@ -2929,6 +3025,9 @@
         "start_date_required": "Informe a data de início.",
         "term_missing_from_letter": "A carta não mostra uma das condições da oferta. Adicione o campo automático correspondente.",
         "unknown_placeholder": "A carta tem um campo automático desconhecido."
+      },
+      "postal_code": {
+        "invalid": "Informe um código postal válido."
       }
     }
   },
@@ -3076,7 +3175,7 @@
       "linkConsumedTitle": "Este link já foi usado",
       "linkConsumedDescription": "O link foi usado, mas não conseguimos concluir o seu acesso. Ele não funciona de novo. Peça um novo abaixo.",
       "signedOut": "Você saiu do portal de privacidade.",
-      "sessionEnded": "Sua sessão no portal de privacidade terminou. Peça um novo link para continuar. Nada foi alterado.",
+      "sessionEnded": "Sua sessão no portal de privacidade terminou. Peça um novo link para continuar.",
       "sessionChanged": "Sua sessão no portal de privacidade mudou. Sua ação não alterou nada. Carregue a visão geral atual antes de tomar uma nova decisão.",
       "refreshOverview": "Carregar visão geral atual",
       "organizationMismatch": "Este link é de outra organização. Solicite abaixo um novo link de acesso para este portal."
@@ -3130,7 +3229,8 @@
         "withdrawn": "Retirado",
         "expired": "Expirado",
         "none": "Não concedido"
-      }
+      },
+      "unconfirmed": "Não foi possível confirmar sua decisão. Ela pode já ter sido salva. Confira o status exibido aqui antes de escolher novamente."
     },
     "purposes": {
       "ai_scoring": {
@@ -3232,7 +3332,14 @@
       "empty": "Nenhuma avaliação de IA dos seus dados foi registrada.",
       "purpose": "Finalidade",
       "occurredAt": "Quando",
-      "model": "Recurso, provedor e modelo"
+      "model": "Recurso, provedor e modelo",
+      "older": {
+        "load": "Carregar avaliações mais antigas",
+        "loading": "Carregando avaliações mais antigas…",
+        "failed": "Não foi possível carregar as avaliações mais antigas. Tente de novo.",
+        "loaded_one": "{{count}} avaliação mais antiga carregada.",
+        "loaded_other": "{{count}} avaliações mais antigas carregadas."
+      }
     },
     "requests": {
       "confirmExport": "Confirmar e baixar",
@@ -3491,7 +3598,9 @@
     "loading": "Carregando ofertas…",
     "retry": "Tentar novamente",
     "notSet": "Não definido",
+    "replaced": "Esta oferta não é mais a atual. Feche esta janela para ver a oferta atual.",
     "revision": "Revisão {{revision}}",
+    "revised": "Esta oferta tem uma nova revisão. Feche esta janela e leia a revisão antes de continuar.",
     "days_one": "{{count}} dia",
     "days_other": "{{count}} dias",
     "history": "Decisões anteriores",
@@ -3642,7 +3751,7 @@
       "rateLimited_other": "Muitas solicitações. Tente novamente em {{count}} segundos.",
       "busy_one": "O servidor está ocupado. Tente novamente em {{count}} segundo.",
       "busy_other": "O servidor está ocupado. Tente novamente em {{count}} segundos.",
-      "outcomeUnknown": "A alteração pode ou não ter sido salva. Confira a proposta antes de tentar novamente."
+      "outcomeUnknown": "A alteração pode ou não ter sido salva. Confira a oferta antes de tentar novamente."
     },
     "share": {
       "title": "Link da oferta",
@@ -3672,7 +3781,7 @@
         "skipped": "O recibo não foi enviado."
       },
       "sharedEarlier": "Compartilhada por link.",
-      "contactChanged": "O contato da pessoa candidata mudou depois da aprovação. Um link criado antes dessa mudança não funciona mais. Se você não reenviou nem compartilhou a oferta desde a mudança, faça isso agora."
+      "contactChanged": "O contato da pessoa candidata mudou depois da aprovação. Um link criado antes dessa mudança não funciona mais. Se ninguém reenviou nem compartilhou a oferta desde a mudança, faça isso agora."
     },
     "answer": {
       "signedBy": "Assinada por",

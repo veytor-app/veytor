@@ -9,6 +9,7 @@
 use std::fmt;
 
 use jiff::Timestamp;
+use jiff::civil::Date;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -58,7 +59,11 @@ pub enum AuditAction {
     ConsentExpired,
     PortalLinkSent,
     PortalSignedIn,
+    /// The first part of a candidate export was released to its caller.
+    ExportStarted,
     ExportGenerated,
+    /// A completed export was downloaded again.
+    ExportRedelivered,
     ComplianceExportGenerated,
     PrivacyRequestCreated,
     /// A user with `privacy.manage` recorded that they checked the person of a request filed in
@@ -173,6 +178,7 @@ pub enum AuditAction {
     CandidateDocumentDownloaded,
     CandidateDocumentUploaded,
     ApplicationResumeDocumentSelected,
+    ResumeParseRequested,
     /// A mailed-in message was stored for review (resume matching spec §7.4).
     InboundEmailReceived,
     InboundEmailRefused,
@@ -194,7 +200,7 @@ pub enum AuditAction {
 }
 
 impl AuditAction {
-    pub const ALL: [Self; 102] = [
+    pub const ALL: [Self; 105] = [
         Self::ScreeningCancelled,
         Self::ScreeningRecipientConfirmed,
         Self::CandidateCreated,
@@ -215,7 +221,9 @@ impl AuditAction {
         Self::ConsentExpired,
         Self::PortalLinkSent,
         Self::PortalSignedIn,
+        Self::ExportStarted,
         Self::ExportGenerated,
+        Self::ExportRedelivered,
         Self::ComplianceExportGenerated,
         Self::PrivacyRequestCreated,
         Self::PrivacyRequestIdentityChecked,
@@ -286,6 +294,7 @@ impl AuditAction {
         Self::CandidateDocumentDownloaded,
         Self::CandidateDocumentUploaded,
         Self::ApplicationResumeDocumentSelected,
+        Self::ResumeParseRequested,
         Self::InboundEmailReceived,
         Self::InboundEmailRefused,
         Self::CandidateDocumentReviewed,
@@ -320,7 +329,9 @@ impl AuditAction {
             Self::ConsentExpired => "consent.expired",
             Self::PortalLinkSent => "portal.link_sent",
             Self::PortalSignedIn => "portal.signed_in",
+            Self::ExportStarted => "export.started",
             Self::ExportGenerated => "export.generated",
+            Self::ExportRedelivered => "export.redelivered",
             Self::ComplianceExportGenerated => "compliance_export.generated",
             Self::PrivacyRequestCreated => "privacy_request.created",
             Self::PrivacyRequestIdentityChecked => "privacy_request.identity_checked",
@@ -393,6 +404,7 @@ impl AuditAction {
             Self::CandidateDocumentDownloaded => "candidate_document.downloaded",
             Self::CandidateDocumentUploaded => "candidate_document.uploaded",
             Self::ApplicationResumeDocumentSelected => "application.resume_document_selected",
+            Self::ResumeParseRequested => "resume_parse.requested",
             Self::InboundEmailReceived => "inbound_email.received",
             Self::InboundEmailRefused => "inbound_email.refused",
             Self::CandidateDocumentReviewed => "candidate_document.reviewed",
@@ -1041,11 +1053,14 @@ pub enum AuditEvent {
     },
     CandidatePhoneEnrolled {
         received_via: ReceivedVia,
+        /// The date staff entered; `None` when the statement carries none.
+        received_on: Option<Date>,
     },
     /// Staff sent a recovery code to the candidate's phone (ADR 0010 section 5). Never the number,
     /// the code or the handle.
     PortalRecoveryCodeSent {
         received_via: ReceivedVia,
+        received_on: Date,
     },
     KeyNoticeSent {
         key: ContactKey,
@@ -1137,7 +1152,15 @@ pub enum AuditEvent {
         broken_reason: Option<&'static str>,
         first_broken_entry_id: Option<AiAuditEntryId>,
     },
+    ExportStarted {
+        request_id: Uuid,
+        /// The portal or staff session that asked.
+        session_id: Uuid,
+    },
     ExportGenerated {
+        request_id: Uuid,
+    },
+    ExportRedelivered {
         request_id: Uuid,
     },
     /// A generated compliance pack, identified by its kind and requested time window.
@@ -1212,6 +1235,7 @@ pub enum AuditEvent {
         consent_id: ConsentId,
         notice_version: u32,
         received_via: ReceivedVia,
+        received_on: Date,
     },
     /// The confirmation email ceiling changed: the old and the new value.
     ConfirmationEmailCeilingChanged {
@@ -1248,6 +1272,12 @@ pub enum AuditEvent {
     ApplicationResumeDocumentSelected {
         application_id: Uuid,
         document_id: Uuid,
+    },
+    /// Staff or an API key asked to parse a resume again: a new parse, or the one that already
+    /// waits for consent.
+    ResumeParseRequested {
+        document_id: Uuid,
+        parse_id: Uuid,
     },
     /// The daily code send ceiling changed (consent spec §7.13): the old and the new value.
     CodeChannelCeilingChanged {
@@ -1380,7 +1410,9 @@ impl AuditEvent {
             Self::AiDiscardedSuperseded { .. } => AuditAction::AiDiscardedSuperseded,
             Self::AiFailedAfterCall { .. } => AuditAction::AiFailedAfterCall,
             Self::AiAuditChainVerified { .. } => AuditAction::AiAuditChainVerified,
+            Self::ExportStarted { .. } => AuditAction::ExportStarted,
             Self::ExportGenerated { .. } => AuditAction::ExportGenerated,
+            Self::ExportRedelivered { .. } => AuditAction::ExportRedelivered,
             Self::ComplianceExportGenerated { .. } => AuditAction::ComplianceExportGenerated,
             Self::PrivacyRequestCreated { .. } | Self::PrivacyRequestRecorded { .. } => {
                 AuditAction::PrivacyRequestCreated
@@ -1407,6 +1439,7 @@ impl AuditEvent {
             Self::ApplicationResumeDocumentSelected { .. } => {
                 AuditAction::ApplicationResumeDocumentSelected
             }
+            Self::ResumeParseRequested { .. } => AuditAction::ResumeParseRequested,
             Self::InboundEmailReceived { .. } => AuditAction::InboundEmailReceived,
             Self::InboundEmailRefused { .. } => AuditAction::InboundEmailRefused,
             Self::CandidateDocumentReviewed { .. } => AuditAction::CandidateDocumentReviewed,
@@ -1748,10 +1781,21 @@ impl AuditEvent {
             Self::PrivacyNoticeUndelivered { outcome } => json!({ "outcome": outcome.as_str() }),
             Self::PrivacyNoticeReopened { address } => json!({ "address": address.as_str() }),
             Self::PrivacyNoticeRecorded { received_via }
-            | Self::CandidatePhoneEnrolled { received_via }
-            | Self::PortalRecoveryCodeSent { received_via } => {
-                json!({ "received_via": received_via.as_str() })
+            | Self::CandidatePhoneEnrolled {
+                received_via,
+                received_on: None,
+            } => json!({ "received_via": received_via.as_str() }),
+            Self::CandidatePhoneEnrolled {
+                received_via,
+                received_on: Some(received_on),
             }
+            | Self::PortalRecoveryCodeSent {
+                received_via,
+                received_on,
+            } => json!({
+                "received_via": received_via.as_str(),
+                "received_on": received_on.to_string(),
+            }),
             Self::KeyNoticeSent { key, channel } => {
                 json!({ "key": key.as_str(), "channel": channel })
             }
@@ -1853,7 +1897,13 @@ impl AuditEvent {
                 "broken_reason": broken_reason,
                 "first_broken_entry_id": first_broken_entry_id,
             }),
-            Self::ExportGenerated { request_id } => json!({ "request_id": request_id }),
+            Self::ExportStarted {
+                request_id,
+                session_id,
+            } => json!({ "request_id": request_id, "session_id": session_id }),
+            Self::ExportGenerated { request_id } | Self::ExportRedelivered { request_id } => {
+                json!({ "request_id": request_id })
+            }
             Self::ComplianceExportGenerated { pack, from, to } => json!({
                 "pack": pack.as_str(),
                 "from": from.to_string(),
@@ -1911,11 +1961,13 @@ impl AuditEvent {
                 consent_id,
                 notice_version,
                 received_via,
+                received_on,
             } => json!({
                 "purpose": purpose.as_str(),
                 "consent_id": consent_id,
                 "notice_version": notice_version,
                 "received_via": received_via.as_str(),
+                "received_on": received_on.to_string(),
                 "identity_checked": true,
             }),
             Self::ConfirmationEmailCeilingReached => json!({}),
@@ -1930,6 +1982,10 @@ impl AuditEvent {
                 application_id,
                 document_id,
             } => json!({ "application_id": application_id, "document_id": document_id }),
+            Self::ResumeParseRequested {
+                document_id,
+                parse_id,
+            } => json!({ "document_id": document_id, "parse_id": parse_id }),
             Self::InboundEmailReceived {
                 receipt_id,
                 job_id,
@@ -2149,8 +2205,9 @@ mod tests {
                 AuditEvent::PrivacyNoticeUndelivered { outcome: Undelivered::NoAddress },
                 AuditEvent::PrivacyNoticeReopened { address: ContactKey::Email },
                 AuditEvent::PrivacyNoticeRecorded { received_via: ReceivedVia::PhoneCall },
-                AuditEvent::CandidatePhoneEnrolled { received_via: ReceivedVia::InPerson },
-                AuditEvent::PortalRecoveryCodeSent { received_via: ReceivedVia::PhoneCall },
+                AuditEvent::CandidatePhoneEnrolled { received_via: ReceivedVia::InPerson, received_on: None },
+                AuditEvent::CandidatePhoneEnrolled { received_via: ReceivedVia::InPerson, received_on: Some(Date::constant(2026, 3, 2)) },
+                AuditEvent::PortalRecoveryCodeSent { received_via: ReceivedVia::PhoneCall, received_on: Date::constant(2026, 3, 2) },
                 AuditEvent::KeyNoticeSent { key: ContactKey::Phone, channel: "email" },
                 AuditEvent::KeyNoticeUndelivered { key: ContactKey::Email, reason: Undelivered::ChannelUnavailable },
                 AuditEvent::KeyNoticeAmbiguous { key: ContactKey::Email },
@@ -2164,7 +2221,9 @@ mod tests {
                 AuditEvent::BusinessUnitRetentionChanged { previous_days: None, retention_days: Some(version), candidates: u64::from(version) },
                 AuditEvent::PortalLinkSent { link_id: PortalLinkId::new(), reason: LinkReason::SignIn },
                 AuditEvent::PortalSignedIn { portal_session_id: PortalSessionId::new(), link_id: PortalLinkId::new() },
+                AuditEvent::ExportStarted { request_id: Uuid::new_v4(), session_id: Uuid::new_v4() },
                 AuditEvent::ExportGenerated { request_id: Uuid::new_v4() },
+                AuditEvent::ExportRedelivered { request_id: Uuid::new_v4() },
                 AuditEvent::ComplianceExportGenerated {
                     pack,
                     from: Timestamp::UNIX_EPOCH,
@@ -2174,7 +2233,7 @@ mod tests {
                 AuditEvent::PrivacyRequestRecorded { request_id: Uuid::new_v4(), kind: RequestKind::Erasure, received_via: ReceivedVia::Letter },
                 AuditEvent::PrivacyRequestIdentityChecked { request_id: Uuid::new_v4(), via: IdentityConfirmedVia::StaffCheck },
                 AuditEvent::PrivacyRequestResolved { request_id: Uuid::new_v4() },
-                AuditEvent::ConsentWithdrawnByStaff { purpose, consent_id: ConsentId::new(), notice_version: version, received_via: ReceivedVia::InPerson },
+                AuditEvent::ConsentWithdrawnByStaff { purpose, consent_id: ConsentId::new(), notice_version: version, received_via: ReceivedVia::InPerson, received_on: Date::constant(2026, 3, 2) },
                 AuditEvent::CodeChannelCeilingChanged { previous: i64::from(version), ceiling: i64::from(version) },
                 AuditEvent::CodeChannelCeilingRaisedToday { previous: i64::from(version), today_ceiling: i64::from(version) },
                 AuditEvent::ConfirmationEmailCeilingReached,
@@ -2182,12 +2241,14 @@ mod tests {
                 AuditEvent::CandidateDocumentDownloaded { document_id: Uuid::new_v4() },
                 AuditEvent::CandidateDocumentUploaded { document_id: Uuid::new_v4() },
                 AuditEvent::ApplicationResumeDocumentSelected { application_id: Uuid::new_v4(), document_id: Uuid::new_v4() },
+                AuditEvent::ResumeParseRequested { document_id: Uuid::new_v4(), parse_id: Uuid::new_v4() },
             ];
             let allowed = |text: &str| {
                 Uuid::try_parse(text).is_ok()
                     || Purpose::parse(text).is_some()
                     || Pack::parse(text).is_some()
                     || text.parse::<Timestamp>().is_ok()
+                    || text.parse::<Date>().is_ok()
                     || ["full_name", "email", "phone", "country_code", "locale", "sign_in", "privacy_notice", "changed", "email", "no_address", "channel_unavailable", "phone_call", "erasure", "letter", "staff", "staff_check", "in_person", "refine", "fake", "fake-model", "success", crate::career_site::generate::PURPOSE].contains(&text)
             };
             for event in events {

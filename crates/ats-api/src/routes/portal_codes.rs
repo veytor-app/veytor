@@ -270,8 +270,8 @@ pub async fn request_portal_code(
             )])
         })?,
     };
+    let _admission = admit_portal_request(&state).await?;
     let now = state.clock.now();
-    let _admission = admit_portal_request(&state)?;
     // Over the per-IP limit the answer is still the same `202` with a token that names no row
     // (ADR 0010 section 5): a limit never tells the caller apart.
     let over_limit = ats_core::portal::throttle::PortalLinkThrottle::new(state.pool.clone())
@@ -398,7 +398,7 @@ pub async fn verify_portal_code(
     ApiJson(request): ApiJson<PortalCodeVerifyRequest>,
 ) -> Result<Response, ApiError> {
     let trace = trace_id(&request_id).to_owned();
-    let _admission = admit_portal_request(&state)?;
+    let _admission = admit_portal_request(&state).await?;
     // A token of the wrong shape is a token that names no row: the same work and the same answer.
     let token = LinkToken::parse(&request.challenge_token).unwrap_or_else(LinkToken::generate);
     let Some(challenge) = verify::prove(
@@ -481,7 +481,7 @@ pub async fn recover_portal_code(
     ApiJson(request): ApiJson<PortalCodeRecoverRequest>,
 ) -> Result<Response, ApiError> {
     let trace = trace_id(&request_id).to_owned();
-    let _admission = admit_portal_request(&state)?;
+    let _admission = admit_portal_request(&state).await?;
     // A handle of the wrong shape names no row: the same work and the same answer.
     let handle = LinkToken::parse(&request.handle).unwrap_or_else(LinkToken::generate);
     let verified = verify::recover(
@@ -523,7 +523,7 @@ pub async fn select_portal_code_unit(
 ) -> Result<Response, ApiError> {
     let trace = trace_id(&request_id).to_owned();
     let token = LinkToken::parse(&request.selection_token).ok_or(ApiError::InvalidToken)?;
-    let _admission = admit_portal_request(&state)?;
+    let _admission = admit_portal_request(&state).await?;
     let verified = verify::select(
         &state.pool,
         &state.digest_keys,

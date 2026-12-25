@@ -5,7 +5,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use ats_core::ai::{BoxFuture, ImageFailure, ImageFormat, ImageSanitizer};
+use ats_core::ai::{BoxFuture, CredentialResolver, ImageFailure, ImageFormat, ImageSanitizer};
 use ats_core::ai::{
     EmbedStep, EndpointSource, FakeProvider, GatewaySettings, InMemoryUsageStore, LlmError,
     LlmGateway, ManualClock, ProviderConfig, ProviderKind, StaticCredentialResolver,
@@ -19,8 +19,8 @@ use ats_core::fit::read::{self, Reason, Standing};
 use ats_core::ids::{BusinessUnitId, CandidateId, OrganizationId, UserId};
 use ats_core::privacy::ai_audit::{self, AiAuditFilter};
 use ats_core::privacy::consents::ConsentAction;
+use ats_core::privacy::export;
 use ats_core::privacy::registry::{self, CandidateRef};
-use ats_core::privacy::requests::RequestedBy;
 use ats_core::privacy::{ExportAudience, audit::Actor};
 use ats_core::queue::{EvaluateFitInput, ReevaluateFitInput};
 use ats_core::resumes::job::{Extracted, ExtractionFailure, ResumeJobs, TextExtractor};
@@ -37,6 +37,12 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use tokio::sync::Notify;
 use uuid::Uuid;
+
+#[path = "fit_evaluation/explanation.rs"]
+mod explanation;
+
+#[path = "fit_evaluation/ranking_state.rs"]
+mod ranking_state;
 
 /// A criterion name that must never reach the chain.
 const CANARY: &str = "kubernetes canary-7f3a";
@@ -72,7 +78,7 @@ fn gateway(
     pool: &PgPool,
     fake: Arc<FakeProvider>,
     clock: Arc<ManualClock>,
-    resolver: StaticCredentialResolver,
+    resolver: impl CredentialResolver + 'static,
 ) -> LlmGateway {
     let settings = GatewaySettings {
         rate_per_minute: u32::MAX,
@@ -242,6 +248,10 @@ impl Fixture {
             key = self.object_key(id),
         ))
         .await;
+        // As the intake of a document with an address does.
+        if sender.is_some() {
+            self.record_addresses().await;
+        }
         id
     }
 
@@ -409,6 +419,41 @@ async fn an_audit_read_names_a_criterion_until_the_payload_is_erased() {
         names().await,
         [1_u128, 2].map(|id| Uuid::from_u128(id).to_string())
     );
+}
+
+/// One write is one refresh of the candidate's ranking state, inside the job gate that a
+/// settings save waits for.
+#[tokio::test]
+async fn a_stored_score_writes_its_evaluation_once() {
+    let f = fixture().await;
+    sqlx::raw_sql(
+        "CREATE TABLE evaluation_writes (op text NOT NULL);
+         CREATE FUNCTION count_evaluation_write() RETURNS trigger LANGUAGE plpgsql AS
+             $$ BEGIN INSERT INTO evaluation_writes VALUES (TG_OP); RETURN NULL; END $$;
+         CREATE TRIGGER count_evaluation_writes AFTER INSERT OR UPDATE
+             ON application_fit_evaluations
+             FOR EACH ROW EXECUTE FUNCTION count_evaluation_write();",
+    )
+    .execute(&f.pool)
+    .await
+    .unwrap();
+    f.ready(&["Rust"]).await;
+
+    f.evaluate().await;
+    assert_eq!(f.count("evaluation_writes").await, 1);
+
+    // A re-score replaces the row, and names the audit row of the new score.
+    f.criteria(&[("Rust", 50), (CANARY, 50)]).await;
+    f.evaluate().await;
+    assert_eq!(f.count("evaluation_writes").await, 2);
+    assert_eq!(f.count("ai_scoring_audit_logs").await, 2);
+    let linked: bool = f
+        .sql(
+            "SELECT e.ai_audit_entry_id = (SELECT id FROM ai_scoring_audit_logs
+                 ORDER BY chain_seq DESC LIMIT 1) FROM application_fit_evaluations e",
+        )
+        .await;
+    assert!(linked);
 }
 
 #[tokio::test]
@@ -896,19 +941,21 @@ impl Fixture {
                 .expect("stored");
         }
         let mut tx = testing::tenant_tx(&self.pool, self.org).await;
-        let exported = registry::export(
+        let exported = testing::export_document(
             &mut tx,
             &CandidateRef {
                 business_unit_id: self.unit,
                 candidate_id: self.candidate,
                 at: self.now,
             },
-            &ExportAudience::Staff(staff),
-            RequestedBy::Staff,
-            Actor::User(self.owner),
-            registry::ExportFor::NewRequest,
-            None,
+            &export::Caller {
+                audience: &ExportAudience::Staff(staff),
+                actor: Actor::User(self.owner),
+                trace_id: None,
+            },
+            export::ExportFor::NewRequest,
             &registry::ExportContext {
+                white_label_rpo: false,
                 share_grant: None,
                 keys: &testing::digest_keys(),
                 store: Some(&store as &dyn ObjectStore),
@@ -1159,6 +1206,7 @@ impl Fixture {
             self.application,
         ))
         .await;
+        self.record_addresses().await;
     }
 
     async fn evaluation_row(&self) -> String {
@@ -1705,4 +1753,27 @@ mod ranking {
         }
         assert_eq!((scored.len(), unscored.len()), (120, 120));
     }
+}
+
+/// Holds the gate of `job` as a writer does, under the key ADR 0005 §1 defines.
+fn writer_at_the_gate(job: Uuid) -> String {
+    format!(
+        "SELECT pg_advisory_xact_lock(('x' || encode(substr(sha256(
+             convert_to('veytor.job-gate.v1', 'UTF8') || '\\x00'::bytea
+                 || uuid_send('{job}'::uuid)), 1, 8), 'hex'))::bit(64)::bigint)"
+    )
+}
+
+#[tokio::test]
+async fn a_commit_that_times_out_at_the_job_gate_retries_and_sends_nothing_again() {
+    let mut f = fixture().await;
+    f.jobs.lock_timeout = Duration::from_millis(500);
+    f.ready(&["Rust"]).await;
+    let gate = writer_at_the_gate(f.job);
+
+    f.against_a_lock(&gate, async {}, None, f.evaluate()).await;
+
+    assert_eq!(f.skill_requests(), 1);
+    assert_eq!(f.scores().await, 1);
+    assert_eq!(f.outcomes().await, (1, 0, 0));
 }

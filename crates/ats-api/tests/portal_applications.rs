@@ -6,7 +6,10 @@ mod common;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use ats_core::ai::Clock;
+use ats_core::ai::{
+    Clock, CredentialResolver, EndpointSource, GatewaySettings, InMemoryUsageStore, LlmGateway,
+    ProviderConfig, ProviderKind, StaticCredentialResolver,
+};
 use ats_core::country_packs::Purpose;
 use ats_core::fit::{
     Citation, ExplanationDimension, ExplanationEvidence, ExplanationItem, ExplanationOutcome,
@@ -15,6 +18,7 @@ use ats_core::fit::{
 use ats_core::identity::{CodeMessage, RecordingCodeChannel};
 use ats_core::ids::{CandidateId, UserId};
 use ats_core::privacy::consents::ConsentAction;
+use ats_core::secret::Secret;
 use ats_core::testing;
 use ats_core::testing::ai_feature::{append_consent, try_insert_ai_audit_row};
 use axum::Router;
@@ -34,6 +38,28 @@ fn next_peer() -> String {
     static NEXT: AtomicU32 = AtomicU32::new(1);
     let n = NEXT.fetch_add(1, Ordering::SeqCst);
     format!("198.54.{}.{}", (n >> 8) & 255, n & 255)
+}
+
+/// A gateway whose embedding configuration is of `model`.
+fn gateway(app: &AuthApp, model: &str) -> LlmGateway {
+    LlmGateway::new(
+        GatewaySettings::default(),
+        Arc::new(resolver(model)),
+        Arc::new(InMemoryUsageStore::new()),
+        app.clock.clone() as Arc<dyn Clock>,
+    )
+}
+
+fn resolver(model: &str) -> StaticCredentialResolver {
+    StaticCredentialResolver::new(ProviderConfig {
+        provider: ProviderKind::Fake,
+        base_url: None,
+        endpoint_source: EndpointSource::Operator,
+        model: "fake-model".to_owned(),
+        api_key: Secret::default(),
+        embedding_model: Some(model.to_owned()),
+        account_generation: None,
+    })
 }
 
 struct Fixture {
@@ -61,7 +87,8 @@ async fn unexplained() -> Fixture {
     let app = AuthApp::new().await;
     let org = org(&app, "acme").await;
     let channel = Arc::new(RecordingCodeChannel::new());
-    let router = app.router_with_code_channel(channel.clone());
+    let router =
+        app.router_with_code_channel_and_gateway(channel.clone(), gateway(&app, "fake-embed"));
     let created = create_candidate(
         &app,
         &org.owner_token,
@@ -253,9 +280,14 @@ impl Fixture {
             },
         ];
         let mut tx = testing::tenant_tx(&self.app.pool, self.org.id).await;
+        let support = resolver("fake-embed")
+            .embedding_support(&mut tx, false)
+            .await
+            .unwrap();
         let input = current_explanation_input(
             &mut tx,
             &testing::digest_keys(),
+            &support,
             self.org.unit,
             self.application,
         )
@@ -296,6 +328,28 @@ impl Fixture {
         )
         .await;
         token.cookie_value().to_owned()
+    }
+
+    /// Files a human review on the entry and returns the request's ID.
+    async fn file_review(&self, cookie: &str) -> Value {
+        let mut request = portal_request(
+            "POST",
+            "/v1/portal/requests",
+            Some(cookie),
+            Some(&json!({
+                "kind": "human_review",
+                "message": "Please look again.",
+                "ai_audit_entry_id": self.entry,
+            })),
+            &next_peer(),
+        );
+        request.headers_mut().insert(
+            "idempotency-key",
+            Uuid::new_v4().to_string().parse().unwrap(),
+        );
+        let filed = send(&self.router, request).await;
+        assert_eq!(filed.status, 201, "{}", filed.text);
+        filed.json()["id"].clone()
     }
 
     async fn read(&self, cookie: &str) -> TestResponse {
@@ -454,29 +508,32 @@ async fn an_email_link_session_reads_the_explanation_in_plain_language() {
 async fn the_candidates_review_request_is_shown_with_its_status() {
     let f = fixture().await;
     let cookie = f.link().await;
-    let filed = send(&f.router, {
-        let mut request = portal_request(
-            "POST",
-            "/v1/portal/requests",
-            Some(&cookie),
-            Some(&json!({
-                "kind": "human_review",
-                "message": "Please look again.",
-                "ai_audit_entry_id": f.entry,
-            })),
-            &next_peer(),
-        );
-        request.headers_mut().insert(
-            "idempotency-key",
-            Uuid::new_v4().to_string().parse().unwrap(),
-        );
-        request
-    })
-    .await;
-    assert_eq!(filed.status, 201, "{}", filed.text);
+    let filed = f.file_review(&cookie).await;
     let review = &f.list().await["items"][0]["evaluation"]["human_review"];
-    assert_eq!(review["request_id"], filed.json()["id"]);
+    assert_eq!(review["request_id"], filed);
     assert_eq!(review["status"], "open");
+}
+
+/// A staff upload is under no address, so its explanation stays. The request on it is bound to
+/// the key of the session that filed it.
+#[tokio::test]
+async fn a_review_request_filed_under_a_previous_address_is_not_shown() {
+    let f = fixture().await;
+    f.sql("UPDATE candidate_documents SET channel = 'staff_upload', sender_key_digest = NULL")
+        .await;
+    let cookie = f.link().await;
+    let filed = f.file_review(&cookie).await;
+
+    f.correct_email("ana.new@example.com").await;
+    let list = f.list().await;
+    let evaluation = &list["items"][0]["evaluation"];
+    assert!(evaluation.is_object(), "{list}");
+    assert_eq!(evaluation["human_review"], Value::Null, "{list}");
+    assert_eq!(list["status"], "complete", "{list}");
+
+    f.correct_email(EMAIL).await;
+    let review = &f.list().await["items"][0]["evaluation"]["human_review"];
+    assert_eq!(review["request_id"], filed);
 }
 
 #[tokio::test]
@@ -523,6 +580,17 @@ async fn changed_criteria_make_the_explanation_stale() {
              jsonb_set(requirements_json, '{criteria,0,name}', '\"Go\"')",
     )
     .await;
+    assert_not_shown(&f.list().await);
+}
+
+#[tokio::test]
+async fn a_changed_embedding_configuration_makes_the_explanation_stale() {
+    let mut f = fixture().await;
+    assert_ne!(f.list().await["items"][0]["evaluation"], Value::Null);
+    let other = gateway(&f.app, "other-embed");
+    f.router = f
+        .app
+        .router_with_code_channel_and_gateway(f.channel.clone(), other);
     assert_not_shown(&f.list().await);
 }
 
@@ -650,4 +718,46 @@ async fn a_session_of_another_organization_reads_none_of_these_applications() {
     let response = f.read(token.cookie_value()).await;
     assert_eq!(response.status, 200, "{}", response.text);
     assert_eq!(response.json()["items"], json!([]));
+}
+
+/// The job's setting alone shows and hides the stored explanation: it changes nothing stored.
+#[tokio::test]
+async fn the_visibility_setting_hides_and_shows_the_stored_explanation() {
+    let f = fixture().await;
+    let explanations = testing::snapshot(&f.app.pool, "fit_explanations").await;
+    assert!(!explanations.is_empty());
+    let settings = format!(
+        "/v1/business-units/{}/jobs/{}/match-settings",
+        f.org.unit, f.job
+    );
+    let cookie = f.link().await;
+    let mut body = common::call(&f.router, "GET", &settings, &f.org.owner_token, None)
+        .await
+        .json();
+    let body = body.as_object_mut().expect("the settings");
+    body.remove("similarity");
+    body.remove("seniority_levels");
+    body.remove("version");
+
+    for visible in [true, false, true] {
+        body.insert("candidate_explanation_visible".to_owned(), json!(visible));
+        let saved = common::call(
+            &f.router,
+            "PUT",
+            &settings,
+            &f.org.owner_token,
+            Some(Value::Object(body.clone())),
+        )
+        .await;
+        assert_eq!(saved.status, 200, "{}", saved.text);
+        let list = f.read(&cookie).await;
+        assert_eq!(list.status, 200, "{}", list.text);
+        let evaluation = &list.json()["items"][0]["evaluation"];
+        assert_eq!(!evaluation.is_null(), visible, "{}", list.text);
+    }
+
+    assert_eq!(
+        testing::snapshot(&f.app.pool, "fit_explanations").await,
+        explanations
+    );
 }

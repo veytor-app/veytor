@@ -5,6 +5,7 @@ use sqlx::Row;
 use sqlx::postgres::PgRow;
 
 use crate::auth::sso::{OidcConfiguration, client_secret_context};
+use crate::config_version::Version;
 use crate::db::DbError;
 use crate::ids::{OrganizationId, UserId};
 use crate::repo::{from_micros, micros, tenant_sql};
@@ -25,6 +26,31 @@ pub struct StoredConfiguration {
 }
 
 impl StoredConfiguration {
+    /// What a save compares with. The ciphertext is new for every stored secret.
+    pub fn version(&self) -> String {
+        self.allowed_email_domains
+            .iter()
+            .fold(
+                Version::new("veytor.sso-configuration.version")
+                    .value(&self.issuer)
+                    .value(&self.client_id)
+                    .value([u8::from(self.enabled)])
+                    .value(self.client_secret_ciphertext.expose()),
+                Version::value,
+            )
+            .finish()
+    }
+
+    /// Whether saving `configuration` would change nothing: it carries no secret and every
+    /// member equals the stored one.
+    pub fn is_unchanged_by(&self, configuration: &OidcConfiguration) -> bool {
+        configuration.client_secret.is_none()
+            && self.issuer == configuration.issuer
+            && self.client_id == configuration.client_id
+            && self.allowed_email_domains == configuration.allowed_email_domains
+            && self.enabled == configuration.enabled
+    }
+
     /// Decrypts the secret for this organization, for use by the OIDC provider.
     pub fn client_secret(
         &self,

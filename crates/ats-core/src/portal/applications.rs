@@ -8,6 +8,7 @@ use jiff::Timestamp;
 use sqlx::Row;
 use uuid::Uuid;
 
+use crate::ai::EmbeddingSupport;
 use crate::db::DbError;
 use crate::fit::{
     self, Citation, ExplanationDimension, ExplanationEvidence, ExplanationItem,
@@ -17,10 +18,10 @@ use crate::jobs::{Criterion, Requirements};
 use crate::portal::PortalPrincipal;
 use crate::portal::overview::PortalContext;
 use crate::portal::projection::{ReadGrade, project};
-use crate::privacy::registry::CurrentKeys;
+use crate::privacy::registry::{CandidateRef, CurrentKeys};
 use crate::privacy::requests::{RequestKind, RequestStatus};
 use crate::repo::{self, from_micros, privacy_requests, tenant_sql};
-use crate::resumes::privacy::previous_address_explanations;
+use crate::resumes::privacy::{previous_address_explanations, withheld_requests};
 use crate::tenancy::TenantTx;
 
 /// An application of a job that was never approved has no title a candidate may read, and is
@@ -85,6 +86,7 @@ pub struct PortalApplications {
 pub async fn applications(
     tx: &mut TenantTx,
     principal: &PortalPrincipal,
+    support: &EmbeddingSupport,
     now: Timestamp,
 ) -> Result<Option<PortalApplications>, DbError> {
     let Some(context) = PortalContext::load(tx, principal, false).await? else {
@@ -118,19 +120,17 @@ pub async fn applications(
             .bind(now.as_microsecond() as f64)
             .fetch_one(tx.conn())
             .await?;
-    let previous = if consented {
+    let mut previous = HashSet::new();
+    let mut reviews = Vec::new();
+    if consented {
         let current = CurrentKeys::of(
             principal.keys(),
             organization,
             fields.email.as_deref(),
             fields.phone.as_deref(),
         );
-        previous_address_explanations(tx, unit, candidate, &current, now).await?
-    } else {
-        HashSet::new()
-    };
-    let reviews = if consented {
-        privacy_requests::list(
+        previous = previous_address_explanations(tx, unit, candidate, &current, now).await?;
+        reviews = privacy_requests::list(
             tx,
             privacy_requests::Filter {
                 unit: Some(unit),
@@ -140,10 +140,16 @@ pub async fn applications(
             },
             now,
         )
-        .await?
-    } else {
-        Vec::new()
-    };
+        .await?;
+        // Dropped before the latest one is picked, so an older readable request still shows.
+        let reference = CandidateRef {
+            business_unit_id: unit,
+            candidate_id: candidate,
+            at: now,
+        };
+        let hidden = withheld_requests(tx, &reference, &current).await?;
+        reviews.retain(|request| !hidden.contains(&request.id));
+    }
     let rows = sqlx::query(&tenant_sql(APPLICATIONS))
         .bind(organization.as_uuid())
         .bind(unit.as_uuid())
@@ -156,13 +162,14 @@ pub async fn applications(
         let id: Uuid = row.try_get("id")?;
         let mut evaluation = None;
         if consented && row.try_get("candidate_explanation_visible")? {
-            let explanation =
-                match fit::current_explanation_input(tx, principal.keys(), unit, id).await? {
-                    Some(input) => {
-                        fit::current_explanation(tx, unit, id, &input.input_hash, now).await?
-                    }
-                    None => None,
-                };
+            let input =
+                fit::current_explanation_input(tx, principal.keys(), support, unit, id).await?;
+            let explanation = match input {
+                Some(input) => {
+                    fit::current_explanation(tx, unit, id, &input.input_hash, now).await?
+                }
+                None => None,
+            };
             let shown = explanation.and_then(|explanation| {
                 (explanation.status == ExplanationStatus::Succeeded)
                     .then_some(())

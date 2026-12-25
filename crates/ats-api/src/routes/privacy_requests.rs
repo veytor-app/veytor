@@ -5,6 +5,7 @@ use ats_core::email::OutboundEmail;
 use ats_core::ids::{AiAuditEntryId, BusinessUnitId};
 use ats_core::portal::PortalAccess;
 use ats_core::portal::emails::{self, ReviewNotification};
+use ats_core::portal::overview;
 use ats_core::privacy::audit::{Actor, AuditEvent, TraceId};
 use ats_core::privacy::requests::{
     self, Intake, PrivacyRequest, RequestKind, RequestStatus, RequestedBy, Resolution,
@@ -307,6 +308,11 @@ async fn prepare_notification(
     else {
         return Ok(None);
     };
+    // The portal hides a withheld request, so the address the candidate holds now is told
+    // nothing about it.
+    if overview::withheld_from(tx, &state.digest_keys, candidate, id, state.clock.now()).await? {
+        return Ok(None);
+    }
     let organization = repo::organizations::current(tx)
         .await?
         .ok_or(ApiError::NotFound)?;
@@ -366,7 +372,7 @@ fn idempotency_key(headers: &HeaderMap) -> Result<Uuid, ApiError> {
         (status = 201, description = "The new request and its deadline.", body = RequestEntry),
         (status = 401, description = "A valid portal session is required.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "The request must carry the public Origin.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "The evaluation does not belong to this candidate.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "The evaluation does not belong to this candidate, or the request a replay names was filed under an email or phone the candidate no longer holds.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 409, description = "Portal Session Changed: the reference belongs to a different session. Conflict: the `Idempotency-Key` was already used for a different request.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, description = "The request is invalid, or the `Idempotency-Key` header is not a UUID.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 503, description = "Service Unavailable. For `service-unavailable` the candidate's record stayed locked by another change, or too many portal requests are in progress: nothing was done; retry the request with the same `Idempotency-Key`. For `outcome-unknown` the connection was lost while saving: the request may exist. Retry with the same `Idempotency-Key`; it stores the request once and answers `200` with it when the first attempt had committed.", body = ProblemDetails, content_type = "application/problem+json"),
@@ -427,12 +433,16 @@ pub async fn create_portal_request(
             });
         }
         let now = state.clock.now();
+        let withheld = overview::withheld_requests(&mut tx, &ctx.principal, now).await?;
+        if withheld.contains(&stored.id) {
+            return Err(ApiError::NotFound);
+        }
         tx.commit().await.map_err(ApiError::commit_failed)?;
         return Ok((StatusCode::OK, no_store(portal_body(stored, now, phone))).into_response());
     }
     if waits {
-        // One erasure request exists per candidate, and a second export while one waits or is
-        // open adds nothing: the person gets the request that exists.
+        // One erasure request exists per candidate, and a second export adds nothing while one
+        // waits for an identity check or for the organization: the person gets that request.
         let existing = store::list(
             &mut tx,
             store::Filter {
@@ -446,11 +456,12 @@ pub async fn create_portal_request(
         .await?
         .into_iter()
         .find(|request| {
+            // An open export with neither field set is an unfinished download.
             kind == RequestKind::Erasure
-                || matches!(
-                    request.status,
-                    RequestStatus::AwaitingIdentityCheck | RequestStatus::Open
-                )
+                || request.status == RequestStatus::AwaitingIdentityCheck
+                || (request.status == RequestStatus::Open
+                    && (request.intake.received_via.is_some()
+                        || request.intake.identity_confirmed_via.is_some()))
         });
         if let Some(existing) = existing {
             let now = state.clock.now();
@@ -467,7 +478,15 @@ pub async fn create_portal_request(
                 "Only a human review can name an AI evaluation.",
             )]));
         }
-        if !store::evaluation_exists(&mut tx, unit, candidate_id, evaluation).await? {
+        if !store::evaluation_exists(&mut tx, unit, candidate_id, evaluation).await?
+            || overview::under_previous_address(
+                &mut tx,
+                &ctx.principal,
+                state.clock.now(),
+                evaluation.as_uuid(),
+            )
+            .await?
+        {
             return Err(ApiError::NotFound);
         }
     }
@@ -504,6 +523,9 @@ pub async fn create_portal_request(
         completeness: None,
     };
     store::insert_keyed(&mut tx, &request, Some(key)).await?;
+    if !waits {
+        store::bind_proof(&mut tx, unit, id, ctx.principal.session_id).await?;
+    }
     request
         .audit(
             &mut tx,
@@ -565,6 +587,11 @@ pub async fn get_portal_request(
     )
     .await?
     .ok_or(ApiError::NotFound)?;
+    let now = state.clock.now();
+    let withheld = overview::withheld_requests(&mut tx, &ctx.principal, now).await?;
+    if withheld.contains(&request.id) {
+        return Err(ApiError::NotFound);
+    }
     let phone = ctx.principal.proof.is_phone();
     // A phone session never reads the answer, whoever filed the request.
     let response = request.response.take().filter(|_| !phone);

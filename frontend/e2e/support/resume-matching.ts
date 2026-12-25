@@ -4,6 +4,7 @@
 import type { Page } from "@playwright/test";
 
 import type { components } from "../../src/lib/api-types.gen";
+import type { JobMatchSettings } from "../../src/lib/match-ranking";
 
 type Schema = components["schemas"];
 
@@ -126,13 +127,13 @@ export const fitEvaluationFixture: Schema["FitEvaluation"] = {
 
 function problem(status: number, type: string): Response {
   return Response.json(
-    { type: `https://example.test/problems/${type}`, title: type, status },
+    { type: `urn:talvoro:problem:${type}`, title: type, status },
     { status, headers: { "content-type": "application/problem+json" } },
   );
 }
 
 export function resumeMatchingFixture() {
-  let stored: Schema["JobMatchSettings"] = {
+  let stored: JobMatchSettings = {
     ...settings,
     similarity: { floor: 0.3, ceiling: 0.85 },
     seniority_levels: [
@@ -143,6 +144,7 @@ export function resumeMatchingFixture() {
       { level: "lead", min_years: 8 },
     ],
     candidate_explanation_visible: false,
+    version: 1,
   };
 
   return async (request: Request): Promise<Response> => {
@@ -170,7 +172,8 @@ export function resumeMatchingFixture() {
       case `GET ${jobPath}/match-settings`:
         return Response.json(stored);
       case `PUT ${jobPath}/match-settings`: {
-        const update: Schema["MatchSettings"] = await request.json();
+        const { expected_version, ...update }: Schema["MatchSettings"] & { expected_version?: number } =
+          await request.json();
         const { overall_skill, recent_skill, seniority } = update.weights;
         if (overall_skill + recent_skill + seniority !== 100) {
           return problem(422, "validation-failed");
@@ -178,7 +181,14 @@ export function resumeMatchingFixture() {
         // Left out or null, the visibility stays, as on the server.
         const candidate_explanation_visible =
           update.candidate_explanation_visible ?? stored.candidate_explanation_visible;
-        stored = { ...stored, ...update, candidate_explanation_visible };
+        const moved =
+          JSON.stringify([stored.weights, stored.recency_window_months, stored.seniority_level]) !==
+          JSON.stringify([update.weights, update.recency_window_months, update.seniority_level]);
+        if (moved && expected_version !== undefined && expected_version !== stored.version) {
+          return problem(409, "match-settings-changed");
+        }
+        const version = stored.version + (moved ? 1 : 0);
+        stored = { ...stored, ...update, candidate_explanation_visible, version };
         return Response.json(stored);
       }
       case `GET ${unitPath}/applications/${ids.application}/fit`:
@@ -219,4 +229,5 @@ export async function useResumeMatchingFixture(page: Page) {
       });
     },
   );
+  return fetchFixture;
 }

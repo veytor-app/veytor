@@ -14,8 +14,9 @@
  */
 import { onlineManager, type QueryClient, queryOptions } from "@tanstack/react-query";
 
-import { type ApiClient, type ApiError, apiClient, INVALID_RESPONSE_TYPE, isApiError } from "./api-client";
+import { type ApiClient, type ApiError, apiClient, isApiError, isWriteOutcomeUnknown } from "./api-client";
 import type { components } from "./api-types.gen";
+import { backgroundHeaders, liveReads } from "./background-reads";
 import { serverFieldErrors } from "./server-errors";
 import { bindToIdentity } from "./session";
 
@@ -109,10 +110,12 @@ export function candidateQueryOptions(businessUnitId: string, candidateId: strin
   return queryOptions({
     queryKey: [...CANDIDATES_QUERY_KEY, businessUnitId, "candidate", candidateId],
     ...ALWAYS_STALE,
-    queryFn: ({ signal }) =>
+    ...liveReads,
+    queryFn: (context) =>
       client.GET("/v1/business-units/{business_unit_id}/candidates/{candidate_id}", {
         params: { path: { business_unit_id: businessUnitId, candidate_id: candidateId } },
-        signal,
+        signal: context.signal,
+        ...backgroundHeaders(context),
       }),
   });
 }
@@ -166,15 +169,7 @@ export async function recordPrivacyNotice(
   );
 }
 
-/** A lost or unreadable response may mean the server already committed the write. */
-export function isCandidateWriteOutcomeUnknown(error: unknown): boolean {
-  return (
-    isApiError(error) &&
-    (error.type === INVALID_RESPONSE_TYPE ||
-      error.status === 0 ||
-      (error.status >= 500 && error.type !== "urn:talvoro:problem:service-unavailable"))
-  );
-}
+export const isCandidateWriteOutcomeUnknown = isWriteOutcomeUnknown;
 
 /** The newest write that took over each candidate's detail query. */
 const detailOwners = new WeakMap<object, symbol>();
@@ -255,10 +250,12 @@ export function unitPrivacyRequestsQueryOptions(businessUnitId: string, client: 
   return queryOptions({
     queryKey: [...PRIVACY_REQUESTS_QUERY_KEY, "unit", businessUnitId],
     ...ALWAYS_STALE,
-    queryFn: ({ signal }) =>
+    ...liveReads,
+    queryFn: (context) =>
       client.GET("/v1/business-units/{business_unit_id}/privacy-requests", {
         params: { path: { business_unit_id: businessUnitId } },
-        signal,
+        signal: context.signal,
+        ...backgroundHeaders(context),
       }),
   });
 }
@@ -281,7 +278,8 @@ export function candidateAiAuditQueryOptions(
   return queryOptions({
     queryKey: [...AI_AUDIT_QUERY_KEY, businessUnitId, candidateId],
     ...ALWAYS_STALE,
-    queryFn: async ({ signal }) => ({
+    ...liveReads,
+    queryFn: async (context) => ({
       items: await allPages((cursor) =>
         client.GET("/v1/ai-audit-logs", {
           params: {
@@ -292,7 +290,8 @@ export function candidateAiAuditQueryOptions(
               ...(cursor ? { cursor } : {}),
             },
           },
-          signal,
+          signal: context.signal,
+          ...backgroundHeaders(context),
         }),
       ),
     }),
@@ -323,7 +322,7 @@ export async function resolveReview(
   return resolved;
 }
 
-const CANDIDATE_FIELDS = ["full_name", ...CANDIDATE_KEYS, "phone_country_code", "locale"] as const;
+const CANDIDATE_FIELDS = ["full_name", ...CANDIDATE_KEYS, "phone_country_code", "postal_code", "locale"] as const;
 export type CandidateField = (typeof CANDIDATE_FIELDS)[number];
 
 export function candidateFieldErrors(error: ApiError) {

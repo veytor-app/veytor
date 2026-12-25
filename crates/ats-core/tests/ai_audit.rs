@@ -1393,23 +1393,36 @@ async fn ai_audit_queries_filter_on_the_organization_the_unit_and_the_candidate(
         .is_empty()
     );
     assert!(
-        repo::ai_audit::for_candidate(&mut tx, globex_unit, globex_candidate)
+        repo::ai_audit::for_candidate(&mut tx, globex_unit, globex_candidate, None, 100)
             .await
             .unwrap()
             .is_empty()
     );
     assert!(
-        repo::ai_audit::for_candidate(&mut tx, second_unit, w.candidate)
+        repo::ai_audit::for_candidate(&mut tx, second_unit, w.candidate, None, 100)
             .await
             .unwrap()
             .is_empty()
     );
     assert_eq!(
-        repo::ai_audit::for_candidate(&mut tx, w.unit, w.candidate)
+        repo::ai_audit::for_candidate(&mut tx, w.unit, w.candidate, None, 100)
             .await
             .unwrap()
             .len(),
         1
+    );
+    // A later page, after a key.
+    assert!(
+        repo::ai_audit::for_candidate(
+            &mut tx,
+            globex_unit,
+            globex_candidate,
+            Some((0, uuid::Uuid::nil())),
+            100
+        )
+        .await
+        .unwrap()
+        .is_empty()
     );
     assert!(
         repo::ai_audit::digest_and_salt(&mut tx, foreign)

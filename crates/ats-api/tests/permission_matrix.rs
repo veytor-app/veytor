@@ -866,6 +866,7 @@ fn requirement(
             None,
         ),
         ("get", "/v1/portal/me") => (Nothing, "GET", "/v1/portal/me", None),
+        ("get", "/v1/portal/ai-evaluations") => (Nothing, "GET", "/v1/portal/ai-evaluations", None),
         ("get", "/v1/portal/applications") => (Nothing, "GET", "/v1/portal/applications", None),
         ("put", "/v1/portal/consents/{purpose}") => (
             Nothing,

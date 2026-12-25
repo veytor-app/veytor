@@ -1,27 +1,35 @@
 //! The versioned candidate export (consent and privacy spec §7.5).
 
 use ats_core::auth::permissions::OrgPermission;
-use ats_core::ids::CandidateId;
+use ats_core::extensions::license::{EnterpriseFeature, EnterpriseModule};
+use ats_core::ids::{CandidateId, OrganizationId};
 use ats_core::offers;
 use ats_core::portal::PortalAccess;
 use ats_core::privacy::ExportAudience;
 use ats_core::privacy::audit::{Actor, TraceId};
-use ats_core::privacy::registry::{self, CandidateRef, ExportContext, ExportFor, PrivacyError};
-use ats_core::privacy::requests::RequestedBy;
+use ats_core::privacy::export::{self, Caller, Export, ExportError, ExportFor};
+use ats_core::privacy::registry::{CandidateRef, ExportContext, PrivacyError};
 use ats_core::repo;
-use ats_core::storage::ConfiguredStore;
+use ats_core::storage::{ConfiguredStore, ObjectStore};
+use ats_core::tenancy::TenantTx;
+use axum::Extension;
+use axum::body::{Body, Bytes};
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
-use axum::http::header::{CACHE_CONTROL, CONTENT_DISPOSITION};
-use axum::response::IntoResponse;
-use axum::{Extension, Json};
+use axum::http::header::{CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE};
+use axum::response::{IntoResponse, Response};
+use futures_util::stream::{self, StreamExt as _};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
+use std::error::Error;
+use tokio::sync::{AcquireError, OwnedSemaphorePermit};
+
 use utoipa::ToSchema;
 
 use crate::app::AppState;
+use crate::auth::AuthContext;
 use crate::auth::csrf::cross_site_read;
-use crate::auth::portal::PortalSession;
+use crate::auth::portal::{PortalContext, PortalSession};
 use crate::auth::scope::BusinessUnitScope;
 use crate::error::{ApiError, FieldError, ProblemDetails};
 use crate::request_id::RequestId;
@@ -243,7 +251,7 @@ pub struct ExportAnswer {
 #[derive(Clone, Deserialize, Serialize, ToSchema)]
 pub struct ExportOmission {
     /// `application_submissions`, `candidate_documents`, `resume_parses`,
-    /// `application_fit_evaluations` or `ai_audit_entries`.
+    /// `application_fit_evaluations`, `ai_audit_entries` or `privacy_requests`.
     pub section: String,
     pub count: u64,
     /// `confirmed_under_previous_address`.
@@ -396,20 +404,206 @@ pub struct ExportFile {
     pub submission_confirmed_at: Option<String>,
 }
 
-pub(crate) fn attachment(document: Value) -> impl IntoResponse {
-    (
+/// Who the later transactions of a streamed export run as.
+pub(crate) enum ExportSessionContext {
+    Portal(Box<PortalContext>),
+    Staff(Box<AuthContext>),
+}
+
+/// What a streamed export keeps between its transactions.
+pub(crate) struct ExportStream {
+    pub(crate) state: AppState,
+    pub(crate) session: ExportSessionContext,
+    pub(crate) audience: ExportAudience,
+    pub(crate) actor: Actor,
+    pub(crate) trace_id: Option<TraceId>,
+    pub(crate) export: Export,
+}
+
+impl ExportStream {
+    fn organization_id(&self) -> OrganizationId {
+        match &self.session {
+            ExportSessionContext::Portal(ctx) => ctx.principal.organization_id(),
+            ExportSessionContext::Staff(ctx) => ctx.organization_id,
+        }
+    }
+}
+
+/// Where the body is.
+enum Step {
+    Page {
+        after: i64,
+        omitted: u64,
+        first: bool,
+    },
+    Done,
+}
+
+impl ExportStream {
+    /// The portal's share of the pool for one transaction, waited for: the download has begun.
+    async fn admission(&self) -> Result<Option<OwnedSemaphorePermit>, AcquireError> {
+        match &self.session {
+            ExportSessionContext::Portal(_) => self
+                .state
+                .portal_admission
+                .clone()
+                .acquire_owned()
+                .await
+                .map(Some),
+            ExportSessionContext::Staff(_) => Ok(None),
+        }
+    }
+
+    /// A transaction that holds the candidate's row, the first lock of every later step.
+    async fn locked_tx(&self) -> Result<TenantTx, ApiError> {
+        match &self.session {
+            ExportSessionContext::Portal(ctx) => ctx.tenant_tx(PortalAccess::Read).await,
+            ExportSessionContext::Staff(ctx) => {
+                let mut tx = ctx.guarded_tx(self.state.lock_timeout).await?;
+                let reference = self.export.reference();
+                repo::ai_audit::lock_candidate(
+                    &mut tx,
+                    reference.business_unit_id,
+                    reference.candidate_id,
+                )
+                .await?
+                .filter(|locked| !locked.anonymized)
+                .ok_or(ApiError::NotFound)?;
+                Ok(tx)
+            }
+        }
+    }
+
+    /// The next part of the document. Its transaction has committed before any byte of it is
+    /// returned.
+    async fn part(&self, step: Step) -> Result<(Vec<u8>, Step), Box<dyn Error + Send + Sync>> {
+        let Step::Page {
+            after,
+            omitted,
+            first,
+        } = step
+        else {
+            return Ok((Vec::new(), Step::Done));
+        };
+        let storage = self.state.storage.as_ref().map(ConfiguredStore::store);
+        let context = export_context(&self.state, storage.as_deref(), self.organization_id());
+        let admission = self.admission().await?;
+        let mut tx = self.locked_tx().await?;
+        let page = export::page(&mut tx, &self.export, &self.audience, after, &context).await?;
+        tx.commit().await?;
+        drop(admission);
+        let mut bytes = Vec::new();
+        let mut first = first;
+        for evaluation in &page.evaluations {
+            if !first {
+                bytes.push(b',');
+            }
+            first = false;
+            serde_json::to_writer(&mut bytes, evaluation)?;
+        }
+        let omitted = omitted + page.omitted;
+        if let Some(after) = page.next_after {
+            let next = Step::Page {
+                after,
+                omitted,
+                first,
+            };
+            return Ok((bytes, next));
+        }
+        let _admission = self.admission().await?;
+        let mut tx = self.locked_tx().await?;
+        let caller = Caller {
+            audience: &self.audience,
+            actor: self.actor,
+            trace_id: self.trace_id.clone(),
+        };
+        let closing = export::finish(&mut tx, &self.export, &caller, omitted, &context).await?;
+        tx.commit().await?;
+        // The array ends, and the closing members replace the opening brace of their object.
+        bytes.extend_from_slice(b"],");
+        bytes.extend_from_slice(&serde_json::to_vec(&closing)?[1..]);
+        Ok((bytes, Step::Done))
+    }
+}
+
+/// The attachment: the sections of the first transaction, then the history page by page. A
+/// check that fails on the way ends the body there, so the document stays unclosed.
+pub(crate) fn attachment(
+    mut stream: ExportStream,
+    sections: Map<String, Value>,
+) -> Result<Response, ApiError> {
+    if let ExportSessionContext::Portal(ctx) = &mut stream.session {
+        ctx.release_admission();
+    }
+    let mut opening = serde_json::to_vec(&sections).map_err(ApiError::internal)?;
+    // The sections are never empty, so the history follows them after a comma.
+    opening.pop();
+    opening.extend_from_slice(b",\"ai_evaluations\":[");
+    let first = Step::Page {
+        after: 0,
+        omitted: 0,
+        first: true,
+    };
+    let rest = stream::try_unfold((stream, first), async |(stream, step)| {
+        if matches!(step, Step::Done) {
+            return Ok(None);
+        }
+        match stream.part(step).await {
+            Ok((bytes, next)) => Ok(Some((Bytes::from(bytes), (stream, next)))),
+            Err(error) => {
+                // The error names no candidate data: a database or a refused check.
+                tracing::warn!(
+                    event = "privacy.export.interrupted",
+                    organization_id = %stream.organization_id(),
+                    %error,
+                    "a candidate export stopped before its end"
+                );
+                Err(std::io::Error::other("the export was interrupted"))
+            }
+        }
+    });
+    let body = Body::from_stream(
+        stream::once(std::future::ready(Ok::<_, std::io::Error>(Bytes::from(
+            opening,
+        ))))
+        .chain(rest),
+    );
+    Ok((
         [
+            (CONTENT_TYPE, "application/json"),
             (CACHE_CONTROL, "private, no-store"),
             (
                 CONTENT_DISPOSITION,
                 "attachment; filename=\"veytor-candidate-export.json\"",
             ),
         ],
-        Json(document),
+        body,
     )
+        .into_response())
+}
+
+pub(crate) fn export_context<'a>(
+    state: &'a AppState,
+    store: Option<&'a dyn ObjectStore>,
+    organization: OrganizationId,
+) -> ExportContext<'a> {
+    ExportContext {
+        keys: &state.digest_keys,
+        store,
+        clock: state.clock.as_ref(),
+        // Decides what a staff membership still gives.
+        white_label_rpo: state
+            .license_status(organization)
+            .allows(EnterpriseFeature::Module(EnterpriseModule::WhiteLabelRpo)),
+        // Only the staff export's first transaction names a share.
+        share_grant: None,
+    }
 }
 
 /// Download the signed-in candidate's own data as JSON.
+///
+/// The document is streamed: when the session ends or the candidate is erased on the way, the
+/// body stops unclosed and is not valid JSON. A repeat in the same session is the same request.
 #[utoipa::path(
     get,
     path = "/v1/portal/export",
@@ -431,7 +625,7 @@ pub async fn portal_export(
     request_id: Option<Extension<RequestId>>,
     headers: HeaderMap,
     session: PortalSession,
-) -> Result<impl IntoResponse, ApiError> {
+) -> Result<Response, ApiError> {
     let ctx = session.admit(&state).await?;
     // The export writes a register row and an audit row, and the portal cookie reaches a
     // top-level cross-site `GET` (`SameSite=Lax`), so refuse one before anything is written.
@@ -445,39 +639,54 @@ pub async fn portal_export(
             .get("Talvoro-Portal-Session-Reference")
             .and_then(|value| value.to_str().ok()),
     )?;
-    let document = registry::export(
+    let actor = Actor::Candidate(ctx.principal.candidate_id);
+    let audience = ExportAudience::Candidate(ctx.principal.clone());
+    let trace_id = TraceId::parse(trace_id(&request_id));
+    let storage = state.storage.as_ref().map(ConfiguredStore::store);
+    let (export, sections) = export::begin(
         &mut tx,
         &CandidateRef {
             business_unit_id: ctx.principal.business_unit_id,
             candidate_id: ctx.principal.candidate_id,
             at: state.clock.now(),
         },
-        &ExportAudience::Candidate(ctx.principal.clone()),
-        RequestedBy::Candidate,
-        Actor::Candidate(ctx.principal.candidate_id),
-        ExportFor::NewRequest,
-        TraceId::parse(trace_id(&request_id)),
-        &ExportContext {
-            keys: &state.digest_keys,
-            store: state
-                .storage
-                .as_ref()
-                .map(ConfiguredStore::store)
-                .as_deref(),
-            clock: state.clock.as_ref(),
-            share_grant: None,
+        &Caller {
+            audience: &audience,
+            actor,
+            trace_id: trace_id.clone(),
         },
+        ExportFor::NewRequest,
+        &export_context(&state, storage.as_deref(), ctx.principal.organization_id()),
     )
     .await
-    .map_err(|error| match error {
-        PrivacyError::NotFound | PrivacyError::Anonymized => ApiError::Unauthenticated,
-        PrivacyError::IdentityCheckPending => ApiError::Conflict {
+    .map_err(portal_export_error)?;
+    tx.commit().await?;
+    attachment(
+        ExportStream {
+            state,
+            session: ExportSessionContext::Portal(Box::new(ctx)),
+            audience,
+            actor,
+            trace_id,
+            export,
+        },
+        sections,
+    )
+}
+
+pub(crate) fn portal_export_error(error: ExportError) -> ApiError {
+    match error {
+        ExportError::Privacy(PrivacyError::NotFound | PrivacyError::Anonymized)
+        | ExportError::SessionEnded
+        | ExportError::Forbidden => ApiError::Unauthenticated,
+        ExportError::Privacy(PrivacyError::IdentityCheckPending) => ApiError::Conflict {
             detail: "The request waits for an identity check.",
         },
-        PrivacyError::Database(error) => error.into(),
-    })?;
-    tx.commit().await?;
-    Ok(attachment(document))
+        ExportError::NotOpen => ApiError::Conflict {
+            detail: "The request is not an open export.",
+        },
+        ExportError::Privacy(PrivacyError::Database(error)) => error.into(),
+    }
 }
 
 /// Names the open export request this export completes, and the share whose holder staff
@@ -524,7 +733,7 @@ pub async fn staff_export(
     scope: BusinessUnitScope,
     Path((_, raw_id)): Path<(String, String)>,
     body: Option<crate::error::ApiJson<StaffExportRequest>>,
-) -> Result<impl IntoResponse, ApiError> {
+) -> Result<Response, ApiError> {
     let candidate_id = CandidateId::from_uuid(path_id(&raw_id)?);
     let unit = scope.business_unit.id;
     let (request, share_grant) = body.map_or((None, None), |body| {
@@ -535,9 +744,23 @@ pub async fn staff_export(
     repo::candidates::get(&mut tx, unit, candidate_id)
         .await?
         .ok_or(ApiError::NotFound)?;
+    tx.commit().await?;
     scope.ctx.require(OrgPermission::PrivacyManage)?;
     // `privacy.manage` is users-only, so a key never reaches this line.
     let user_id = scope.ctx.user_id().ok_or(ApiError::Forbidden)?;
+    let audience = ExportAudience::Staff(
+        scope
+            .ctx
+            .staff_principal()
+            .ok_or(ApiError::Forbidden)?
+            .clone(),
+    );
+    let actor = Actor::User(user_id);
+    let trace_id = TraceId::parse(trace_id(&request_id));
+    let organization = scope.ctx.organization_id;
+    let storage = state.storage.as_ref().map(ConfiguredStore::store);
+    // Read committed, so the checks see what committed while the locks were waited for.
+    let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
     if let Some(grant) = share_grant {
         // Under the export's candidate lock, so the contact cannot change in between.
         let candidate = repo::candidates::get_for_update(&mut tx, unit, candidate_id)
@@ -555,44 +778,48 @@ pub async fn staff_export(
             )]));
         }
     }
-    let document = registry::export(
+    let (export, sections) = export::begin(
         &mut tx,
         &CandidateRef {
             business_unit_id: unit,
             candidate_id,
             at: state.clock.now(),
         },
-        &ExportAudience::Staff(
-            scope
-                .ctx
-                .staff_principal()
-                .ok_or(ApiError::Forbidden)?
-                .clone(),
-        ),
-        RequestedBy::Staff,
-        Actor::User(user_id),
+        &Caller {
+            audience: &audience,
+            actor,
+            trace_id: trace_id.clone(),
+        },
         target,
-        TraceId::parse(trace_id(&request_id)),
         &ExportContext {
-            keys: &state.digest_keys,
-            store: state
-                .storage
-                .as_ref()
-                .map(ConfiguredStore::store)
-                .as_deref(),
-            clock: state.clock.as_ref(),
             share_grant,
+            ..export_context(&state, storage.as_deref(), organization)
         },
     )
     .await
     .map_err(|error| match error {
-        PrivacyError::NotFound => ApiError::NotFound,
-        PrivacyError::Anonymized => ApiError::CandidateAnonymized,
-        PrivacyError::IdentityCheckPending => ApiError::Conflict {
+        ExportError::Privacy(PrivacyError::NotFound) => ApiError::NotFound,
+        ExportError::Privacy(PrivacyError::Anonymized) => ApiError::CandidateAnonymized,
+        ExportError::Privacy(PrivacyError::IdentityCheckPending) => ApiError::Conflict {
             detail: "The request waits for an identity check.",
         },
-        PrivacyError::Database(error) => error.into(),
+        ExportError::NotOpen => ApiError::Conflict {
+            detail: "The request is not an open export.",
+        },
+        ExportError::SessionEnded => ApiError::Unauthenticated,
+        ExportError::Forbidden => ApiError::Forbidden,
+        ExportError::Privacy(PrivacyError::Database(error)) => error.into(),
     })?;
     tx.commit().await?;
-    Ok(attachment(document))
+    attachment(
+        ExportStream {
+            state,
+            session: ExportSessionContext::Staff(Box::new(scope.ctx)),
+            audience,
+            actor,
+            trace_id,
+            export,
+        },
+        sections,
+    )
 }

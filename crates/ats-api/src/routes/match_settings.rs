@@ -3,7 +3,9 @@
 use std::time::Duration;
 
 use ats_core::ai::EmbeddingSupport;
+use ats_core::ai::LlmError;
 use ats_core::auth::permissions::UnitPermission;
+use ats_core::calibration::rescore;
 use ats_core::db::DbError;
 use ats_core::extensions::pii::PiiField;
 use ats_core::fit::ranking::{
@@ -28,8 +30,9 @@ use crate::error::{ApiError, ApiJson, FieldError, ProblemDetails};
 use crate::pipeline_contract::PipelineCandidate;
 use crate::request_id::RequestId;
 use crate::resume_matching_contract::{
-    FitReason, JobMatchSettings, JobRanking, MatchSettings as MatchSettingsBody, MatchWeightsBody,
-    RankedApplication, SeniorityLevelYears, SimilarityBounds, UnscoredApplication,
+    FitReason, JobMatchSettings, JobRanking, MatchSettings as MatchSettingsBody,
+    MatchSettingsUpdate, MatchWeightsBody, RankedApplication, SeniorityLevelYears,
+    SimilarityBounds, UnscoredApplication,
 };
 use crate::routes::auth::trace_id;
 use crate::routes::fit;
@@ -81,6 +84,7 @@ fn audited(settings: MatchSettings, visible: bool) -> Result<serde_json::Value, 
 fn settings_body(
     stored: MatchSettings,
     candidate_explanation_visible: bool,
+    version: i32,
 ) -> Result<JobMatchSettings, ApiError> {
     Ok(JobMatchSettings {
         weights: weights_body(stored.weights),
@@ -100,6 +104,7 @@ fn settings_body(
             })
             .collect::<Result<_, ApiError>>()?,
         candidate_explanation_visible,
+        version,
     })
 }
 
@@ -130,7 +135,7 @@ pub async fn get_match_settings(
     let id = job_id(&raw_id)?;
     let unit = scope.business_unit.id;
     let mut tx = scope.ctx.tenant_tx().await?;
-    let stored = settings::stored(&mut tx, unit, id)
+    let (stored, version) = settings::stored_versioned(&mut tx, unit, id)
         .await?
         .ok_or(ApiError::NotFound)?;
     let visible = settings::candidate_visible(&mut tx, unit, id)
@@ -138,20 +143,21 @@ pub async fn get_match_settings(
         .ok_or(ApiError::NotFound)?;
     scope.ctx.require_in(unit, UnitPermission::JobsRead)?;
     tx.commit().await?;
-    Ok(Json(settings_body(stored, visible)?))
+    Ok(Json(settings_body(stored, visible, version)?))
 }
 
 #[utoipa::path(
     put, path = "/v1/business-units/{business_unit_id}/jobs/{job_id}/match-settings", tag = "jobs",
     operation_id = "updateMatchSettings",
-    description = "Replace the job's match settings. A change to the scoring settings scores its applications again; candidate_explanation_visible alone does not, and stays as stored when left out. Requires jobs.manage.",
+    description = "Replace the job's match settings. A change to the scoring settings scores its applications again, and is refused when expected_version is no longer the stored version; candidate_explanation_visible alone does not, and stays as stored when left out. Requires jobs.manage.",
     params(("business_unit_id" = String, Path, format = "uuid"), ("job_id" = String, Path, format = "uuid")),
-    request_body = MatchSettingsBody,
+    request_body = MatchSettingsUpdate,
     responses(
         (status = 200, description = "Success.", body = JobMatchSettings),
         (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "Not found.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "`match-settings-changed`. Nothing was stored.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, description = "Validation failed.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 503, description = "Retryable: service unavailable.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
@@ -161,7 +167,7 @@ pub async fn update_match_settings(
     request_id: Option<Extension<RequestId>>,
     scope: BusinessUnitScope,
     Path((_, raw_id)): Path<(String, String)>,
-    ApiJson(request): ApiJson<MatchSettingsBody>,
+    ApiJson(request): ApiJson<MatchSettingsUpdate>,
 ) -> Result<Json<JobMatchSettings>, ApiError> {
     let id = job_id(&raw_id)?;
     let unit = scope.business_unit.id;
@@ -179,7 +185,13 @@ pub async fn update_match_settings(
         seniority_level: request.seniority_level.map(wire).transpose()?,
     };
     new.validate().map_err(refused)?;
-    let queue = fit::reevaluation_queue(&state, &scope, id).await?;
+    if request.expected_version.is_some_and(|version| version < 1) {
+        return Err(ApiError::Validation(vec![FieldError::new(
+            "/expected_version",
+            "Send the version you read, which is at least one.",
+        )]));
+    }
+    let queue = state.resume_queue().await?;
 
     let ctx = &scope.ctx;
     let caller = match ctx.session() {
@@ -202,7 +214,7 @@ pub async fn update_match_settings(
         .await
         .map_err(|e| failed(e.into()))?;
     // Every change to a job's data locks the job's row first (ADR 0005 §1).
-    repo::jobs::get_for_update(&mut tx, unit, id)
+    repo::jobs::get_for_no_key_update(&mut tx, unit, id)
         .await?
         .ok_or(ApiError::NotFound)?;
     let checked = guard::recheck(&mut tx, caller, state.clock.as_ref())
@@ -213,16 +225,24 @@ pub async fn update_match_settings(
     checked
         .permissions
         .require_in(unit, UnitPermission::JobsManage)?;
-    let old = settings::stored(&mut tx, unit, id)
+    let (old, mut version) = settings::stored_versioned(&mut tx, unit, id)
         .await?
         .ok_or(ApiError::NotFound)?;
+    // A save that changes nothing is never stale: a resend after a lost answer succeeds.
+    if old != new
+        && request
+            .expected_version
+            .is_some_and(|expected| expected != version)
+    {
+        return Err(ApiError::MatchSettingsChanged);
+    }
     let was_visible = settings::candidate_visible(&mut tx, unit, id)
         .await?
         .ok_or(ApiError::NotFound)?;
     let visible = request.candidate_explanation_visible.unwrap_or(was_visible);
     if old != new {
-        settings::save(&mut tx, unit, id, &new).await?;
-        fit::reevaluate(queue, &mut tx, unit, id).await?;
+        version = settings::save(&mut tx, unit, id, &new).await?;
+        rescore::start_settings_run(queue, &mut tx, unit, id, version, checked.now).await?;
     }
     if visible != was_visible {
         settings::set_candidate_visible(&mut tx, unit, id, visible).await?;
@@ -246,7 +266,7 @@ pub async fn update_match_settings(
         .await?;
     }
     tx.commit().await?;
-    Ok(Json(settings_body(new, visible)?))
+    Ok(Json(settings_body(new, visible, version)?))
 }
 
 #[derive(Deserialize)]
@@ -345,7 +365,10 @@ pub async fn get_job_ranking(
         Some(gateway) => gateway
             .embedding_support(&mut tx, false)
             .await
-            .map_err(|error| ApiError::Internal(Box::new(error)))?,
+            .map_err(|error| match error {
+                LlmError::Storage(error) => ranking_error(error),
+                error => ApiError::Internal(Box::new(error)),
+            })?,
         None => EmbeddingSupport::NotConfigured,
     };
     let ranked = ranking::ranking(
