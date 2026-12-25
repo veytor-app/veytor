@@ -170,6 +170,18 @@ fn readable_unit(own: &Tenant, caller: &User) -> Option<ats_core::ids::BusinessU
     }
 }
 
+/// Whether some unit of the caller's organization lets the caller read the dashboards: an
+/// archived one counts only with `business_units.manage`, whose holders read every unit.
+fn reads_analytics(own: &Tenant, caller: &User) -> bool {
+    use ats_core::auth::permissions::{OrgPermission, Permissions, UnitPermission};
+
+    let permissions = Permissions::for_user(caller.role, &caller.memberships);
+    let manages = permissions.has(OrgPermission::BusinessUnitsManage);
+    own.units.iter().any(|unit| {
+        (manages || !unit.archived) && permissions.has_in(unit.id, UnitPermission::AnalyticsRead)
+    })
+}
+
 /// The webhook rows of one organization, with IDs derived from its own so that a plan can name
 /// them: the endpoint the operations act on, the one a deletion removes, and a finished delivery
 /// of the first one.
@@ -472,6 +484,21 @@ fn pipeline_plans(
             format!("/applications/{application}"),
             None,
             UnitPermission::ApplicationsRead,
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/applications/{application_id}/fit") => (
+            "GET",
+            format!("/applications/{application}/fit"),
+            None,
+            UnitPermission::ApplicationsRead,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/fit/evaluate",
+        ) => (
+            "POST",
+            format!("/applications/{application}/fit/evaluate"),
+            None,
+            UnitPermission::ApplicationsManage,
         ),
         ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/referral-links") => (
             "POST",
@@ -1624,6 +1651,19 @@ fn plans(
         ("get", "/v1/offers/current") => {
             vec![Plan::own("GET", "/v1/offers/current", None)]
         }
+        ("post", "/v1/offers/current/accept") => vec![Plan::own(
+            "POST",
+            "/v1/offers/current/accept",
+            Some(json!({
+                "signature_name": "Nobody", "letter_sha256": "x", "disclosure_version": 1,
+                "disclosure_sha256": "x", "agree_to_electronic_signature": true,
+            })),
+        )],
+        ("post", "/v1/offers/current/decline") => vec![Plan::own(
+            "POST",
+            "/v1/offers/current/decline",
+            Some(json!({ "reason": "other" })),
+        )],
         // A staff session is not a portal session: `401`, whatever the IDs.
         ("get", "/v1/portal/me") => vec![Plan::own("GET", "/v1/portal/me", None)],
         ("put", "/v1/portal/consents/{purpose}") => vec![Plan::own(
@@ -1635,6 +1675,62 @@ fn plans(
             .into_iter()
             .map(|id| Plan::own("GET", format!("/v1/portal/consents/receipts/{id}"), None))
             .collect(),
+        // The dashboards cover the caller's units: another organization's unit or job is
+        // `404`, and a dashboard of the whole organization holds no other organization's ID.
+        ("get", "/v1/analytics/dashboards/{dashboard}") => {
+            let unit = target.units[0].id;
+            let job = target.pipeline.job_id;
+            let mut plans = vec![
+                Plan::own("GET", "/v1/analytics/dashboards/executive", None),
+                Plan::own("GET", "/v1/analytics/dashboards/jobs_funnel", None),
+                Plan::own("GET", "/v1/analytics/dashboards/talent_privacy", None),
+                Plan::foreign(
+                    "GET",
+                    format!("/v1/analytics/dashboards/executive?business_unit_id={unit}"),
+                    None,
+                ),
+                Plan::foreign(
+                    "GET",
+                    format!(
+                        "/v1/analytics/dashboards/jobs_funnel?job_id={job}&business_unit_id={unit}"
+                    ),
+                    None,
+                ),
+            ];
+            // The job alone, so the unit does not answer for it.
+            if reads_analytics(own, caller) {
+                plans.push(Plan::foreign(
+                    "GET",
+                    format!("/v1/analytics/dashboards/jobs_funnel?job_id={job}"),
+                    None,
+                ));
+            }
+            plans
+        }
+        ("get", "/v1/analytics/drilldown") => {
+            let job = target.pipeline.job_id;
+            let unit = target.units[0].id;
+            let query = "dashboard=executive&widget=funnel&bar=applied";
+            let mut plans = vec![
+                Plan::own("GET", format!("/v1/analytics/drilldown?{query}"), None),
+                Plan::foreign(
+                    "GET",
+                    format!("/v1/analytics/drilldown?{query}&business_unit_id={unit}"),
+                    None,
+                ),
+            ];
+            if reads_analytics(own, caller) {
+                plans.push(Plan::foreign(
+                    "GET",
+                    format!(
+                        "/v1/analytics/drilldown?dashboard=jobs_funnel&widget=funnel\
+                         &bar=applied&job_id={job}"
+                    ),
+                    None,
+                ));
+            }
+            plans
+        }
         // The trail of the caller's organization only, also when filtered on another's IDs.
         ("get", "/v1/audit-logs") => {
             let mut plans = vec![Plan::own("GET", "/v1/audit-logs", None)];
@@ -2455,6 +2551,8 @@ fn key_open(method: &str, path: &str) -> bool {
             | ("post", "/v1/compliance-exports")
             // Its link token names the only offer it reads: the offer tests cover a foreign one.
             | ("get", "/v1/offers/current")
+            | ("post", "/v1/offers/current/accept")
+            | ("post", "/v1/offers/current/decline")
     )
 }
 

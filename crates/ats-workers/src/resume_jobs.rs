@@ -1,27 +1,28 @@
-//! The resume jobs on the queue (resume matching spec §§6.1, 7.11): the parse of one resume and
-//! the purge of AI-derived resume data. The job logic is [`ats_core::resumes::job`]; here are the
-//! queues and the sandboxed extraction behind it. Every input holds IDs only.
+//! The resume and scoring jobs on the queue (resume matching spec §§6.1, 7.6, 7.11): the parse of
+//! one resume, the purge of AI-derived resume data, and the evaluation of applications. The job
+//! logic is [`ats_core::resumes::job`] and [`ats_core::fit::job`]; here are the queues and the
+//! sandboxed extraction behind them. Every input holds IDs only.
 
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock, Weak};
 use std::time::Duration;
 
-use ats_core::ai::{BoxFuture, LlmGateway};
+use ats_core::ai::{BoxFuture, ImageFailure, ImageFormat, ImageSanitizer, LlmGateway};
 use ats_core::db::DbError;
+use ats_core::fit::job::FitJobs;
 use ats_core::queue::{
-    Enqueued, Liveness, PARSE_RESUME_QUEUE, PURGE_AI_DERIVED_QUEUE, ParseResumeInput,
-    PurgeAiDerivedInput, RECOVER_RESUMES_QUEUE, RecoverResumesInput, ResumeQueue,
-    purge_retry_policy,
+    EVALUATE_FIT_QUEUE, Enqueued, EvaluateFitInput, Liveness, PARSE_RESUME_QUEUE,
+    PURGE_AI_DERIVED_QUEUE, ParseResumeInput, PurgeAiDerivedInput, RECOVER_RESUMES_QUEUE,
+    REEVALUATE_FIT_QUEUE, RecoverResumesInput, ReevaluateFitInput, ResumeQueue, purge_retry_policy,
 };
 use ats_core::resumes::job::{Extracted, ExtractionFailure, ResumeJobs, TextExtractor};
 use ats_core::resumes::{Extractor, ParseFailureCode};
 use sqlx::{PgConnection, PgPool};
-use underway::job::JobHandle;
 use underway::task::RetryPolicy;
-use underway::task::Task;
-use underway::{Job, To, Worker};
+use underway::{Job, To};
 
 use crate::extraction::{ChildError, ExtractError, Launcher};
+use crate::supervisor::Supervisor;
 
 /// The argument that makes the server binary an extraction child, followed by the format.
 pub const EXTRACT_COMMAND: &str = "extract";
@@ -46,13 +47,24 @@ pub type RecoverResumesJob = Job<RecoverResumesInput, ()>;
 pub struct ResumeSettings {
     pub gateway: LlmGateway,
     pub extractor: Arc<dyn TextExtractor>,
+    /// Re-encodes a photo before the OCR call reads it.
+    pub images: Arc<dyn ImageSanitizer>,
     pub lock_timeout: Duration,
 }
+
+/// The evaluations a process runs at once. Like a parse, each holds two connections of the
+/// workers' pool across its provider call, and the two limits share the pool's spare ones.
+pub const EVALUATION_CONCURRENCY: usize = 2;
+
+/// The re-evaluations of a job a process runs at once.
+pub const REEVALUATION_CONCURRENCY: usize = 1;
 
 /// Extraction in a child process of `program`, started as `program [extract] <format>`.
 pub struct SandboxExtractor {
     pdf: Launcher,
     docx: Launcher,
+    jpeg: Launcher,
+    png: Launcher,
 }
 
 impl SandboxExtractor {
@@ -66,7 +78,9 @@ impl SandboxExtractor {
     pub fn with(launcher: Launcher) -> Self {
         Self {
             pdf: launcher.clone().arg("pdf"),
-            docx: launcher.arg("docx"),
+            docx: launcher.clone().arg("docx"),
+            jpeg: launcher.clone().arg("jpeg"),
+            png: launcher.arg("png"),
         }
     }
 }
@@ -105,6 +119,29 @@ impl TextExtractor for SandboxExtractor {
     }
 }
 
+impl ImageSanitizer for SandboxExtractor {
+    fn sanitize<'a>(
+        &'a self,
+        format: ImageFormat,
+        image: &'a [u8],
+    ) -> BoxFuture<'a, Result<Vec<u8>, ImageFailure>> {
+        Box::pin(async move {
+            let launcher = match format {
+                ImageFormat::Jpeg => &self.jpeg,
+                ImageFormat::Png => &self.png,
+            };
+            match launcher.sanitize_image(image).await {
+                Ok(outcome) => outcome,
+                Err(error) => Err(match child_failure(&error) {
+                    Ok(ParseFailureCode::TooLarge) => ImageFailure::TooLarge,
+                    Ok(_) => ImageFailure::Unreadable,
+                    Err(_) => ImageFailure::Operator,
+                }),
+            }
+        })
+    }
+}
+
 /// What a child that gave no result means: a code when the document is the cause, and a job
 /// error, which is retried, when the host is. No log line carries document content.
 fn child_failure(error: &ChildError) -> Result<ParseFailureCode, ExtractionFailure> {
@@ -127,6 +164,8 @@ fn child_failure(error: &ChildError) -> Result<ParseFailureCode, ExtractionFailu
 pub struct ResumeQueues {
     parse: Job<ParseResumeInput, ()>,
     purge: Job<PurgeAiDerivedInput, ()>,
+    evaluate: Job<EvaluateFitInput, ()>,
+    reevaluate: Job<ReevaluateFitInput, ()>,
 }
 
 /// The queue never gives up on a parse: a host or storage outage lasts as long as it lasts, and
@@ -134,6 +173,15 @@ pub struct ResumeQueues {
 fn parse_retry_policy() -> RetryPolicy {
     RetryPolicy::builder()
         .max_attempts(i32::MAX)
+        .initial_interval_ms(30_000)
+        .max_interval_ms(900_000)
+        .backoff_coefficient(3.0)
+        .build()
+}
+
+fn fit_retry_policy() -> RetryPolicy {
+    RetryPolicy::builder()
+        .max_attempts(8)
         .initial_interval_ms(30_000)
         .max_interval_ms(900_000)
         .backoff_coefficient(3.0)
@@ -153,10 +201,29 @@ impl ResumeQueues {
             .step(|_, _: PurgeAiDerivedInput| async move { To::done() })
             .retry_policy(purge_retry_policy())
             .name(PURGE_AI_DERIVED_QUEUE)
+            .pool(pool.clone())
+            .build()
+            .await?;
+        let evaluate = Job::builder()
+            .step(|_, _: EvaluateFitInput| async move { To::done() })
+            .retry_policy(fit_retry_policy())
+            .name(EVALUATE_FIT_QUEUE)
+            .pool(pool.clone())
+            .build()
+            .await?;
+        let reevaluate = Job::builder()
+            .step(|_, _: ReevaluateFitInput| async move { To::done() })
+            .retry_policy(fit_retry_policy())
+            .name(REEVALUATE_FIT_QUEUE)
             .pool(pool)
             .build()
             .await?;
-        Ok(Self { parse, purge })
+        Ok(Self {
+            parse,
+            purge,
+            evaluate,
+            reevaluate,
+        })
     }
 }
 
@@ -212,6 +279,34 @@ impl ResumeQueue for ResumeQueues {
             .await?)
         })
     }
+
+    fn evaluate_fit<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        input: &'a EvaluateFitInput,
+    ) -> Enqueued<'a> {
+        Box::pin(async move {
+            self.evaluate
+                .enqueue_using(connection, input)
+                .await
+                .map_err(queue_error)?;
+            Ok(())
+        })
+    }
+
+    fn reevaluate_fit<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        input: &'a ReevaluateFitInput,
+    ) -> Enqueued<'a> {
+        Box::pin(async move {
+            self.reevaluate
+                .enqueue_using(connection, input)
+                .await
+                .map_err(queue_error)?;
+            Ok(())
+        })
+    }
 }
 
 /// The step error is logged, so it is fixed text.
@@ -219,38 +314,13 @@ fn retry(error: ats_core::resumes::job::Retry) -> underway::task::Error {
     underway::task::Error::Retryable(error.to_string())
 }
 
-/// A job's worker with a concurrency limit, which [`Job::start`] cannot set: its own limit is
-/// the number of CPUs. The resume jobs have no schedule, so they need no scheduler.
-pub(crate) struct CappedWorker {
-    stop: Box<dyn FnOnce() + Send + Sync>,
-    run: tokio::task::JoinHandle<Result<(), underway::job::Error>>,
-}
-
-impl CappedWorker {
-    fn start<T>(mut worker: Worker<T>, limit: usize) -> Self
-    where
-        T: Task + Sync + 'static,
-    {
-        worker.set_concurrency_limit(limit);
-        let stopping = worker.clone();
-        Self {
-            stop: Box::new(move || stopping.shutdown()),
-            run: tokio::spawn(async move { worker.run().await.map_err(Into::into) }),
-        }
-    }
-
-    /// Finishes the running tasks, then returns.
-    pub(crate) async fn shutdown(self) -> Result<(), underway::job::Error> {
-        (self.stop)();
-        self.run.await?
-    }
-}
-
 /// The running resume jobs.
 pub struct ResumeWorkers {
     queues: ResumeQueues,
     parse: Job<ParseResumeInput, ()>,
     purge: Job<PurgeAiDerivedInput, ()>,
+    evaluate: Job<EvaluateFitInput, ()>,
+    reevaluate: Job<ReevaluateFitInput, ()>,
     recover: Arc<RecoverResumesJob>,
 }
 
@@ -292,10 +362,11 @@ async fn recover_job(
 impl ResumeWorkers {
     pub(crate) async fn build(
         pool: PgPool,
-        jobs: impl FnOnce(Arc<dyn ResumeQueue>) -> ResumeJobs,
+        jobs: impl FnOnce(Arc<dyn ResumeQueue>) -> (ResumeJobs, FitJobs),
     ) -> Result<Self, crate::WorkerError> {
         let queues = ResumeQueues::build(pool.clone()).await?;
-        let jobs = Arc::new(jobs(Arc::new(queues.clone())));
+        let (jobs, fit) = jobs(Arc::new(queues.clone()));
+        let (jobs, fit) = (Arc::new(jobs), Arc::new(fit));
         let recover = recover_job(pool.clone(), jobs.clone()).await?;
         let schedule = RECOVER_RESUMES_SCHEDULE
             .parse()
@@ -327,6 +398,37 @@ impl ResumeWorkers {
             })
             .retry_policy(purge_retry_policy())
             .name(PURGE_AI_DERIVED_QUEUE)
+            .pool(pool.clone())
+            .build()
+            .await?;
+        let step = fit.clone();
+        let evaluate = Job::builder()
+            .step(move |_, input: EvaluateFitInput| {
+                let fit = step.clone();
+                async move {
+                    fit.evaluate(input)
+                        .await
+                        .map_err(|error| underway::task::Error::Retryable(error.to_string()))?;
+                    To::done()
+                }
+            })
+            .retry_policy(fit_retry_policy())
+            .name(EVALUATE_FIT_QUEUE)
+            .pool(pool.clone())
+            .build()
+            .await?;
+        let reevaluate = Job::builder()
+            .step(move |_, input: ReevaluateFitInput| {
+                let fit = fit.clone();
+                async move {
+                    fit.reevaluate(input)
+                        .await
+                        .map_err(|error| underway::task::Error::Retryable(error.to_string()))?;
+                    To::done()
+                }
+            })
+            .retry_policy(fit_retry_policy())
+            .name(REEVALUATE_FIT_QUEUE)
             .pool(pool)
             .build()
             .await?;
@@ -334,13 +436,10 @@ impl ResumeWorkers {
             queues,
             parse,
             purge,
+            evaluate,
+            reevaluate,
             recover,
         })
-    }
-
-    /// The worker and scheduler of `resumes.recover`.
-    pub(crate) fn start_recovery(&self) -> JobHandle {
-        self.recover.start()
     }
 
     /// The `resumes.recover` job, for enqueueing a run outside its schedule.
@@ -348,11 +447,17 @@ impl ResumeWorkers {
         &self.recover
     }
 
-    pub(crate) fn start(&self) -> [CappedWorker; 2] {
-        [
-            CappedWorker::start(self.parse.worker(), PARSE_CONCURRENCY),
-            CappedWorker::start(self.purge.worker(), PURGE_CONCURRENCY),
-        ]
+    /// Hands the jobs to `supervisor`, each with its concurrency limit.
+    pub(crate) fn supervise(&self, supervisor: &mut Supervisor) {
+        supervisor.add_capped(PARSE_RESUME_QUEUE, &self.parse, PARSE_CONCURRENCY);
+        supervisor.add_capped(PURGE_AI_DERIVED_QUEUE, &self.purge, PURGE_CONCURRENCY);
+        supervisor.add_capped(EVALUATE_FIT_QUEUE, &self.evaluate, EVALUATION_CONCURRENCY);
+        supervisor.add_capped(
+            REEVALUATE_FIT_QUEUE,
+            &self.reevaluate,
+            REEVALUATION_CONCURRENCY,
+        );
+        supervisor.add(RECOVER_RESUMES_QUEUE, &self.recover);
     }
 
     /// The producers, for the request handlers.

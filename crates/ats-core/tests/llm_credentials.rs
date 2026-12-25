@@ -15,8 +15,10 @@
 //! - REL-01: every query of `repo::llm_credentials` filters on the transaction's organization,
 //!   proven through the repository API with row-level security opened.
 
+use ats_core::talent::EmbeddingConfiguration;
 use std::io::Write;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use ats_core::ai::CredentialResolver;
 use ats_core::ai::provider::{
@@ -575,6 +577,8 @@ async fn every_credentials_query_filters_on_the_organization() {
     let mut tx = testing::tenant_tx_without_row_level_security(&pool, a.id).await;
     assert_eq!(repo::llm_credentials::get(&mut tx).await.unwrap(), None);
     assert!(!repo::llm_credentials::delete(&mut tx).await.unwrap());
+    let fenced = repo::llm_credentials::get_for_share(&mut tx).await;
+    assert_eq!(fenced.unwrap(), None);
     let valid =
         llm_credentials::validate(input("ollama", "http://127.0.0.1:11434", "model-a", None))
             .unwrap();
@@ -864,4 +868,91 @@ async fn keeping_the_endpoint_keeps_the_key() {
         assert_eq!(resolved(&pool, &keys, &b).await.api_key.expose(), KEY_B);
     }
     assert_eq!(stored_key(raw_rows(&pool).await), before);
+}
+
+/// Two accounts with the same provider, endpoint, model, and dimensions are two configurations:
+/// a warm cache of the first is not read, and a refresh in flight does not commit.
+#[tokio::test]
+async fn a_change_of_the_account_changes_the_embedding_configuration() {
+    let test_db = TestDatabase::create().await;
+    let pool = migrated(&test_db).await;
+    let org = org(&pool, "acme").await;
+    let keys = keys(&[(1, 7)]);
+    let resolver = DbCredentialResolver::new(pool.clone(), Some(keys.clone()));
+    let digest = async || {
+        let mut tx = testing::tenant_tx(&pool, org.id).await;
+        let configuration = resolver.embedding_configuration(&mut tx).await.unwrap();
+        tx.commit().await.unwrap();
+        configuration.map(|c| c.digest(8))
+    };
+    let store = async |key: Option<&str>, model: &str| {
+        let input = input("openai-compatible", "https://llm.example.com", model, key);
+        save(&pool, Some(&keys), &org, input).await.unwrap();
+    };
+    assert_eq!(digest().await, None);
+    store(Some(KEY_A), "m").await;
+    let first = digest().await.unwrap();
+    // A save that keeps the key and the endpoint keeps the account.
+    store(None, "m").await;
+    assert_eq!(digest().await.unwrap(), first);
+    store(Some(KEY_B), "m").await;
+    let second = digest().await.unwrap();
+    assert_ne!(first, second);
+    // What a call captured is what a reader computes.
+    let config = resolver.resolve(org.id.as_uuid()).await.unwrap().unwrap();
+    assert_eq!(
+        EmbeddingConfiguration::of(&config).unwrap().digest(8),
+        second
+    );
+
+    let mut tx = testing::tenant_tx(&pool, org.id).await;
+    assert!(repo::llm_credentials::delete(&mut tx).await.unwrap());
+    tx.commit().await.unwrap();
+    store(Some(KEY_B), "m").await;
+    assert_ne!(digest().await.unwrap(), second);
+}
+
+/// The fence holds back the first save of an organization, which has no row to lock, as well as
+/// a later save.
+#[tokio::test]
+async fn a_change_of_the_configuration_waits_for_the_fence() {
+    let test_db = TestDatabase::create().await;
+    let pool = migrated(&test_db).await;
+    let org = org(&pool, "acme").await;
+    let keys = keys(&[(1, 7)]);
+    let resolver = DbCredentialResolver::new(pool.clone(), Some(keys.clone()));
+    for key in [KEY_A, KEY_B] {
+        let mut fenced = testing::tenant_tx(&pool, org.id).await;
+        resolver
+            .lock_embedding_configuration(&mut fenced)
+            .await
+            .unwrap();
+        let mut writer =
+            testing::guarded_tenant_tx(&pool, org.id, Duration::from_millis(100)).await;
+        let valid = llm_credentials::validate(input(
+            "openai-compatible",
+            "https://llm.example.com",
+            "m",
+            Some(key),
+        ))
+        .unwrap();
+        let blocked =
+            llm_credentials::save(&mut writer, Some(&keys), valid, org.owner, now()).await;
+        assert!(matches!(blocked, Err(SaveError::Db(_))), "{blocked:?}");
+        drop(writer);
+        fenced.commit().await.unwrap();
+        save(
+            &pool,
+            Some(&keys),
+            &org,
+            input(
+                "openai-compatible",
+                "https://llm.example.com",
+                "m",
+                Some(key),
+            ),
+        )
+        .await
+        .unwrap();
+    }
 }

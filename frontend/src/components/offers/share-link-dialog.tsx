@@ -1,4 +1,4 @@
-import { type RefObject, useState } from "react";
+import { type RefObject, useRef, useState } from "react";
 
 import { Check, Copy } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -35,6 +35,18 @@ function ShareLink({
 }) {
   const { t } = useTranslation();
   const [copy, setCopy] = useState<"idle" | "copied" | "failed">("idle");
+  const input = useRef<HTMLInputElement>(null);
+  async function copyLink() {
+    try {
+      // `navigator.clipboard` does not exist on a plain HTTP origin.
+      await navigator.clipboard.writeText(link);
+      setCopy("copied");
+    } catch {
+      setCopy("failed");
+      input.current?.focus();
+      input.current?.select();
+    }
+  }
   return (
     // A click outside would lose a link that cannot be read again.
     <DialogContent
@@ -50,6 +62,7 @@ function ShareLink({
       <DialogTitle>{t("offers.share.title")}</DialogTitle>
       <DialogDescription>{t("offers.share.description")}</DialogDescription>
       <Input
+        ref={input}
         readOnly
         value={link}
         aria-label={t("offers.share.link")}
@@ -61,15 +74,7 @@ function ShareLink({
         <span role="status" className="text-muted-foreground mr-auto text-xs" data-testid="offer-share-copy-status">
           {copy === "idle" ? "" : t(`offers.share.${copy}`)}
         </span>
-        <Button
-          data-testid="offer-share-copy"
-          onClick={() =>
-            void navigator.clipboard.writeText(link).then(
-              () => setCopy("copied"),
-              () => setCopy("failed"),
-            )
-          }
-        >
+        <Button data-testid="offer-share-copy" onClick={() => void copyLink()}>
           {copy === "copied" ? (
             <Check size={16} strokeWidth={1.75} aria-hidden="true" />
           ) : (

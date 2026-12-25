@@ -45,7 +45,11 @@ use crate::error::ApiError;
 /// Unsafe operations whose route accepts an API key as its principal (§7.1): every route
 /// that authenticates a session or a key through `AuthContext`, `BusinessUnitScope`, or
 /// `DeferredSession`. `(method, matched path)` pairs, as served.
-const KEY_ROUTES: [(&str, &str); 95] = [
+const KEY_ROUTES: [(&str, &str); 96] = [
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/applications/{application_id}/fit/evaluate",
+    ),
     (
         "POST",
         "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents",
@@ -313,8 +317,10 @@ const KEY_ROUTES: [(&str, &str); 95] = [
 /// session cookie and invitation acceptance (they refuse one with `401` after this
 /// check), and every privacy portal route (a portal request is never authenticated by a
 /// key). Their unsafe methods always need the public `Origin`.
-const NON_KEY_ROUTES: [(&str, &str); 23] = [
+const NON_KEY_ROUTES: [(&str, &str); 25] = [
     ("POST", "/v1/webhooks/messaging/whatsapp_cloud/{account_id}"),
+    ("POST", "/v1/offers/current/accept"),
+    ("POST", "/v1/offers/current/decline"),
     (
         "POST",
         "/v1/public/organizations/{organization_slug}/application-codes",

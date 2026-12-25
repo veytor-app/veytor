@@ -6,6 +6,7 @@ mod common;
 use std::sync::Arc;
 use std::time::Duration;
 
+use ats_core::ai::image::{ImageFailure, ImageFormat, ImageSanitizer};
 use ats_core::ai::{BoxFuture, FakeProvider, ManualClock};
 use ats_core::auth::OrgRole;
 use ats_core::country_packs::Purpose;
@@ -46,6 +47,19 @@ impl TextExtractor for Held {
             let _released = self.release.acquire().await.expect("open");
             Err(ExtractionFailure::Document(ParseFailureCode::Unreadable))
         })
+    }
+}
+
+/// The parses of this test are of text documents, so no image reaches it.
+struct NoImages;
+
+impl ImageSanitizer for NoImages {
+    fn sanitize<'a>(
+        &'a self,
+        _format: ImageFormat,
+        image: &'a [u8],
+    ) -> BoxFuture<'a, Result<Vec<u8>, ImageFailure>> {
+        Box::pin(async move { Ok(image.to_vec()) })
     }
 }
 
@@ -90,6 +104,7 @@ async fn parses_beyond_the_cap_wait_and_other_jobs_still_run() {
             entered,
             release: release.clone(),
         }),
+        images: Arc::new(NoImages),
         lock_timeout: Duration::from_secs(5),
     });
     let workers = Workers::start_with(pool.clone(), settings)
@@ -257,6 +272,7 @@ async fn a_recovery_run_continues_on_the_queue_until_every_organization_is_done(
             entered,
             release: Arc::new(Semaphore::new(0)),
         }),
+        images: Arc::new(NoImages),
         lock_timeout: Duration::from_secs(5),
     });
     let workers = Workers::start_with(pool.clone(), settings)
