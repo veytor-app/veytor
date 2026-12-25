@@ -388,6 +388,29 @@ test("a lost answer to a job edit is unconfirmed, and the job is read again", as
   });
 });
 
+test("a lost job edit whose read also fails keeps the editor and what was typed", async ({ app, page }) => {
+  await withColleague(app, async (colleague) => {
+    const { jobs } = await recruiterUnit(app, colleague);
+    const { id } = await colleague.write<Schema["JobBody"]>("post", `/${jobs}`, { title: unique("Unread edit") });
+    const url = apiUrl(app, `${jobs}/${id}`);
+    await app.open(`/jobs/${id}`);
+    await page.getByTestId("field-job-title").fill("Typed while the API is unreachable");
+
+    let failedReads = 0;
+    app.monitor.expectFailedRequest(url);
+    await page.route(url, async (route) => {
+      if (route.request().method() === "GET") failedReads += 1;
+      await route.abort();
+    });
+    await page.getByTestId("job-save").click();
+
+    await expect(page.getByTestId("job-save-error")).toHaveText(app.t("jobs.editor.errors.unconfirmed"));
+    expect(failedReads).toBeGreaterThan(0);
+    await expect(page.getByTestId("field-job-title")).toHaveValue("Typed while the API is unreachable");
+    await expect(page.getByTestId("job-error")).toHaveCount(0);
+  });
+});
+
 test("a currency chosen for a job without a salary is not reported as saved", async ({ app, page }, testInfo) => {
   await withColleague(app, async (colleague) => {
     const { jobs } = await recruiterUnit(app, colleague);
