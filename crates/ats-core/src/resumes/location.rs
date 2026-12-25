@@ -129,7 +129,8 @@ ORDER BY organization_id, business_unit_id, candidate_id
 LIMIT $1";
 
 /// Fills [`record_addresses`] for up to `limit` candidates that miss it, each in its own
-/// transaction under the candidate lock, and returns how many it filled.
+/// transaction under the candidate lock, and returns how many it filled. A candidate whose check
+/// fails is logged and skipped, so it cannot hold back the ones after it.
 pub async fn record_unchecked_addresses(
     pool: &PgPool,
     keys: &DigestKeys,
@@ -142,20 +143,41 @@ pub async fn record_unchecked_addresses(
         .await?;
     tx.commit().await?;
 
+    let mut filled = 0;
     for &(organization, unit, candidate) in &candidates {
-        let scope = TenantScope::new(OrganizationId::from_uuid(organization));
-        let mut tx = TenantTx::begin(pool, &scope).await?;
+        let organization = OrganizationId::from_uuid(organization);
         let unit = BusinessUnitId::from_uuid(unit);
         let candidate = CandidateId::from_uuid(candidate);
-        if repo::candidates::get_for_update(&mut tx, unit, candidate)
-            .await?
-            .is_some()
-        {
-            record_addresses(&mut tx, keys, unit, candidate).await?;
+        match record_locked(pool, keys, organization, unit, candidate).await {
+            Ok(()) => filled += 1,
+            Err(error) => tracing::error!(
+                %organization,
+                %candidate,
+                %error,
+                "checking the resume addresses of a candidate failed"
+            ),
         }
-        tx.commit().await?;
     }
-    Ok(candidates.len())
+    Ok(filled)
+}
+
+/// [`record_addresses`] in a transaction of its own, under the candidate lock.
+async fn record_locked(
+    pool: &PgPool,
+    keys: &DigestKeys,
+    organization: OrganizationId,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+) -> Result<(), DbError> {
+    let mut tx = TenantTx::begin(pool, &TenantScope::new(organization)).await?;
+    if repo::candidates::get_for_update(&mut tx, unit, candidate)
+        .await?
+        .is_some()
+    {
+        record_addresses(&mut tx, keys, unit, candidate).await?;
+    }
+    tx.commit().await?;
+    Ok(())
 }
 
 /// The location in the scoring parse of `application`, or `None`: no eligible resume document, no

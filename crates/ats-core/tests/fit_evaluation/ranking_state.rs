@@ -724,6 +724,60 @@ async fn an_address_that_nothing_checked_ranks_nothing_until_the_task_fills_it()
 }
 
 #[tokio::test]
+async fn a_candidate_whose_address_check_fails_does_not_stop_the_others() {
+    let f = fixture().await;
+    f.document(f.application, Some("ana@acme.test")).await;
+    let email = "bia@acme.test";
+    let other =
+        testing::insert_candidate(&f.pool, f.org, f.unit, f.owner, "Bia", email, f.now).await;
+    let application = Uuid::new_v4();
+    f.run(&format!(
+        "INSERT INTO applications
+         SELECT (jsonb_populate_record(a, jsonb_build_object('id', '{application}',
+             'candidate_id', '{}'))).* FROM applications a WHERE a.id = '{}'",
+        other.as_uuid(),
+        f.application
+    ))
+    .await;
+    f.run(&format!(
+        "INSERT INTO candidate_documents (id, organization_id, business_unit_id,
+             candidate_id, application_id, kind, object_key, content_kind, size_bytes,
+             sha256, created_at, channel, review_status, sender_key_digest)
+         SELECT gen_random_uuid(), organization_id, business_unit_id, '{}', '{application}',
+             kind, object_key || '-2', content_kind, size_bytes, repeat('a', 64), created_at,
+             channel, review_status, sender_key_digest
+         FROM candidate_documents",
+        other.as_uuid(),
+    ))
+    .await;
+    f.run("UPDATE candidate_documents SET under_previous_address = NULL")
+        .await;
+    // The batch is ordered by candidate, so the lower ID is checked first.
+    let first = f.candidate.as_uuid().min(other.as_uuid());
+    sqlx::raw_sql(&format!(
+        "CREATE FUNCTION refuse_address() RETURNS trigger LANGUAGE plpgsql AS
+             $$ BEGIN RAISE EXCEPTION 'refused'; END $$;
+         CREATE TRIGGER refuse_address BEFORE UPDATE OF under_previous_address
+             ON candidate_documents FOR EACH ROW WHEN (NEW.candidate_id = '{first}')
+             EXECUTE FUNCTION refuse_address()"
+    ))
+    .execute(&f.pool)
+    .await
+    .unwrap();
+
+    let filled = record_unchecked_addresses(&f.pool, &f.jobs.keys, 10)
+        .await
+        .expect("the failure is skipped");
+
+    assert_eq!(filled, 1);
+    assert_eq!(
+        f.count("candidate_documents WHERE under_previous_address IS NULL")
+            .await,
+        1
+    );
+}
+
+#[tokio::test]
 async fn another_organization_reads_no_state_row() {
     let f = fixture().await;
     let other = testing::create_organization(&f.pool, "globex").await;
