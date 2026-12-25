@@ -289,14 +289,16 @@ scenario("gives the button back when a new scoring changes nothing", async ({ pa
   await button.click();
   await expect(page.getByTestId("application-fit-requested")).toBeVisible();
   // The fixture ends the event stream, so the board polls and resets the fit between the drawer's reads.
+  // A reset hides the line for a moment too: only a shown fit without it says the wait is over.
   await expect
     .poll(
       async () => {
         await page.clock.runFor(3_000);
-        return page.getByTestId("application-fit-requested").count();
+        const shown = await page.getByTestId("application-fit-score").isVisible();
+        const waiting = await page.getByTestId("application-fit-requested").isVisible();
+        return shown && !waiting && (await button.isEnabled());
       },
       { timeout: 45_000 },
     )
-    .toBe(0);
-  await expect(button).toBeEnabled();
+    .toBe(true);
 });
