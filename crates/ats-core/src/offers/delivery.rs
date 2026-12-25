@@ -213,6 +213,17 @@ async fn skip(tx: &mut TenantTx, id: OfferEmailId, reason: SkipReason) -> Result
     Ok(Guarded::Done(Outcome::Skipped))
 }
 
+/// Ends the row `failed`: it will never be sent.
+async fn fail(tx: &mut TenantTx, id: OfferEmailId) -> Result<Guarded, DbError> {
+    let organization_id = tx.organization_id();
+    sqlx::query(&tenant_sql(EXHAUST))
+        .bind(organization_id.as_uuid())
+        .bind(id.as_uuid())
+        .execute(tx.conn())
+        .await?;
+    Ok(Guarded::Done(Outcome::Failed))
+}
+
 fn invalid(what: &'static str) -> DbError {
     DbError::Query(format!("an offer email delivery found no {what}").into())
 }
@@ -284,18 +295,23 @@ async fn claim(
                 user: None,
             }
         }
-        EmailRecipient::User { id: user_id } => match user_to(tx, unit, user_id).await? {
+        EmailRecipient::User { id: user_id } => match user_to(tx, unit, user_id, kind).await? {
             Ok(to) => to,
             Err(reason) => return skip(tx, id, reason).await,
         },
     };
     if row.attempts >= MAX_ATTEMPTS {
-        sqlx::query(&tenant_sql(EXHAUST))
-            .bind(organization_id.as_uuid())
-            .bind(id.as_uuid())
-            .execute(tx.conn())
-            .await?;
-        return done(Outcome::Failed);
+        return fail(tx, id).await;
+    }
+
+    // A receipt links to the signed text, so that text must still read back as signed.
+    if kind == EmailKind::OfferAcceptedReceipt
+        && super::access::signed_disclosure(tx, &offer)
+            .await?
+            .is_none()
+    {
+        tracing::error!(offer_id = %offer.id, "a signed disclosure does not read back");
+        return fail(tx, id).await;
     }
 
     let message_id =
@@ -318,12 +334,7 @@ async fn claim(
     });
     // An address or header the sender would refuse never becomes sendable.
     let Ok(message) = message else {
-        sqlx::query(&tenant_sql(EXHAUST))
-            .bind(organization_id.as_uuid())
-            .bind(id.as_uuid())
-            .execute(tx.conn())
-            .await?;
-        return done(Outcome::Failed);
+        return fail(tx, id).await;
     };
     let token = Uuid::new_v4();
     sqlx::query(&tenant_sql(CLAIM_ROW))
@@ -356,6 +367,7 @@ async fn user_to(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     id: UserId,
+    kind: EmailKind,
 ) -> Result<Result<To, SkipReason>, DbError> {
     let Some(user) = repo::users::get(tx, id).await? else {
         return Ok(Err(SkipReason::RecipientInactive));
@@ -365,12 +377,14 @@ async fn user_to(
     }
     let memberships = repo::memberships::for_user(tx, id).await?;
     let permissions = Permissions::for_user(user.org_role, &memberships);
-    let holds = [
-        UnitPermission::OffersApprove,
-        UnitPermission::CandidatesPiiRead,
-    ]
-    .into_iter()
-    .all(|permission| permissions.require_in(unit, permission).is_ok());
+    let about_offers = if kind == EmailKind::ApprovalRequest {
+        UnitPermission::OffersApprove
+    } else {
+        UnitPermission::OffersRead
+    };
+    let holds = [about_offers, UnitPermission::CandidatesPiiRead]
+        .into_iter()
+        .all(|permission| permissions.require_in(unit, permission).is_ok());
     Ok(if holds {
         Ok(To {
             address: user.email,
@@ -407,37 +421,55 @@ async fn render(
         JobLanguage::EnUs => NoticeLocale::EnUs,
         JobLanguage::PtBr => NoticeLocale::PtBr,
     };
-    let (template, link) = match about.kind {
-        EmailKind::OfferSent => {
-            let token = OfferLink {
-                offer_id,
-                link_version: about.offer.link_version,
+    macro_rules! template {
+        ($locale:expr, $name:literal) => {
+            match $locale {
+                NoticeLocale::EnUs => include_str!(concat!(
+                    "../country_packs/generic/emails/",
+                    $name,
+                    ".en-US.txt"
+                )),
+                NoticeLocale::PtBr => include_str!(concat!(
+                    "../country_packs/generic/emails/",
+                    $name,
+                    ".pt-BR.txt"
+                )),
             }
-            .token(&settings.link_key);
-            let link = format!("{origin}/offer/open#token={token}");
-            let template = match about.candidate_locale {
-                NoticeLocale::EnUs => {
-                    include_str!("../country_packs/generic/emails/offer_sent.en-US.txt")
-                }
-                NoticeLocale::PtBr => {
-                    include_str!("../country_packs/generic/emails/offer_sent.pt-BR.txt")
-                }
-            };
-            (template, link)
+        };
+    }
+    let candidate_link = || {
+        let token = OfferLink {
+            offer_id,
+            link_version: about.offer.link_version,
         }
-        EmailKind::ApprovalRequest => {
-            let template = match job_locale {
-                NoticeLocale::EnUs => {
-                    include_str!("../country_packs/generic/emails/offer_approval_request.en-US.txt")
-                }
-                NoticeLocale::PtBr => {
-                    include_str!("../country_packs/generic/emails/offer_approval_request.pt-BR.txt")
-                }
+        .token(&settings.link_key);
+        format!("{origin}/offer/open#token={token}")
+    };
+    let staff_link = format!("{origin}/offers?offer={}", offer_id.as_uuid());
+    let mut reason = String::new();
+    let (template, link) = match about.kind {
+        EmailKind::OfferSent => (
+            template!(about.candidate_locale, "offer_sent"),
+            candidate_link(),
+        ),
+        EmailKind::OfferAcceptedReceipt => (
+            template!(about.candidate_locale, "offer_accepted_receipt"),
+            candidate_link(),
+        ),
+        EmailKind::ApprovalRequest => (template!(job_locale, "offer_approval_request"), staff_link),
+        // The reason is its code, never the candidate's note.
+        EmailKind::OfferAnswered => {
+            let answer = repository::answers(tx, &[about.offer.id])
+                .await?
+                .pop()
+                .ok_or_else(|| invalid("answer"))?;
+            reason = answer.decline_reason.unwrap_or_default();
+            let template = if answer.status == OfferStatus::Declined.as_str() {
+                template!(job_locale, "offer_answered_declined")
+            } else {
+                template!(job_locale, "offer_answered_accepted")
             };
-            (
-                template,
-                format!("{origin}/offers?offer={}", offer_id.as_uuid()),
-            )
+            (template, staff_link)
         }
         // Their rows come with the slices that write them.
         _ => return Err(invalid("template for this kind")),
@@ -459,6 +491,7 @@ async fn render(
         ("{revision}", revision.as_str()),
         ("{candidate_name}", about.candidate_name.unwrap_or_default()),
         ("{link}", link.as_str()),
+        ("{reason}", reason.as_str()),
     ];
     Ok((
         fill(subject.trim(), &values),

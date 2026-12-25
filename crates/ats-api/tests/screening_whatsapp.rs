@@ -361,7 +361,7 @@ async fn drain(world: &World) {
             .fixture
             .uuid(
                 "SELECT id FROM messaging_messages WHERE delivery_status = 'pending'
-                 ORDER BY created_at LIMIT 1",
+                 ORDER BY created_at, role <> 'consent_ack' LIMIT 1",
             )
             .await;
         assert_eq!(world.deliver(message, &Instant::now).await, Outcome::Sent);

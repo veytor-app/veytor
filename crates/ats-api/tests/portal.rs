@@ -1173,9 +1173,11 @@ async fn unknown_and_known_addresses_reach_the_limit_after_the_same_requests() {
 }
 
 /// The operations that need no credential (as in `auth_coverage.rs`).
-const PUBLIC: [(&str, &str); 34] = [
+const PUBLIC: [(&str, &str); 36] = [
     // Authenticated by the token of the offer link (offers spec §7.6).
     ("get", "/v1/offers/current"),
+    ("post", "/v1/offers/current/accept"),
+    ("post", "/v1/offers/current/decline"),
     (
         "post",
         "/v1/public/organizations/{organization_slug}/application-codes",
