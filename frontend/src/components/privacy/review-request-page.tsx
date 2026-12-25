@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate, useParams } from "@tanstack/react-router";
+import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import type { ParseKeys } from "i18next";
@@ -93,9 +93,12 @@ function ReviewRequestForm({ organizationSlug, me }: { organizationSlug: string;
   // only one the form can send again.
   const [locked, setLocked] = useState(false);
   const evaluations = me.ai_evaluations;
+  const { evaluation: asked } = useSearch({ from: "/privacy/$organizationSlug/requests/new" });
+  // An application's evaluation that the overview does not list is still offered, so it stays named.
+  const unlisted = asked && !evaluations.some((evaluation) => evaluation.id === asked) ? asked : undefined;
   const form = useForm<ReviewValues>({
     resolver: zodResolver(reviewSchema),
-    defaultValues: { kind: "human_review", evaluation: NO_EVALUATION, message: "" },
+    defaultValues: { kind: "human_review", evaluation: asked ?? NO_EVALUATION, message: "" },
   });
   const kind = useWatch({ control: form.control, name: "kind" });
   const mutation = useMutation({
@@ -209,7 +212,7 @@ function ReviewRequestForm({ organizationSlug, me }: { organizationSlug: string;
               />
             )}
           </FieldShell>
-          {kind === "human_review" && evaluations.length > 0 ? (
+          {kind === "human_review" && (evaluations.length > 0 || unlisted) ? (
             <FieldShell
               testId="review-evaluation"
               label={t("privacy.review.evaluationLabel")}
@@ -233,6 +236,11 @@ function ReviewRequestForm({ organizationSlug, me }: { organizationSlug: string;
                         <SelectItem value={NO_EVALUATION} data-testid="review-evaluation-option-none">
                           {t("privacy.review.anyEvaluation")}
                         </SelectItem>
+                        {unlisted ? (
+                          <SelectItem value={unlisted} data-testid={`review-evaluation-option-${unlisted}`}>
+                            {t("privacy.review.applicationEvaluation")}
+                          </SelectItem>
+                        ) : null}
                         {evaluations.map((evaluation) => (
                           <SelectItem
                             key={evaluation.id}
@@ -252,7 +260,7 @@ function ReviewRequestForm({ organizationSlug, me }: { organizationSlug: string;
               )}
             </FieldShell>
           ) : null}
-          {kind === "human_review" && evaluations.length === 0 ? (
+          {kind === "human_review" && evaluations.length === 0 && !unlisted ? (
             <p className="text-muted-foreground text-sm" data-testid="privacy-review-no-evaluations">
               {t("privacy.review.noEvaluations")}
             </p>

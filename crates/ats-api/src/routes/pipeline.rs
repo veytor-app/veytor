@@ -498,7 +498,10 @@ pub async fn archive_pipeline_stage(
     Ok(Json(body))
 }
 
-fn application_error(error: ApplicationError, lock_timeout: std::time::Duration) -> ApiError {
+pub(crate) fn application_error(
+    error: ApplicationError,
+    lock_timeout: std::time::Duration,
+) -> ApiError {
     match error {
         ApplicationError::Database(error) => database_error(error, lock_timeout),
         ApplicationError::NotFound => ApiError::NotFound,

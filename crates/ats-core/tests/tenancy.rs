@@ -107,6 +107,7 @@ async fn every_tenant_table_has_forced_row_level_security_and_the_policy() {
             "api_keys",
             "application_confirmation_sessions",
             "application_fit_evaluations",
+            "application_ranking_states",
             "application_submissions",
             "applications",
             "audit_logs",
