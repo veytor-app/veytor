@@ -26,7 +26,7 @@ import { FORM_FIELDS, type OfferField, type OfferForm, offerBody, offerForm, off
 import { PLACEHOLDERS, previewLetter } from "@/lib/offers/letter";
 import { fieldErrorKey } from "@/lib/server-errors";
 
-import { LetterText, useFormatAmount, useFormatDay } from "./offer-display";
+import { LetterText, ReplacedNotice, useFormatAmount, useFormatDay } from "./offer-display";
 
 const PERIODS = ["year", "month", "week", "day", "hour"] as const;
 
@@ -50,12 +50,14 @@ export function OfferEditor({
   job,
   offer,
   initialErrors,
+  replaced,
   close,
 }: {
   unit: string;
   job: string;
   offer: Offer;
   initialErrors: readonly { pointer: string; code?: string | undefined }[];
+  replaced: boolean;
   close: () => void;
 }) {
   const { t, i18n } = useTranslation();
@@ -327,6 +329,7 @@ export function OfferEditor({
             </fieldset>
           </div>
           <div className="flex flex-wrap items-center justify-end gap-2 border-t px-5 py-3">
+            {replaced ? <ReplacedNotice /> : null}
             {save.isError ? (
               <p role="alert" data-testid="offer-editor-error" className="text-destructive mr-auto text-sm font-medium">
                 {t(offerErrorKey(save.error), {
@@ -338,7 +341,7 @@ export function OfferEditor({
             <Button type="button" variant="outline" data-testid="offer-editor-cancel" onClick={close}>
               {t("offers.actions.cancel")}
             </Button>
-            <Button type="submit" data-testid="offer-editor-save" disabled={save.isPending}>
+            <Button type="submit" data-testid="offer-editor-save" disabled={replaced || save.isPending}>
               {t("offers.actions.save")}
             </Button>
           </div>

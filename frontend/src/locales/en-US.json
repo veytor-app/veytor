@@ -3253,6 +3253,7 @@
     "loading": "Loading offers…",
     "retry": "Try again",
     "notSet": "Not set",
+    "replaced": "This offer is no longer the current one. Close this window to see the current offer.",
     "revision": "Revision {{revision}}",
     "days_one": "{{count}} day",
     "days_other": "{{count}} days",
