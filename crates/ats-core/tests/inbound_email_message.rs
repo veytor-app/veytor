@@ -87,6 +87,34 @@ fn finds_attachments_in_nested_multiparts_and_messages() {
 }
 
 #[test]
+fn an_inner_boundary_that_extends_the_outer_close_delimiter_does_not_close_it() {
+    let inner = mixed("out--x", &[pdf_part("inner.pdf")]);
+    let raw = message(
+        plain_headers(),
+        &mixed("out", &[inner, pdf_part("after.pdf")]),
+    );
+    let read = read(&raw).expect("readable");
+    let names: Vec<_> = read
+        .attachments
+        .iter()
+        .filter_map(|a| a.file_name.as_deref())
+        .collect();
+    assert_eq!(names, ["inner.pdf", "after.pdf"]);
+}
+
+#[test]
+fn a_close_delimiter_followed_by_white_space_still_closes() {
+    let entity = format!(
+        "Content-Type: multipart/mixed; boundary=out\r\n\r\n--out\r\n{}--out-- \t\r\n\
+         --out\r\n{}",
+        pdf_part("cv.pdf"),
+        pdf_part("epilogue.pdf")
+    );
+    let read = read(&message(plain_headers(), &entity)).expect("readable");
+    assert_eq!(read.attachments.len(), 1);
+}
+
+#[test]
 fn a_message_with_only_other_files_has_no_accepted_attachment() {
     let exe = format!(
         "Content-Type: application/pdf\r\nContent-Disposition: attachment; filename=cv.pdf\r\n\
