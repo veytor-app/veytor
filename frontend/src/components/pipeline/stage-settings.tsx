@@ -155,9 +155,7 @@ function UnitStageSettings({ unit, job, createKey }: { unit: string; job: string
     ? undefined
     : isNotSent(mutation.error)
       ? t("errors.notSent")
-      : mutation.variables && "requestKey" in mutation.variables && isCandidateWriteOutcomeUnknown(mutation.error)
-        ? t("pipeline.settings.createUnconfirmed")
-        : pipelineError(t, mutation.error);
+      : pipelineError(t, mutation.error);
   const automationConflict = isAutomationConflict(mutation.error);
   return (
     <div data-testid="pipeline-settings" className="max-w-4xl">

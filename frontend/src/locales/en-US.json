@@ -1621,8 +1621,7 @@
       "unnamedMember": "Team member",
       "unavailableRecipient": "Unavailable recipient",
       "message": "Message (optional)",
-      "addAutomation": "Add automation",
-      "createUnconfirmed": "We could not confirm that the stage was created. Save again: it is created only once."
+      "addAutomation": "Add automation"
     },
     "search": {
       "label": "Search candidates",
