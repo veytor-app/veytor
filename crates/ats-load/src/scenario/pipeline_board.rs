@@ -401,6 +401,25 @@ struct Session {
     tally: Tally,
 }
 
+/// The target stage of one bulk move and the slots of its cards. A drawn target with fewer than
+/// [`BULK_SIZE`] of the session's cards outside it gives way to the next active stage: the moves
+/// into a stage use those cards up, and drawing from too few would never end.
+fn draw_bulk_move(rng: &mut SeededRng, owned: &[Card]) -> (usize, Vec<usize>) {
+    let mut to = rng.below(ACTIVE_STAGES);
+    while owned.iter().filter(|card| card.stage != to).count() < BULK_SIZE {
+        to = (to + 1) % ACTIVE_STAGES;
+    }
+    let mut chosen = Vec::with_capacity(BULK_SIZE);
+    let mut seen = HashSet::new();
+    while chosen.len() < BULK_SIZE {
+        let slot = rng.below(owned.len());
+        if owned[slot].stage != to && seen.insert(slot) {
+            chosen.push(slot);
+        }
+    }
+    (to, chosen)
+}
+
 /// The operation a draw selects.
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum Draw {
@@ -485,15 +504,7 @@ impl Session {
     }
 
     async fn bulk_move(&mut self) {
-        let to = self.rng.below(ACTIVE_STAGES);
-        let mut chosen = Vec::with_capacity(BULK_SIZE);
-        let mut seen = HashSet::new();
-        while chosen.len() < BULK_SIZE {
-            let slot = self.rng.below(self.owned.len());
-            if self.owned[slot].stage != to && seen.insert(slot) {
-                chosen.push(slot);
-            }
-        }
+        let (to, chosen) = draw_bulk_move(&mut self.rng, &self.owned);
         let stages = self.dataset.large.stages;
         let cards: Vec<Card> = chosen.iter().map(|&slot| self.owned[slot]).collect();
         let url = format!(
@@ -754,6 +765,58 @@ mod tests {
         assert!((share("column_page") - 0.45).abs() < 0.01, "{counts:?}");
         assert!((share("single_move") - 0.09).abs() < 0.01, "{counts:?}");
         assert!((share("bulk_move") - 0.01).abs() < 0.005, "{counts:?}");
+    }
+
+    fn card_in(stage: usize) -> Card {
+        Card {
+            application: Uuid::nil(),
+            stage,
+            revision: 0,
+        }
+    }
+
+    #[test]
+    fn every_session_of_the_default_seed_runs_to_the_end() {
+        let share = DEFAULT_OPERATIONS / DEFAULT_SESSIONS as u64;
+        for session in 0..DEFAULT_SESSIONS {
+            let mut rng = SeededRng::for_session(crate::run::Options::DEFAULT_SEED, session as u64);
+            // A session's cards of the large job: 80 applied, 2,000 screening, 80 interview,
+            // and 80 offer.
+            let mut owned: Vec<Card> = [(0, 80), (1, 2_000), (2, 80), (3, 80)]
+                .into_iter()
+                .flat_map(|(stage, count)| std::iter::repeat_n(card_in(stage), count))
+                .collect();
+            for _ in 0..share {
+                match draw(&mut rng) {
+                    Draw::SingleMove => {
+                        let slot = rng.below(owned.len());
+                        owned[slot].stage = (owned[slot].stage + 1) % ACTIVE_STAGES;
+                    }
+                    Draw::BulkMove => {
+                        let (to, chosen) = draw_bulk_move(&mut rng, &owned);
+                        assert_eq!(chosen.len(), BULK_SIZE);
+                        for slot in chosen {
+                            assert_ne!(owned[slot].stage, to);
+                            owned[slot].stage = to;
+                        }
+                    }
+                    Draw::BoardLoad { .. } | Draw::ColumnPage { .. } => {}
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_target_with_too_few_cards_left_gives_way_to_the_next_stage() {
+        // Only 99 cards are outside screening, so screening cannot be the target.
+        let owned: Vec<Card> = std::iter::repeat_n(card_in(1), 2_000)
+            .chain(std::iter::repeat_n(card_in(0), 99))
+            .collect();
+        for seed in 0..64 {
+            let (to, chosen) = draw_bulk_move(&mut SeededRng::for_session(seed, 0), &owned);
+            assert_ne!(to, 1);
+            assert_eq!(chosen.len(), BULK_SIZE);
+        }
     }
 
     #[test]

@@ -4,6 +4,7 @@ import type { components } from "../src/lib/api-types.gen";
 import { expect, test } from "./support/app-test";
 import { animationsFinished, findContrastFailures } from "./support/audits";
 import { chooseLocale } from "./support/locale";
+import { CARD_HEIGHT } from "./support/pipeline";
 import { openJob } from "./support/pipeline-job";
 import { OwnerApi, signInAs, uniqueEmail } from "./support/team-api";
 import { execFileSync } from "node:child_process";
@@ -466,7 +467,9 @@ test("scrolls and keyboard-navigates a 2,000-application column within the card-
 
     for (let index = 1; index <= 40; index++) {
       if (index > 1)
-        await expect.poll(() => scroll.evaluate((node) => node.scrollHeight)).toBeGreaterThanOrEqual(index * 50 * 88);
+        await expect
+          .poll(() => scroll.evaluate((node) => node.scrollHeight))
+          .toBeGreaterThanOrEqual(index * 50 * CARD_HEIGHT);
       await scroll.evaluate((node) => {
         node.scrollTop = node.scrollHeight;
       });

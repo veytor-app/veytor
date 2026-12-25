@@ -5,7 +5,7 @@ import type { AppOptions } from "./support/app-test";
 import { chooseLocale } from "./support/locale";
 import { translate } from "./support/locale-bundles";
 import { actOffline } from "./support/offline";
-import { pipelineFixtureIds as ids, installPipelineFixture, pipelineFixture } from "./support/pipeline";
+import { CARD_HEIGHT, pipelineFixtureIds as ids, installPipelineFixture, pipelineFixture } from "./support/pipeline";
 
 const scenario = test.extend<AppOptions>({
   appLocale: ["en-US", { option: true }],
@@ -193,7 +193,9 @@ scenario("pages through 2,000 applications while bounding the mounted cards", as
 
   for (let pageIndex = 1; pageIndex <= 40; pageIndex++) {
     if (pageIndex > 1)
-      await expect.poll(() => scroll.evaluate((node) => node.scrollHeight)).toBeGreaterThanOrEqual(pageIndex * 50 * 88);
+      await expect
+        .poll(() => scroll.evaluate((node) => node.scrollHeight))
+        .toBeGreaterThanOrEqual(pageIndex * 50 * CARD_HEIGHT);
     await scroll.evaluate((node) => {
       node.scrollTop = node.scrollHeight;
     });

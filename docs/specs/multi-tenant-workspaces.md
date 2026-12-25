@@ -213,6 +213,7 @@ The migration adds a foreign key to `organizations(id)` on `organization_id` in 
 | `screening.manage` | unit | owner, admin; users only, never a key (async screening spec §7.1) |
 | `scorecards.read_all` | unit | owner, admin, recruiter, hiring_manager (users only) |
 | `career_site.manage` | unit | owner, admin, recruiter (users only, never a key; career site spec §7.1) |
+| `analytics.read` | unit | owner, admin, recruiter, hiring_manager |
 | `referrals.create` | unit | owner, admin, recruiter, hiring_manager, interviewer (users only, never a key; career site spec §7.1) |
 
 - The `jobs.*`, `candidates.*`, and `interviews.*` rows are reserved here so later epics enforce them without changing roles. A later epic may narrow a grant to "assigned only" (for example interviewers on their own interviews), and may add permissions through a change to this spec.

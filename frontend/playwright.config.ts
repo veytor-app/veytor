@@ -93,7 +93,14 @@ function apiEnvironment(
     STORAGE_LOCAL_ROOT: objects,
     STORAGE_SIGNING_KEY: Buffer.alloc(32, 0x3d).toString("base64"),
     ...(privateIssuers ? { SSO_ALLOW_PRIVATE_ISSUERS: "true" } : {}),
-    ...(fakeLlm ? { LLM_PROVIDER: "fake", LLM_MODEL: "fake-model", LLM_CREDENTIALS_FALLBACK: "env" } : {}),
+    ...(fakeLlm
+      ? {
+          LLM_PROVIDER: "fake",
+          LLM_MODEL: "fake-model",
+          LLM_EMBEDDING_MODEL: "fake-embedding",
+          LLM_CREDENTIALS_FALLBACK: "env",
+        }
+      : {}),
   };
 }
 
