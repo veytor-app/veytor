@@ -19,7 +19,6 @@ use ats_core::talent::page::{
 };
 use ats_core::talent::query_embedding::QueryEmbeddings;
 use ats_core::talent::settings::SearchSettings;
-use ats_core::tenancy::{TenantScope, TenantTx};
 use serde_json::Value;
 use sqlx::Row;
 use talent_world::{Profile, World, now, world};
@@ -477,9 +476,12 @@ async fn a_burst_of_searches_does_not_starve_another_audit_writer() {
     }
 
     for _ in 0..10 {
-        let mut tx = TenantTx::begin_guarded(&w.pool, &TenantScope::new(w.org), lock_timeout)
+        let mut tx = ats_core::testing::tenant_tx(&w.pool, w.org).await;
+        sqlx::query("SELECT set_config('lock_timeout', $1, true)")
+            .bind(lock_timeout.as_millis().to_string())
+            .execute(tx.conn())
             .await
-            .expect("a transaction");
+            .expect("lock_timeout");
         ats_core::repo::ai_audit::lock_head(&mut tx)
             .await
             .expect("the chain head within lock_timeout");
@@ -532,8 +534,9 @@ async fn the_batch_guard_decides_as_the_single_one() {
     let all = [active, withdrawn, anonymized, absent];
     let purposes = [Purpose::TalentPool, Purpose::AiScoring];
 
-    for later in [Duration::ZERO, Duration::from_secs(25 * 3600)] {
-        let at = ats_core::ai::clock::add(now(), later);
+    // Now, and after the talent pool grants expired.
+    for hours in [0, 25] {
+        let at = now() + jiff::SignedDuration::from_hours(hours);
         let mut tx = ats_core::testing::tenant_tx(&w.pool, w.org).await;
         let many = require_active_consents_many(&mut tx, w.unit, &all, &purposes, at)
             .await
