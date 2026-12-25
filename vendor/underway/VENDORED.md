@@ -29,7 +29,9 @@ These annotations preserve the existing lifetime inference. The crate is exclude
 
 `src/worker.rs` also holds the heartbeat of `Worker::process_next_task` in a guard that aborts it on drop. Upstream aborts it only on the straight path, so after a database error, a panic in the handler, or a drop of the processing future the heartbeat went on, and the task was not dequeued again while the process lived. `crates/ats-workers/tests/abandoned_tasks.rs` covers it. Keep this change until an upstream release stops the heartbeat on every exit.
 
-`src/worker.rs` also stops retrying at once after an error. Upstream retries the processing loop and both `run_every` listeners without a pause, so an error that comes back immediately spins: on a closed pool, which never yields, it takes the whole thread. Now a closed pool ends the worker (`run_every` lets running tasks finish and returns the error), and any other error pauses one second, doubling to thirty, until a success or a shutdown.
+`src/worker.rs` also stops retrying at once after an error. Upstream retries the processing loop and both `run_every` listeners (now one, see below) without a pause, so an error that comes back immediately spins: on a closed pool, which never yields, it takes the whole thread. Now a closed pool ends the worker (`run_every` lets running tasks finish and returns the error), and any other error pauses one second, doubling to thirty, until a success or a shutdown.
+
+`src/worker.rs` listens for the shutdown and for task changes on one connection in `run_every` and tells them apart by channel. Upstream opens a listener for each, so every worker holds two idle connections, and 24 workers took the API process past PostgreSQL's usual `max_connections`. `crates/ats-workers/tests/shared_listener.rs` and `tests/connections.rs` cover it.
 
 ## Why
 
