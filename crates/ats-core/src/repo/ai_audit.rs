@@ -24,6 +24,13 @@ FROM candidates
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
 FOR SHARE";
 
+const LOCK_CANDIDATES: &str = "\
+SELECT id, anonymized_at IS NOT NULL AS anonymized
+FROM candidates
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = ANY($3)
+ORDER BY id
+FOR SHARE";
+
 const ENSURE_HEAD: &str = "\
 INSERT INTO ai_audit_chain_heads (organization_id, chain_seq, row_hash)
 VALUES ($1, 0, $2)
@@ -166,6 +173,30 @@ pub async fn lock_candidate(
         })
     })
     .transpose()
+}
+
+/// [`lock_candidate`] for several candidates, in ascending ID order in one statement. Returns
+/// those that exist in the unit and are not anonymized.
+pub async fn lock_candidates(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    candidates: &[CandidateId],
+) -> Result<Vec<CandidateId>, DbError> {
+    let organization_id = tx.organization_id();
+    let ids: Vec<uuid::Uuid> = candidates.iter().map(|id| id.as_uuid()).collect();
+    let rows = sqlx::query(&tenant_sql(LOCK_CANDIDATES))
+        .bind(organization_id.as_uuid())
+        .bind(unit.as_uuid())
+        .bind(&ids)
+        .fetch_all(tx.conn())
+        .await?;
+    let mut present = Vec::with_capacity(rows.len());
+    for row in rows {
+        if !row.try_get::<bool, _>("anonymized")? {
+            present.push(CandidateId::from_uuid(row.try_get("id")?));
+        }
+    }
+    Ok(present)
 }
 
 fn hash(row: &PgRow, column: &str) -> Result<[u8; 32], DbError> {

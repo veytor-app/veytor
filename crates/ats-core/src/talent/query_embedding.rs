@@ -90,7 +90,8 @@ impl QueryEmbeddings {
             sqlx::query(&tenant_sql(
                 "UPDATE talent_query_embeddings SET last_used_at = $5::timestamptz
                  WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2
-                   AND config_digest = $3 AND text_digest = $4",
+                   AND config_digest = $3 AND text_digest = $4
+                   AND last_used_at < $5::timestamptz - interval '1 day'",
             ))
             .bind(organization)
             .bind(unit)

@@ -80,7 +80,8 @@ pub async fn install_country_pack_minimums(pool: &PgPool) -> Result<(), DbError>
 }
 
 const STORED: &str = "\
-SELECT min_version FROM consent_notice_minimums WHERE country_code = $1 AND purpose = $2";
+SELECT purpose, min_version FROM consent_notice_minimums
+WHERE country_code = $1 AND purpose = ANY($2)";
 
 /// The minimum notice version in force for `purpose` in `unit`: the greater of the value stored
 /// for the unit's country and the value of this process's Country Pack for it (ADR 0012
@@ -90,20 +91,35 @@ pub async fn effective_min_notice_version(
     unit: BusinessUnitId,
     purpose: Purpose,
 ) -> Result<u32, DbError> {
+    Ok(effective_min_notice_versions(tx, unit, &[purpose]).await?[0])
+}
+
+/// [`effective_min_notice_version`] of each of `purposes`, in their order.
+pub async fn effective_min_notice_versions(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    purposes: &[Purpose],
+) -> Result<Vec<u32>, DbError> {
     let Some(unit_row) = repo::business_units::get(tx, unit).await? else {
-        return Ok(1);
+        return Ok(vec![1; purposes.len()]);
     };
     let country = CountryCode::parse(&unit_row.country_code)
         .ok_or_else(|| DbError::Query("a business unit holds an unknown country code".into()))?;
-    let pack = pack_min_notice_version(country, purpose);
-    let stored: Option<i32> = sqlx::query_scalar(STORED)
+    let names: Vec<&str> = purposes.iter().map(|purpose| purpose.as_str()).collect();
+    let stored: Vec<(String, i32)> = sqlx::query_as(STORED)
         .bind(country.as_str())
-        .bind(purpose.as_str())
-        .fetch_optional(tx.conn())
+        .bind(&names)
+        .fetch_all(tx.conn())
         .await?;
-    Ok(pack.max(
-        stored
-            .and_then(|version| u32::try_from(version).ok())
-            .unwrap_or(0),
-    ))
+    Ok(purposes
+        .iter()
+        .map(|purpose| {
+            let stored = stored
+                .iter()
+                .find(|(name, _)| name == purpose.as_str())
+                .and_then(|(_, version)| u32::try_from(*version).ok())
+                .unwrap_or(0);
+            pack_min_notice_version(country, *purpose).max(stored)
+        })
+        .collect())
 }

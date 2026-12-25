@@ -98,6 +98,7 @@ pub async fn search_talent_pool(
             organization_id: scope.ctx.organization_id,
             business_unit_id: unit,
             country,
+            distance_unit: scope.business_unit.distance_unit,
             actor: scope.ctx.actor(),
             semantic_text: &request.semantic_text,
             filter: &filter,
@@ -299,9 +300,10 @@ fn refusal(error: SearchError, state: &AppState) -> ApiError {
         SearchError::RateLimited(retry_after) => ApiError::RateLimited { retry_after },
         // Every attempt met a changed consent: retry after a second, and say nothing more.
         SearchError::Busy => ApiError::lock_timeout(std::time::Duration::from_secs(1)),
-        SearchError::Database(ats_core::db::DbError::LockTimeout) => {
-            ApiError::lock_timeout(state.lock_timeout)
-        }
+        // A lock or a statement over its time (ADR 0012 section 3).
+        SearchError::Database(
+            ats_core::db::DbError::LockTimeout | ats_core::db::DbError::BudgetExceeded,
+        ) => ApiError::lock_timeout(state.lock_timeout),
         SearchError::Database(error) => error.into(),
         SearchError::Seal(error) => ApiError::internal(error),
         SearchError::Audit(error) => ApiError::internal(error),
@@ -431,6 +433,16 @@ fn item(masker: &PersonMasker<'_>, unit: DistanceUnit, hit: Hit) -> TalentSearch
     // skills, distance or preferences reach them.
     let restricted = !masker.reveals(PiiField::PostalAddress);
     let justification = hit.justification;
+    let distance = justification
+        .distance(unit)
+        .filter(|_| !restricted)
+        .map(|shown| TalentDistance {
+            value: shown.value,
+            unit: match shown.unit {
+                DistanceUnit::Km => UnitName::Km,
+                DistanceUnit::Mi => UnitName::Mi,
+            },
+        });
     let stated = |stated| {
         if stated {
             TalentPreferenceMatch::Match
@@ -475,16 +487,7 @@ fn item(masker: &PersonMasker<'_>, unit: DistanceUnit, hit: Hit) -> TalentSearch
                     .collect()
             }),
             experience_years: justification.experience_years,
-            distance: justification.distance_km.filter(|_| !restricted).map(|km| {
-                let (value, unit) = match unit {
-                    DistanceUnit::Km => (km, UnitName::Km),
-                    DistanceUnit::Mi => (km / KM_PER_MILE, UnitName::Mi),
-                };
-                TalentDistance {
-                    value: (value * 10.0).round() / 10.0,
-                    unit,
-                }
-            }),
+            distance,
             preferences: (!restricted).then(|| TalentPreferences {
                 pay: stated(justification.pay_stated),
                 contract_type: stated(justification.contract_type_stated),

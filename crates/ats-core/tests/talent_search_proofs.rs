@@ -100,6 +100,7 @@ async fn run(w: &World, service: &TalentSearch, ask: Ask<'_>) -> Result<Page, Se
             organization_id: w.org,
             business_unit_id: ask.unit,
             country: CountryCode::parse("BR").expect("a country"),
+            distance_unit: ats_core::country_packs::DistanceUnit::Km,
             actor: Actor::User(ask.user),
             semantic_text: ask.text,
             filter: &ask.filter,
@@ -176,7 +177,17 @@ async fn a_key_among_other_words_reaches_no_provider_and_writes_nothing() {
 #[tokio::test]
 async fn a_short_number_and_a_decimal_are_neither_sent_nor_digested() {
     let w = world().await;
-    for (text, reduced_without) in [("java developer 4321", "4321"), ("java level 1,5", "1,5")] {
+    // The short number is also a candidate's stored phone.
+    let mut tx = w.raw().await;
+    sqlx::query("UPDATE candidates SET phone = '4321'")
+        .execute(&mut *tx)
+        .await
+        .expect("a phone");
+    tx.commit().await.expect("commit");
+    for (text, reduced_without, reduced) in [
+        ("java developer 4321", "4321", "java developer"),
+        ("java level 1,5", "1,5", "java level"),
+    ] {
         let fake = Arc::new(FakeProvider::new());
         run(&w, &search(&w, &fake), ask(&w, text))
             .await
@@ -199,6 +210,14 @@ async fn a_short_number_and_a_decimal_are_neither_sent_nor_digested() {
         .await
         .expect("a count");
         assert_eq!(holding, 0);
+        let of_reduced: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM talent_query_embeddings WHERE text_digest = $1",
+        )
+        .bind(Sha256::digest(reduced.as_bytes()).to_vec())
+        .fetch_one(&mut *tx)
+        .await
+        .expect("a count");
+        assert_eq!(of_reduced, 1, "{reduced}");
     }
     assert_eq!(count(&w, "talent_query_embeddings").await, 2);
 }

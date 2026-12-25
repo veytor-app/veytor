@@ -11,6 +11,8 @@ use ats_api::app::{AppState, AuthConfig, LayerConfig};
 use ats_core::ai::Clock;
 use ats_core::auth::OrgRole;
 use ats_core::auth::permissions::BusinessUnitRole;
+use ats_core::extensions::pii::{CommunityMasker, FieldView, PiiField, PiiMasker, Viewer};
+use ats_core::ids::BusinessUnitId;
 use ats_core::storage::{
     ConfiguredStore, ContentKind, DEFAULT_MAX_OBJECT_BYTES, LocalFsObjectStore, ObjectKey,
     ObjectStore,
@@ -20,6 +22,7 @@ use axum::Router;
 use common::team::{Org, assert_problem, error_codes, org};
 use common::{AuthApp, TestResponse, call, session_for, start_time};
 use serde_json::{Value, json};
+use sqlx::{PgPool, Postgres, Transaction};
 use talent_world::{Profile, World};
 use uuid::Uuid;
 
@@ -165,6 +168,12 @@ async fn a_country_without_a_place_is_warned_about() {
         response.json()["findings"][0]["code"],
         "talent_search.country_without_place"
     );
+
+    // A router that knows the postal codes of the tests.
+    let router = app.router_with_masker(Arc::new(CommunityMasker));
+    let placed = search_on(&router, &acme, placed_body()).await;
+    assert_eq!(placed.status, 200, "{}", placed.text);
+    assert_eq!(placed.json()["findings"], json!([]));
 }
 
 #[tokio::test]
@@ -403,4 +412,262 @@ async fn an_unset_contact_key_is_null_and_not_masked() {
     assert_eq!(candidate["linkedin_url"], "https://www.linkedin.com/in/ana");
     assert_eq!(candidate["masked_fields"], json!([]));
     assert!(candidate.get("tax_id").is_none());
+}
+
+/// Hides every contact field and where a person lives.
+#[derive(Debug)]
+struct HidesContact;
+
+impl PiiMasker for HidesContact {
+    fn mask(
+        &self,
+        _viewer: Viewer<'_>,
+        _business_unit: BusinessUnitId,
+        field: PiiField,
+        value: &str,
+    ) -> FieldView {
+        match field {
+            PiiField::FullName => FieldView::Visible(value.to_owned()),
+            _ => FieldView::Masked,
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_restricted_viewer_gets_no_contact_no_skills_and_no_distance() {
+    let (app, acme) = pool_of(1).await;
+    let mut tx = app.pool.begin().await.expect("begin");
+    system_access(&mut tx).await;
+    sqlx::query("UPDATE candidates SET phone = '+14155550100'")
+        .execute(&mut *tx)
+        .await
+        .expect("a phone");
+    sqlx::query(
+        "UPDATE talent_profiles SET country_code = 'US', latitude = 37.78, longitude = -122.41,
+             location_source = 'candidate'",
+    )
+    .execute(&mut *tx)
+    .await
+    .expect("a place");
+    tx.commit().await.expect("commit");
+    let router = app.router_with_masker(Arc::new(HidesContact));
+
+    let response = search_on(&router, &acme, placed_body()).await;
+
+    assert_eq!(response.status, 200, "{}", response.text);
+    let item = &response.json()["items"][0];
+    assert_eq!(item["candidate"]["email"], Value::Null);
+    assert_eq!(item["candidate"]["phone"], Value::Null);
+    assert_eq!(
+        item["candidate"]["masked_fields"],
+        json!(["email", "phone"])
+    );
+    let justification = &item["justification"];
+    for member in ["matched_skills", "distance", "preferences"] {
+        assert_eq!(justification[member], Value::Null, "{member}");
+    }
+    assert_eq!(
+        justification["masked_fields"],
+        json!(["matched_skills", "distance", "preferences"])
+    );
+    assert!(!response.text.contains("4155550100") && !response.text.contains("@acme.test"));
+}
+
+fn placed_body() -> Value {
+    json!({
+        "semantic_text": "",
+        "filter": {
+            "location": { "country_code": "US", "postal_code": "94103", "radius": 10 },
+        },
+    })
+}
+
+async fn search_on(router: &Router, acme: &Org, body: Value) -> TestResponse {
+    let uri = format!(
+        "/v1/business-units/{}/talent-pool/search",
+        acme.unit.as_uuid()
+    );
+    call(router, "POST", &uri, &acme.owner_token, Some(body)).await
+}
+
+async fn system_access(tx: &mut Transaction<'_, Postgres>) {
+    sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+        .execute(&mut **tx)
+        .await
+        .expect("system access");
+}
+
+/// The AI audit rows and the `talent_pool.searched` rows.
+async fn written(app: &AuthApp) -> (i64, i64) {
+    let mut tx = app.pool.begin().await.expect("begin");
+    system_access(&mut tx).await;
+    sqlx::query_as(
+        "SELECT (SELECT count(*) FROM ai_scoring_audit_logs),
+                (SELECT count(*) FROM audit_logs WHERE action = 'talent_pool.searched')",
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .expect("counts")
+}
+
+#[tokio::test]
+async fn a_busy_audit_chain_is_a_retryable_503_that_writes_nothing() {
+    let (app, acme) = pool_of(1).await;
+    let body = json!({ "semantic_text": "engineer", "filter": {} });
+    let first = search(&app, &acme, &acme.owner_token, body.clone()).await;
+    assert_eq!(first.status, 200, "{}", first.text);
+    let mut holder = app.pool.begin().await.expect("begin");
+    system_access(&mut holder).await;
+    sqlx::query("SELECT 1 FROM ai_audit_chain_heads FOR UPDATE")
+        .execute(&mut *holder)
+        .await
+        .expect("the chain head");
+
+    let response = search(&app, &acme, &acme.owner_token, body).await;
+
+    assert_problem(&response, 503, "service-unavailable");
+    assert!(response.headers.contains_key("retry-after"));
+    holder.rollback().await.expect("release");
+    assert_eq!(written(&app).await, (1, 1));
+}
+
+/// Waits until `count` backends of this database wait for a lock.
+async fn lock_waiters(app: &AuthApp, count: i64) {
+    loop {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity
+             WHERE datname = current_database() AND wait_event_type = 'Lock'",
+        )
+        .fetch_one(&app.pool)
+        .await
+        .expect("activity");
+        if waiting == count {
+            return;
+        }
+        tokio::task::yield_now().await;
+    }
+}
+
+/// A transaction that holds a candidate's row, so the guard of a page waits for it.
+async fn hold(pool: PgPool, candidate: Uuid) -> Transaction<'static, Postgres> {
+    let mut tx = pool.begin().await.expect("begin");
+    system_access(&mut tx).await;
+    sqlx::query("SELECT 1 FROM candidates WHERE id = $1 FOR NO KEY UPDATE")
+        .bind(candidate)
+        .execute(&mut *tx)
+        .await
+        .expect("a lock");
+    tx
+}
+
+async fn withdraw(mut tx: Transaction<'static, Postgres>, candidate: Uuid) {
+    sqlx::query(
+        "INSERT INTO privacy_consents
+         SELECT (jsonb_populate_record(g, jsonb_build_object('id', gen_random_uuid(),
+             'action', 'withdrawn', 'expires_at', NULL,
+             'occurred_at', g.occurred_at + interval '1 second'))).*
+         FROM privacy_consents g WHERE g.candidate_id = $1 AND g.purpose = 'ai_scoring'",
+    )
+    .bind(candidate)
+    .execute(&mut *tx)
+    .await
+    .expect("a withdrawal");
+    tx.commit().await.expect("release");
+}
+
+#[tokio::test]
+async fn three_dropped_attempts_show_nothing_and_keep_the_cursor() {
+    let (app, acme) = pool_of(5).await;
+    let body = json!({ "semantic_text": "", "filter": { "experience": { "max_years": 40 } } });
+    let mut first_body = body.clone();
+    first_body["limit"] = json!(1);
+    let first = search(&app, &acme, &acme.owner_token, first_body).await;
+    let cursor = first.json()["next_cursor"].clone();
+    let shown = first.json()["items"][0]["candidate"]["id"].clone();
+    let mut second_body = body;
+    second_body["cursor"] = cursor;
+    let mut tx = app.pool.begin().await.expect("begin");
+    system_access(&mut tx).await;
+    // The guard locks in ascending order, so each attempt reaches the next of these in turn.
+    let ids: Vec<Uuid> =
+        sqlx::query_scalar("SELECT id FROM candidates WHERE id::text <> $1 ORDER BY id DESC")
+            .bind(shown.as_str().expect("an id"))
+            .fetch_all(&mut *tx)
+            .await
+            .expect("the others");
+    drop(tx);
+
+    let mut held = hold(app.pool.clone(), ids[0]).await;
+    let release = async {
+        for attempt in 0..3 {
+            lock_waiters(&app, 1).await;
+            if attempt == 2 {
+                withdraw(held, ids[attempt]).await;
+                break;
+            }
+            let next = tokio::spawn(hold(app.pool.clone(), ids[attempt + 1]));
+            lock_waiters(&app, 2).await;
+            withdraw(held, ids[attempt]).await;
+            held = next.await.expect("the next lock");
+        }
+    };
+
+    let (response, ()) = tokio::join!(
+        search(&app, &acme, &acme.owner_token, second_body.clone()),
+        release
+    );
+
+    assert_problem(&response, 503, "service-unavailable");
+    assert_eq!(response.headers["retry-after"], "1");
+    for id in &ids {
+        assert!(!response.text.contains(&id.to_string()));
+    }
+    assert!(!response.text.contains("rrf"));
+    assert_eq!(written(&app).await, (1, 1));
+    let retried = search(&app, &acme, &acme.owner_token, second_body).await;
+    assert_eq!(retried.status, 200, "{}", retried.text);
+    assert_eq!(retried.json()["items"][0]["candidate"]["id"], json!(ids[3]));
+}
+
+#[tokio::test]
+async fn a_page_beside_a_bulk_move_does_not_deadlock() {
+    let (app, acme) = pool_of(2).await;
+    let mut tx = app.pool.begin().await.expect("begin");
+    system_access(&mut tx).await;
+    let ids: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM candidates ORDER BY id")
+        .fetch_all(&mut *tx)
+        .await
+        .expect("the candidates");
+    drop(tx);
+    // As a bulk move does (ADR 0008 section 3): `FOR UPDATE`, ascending.
+    let mut mover = app.pool.begin().await.expect("begin");
+    system_access(&mut mover).await;
+    let lock = "SELECT 1 FROM candidates WHERE id = $1 FOR UPDATE";
+    sqlx::query(lock)
+        .bind(ids[0])
+        .execute(&mut *mover)
+        .await
+        .expect("the lower");
+    let advance = async {
+        lock_waiters(&app, 1).await;
+        sqlx::query(lock)
+            .bind(ids[1])
+            .execute(&mut *mover)
+            .await
+            .expect("the higher, with no deadlock");
+        mover.commit().await.expect("commit");
+    };
+
+    let (response, ()) = tokio::join!(
+        search(
+            &app,
+            &acme,
+            &acme.owner_token,
+            json!({ "semantic_text": "engineer", "filter": {} })
+        ),
+        advance
+    );
+
+    assert_eq!(response.status, 200, "{}", response.text);
+    assert_eq!(response.json()["total"], 2);
 }

@@ -7,16 +7,19 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ats_core::ai::ManualClock;
-use ats_core::country_packs::CountryCode;
+use ats_core::country_packs::{CountryCode, DistanceUnit, Purpose};
 use ats_core::cursor::Sealer;
 use ats_core::geo::FixturePostalGeocoder;
 use ats_core::ids::CandidateId;
 use ats_core::privacy::audit::Actor;
+use ats_core::privacy::consents::ConsentAction;
+use ats_core::privacy::guard::{require_active_consent, require_active_consents_many};
 use ats_core::talent::page::{
     LocationFilter, Page, PageRequest, SearchError, SearchFilter, SemanticUse, TalentSearch,
 };
 use ats_core::talent::query_embedding::QueryEmbeddings;
 use ats_core::talent::settings::SearchSettings;
+use ats_core::tenancy::{TenantScope, TenantTx};
 use serde_json::Value;
 use sqlx::Row;
 use talent_world::{Profile, World, now, world};
@@ -57,6 +60,7 @@ fn request<'a>(
         organization_id: w.org,
         business_unit_id: w.unit,
         country: CountryCode::parse("BR").expect("a country"),
+        distance_unit: DistanceUnit::Km,
         actor: Actor::User(w.owner),
         semantic_text: text,
         filter,
@@ -287,13 +291,8 @@ async fn the_sixty_first_search_of_a_minute_is_refused() {
     assert!(matches!(refused, Err(SearchError::RateLimited(_))));
 }
 
-#[tokio::test]
-async fn a_consent_withdrawn_while_the_page_is_guarded_leaves_no_trace_of_the_candidate() {
-    let w = world().await;
-    engineers(&w, 2).await;
-    let before = page(&w, "engineer", None, 25).await;
-    let leaving = before.hits[0].candidate_id;
-
+/// The page of `search_text` with `leaving` withdrawing between its statement and its guard.
+async fn page_while_withdrawing(w: &World, leaving: CandidateId, limit: u32) -> Page {
     // Holds the candidate's row, so the guard waits after the statement has selected them.
     let mut writer = w.raw().await;
     sqlx::query("SELECT 1 FROM candidates WHERE id = $1 FOR NO KEY UPDATE")
@@ -329,12 +328,167 @@ async fn a_consent_withdrawn_while_the_page_is_guarded_leaves_no_trace_of_the_ca
         writer.commit().await.expect("release");
     };
 
-    let (found, ()) = tokio::join!(page(&w, "engineer", None, 25), release);
+    let (found, ()) = tokio::join!(page(w, "engineer", None, limit), release);
+    found
+}
+
+#[tokio::test]
+async fn a_consent_withdrawn_while_the_page_is_guarded_leaves_no_trace_of_the_candidate() {
+    let w = world().await;
+    engineers(&w, 2).await;
+    let before = page(&w, "engineer", None, 25).await;
+    let leaving = before.hits[0].candidate_id;
+
+    let found = page_while_withdrawing(&w, leaving, 25).await;
 
     assert_eq!(found.total, 1);
     assert!(!shown(&found).contains(&leaving));
     assert_eq!(found.hits[0].rank, 1);
     assert_eq!(written(&w).await, (3, 2));
+}
+
+#[tokio::test]
+async fn a_withdrawal_of_the_lookahead_alone_leaves_no_next_page() {
+    let w = world().await;
+    engineers(&w, 3).await;
+    let lookahead = page(&w, "engineer", None, 25).await.hits[2].candidate_id;
+
+    let found = page_while_withdrawing(&w, lookahead, 2).await;
+
+    assert_eq!((found.total, found.hits.len()), (2, 2));
+    assert_eq!(found.next_cursor, None);
+}
+
+#[tokio::test]
+async fn a_candidate_who_moves_behind_the_cursor_is_evaluated_and_recorded_again() {
+    let w = world().await;
+    engineers(&w, 3).await;
+    let filter = SearchFilter {
+        max_years: Some(50),
+        ..SearchFilter::default()
+    };
+    let service = search(&w);
+    let first = service
+        .search(request(&w, "", &filter, None, 2))
+        .await
+        .expect("a page");
+    let moved = first.hits[0].candidate_id;
+    let mut tx = w.raw().await;
+    sqlx::query("UPDATE talent_profiles SET experience_months = 1 WHERE candidate_id = $1")
+        .bind(moved.as_uuid())
+        .execute(&mut *tx)
+        .await
+        .expect("a refresh");
+    tx.commit().await.expect("commit");
+
+    let second = service
+        .search(request(&w, "", &filter, first.next_cursor.as_deref(), 25))
+        .await
+        .expect("a page");
+
+    assert_eq!(shown(&second).last(), Some(&moved));
+    assert_eq!(second.hits.len(), 2);
+    assert_eq!(written(&w).await, (4, 2));
+    let mut tx = w.raw().await;
+    let entries: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM ai_scoring_audit_logs WHERE candidate_id = $1")
+            .bind(moved.as_uuid())
+            .fetch_one(&mut *tx)
+            .await
+            .expect("a count");
+    assert_eq!(entries, 2);
+}
+
+#[tokio::test]
+async fn the_entry_states_a_distance_as_the_result_shows_it() {
+    let w = world().await;
+    w.profile(Profile {
+        country: Some("US"),
+        point: Some((37.80, -122.41)),
+        ..Profile::default()
+    })
+    .await;
+    let filter = SearchFilter {
+        location: Some(LocationFilter {
+            country_code: "US".to_owned(),
+            postal_code: Some("94103".to_owned()),
+            radius_km: Some(50.0),
+        }),
+        ..SearchFilter::default()
+    };
+
+    let found = search(&w)
+        .search(PageRequest {
+            distance_unit: DistanceUnit::Mi,
+            ..request(&w, "", &filter, None, 25)
+        })
+        .await
+        .expect("a page");
+
+    let shown = found.hits[0]
+        .justification
+        .distance(DistanceUnit::Mi)
+        .expect("a distance");
+    let mut tx = w.raw().await;
+    let outcome: String = sqlx::query_scalar("SELECT outcome FROM ai_audit_payloads")
+        .fetch_one(&mut *tx)
+        .await
+        .expect("an entry");
+    let outcome: Value = serde_json::from_str(&outcome).expect("JSON");
+    let justification = &outcome["justification"];
+    assert_eq!(
+        justification["distance"],
+        serde_json::json!({ "value": shown.value, "unit": "mi" })
+    );
+    assert_eq!((shown.value * 10.0).fract(), 0.0);
+    assert!(justification.get("distance_km").is_none());
+}
+
+#[tokio::test]
+async fn a_burst_of_searches_does_not_starve_another_audit_writer() {
+    let w = world().await;
+    engineers(&w, 5).await;
+    let lock_timeout = Duration::from_secs(2);
+    let mut service = search(&w);
+    service.lock_timeout = lock_timeout;
+    let mut burst = tokio::task::JoinSet::new();
+    for _ in 0..20 {
+        let service = service.clone();
+        let (org, unit, owner) = (w.org, w.unit, w.owner);
+        burst.spawn(async move {
+            let filter = SearchFilter::default();
+            service
+                .search(PageRequest {
+                    organization_id: org,
+                    business_unit_id: unit,
+                    country: CountryCode::parse("BR").expect("a country"),
+                    distance_unit: DistanceUnit::Km,
+                    actor: Actor::User(owner),
+                    semantic_text: "engineer",
+                    filter: &filter,
+                    cursor: None,
+                    limit: 5,
+                    request_id: Uuid::new_v4().to_string(),
+                    trace_id: None,
+                })
+                .await
+                .map(|page| page.hits.len())
+        });
+    }
+
+    for _ in 0..10 {
+        let mut tx = TenantTx::begin_guarded(&w.pool, &TenantScope::new(w.org), lock_timeout)
+            .await
+            .expect("a transaction");
+        ats_core::repo::ai_audit::lock_head(&mut tx)
+            .await
+            .expect("the chain head within lock_timeout");
+        tx.commit().await.expect("commit");
+    }
+
+    for hits in burst.join_all().await {
+        assert_eq!(hits.expect("a page"), 5);
+    }
 }
 
 #[tokio::test]
@@ -357,4 +511,49 @@ async fn a_statement_over_its_time_is_cancelled_and_writes_nothing() {
 
     assert!(matches!(refused, Err(SearchError::Database(_))));
     assert_eq!(written(&w).await, (0, 0));
+}
+
+#[tokio::test]
+async fn the_batch_guard_decides_as_the_single_one() {
+    let w = world().await;
+    let active = w.profile(Profile::default()).await;
+    let withdrawn = w.profile(Profile::default()).await;
+    w.consent(withdrawn, Purpose::AiScoring, ConsentAction::Withdrawn)
+        .await;
+    let anonymized = w.profile(Profile::default()).await;
+    let mut tx = w.raw().await;
+    sqlx::query("UPDATE candidates SET anonymized_at = now() WHERE id = $1")
+        .bind(anonymized.as_uuid())
+        .execute(&mut *tx)
+        .await
+        .expect("anonymized");
+    tx.commit().await.expect("commit");
+    let absent = CandidateId::from_uuid(Uuid::new_v4());
+    let all = [active, withdrawn, anonymized, absent];
+    let purposes = [Purpose::TalentPool, Purpose::AiScoring];
+
+    for later in [Duration::ZERO, Duration::from_secs(25 * 3600)] {
+        let at = ats_core::ai::clock::add(now(), later);
+        let mut tx = ats_core::testing::tenant_tx(&w.pool, w.org).await;
+        let many = require_active_consents_many(&mut tx, w.unit, &all, &purposes, at)
+            .await
+            .expect("the batch");
+        for candidate in all {
+            let mut single = Vec::new();
+            for purpose in purposes {
+                if let Ok(proof) =
+                    require_active_consent(&mut tx, w.unit, candidate, purpose, at).await
+                {
+                    single.push(proof.consent_id());
+                }
+            }
+            let batch = many.get(&candidate).map(|proofs| {
+                proofs
+                    .iter()
+                    .map(|proof| proof.consent_id())
+                    .collect::<Vec<_>>()
+            });
+            assert_eq!(batch, (single.len() == 2).then_some(single));
+        }
+    }
 }

@@ -325,3 +325,98 @@ async fn every_filter_applies_and_an_unstated_preference_passes() {
         .await;
     assert_eq!(ids(&result), [bare]);
 }
+
+/// Every row of the result, read one page of one row at a time through its sort key.
+async fn paged(w: &World, query: SearchQuery<'_>) -> Vec<(CandidateId, i64, i64)> {
+    let mut after = None;
+    let mut seen = Vec::new();
+    loop {
+        let result = w
+            .search(SearchQuery {
+                after,
+                rows: 1,
+                ..query
+            })
+            .await;
+        let Some(row) = result.candidates.first() else {
+            return seen;
+        };
+        assert_eq!(row.rank as usize, seen.len() + 1);
+        seen.push((row.key.candidate_id, row.key.k1, row.key.k2));
+        after = Some(row.key);
+    }
+}
+
+fn fused<'a>(w: &World) -> SearchQuery<'a> {
+    SearchQuery {
+        text: Some("rust"),
+        vector: Some(QueryVector {
+            values: &[1.0, 0.0],
+            config_digest: DIGEST,
+        }),
+        ..w.query()
+    }
+}
+
+#[tokio::test]
+async fn a_tied_score_and_best_rank_page_by_candidate() {
+    let w = world().await;
+    // First of one branch each: the same score and the same best rank.
+    let near = w
+        .profile(Profile {
+            words: "gardener",
+            vector: Some([1.0, 0.0]),
+            ..Profile::default()
+        })
+        .await;
+    let worded = w
+        .profile(Profile {
+            words: "rust",
+            ..Profile::default()
+        })
+        .await;
+    let mut expected = vec![near, worded];
+    expected.sort_by_key(|id| id.as_uuid());
+
+    let seen = paged(&w, fused(&w)).await;
+
+    let score = 1_000_000_000 / 61;
+    assert_eq!(seen, [(expected[0], score, 1), (expected[1], score, 1)]);
+}
+
+#[tokio::test]
+async fn a_tied_score_pages_by_the_best_branch_rank() {
+    let w = world().await;
+    // First by meaning alone, and 62nd of both branches: 1/61 = 2 * 1/122 in integers.
+    let first_of_one = w
+        .profile(Profile {
+            words: "gardener",
+            vector: Some([1.0, 0.0]),
+            ..Profile::default()
+        })
+        .await;
+    for filler in 0..61 {
+        w.profile(Profile {
+            words: "rust rust rust",
+            vector: (filler < 60).then_some([1.0, 1.0]),
+            ..Profile::default()
+        })
+        .await;
+    }
+    let both = w
+        .profile(Profile {
+            words: "rust",
+            vector: Some([0.0, 1.0]),
+            ..Profile::default()
+        })
+        .await;
+
+    let seen = paged(&w, fused(&w)).await;
+
+    assert_eq!(seen.len(), 63);
+    let score = 1_000_000_000 / 61;
+    let at = |id| seen.iter().position(|row| row.0 == id).expect("ranked");
+    assert_eq!(seen[at(first_of_one)], (first_of_one, score, 1));
+    assert_eq!(seen[at(both)], (both, score, 62));
+    assert!(at(first_of_one) < at(both));
+}

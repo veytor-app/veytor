@@ -3,6 +3,7 @@
 //! page. Only an attempt whose consent guard drops nothing answers, writes the audit rows and
 //! seals a cursor. A refused search writes nothing.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -10,6 +11,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
+use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
@@ -26,14 +28,15 @@ use crate::auth::password_reset::take_window;
 use crate::country_packs::{CountryCode, DistanceUnit, Purpose};
 use crate::cursor::SealFailed;
 use crate::db::DbError;
-use crate::geo::{LatLon, PostalGeocoder, distance};
+use crate::geo::{LatLon, PostalGeocoder, distance, from_km};
 use crate::ids::{BusinessUnitId, CandidateId, OrganizationId};
 use crate::jobs::guardrail::Finding;
 use crate::privacy::ai_audit::{
     self, AppendError, ComputedEntry, TalentSearchKind, TalentSearchWeights, Weights,
 };
 use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject, TraceId};
-use crate::privacy::guard::{ConsentError, ConsentProof, require_active_consent};
+use crate::privacy::guard::{ConsentProof, require_active_consents_many};
+use crate::repo::candidates::Candidate;
 use crate::repo::{self, tenant_sql};
 use crate::resumes::ParsedProfile;
 use crate::resumes::profile::{Month, experience_months, last_used};
@@ -89,6 +92,8 @@ pub struct PageRequest<'a> {
     pub business_unit_id: BusinessUnitId,
     /// The unit's country, whose pack reads the query.
     pub country: CountryCode,
+    /// The unit's, in which the audit entries state a distance.
+    pub distance_unit: DistanceUnit,
     pub actor: Actor,
     pub semantic_text: &'a str,
     pub filter: &'a SearchFilter,
@@ -120,7 +125,7 @@ pub enum SearchError {
     #[error(transparent)]
     Seal(#[from] SealFailed),
     #[error(transparent)]
-    Audit(#[from] AppendError),
+    Audit(AppendError),
     #[error(transparent)]
     Database(#[from] DbError),
 }
@@ -128,6 +133,16 @@ pub enum SearchError {
 impl From<sqlx::Error> for SearchError {
     fn from(error: sqlx::Error) -> Self {
         Self::Database(error.into())
+    }
+}
+
+/// A database error of the append, such as a busy chain head, stays one: it may be retried.
+impl From<AppendError> for SearchError {
+    fn from(error: AppendError) -> Self {
+        match error {
+            AppendError::Database(error) => Self::Database(error),
+            other => Self::Audit(other),
+        }
     }
 }
 
@@ -165,7 +180,7 @@ pub struct MatchedSkill {
     pub last_used: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Semantic {
     pub rank: u32,
     /// Cosine similarity per mille.
@@ -183,6 +198,78 @@ pub struct Justification {
     pub distance_km: Option<f64>,
     pub pay_stated: bool,
     pub contract_type_stated: bool,
+}
+
+/// A distance as it is shown: one decimal, in the unit of the business unit.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct ShownDistance {
+    pub value: f64,
+    #[serde(serialize_with = "unit_name")]
+    pub unit: DistanceUnit,
+}
+
+fn unit_name<S: serde::Serializer>(unit: &DistanceUnit, to: S) -> Result<S::Ok, S::Error> {
+    to.serialize_str(unit.as_str())
+}
+
+/// What the AI audit and a candidate's export hold of a [`Justification`]: the same members,
+/// with no chip and no other recruiter text (spec §6.5).
+#[derive(Serialize)]
+pub struct AuditMatchJustification {
+    semantic: Option<Semantic>,
+    text: Option<AuditTextMatch>,
+    matched_skills: Vec<AuditMatchedSkill>,
+    experience_years: u32,
+    distance: Option<ShownDistance>,
+    preferences: AuditPreferences,
+}
+
+#[derive(Serialize)]
+struct AuditTextMatch {
+    rank: u32,
+}
+
+#[derive(Serialize)]
+struct AuditMatchedSkill {
+    skill: String,
+    last_used: Option<String>,
+}
+
+#[derive(Serialize)]
+struct AuditPreferences {
+    pay: &'static str,
+    contract_type: &'static str,
+}
+
+impl Justification {
+    pub fn distance(&self, unit: DistanceUnit) -> Option<ShownDistance> {
+        self.distance_km.map(|km| ShownDistance {
+            value: (from_km(km, unit) * 10.0).round() / 10.0,
+            unit,
+        })
+    }
+
+    pub fn for_audit(&self, unit: DistanceUnit) -> AuditMatchJustification {
+        let stated = |stated: bool| if stated { "match" } else { "not_stated" };
+        AuditMatchJustification {
+            semantic: self.semantic,
+            text: self.text_rank.map(|rank| AuditTextMatch { rank }),
+            matched_skills: self
+                .matched_skills
+                .iter()
+                .map(|matched| AuditMatchedSkill {
+                    skill: matched.skill.clone(),
+                    last_used: matched.last_used.clone(),
+                })
+                .collect(),
+            experience_years: self.experience_years,
+            distance: self.distance(unit),
+            preferences: AuditPreferences {
+                pay: stated(self.pay_stated),
+                contract_type: stated(self.contract_type_stated),
+            },
+        }
+    }
 }
 
 /// Candidate PII, so it has no `Debug`.
@@ -397,10 +484,14 @@ impl TalentSearch {
             self.lock_timeout,
         )
         .await?;
-        sqlx::query("SELECT set_config('statement_timeout', $1, true)")
-            .bind(self.settings.statement_timeout.as_millis().to_string())
-            .execute(tx.conn())
-            .await?;
+        // A generic plan would not see how selective the filters are (ADR 0012 section 3).
+        sqlx::query(
+            "SELECT set_config('statement_timeout', $1, true),
+                    set_config('plan_cache_mode', 'force_custom_plan', true)",
+        )
+        .bind(self.settings.statement_timeout.as_millis().to_string())
+        .execute(tx.conn())
+        .await?;
         let ranked = search::ranked(
             &mut tx,
             &SearchQuery {
@@ -436,30 +527,19 @@ impl TalentSearch {
         )
         .await?;
 
-        // Every selected candidate, the lookahead included, in ascending ID order.
-        let mut selected: Vec<&RankedCandidate> = ranked.candidates.iter().collect();
-        selected.sort_by_key(|row| row.key.candidate_id.as_uuid());
-        let mut proofs = std::collections::HashMap::new();
-        for row in selected {
-            let candidate = row.key.candidate_id;
-            let Some(proof) = guard(&mut tx, unit, row, now).await? else {
-                tracing::info!(
-                    metric = "talent_search_attempt_dropped_total",
-                    "a talent search page is computed again: a consent changed"
-                );
-                return Ok(None);
-            };
-            proofs.insert(candidate, proof);
-        }
+        // Every selected candidate, the lookahead included.
+        let Some(proofs) = guard(&mut tx, unit, &ranked.candidates, now).await? else {
+            tracing::info!(
+                metric = "talent_search_attempt_dropped_total",
+                "a talent search page is computed again: a consent changed"
+            );
+            return Ok(None);
+        };
 
         let shown = ranked.candidates.len().min(request.limit as usize);
-        let mut hits = Vec::with_capacity(shown);
-        for row in &ranked.candidates[..shown] {
-            let Some(hit) = hit(&mut tx, prepared, row).await? else {
-                return Ok(None);
-            };
-            hits.push(hit);
-        }
+        let Some(hits) = hits(&mut tx, prepared, &ranked.candidates[..shown]).await? else {
+            return Ok(None);
+        };
         let next_cursor = match ranked.candidates.get(shown) {
             Some(_) => Some(self.seal(ranked.candidates[shown - 1].key, &prepared.associated)?),
             None => None,
@@ -494,50 +574,53 @@ impl TalentSearch {
     }
 }
 
-/// The proof of `ai_scoring` when both purposes are active under the grants the profile was
-/// built with; `None` otherwise.
+/// The proof of `ai_scoring` of every row, when both purposes of each are active under the
+/// grants its profile was built with; `None` otherwise.
 async fn guard(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
-    row: &RankedCandidate,
+    rows: &[RankedCandidate],
     now: Timestamp,
-) -> Result<Option<ConsentProof>, SearchError> {
-    let candidate = row.key.candidate_id;
-    let mut proofs = Vec::with_capacity(2);
-    for (purpose, grant) in [
-        (Purpose::TalentPool, row.talent_pool_grant_id),
-        (Purpose::AiScoring, row.ai_scoring_grant_id),
-    ] {
-        match require_active_consent(tx, unit, candidate, purpose, now).await {
-            Ok(proof) if proof.consent_id().as_uuid() == grant => proofs.push(proof),
-            Ok(_)
-            | Err(
-                ConsentError::NoActiveConsent { .. }
-                | ConsentError::CandidateAnonymized
-                | ConsentError::NotFound
-                | ConsentError::ProofFromAnotherTransaction,
-            ) => return Ok(None),
-            Err(ConsentError::Database(error)) => return Err(error.into()),
-        }
-    }
-    Ok(proofs.pop())
+) -> Result<Option<HashMap<CandidateId, ConsentProof>>, SearchError> {
+    let ids: Vec<CandidateId> = rows.iter().map(|row| row.key.candidate_id).collect();
+    let purposes = [Purpose::TalentPool, Purpose::AiScoring];
+    let mut active = require_active_consents_many(tx, unit, &ids, &purposes, now).await?;
+    Ok(rows
+        .iter()
+        .map(|row| {
+            let candidate = row.key.candidate_id;
+            let proofs = active.remove(&candidate)?;
+            let grants = [row.talent_pool_grant_id, row.ai_scoring_grant_id];
+            if !proofs.iter().map(|p| p.consent_id().as_uuid()).eq(grants) {
+                return None;
+            }
+            Some((candidate, proofs.into_iter().next_back()?))
+        })
+        .collect())
 }
 
-/// What a result shows of one guarded candidate; `None` when its profile is gone.
-async fn hit(
+/// What the results show of their guarded candidates, read in two statements; `None` when a
+/// profile is gone.
+async fn hits(
     tx: &mut TenantTx,
     prepared: &Prepared<'_>,
-    row: &RankedCandidate,
-) -> Result<Option<Hit>, SearchError> {
-    let request = prepared.request;
-    let unit = request.business_unit_id;
-    let candidate_id = row.key.candidate_id;
+    rows: &[RankedCandidate],
+) -> Result<Option<Vec<Hit>>, SearchError> {
+    let unit = prepared.request.business_unit_id;
     let organization = tx.organization_id().as_uuid();
-    let Some(candidate) = repo::candidates::get(tx, unit, candidate_id).await? else {
-        return Ok(None);
-    };
-    let Some(stored) = sqlx::query(&tenant_sql(
-        "SELECT r.parsed_profile_json, r.received_on::text AS received_on,
+    let ids: Vec<Uuid> = rows
+        .iter()
+        .map(|row| row.key.candidate_id.as_uuid())
+        .collect();
+    let mut candidates: HashMap<CandidateId, Candidate> =
+        repo::candidates::get_many(tx, unit, &ids)
+            .await?
+            .into_iter()
+            .map(|candidate| (candidate.id, candidate))
+            .collect();
+    let mut profiles = HashMap::with_capacity(ids.len());
+    for row in sqlx::query(&tenant_sql(
+        "SELECT p.candidate_id, r.parsed_profile_json, r.received_on::text AS received_on,
                 p.latitude, p.longitude,
                 c.desired_pay_min_cents IS NOT NULL AS pay_stated,
                 cardinality(c.desired_contract_types) > 0 AS contract_type_stated
@@ -547,16 +630,35 @@ async fn hit(
          JOIN resume_parses r ON r.organization_id = p.organization_id
              AND r.business_unit_id = p.business_unit_id AND r.id = p.resume_parse_id
          WHERE /*tenant*/p.organization_id = $1 AND p.business_unit_id = $2
-           AND p.candidate_id = $3",
+           AND p.candidate_id = ANY($3)",
     ))
     .bind(organization)
     .bind(unit.as_uuid())
-    .bind(candidate_id.as_uuid())
-    .fetch_optional(tx.conn())
+    .bind(&ids)
+    .fetch_all(tx.conn())
     .await?
-    else {
-        return Ok(None);
-    };
+    {
+        profiles.insert(CandidateId::from_uuid(row.try_get("candidate_id")?), row);
+    }
+    let mut hits = Vec::with_capacity(rows.len());
+    for row in rows {
+        let id = row.key.candidate_id;
+        let Some((candidate, stored)) = candidates.remove(&id).zip(profiles.get(&id)) else {
+            return Ok(None);
+        };
+        hits.push(hit(prepared, row, candidate, stored)?);
+    }
+    Ok(Some(hits))
+}
+
+fn hit(
+    prepared: &Prepared<'_>,
+    row: &RankedCandidate,
+    candidate: Candidate,
+    stored: &PgRow,
+) -> Result<Hit, SearchError> {
+    let request = prepared.request;
+    let candidate_id = row.key.candidate_id;
     let parsed: Option<Value> = stored.try_get("parsed_profile_json")?;
     let parsed: Option<ParsedProfile> = parsed.and_then(|v| serde_json::from_value(v).ok());
     let received: Option<String> = stored.try_get("received_on")?;
@@ -582,7 +684,7 @@ async fn hit(
         (Some(profile), Some(received)) => experience_months(profile, received) / 12,
         _ => 0,
     };
-    Ok(Some(Hit {
+    Ok(Hit {
         candidate_id,
         rank: row.rank,
         rrf: if prepared.screened.text_query.is_none() && prepared.embedding.is_none() {
@@ -613,7 +715,7 @@ async fn hit(
             linkedin_url: candidate.linkedin_url,
             country_code: candidate.country.map(|c| c.as_str().to_owned()),
         },
-    }))
+    })
 }
 
 fn per_mille(cosine: f64) -> u32 {
@@ -658,28 +760,12 @@ fn matched_skills(chips: &[String], profile: &ParsedProfile, received: Month) ->
         .collect()
 }
 
-/// What the AI audit keeps of one result: no chip and no other recruiter text (spec §6.5).
-fn audit_outcome(hit: &Hit, embedding: Option<&QueryEmbedding>) -> Value {
-    let justification = &hit.justification;
-    let stated = |stated: bool| if stated { "match" } else { "not_stated" };
+/// What the AI audit keeps of one result.
+fn audit_outcome(hit: &Hit, unit: DistanceUnit, embedding: Option<&QueryEmbedding>) -> Value {
     let mut outcome = json!({
         "rank": hit.rank,
         "rrf": hit.rrf,
-        "justification": {
-            "semantic": justification.semantic.map(|s| {
-                json!({ "rank": s.rank, "similarity": s.similarity })
-            }),
-            "text": justification.text_rank.map(|rank| json!({ "rank": rank })),
-            "matched_skills": justification.matched_skills.iter().map(|m| {
-                json!({ "skill": m.skill, "last_used": m.last_used })
-            }).collect::<Vec<_>>(),
-            "experience_years": justification.experience_years,
-            "distance_km": justification.distance_km,
-            "preferences": {
-                "pay": stated(justification.pay_stated),
-                "contract_type": stated(justification.contract_type_stated),
-            },
-        },
+        "justification": hit.justification.for_audit(unit),
     });
     if let Some(embedding) = embedding {
         outcome["query_embedding"] = json!({
@@ -697,7 +783,7 @@ async fn record(
     prepared: &Prepared<'_>,
     total: u32,
     hits: &[Hit],
-    proofs: &std::collections::HashMap<CandidateId, ConsentProof>,
+    proofs: &HashMap<CandidateId, ConsentProof>,
     now: Timestamp,
 ) -> Result<(), SearchError> {
     let request = prepared.request;
@@ -727,7 +813,7 @@ async fn record(
     };
     let outcomes: Vec<Value> = hits
         .iter()
-        .map(|hit| audit_outcome(hit, prepared.embedding.as_ref()))
+        .map(|hit| audit_outcome(hit, request.distance_unit, prepared.embedding.as_ref()))
         .collect();
     let inputs = [("search", prepared.canonical.as_str())];
     let entries: Vec<(&ConsentProof, ComputedEntry<'_>)> = hits

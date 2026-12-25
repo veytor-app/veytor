@@ -347,6 +347,25 @@ pub(crate) async fn erasure_scheduled(
         .await?)
 }
 
+/// The candidates of `candidates` whose erasure is `scheduled`.
+pub(crate) async fn erasures_scheduled(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    candidates: &[CandidateId],
+) -> Result<Vec<CandidateId>, DbError> {
+    const SCHEDULED_AMONG: &str = "SELECT candidate_id FROM privacy_requests
+        WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = ANY($3)
+          AND kind = 'erasure' AND status = 'scheduled'";
+    let ids: Vec<Uuid> = candidates.iter().map(|id| id.as_uuid()).collect();
+    let found: Vec<Uuid> = sqlx::query_scalar(&tenant_sql(SCHEDULED_AMONG))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(&ids)
+        .fetch_all(tx.conn())
+        .await?;
+    Ok(found.into_iter().map(CandidateId::from_uuid).collect())
+}
+
 /// Move a scheduled erasure later under the candidate lock. Never shorten an existing hold.
 pub(crate) async fn defer_erasure(
     tx: &mut TenantTx,

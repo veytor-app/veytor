@@ -114,6 +114,7 @@ async fn no_text_of_a_search_is_logged_or_audited() {
                 organization_id: w.org,
                 business_unit_id: w.unit,
                 country: CountryCode::parse("BR").expect("a country"),
+                distance_unit: ats_core::country_packs::DistanceUnit::Km,
                 actor: Actor::User(w.owner),
                 semantic_text: "engineer canaryword",
                 filter,
