@@ -3297,7 +3297,14 @@
       "empty": "No AI evaluation of your data has been recorded.",
       "purpose": "Purpose",
       "occurredAt": "When",
-      "model": "Feature, provider, and model"
+      "model": "Feature, provider, and model",
+      "older": {
+        "load": "Load older evaluations",
+        "loading": "Loading older evaluations…",
+        "failed": "The older evaluations could not be loaded. Try again.",
+        "loaded_one": "{{count}} older evaluation loaded.",
+        "loaded_other": "{{count}} older evaluations loaded."
+      }
     },
     "requests": {
       "confirmExport": "Confirm and download",

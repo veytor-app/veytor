@@ -275,7 +275,11 @@ function EmailOverview({
       </PortalSection>
 
       <PortalApplications organizationSlug={organizationSlug} sessionReference={me.session_reference} phone={false} />
-      <PortalEvaluations evaluations={me.ai_evaluations} />
+      <PortalEvaluations
+        sessionReference={me.session_reference}
+        latest={me.ai_evaluations}
+        olderCursor={me.ai_evaluations_next_cursor ?? null}
+      />
       <PortalRequests
         key={`requests-${me.session_reference}`}
         organizationSlug={organizationSlug}
