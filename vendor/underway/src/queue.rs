@@ -616,6 +616,47 @@ impl<T: Task> Queue<T> {
     where
         E: PgExecutor<'a>,
     {
+        self.insert_multi_if_absent(executor, task, inputs, "")
+            .await
+    }
+
+    /// Like [`enqueue_if_absent_multi`](Queue::enqueue_if_absent_multi), and it also skips a task
+    /// while a task of this queue that was never started has the same key prefix, up to the first
+    /// `:`. A task that waits for a retry was started. The lookup needs an index on
+    /// `(task_queue_name, split_part(concurrency_key, ':', 1))` over the same rows. Returns how
+    /// many were written.
+    pub async fn enqueue_unless_unstarted_multi<'a, E>(
+        &self,
+        executor: E,
+        task: &T,
+        inputs: &[(T::Input, String)],
+    ) -> Result<u64>
+    where
+        E: PgExecutor<'a>,
+    {
+        let filter = r#"
+            where not exists (
+              select from underway.task p
+              where p.task_queue_name = $1
+                and p.state = 'pending'
+                and p.last_attempt_at is null
+                and p.concurrency_key is not null
+                and split_part(p.concurrency_key, ':', 1) = split_part(t.concurrency_key, ':', 1)
+            )"#;
+        self.insert_multi_if_absent(executor, task, inputs, filter)
+            .await
+    }
+
+    async fn insert_multi_if_absent<'a, E>(
+        &self,
+        executor: E,
+        task: &T,
+        inputs: &[(T::Input, String)],
+        filter: &str,
+    ) -> Result<u64>
+    where
+        E: PgExecutor<'a>,
+    {
         let mut ids = Vec::with_capacity(inputs.len());
         let mut values = Vec::with_capacity(inputs.len());
         let mut keys = Vec::with_capacity(inputs.len());
@@ -624,7 +665,7 @@ impl<T: Task> Queue<T> {
             values.push(serde_json::to_value(input)?);
             keys.push(key.as_str());
         }
-        let written = sqlx::query(
+        let statement = format!(
             r#"
             insert into underway.task (
               id, task_queue_name, input, timeout, heartbeat, ttl, delay, retry_policy,
@@ -632,11 +673,13 @@ impl<T: Task> Queue<T> {
             )
             select t.id, $1, t.input, $2, $3, $4, $5, $6, t.concurrency_key, $7
             from unnest($8::uuid[], $9::jsonb[], $10::text[]) as t(id, input, concurrency_key)
+            {filter}
             on conflict (task_queue_name, concurrency_key)
               where concurrency_key is not null and state in ('pending', 'in_progress')
               do nothing
-            "#,
-        )
+            "#
+        );
+        let written = sqlx::query(&statement)
         .bind(&self.name)
         .bind(StdDuration::try_from(task.timeout())?)
         .bind(StdDuration::try_from(task.heartbeat())?)
