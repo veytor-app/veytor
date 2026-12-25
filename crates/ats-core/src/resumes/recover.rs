@@ -3,6 +3,8 @@
 //! `pending` parse with no unfinished job gets a new one. It calls no provider, and a run that
 //! finds nothing changes nothing.
 
+use std::time::Duration;
+
 use sqlx::Row;
 use sqlx::postgres::PgRow;
 use uuid::Uuid;
@@ -18,6 +20,9 @@ use super::job::{ResumeJobs, Retry, active_grant};
 
 /// The most candidates one task of a recovery run visits.
 const BATCH: i64 = 100;
+
+/// The reads of one batch before the run goes on without its organization.
+const BATCH_TRIES: u32 = 5;
 
 /// The candidates that hold AI-derived data bound to a grant, a `pending` parse, or a resume
 /// without a parse.
@@ -99,7 +104,7 @@ impl ResumeJobs {
             },
         };
         let rows = match self
-            .batch(organization, input.after_candidate_id, limit)
+            .read_batch(organization, input.after_candidate_id, limit)
             .await
         {
             Ok(rows) => rows,
@@ -144,6 +149,28 @@ impl ResumeJobs {
             }));
         }
         self.next_organization(organization).await
+    }
+
+    /// [`Self::batch`], read again after a short wait, so that a passing database failure does
+    /// not leave the organization until the next day's run.
+    async fn read_batch(
+        &self,
+        organization: OrganizationId,
+        after: Option<Uuid>,
+        limit: i64,
+    ) -> Result<Vec<PgRow>, DbError> {
+        let mut tries = 1;
+        loop {
+            match self.batch(organization, after, limit).await {
+                Err(_) if tries < BATCH_TRIES => {
+                    let jitter = u64::from(Uuid::new_v4().as_bytes()[0]);
+                    tokio::time::sleep(Duration::from_millis(100 * u64::from(tries) + jitter))
+                        .await;
+                    tries += 1;
+                }
+                read => return read,
+            }
+        }
     }
 
     async fn batch(

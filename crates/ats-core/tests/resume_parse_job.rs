@@ -2502,6 +2502,25 @@ async fn recovery_goes_on_after_an_organization_whose_batch_fails() {
     assert!(logged.contains(&failing.as_uuid().to_string()), "{logged}");
 }
 
+#[tokio::test]
+async fn recovery_reads_again_a_batch_that_failed_once() {
+    let f = fixture().await;
+    f.document(RESUME, None).await;
+    // The first read of a candidate divides by zero; a sequence is not rolled back.
+    for statement in [
+        "CREATE SEQUENCE candidate_reads",
+        "GRANT USAGE ON SEQUENCE candidate_reads TO PUBLIC",
+        "CREATE POLICY refuse_once ON candidates AS RESTRICTIVE FOR SELECT USING (
+             1 / (nextval('candidate_reads') - 1) >= 0)",
+    ] {
+        sqlx::query(statement).execute(&f.pool).await.unwrap();
+    }
+
+    f.recover(100).await;
+
+    assert_eq!(f.queue.take_parses().len(), 1);
+}
+
 /// A confirmed Fast Apply resume from before the epic was deployed.
 #[tokio::test]
 async fn overlapping_recovery_runs_give_a_confirmed_fast_apply_resume_one_parse() {
