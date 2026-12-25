@@ -116,8 +116,8 @@ export async function createJob(
 }
 
 /**
- * Saves a draft: its content with `PATCH`, then its openings with `PUT …/openings` when they
- * changed. A failure of either rejects with the API's error, tagged with the step that failed, so
+ * Saves a draft: its changed content with `PATCH`, then its openings with `PUT …/openings` when
+ * they changed. A save with neither must not be asked for. A failure of either rejects with the API's error, tagged with the step that failed, so
  * the editor maps the field errors of each to the right fields.
  */
 export async function saveJob(
@@ -130,14 +130,16 @@ export async function saveJob(
 ): Promise<Job> {
   const sameIdentity = bindToIdentity();
   const path = { business_unit_id: businessUnitId, job_id: jobId };
-  let job: Job;
-  try {
-    job = await client.PATCH("/v1/business-units/{business_unit_id}/jobs/{job_id}", {
-      params: { path },
-      body: content,
-    });
-  } catch (error) {
-    throw new JobSaveError("content", error);
+  let job: Job | undefined;
+  if (Object.keys(content).length > 0) {
+    try {
+      job = await client.PATCH("/v1/business-units/{business_unit_id}/jobs/{job_id}", {
+        params: { path },
+        body: content,
+      });
+    } catch (error) {
+      throw new JobSaveError("content", error);
+    }
   }
   if (openings) {
     try {
@@ -156,6 +158,7 @@ export async function saveJob(
       throw new JobSaveError("openings", error);
     }
   }
+  if (!job) throw new Error("A save needs changed content or openings");
   await refreshJob(queryClient, businessUnitId, job, sameIdentity);
   return job;
 }

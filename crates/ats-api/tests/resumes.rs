@@ -716,3 +716,73 @@ async fn an_export_holds_the_file_staff_uploaded() {
         assert!(!declared[section].is_null(), "undeclared section {section}");
     }
 }
+
+/// The parse an answer to "Parse again" names, and what the audit log says of it.
+const REQUESTED: &str = "SELECT coalesce(string_agg(DISTINCT details->>'parse_id', ','), '')
+    FROM audit_logs WHERE action = 'resume_parse.requested'";
+
+const REQUESTS: &str =
+    "SELECT count(*)::text FROM audit_logs WHERE action = 'resume_parse.requested'";
+
+#[tokio::test]
+async fn parse_again_on_a_waiting_parse_returns_it_and_is_audited_each_time() {
+    let f = fixture().await;
+    let person = f.person("ana@example.com").await;
+    let document = f.upload(&person, None).await;
+    // Refused requests write nothing.
+    assert_eq!(f.reparse(&person, &document["id"]).await.status, 409);
+    assert_field(
+        &f.reparse(&person, &json!(Uuid::new_v4())).await,
+        "document_id.not_eligible",
+    );
+    assert_eq!(f.scalar(REQUESTS).await, "0");
+    f.execute("UPDATE resume_parses SET status = 'awaiting_consent'")
+        .await;
+    let waiting = f.parse_of(&person, &document["id"]).await["id"].clone();
+
+    for _ in 0..3 {
+        let again = f.reparse(&person, &document["id"]).await;
+        assert_eq!(again.status, 202, "{}", again.text);
+        assert_eq!(again.json()["id"], waiting);
+    }
+
+    assert_eq!(
+        f.scalar("SELECT count(*)::text FROM resume_parses").await,
+        "1"
+    );
+    assert_eq!(f.scalar(REQUESTS).await, "3");
+    assert_eq!(f.scalar(REQUESTED).await, waiting.as_str().unwrap());
+    let details = f
+        .scalar(
+            "SELECT string_agg(DISTINCT details::text, ',') FROM audit_logs
+             WHERE action = 'resume_parse.requested'",
+        )
+        .await;
+    assert_eq!(
+        serde_json::from_str::<Value>(&details).unwrap(),
+        json!({ "document_id": document["id"], "parse_id": waiting })
+    );
+}
+
+#[tokio::test]
+async fn two_concurrent_requests_to_parse_again_insert_one_parse() {
+    let f = fixture().await;
+    let person = f.person("ana@example.com").await;
+    let document = f.upload(&person, None).await;
+    let grant = f.grant(&person).await;
+    f.succeed(&document["id"], "pdf_text", grant).await;
+
+    let (first, second) = tokio::join!(
+        f.reparse(&person, &document["id"]),
+        f.reparse(&person, &document["id"])
+    );
+
+    let mut statuses = [first.status.as_u16(), second.status.as_u16()];
+    statuses.sort_unstable();
+    assert_eq!(statuses, [202, 409]);
+    assert_eq!(
+        f.scalar("SELECT count(*)::text FROM resume_parses").await,
+        "2"
+    );
+    assert_eq!(f.scalar(REQUESTS).await, "1");
+}

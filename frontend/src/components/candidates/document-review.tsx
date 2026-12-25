@@ -87,7 +87,7 @@ export function DocumentReview({
             {authentication ? (
               <>
                 {t("candidates.documentReview.authenticated")}{" "}
-                <span className={`${MONO_CLASSES} break-all`} {...USER_CONTENT}>
+                <span className={`${MONO_CLASSES} wrap-anywhere`} {...USER_CONTENT}>
                   {[authentication.header_from_domain, authentication.authserv_id].filter(Boolean).join(" · ")}
                 </span>
               </>

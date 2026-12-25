@@ -1620,6 +1620,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 > ]
 < 200 application/json
 < {
+<   "access_version": "<access-version>",
 <   "created_at": "<timestamp>",
 <   "display_name": "Rita Recruiter",
 <   "email": "rita@acme.example",
@@ -1739,6 +1740,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 < {
 <   "users": [
 <     {
+<       "access_version": "<access-version>",
 <       "created_at": "<timestamp>",
 <       "display_name": "Olivia Owner",
 <       "email": "owner@acme.example",
@@ -1749,6 +1751,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <       "status": "active"
 <     },
 <     {
+<       "access_version": "<access-version>",
 <       "created_at": "<timestamp>",
 <       "display_name": "Rita Recruiter",
 <       "email": "rita@acme.example",
@@ -4260,6 +4263,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 > ]
 < 200 application/json
 < {
+<   "access_version": "<access-version>",
 <   "created_at": "<timestamp>",
 <   "display_name": "Rita Recruiter",
 <   "email": "rita@acme.example",

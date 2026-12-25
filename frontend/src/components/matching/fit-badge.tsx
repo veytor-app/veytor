@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type KeyboardEvent, useState } from "react";
 
 import { useTranslation } from "react-i18next";
 
@@ -24,7 +24,18 @@ export function useScoreText() {
  * A score, "Pending", or "Not scored" with its reason. A score is shown only for a current
  * evaluation: the API never sends one otherwise (spec §7.6).
  */
-export function FitBadge({ fit, testId, className }: { fit: FitSummary; testId: string; className?: string }) {
+export function FitBadge({
+  fit,
+  testId,
+  className,
+  onReasonKeyDown,
+}: {
+  fit: FitSummary;
+  testId: string;
+  className?: string;
+  /** For a list that moves the focus with keys, such as a board column. */
+  onReasonKeyDown?: ((event: KeyboardEvent) => void) | undefined;
+}) {
   const { t } = useTranslation();
   const scoreText = useScoreText();
   const [reasonOpen, setReasonOpen] = useState(false);
@@ -66,6 +77,7 @@ export function FitBadge({ fit, testId, className }: { fit: FitSummary; testId: 
                 data-reason={fit.reason}
                 // The tooltip closes on a press by default, so a tap would never show it.
                 onPointerDown={(event) => event.preventDefault()}
+                onKeyDown={onReasonKeyDown}
                 onClick={(event) => {
                   event.preventDefault();
                   setReasonOpen(true);
