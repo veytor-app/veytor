@@ -1622,8 +1622,7 @@
       "unnamedMember": "Integrante da equipe",
       "unavailableRecipient": "Destinatário indisponível",
       "message": "Mensagem (opcional)",
-      "addAutomation": "Adicionar automação",
-      "createUnconfirmed": "Não foi possível confirmar a criação da etapa. Salve novamente: ela é criada uma única vez."
+      "addAutomation": "Adicionar automação"
     },
     "search": {
       "label": "Buscar candidatos",

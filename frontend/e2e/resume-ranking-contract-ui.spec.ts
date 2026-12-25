@@ -268,11 +268,11 @@ scenario("says nothing of an earlier failure while the read after a save runs", 
 
   answer = "hold";
   await page.getByTestId("match-settings-save").click();
-  await expect(page.getByTestId("match-settings-saved")).toBeVisible();
   await expect.poll(() => waiting).toBeGreaterThanOrEqual(1);
   await expect(page.getByTestId("matches-preview")).toHaveCount(0);
   await expect(page.getByTestId("matches-error")).toHaveCount(0);
   release();
+  await expect(page.getByTestId("match-settings-saved")).toBeVisible();
   await expect(page.getByTestId("matches-error")).toBeVisible();
 });
 

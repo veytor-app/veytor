@@ -144,7 +144,7 @@ scenario(
         return route.abort("connectionreset");
       },
     );
-    const unconfirmed = translate(appLocale, "pipeline.settings.createUnconfirmed");
+    const unconfirmed = translate(appLocale, "pipeline.error.stageCreateUncertain");
     await addStage();
     await expect(page.getByTestId("pipeline-stage-error")).toHaveText(unconfirmed);
     await actOffline(page, addStage, page.getByTestId("pipeline-stage-error"), unconfirmed);

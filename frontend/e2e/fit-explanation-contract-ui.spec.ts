@@ -252,7 +252,7 @@ scenario("marks every warning, also one inside an earlier one or before a citati
     [quote - 18, quote - 15, quote - 18, quote - 15],
     [quote - 10, quote + 10, quote - 10, quote],
     [quote - 60, quote - 50, quote - 60, quote - 50],
-    [quote - 55, quote - 45, quote - 55, quote - 45],
+    [quote - 55, quote - 45, quote - 50, quote - 45],
     [quote - 52, quote - 48, quote - 50, quote - 48],
   ] as const;
   await page.route(
