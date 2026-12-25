@@ -260,6 +260,7 @@ scenario("shows the settings read only without jobs.manage", async ({ page, appL
   await expect(page.getByTestId("match-weight-recent_skill")).toBeDisabled();
   await expect(page.getByTestId("match-recency")).toBeDisabled();
   await expect(page.getByTestId("match-settings-save")).toHaveCount(0);
+  await expect(page.getByTestId("match-candidate-visibility")).toBeDisabled();
 });
 
 scenario("reads a pending ranking again without extending the session", async ({ page, appLocale }) => {
@@ -374,3 +375,68 @@ scenario("reads no pending ranking while the page is hidden", async ({ page, app
   await visibility("visible");
   await expect.poll(() => reads).toBeGreaterThan(before);
 });
+
+scenario(
+  "shows candidates their criteria only after a confirmation, with the stored settings",
+  async ({ page, appLocale }, testInfo) => {
+    await openMatches(page, appLocale);
+    const sent: unknown[] = [];
+    page.on("request", (request) => {
+      if (request.method() === "PUT" && new URL(request.url()).pathname.endsWith("/match-settings"))
+        sent.push(request.postDataJSON());
+    });
+    const toggle = page.getByTestId("match-candidate-visibility");
+    await expect(toggle).not.toBeChecked();
+    await page.getByTestId("match-weight-recent_skill").fill("70");
+
+    await toggle.click();
+    const dialog = page.getByTestId("match-candidate-visibility-dialog");
+    await expect(dialog).toContainText(translate(appLocale, "jobs.matching.visibility.confirmWhat"));
+    await expect(dialog).toContainText(translate(appLocale, "jobs.matching.visibility.confirmWhen"));
+    await page.screenshot({ path: testInfo.outputPath("visibility-confirm.png"), animations: "disabled" });
+    await page.getByTestId("match-candidate-visibility-cancel").click();
+    await expect(dialog).toHaveCount(0);
+    await expect(toggle).toBeFocused();
+    await expect(toggle).not.toBeChecked();
+    expect(sent).toEqual([]);
+
+    await toggle.click();
+    await page.getByTestId("match-candidate-visibility-confirm").click();
+    await expect(toggle).toBeChecked();
+    // Off needs no confirmation.
+    await toggle.click();
+    await expect(toggle).not.toBeChecked();
+    await expect(dialog).toHaveCount(0);
+
+    const stored = rankingFixture.settings;
+    expect(sent).toEqual([
+      { ...stored, candidate_explanation_visible: true },
+      { ...stored, candidate_explanation_visible: false },
+    ]);
+    // The unsaved weights are still being previewed.
+    await expect(page.getByTestId("match-weight-recent_skill")).toHaveValue("70");
+    await expect(page.getByTestId("matches-preview")).toBeVisible();
+  },
+);
+
+for (const failure of ["offline", "refused"] as const) {
+  scenario(`keeps the stored visibility when the save is ${failure}`, async ({ page, context, appLocale }) => {
+    await openMatches(page, appLocale);
+    await page.route(
+      ({ pathname }) => pathname.endsWith(`/jobs/${ids.job}/match-settings`),
+      (route) => {
+        if (failure === "offline") return route.abort();
+        return route.request().method() === "PUT" ? route.fulfill({ status: 500, json: {} }) : route.fallback();
+      },
+    );
+    const toggle = page.getByTestId("match-candidate-visibility");
+    await toggle.click();
+    if (failure === "offline") await context.setOffline(true);
+    await page.getByTestId("match-candidate-visibility-confirm").click();
+    await expect(page.getByTestId("match-candidate-visibility-error")).toHaveText(
+      translate(appLocale, "jobs.matching.visibility.failed"),
+    );
+    await expect(toggle).not.toBeChecked();
+    await expect(toggle).toBeEnabled();
+  });
+}

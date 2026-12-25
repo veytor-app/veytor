@@ -100,21 +100,45 @@ export function rankingQuery(unit: string, job: string, view: RankingView, previ
   });
 }
 
+const readMatchSettings = (unit: string, job: string, init?: { signal?: AbortSignal; headers?: HeadersInit }) =>
+  apiClient.GET("/v1/business-units/{business_unit_id}/jobs/{job_id}/match-settings", {
+    params: { path: jobPath(unit, job) },
+    ...init,
+  });
+
+/**
+ * Saves only whether candidates see their criteria. The request replaces the settings, so it reads
+ * them first and sends the stored ones back, never an unsaved edit.
+ */
+export async function saveCandidateVisibility(unit: string, job: string, visible: boolean) {
+  const stored = await readMatchSettings(unit, job);
+  return saveMatchSettings(unit, job, {
+    weights: stored.weights,
+    recency_window_months: stored.recency_window_months,
+    seniority_level: stored.seniority_level,
+    candidate_explanation_visible: visible,
+  });
+}
+
 export function matchSettingsQuery(unit: string, job: string) {
   return queryOptions({
     ...liveReads,
     queryKey: matchSettingsKey(unit, job),
     staleTime: 0,
-    queryFn: (context) =>
-      apiClient.GET("/v1/business-units/{business_unit_id}/jobs/{job_id}/match-settings", {
-        params: { path: jobPath(unit, job) },
-        signal: context.signal,
-        ...backgroundHeaders(context),
-      }),
+    queryFn: (context) => readMatchSettings(unit, job, { signal: context.signal, ...backgroundHeaders(context) }),
   });
 }
 
-export function saveMatchSettings(unit: string, job: string, body: MatchSettings) {
+// TODO: take the generated request type once the API description lists this member.
+export type MatchSettingsUpdate = MatchSettings & {
+  /** Left out, the stored value stays. */
+  candidate_explanation_visible?: boolean;
+};
+
+/** One scope per job, so that the saves of its settings run one after the other. */
+export const matchSettingsScope = (job: string) => ({ id: `match-settings-${job}` });
+
+export function saveMatchSettings(unit: string, job: string, body: MatchSettingsUpdate) {
   return apiClient.PUT("/v1/business-units/{business_unit_id}/jobs/{job_id}/match-settings", {
     params: { path: jobPath(unit, job) },
     body,
