@@ -130,6 +130,13 @@ export const portalClient = createApiClient({ baseUrl: import.meta.env.VITE_API_
 /** The signed-in candidate's overview. Its key is the same for every organization slug. */
 export const PORTAL_ME_QUERY_KEY = ["portal", "me"] as const;
 
+/**
+ * Under the overview's key, so invalidating or resetting the overview reaches the applications too.
+ * Writing the overview's data does not: whoever does that after a change that can withdraw an
+ * evaluation resets this prefix.
+ */
+export const PORTAL_APPLICATIONS_QUERY_KEY = [...PORTAL_ME_QUERY_KEY, "applications"] as const;
+
 // A locale switch may have started its first read before the write committed.
 // Invalidation alone would reuse that in-flight read when it has no data yet.
 export async function refreshPhoneOverview(client: QueryClient) {
@@ -442,6 +449,9 @@ export async function signOutOfPortal(queryClient: QueryClient, client: ApiClien
 export function endPortalSession(queryClient: QueryClient): void {
   queryClient.removeQueries({ queryKey: ["portal", "receipt"] });
   queryClient.removeQueries({ queryKey: ["portal", "request"] });
+  // Removed, not reset with the overview: a reset reads an applications list that is still on
+  // screen again, with the session that just ended.
+  queryClient.removeQueries({ queryKey: PORTAL_APPLICATIONS_QUERY_KEY });
   void queryClient.resetQueries({ queryKey: PORTAL_ME_QUERY_KEY });
 }
 

@@ -8,6 +8,7 @@ import {
   createReviewRequest,
   currentPortalMe,
   EXPORT_FALLBACK_FILE_NAME,
+  endPortalSession,
   eraseMyData,
   exportFileName,
   fetchPortalExport,
@@ -19,6 +20,7 @@ import {
   isRetryablePortalFailure,
   lastPortalMe,
   newIdempotencyKey,
+  PORTAL_APPLICATIONS_QUERY_KEY,
   PORTAL_ME_QUERY_KEY,
   type PortalMe,
   refreshPhoneOverview,
@@ -299,6 +301,24 @@ it("replaces an unfinished locale read when a phone write commits", async () => 
     await stale;
     expect(reads).toBe(2);
     expect(client.getQueryData(queryKey)).toBe("committed");
+  } finally {
+    unsubscribe();
+    client.clear();
+  }
+});
+
+it("drops the applications list at the end of a session, without reading it again", async () => {
+  const client = new QueryClient();
+  const queryKey = [...PORTAL_APPLICATIONS_QUERY_KEY, "shown"];
+  let reads = 0;
+  const observer = new QueryObserver(client, { queryKey, queryFn: () => Promise.resolve(++reads) });
+  const unsubscribe = observer.subscribe(() => {});
+  try {
+    await client.refetchQueries({ queryKey });
+    const before = reads;
+    endPortalSession(client);
+    expect(reads).toBe(before);
+    expect(client.getQueryData(queryKey)).toBeUndefined();
   } finally {
     unsubscribe();
     client.clear();

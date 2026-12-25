@@ -15,6 +15,7 @@ import type { Erased } from "./erasure-receipt";
 import { NoticeText } from "./notice-text";
 import { PhoneFiling } from "./phone-filing";
 import { PhoneRequests } from "./phone-requests";
+import { PortalApplications } from "./portal-applications";
 import { PortalEvaluations } from "./portal-evaluations";
 import { MONO_CLASSES, USER_CONTENT, useFormatDate } from "./portal-format";
 import { CodeHelp } from "./portal-phone";
@@ -100,6 +101,7 @@ export function PortalHome({
               </dl>
             </PortalSection>
           ) : null}
+          <PortalApplications organizationSlug={organizationSlug} sessionReference={me.session_reference} phone />
           <PortalSection id="privacy-notice" title={t("privacy.home.noticeTitle")}>
             <NoticeText
               text={me.notices.privacy.text}
@@ -260,6 +262,7 @@ function EmailOverview({
         </div>
       </PortalSection>
 
+      <PortalApplications organizationSlug={organizationSlug} sessionReference={me.session_reference} phone={false} />
       <PortalEvaluations evaluations={me.ai_evaluations} />
       <PortalRequests
         key={`requests-${me.session_reference}`}
