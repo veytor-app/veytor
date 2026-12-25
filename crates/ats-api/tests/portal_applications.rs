@@ -6,7 +6,10 @@ mod common;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use ats_core::ai::Clock;
+use ats_core::ai::{
+    Clock, CredentialResolver, EndpointSource, GatewaySettings, InMemoryUsageStore, LlmGateway,
+    ProviderConfig, ProviderKind, StaticCredentialResolver,
+};
 use ats_core::country_packs::Purpose;
 use ats_core::fit::{
     Citation, ExplanationDimension, ExplanationEvidence, ExplanationItem, ExplanationOutcome,
@@ -15,6 +18,7 @@ use ats_core::fit::{
 use ats_core::identity::{CodeMessage, RecordingCodeChannel};
 use ats_core::ids::{CandidateId, UserId};
 use ats_core::privacy::consents::ConsentAction;
+use ats_core::secret::Secret;
 use ats_core::testing;
 use ats_core::testing::ai_feature::{append_consent, try_insert_ai_audit_row};
 use axum::Router;
@@ -34,6 +38,28 @@ fn next_peer() -> String {
     static NEXT: AtomicU32 = AtomicU32::new(1);
     let n = NEXT.fetch_add(1, Ordering::SeqCst);
     format!("198.54.{}.{}", (n >> 8) & 255, n & 255)
+}
+
+/// A gateway whose embedding configuration is of `model`.
+fn gateway(app: &AuthApp, model: &str) -> LlmGateway {
+    LlmGateway::new(
+        GatewaySettings::default(),
+        Arc::new(resolver(model)),
+        Arc::new(InMemoryUsageStore::new()),
+        app.clock.clone() as Arc<dyn Clock>,
+    )
+}
+
+fn resolver(model: &str) -> StaticCredentialResolver {
+    StaticCredentialResolver::new(ProviderConfig {
+        provider: ProviderKind::Fake,
+        base_url: None,
+        endpoint_source: EndpointSource::Operator,
+        model: "fake-model".to_owned(),
+        api_key: Secret::default(),
+        embedding_model: Some(model.to_owned()),
+        account_generation: None,
+    })
 }
 
 struct Fixture {
@@ -61,7 +87,8 @@ async fn unexplained() -> Fixture {
     let app = AuthApp::new().await;
     let org = org(&app, "acme").await;
     let channel = Arc::new(RecordingCodeChannel::new());
-    let router = app.router_with_code_channel(channel.clone());
+    let router =
+        app.router_with_code_channel_and_gateway(channel.clone(), gateway(&app, "fake-embed"));
     let created = create_candidate(
         &app,
         &org.owner_token,
@@ -253,9 +280,14 @@ impl Fixture {
             },
         ];
         let mut tx = testing::tenant_tx(&self.app.pool, self.org.id).await;
+        let support = resolver("fake-embed")
+            .embedding_support(&mut tx, false)
+            .await
+            .unwrap();
         let input = current_explanation_input(
             &mut tx,
             &testing::digest_keys(),
+            &support,
             self.org.unit,
             self.application,
         )
@@ -523,6 +555,17 @@ async fn changed_criteria_make_the_explanation_stale() {
              jsonb_set(requirements_json, '{criteria,0,name}', '\"Go\"')",
     )
     .await;
+    assert_not_shown(&f.list().await);
+}
+
+#[tokio::test]
+async fn a_changed_embedding_configuration_makes_the_explanation_stale() {
+    let mut f = fixture().await;
+    assert_ne!(f.list().await["items"][0]["evaluation"], Value::Null);
+    let other = gateway(&f.app, "other-embed");
+    f.router = f
+        .app
+        .router_with_code_channel_and_gateway(f.channel.clone(), other);
     assert_not_shown(&f.list().await);
 }
 

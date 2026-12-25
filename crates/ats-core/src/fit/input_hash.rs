@@ -8,7 +8,7 @@ use uuid::Uuid;
 use crate::jobs::Criterion;
 
 /// The version of the encoding itself.
-const ENCODING: &str = "veytor.fit.explain.input/1";
+const ENCODING: &str = "veytor.fit.explain.input/2";
 
 /// What an explanation depends on. Match settings are not here: re-weighting changes the score,
 /// not what the resume shows.
@@ -22,6 +22,9 @@ pub struct ExplanationInput<'a> {
     pub calibration_version: Option<u32>,
     pub resume_parse_id: Uuid,
     pub source_text_sha256: [u8; 32],
+    /// The digest of the embedding configuration the scores are of (ADR 0016 A4), without
+    /// dimensions: they are known only from a stored vector.
+    pub embedding_configuration: &'a str,
 }
 
 fn text(hasher: &mut Sha256, value: &str) {
@@ -54,6 +57,7 @@ pub fn explanation_input_hash(input: &ExplanationInput<'_>) -> [u8; 32] {
     }
     hasher.update(input.resume_parse_id.as_bytes());
     hasher.update(input.source_text_sha256);
+    text(&mut hasher, input.embedding_configuration);
     hasher.finalize().into()
 }
 
@@ -72,6 +76,7 @@ mod tests {
             calibration_version: None,
             resume_parse_id: Uuid::nil(),
             source_text_sha256: [0; 32],
+            embedding_configuration: "c1",
         })
     }
 
@@ -96,6 +101,7 @@ mod tests {
             calibration_version: None,
             resume_parse_id: Uuid::nil(),
             source_text_sha256: [0; 32],
+            embedding_configuration: "c1",
         };
         let changed_criteria: Vec<[Criterion; 1]> = [
             |c: &mut Criterion| c.id = Uuid::from_u128(2),
@@ -138,6 +144,10 @@ mod tests {
             },
             ExplanationInput {
                 source_text_sha256: [1; 32],
+                ..base
+            },
+            ExplanationInput {
+                embedding_configuration: "c2",
                 ..base
             },
         ];

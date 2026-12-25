@@ -5419,6 +5419,7 @@
         "type": "string"
       },
       "ExplanationItem": {
+        "description": "One statement about one criterion. A citation says where its quote was found in the resume,\nnever that the quote supports the statement.",
         "properties": {
           "citation": {
             "oneOf": [

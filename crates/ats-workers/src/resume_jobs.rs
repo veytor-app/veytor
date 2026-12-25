@@ -11,11 +11,11 @@ use ats_core::ai::{BoxFuture, Clock, ImageFailure, ImageFormat, ImageSanitizer, 
 use ats_core::db::DbError;
 use ats_core::fit::job::FitJobs;
 use ats_core::queue::{
-    EVALUATE_FIT_QUEUE, Enqueued, EnqueuedIfAbsent, EvaluateFitInput, Liveness, PARSE_RESUME_QUEUE,
-    PURGE_AI_DERIVED_QUEUE, ParseResumeInput, PurgeAiDerivedInput, RECOVER_RESCORE_QUEUE,
-    RECOVER_RESUMES_QUEUE, REEVALUATE_FIT_QUEUE, RESCORE_APPLICATION_QUEUE, RESCORE_JOB_QUEUE,
-    RESCORE_ORGANIZATION_QUEUE, RecoverResumesInput, ReevaluateFitInput, RescoreJobInput,
-    RescoreOrganizationInput, ResumeQueue, purge_retry_policy,
+    EVALUATE_FIT_QUEUE, EXPLAIN_FIT_QUEUE, Enqueued, EnqueuedIfAbsent, EvaluateFitInput,
+    ExplainFitInput, Liveness, PARSE_RESUME_QUEUE, PURGE_AI_DERIVED_QUEUE, ParseResumeInput,
+    PurgeAiDerivedInput, RECOVER_RESCORE_QUEUE, RECOVER_RESUMES_QUEUE, REEVALUATE_FIT_QUEUE,
+    RESCORE_APPLICATION_QUEUE, RESCORE_JOB_QUEUE, RESCORE_ORGANIZATION_QUEUE, RecoverResumesInput,
+    ReevaluateFitInput, RescoreJobInput, RescoreOrganizationInput, ResumeQueue, purge_retry_policy,
 };
 use ats_core::resumes::job::{Extracted, ExtractionFailure, ResumeJobs, TextExtractor};
 use ats_core::resumes::{Extractor, ParseFailureCode};
@@ -58,6 +58,10 @@ pub struct ResumeSettings {
 /// The evaluations a process runs at once. Like a parse, each holds two connections of the
 /// workers' pool across its provider call, and the two limits share the pool's spare ones.
 pub const EVALUATION_CONCURRENCY: usize = 2;
+
+/// The explanations a process runs at once: one, so that two tasks of one application do not
+/// both pay for the call.
+pub const EXPLANATION_CONCURRENCY: usize = 1;
 
 /// The re-evaluations of a job a process runs at once.
 pub const REEVALUATION_CONCURRENCY: usize = 1;
@@ -169,6 +173,7 @@ pub struct ResumeQueues {
     purge: Job<PurgeAiDerivedInput, ()>,
     evaluate: Job<EvaluateFitInput, ()>,
     reevaluate: Job<ReevaluateFitInput, ()>,
+    explain: Job<ExplainFitInput, ()>,
     rescore_job: Job<RescoreJobInput, ()>,
     rescore_application: Job<EvaluateFitInput, ()>,
     recover: Job<RescoreJobInput, ()>,
@@ -230,6 +235,13 @@ impl ResumeQueues {
             .pool(pool.clone())
             .build()
             .await?;
+        let explain = Job::builder()
+            .step(|_, _: ExplainFitInput| async move { To::done() })
+            .retry_policy(fit_retry_policy())
+            .name(EXPLAIN_FIT_QUEUE)
+            .pool(pool.clone())
+            .build()
+            .await?;
         let rescore_job = Job::builder()
             .step(|_, _: RescoreJobInput| async move { To::done() })
             .retry_policy(fit_retry_policy())
@@ -265,6 +277,7 @@ impl ResumeQueues {
             purge,
             evaluate,
             reevaluate,
+            explain,
             rescore_job,
             rescore_application,
         })
@@ -345,6 +358,20 @@ impl ResumeQueue for ResumeQueues {
     ) -> Enqueued<'a> {
         Box::pin(async move {
             self.reevaluate
+                .enqueue_using(connection, input)
+                .await
+                .map_err(queue_error)?;
+            Ok(())
+        })
+    }
+
+    fn explain_fit<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        input: &'a ExplainFitInput,
+    ) -> Enqueued<'a> {
+        Box::pin(async move {
+            self.explain
                 .enqueue_using(connection, input)
                 .await
                 .map_err(queue_error)?;
@@ -532,6 +559,7 @@ pub struct ResumeWorkers {
     purge: Job<PurgeAiDerivedInput, ()>,
     evaluate: Job<EvaluateFitInput, ()>,
     reevaluate: Job<ReevaluateFitInput, ()>,
+    explain: Job<ExplainFitInput, ()>,
     rescore_job: Job<RescoreJobInput, ()>,
     rescore_application: Job<EvaluateFitInput, ()>,
     recover: Job<RescoreJobInput, ()>,
@@ -633,6 +661,22 @@ impl ResumeWorkers {
             .build()
             .await?;
         let step = fit.clone();
+        let explain = Job::builder()
+            .step(move |_, input: ExplainFitInput| {
+                let fit = step.clone();
+                async move {
+                    fit.explain(input)
+                        .await
+                        .map_err(|error| underway::task::Error::Retryable(error.to_string()))?;
+                    To::done()
+                }
+            })
+            .retry_policy(fit_retry_policy())
+            .name(EXPLAIN_FIT_QUEUE)
+            .pool(pool.clone())
+            .build()
+            .await?;
+        let step = fit.clone();
         let rescore_job = Job::builder()
             .step(move |_, input: RescoreJobInput| {
                 let fit = step.clone();
@@ -719,6 +763,7 @@ impl ResumeWorkers {
             purge,
             evaluate,
             reevaluate,
+            explain,
             rescore_job,
             rescore_application,
             recover_resumes,
@@ -735,6 +780,7 @@ impl ResumeWorkers {
         supervisor.add_capped(PARSE_RESUME_QUEUE, &self.parse, PARSE_CONCURRENCY);
         supervisor.add_capped(PURGE_AI_DERIVED_QUEUE, &self.purge, PURGE_CONCURRENCY);
         supervisor.add_capped(EVALUATE_FIT_QUEUE, &self.evaluate, EVALUATION_CONCURRENCY);
+        supervisor.add_capped(EXPLAIN_FIT_QUEUE, &self.explain, EXPLANATION_CONCURRENCY);
         supervisor.add_capped(
             REEVALUATE_FIT_QUEUE,
             &self.reevaluate,

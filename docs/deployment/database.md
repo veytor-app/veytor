@@ -2295,21 +2295,21 @@ short transactions, never while the lock is held (ADR 0007). Three rules follow 
 One API process opens three connection pools with the same `DATABASE_URL`:
 
 - the API's own, of `VEYTOR_DB_MAX_CONNECTIONS` (default 10);
-- the job workers', of 93;
+- the job workers', of 96;
 - one connection that polls for the live pipeline boards.
 
-The workers' pool keeps up to 67 connections while idle: one notification listener for each job
-worker (up to 35 workers), and an advisory lock and a listener for each scheduler of a scheduled
-job (up to 16 schedulers). The other 26 serve the jobs that run, and 16 of them are sized for the
-match score jobs. The workers have their own pool, so they never take a connection that the API's
+The workers' pool keeps up to 68 connections while idle: one notification listener for each job
+worker (up to 36 workers), and an advisory lock and a listener for each scheduler of a scheduled
+job (up to 16 schedulers). The other 28 serve the jobs that run, and 18 of them are sized for the
+match score and explanation jobs. The workers have their own pool, so they never take a connection that the API's
 requests need, and its size does not follow `VEYTOR_DB_MAX_CONNECTIONS`.
 
-One API process therefore opens up to `VEYTOR_DB_MAX_CONNECTIONS` + 94 connections: 104 with the
+One API process therefore opens up to `VEYTOR_DB_MAX_CONNECTIONS` + 97 connections: 107 with the
 default. Size the server's `max_connections` for that per API process, counting the old and the
 new processes together during a rolling deploy, plus your other clients (the owner role that
 migrates, backups, monitoring), plus the connections the server reserves
 (`superuser_reserved_connections`, 3 by default, and `reserved_connections`). For example, two
-API processes with the default pool, deployed one at a time, need 3 × 104 = 312 connections, plus
+API processes with the default pool, deployed one at a time, need 3 × 107 = 321 connections, plus
 the other clients, plus 3. Already one process with the default pool needs more than PostgreSQL's
 usual `max_connections` of 100, so raise it before you start the release. A
 process whose pools can open more than the server gives an ordinary role logs one warning when it
