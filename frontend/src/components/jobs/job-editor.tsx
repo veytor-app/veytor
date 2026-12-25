@@ -83,6 +83,8 @@ export function JobEditor({ businessUnitId, job, unitCurrency, transitioning, wo
   const [baseline, setBaseline] = useState(() => jobFormValues(job, unitCurrency));
   // Members of a save that failed after the server may have stored them.
   const unconfirmed = useRef(new Set<keyof UpdateJob>());
+  // The openings were sent and the answer was lost.
+  const openingsUnconfirmed = useRef(false);
   const form = useForm<JobFormValues>({ resolver: zodResolver(jobFormSchema), defaultValues: baseline });
   const [savedAt, setSavedAt] = useState<string | null>(null);
   // Set when parts of an AI proposal went into the form; cleared by the next save.
@@ -91,9 +93,13 @@ export function JobEditor({ businessUnitId, job, unitCurrency, transitioning, wo
   const mutation = useMutation({
     mutationFn: async (values: JobFormValues) => {
       const content = updateJobBody(values, baseline, unconfirmed.current);
+      const openings = openingsBody(values, baseline, openingsUnconfirmed.current);
       try {
-        return await saveJob(queryClient, businessUnitId, job.id, content, openingsBody(values, baseline));
+        return await saveJob(queryClient, businessUnitId, job.id, content, openings);
       } catch (error) {
+        if (error instanceof JobSaveError && error.step === "openings" && isCandidateWriteOutcomeUnknown(error.cause)) {
+          openingsUnconfirmed.current = true;
+        }
         if (
           error instanceof JobSaveError &&
           (error.step === "openings" || isCandidateWriteOutcomeUnknown(error.cause))
@@ -105,6 +111,7 @@ export function JobEditor({ businessUnitId, job, unitCurrency, transitioning, wo
     },
     onSuccess: (saved, values) => {
       unconfirmed.current.clear();
+      openingsUnconfirmed.current = false;
       // Without a salary the job body states no currency: keep the one the person chose.
       const next = jobFormValues(saved, saved.salary ? unitCurrency : values.currency);
       setBaseline(next);
@@ -146,7 +153,7 @@ export function JobEditor({ businessUnitId, job, unitCurrency, transitioning, wo
     (values) => {
       if (transitioning || mutation.isPending) return;
       const content = updateJobBody(values, baseline, unconfirmed.current);
-      if (Object.keys(content).length === 0 && !openingsBody(values, baseline)) {
+      if (Object.keys(content).length === 0 && !openingsBody(values, baseline, openingsUnconfirmed.current)) {
         // Nothing to send: the form goes back to the values it started from.
         mutation.reset();
         form.reset(baseline);
