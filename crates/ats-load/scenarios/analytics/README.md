@@ -17,8 +17,9 @@ The period is fixed, 2025-12-01 to 2026-11-30 (365 days, around every seeded row
    API process of its own, so each has its own request log. The drill-down takes the first page of
    the organization funnel's `applied` and `screening` bars, of the `staff` source, and of the
    large job's `applied` bar, in turn.
-2. **The board under analytics:** the pipeline board scenario's sessions and operations, while 5
-   more sessions read the dashboards in a closed loop. The board's own budgets apply (without
-   `live_delivery`, which needs the live writer's run).
+2. **The board under analytics:** the pipeline board scenario's paced mix (50 people, one request
+   each every 10 seconds, 3,000 requests), while 5 more sessions read the dashboards in a closed
+   loop. The board's own budgets apply and judge it (without `live_delivery`, which needs the live
+   writer's run). There is no pass without a pause.
 
-`--operations` and `--sessions` change the board's part only.
+`--operations` changes the board's part only.

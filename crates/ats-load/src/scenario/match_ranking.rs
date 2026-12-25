@@ -3,7 +3,7 @@
 //!
 //! The scenario and its choices are in `scenarios/match-ranking/README.md`.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use ats_core::ai::{CredentialResolver, EnvCredentialResolver, ProviderKind};
 use ats_core::auth::api_keys;
@@ -17,8 +17,10 @@ use ats_core::tenancy::TenantTx;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use sqlx::{PgConnection, PgPool};
+use tokio::time::Instant;
 use uuid::Uuid;
 
+use crate::paced;
 use crate::report::{OperationSpec, Tally};
 
 pub const NAME: &str = "match-ranking";
@@ -41,6 +43,106 @@ const SETTINGS: &str = "/v1/business-units/{business_unit_id}/jobs/{job_id}/matc
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 /// A cursor for every this many scored rows, and every this many applications.
 const CURSOR_EVERY: i64 = 2_000;
+
+/// The requests of a pass with one session.
+pub const ONE_SESSION_REQUESTS: u64 = 50;
+
+/// Changes the name of the criterion of both jobs, or changes it back: every stored score is
+/// stale while the name differs, as right after a criteria edit.
+pub async fn rename_criterion(
+    pool: &PgPool,
+    scope_job: &Dataset,
+    name: &str,
+) -> Result<(), String> {
+    let mut connection = pool.acquire().await.map_err(|error| error.to_string())?;
+    sqlx::query("SELECT set_config('talvoro.system_access', 'on', false)")
+        .execute(&mut *connection)
+        .await
+        .map_err(|error| error.to_string())?;
+    let changed = sqlx::query(
+        "UPDATE jobs SET requirements_json =
+             jsonb_set(requirements_json, '{criteria,0,name}', to_jsonb($2::text))
+         WHERE id = ANY($1)",
+    )
+    .bind(vec![scope_job.job, scope_job.scored_job])
+    .bind(name)
+    .execute(&mut *connection)
+    .await
+    .map_err(|error| error.to_string())?
+    .rows_affected();
+    sqlx::query("SELECT set_config('talvoro.system_access', 'off', false)")
+        .execute(&mut *connection)
+        .await
+        .map_err(|error| error.to_string())?;
+    if changed != 2 {
+        return Err(format!("the criteria edit changed {changed} jobs, not 2"));
+    }
+    Ok(())
+}
+
+/// Drops the background tasks that the saves of a phase left, so the next pass does not run them.
+pub async fn drop_tasks(pool: &PgPool) -> Result<(), String> {
+    sqlx::query("DELETE FROM underway.task WHERE state IN ('pending', 'in_progress')")
+        .execute(pool)
+        .await
+        .map_err(|error| format!("cannot drop the background tasks: {error}"))?;
+    Ok(())
+}
+
+/// Lets the workers of a running API work for `window` and prints how many re-score children
+/// they finished per second, with the children pending before and after. No budget judges it.
+pub async fn settle_rate(pool: &PgPool, window: Duration) -> Result<(), String> {
+    let count = || async {
+        sqlx::query_as::<_, (i64, i64)>(
+            "SELECT count(*) FILTER (WHERE state IN ('pending', 'in_progress')),
+                 count(*) FILTER (WHERE state = 'succeeded')
+             FROM underway.task WHERE task_queue_name = 'fit.rescore_application'",
+        )
+        .fetch_one(pool)
+        .await
+        .map_err(|error| format!("cannot count the re-score children: {error}"))
+    };
+    let (pending_before, done_before) = count().await?;
+    let started = Instant::now();
+    let mut ticks = tokio::time::interval(window);
+    ticks.tick().await;
+    ticks.tick().await;
+    let (pending_after, done_after) = count().await?;
+    let finished = done_after - done_before;
+    eprintln!(
+        "re-score children after the paced saves: {finished} finished in {:.0} s ({:.1}/s), \
+         {pending_before} pending before, {pending_after} after",
+        started.elapsed().as_secs_f64(),
+        finished as f64 / started.elapsed().as_secs_f64(),
+    );
+    Ok(())
+}
+
+/// Makes every task enqueued from here on wait a day, inside the throwaway database, so the
+/// code of a request stays as it is and no worker takes its task.
+pub async fn hold_tasks(pool: &PgPool) -> Result<(), String> {
+    for statement in [
+        "CREATE FUNCTION public.ats_load_hold() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN NEW.delay := interval '1 day'; RETURN NEW; END $$",
+        "CREATE TRIGGER ats_load_hold BEFORE INSERT ON underway.task
+         FOR EACH ROW EXECUTE FUNCTION public.ats_load_hold()",
+    ] {
+        sqlx::query(statement)
+            .execute(pool)
+            .await
+            .map_err(|error| format!("cannot hold the background tasks: {error}"))?;
+    }
+    Ok(())
+}
+
+/// Ends [`hold_tasks`].
+pub async fn release_tasks(pool: &PgPool) -> Result<(), String> {
+    sqlx::query("DROP FUNCTION public.ats_load_hold() CASCADE")
+        .execute(pool)
+        .await
+        .map_err(|error| format!("cannot release the background tasks: {error}"))?;
+    Ok(())
+}
 
 /// In the order they run.
 pub const OPERATIONS: [OperationSpec; 8] = [
@@ -359,7 +461,8 @@ pub fn cursor(fit: i32, created_micros: i64, application: Uuid) -> String {
     URL_SAFE_NO_PAD.encode(bytes)
 }
 
-/// Runs `operations` requests of one operation over `sessions` concurrent closed loops.
+/// Runs `operations` requests of one operation over `sessions` concurrent closed loops. With
+/// `pace`, each session is a person of the paced mode, whose pass started at that instant.
 pub async fn drive(
     dataset: &Dataset,
     base_url: &str,
@@ -367,6 +470,7 @@ pub async fn drive(
     operation: &'static str,
     sessions: usize,
     operations: u64,
+    pace: Option<Instant>,
 ) -> Result<Tally, String> {
     let client = reqwest::Client::builder()
         .timeout(REQUEST_TIMEOUT)
@@ -383,6 +487,10 @@ pub async fn drive(
         handles.push(tokio::spawn(async move {
             let mut tally = Tally::default();
             for step in 0..share as usize {
+                let planned = match pace {
+                    Some(start) => Some(paced::wait(start, session, step as u64).await),
+                    None => None,
+                };
                 let (path, body) = dataset.request(operation, session + step * sessions);
                 let url = format!("{base}{path}");
                 let request = match body {
@@ -404,6 +512,10 @@ pub async fn drive(
                     Err(error) => Err(format!("{operation}: {error}")),
                 };
                 *tally.requests.entry(operation).or_default() += 1;
+                if let (Some(planned), Ok(())) = (planned, &outcome) {
+                    let micros = planned.elapsed().as_micros() as u64;
+                    tally.planned_us.entry(operation).or_default().push(micros);
+                }
                 if let Err(error) = outcome {
                     *tally.errors.entry(operation).or_default() += 1;
                     if tally.samples.len() < 10 && !tally.samples.contains(&error) {

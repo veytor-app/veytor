@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::time::Duration;
+use tokio::time::Instant;
 
 use ats_core::auth::api_keys::ApiKeyToken;
 use ats_core::pipeline::counts;
@@ -16,6 +17,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::budgets::Budgets;
+use crate::paced;
 use crate::report::{HeapFetches, OperationSpec, Tally};
 use crate::rng::SeededRng;
 
@@ -342,7 +344,8 @@ impl Dataset {
 
 /// Runs `operations` operations over `sessions` concurrent closed loops with no think time, and
 /// returns what the sessions saw. The split is exact: session `s` runs `operations / sessions`
-/// operations, plus one for each of the first `operations % sessions` sessions.
+/// operations, plus one for each of the first `operations % sessions` sessions. With `pace`, each
+/// session is a person of the paced mode, whose pass started at that instant.
 pub async fn drive(
     dataset: &Dataset,
     base_url: &str,
@@ -350,6 +353,7 @@ pub async fn drive(
     sessions: usize,
     operations: u64,
     seed: u64,
+    pace: Option<Instant>,
 ) -> Result<Tally, String> {
     let client = reqwest::Client::builder()
         .timeout(REQUEST_TIMEOUT)
@@ -370,9 +374,13 @@ pub async fn drive(
             owned: dataset.owned_by(index),
             dataset: std::sync::Arc::clone(&dataset),
             tally: Tally::default(),
+            planned: None,
         };
         handles.push(tokio::spawn(async move {
-            for _ in 0..share {
+            for turn in 0..share {
+                if let Some(start) = pace {
+                    session.planned = Some(paced::wait(start, index, turn).await);
+                }
                 session.step().await;
             }
             session.tally
@@ -399,6 +407,8 @@ struct Session {
     /// The applications this session moves, as this session left them.
     owned: Vec<Card>,
     tally: Tally,
+    /// The planned start of the request underway, in the paced mode.
+    planned: Option<Instant>,
 }
 
 /// The target stage of one bulk move and the slots of its cards. A drawn target with fewer than
@@ -583,7 +593,14 @@ impl Session {
             Err(error) => Err(format!("{operation}: {}", error.without_url())),
         };
         match outcome {
-            Ok(()) => true,
+            Ok(()) => {
+                if let Some(planned) = self.planned {
+                    let micros = planned.elapsed().as_micros() as u64;
+                    let times = self.tally.planned_us.entry(operation).or_default();
+                    times.push(micros);
+                }
+                true
+            }
             Err(sample) => {
                 *self.tally.errors.entry(operation).or_default() += 1;
                 if self.tally.samples.len() < 10 && !self.tally.samples.contains(&sample) {
