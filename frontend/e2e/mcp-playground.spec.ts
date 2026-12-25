@@ -395,10 +395,10 @@ test("a proposed job approval waits for the person, who confirms or cancels it",
     await test.step("a list that cannot be read offers to retry", async () => {
       await page.unrouteAll({ behavior: "wait" });
       const url = new URL("v1/me/gate-proposals", app.monitor.apiBase).toString();
-      app.monitor.expectErrorResponse({ url, status: 403 });
-      await page.route(url, (route) => route.fulfill({ status: 403, json: { status: 403 } }), { times: 1 });
+      app.monitor.expectErrorResponse({ url, status: 422 });
+      await page.route(url, (route) => route.fulfill({ status: 422, json: { status: 422 } }), { times: 1 });
       await page.reload();
-      await page.getByTestId("mcp-decisions-error").getByRole("button").click();
+      await page.getByTestId("mcp-decisions-error-retry").click();
       await expect(page.getByTestId("mcp-decisions-empty")).toBeVisible();
     });
   } finally {
