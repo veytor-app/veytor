@@ -197,7 +197,13 @@ pub async fn request_evaluation(
         business_unit_id: unit.as_uuid(),
         application_id: application,
     };
-    queue.evaluate_fit(tx.conn(), &input).await
+    // One live task per application, so two requests do not both pay. Only the request takes
+    // this key: a running task holds it, so what that task asks for itself must not.
+    let key = format!("requested:{}:{application}", input.organization_id);
+    queue
+        .evaluate_fit_if_absent(tx.conn(), &input, &key)
+        .await?;
+    Ok(())
 }
 
 /// What the scoring jobs need.
