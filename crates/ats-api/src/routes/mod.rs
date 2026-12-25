@@ -36,6 +36,7 @@ pub(crate) mod patch;
 pub mod phone_enrollment;
 pub mod pipeline;
 pub mod portal;
+pub mod portal_applications;
 pub mod portal_codes;
 pub mod privacy_requests;
 pub mod public_jobs;

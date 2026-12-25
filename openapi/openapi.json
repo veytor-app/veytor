@@ -11092,6 +11092,87 @@
         ],
         "type": "object"
       },
+      "PortalApplication": {
+        "properties": {
+          "business_unit_name": {
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "evaluation": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PortalEvaluation",
+                "description": "Null in every phone session, and unless a current explanation may be shown."
+              }
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "job": {
+            "$ref": "#/components/schemas/PortalApplicationJob"
+          }
+        },
+        "required": [
+          "id",
+          "job",
+          "business_unit_name",
+          "created_at",
+          "evaluation"
+        ],
+        "type": "object"
+      },
+      "PortalApplicationJob": {
+        "properties": {
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "type": "object"
+      },
+      "PortalApplicationList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PortalApplication"
+            },
+            "type": "array"
+          },
+          "omitted": {
+            "items": {
+              "$ref": "#/components/schemas/ExportOmission"
+            },
+            "type": "array"
+          },
+          "status": {
+            "$ref": "#/components/schemas/PortalApplicationsStatus",
+            "description": "`partial` when `omitted` says that an evaluation was left out."
+          }
+        },
+        "required": [
+          "items",
+          "status",
+          "omitted"
+        ],
+        "type": "object"
+      },
+      "PortalApplicationsStatus": {
+        "enum": [
+          "complete",
+          "partial"
+        ],
+        "type": "string"
+      },
       "PortalCandidateBody": {
         "description": "The candidate's own record.",
         "properties": {
@@ -11378,6 +11459,92 @@
         "required": [
           "confirm",
           "session_reference"
+        ],
+        "type": "object"
+      },
+      "PortalEvaluation": {
+        "properties": {
+          "ai_audit_entry_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "criteria": {
+            "items": {
+              "$ref": "#/components/schemas/PortalEvaluationCriterion"
+            },
+            "type": "array"
+          },
+          "evaluated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "human_review": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PortalEvaluationReview"
+              }
+            ]
+          }
+        },
+        "required": [
+          "ai_audit_entry_id",
+          "evaluated_at",
+          "criteria",
+          "human_review"
+        ],
+        "type": "object"
+      },
+      "PortalEvaluationCriterion": {
+        "description": "One criterion in plain language. Never a score, a weight, or a rank.",
+        "properties": {
+          "dimension": {
+            "$ref": "#/components/schemas/ExplanationDimension"
+          },
+          "name": {
+            "type": "string"
+          },
+          "polarity": {
+            "$ref": "#/components/schemas/ExplanationPolarity",
+            "description": "`unverified` marks a downgraded item: the statement was not found in the resume."
+          },
+          "quote": {
+            "description": "The resume's own words, only when the quote is verified or relocated.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "statement": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "dimension",
+          "polarity",
+          "statement",
+          "quote"
+        ],
+        "type": "object"
+      },
+      "PortalEvaluationReview": {
+        "description": "The human review request filed on an evaluation.",
+        "properties": {
+          "request_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "status": {
+            "description": "Awaiting identity check, open, scheduled, completed, or rejected.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "status"
         ],
         "type": "object"
       },
@@ -33869,6 +34036,58 @@
         "summary": "Confirm one application with the email it was made under.",
         "tags": [
           "fast-apply"
+        ]
+      }
+    },
+    "/v1/portal/applications": {
+      "get": {
+        "description": "A phone session never gets an evaluation, and an unenrolled one gets no application. An\nevaluation is the explanation of the fit in plain language, without a score or a rank.",
+        "operationId": "listPortalApplications",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortalApplicationList"
+                }
+              }
+            },
+            "description": "The candidate's applications."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: no portal session, or it expired or ended; or the request carries an `Authorization` header."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable: the candidate's record stayed locked by another change, or too many portal requests are in progress. Nothing was done; retry the request."
+          }
+        },
+        "summary": "The signed-in candidate's applications, newest first.",
+        "tags": [
+          "portal"
         ]
       }
     },

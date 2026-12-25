@@ -11,14 +11,18 @@
 //! - [`links`]: requesting a link, the link of a new candidate, and redeeming a link.
 //! - [`sessions`]: looking a session up by its cookie token, ending it, and the purge.
 //! - [`throttle`]: the per-IP and per-(organization, email) link limits.
+//! - [`applications`]: the candidate's applications and their evaluations.
+//! - [`projection`]: what a session of each proof grade reads.
 //! - [`consents`]: granting and withdrawing consent, and receipts.
 //! - [`overview`]: what the portal shows the signed-in candidate.
 //! - [`emails`]: the magic link and privacy notice emails, in the candidate's locale.
 
+pub mod applications;
 pub mod consents;
 pub mod emails;
 pub mod links;
 pub mod overview;
+pub mod projection;
 pub mod sessions;
 pub mod throttle;
 
