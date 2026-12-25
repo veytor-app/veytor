@@ -39,6 +39,9 @@ FROM applications a LIMIT 1";
 #[tokio::test]
 async fn a_write_that_makes_nothing_eligible_leaves_the_run_alone() {
     let f = settled().await;
+    execute(&f.app.pool, SET_RESUME).await;
+    // Setting the resume reopened the run, as it must.
+    execute(&f.app.pool, SETTLE_AGAIN).await;
     let before = f.run_row().await;
     for write in [
         NEW_CANDIDATE,
@@ -49,9 +52,72 @@ async fn a_write_that_makes_nothing_eligible_leaves_the_run_alone() {
              parsed_profile_json = NULL",
         "UPDATE applications SET resume_document_id = NULL",
         "UPDATE candidate_documents SET review_status = 'pending_review'",
+        // An erasure.
+        "UPDATE candidates SET full_name = NULL, email = NULL, phone = NULL,
+             anonymized_at = now() WHERE email = 'new@example.com'",
     ] {
         execute(&f.app.pool, write).await;
         assert_eq!(f.run_row().await, before, "{write}");
+    }
+}
+
+const SET_RESUME: &str = "\
+UPDATE applications a SET resume_document_id = d.id
+FROM candidate_documents d WHERE d.application_id = a.id";
+
+const SETTLE_AGAIN: &str = "UPDATE job_rescore_runs SET outstanding_count = 0";
+
+/// A submission to the job, not yet confirmed, so it names no candidate.
+const UNCONFIRMED_SUBMISSION: &str = "\
+INSERT INTO application_submissions (id, organization_id, business_unit_id, job_id, reference, contact_key_kind, contact_key_digest,
+    submitted_contact, upload, knockout_answers, knockout_flagged, privacy_notice,
+    form_revision, source, pending_consents, created_at)
+SELECT gen_random_uuid(), organization_id, business_unit_id, job_id, '0123ABCD', 'email', sha256(convert_to('k', 'UTF8')), '{}', '{}', '[]', false, '{}',
+    '1', 'career_site', '[]', now()
+FROM applications LIMIT 1";
+
+const CONFIRM_SUBMISSION: &str = "\
+UPDATE application_submissions s SET confirmed_at = now(), confirmed_via = 'email_link',
+    kind = 'initial', candidate_id = d.candidate_id, application_id = d.application_id,
+    document_id = d.id
+FROM candidate_documents d WHERE d.application_id IS NOT NULL
+    AND d.id = (SELECT resume.id FROM candidate_documents resume ORDER BY resume.id LIMIT 1)";
+
+#[tokio::test]
+async fn each_write_that_makes_an_application_eligible_reopens_a_settled_run() {
+    let f = settled().await;
+    // Each pair is what puts the row in the state before the write, and the write.
+    for (before_it, write) in [
+        (
+            "UPDATE resume_parses SET status = 'pending', parsed_profile_json = NULL",
+            "UPDATE resume_parses SET status = 'succeeded', parsed_profile_json = '{}'",
+        ),
+        (
+            SETTLE_AGAIN,
+            "UPDATE resume_parses SET consent_grant_id = gen_random_uuid()",
+        ),
+        (
+            "UPDATE candidate_documents SET review_status = 'pending_review'",
+            "UPDATE candidate_documents SET review_status = 'accepted'",
+        ),
+        (UNCONFIRMED_SUBMISSION, CONFIRM_SUBMISSION),
+        (SETTLE_AGAIN, SET_RESUME),
+        (
+            SETTLE_AGAIN,
+            "UPDATE jobs SET requirements_json =
+                 jsonb_set(requirements_json, '{criteria,0,name}', '\"Go\"')",
+        ),
+    ] {
+        execute(&f.app.pool, before_it).await;
+        execute(&f.app.pool, SETTLE_AGAIN).await;
+        let settled = f.run_row().await;
+        execute(&f.app.pool, write).await;
+        let reopened = f.run_row().await;
+        assert_eq!(reopened["outstanding_count"], Value::Null, "{write}");
+        assert!(
+            reopened["evidence_revision"].as_i64() > settled["evidence_revision"].as_i64(),
+            "{write}"
+        );
     }
 }
 
