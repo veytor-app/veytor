@@ -702,7 +702,8 @@
       "cancel": "Cancelar",
       "submit": "Criar rascunho",
       "creating": "Criando",
-      "failed": "Não foi possível criar a vaga. Tente novamente."
+      "failed": "Não foi possível criar a vaga. Tente novamente.",
+      "unconfirmed": "Não foi possível confirmar que a vaga foi criada. Ela pode já existir: confira a lista de vagas antes de tentar de novo."
     },
     "details": {
       "notSet": "Não definido",
@@ -1627,7 +1628,10 @@
       "anonymized": "Uma pessoa anonimizada não pode ser adicionada a uma vaga.",
       "placeholder": "Use apenas as variáveis disponíveis no editor.",
       "recipient": "Uma ou mais pessoas destinatárias não têm mais acesso aos dados da candidatura.",
-      "validation": "Verifique os valores e tente novamente."
+      "validation": "Verifique os valores e tente novamente.",
+      "moveUnconfirmed": "Não foi possível confirmar a movimentação. Confira onde estão os cartões antes de tentar novamente.",
+      "erasedInSelection": "Nada foi movido: os dados de uma pessoa candidata selecionada foram apagados. Confira a seleção e mova novamente.",
+      "erasedMove": "Nada foi movido: os dados desta pessoa candidata foram apagados."
     },
     "intake": {
       "addCandidate": "Adicionar pessoa candidata",
@@ -1771,7 +1775,8 @@
         "notPanelist": "Você não está no painel desta etapa.",
         "alreadyReadable": "Esta pessoa já pode ler as fichas enviadas desta etapa, por isso não pode entrar no painel.",
         "noTemplate": "Adicione primeiro um modelo de ficha a esta etapa.",
-        "userWithoutAccess": "Escolha apenas pessoas que podem dar feedback de entrevista nesta unidade de negócio."
+        "userWithoutAccess": "Escolha apenas pessoas que podem dar feedback de entrevista nesta unidade de negócio.",
+        "unconfirmed": "Não foi possível confirmar sua avaliação. Confira se ela foi enviada antes de tentar novamente."
       },
       "template": {
         "open": "Ficha",
@@ -1898,7 +1903,11 @@
         "archivedNote": "Esta pessoa também tem papéis em unidades de negócio arquivadas. Salvar uma alteração no papel ou nas unidades de negócio dela remove esses papéis.",
         "save": "Salvar",
         "saving": "Salvando…",
-        "cancel": "Cancelar"
+        "cancel": "Cancelar",
+        "changed": "Outra pessoa alterou o acesso desta pessoa nesse meio-tempo, por isso sua alteração não foi aplicada por completo.",
+        "unconfirmed": "Não foi possível confirmar se a alteração foi salva.",
+        "unread": "Não foi possível carregar o acesso salvo agora.",
+        "shown": "O acesso salvo agora está sendo exibido: confira antes de salvar novamente."
       },
       "deactivateDialog": {
         "title": "Desativar {{name}}?",
@@ -1925,7 +1934,9 @@
         "deactivateConflict": "Você não pode desativar a sua própria conta nem o último proprietário ativo.",
         "enterpriseFeature": "Revisor do cliente é um papel da Enterprise Edition e não pode ser atribuído aqui.",
         "forbidden": "Seu papel não permite esta alteração.",
-        "gone": "Isto foi alterado ou removido nesse meio-tempo. Recarregue a página e tente novamente."
+        "gone": "Isto foi alterado ou removido nesse meio-tempo. Recarregue a página e tente novamente.",
+        "inviteUnconfirmed": "Não foi possível confirmar que o convite foi enviado. Confira a lista antes de tentar de novo.",
+        "inviteUnconfirmedRetry": "Sua tentativa anterior pode ter funcionado. Confira a lista antes de tentar de novo."
       }
     },
     "roles": {
@@ -2130,7 +2141,9 @@
         "nameTaken": "Outra unidade de negócio ativa já usa este nome.",
         "updateConflict": "Outra unidade ativa já usa este nome, ou esta unidade ainda tem revisores do cliente.",
         "lastActive": "Não é possível arquivar a última unidade de negócio ativa.",
-        "failed": "Não foi possível salvar a alteração. Tente novamente."
+        "failed": "Não foi possível salvar a alteração. Tente novamente.",
+        "unconfirmed": "Não foi possível confirmar que a alteração foi salva. Confira a lista antes de tentar de novo.",
+        "unconfirmedRetry": "Sua tentativa anterior pode ter criado esta unidade. Confira a lista antes de tentar de novo."
       },
       "archiveDialog": {
         "title": "Arquivar {{name}}?",
@@ -2287,6 +2300,14 @@
         "failed": "Não deu certo. Tente novamente em instantes.",
         "forbidden": "O seu papel não permite esta alteração.",
         "encryptionNotConfigured": "Este servidor ainda não pode armazenar chaves de API: o administrador precisa configurar a criptografia de segredos primeiro. Nada foi salvo."
+      },
+      "notice": {
+        "changed": "A configuração foi alterada nesse meio-tempo, por isso nada foi salvo. Os campos que você não alterou agora mostram o que está armazenado. Confira e salve novamente.",
+        "changedUnread": "A configuração foi alterada nesse meio-tempo, por isso nada foi salvo. Não foi possível lê-la novamente: tente salvar mais uma vez.",
+        "unconfirmed": "Não foi possível confirmar se a configuração foi salva. O formulário agora mostra o que está armazenado.",
+        "unconfirmedUnread": "Não foi possível confirmar se a configuração foi salva nem ler o que está armazenado agora. Recarregue a página para conferir.",
+        "keyCleared": "A chave de API digitada foi apagada, para que não seja enviada a um endereço para o qual você não a informou. Digite-a novamente se ainda for necessária.",
+        "keyUnchecked": "Não é possível conferir uma chave armazenada. Se você informou uma nova, digite-a novamente e salve."
       }
     },
     "privacy": {
@@ -2372,6 +2393,14 @@
         "failed": "Não funcionou. Tente novamente em instantes.",
         "forbidden": "Só um proprietário pode alterar o login único.",
         "encryptionNotConfigured": "Este servidor ainda não consegue guardar segredos: o administrador precisa configurar a criptografia de segredos antes. Nada foi salvo."
+      },
+      "notice": {
+        "changed": "A configuração foi alterada nesse meio-tempo, por isso nada foi salvo. Os campos que você não alterou agora mostram o que está armazenado. Confira e salve novamente.",
+        "changedUnread": "A configuração foi alterada nesse meio-tempo, por isso nada foi salvo. Não foi possível lê-la novamente: tente salvar mais uma vez.",
+        "unconfirmed": "Não foi possível confirmar se a configuração foi salva. O formulário agora mostra o que está armazenado.",
+        "unconfirmedUnread": "Não foi possível confirmar se a configuração foi salva nem ler o que está armazenado agora. Recarregue a página para conferir.",
+        "secretCleared": "O segredo do cliente digitado foi apagado, para que não seja enviado a um provedor para o qual você não o informou. Digite-o novamente se ainda for necessário.",
+        "secretUnchecked": "Não é possível conferir um segredo armazenado. Se você informou um novo, digite-o novamente e salve."
       }
     },
     "license": {
@@ -2731,7 +2760,10 @@
       "submit": "Definir senha",
       "submitting": "Definindo senha…",
       "failed": "Não foi possível definir a senha agora. Tente novamente em instantes.",
-      "backToSignIn": "Voltar para o login"
+      "backToSignIn": "Voltar para o login",
+      "unconfirmed": "Não foi possível confirmar que sua senha foi definida. Ela pode já estar definida: tente entrar primeiro.",
+      "unconfirmedTitle": "Sua senha pode já estar definida",
+      "unconfirmedDescription": "Se não conseguir entrar, peça um novo link de redefinição."
     },
     "acceptInvitation": {
       "title": "Entre para a sua equipe",
@@ -2745,7 +2777,10 @@
       "submit": "Criar conta",
       "submitting": "Criando conta…",
       "emailTaken": "Esta organização já tem uma conta com este e-mail. Entre com ela.",
-      "failed": "Não foi possível criar sua conta agora. Tente novamente em instantes."
+      "failed": "Não foi possível criar sua conta agora. Tente novamente em instantes.",
+      "unconfirmed": "Não foi possível confirmar que sua conta foi criada. Ela pode já existir: tente entrar primeiro.",
+      "unconfirmedTitle": "Sua conta pode já existir",
+      "unconfirmedDescription": "Se não conseguir entrar, peça um novo convite a um proprietário ou administrador da sua organização."
     },
     "invalidLink": {
       "invitationTitle": "Este link de convite não funciona",

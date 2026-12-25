@@ -12,12 +12,14 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { isApiError } from "@/lib/api-client";
 import { isCandidateWriteOutcomeUnknown } from "@/lib/candidates";
+import { changedMembers } from "@/lib/changed-members";
 import { onlineWrites } from "@/lib/not-sent";
 import { fieldErrorKey, serverFieldErrors } from "@/lib/server-errors";
 import { getIdentityEpoch, subscribeIdentityEpoch } from "@/lib/session";
 import {
   createWebhookEndpoint,
   known,
+  type UpdateWebhookEndpoint,
   URL_RULES,
   updateWebhookEndpoint,
   WEBHOOK_EVENTS,
@@ -50,6 +52,11 @@ function useCloseOnIdentityChange(close: () => void) {
     [],
   );
   return () => getIdentityEpoch() === openedFor.current;
+}
+
+/** The members of the form as the API takes them. The order of the events says nothing. */
+function endpointBody(url: string, description: string, events: readonly string[]) {
+  return { url: url.trim(), description: description.trim() || null, events: events.toSorted() };
 }
 
 /**
@@ -170,13 +177,32 @@ function EndpointForm({
   const [secret, setSecret] = useState<string | null>(null);
   const sameIdentity = useCloseOnIdentityChange(onDone);
 
+  // Members of a save whose answer was lost: the server may hold them, so they go again.
+  const unconfirmed = useRef(new Set<keyof UpdateWebhookEndpoint>());
+  /** What an edit sends: what differs from the endpoint the dialog was opened with. */
+  const changes = (opened: WebhookEndpoint): UpdateWebhookEndpoint =>
+    changedMembers<UpdateWebhookEndpoint>(
+      endpointBody(opened.url, opened.description ?? "", opened.events),
+      endpointBody(url, description, events),
+      [],
+      unconfirmed.current,
+    );
+
   const [write] = useState(() => onlineWrites(isCandidateWriteOutcomeUnknown));
   const mutation = useMutation({
     mutationFn: () =>
       write(async () => {
-        const body = { url: url.trim(), description: description.trim() || null, events };
+        const body = endpointBody(url, description, events);
         if (endpoint) {
-          await updateWebhookEndpoint(queryClient, endpoint.id, body);
+          const changed = changes(endpoint);
+          try {
+            await updateWebhookEndpoint(queryClient, endpoint.id, changed);
+          } catch (error) {
+            if (isCandidateWriteOutcomeUnknown(error)) {
+              for (const name of Object.keys(changed)) unconfirmed.current.add(name as keyof UpdateWebhookEndpoint);
+            }
+            throw error;
+          }
           return;
         }
         await createWebhookEndpoint(queryClient, body, (value) => {
@@ -203,6 +229,10 @@ function EndpointForm({
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    if (endpoint && Object.keys(changes(endpoint)).length === 0) {
+      onDone();
+      return;
+    }
     onLockedChange(true);
     // Callbacks of the call, not of the mutation: they do not run once this form is closed, so an
     // abandoned request cannot close or unlock a later dialog.

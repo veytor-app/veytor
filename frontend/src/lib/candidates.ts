@@ -14,7 +14,7 @@
  */
 import { onlineManager, type QueryClient, queryOptions } from "@tanstack/react-query";
 
-import { type ApiClient, type ApiError, apiClient, INVALID_RESPONSE_TYPE, isApiError } from "./api-client";
+import { type ApiClient, type ApiError, apiClient, isApiError, isWriteOutcomeUnknown } from "./api-client";
 import type { components } from "./api-types.gen";
 import { backgroundHeaders, liveReads } from "./background-reads";
 import { serverFieldErrors } from "./server-errors";
@@ -169,15 +169,7 @@ export async function recordPrivacyNotice(
   );
 }
 
-/** A lost or unreadable response may mean the server already committed the write. */
-export function isCandidateWriteOutcomeUnknown(error: unknown): boolean {
-  return (
-    isApiError(error) &&
-    (error.type === INVALID_RESPONSE_TYPE ||
-      error.status === 0 ||
-      (error.status >= 500 && error.type !== "urn:talvoro:problem:service-unavailable"))
-  );
-}
+export const isCandidateWriteOutcomeUnknown = isWriteOutcomeUnknown;
 
 /** The newest write that took over each candidate's detail query. */
 const detailOwners = new WeakMap<object, symbol>();
