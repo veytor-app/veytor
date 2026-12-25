@@ -8,7 +8,6 @@
 //! Security events (spec §4) are logged at `info` with IDs only: never a slug, an email, or a
 //! token.
 
-use ats_core::gate_proposals;
 use ats_core::auth::link_token::LinkToken;
 use ats_core::auth::mcp_keys;
 use ats_core::auth::password::Verification;
@@ -19,6 +18,7 @@ use ats_core::auth::throttle::{AttemptKeys, LoginThrottle};
 use ats_core::auth::validate;
 use ats_core::country_packs::NoticeLocale;
 use ats_core::db::DbError;
+use ats_core::gate_proposals;
 use ats_core::privacy::audit::{Actor, TraceId};
 use ats_core::repo;
 use ats_core::secret::Secret;

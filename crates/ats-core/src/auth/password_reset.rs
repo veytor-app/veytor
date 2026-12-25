@@ -24,7 +24,6 @@ use sha2::{Digest, Sha256};
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
-use crate::gate_proposals;
 use crate::ai::clock;
 use crate::auth::UserStatus;
 use crate::auth::link_token::LinkToken;
@@ -33,6 +32,7 @@ use crate::auth::password::PasswordHasher;
 use crate::auth::throttle::ip_key;
 use crate::auth::validate::{self, Invalid, normalize_email, normalize_slug};
 use crate::db::DbError;
+use crate::gate_proposals;
 use crate::ids::{OrganizationId, UserId};
 use crate::privacy::audit::Actor;
 use crate::repo;

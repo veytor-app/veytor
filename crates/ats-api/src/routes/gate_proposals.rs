@@ -4,9 +4,8 @@
 //! decision to every rule of the REST route and records it without deciding. The person then
 //! confirms or cancels it here, with their own session.
 
-use ats_core::auth::permissions::UnitPermission;
 use ats_core::gate_proposals::{self, Decision, NewProposal, Proposal, Status};
-use ats_core::ids::{BusinessUnitId, JobApprovalId, JobId, McpGateProposalId};
+use ats_core::ids::{JobApprovalId, JobId, McpGateProposalId};
 use ats_core::jobs::JobStatus;
 use ats_core::jobs::workflow::{self, WorkflowError};
 use ats_core::privacy::audit::{ProposalConfirmation, TraceId};
@@ -244,15 +243,8 @@ pub async fn list_my_gate_proposals(
         .map(|text| decode_cursor(text).ok_or(ApiError::MalformedRequest))
         .transpose()?;
     let mut tx = ctx.tenant_tx().await?;
-    let mut found = gate_proposals::page(
-        &mut tx,
-        user_id,
-        status,
-        after,
-        PAGE + 1,
-        state.clock.now(),
-    )
-    .await?;
+    let mut found =
+        gate_proposals::page(&mut tx, user_id, status, after, PAGE + 1, state.clock.now()).await?;
     tx.commit().await?;
     let more = found.len() > PAGE as usize;
     found.truncate(PAGE as usize);

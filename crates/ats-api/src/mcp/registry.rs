@@ -6,7 +6,8 @@
 use std::fmt;
 
 use ats_core::auth::permissions::{OrgPermission, UnitPermission};
-use ats_core::ids::{BusinessUnitId, JobId};
+use ats_core::gate_proposals::Decision;
+use ats_core::ids::{BusinessUnitId, JobApprovalId, JobId};
 use ats_core::repo;
 use jiff::Timestamp;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -17,10 +18,12 @@ use uuid::Uuid;
 use crate::app::AppState;
 use crate::auth::{AuthContext, BusinessUnitScope};
 use crate::error::{ApiError, FieldError, parse_json};
+use crate::routes::gate_proposals::{self, JobDecision};
 use crate::routes::jobs::{self, CreateJob, JobBody};
 
 pub const LIST_OPEN_JOBS: &str = "ats_list_open_jobs";
 pub const CREATE_JOB_DRAFT: &str = "ats_create_job_draft";
+pub const SUBMIT_GATE_DECISION: &str = "ats_submit_human_gate_decision";
 
 const DEFAULT_PAGE: u32 = 20;
 const MAX_PAGE: u32 = 50;
@@ -66,6 +69,36 @@ struct OpenJobs {
     next_cursor: Option<String>,
 }
 
+/// The human gates a decision can be proposed for.
+#[derive(Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+enum GateArgument {
+    JobApproval,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+enum DecisionArgument {
+    Approve,
+    Reject,
+}
+
+/// The arguments of `ats_submit_human_gate_decision`, without `business_unit_id`.
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+struct GateDecision {
+    gate: GateArgument,
+    #[schema(value_type = String, format = "uuid")]
+    job_id: Uuid,
+    /// The pending approval, as `pending_approval.id` of the job names it.
+    #[schema(value_type = String, format = "uuid")]
+    approval_id: Uuid,
+    decision: DecisionArgument,
+    /// Required for `reject`: at most 1,000 characters.
+    #[serde(default)]
+    comment: Option<String>,
+}
+
 /// The `tools/list` result: every tool, with no pagination.
 pub fn catalog() -> Value {
     json!({
@@ -83,6 +116,18 @@ pub fn catalog() -> Value {
                                 person submits and approves it.",
                 "inputSchema": create_job_draft_schema(),
                 "annotations": { "readOnlyHint": false, "destructiveHint": false },
+            },
+            {
+                "name": SUBMIT_GATE_DECISION,
+                "description": "Propose the decision on a job that waits for approval. It \
+                                decides nothing: the person you act for confirms the proposal \
+                                in Veytor within one hour.",
+                "inputSchema": gate_decision_schema(),
+                "annotations": {
+                    "readOnlyHint": false,
+                    "destructiveHint": false,
+                    "idempotentHint": false,
+                },
             },
         ]
     })
@@ -105,12 +150,27 @@ fn input_schema<T: ToSchema + PartialSchema>() -> Value {
 
 /// `createJob`'s body and the unit, which the REST route takes from its path.
 fn create_job_draft_schema() -> Value {
-    let mut schema = input_schema::<CreateJob>();
+    let mut schema = with_unit(
+        input_schema::<CreateJob>(),
+        "The business unit that gets the job.",
+    );
     schema["description"] = json!("A new draft job. Completeness is checked at submission.");
+    schema
+}
+
+fn gate_decision_schema() -> Value {
+    with_unit(
+        input_schema::<GateDecision>(),
+        "The business unit of the job.",
+    )
+}
+
+/// Adds `business_unit_id`, which the REST route takes from its path, as a required member.
+fn with_unit(mut schema: Value, description: &str) -> Value {
     schema["properties"]["business_unit_id"] = json!({
         "type": "string",
         "format": "uuid",
-        "description": "The business unit that gets the job.",
+        "description": description,
     });
     if let Some(required) = schema["required"].as_array_mut() {
         required.push(json!("business_unit_id"));
@@ -153,7 +213,7 @@ fn inline(schema: &mut Value, referenced: &Map<String, Value>) {
 
 /// The known tool `name`, as a label that is safe to log.
 pub fn known(name: &str) -> Option<&'static str> {
-    [LIST_OPEN_JOBS, CREATE_JOB_DRAFT]
+    [LIST_OPEN_JOBS, CREATE_JOB_DRAFT, SUBMIT_GATE_DECISION]
         .into_iter()
         .find(|tool| *tool == name)
 }
@@ -170,6 +230,7 @@ pub async fn call(
     match tool {
         LIST_OPEN_JOBS => list_open_jobs(state, ctx, arguments).await,
         CREATE_JOB_DRAFT => create_job_draft(state, ctx, arguments, trace_id).await,
+        SUBMIT_GATE_DECISION => submit_gate_decision(state, ctx, arguments, trace_id).await,
         _ => Err(ApiError::internal(UnknownTool)),
     }
 }
@@ -205,6 +266,28 @@ async fn create_job_draft(
     let scope = BusinessUnitScope::for_unit(ctx.clone(), BusinessUnitId::from_uuid(unit)).await?;
     let request: CreateJob = read(arguments)?;
     answer(jobs::create_draft(state, &scope, request, trace_id).await?)
+}
+
+async fn submit_gate_decision(
+    state: &AppState,
+    ctx: &AuthContext,
+    mut arguments: Map<String, Value>,
+    trace_id: &str,
+) -> Result<Value, ApiError> {
+    let unit = take_unit(&mut arguments)?;
+    let scope = BusinessUnitScope::for_unit(ctx.clone(), BusinessUnitId::from_uuid(unit)).await?;
+    let args: GateDecision = read(arguments)?;
+    let GateArgument::JobApproval = args.gate;
+    let decision = JobDecision {
+        job_id: JobId::from_uuid(args.job_id),
+        approval_id: JobApprovalId::from_uuid(args.approval_id),
+        decision: match args.decision {
+            DecisionArgument::Approve => Decision::Approve,
+            DecisionArgument::Reject => Decision::Reject,
+        },
+        comment: args.comment,
+    };
+    answer(gate_proposals::propose_job_decision(state, &scope, decision, trace_id).await?)
 }
 
 /// Removes `business_unit_id`, which the REST route takes from its path, from `arguments`.
@@ -322,6 +405,9 @@ mod tests {
         let mut members = arguments.as_object().unwrap().clone();
         let deserialized = match tool {
             LIST_OPEN_JOBS => read::<ListOpenJobs>(members).is_ok(),
+            SUBMIT_GATE_DECISION => {
+                take_unit(&mut members).is_ok() && read::<GateDecision>(members).is_ok()
+            }
             _ => take_unit(&mut members).is_ok() && read::<CreateJob>(members).is_ok(),
         };
         let accepted = schema.is_valid(arguments);
@@ -483,6 +569,40 @@ mod tests {
 
         for (arguments, valid) in cases {
             failures.extend(check(CREATE_JOB_DRAFT, &arguments, valid).err());
+        }
+        let decision = |extra: Value| {
+            let mut arguments = json!({
+                "gate": "job_approval", "business_unit_id": id, "job_id": id,
+                "approval_id": id, "decision": "approve",
+            });
+            for (key, value) in extra.as_object().unwrap() {
+                arguments[key] = value.clone();
+            }
+            arguments
+        };
+        for (arguments, valid) in [
+            (decision(json!({})), true),
+            (
+                decision(json!({ "decision": "reject", "comment": "c" })),
+                true,
+            ),
+            (decision(json!({ "comment": null })), true),
+            (decision(json!({ "gate": "shortlist" })), false),
+            (
+                decision(json!({ "decision": "approve_final_interview" })),
+                false,
+            ),
+            (decision(json!({ "job_id": null })), false),
+            (decision(json!({ "approval_id": "x" })), false),
+            (decision(json!({ "business_unit_id": null })), false),
+            (decision(json!({ "comment": 1 })), false),
+            (decision(json!({ "feedback": "x" })), false),
+            (
+                json!({ "gate": "job_approval", "business_unit_id": id }),
+                false,
+            ),
+        ] {
+            failures.extend(check(SUBMIT_GATE_DECISION, &arguments, valid).err());
         }
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }

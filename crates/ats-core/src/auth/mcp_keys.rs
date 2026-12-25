@@ -17,13 +17,13 @@ use std::time::Duration;
 use jiff::Timestamp;
 use sqlx::{PgPool, Row};
 
-use crate::gate_proposals;
 use crate::ai::clock;
 use crate::auth::api_keys::{self, ApiKeyToken, Guard, KeyWriteError, secret_matches};
 use crate::auth::permissions::{OrgPermission, Permissions};
 use crate::auth::sessions::SessionPrincipal;
 use crate::auth::{OrgRole, UserStatus};
 use crate::db::DbError;
+use crate::gate_proposals;
 use crate::ids::{ApiKeyId, OrganizationId, UserId};
 use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject, TraceId};
 use crate::repo;

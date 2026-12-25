@@ -16,11 +16,10 @@ use crate::country_packs::Purpose;
 use crate::extensions::compliance::Pack;
 use crate::gate_proposals::{Decision, Gate};
 use crate::ids::{
-    McpGateProposalId,
     AiAuditEntryId, ApiKeyId, AuditLogId, BusinessUnitId, CandidateId, CareerSiteRevisionId,
     ChannelAccountId, ConsentId, JobApprovalId, JobId, JobOfferId, JobOpeningId, LinkShareGrantId,
-    OfferEmailId, OrganizationId, PortalLinkId, PortalSessionId, StageAutomationRunId, UserId,
-    WebhookDeliveryId, WebhookEndpointId,
+    McpGateProposalId, OfferEmailId, OrganizationId, PortalLinkId, PortalSessionId,
+    StageAutomationRunId, UserId, WebhookDeliveryId, WebhookEndpointId,
 };
 use crate::jobs::JobStatus;
 use crate::privacy::requests::{IdentityConfirmedVia, RequestKind};

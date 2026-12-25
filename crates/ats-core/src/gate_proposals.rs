@@ -20,8 +20,8 @@ use crate::ai::Clock;
 use crate::auth::OrgRole;
 use crate::db::DbError;
 use crate::ids::{
-    ApiKeyId, BusinessUnitId, JobApprovalId, JobId, McpGateProposalId, OrganizationId,
-    SessionId, UserId,
+    ApiKeyId, BusinessUnitId, JobApprovalId, JobId, McpGateProposalId, OrganizationId, SessionId,
+    UserId,
 };
 use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject, TraceId};
 use crate::repo::{self, from_micros, micros, tenant_sql};
@@ -238,9 +238,8 @@ LEFT JOIN api_keys k ON k.organization_id = p.organization_id AND k.id = p.via_a
     };
 }
 
-const GET: &str = select_proposal!(
-    "WHERE /*tenant*/p.organization_id = $1 AND p.user_id = $2 AND p.id = $3"
-);
+const GET: &str =
+    select_proposal!("WHERE /*tenant*/p.organization_id = $1 AND p.user_id = $2 AND p.id = $3");
 
 const LOCK: &str = select_proposal!(
     "WHERE /*tenant*/p.organization_id = $1 AND p.user_id = $2 AND p.id = $3
@@ -476,8 +475,7 @@ pub async fn share_live_session(
 ) -> Result<bool, DbError> {
     let times = repo::sessions::share_times(tx, session_id).await?;
     let now = clock.now();
-    Ok(times
-        .is_some_and(|times| times.user_id == user_id && !times.revoked_or_expired(now)))
+    Ok(times.is_some_and(|times| times.user_id == user_id && !times.revoked_or_expired(now)))
 }
 
 /// Deletes the proposals that left `pending` more than 30 days ago, in batches. Returns how many.

@@ -524,7 +524,9 @@ impl ApiError {
             Self::ProposalConflict { code } => match *code {
                 "proposal-used" => "This proposal was already confirmed.",
                 "proposal-expired" => "This proposal expired. Propose the decision again.",
-                _ => "What this proposal was made for changed or ended. Propose the decision again.",
+                _ => {
+                    "What this proposal was made for changed or ended. Propose the decision again."
+                }
             },
             Self::McpKeyLimit => "You already have 5 live MCP keys. Revoke one first.",
             _ => self.kind().detail,

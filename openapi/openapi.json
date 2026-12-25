@@ -6916,6 +6916,86 @@
         ],
         "type": "object"
       },
+      "GateProposalBody": {
+        "description": "A gate decision proposal of the signed-in person.",
+        "properties": {
+          "business_unit_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "comment": {
+            "description": "Untrusted text: render it as plain text.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "decision": {
+            "description": "`approve` or `reject`.",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "gate": {
+            "description": "`job_approval`.",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "status": {
+            "description": "`pending`, `confirmed`, `superseded`, `expired`, or `cancelled`.",
+            "type": "string"
+          },
+          "subject_id": {
+            "description": "The job, for `job_approval`.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "via_key_prefix": {
+            "description": "`tlv_<key_id>` of the MCP key that proposed it; `null` for a playground call.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "gate",
+          "subject_id",
+          "business_unit_id",
+          "decision",
+          "expires_at",
+          "status"
+        ],
+        "type": "object"
+      },
+      "GateProposalList": {
+        "properties": {
+          "items": {
+            "description": "Newest first.",
+            "items": {
+              "$ref": "#/components/schemas/GateProposalBody"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "description": "Pass it as `cursor` for the next page; `null` on the last page.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "GenerateCareerSiteRevision": {
         "additionalProperties": false,
         "properties": {
@@ -32387,6 +32467,269 @@
         "summary": "The signed-in user.",
         "tags": [
           "auth"
+        ]
+      }
+    },
+    "/v1/me/gate-proposals": {
+      "get": {
+        "description": "Needs a signed-in person. Proposals are deleted 30 days after they stop being pending.",
+        "operationId": "listMyGateProposals",
+        "parameters": [
+          {
+            "description": "`pending` (default), `confirmed`, `superseded`, `expired`, or `cancelled`.",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `next_cursor` of the previous page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GateProposalList"
+                }
+              }
+            },
+            "description": "A page of your proposals."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed request: unknown status or cursor."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: no session, or it expired or ended."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: an API key."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "List your gate decision proposals.",
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
+    "/v1/me/gate-proposals/{proposal_id}": {
+      "delete": {
+        "description": "Needs the proposing person's own session. A proposal that is no longer pending stays as it is.",
+        "operationId": "cancelGateProposal",
+        "parameters": [
+          {
+            "description": "The proposal's ID.",
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The proposal is not pending."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: no session, or it expired or ended."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: an API key; or CSRF Rejected."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found: you have no such proposal."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Retryable lock timeout."
+          }
+        },
+        "summary": "Cancel a gate decision proposal.",
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
+    "/v1/me/gate-proposals/{proposal_id}/confirm": {
+      "post": {
+        "description": "Needs the proposing person's own session and, in the job's unit, `jobs.approve` now. Makes the\nproposed decision as that person, once, if the submission it was made for is still pending and\nthe key that proposed it is still live.",
+        "operationId": "confirmGateProposal",
+        "parameters": [
+          {
+            "description": "The proposal's ID.",
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobBody"
+                }
+              }
+            },
+            "description": "The job after the decision, as the approve or reject route answers."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: no session, or it expired or ended."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: an API key, or you lack `jobs.approve` in the unit; or `self-approval-not-allowed`; or CSRF Rejected."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found: you have no such proposal."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Conflict with `code` `proposal-stale`, `proposal-expired`, or `proposal-used`."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Job Not Ready, or Validation Failed, as the approve and reject routes answer."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Retryable lock timeout."
+          }
+        },
+        "summary": "Confirm a gate decision proposal.",
+        "tags": [
+          "mcp"
         ]
       }
     },

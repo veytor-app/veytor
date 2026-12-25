@@ -10,13 +10,13 @@
 
 use std::collections::BTreeMap;
 
-use ats_core::gate_proposals;
 use ats_core::auth::access_version::{access_version, is_well_formed};
 use ats_core::auth::mcp_keys;
 use ats_core::auth::permissions::{BusinessUnitRole, OrgPermission};
 use ats_core::auth::team::{self, Standing};
 use ats_core::auth::{OrgRole, UserStatus, validate};
 use ats_core::extensions::license::EnterpriseModule;
+use ats_core::gate_proposals;
 use ats_core::ids::{BusinessUnitId, UserId};
 use ats_core::privacy::audit::{self, TraceId};
 use ats_core::repo;
