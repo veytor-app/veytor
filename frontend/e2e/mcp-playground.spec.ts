@@ -417,7 +417,11 @@ test("a proposed job approval waits for the person, who confirms or cancels it",
     const left = app.t("settings.mcp.decisions.left", {
       proposal: app.t("settings.mcp.decisions.proposal.reject", { name: confirmed.title }),
     });
+    const expiredText = app.t("settings.mcp.decisions.refusals.expired", {
+      proposal: app.t("settings.mcp.decisions.proposal.reject", { name: confirmed.title }),
+    });
     const notices = page.getByTestId("mcp-decision-notice");
+    const asksExpired = (url: string) => new URL(url).searchParams.get("status") === "expired";
     await page.clock.install();
 
     await test.step("a second page is offered, and an expiry on screen stays said", async () => {
@@ -425,7 +429,12 @@ test("a proposed job approval waits for the person, who confirms or cancels it",
       const later = proposal(Date.now() + 3_600_000);
       let expired = false;
       const readsAfterExpiry: (string | undefined)[] = [];
+      const expiredReads: (string | undefined)[] = [];
       await page.route(listed, async (route) => {
+        if (asksExpired(route.request().url())) {
+          expiredReads.push(route.request().headers()["x-talvoro-background"]);
+          return route.fulfill({ json: { items: [expiring], next_cursor: null } });
+        }
         const second = route.request().url().includes("cursor=next");
         if (expired && !second) readsAfterExpiry.push(route.request().headers()["x-talvoro-background"]);
         await route.fulfill({
@@ -440,10 +449,11 @@ test("a proposed job approval waits for the person, who confirms or cancels it",
       await expect(rows.first().getByTestId("mcp-decision-key")).toHaveText("tlv_abc123");
       expired = true;
       await page.clock.fastForward(601_000);
-      await expect(notices).toHaveText(left);
+      await expect(notices).toHaveText(expiredText);
       await expect(rows).toHaveCount(1);
-      // Nobody asked for this read, so it does not extend the session.
+      // Nobody asked for these reads, so they do not extend the session.
       expect(readsAfterExpiry).toEqual(["1"]);
+      expect(expiredReads).toEqual(["1"]);
     });
 
     await test.step("a clock ahead of the server does not keep an expired row", async () => {
@@ -453,8 +463,9 @@ test("a proposed job approval waits for the person, who confirms or cancels it",
       let expired = false;
       const reads: (string | undefined)[] = [];
       await page.route(listed, async (route) => {
-        reads.push(route.request().headers()["x-talvoro-background"]);
-        await route.fulfill({ json: { items: expired ? [] : [ahead], next_cursor: null } });
+        const why = asksExpired(route.request().url());
+        if (!why) reads.push(route.request().headers()["x-talvoro-background"]);
+        await route.fulfill({ json: { items: expired || why ? [] : [ahead], next_cursor: null } });
       });
       await page.reload();
       await expect(rows).toHaveCount(1);
@@ -488,7 +499,10 @@ test("a proposed job approval waits for the person, who confirms or cancels it",
       await page.unrouteAll({ behavior: "wait" });
       const lost = { ...proposal(Date.now() + 600_000), decision: "approve", via_key_prefix: null };
       let expired = false;
-      await page.route(listed, (route) => route.fulfill({ json: { items: expired ? [] : [lost], next_cursor: null } }));
+      await page.route(listed, (route) => {
+        const items = asksExpired(route.request().url()) || !expired ? [lost] : [];
+        return route.fulfill({ json: { items, next_cursor: null } });
+      });
       const url = new URL(`v1/me/gate-proposals/${lost.id}/confirm`, app.monitor.apiBase).toString();
       app.monitor.expectFailedRequest(url);
       await page.route(url, (route) => route.abort("connectionreset"), { times: 1 });
@@ -498,7 +512,9 @@ test("a proposed job approval waits for the person, who confirms or cancels it",
       const unconfirmed = app.t("settings.mcp.decisions.unconfirmed", { name: confirmed.title });
       await expect(notices).toHaveText(unconfirmed);
       expired = true;
+      const answered = page.waitForResponse((response) => asksExpired(response.url()));
       await page.clock.fastForward(601_000);
+      await (await answered).finished();
       await expect(rows).toHaveCount(0);
       await expect(page.getByTestId("mcp-decisions-empty")).toBeVisible();
       await expect(notices).toHaveText(unconfirmed);
