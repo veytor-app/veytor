@@ -30,6 +30,7 @@ use crate::resumes::hooks::eligible_documents;
 use crate::resumes::profile::{Month, experience_months};
 use crate::tenancy::{SystemTx, TenantScope, TenantTx};
 
+use super::hnsw::{self, IndexPolicy};
 use super::queue::{
     self, BACKFILL_QUEUE, BackfillInput, MAINTAIN_QUEUE, MaintainInput, PurgeTalentInput,
     REFRESH_QUEUE, RefreshInput,
@@ -98,6 +99,8 @@ pub struct TalentJobs {
     pub clock: Arc<dyn Clock>,
     pub lock_timeout: Duration,
     pub repair_batch: u32,
+    /// Which scopes get a dedicated vector index.
+    pub index_policy: IndexPolicy,
 }
 
 /// The active grants of both purposes.
@@ -939,6 +942,9 @@ impl TalentJobs {
             queue::enqueue(tx.conn(), BACKFILL_QUEUE, &next, BACKFILL_DELAY).await?;
         }
         tx.commit().await?;
+        if !more {
+            self.maintain_indexes(organization).await?;
+        }
         Ok(())
     }
 
@@ -948,7 +954,8 @@ impl TalentJobs {
         let mut tx = SystemTx::begin(&self.pool).await?;
         let organizations: Vec<Uuid> = sqlx::query_scalar(
             "SELECT DISTINCT organization_id FROM talent_profiles
-             UNION SELECT organization_id FROM talent_query_embeddings",
+             UNION SELECT organization_id FROM talent_query_embeddings
+             UNION SELECT organization_id FROM talent_hnsw_indexes",
         )
         .fetch_all(tx.conn())
         .await?;
@@ -961,9 +968,33 @@ impl TalentJobs {
         Ok(())
     }
 
+    /// Registers and retires the organization's dedicated indexes, in a transaction of its own
+    /// because it takes the organization's claim lock.
+    async fn maintain_indexes(&self, organization: OrganizationId) -> Result<(), Retry> {
+        let mut tx = self.begin(organization).await?;
+        let configuration = match &self.ai {
+            Some(ai) => Some(
+                ai.credentials
+                    .embedding_configuration(&mut tx)
+                    .await
+                    .map_err(|_| Retry)?,
+            ),
+            None => None,
+        };
+        hnsw::maintain(
+            &mut tx,
+            configuration.as_ref().map(Option::as_ref),
+            self.index_policy,
+            self.clock.now(),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
     /// One organization's repair: refreshes the profiles that miss an embedding of the current
-    /// configuration, drops unused query embeddings, and purges the profiles whose candidate no
-    /// longer satisfies the consent predicate.
+    /// configuration, drops unused query embeddings, purges the profiles whose candidate no
+    /// longer satisfies the consent predicate, and keeps the index registry.
     pub async fn maintain(&self, input: MaintainInput) -> Result<(), Retry> {
         let organization = OrganizationId::from_uuid(input.organization_id);
         let now = self.clock.now().as_microsecond();
@@ -1067,6 +1098,7 @@ impl TalentJobs {
             .await?;
         }
         tx.commit().await?;
+        self.maintain_indexes(organization).await?;
         Ok(())
     }
 }

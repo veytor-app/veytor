@@ -5,6 +5,8 @@
 //!
 //! - `serve` (also with no command): serves the API.
 //! - `migrate`: applies the migrations and exits.
+//! - `talent-index-executor`: builds and drops the talent pool's dedicated vector indexes, as the
+//!   role of `TALENT_INDEX_DDL_DATABASE_URL` (ADR 0012 section 2), until it is stopped.
 //! - `openapi`: prints the OpenAPI document and exits; it reads no configuration.
 //! - `mcp-tools`: prints the MCP tool catalog (`openapi/mcp-tools.json`) the same way.
 //! - `bootstrap --org-slug <slug> --org-name <name> --country <ISO> --owner-email <email>
@@ -18,18 +20,19 @@ use std::sync::Arc;
 use ats_core::ai::{Clock, SystemClock};
 use ats_core::auth::bootstrap::{self, BootstrapError, BootstrapInput};
 use ats_core::auth::password::Argon2Passwords;
-use ats_core::config::DatabaseSettings;
+use ats_core::config::{DatabaseSettings, env_lookup};
 use ats_core::db;
 use ats_core::extensions::Extensions;
 use ats_core::ids::OrganizationId;
 use ats_core::secret::Secret;
+use ats_core::talent::hnsw::IndexExecutor;
 
-use crate::app::{self, ApiConfig};
+use crate::app::{self, ApiConfig, IndexExecutorConfig};
 
 const EXIT_STARTUP: u8 = 1;
 const EXIT_CONFIG: u8 = 2;
 
-const USAGE: &str = "[serve | migrate | openapi | mcp-tools | bootstrap --org-slug <slug> \
+const USAGE: &str = "[serve | migrate | talent-index-executor | openapi | mcp-tools | bootstrap --org-slug <slug> \
 --org-name <name> --country <ISO 3166-1 code> --owner-email <email> --owner-name <name> \
 [--org-id <uuid>] [--if-absent]]; bootstrap reads the owner's password from standard input";
 
@@ -68,6 +71,7 @@ pub fn main(extensions: Extensions) -> ExitCode {
     match command {
         None | Some("serve") if args.len() <= 1 => serve(&runtime, extensions),
         Some("migrate") if args.len() == 1 => migrate(&runtime),
+        Some("talent-index-executor") if args.len() == 1 => index_executor(&runtime),
         Some("bootstrap") => match BootstrapArgs::parse(&args[1..]) {
             Ok(parsed) => run_bootstrap(&runtime, parsed),
             Err(message) => usage_error(&message),
@@ -131,6 +135,23 @@ fn migrate(runtime: &tokio::runtime::Runtime) -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => startup_error(&err),
     }
+}
+
+fn index_executor(runtime: &tokio::runtime::Runtime) -> ExitCode {
+    let config = match IndexExecutorConfig::from_lookup(env_lookup) {
+        Ok(config) => config,
+        Err(err) => return config_error(&err),
+    };
+    let executor = IndexExecutor::new(config.connect_options, Arc::new(SystemClock));
+    runtime.block_on(async {
+        if let Err(err) = executor.check_ownership().await {
+            tracing::error!(error = %err, "startup failed");
+            eprintln!("{}: startup failed: {err}", program());
+            return ExitCode::from(EXIT_STARTUP);
+        }
+        executor.run(config.poll, shutdown_signal()).await;
+        ExitCode::SUCCESS
+    })
 }
 
 /// The options of `bootstrap`. Values are never printed: `Debug` shows only which options were

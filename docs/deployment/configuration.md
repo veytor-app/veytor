@@ -351,6 +351,10 @@ profile has an embedding only when an LLM provider with embeddings is configured
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `TALENT_REPAIR_BATCH` | `2000` | The most profiles one daily repair of an organization refreshes, and the most it purges. |
+| `TALENT_DEDICATED_INDEX_MAX_PER_ORG` | `5` | The dedicated vector indexes one organization can have. `0` registers none. |
+| `TALENT_INDEX_EXECUTOR` | `off` | `inprocess` builds and drops the indexes in the API process. Only for a single-role install. |
+| `TALENT_INDEX_EXECUTOR_POLL_SECONDS` | `30` | How often the executor looks for work, from 1 to 59. |
+| `TALENT_INDEX_DDL_DATABASE_URL` | unset | Secret. Read only by `ats-api talent-index-executor`: the login of the role that owns `talent_profile_embeddings`. |
 
 ## Postal codes and distance
 

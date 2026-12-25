@@ -2172,6 +2172,35 @@ Even with the event trigger, the role can read, change, and delete the embedding
 organization by setting `talvoro.system_access`, and it can read, update, and delete every
 organization's rows of `talent_hnsw_indexes` the same way. It has no privilege on any other table.
 
+### Run the index executor
+
+A unit whose pool has more than 20,000 eligible embeddings of one configuration gets a dedicated
+HNSW index, at most `TALENT_DEDICATED_INDEX_MAX_PER_ORG` (default 5) per organization. The daily
+repair registers it in `talent_hnsw_indexes`; the index executor builds and drops it. Without an
+executor every search uses the exact form, which is correct and slower, and the workers warn
+(`talent_hnsw_registry_stuck`) about rows that have waited for more than an hour.
+
+With the role split, run the executor as a process of its own, a sidecar or a scheduled task, with
+the credential of `talvoro_index` and nothing else:
+
+```sh
+TALENT_INDEX_DDL_DATABASE_URL='postgres://talvoro_index:...@db:5432/veytor' \
+  ats-api talent-index-executor
+```
+
+Never give that variable to the API or the workers. The executor exits at start when its role does
+not own `talent_profile_embeddings`. A single-role install, whose one role owns the table, can set
+`TALENT_INDEX_EXECUTOR=inprocess` instead.
+
+- **Memory.** Every dedicated index is a graph that should stay in memory: size the server for up
+  to the cap times the number of organizations with large units.
+- **Build memory.** A build is much slower once its graph no longer fits in
+  `maintenance_work_mem`. Raise it for the index role:
+  `ALTER ROLE talvoro_index SET maintenance_work_mem = '2GB';`
+- **After a mass purge.** HNSW does not shrink when rows are deleted. Rebuild an index with
+  `REINDEX INDEX CONCURRENTLY talent_hnsw_<id>;`, run by a superuser: the event trigger refuses
+  it to `talvoro_index`.
+
 ## Portal credential migration cutover
 
 When upgrading across [`20261219000000_portal_credential_email.sql`](../../migrations/20261219000000_portal_credential_email.sql),
