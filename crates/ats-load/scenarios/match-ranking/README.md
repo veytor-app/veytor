@@ -17,6 +17,9 @@ apart. Each phase restarts the API and reads its own log. `--operations` is shar
 five operations. `match_settings_save` runs last, because every save that changes the settings makes
 the stored scores stale; its sessions alternate between two sets of weights.
 
+After the phases, the API runs once more until the fan-out of the last save has paged all 120,000
+applications (240 batches of at most 500). The run fails when that takes more than 10 minutes.
+
 ## Run
 
 ```sh

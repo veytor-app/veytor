@@ -7,8 +7,9 @@ use uuid::Uuid;
 
 use crate::candidates::identity::DigestKeys;
 use crate::queue::{
-    EVALUATE_FIT_QUEUE, Enqueued, EvaluateFitInput, PURGE_AI_DERIVED_QUEUE, ParseResumeInput,
-    PurgeAiDerivedInput, ReevaluateFitInput, ResumeQueue,
+    EVALUATE_FIT_QUEUE, Enqueued, EnqueuedIfAbsent, EvaluateFitInput, PURGE_AI_DERIVED_QUEUE,
+    ParseResumeInput, PurgeAiDerivedInput, ReevaluateFitInput, RescoreJobInput,
+    RescoreOrganizationInput, ResumeQueue,
 };
 use crate::resumes::hooks::Hooks;
 
@@ -29,6 +30,11 @@ pub struct RecordingResumeQueue {
     purges: Arc<Mutex<Vec<PurgeAiDerivedInput>>>,
     evaluations: Arc<Mutex<Vec<EvaluateFitInput>>>,
     reevaluations: Arc<Mutex<Vec<ReevaluateFitInput>>>,
+    rescored_jobs: Arc<Mutex<Vec<RescoreJobInput>>>,
+    recoveries: Arc<Mutex<Vec<RescoreJobInput>>>,
+    organizations: Arc<Mutex<Vec<RescoreOrganizationInput>>>,
+    rescored_applications: Arc<Mutex<Vec<EvaluateFitInput>>>,
+    rescores_left: Arc<Mutex<Option<usize>>>,
 }
 
 impl RecordingResumeQueue {
@@ -50,6 +56,40 @@ impl RecordingResumeQueue {
     /// Takes the re-evaluations enqueued since the last call.
     pub fn take_reevaluations(&self) -> Vec<ReevaluateFitInput> {
         std::mem::take(&mut self.reevaluations.lock().expect("the re-evaluations"))
+    }
+
+    /// Fails every keyed enqueue of an application after the next `count`, until `None`.
+    pub fn allow_rescores(&self, count: Option<usize>) {
+        *self.rescores_left.lock().expect("the allowance") = count;
+    }
+
+    /// Takes the job re-scores enqueued since the last call.
+    pub fn take_rescored_jobs(&self) -> Vec<RescoreJobInput> {
+        std::mem::take(&mut self.rescored_jobs.lock().expect("the job re-scores"))
+    }
+
+    fn spend(&self) -> Result<(), crate::db::DbError> {
+        if let Some(left) = self.rescores_left.lock().expect("the allowance").as_mut() {
+            *left = left
+                .checked_sub(1)
+                .ok_or_else(|| crate::db::DbError::Query("the queue is away".into()))?;
+        }
+        Ok(())
+    }
+
+    /// Takes the organization scans enqueued since the last call.
+    pub fn take_organization_scans(&self) -> Vec<RescoreOrganizationInput> {
+        std::mem::take(&mut self.organizations.lock().expect("the organizations"))
+    }
+
+    /// Takes the recovery passes enqueued since the last call.
+    pub fn take_recoveries(&self) -> Vec<RescoreJobInput> {
+        std::mem::take(&mut self.recoveries.lock().expect("the recoveries"))
+    }
+
+    /// Takes the application re-scores enqueued since the last call.
+    pub fn take_rescored_applications(&self) -> Vec<EvaluateFitInput> {
+        std::mem::take(&mut self.rescored_applications.lock().expect("the re-scores"))
     }
 }
 
@@ -99,6 +139,80 @@ impl ResumeQueue for RecordingResumeQueue {
             self.reevaluations
                 .lock()
                 .expect("the re-evaluations")
+                .push(*input);
+            Ok(())
+        })
+    }
+
+    fn rescore_job<'a>(
+        &'a self,
+        _connection: &'a mut PgConnection,
+        input: &'a RescoreJobInput,
+        _key: &'a str,
+    ) -> Enqueued<'a> {
+        Box::pin(async move {
+            self.rescored_jobs
+                .lock()
+                .expect("the job re-scores")
+                .push(*input);
+            Ok(())
+        })
+    }
+
+    fn recover_rescore_run<'a>(
+        &'a self,
+        _connection: &'a mut PgConnection,
+        input: &'a RescoreJobInput,
+        _key: &'a str,
+    ) -> Enqueued<'a> {
+        Box::pin(async move {
+            self.recoveries.lock().expect("the recoveries").push(*input);
+            Ok(())
+        })
+    }
+
+    fn rescore_organization<'a>(
+        &'a self,
+        _connection: &'a mut PgConnection,
+        input: &'a RescoreOrganizationInput,
+        _key: Option<&'a str>,
+    ) -> Enqueued<'a> {
+        Box::pin(async move {
+            self.organizations
+                .lock()
+                .expect("the organizations")
+                .push(input.clone());
+            Ok(())
+        })
+    }
+
+    fn evaluate_fit_if_absent<'a>(
+        &'a self,
+        _connection: &'a mut PgConnection,
+        input: &'a EvaluateFitInput,
+        _key: &'a str,
+    ) -> EnqueuedIfAbsent<'a> {
+        Box::pin(async move {
+            self.spend()?;
+            self.evaluations
+                .lock()
+                .expect("the evaluations")
+                .push(*input);
+            Ok(true)
+        })
+    }
+
+    fn rescore_application<'a>(
+        &'a self,
+        _connection: &'a mut PgConnection,
+        input: &'a EvaluateFitInput,
+        _key: &'a str,
+    ) -> Enqueued<'a> {
+        Box::pin(async move {
+            self.spend()?;
+            self.rescored_applications
+                .lock()
+                .expect("the re-scores")
                 .push(*input);
             Ok(())
         })

@@ -197,7 +197,13 @@ pub async fn request_evaluation(
         business_unit_id: unit.as_uuid(),
         application_id: application,
     };
-    queue.evaluate_fit(tx.conn(), &input).await
+    // One live task per application, so two requests do not both pay. Only the request takes
+    // this key: a running task holds it, so what that task asks for itself must not.
+    let key = format!("requested:{}:{application}", input.organization_id);
+    queue
+        .evaluate_fit_if_absent(tx.conn(), &input, &key)
+        .await?;
+    Ok(())
 }
 
 /// What the scoring jobs need.
@@ -240,8 +246,10 @@ struct Plan {
     job_id: Uuid,
     job: JobFacts,
     configuration: EmbeddingConfiguration,
-    /// The revision of the stored evaluation, the value of the compare-and-set.
-    revision: Option<i64>,
+    /// The stored evaluation, whose revision is the value of the compare-and-set.
+    stored: Option<Evaluation>,
+    /// The scoring parse and its grant.
+    evidence: (Uuid, Uuid),
     /// Criteria whose stored vector is reused.
     reused: HashMap<Uuid, Held>,
     missing: Vec<Wanted>,
@@ -502,6 +510,63 @@ impl FitJobs {
         self.finish(&call, &end).await
     }
 
+    /// `rescore_application_fit_job` (§6.8): the score of a stored evaluation under the settings
+    /// of now, from its stored vectors and with no provider call. An evaluation of other
+    /// evidence, or one that lacks a vector, is evaluated in full instead.
+    pub async fn rescore(&self, input: EvaluateFitInput) -> Result<(), Retry> {
+        let target = Target {
+            organization: OrganizationId::from_uuid(input.organization_id),
+            unit: BusinessUnitId::from_uuid(input.business_unit_id),
+            application: input.application_id,
+        };
+        let Some(plan) = self.check(target).await? else {
+            return Ok(());
+        };
+        // Removed since the fan-out read it: what removed it asks for a new one.
+        let Some(stored) = &plan.stored else {
+            return Ok(());
+        };
+        let same_evidence = plan.evidence == (stored.resume_parse_id, stored.consent_grant_id)
+            && stored.criteria_digest == plan.job.criteria_digest;
+        if !same_evidence {
+            return self.hand_off(target, &plan.job).await;
+        }
+        if !plan.missing.is_empty() {
+            return self.hand_off(target, &plan.job).await;
+        }
+        let Some(scoring) = self.authorize(target, &plan).await? else {
+            return Ok(());
+        };
+        if scoring
+            .skills
+            .iter()
+            .any(|skill| !scoring.reused.contains_key(&skill_index(skill)))
+        {
+            return self.hand_off(target, &plan.job).await;
+        }
+        let call = Call {
+            target,
+            plan,
+            criterion_vectors: None,
+            scoring,
+            attempt_key: format!("{PURPOSE_FIT_EMBED}:{}", Uuid::new_v4()),
+            request_id: Uuid::new_v4().to_string(),
+        };
+        self.finish(&call, &End::Vectors(None)).await
+    }
+
+    /// Asks for a full evaluation of the application. While the job is not open this asks for
+    /// nothing, since an evaluation can call the provider: the next opening asks.
+    async fn hand_off(&self, target: Target, job: &JobFacts) -> Result<(), Retry> {
+        if !job.open {
+            return Ok(());
+        }
+        let mut tx = self.begin(target.organization).await?;
+        self.enqueue(&mut tx, &target).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
     /// The cheap check, which locks nothing and calls no provider.
     async fn check(&self, target: Target) -> Result<Option<Plan>, Retry> {
         let mut tx = self.begin(target.organization).await?;
@@ -515,9 +580,9 @@ impl FitJobs {
             tx.commit().await?;
             return Ok(None);
         }
-        if subject.eligible().is_none() {
+        let Some(evidence) = subject.eligible() else {
             return Ok(None);
-        }
+        };
         let Some(job) = read::jobs(&mut tx, target.unit, &[subject.job])
             .await?
             .remove(&subject.job)
@@ -589,7 +654,8 @@ impl FitJobs {
             job_id: subject.job,
             job,
             configuration,
-            revision: evaluation.map(|stored| stored.revision),
+            stored: evaluation,
+            evidence,
             reused,
             missing,
         }))
@@ -1305,11 +1371,13 @@ async fn write(
         .map_err(|_| DbError::Query("match settings do not serialize".into()))?;
     let details = serde_json::to_string(&score.details)
         .map_err(|_| DbError::Query("criterion details do not serialize".into()))?;
-    let sql = tenant_sql(if plan.revision.is_some() {
-        REPLACE_EVALUATION
-    } else {
-        INSERT_EVALUATION
-    });
+    let sql = tenant_sql(
+        if plan.stored.as_ref().map(|stored| stored.revision).is_some() {
+            REPLACE_EVALUATION
+        } else {
+            INSERT_EVALUATION
+        },
+    );
     let mut query = sqlx::query(&sql)
         .bind(Uuid::new_v4())
         .bind(target.organization.as_uuid())
@@ -1332,7 +1400,7 @@ async fn write(
         // Replaced by the audit row's ID once it is appended, last of all.
         .bind(Uuid::nil())
         .bind(now.as_microsecond() as f64);
-    if let Some(revision) = plan.revision {
+    if let Some(revision) = plan.stored.as_ref().map(|stored| stored.revision) {
         query = query.bind(revision);
     }
     Ok(query.execute(tx.conn()).await?.rows_affected() == 1)

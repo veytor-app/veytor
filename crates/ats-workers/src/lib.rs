@@ -348,10 +348,10 @@ impl WorkerSettings {
 }
 
 /// The jobs that start a worker when every setting of [`WorkerSettings`] is given.
-pub const JOB_WORKERS: u32 = 27;
+pub const JOB_WORKERS: u32 = 33;
 
 /// The jobs that also have a schedule, and so a running scheduler.
-pub const SCHEDULERS: u32 = 12;
+pub const SCHEDULERS: u32 = 14;
 
 /// The connections the started jobs hold while idle: one notification listener per job's
 /// worker, and an advisory lock and a listener per scheduler.
@@ -359,7 +359,7 @@ pub const IDLE_CONNECTIONS: u32 = JOB_WORKERS + 2 * SCHEDULERS;
 
 /// The connections the fit jobs hold while all their tasks run, two for each task.
 const FIT_CONNECTIONS: u32 =
-    2 * (resume_jobs::EVALUATION_CONCURRENCY + resume_jobs::REEVALUATION_CONCURRENCY) as u32;
+    2 * (2 * resume_jobs::EVALUATION_CONCURRENCY + resume_jobs::REEVALUATION_CONCURRENCY) as u32;
 
 /// The size of the workers' own pool: the idle connections, as many again as the API's default
 /// pool for the tasks that run, and those of the fit jobs, so they take none from the others.
@@ -495,6 +495,7 @@ impl Workers {
             .clone()
             .map(|store| (store, settings.clock.clone()));
         let resume_store = (settings.storage.clone(), settings.clock.clone());
+        let sweep_clock = settings.clock.clone();
         let delete_due_objects = privacy_jobs::delete_due_objects_job(
             pool.clone(),
             settings.storage,
@@ -603,6 +604,19 @@ impl Workers {
         };
         if let Some(resumes) = &resumes {
             resumes.supervise(&mut supervisor);
+            resume_jobs::add_rescore_sweep(
+                &mut supervisor,
+                workers_pool.clone(),
+                resumes.queues().clone(),
+                sweep_clock,
+            )
+            .await?;
+            resume_jobs::add_digest_sweep(
+                &mut supervisor,
+                workers_pool.clone(),
+                resumes.queues().clone(),
+            )
+            .await?;
         }
         if let Some((store, clock)) = upload_sweep {
             fast_apply_jobs::add_upload_sweep(&mut supervisor, pool.clone(), store, clock).await?;

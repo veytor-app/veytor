@@ -6,11 +6,12 @@ mod common;
 
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::sync::Notify;
 
 use ats_api::app::{AppState, LayerConfig};
 use ats_core::ai::{
-    Clock, EndpointSource, FakeProvider, GatewaySettings, InMemoryUsageStore, LlmGateway,
-    ProviderConfig, ProviderKind, StaticCredentialResolver,
+    Clock, EmbedStep, EndpointSource, FakeProvider, GatewaySettings, InMemoryUsageStore,
+    LlmGateway, ProviderConfig, ProviderKind, StaticCredentialResolver,
 };
 use ats_core::country_packs::Purpose;
 use ats_core::extensions::Extensions;
@@ -18,7 +19,7 @@ use ats_core::extensions::pii::{FieldView, PiiField, PiiMasker, Viewer};
 use ats_core::fit::job::FitJobs;
 use ats_core::ids::{BusinessUnitId, CandidateId};
 use ats_core::privacy::consents::ConsentAction;
-use ats_core::queue::EvaluateFitInput;
+use ats_core::queue::{EvaluateFitInput, ResumeQueue};
 use ats_core::secret::Secret;
 use ats_core::testing::resumes::RecordingResumeQueue;
 use ats_core::testing::{self, ai_feature::append_consent};
@@ -213,11 +214,16 @@ impl Fixture {
     }
 
     async fn evaluate(&self) {
+        self.evaluate_with(Arc::new(RecordingResumeQueue::default()))
+            .await;
+    }
+
+    async fn evaluate_with(&self, queue: Arc<dyn ResumeQueue>) {
         FitJobs {
             pool: self.app.pool.clone(),
             keys: testing::digest_keys(),
             gateway: gateway(&self.app, self.fake.clone(), "fake-embed"),
-            queue: Arc::new(RecordingResumeQueue::default()),
+            queue,
             clock: self.app.clock.clone(),
             lock_timeout: Duration::from_secs(10),
         }
@@ -442,6 +448,60 @@ async fn a_masked_viewer_sees_no_skill_name_and_no_distance() {
     assert!(body["criteria"][0]["best_recent_skill"].is_null());
     assert!(body["distance"].is_null());
     assert!(!body.to_string().contains("Cooking"));
+}
+
+#[tokio::test]
+async fn two_requests_at_once_leave_one_task_and_pay_once() {
+    let f = fixture().await;
+    let (first, second) = tokio::join!(
+        f.post(f.org.unit, f.application),
+        f.post(f.org.unit, f.application)
+    );
+    assert_eq!((first.status.as_u16(), second.status.as_u16()), (202, 202));
+    assert_eq!(f.tasks().await, 1);
+    f.evaluate().await;
+    let candidate_requests = f
+        .fake
+        .embed_requests()
+        .iter()
+        .filter(|request| {
+            request
+                .inputs
+                .iter()
+                .any(|input| input.to_lowercase().contains("cooking"))
+        })
+        .count();
+    assert_eq!(candidate_requests, 1);
+
+    // Once that task has ended, a request queues a new one.
+    f.run("UPDATE underway.task SET state = 'succeeded' WHERE task_queue_name = 'fit.evaluate_application'")
+        .await;
+    assert_eq!(f.post(f.org.unit, f.application).await.status, 202);
+    assert_eq!(f.tasks().await, 2);
+}
+
+/// The running task holds the request's key, so what it asks for itself takes none.
+#[tokio::test]
+async fn a_superseded_run_still_queues_its_follow_up_while_the_requested_task_runs() {
+    let f = fixture().await;
+    assert_eq!(f.post(f.org.unit, f.application).await.status, 202);
+    f.run("UPDATE underway.task SET state = 'in_progress' WHERE task_queue_name = 'fit.evaluate_application'")
+        .await;
+    let (started, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    f.fake.script_embed(EmbedStep::Gated {
+        started: started.clone(),
+        release: release.clone(),
+    });
+    let queues = ats_workers::resume_jobs::ResumeQueues::build(f.app.pool.clone())
+        .await
+        .expect("the queues");
+    let change = async {
+        started.notified().await;
+        f.criteria(&[("Go", 100, true)]).await;
+        release.notify_one();
+    };
+    tokio::join!(f.evaluate_with(Arc::new(queues)), change);
+    assert_eq!(f.tasks().await, 2);
 }
 
 #[tokio::test]
