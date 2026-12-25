@@ -8,6 +8,7 @@ use jiff::Timestamp;
 use sqlx::Row;
 use uuid::Uuid;
 
+use crate::ai::EmbeddingSupport;
 use crate::db::DbError;
 use crate::fit::{
     self, Citation, ExplanationDimension, ExplanationEvidence, ExplanationItem,
@@ -85,6 +86,7 @@ pub struct PortalApplications {
 pub async fn applications(
     tx: &mut TenantTx,
     principal: &PortalPrincipal,
+    support: &EmbeddingSupport,
     now: Timestamp,
 ) -> Result<Option<PortalApplications>, DbError> {
     let Some(context) = PortalContext::load(tx, principal, false).await? else {
@@ -156,13 +158,14 @@ pub async fn applications(
         let id: Uuid = row.try_get("id")?;
         let mut evaluation = None;
         if consented && row.try_get("candidate_explanation_visible")? {
-            let explanation =
-                match fit::current_explanation_input(tx, principal.keys(), unit, id).await? {
-                    Some(input) => {
-                        fit::current_explanation(tx, unit, id, &input.input_hash, now).await?
-                    }
-                    None => None,
-                };
+            let input =
+                fit::current_explanation_input(tx, principal.keys(), support, unit, id).await?;
+            let explanation = match input {
+                Some(input) => {
+                    fit::current_explanation(tx, unit, id, &input.input_hash, now).await?
+                }
+                None => None,
+            };
             let shown = explanation.and_then(|explanation| {
                 (explanation.status == ExplanationStatus::Succeeded)
                     .then_some(())

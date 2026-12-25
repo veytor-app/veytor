@@ -10,6 +10,7 @@ import type { components } from "./api-types.gen";
 import { backgroundHeaders, backgroundRefetch, liveReads } from "./background-reads";
 import { normalizeWeights, WEIGHT_TOTAL } from "./jobs/weights";
 import { WEIGHT_KEYS } from "./matching-fit";
+import { assertOnline } from "./not-sent";
 import { pipelineKey } from "./pipeline/api";
 import { shouldRetryQuery } from "./query-client";
 
@@ -109,19 +110,59 @@ export function rankingQuery(unit: string, job: string, view: RankingView, previ
   });
 }
 
+const readMatchSettings = async (unit: string, job: string, init?: { signal?: AbortSignal; headers?: HeadersInit }) =>
+  (await apiClient.GET("/v1/business-units/{business_unit_id}/jobs/{job_id}/match-settings", {
+    params: { path: jobPath(unit, job) },
+    ...init,
+  })) as unknown as JobMatchSettings;
+
+/** A visibility save that was sent and may have been stored: no answer, a timeout, or a `5xx`. */
+export class UnconfirmedSaveError extends Error {
+  override readonly name = "UnconfirmedSaveError";
+}
+
+/**
+ * Saves only whether candidates see their criteria. The request replaces the settings, so it reads
+ * them first and sends the stored ones back, never an unsaved edit. When a colleague saves between
+ * the read and the write, it reads and sends once more.
+ */
+export async function saveCandidateVisibility(unit: string, job: string, visible: boolean) {
+  assertOnline();
+  const send = async () => {
+    const stored = await readMatchSettings(unit, job);
+    try {
+      return await saveMatchSettings(unit, job, {
+        weights: stored.weights,
+        recency_window_months: stored.recency_window_months,
+        seniority_level: stored.seniority_level,
+        candidate_explanation_visible: visible,
+        expected_version: stored.version,
+      });
+    } catch (error) {
+      // A `4xx` other than a timeout is a refusal: nothing was stored.
+      if (isApiError(error) && error.status >= 400 && error.status < 500 && error.status !== 408) throw error;
+      throw new UnconfirmedSaveError("The visibility save has no known outcome", { cause: error });
+    }
+  };
+  try {
+    return await send();
+  } catch (error) {
+    if (isApiError(error) && error.type === MATCH_SETTINGS_CHANGED) return send();
+    throw error;
+  }
+}
+
 export function matchSettingsQuery(unit: string, job: string) {
   return queryOptions({
     ...liveReads,
     queryKey: matchSettingsKey(unit, job),
     staleTime: 0,
-    queryFn: async (context) =>
-      (await apiClient.GET("/v1/business-units/{business_unit_id}/jobs/{job_id}/match-settings", {
-        params: { path: jobPath(unit, job) },
-        signal: context.signal,
-        ...backgroundHeaders(context),
-      })) as unknown as JobMatchSettings,
+    queryFn: (context) => readMatchSettings(unit, job, { signal: context.signal, ...backgroundHeaders(context) }),
   });
 }
+
+/** One scope per job, so that the saves of its settings run one after the other. */
+export const matchSettingsScope = (job: string) => ({ id: `match-settings-${job}` });
 
 export async function saveMatchSettings(
   unit: string,
