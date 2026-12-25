@@ -1200,6 +1200,18 @@
         "seniority": "A senioridade compara os anos de experiência com o mínimo do nível escolhido. Mais experiência nunca reduz o valor.",
         "level": "Nível",
         "minYears": "Anos mínimos"
+      },
+      "visibility": {
+        "label": "Mostrar aos candidatos os critérios da avaliação",
+        "help": "Para esta vaga. É salvo assim que você altera.",
+        "confirmTitle": "Mostrar os critérios aos candidatos?",
+        "confirmWhat": "Os candidatos veem os critérios da própria avaliação, com cada afirmação e os trechos citados do currículo, e podem pedir uma revisão humana. Eles nunca veem pontuação, faixa, peso ou posição no ranking.",
+        "confirmWhen": "Eles veem isso depois de entrar por um link enviado por e-mail, enquanto o consentimento para avaliação por IA estiver ativo.",
+        "cancel": "Cancelar",
+        "confirm": "Mostrar os critérios",
+        "saving": "Salvando",
+        "failed": "Esta configuração não foi salva.",
+        "unconfirmed": "Não foi possível confirmar se esta configuração foi salva. Recarregue a página para verificar."
       }
     }
   },
