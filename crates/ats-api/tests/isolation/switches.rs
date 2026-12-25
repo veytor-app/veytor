@@ -84,6 +84,10 @@ pub const SWITCH_STEPS: [(&str, &str); 109] = [
     ),
     (
         "post",
+        "/v1/business-units/{business_unit_id}/talent-pool/lookup",
+    ),
+    (
+        "post",
         "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/privacy-notice",
     ),
     ("post", "/v1/business-units/{business_unit_id}/jobs"),
@@ -1203,6 +1207,11 @@ async fn switch(
         ("patch", "/v1/business-units/{business_unit_id}") => (
             Auth::Staff,
             Some(json!({ "name": format!("Switched unit {n} {}", caller.index) })),
+            200,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/talent-pool/lookup") => (
+            Auth::Staff,
+            Some(json!({ "key": "nobody@example.test" })),
             200,
         ),
         ("post", "/v1/business-units/{business_unit_id}/talent-pool/search") => (
@@ -2480,6 +2489,13 @@ async fn switch(
     // deletion or revocation, the new message and its stored token, or the ended session no
     // longer authenticating. A step that only returned the right status fails here.
     match (method, path) {
+        ("post", "/v1/business-units/{business_unit_id}/talent-pool/lookup") => {
+            let logged = rows_where(&app.pool, "audit_logs", "organization_id", &own_id)
+                .await
+                .iter()
+                .any(|row| row["action"] == "talent_pool.key_looked_up");
+            assert!(logged, "{what}");
+        }
         ("post", "/v1/business-units/{business_unit_id}/talent-pool/search") => {
             let unit = caller.unit();
             let searched: Vec<Value> =

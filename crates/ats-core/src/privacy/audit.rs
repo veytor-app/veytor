@@ -13,6 +13,7 @@ use jiff::civil::Date;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use crate::candidates::identity::KeyKind;
 use crate::country_packs::Purpose;
 use crate::extensions::compliance::Pack;
 use crate::gate_proposals::{Decision, Gate};
@@ -82,6 +83,7 @@ pub enum AuditAction {
     AiFailedAfterCall,
     AiAuditChainVerified,
     TalentPoolSearched,
+    TalentPoolKeyLookedUp,
     BusinessUnitRetentionChanged,
     JobCreated,
     PipelineStageCreated,
@@ -207,7 +209,7 @@ pub enum AuditAction {
 }
 
 impl AuditAction {
-    pub const ALL: [Self; 109] = [
+    pub const ALL: [Self; 110] = [
         Self::ScreeningCancelled,
         Self::ScreeningRecipientConfirmed,
         Self::CandidateCreated,
@@ -245,6 +247,7 @@ impl AuditAction {
         Self::AiFailedAfterCall,
         Self::AiAuditChainVerified,
         Self::TalentPoolSearched,
+        Self::TalentPoolKeyLookedUp,
         Self::BusinessUnitRetentionChanged,
         Self::JobCreated,
         Self::PipelineStageCreated,
@@ -357,6 +360,7 @@ impl AuditAction {
             Self::AiFailedAfterCall => "ai.failed_after_call",
             Self::AiAuditChainVerified => "ai_audit.chain_verified",
             Self::TalentPoolSearched => "talent_pool.searched",
+            Self::TalentPoolKeyLookedUp => "talent_pool.key_looked_up",
             Self::BusinessUnitRetentionChanged => "business_unit.retention_changed",
             Self::JobCreated => "job.created",
             Self::PipelineStageCreated => "pipeline.stage_created",
@@ -1205,6 +1209,11 @@ pub enum AuditEvent {
     /// A page of a talent search shown to a person (talent pool search spec §7.2): how it was
     /// asked, the size of the result, and the candidates of the page. Never the query or a
     /// fingerprint of it.
+    /// A lookup by identity key in the talent pool. Never the key or its digest.
+    TalentPoolKeyLookedUp {
+        key_kinds: Vec<KeyKind>,
+        candidate_ids: Vec<CandidateId>,
+    },
     TalentPoolSearched {
         kind: TalentSearchKind,
         total: u32,
@@ -1482,6 +1491,7 @@ impl AuditEvent {
             Self::AiAuditChainVerified { .. } => AuditAction::AiAuditChainVerified,
             Self::ExportStarted { .. } => AuditAction::ExportStarted,
             Self::TalentPoolSearched { .. } => AuditAction::TalentPoolSearched,
+            Self::TalentPoolKeyLookedUp { .. } => AuditAction::TalentPoolKeyLookedUp,
             Self::ExportGenerated { .. } => AuditAction::ExportGenerated,
             Self::ExportRedelivered { .. } => AuditAction::ExportRedelivered,
             Self::ComplianceExportGenerated { .. } => AuditAction::ComplianceExportGenerated,
@@ -2004,6 +2014,13 @@ impl AuditEvent {
             Self::ExportGenerated { request_id } | Self::ExportRedelivered { request_id } => {
                 json!({ "request_id": request_id })
             }
+            Self::TalentPoolKeyLookedUp {
+                key_kinds,
+                candidate_ids,
+            } => json!({
+                "key_kinds": key_kinds.iter().map(|kind| kind.as_str()).collect::<Vec<_>>(),
+                "candidate_ids": candidate_ids,
+            }),
             Self::TalentPoolSearched {
                 kind,
                 total,
