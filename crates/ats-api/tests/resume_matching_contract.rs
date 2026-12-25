@@ -125,6 +125,8 @@ fn a_stored_profile_and_settings_read_as_the_contract_bodies() {
 fn write_bodies_reject_unknown_members() {
     let mut settings = serde_json::to_value(fit::MatchSettings::default()).unwrap();
     settings["candidate_explanation_visible"] = json!(true);
+    assert!(serde_json::from_value::<contract::MatchSettings>(settings.clone()).is_ok());
+    settings["similarity_floor"] = json!(0.1);
     assert!(serde_json::from_value::<contract::MatchSettings>(settings).is_err());
     let review = json!({ "decision": "accept", "application_id": "x" });
     assert!(serde_json::from_value::<contract::ReviewResumeDocument>(review).is_err());
