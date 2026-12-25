@@ -3,6 +3,8 @@
 //! `ai_scoring` grant that it was stored under, and only from an eligible document. Active is the
 //! shared predicate `talvoro_consent_active` (ADR 0012 §5).
 
+use std::collections::HashMap;
+
 use jiff::Timestamp;
 use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Row};
@@ -11,23 +13,21 @@ use uuid::Uuid;
 use crate::candidates::identity::{DigestKeys, ProofKind};
 use crate::db::DbError;
 use crate::ids::{BusinessUnitId, CandidateId, OrganizationId};
-use crate::repo::candidates::Candidate;
 use crate::repo::{self, tenant_sql};
 use crate::tenancy::{SystemTx, TenantScope, TenantTx};
 
 use super::ProfileLocation;
-use super::staff::application_documents;
 
 /// The scoring parse: the latest `succeeded` parse of the document.
-const SCORING_PARSE: &str = "\
-SELECT talvoro_consent_active(organization_id, business_unit_id, candidate_id, 'ai_scoring',
+const SCORING_PARSES: &str = "\
+SELECT DISTINCT ON (document_id) document_id,
+  talvoro_consent_active(organization_id, business_unit_id, candidate_id, 'ai_scoring',
          consent_grant_id, to_timestamp($4::float8 / 1000000)) AS consented,
   (parsed_profile_json -> 'location')::text AS location
 FROM resume_parses
-WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND document_id = $3
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND document_id = ANY($3)
   AND status = 'succeeded'
-ORDER BY created_at DESC, id DESC
-LIMIT 1";
+ORDER BY document_id, created_at DESC, id DESC";
 
 /// Whether the document of `row` came under an address the candidate still holds. `row` gives
 /// `channel`, `sender_key_digest`, `contact_key_kind` and `contact_key_digest`. A channel that
@@ -180,35 +180,36 @@ async fn record_locked(
     Ok(())
 }
 
-/// The location in the scoring parse of `application`, or `None`: no eligible resume document, no
-/// succeeded parse, or a parse whose grant is not active at `now`. A document that came under an
-/// address the candidate no longer holds is not eligible.
-pub async fn scoring_location(
+/// The location in the scoring parse of each of `documents` that has one: the resume documents
+/// the applications are scored from ([`application_documents`]). A document with no succeeded
+/// parse, or a parse whose grant is not active at `now`, has no entry.
+///
+/// [`application_documents`]: super::staff::application_documents
+pub async fn scoring_locations(
     tx: &mut TenantTx,
-    keys: &DigestKeys,
-    candidate: &Candidate,
-    application: Uuid,
+    unit: BusinessUnitId,
+    documents: &[Uuid],
     now: Timestamp,
-) -> Result<Option<ProfileLocation>, DbError> {
-    let organization = tx.organization_id();
-    let unit = candidate.business_unit_id;
-    let documents = application_documents(tx, keys, unit, &[application]).await?;
-    let Some(&document) = documents.get(&application) else {
-        return Ok(None);
-    };
-    let Some(parse) = sqlx::query(&tenant_sql(SCORING_PARSE))
-        .bind(organization.as_uuid())
-        .bind(unit.as_uuid())
-        .bind(document)
-        .bind(now.as_microsecond() as f64)
-        .fetch_optional(tx.conn())
-        .await?
-    else {
-        return Ok(None);
-    };
-    if !parse.try_get::<bool, _>("consented")? {
-        return Ok(None);
+) -> Result<HashMap<Uuid, ProfileLocation>, DbError> {
+    if documents.is_empty() {
+        return Ok(HashMap::new());
     }
-    let location: Option<String> = parse.try_get("location")?;
-    Ok(location.and_then(|location| serde_json::from_str(&location).ok()))
+    let rows = sqlx::query(&tenant_sql(SCORING_PARSES))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(documents)
+        .bind(now.as_microsecond() as f64)
+        .fetch_all(tx.conn())
+        .await?;
+    let mut locations = HashMap::new();
+    for parse in &rows {
+        if !parse.try_get::<bool, _>("consented")? {
+            continue;
+        }
+        let stored: Option<String> = parse.try_get("location")?;
+        if let Some(location) = stored.and_then(|stored| serde_json::from_str(&stored).ok()) {
+            locations.insert(parse.try_get("document_id")?, location);
+        }
+    }
+    Ok(locations)
 }

@@ -3,6 +3,8 @@
 //! intake of an application. Every row they reach comes from a confirmed submission, or names
 //! nobody.
 
+use std::collections::HashMap;
+
 use jiff::Timestamp;
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -10,7 +12,7 @@ use uuid::Uuid;
 
 use super::IntakeDropReason;
 use crate::db::DbError;
-use crate::ids::{ApplicationId, BusinessUnitId, CandidateDocumentId, CandidateId, JobId};
+use crate::ids::{BusinessUnitId, CandidateDocumentId, CandidateId, JobId};
 use crate::referrals::{self, Referrer};
 use crate::repo::{from_micros, micros, tenant_sql};
 use crate::storage::ObjectKey;
@@ -39,18 +41,19 @@ ORDER BY reason";
 const OBJECT_KEY: &str = "SELECT object_key FROM candidate_documents
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3 AND id = $4";
 
-const APPLICATION: &str = "SELECT source, source_detail, knockout_flagged, candidate_id
+const APPLICATIONS: &str = "SELECT id, source, source_detail, knockout_flagged, candidate_id
 FROM applications
-WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3";
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = ANY($3)";
 
-const SUBMISSIONS: &str = "SELECT id, kind, contact_key_kind, confirmed_via, document_id,
+const SUBMISSIONS: &str =
+    "SELECT application_id, id, kind, contact_key_kind, confirmed_via, document_id,
     knockout_answers::text AS knockout_answers, knockout_flagged,
     privacy_notice::text AS privacy_notice, submitted_contact::text AS submitted_contact,
     tax_id_kind, tax_id_digest, identity_mismatch, form_revision,
     (extract(epoch FROM created_at) * 1000000)::bigint AS created_at,
     (extract(epoch FROM confirmed_at) * 1000000)::bigint AS confirmed_at
 FROM application_submissions
-WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND application_id = $3
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND application_id = ANY($3)
   AND confirmed_at IS NOT NULL
 ORDER BY created_at, id";
 
@@ -192,37 +195,53 @@ pub struct ApplicationIntake {
     pub submissions: Vec<Submission>,
 }
 
-/// The intake of an application, or `None` for one without submissions.
-pub async fn application_intake(
+/// The intake of each of `applications` that has submissions.
+pub async fn application_intakes(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
-    application: ApplicationId,
-) -> Result<Option<ApplicationIntake>, DbError> {
+    applications: &[Uuid],
+) -> Result<HashMap<Uuid, ApplicationIntake>, DbError> {
     let organization = tx.organization_id().as_uuid();
     let rows = sqlx::query(&tenant_sql(SUBMISSIONS))
         .bind(organization)
         .bind(unit.as_uuid())
-        .bind(application.as_uuid())
+        .bind(applications)
         .fetch_all(tx.conn())
         .await?;
-    if rows.is_empty() {
-        return Ok(None);
+    let mut submissions: HashMap<Uuid, Vec<Submission>> = HashMap::new();
+    for row in &rows {
+        submissions
+            .entry(row.try_get("application_id")?)
+            .or_default()
+            .push(submission(row)?);
     }
-    let submissions = rows.iter().map(submission).collect::<Result<Vec<_>, _>>()?;
-    let row = sqlx::query(&tenant_sql(APPLICATION))
+    if submissions.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let submitted: Vec<Uuid> = submissions.keys().copied().collect();
+    let rows = sqlx::query(&tenant_sql(APPLICATIONS))
         .bind(organization)
         .bind(unit.as_uuid())
-        .bind(application.as_uuid())
-        .fetch_one(tx.conn())
+        .bind(&submitted)
+        .fetch_all(tx.conn())
         .await?;
-    Ok(Some(ApplicationIntake {
-        candidate_id: CandidateId::from_uuid(row.try_get("candidate_id")?),
-        source: row.try_get("source")?,
-        source_detail: row.try_get("source_detail")?,
-        referrer: referrals::referrer(tx, unit, application).await?,
-        knockout_flagged: row.try_get("knockout_flagged")?,
-        submissions,
-    }))
+    let mut referrers = referrals::referrers(tx, unit, &submitted).await?;
+    rows.iter()
+        .map(|row| {
+            let application: Uuid = row.try_get("id")?;
+            Ok((
+                application,
+                ApplicationIntake {
+                    candidate_id: CandidateId::from_uuid(row.try_get("candidate_id")?),
+                    source: row.try_get("source")?,
+                    source_detail: row.try_get("source_detail")?,
+                    referrer: referrers.remove(&application),
+                    knockout_flagged: row.try_get("knockout_flagged")?,
+                    submissions: submissions.remove(&application).unwrap_or_default(),
+                },
+            ))
+        })
+        .collect()
 }
 
 fn submission(row: &PgRow) -> Result<Submission, DbError> {

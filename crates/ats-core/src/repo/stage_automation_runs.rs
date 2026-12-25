@@ -3,6 +3,8 @@
 use std::time::Duration;
 
 use crate::pipeline::stages::Automation;
+use std::collections::HashMap;
+
 use jiff::Timestamp;
 use sqlx::PgPool;
 use sqlx::types::Json;
@@ -320,6 +322,40 @@ ORDER BY created_at, id";
         .bind(application)
         .fetch_all(tx.conn())
         .await?)
+}
+
+/// [`summaries`] of each of `applications` that has a run.
+pub async fn summaries_of(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    applications: &[Uuid],
+) -> Result<HashMap<Uuid, Vec<RunSummary>>, DbError> {
+    #[derive(sqlx::FromRow)]
+    struct Row {
+        application_id: Uuid,
+        #[sqlx(flatten)]
+        summary: RunSummary,
+    }
+    const QUERY: &str = "
+SELECT application_id, id, transition_id, automation_id,
+       automation_json ->> 'type' AS automation_type, status, outcome_code,
+       (extract(epoch FROM completed_at) * 1000000)::bigint AS completed_at
+FROM stage_automation_runs
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND application_id = ANY($3)
+ORDER BY application_id, created_at, id";
+    let rows: Vec<Row> = sqlx::query_as(&tenant_sql(QUERY))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(applications)
+        .fetch_all(tx.conn())
+        .await?;
+    let mut runs: HashMap<Uuid, Vec<RunSummary>> = HashMap::new();
+    for row in rows {
+        runs.entry(row.application_id)
+            .or_default()
+            .push(row.summary);
+    }
+    Ok(runs)
 }
 
 /// Organizations with old unfinished runs; each organization is then swept in its own scope.
