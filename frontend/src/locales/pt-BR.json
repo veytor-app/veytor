@@ -2596,7 +2596,53 @@
       },
       "decisions": {
         "title": "Decisões que aguardam você",
-        "empty": "Nenhuma decisão aguarda a sua confirmação."
+        "empty": "Nenhuma decisão aguarda a sua confirmação.",
+        "loadFailed": "Não foi possível carregar as decisões que aguardam você.",
+        "more": "Mostrar mais",
+        "dismiss": "Dispensar mensagem",
+        "gate": "Etapa",
+        "gates": {
+          "job_approval": "Aprovação de vaga"
+        },
+        "decision": {
+          "approve": "Aprovar",
+          "reject": "Rejeitar"
+        },
+        "proposedBy": "Proposta por",
+        "playground": "Playground",
+        "expires": "Expira em",
+        "confirm": "Confirmar",
+        "cancel": "Cancelar proposta",
+        "confirmLabel": "Confirmar a proposta de {{name}}",
+        "cancelLabel": "Cancelar a proposta de {{name}}",
+        "dialog": {
+          "approve": {
+            "title": "Aprovar “{{name}}”?",
+            "description": "Você aprova a vaga “{{name}}” em seu nome. Esta decisão é real.",
+            "confirm": "Aprovar vaga"
+          },
+          "reject": {
+            "title": "Rejeitar “{{name}}”?",
+            "description": "Você rejeita a vaga “{{name}}” em seu nome. Esta decisão é real.",
+            "confirm": "Rejeitar vaga"
+          }
+        },
+        "done": {
+          "approve": "Você aprovou “{{name}}”.",
+          "reject": "Você rejeitou “{{name}}”."
+        },
+        "unconfirmed": "Não foi possível confirmar a resposta sobre “{{name}}”. A lista foi lida novamente: verifique a vaga antes de tentar de novo.",
+        "confirmFailed": "A decisão não foi tomada. Tente novamente.",
+        "cancelFailed": "A proposta não foi cancelada. Tente novamente.",
+        "refusals": {
+          "stale": "Uma proposta está desatualizada: a vaga ou a chave que a propôs mudou. Nada foi decidido.",
+          "expired": "Uma proposta expirou. Nada foi decidido.",
+          "used": "Esta proposta já foi usada. Verifique a situação da vaga.",
+          "changed": "A vaga mudou e a proposta não pôde ser confirmada. Verifique a vaga.",
+          "selfApproval": "Você não pode aprovar uma vaga que você enviou. Nada foi decidido.",
+          "forbidden": "Você não tem permissão para decidir isto. Nada foi decidido.",
+          "gone": "Esta proposta não existe mais. Nada foi decidido."
+        }
       }
     },
     "webhooks": {

@@ -2596,7 +2596,53 @@
       },
       "decisions": {
         "title": "Decisions waiting for you",
-        "empty": "No decisions are waiting for your confirmation."
+        "empty": "No decisions are waiting for your confirmation.",
+        "loadFailed": "Your waiting decisions could not be loaded.",
+        "more": "Show more",
+        "dismiss": "Dismiss message",
+        "gate": "Gate",
+        "gates": {
+          "job_approval": "Job approval"
+        },
+        "decision": {
+          "approve": "Approve",
+          "reject": "Reject"
+        },
+        "proposedBy": "Proposed by",
+        "playground": "Playground",
+        "expires": "Expires",
+        "confirm": "Confirm",
+        "cancel": "Cancel proposal",
+        "confirmLabel": "Confirm the proposal for {{name}}",
+        "cancelLabel": "Cancel the proposal for {{name}}",
+        "dialog": {
+          "approve": {
+            "title": "Approve “{{name}}”?",
+            "description": "You approve the job “{{name}}” as yourself. This decision is real.",
+            "confirm": "Approve job"
+          },
+          "reject": {
+            "title": "Reject “{{name}}”?",
+            "description": "You reject the job “{{name}}” as yourself. This decision is real.",
+            "confirm": "Reject job"
+          }
+        },
+        "done": {
+          "approve": "You approved “{{name}}”.",
+          "reject": "You rejected “{{name}}”."
+        },
+        "unconfirmed": "The answer for “{{name}}” could not be confirmed. The list was read again: check the job before you try again.",
+        "confirmFailed": "The decision was not made. Try again.",
+        "cancelFailed": "The proposal was not cancelled. Try again.",
+        "refusals": {
+          "stale": "A proposal is out of date: the job or the key that proposed it changed. Nothing was decided.",
+          "expired": "A proposal expired. Nothing was decided.",
+          "used": "This proposal was already used. Check the job to see its state.",
+          "changed": "The job changed, so the proposal could not be confirmed. Check the job.",
+          "selfApproval": "You cannot approve a job that you submitted. Nothing was decided.",
+          "forbidden": "You do not have permission to decide this. Nothing was decided.",
+          "gone": "This proposal no longer exists. Nothing was decided."
+        }
       }
     },
     "webhooks": {
