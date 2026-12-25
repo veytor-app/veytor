@@ -17,10 +17,12 @@ const LISTED: usize = 12;
 
 /// One waiter and one of its blockers at one look. Statements hold placeholders, never values.
 const BLOCKED: &str = "\
-SELECT left(btrim(regexp_replace(w.query, '\\s+', ' ', 'g')), 110) AS waiter,
+SELECT regexp_replace(btrim(regexp_replace(w.query, '\\s+', ' ', 'g')),
+                      '^(.{70}).{20,}(.{40})$', '\\1 … \\2') AS waiter,
        coalesce((SELECT string_agg(DISTINCT l.relation::regclass::text, ',') FROM pg_locks l
                  WHERE l.pid = w.pid AND l.locktype = 'tuple'), '') AS row_of,
-       left(btrim(regexp_replace(b.query, '\\s+', ' ', 'g')), 110) AS holder,
+       regexp_replace(btrim(regexp_replace(b.query, '\\s+', ' ', 'g')),
+                      '^(.{70}).{20,}(.{40})$', '\\1 … \\2') AS holder,
        b.state AS holder_state,
        CASE WHEN b.state <> 'active' THEN ''
             ELSE coalesce(b.wait_event_type || ' ' || b.wait_event, 'Running') END AS holder_wait,
