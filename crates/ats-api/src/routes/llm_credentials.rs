@@ -8,7 +8,7 @@ use ats_core::ai::EmbeddingSupport;
 use ats_core::ai::ProviderKind;
 use ats_core::auth::permissions::OrgPermission;
 use ats_core::calibration::configuration::request_rescore;
-use ats_core::llm_credentials::{self, CredentialsInput, SaveError};
+use ats_core::llm_credentials::{self, CredentialsInput, SaveError, Saved};
 use ats_core::queue::ResumeQueue;
 use ats_core::repo;
 use ats_core::repo::llm_credentials::StoredLlmCredentials;
@@ -27,6 +27,7 @@ use crate::auth::AuthContext;
 use crate::error::{ApiError, ApiJson, FieldError, ProblemDetails};
 use crate::request_id::RequestId;
 use crate::routes::auth::trace_id;
+use crate::routes::patch::{check_expected_version, present};
 
 /// An LLM provider an organization can use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -76,6 +77,8 @@ pub struct LlmCredentials {
     pub embedding_model: Option<String>,
     /// Whether a key is stored. The key itself is never returned.
     pub api_key_set: bool,
+    /// Opaque. Send it back as `expected_version` to save over this state only.
+    pub version: String,
     #[schema(format = "date-time")]
     pub updated_at: String,
     /// The user who saved it.
@@ -104,10 +107,16 @@ pub struct PutLlmCredentials {
     #[serde(default)]
     #[schema(write_only)]
     pub api_key: Option<String>,
+    /// The `version` the caller read, or `null` when it saw no configuration. Leave it out to
+    /// replace whatever is stored.
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<String>)]
+    pub expected_version: Option<Option<String>>,
 }
 
 fn body(stored: StoredLlmCredentials) -> Result<LlmCredentials, ApiError> {
     Ok(LlmCredentials {
+        version: stored.version(),
         provider: LlmProviderName::of(stored.provider)?,
         base_url: stored.base_url,
         model: stored.model,
@@ -154,7 +163,9 @@ pub async fn get_llm_credentials(ctx: AuthContext) -> Result<Json<LlmCredentials
 /// `422 validation-failed` (pointer `/api_key`, code `api_key.required`) and nothing is stored,
 /// and `ollama`, which needs no key, is saved with the stored key removed. Without
 /// `SECRETS_ENCRYPTION_KEYS` on the server, a request with a key fails with
-/// `503 encryption-not-configured` and stores nothing. Needs `llm_credentials.manage`.
+/// `503 encryption-not-configured` and stores nothing. With `expected_version`, a save over
+/// another state fails with `409 llm-credentials-changed` and stores nothing, unless the request
+/// has no `api_key` and every member equals the stored one. Needs `llm_credentials.manage`.
 #[utoipa::path(
     put,
     path = "/v1/llm-credentials",
@@ -165,7 +176,8 @@ pub async fn get_llm_credentials(ctx: AuthContext) -> Result<Json<LlmCredentials
         (status = 200, description = "The configuration after the change, without the key.", body = LlmCredentials),
         (status = 401, description = "Unauthenticated: no session, or it expired or ended.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "Forbidden: the role lacks `llm_credentials.manage`; or CSRF Rejected: `Origin` is missing or not the public origin.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Validation Failed. Codes: `base_url.invalid`, `model.invalid_length`, `api_key.invalid_length`, `api_key.required` (the provider needs a key and none is submitted, and none is stored for the same `provider` and `base_url`); or a field is missing, unknown, or of the wrong type.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "LLM Credentials Changed: the stored configuration is not the `expected_version`. Nothing was stored.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Validation Failed. Codes: `expected_version.invalid`, `base_url.invalid`, `model.invalid_length`, `api_key.invalid_length`, `api_key.required` (the provider needs a key and none is submitted, and none is stored for the same `provider` and `base_url`); or a field is missing, unknown, or of the wrong type.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 503, description = "Encryption Not Configured: a key was submitted and the server has no `SECRETS_ENCRYPTION_KEYS`. Nothing was stored.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
@@ -176,6 +188,7 @@ pub async fn put_llm_credentials(
     ApiJson(request): ApiJson<PutLlmCredentials>,
 ) -> Result<Json<LlmCredentials>, ApiError> {
     ctx.require(OrgPermission::LlmCredentialsManage)?;
+    check_expected_version(&request.expected_version)?;
     let key_submitted = request.api_key.is_some();
     let valid = llm_credentials::validate(CredentialsInput {
         provider: request.provider.kind().as_str().to_owned(),
@@ -191,15 +204,17 @@ pub async fn put_llm_credentials(
     let queue = state.resume_queue().await?;
     let mut tx = ctx.tenant_tx().await?;
     let before = embedding_configuration(&state, &mut tx).await?;
-    let saved = llm_credentials::save(
+    let saved = llm_credentials::save_expecting(
         &mut tx,
         state.secrets.as_deref(),
         valid,
         user_id,
         state.clock.now(),
+        request.expected_version.as_ref().map(Option::as_deref),
     )
     .await
     .map_err(|err| match err {
+        SaveError::Changed => ApiError::LlmCredentialsChanged,
         SaveError::EncryptionNotConfigured => ApiError::EncryptionNotConfigured,
         SaveError::Invalid(issues) => {
             ApiError::Validation(issues.into_iter().map(FieldError::from).collect())
@@ -207,6 +222,10 @@ pub async fn put_llm_credentials(
         SaveError::Encrypt(err) => ApiError::internal(err),
         SaveError::Db(err) => err.into(),
     })?;
+    let saved = match saved {
+        Saved::Written(saved) => saved,
+        Saved::Unchanged(stored) => return Ok(Json(body(stored)?)),
+    };
     rescore_on_change(&state, queue, &mut tx, before).await?;
     tx.commit().await?;
     tracing::info!(
@@ -287,6 +306,8 @@ pub async fn delete_llm_credentials(
     // Built on first use from the pool, so before the transaction holds a connection.
     let queue = state.resume_queue().await?;
     let mut tx = ctx.tenant_tx().await?;
+    // Behind a save that compares versions, also without a gateway to read the fence.
+    repo::organizations::lock(&mut tx).await?;
     let before = embedding_configuration(&state, &mut tx).await?;
     let removed = repo::llm_credentials::delete(&mut tx).await?;
     rescore_on_change(&state, queue, &mut tx, before).await?;

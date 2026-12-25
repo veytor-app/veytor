@@ -2404,7 +2404,9 @@ export interface paths {
          *     `422 validation-failed` (pointer `/api_key`, code `api_key.required`) and nothing is stored,
          *     and `ollama`, which needs no key, is saved with the stored key removed. Without
          *     `SECRETS_ENCRYPTION_KEYS` on the server, a request with a key fails with
-         *     `503 encryption-not-configured` and stores nothing. Needs `llm_credentials.manage`.
+         *     `503 encryption-not-configured` and stores nothing. With `expected_version`, a save over
+         *     another state fails with `409 llm-credentials-changed` and stores nothing, unless the request
+         *     has no `api_key` and every member equals the stored one. Needs `llm_credentials.manage`.
          */
         put: operations["putLlmCredentials"];
         post?: never;
@@ -3528,7 +3530,10 @@ export interface paths {
         get: operations["getSsoConfiguration"];
         /**
          * Save the organization's OIDC configuration. A new issuer or client ID requires a client
-         *     secret, even when a secret is already stored for the previous provider identity.
+         *     secret, even when a secret is already stored for the previous provider identity. With
+         *     `expected_version`, a save over another state fails with `409 sso-configuration-changed` and
+         *     stores nothing, unless the request has no `client_secret` and every member equals the stored
+         *     one.
          */
         put: operations["putSsoConfiguration"];
         post?: never;
@@ -3577,7 +3582,8 @@ export interface paths {
          * Change a user.
          * @description The display name and the organization role. Needs `users.manage`, and `owners.manage` when
          *     the user is or becomes an owner. Promoting a member to `admin` or `owner` removes their
-         *     memberships; demoting to `member` leaves them with none until they are set.
+         *     memberships; demoting to `member` leaves them with none until they are set. With
+         *     `expected_access_version`, a user whose access changed since that read is left as it is.
          *
          *     Only a user session issues or manages an `owner` or `admin` invitation, or changes or ends an owner or an admin: an API key acts on `member` users and `member` invitations only (spec §6.2).
          */
@@ -3621,6 +3627,7 @@ export interface paths {
          * @description The body is the complete new set: one role per business unit. Only `member` users have
          *     memberships. Needs `users.manage`. Every business unit is looked up in the caller's
          *     organization first: a unit of another organization is `404`. At most 100 entries, one per unit.
+         *     With `expected_access_version`, a set chosen from an out-of-date read is refused.
          *
          *     Only a user session issues or manages an `owner` or `admin` invitation, or changes or ends an owner or an admin: an API key acts on `member` users and `member` invitations only (spec §6.2).
          */
@@ -6449,6 +6456,8 @@ export interface components {
              * @description The user who saved it.
              */
             updated_by: string;
+            /** @description Opaque. Send it back as `expected_version` to save over this state only. */
+            version: string;
         };
         /**
          * @description An LLM provider an organization can use.
@@ -7919,6 +7928,11 @@ export interface components {
             base_url?: string | null;
             /** @description 1 to 200 characters; `null` or absent for none. */
             embedding_model?: string | null;
+            /**
+             * @description The `version` the caller read, or `null` when it saw no configuration. Leave it out to
+             *     replace whatever is stored.
+             */
+            expected_version?: string | null;
             /** @description 1 to 200 characters. */
             model: string;
             provider: components["schemas"]["LlmProviderName"];
@@ -7937,6 +7951,11 @@ export interface components {
             client_id: string;
             client_secret?: string | null;
             enabled: boolean;
+            /**
+             * @description The `version` the caller read, or `null` when it saw no configuration. Leave it out to
+             *     replace whatever is stored.
+             */
+            expected_version?: string | null;
             issuer: string;
         };
         /** @description A new ceiling for today. */
@@ -8768,6 +8787,8 @@ export interface components {
             updated_at: string;
             /** Format: uuid */
             updated_by: string;
+            /** @description Opaque. Send it back as `expected_version` to save over this state only. */
+            version: string;
         };
         /**
          * @description Names the open export request this export completes, and the share whose holder staff
@@ -9252,6 +9273,12 @@ export interface components {
             /** @description 1 to 120 characters after trimming. */
             display_name?: string;
             /**
+             * @description The `access_version` the caller saw. When the user's stored access has another version,
+             *     the answer is `409 user-access-changed` and nothing changes, also when the requested
+             *     role is already stored.
+             */
+            expected_access_version?: string;
+            /**
              * @description Making or changing an owner needs `owners.manage`. Promoting a member to `admin` or
              *     `owner` removes their memberships.
              */
@@ -9267,6 +9294,12 @@ export interface components {
         };
         /** @description A user of the caller's organization. */
         UserBody: {
+            /**
+             * @description The version of the stored organization role and memberships. Send it back as
+             *     `expected_access_version` to refuse a change made since this read. Opaque. `null` for a
+             *     caller without `users.manage`.
+             */
+            access_version?: string | null;
             /** Format: date-time */
             created_at: string;
             display_name: string;
@@ -13527,7 +13560,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description A new pending parse. */
+            /** @description A new pending parse, or the newest one when it already waits for consent. */
             202: {
                 headers: {
                     [name: string]: unknown;
@@ -20318,7 +20351,16 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Validation Failed. Codes: `base_url.invalid`, `model.invalid_length`, `api_key.invalid_length`, `api_key.required` (the provider needs a key and none is submitted, and none is stored for the same `provider` and `base_url`); or a field is missing, unknown, or of the wrong type. */
+            /** @description LLM Credentials Changed: the stored configuration is not the `expected_version`. Nothing was stored. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed. Codes: `expected_version.invalid`, `base_url.invalid`, `model.invalid_length`, `api_key.invalid_length`, `api_key.required` (the provider needs a key and none is submitted, and none is stored for the same `provider` and `base_url`); or a field is missing, unknown, or of the wrong type. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -24300,6 +24342,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
+            /** @description SSO Configuration Changed: the stored configuration is not the `expected_version`. Nothing was stored. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
             /** @description The configuration or the issuer's discovery document is invalid. */
             422: {
                 headers: {
@@ -24485,7 +24536,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Conflict: the change would leave the organization without an active owner. */
+            /** @description Conflict: the change would leave the organization without an active owner; or User Access Changed: `expected_access_version` is out of date. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -24494,7 +24545,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Validation Failed. Codes: `display_name.invalid_length`, `display_name.control_characters`; or a field is unknown or of the wrong type. */
+            /** @description Validation Failed. Codes: `display_name.invalid_length`, `display_name.control_characters`, `expected_access_version.invalid_format`; or a field is unknown or of the wrong type. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -24602,7 +24653,14 @@ export interface operations {
     };
     replaceUserMemberships: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description The `access_version` the caller saw. When the user's stored access has another version,
+                 *     the answer is `409 user-access-changed` and nothing is written, unless the requested set
+                 *     is already the stored one of a `member`.
+                 */
+                expected_access_version?: string;
+            };
             header?: never;
             path: {
                 /** @description The user's ID. */
@@ -24623,6 +24681,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UserBody"];
+                };
+            };
+            /** @description Malformed Request: a query parameter has the wrong value. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
             /** @description Unauthenticated: no session or API key, or it expired or ended. */
@@ -24652,7 +24719,16 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Validation Failed. Codes: `memberships.not_member` (an owner or admin), `memberships.duplicate_unit`, `memberships.archived_unit`, `memberships.client_reviewer_not_external`; a list above 100 entries is `memberships.too_many`; or the body is not an array of memberships. */
+            /** @description User Access Changed: `expected_access_version` is out of date. Nothing changed. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed. Codes: `expected_access_version.invalid_format`, `memberships.not_member` (an owner or admin), `memberships.duplicate_unit`, `memberships.archived_unit`, `memberships.client_reviewer_not_external`; a list above 100 entries is `memberships.too_many`; or the body is not an array of memberships. */
             422: {
                 headers: {
                     [name: string]: unknown;

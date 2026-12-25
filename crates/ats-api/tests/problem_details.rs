@@ -57,6 +57,7 @@ async fn variant(Path(name): Path<String>) -> Result<(), ApiError> {
         "match-settings-changed" => ApiError::MatchSettingsChanged,
         "notice-changed" => ApiError::NoticeChanged,
         "erasure-scheduled" => ApiError::ErasureScheduled,
+        "user-access-changed" => ApiError::UserAccessChanged,
         "recent-sign-in-required" => ApiError::RecentSignInRequired,
         "job-state-conflict" => ApiError::JobStateConflict {
             status: ats_core::jobs::JobStatus::Open,
@@ -119,6 +120,7 @@ async fn every_api_error_variant_has_its_documented_type_title_and_status() {
         ("match-settings-changed", "Match Settings Changed", 409),
         ("notice-changed", "Notice Changed", 409),
         ("erasure-scheduled", "Erasure Scheduled", 409),
+        ("user-access-changed", "User Access Changed", 409),
         ("recent-sign-in-required", "Recent Sign-In Required", 403),
         ("job-state-conflict", "Job State Conflict", 409),
         ("job-not-ready", "Job Not Ready", 422),
