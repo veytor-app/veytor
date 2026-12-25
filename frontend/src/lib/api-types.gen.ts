@@ -130,6 +130,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/analytics/dashboards/{dashboard}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The widgets of a recruiting dashboard, computed from live data. Requires analytics.read in every included business unit; talent_privacy requires privacy.read and covers the whole organization. */
+        get: operations["getAnalyticsDashboard"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/analytics/drilldown": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The applications behind a funnel bar or a breakdown cell, with the dashboard's own filters. Requires analytics.read and applications.read in every included business unit. */
+        get: operations["getAnalyticsDrilldown"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/api-keys": {
         parameters: {
             query?: never;
@@ -1258,9 +1292,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Resume matching contract preview. Requires jobs.read. */
+        /** @description The job's match settings. Requires jobs.read. */
         get: operations["getMatchSettings"];
-        /** @description Resume matching contract preview. Requires jobs.manage. */
+        /** @description Replace the job's match settings. A change scores its applications again. Requires jobs.manage. */
         put: operations["updateMatchSettings"];
         post?: never;
         delete?: never;
@@ -1404,7 +1438,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Resume matching contract preview. Requires applications.read. */
+        /** @description The job's applications ranked by score, with those not scored listed apart. `weights` previews a ranking and stores nothing. Requires applications.read. */
         get: operations["getJobRanking"];
         put?: never;
         post?: never;
@@ -2780,6 +2814,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/portal/applications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The signed-in candidate's applications, newest first.
+         * @description A phone session never gets an evaluation, and an unenrolled one gets no application. An
+         *     evaluation is the explanation of the fit in plain language, without a score or a rank.
+         */
+        get: operations["listPortalApplications"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/portal/capabilities": {
         parameters: {
             query?: never;
@@ -3808,6 +3863,32 @@ export interface components {
             /** @description Pass it as `cursor` for the next page; `null` on the last page. */
             next_cursor?: string | null;
         };
+        AnalyticsDashboard: {
+            /**
+             * Format: date-time
+             * @description The database time of the snapshot every widget was read from.
+             */
+            as_of: string;
+            business_unit_ids: string[];
+            dashboard: string;
+            period: components["schemas"]["AnalyticsPeriod"];
+            widgets: components["schemas"]["Widget"][];
+        };
+        AnalyticsDrilldown: {
+            items: components["schemas"]["DrilldownApplication"][];
+            next_cursor?: string | null;
+            /**
+             * Format: int64
+             * @description The number on the bar or cell for the same filters.
+             */
+            total: number;
+        };
+        AnalyticsPeriod: {
+            /** Format: date */
+            from: string;
+            /** Format: date */
+            to: string;
+        };
         /** @description An API key, without the key itself. */
         ApiKeyBody: {
             /** Format: date-time */
@@ -4175,6 +4256,14 @@ export interface components {
             accent_color?: string;
             /** @description 1 to 120 characters. */
             display_name?: string;
+        };
+        /** @description One row of a breakdown. */
+        BreakdownRow: {
+            key: string;
+            label?: string | null;
+            values: {
+                [key: string]: components["schemas"]["MetricValue"];
+            };
         };
         /**
          * @description Why the chain does not verify.
@@ -5250,6 +5339,8 @@ export interface components {
             /** Format: int64 */
             unresolved_within_deadline: number;
         };
+        /** @description A number of hundredths. No floating point takes part in making or printing one. */
+        Decimal2: string;
         DeclineOfferRequest: {
             note?: string | null;
             reason: components["schemas"]["OfferDeclineReason"];
@@ -5299,6 +5390,42 @@ export interface components {
         };
         /** @enum {string} */
         DpoPack: "dpo";
+        DrilldownApplication: {
+            /** Format: uuid */
+            application_id: string;
+            /** Format: uuid */
+            business_unit_id: string;
+            candidate: components["schemas"]["DrilldownCandidate"];
+            /** Format: date-time */
+            created_at: string;
+            current_stage: components["schemas"]["DrilldownStage"];
+            /**
+             * Format: date-time
+             * @description The time the bar counts: the hire for hires, the creation otherwise.
+             */
+            event_at: string;
+            job: components["schemas"]["DrilldownJob"];
+            source: string;
+        };
+        DrilldownCandidate: {
+            anonymized: boolean;
+            /** @description `null` for an anonymized candidate, or when the caller sees the name masked. */
+            display_name?: string | null;
+            /** Format: uuid */
+            id: string;
+        };
+        DrilldownJob: {
+            /** Format: uuid */
+            id: string;
+            title: string;
+        };
+        DrilldownStage: {
+            category: string;
+            default_key?: string | null;
+            /** Format: uuid */
+            id: string;
+            name?: string | null;
+        };
         /** @enum {string} */
         DuplicateHintKey: "tax_id" | "linkedin_url" | "phone";
         /** @description The edition shown before sign-in. */
@@ -5854,6 +5981,21 @@ export interface components {
         };
         /** @enum {string} */
         FitTierName: "high" | "medium" | "low";
+        /** @description One bar of a funnel. */
+        FunnelBar: {
+            /** @description The default stage key, or the stage's ID for a custom stage of a job funnel. */
+            key: string;
+            /** @description The stage's custom name, in a job funnel. */
+            label?: string | null;
+            passthrough_rate?: null | components["schemas"]["Decimal2"];
+            /** Format: int64 */
+            reached: number;
+            /**
+             * Format: uuid
+             * @description Present in a job funnel.
+             */
+            stage_id?: string | null;
+        };
         GenerateCareerSiteRevision: {
             language: components["schemas"]["JobLanguageName"];
             /** Format: uuid */
@@ -6381,6 +6523,11 @@ export interface components {
             org_role: components["schemas"]["OrgRoleName"];
         };
         /**
+         * @description What the numbers of a widget count.
+         * @enum {string}
+         */
+        MeasureUnit: "count" | "percent" | "days" | "hours";
+        /**
          * @description How a person can act in one business unit.
          * @enum {string}
          */
@@ -6482,6 +6629,8 @@ export interface components {
             opening?: components["schemas"]["MessagingTemplateSet"];
             resume?: components["schemas"]["MessagingTemplateSet"];
         };
+        /** @description One value: a count is an integer; a rate or a duration is a string with two decimals, or `null` when its denominator is zero; `text` is a key such as a job's status. */
+        MetricValue: number | string | null;
         MovePipelineApplication: {
             /**
              * Format: int64
@@ -7162,6 +7311,26 @@ export interface components {
             provider: string;
             purpose: components["schemas"]["PurposeBody"];
         };
+        PortalApplication: {
+            business_unit_name: string;
+            /** Format: date-time */
+            created_at: string;
+            evaluation: null | components["schemas"]["PortalEvaluation"];
+            /** Format: uuid */
+            id: string;
+            job: components["schemas"]["PortalApplicationJob"];
+        };
+        PortalApplicationJob: {
+            title: string;
+        };
+        PortalApplicationList: {
+            items: components["schemas"]["PortalApplication"][];
+            omitted: components["schemas"]["ExportOmission"][];
+            /** @description `partial` when `omitted` says that an evaluation was left out. */
+            status: components["schemas"]["PortalApplicationsStatus"];
+        };
+        /** @enum {string} */
+        PortalApplicationsStatus: "complete" | "partial";
         /** @description The candidate's own record. */
         PortalCandidateBody: {
             /** @description `null` for a candidate who holds no email. */
@@ -7260,6 +7429,31 @@ export interface components {
             confirm: boolean;
             /** @description Reference from the displayed overview; required after session authentication. */
             session_reference: string;
+        };
+        PortalEvaluation: {
+            /** Format: uuid */
+            ai_audit_entry_id: string;
+            criteria: components["schemas"]["PortalEvaluationCriterion"][];
+            /** Format: date-time */
+            evaluated_at: string;
+            human_review: null | components["schemas"]["PortalEvaluationReview"];
+        };
+        /** @description One criterion in plain language. Never a score, a weight, or a rank. */
+        PortalEvaluationCriterion: {
+            dimension: components["schemas"]["ExplanationDimension"];
+            name: string;
+            /** @description `unverified` marks a downgraded item: the statement was not found in the resume. */
+            polarity: components["schemas"]["ExplanationPolarity"];
+            /** @description The resume's own words, only when the quote is verified or relocated. */
+            quote: string | null;
+            statement: string;
+        };
+        /** @description The human review request filed on an evaluation. */
+        PortalEvaluationReview: {
+            /** Format: uuid */
+            request_id: string;
+            /** @description Awaiting identity check, open, scheduled, completed, or rejected. */
+            status: string;
         };
         /** @description A magic link request. */
         PortalLinkRequest: {
@@ -8393,6 +8587,15 @@ export interface components {
             /** Format: int32 */
             min_years: number;
         };
+        /** @description One week of a series. */
+        SeriesPoint: {
+            /** @description The period holds only a part of the week. */
+            partial: boolean;
+            /** Format: int64 */
+            value: number;
+            /** @description The Monday of the ISO week. */
+            week_start: string;
+        };
         /** @description A new daily ceiling. */
         SetDailyCeiling: {
             /**
@@ -9073,6 +9276,44 @@ export interface components {
         WeightsBody: {
             criteria: components["schemas"]["WeightedCriterionBody"][];
         };
+        /** @description One widget of a dashboard, identified by a stable `key` the frontend translates. */
+        Widget: {
+            /** Format: int64 */
+            denominator?: number | null;
+            key: string;
+            /** @enum {string} */
+            kind: "kpi";
+            /** Format: int64 */
+            numerator?: number | null;
+            unit: components["schemas"]["MeasureUnit"];
+            value: components["schemas"]["MetricValue"];
+        } | {
+            /** Format: int64 */
+            count: number;
+            key: string;
+            /** @enum {string} */
+            kind: "duration";
+            mean?: null | components["schemas"]["Decimal2"];
+            median?: null | components["schemas"]["Decimal2"];
+            unit: components["schemas"]["MeasureUnit"];
+        } | {
+            bars: components["schemas"]["FunnelBar"][];
+            key: string;
+            /** @enum {string} */
+            kind: "funnel";
+        } | {
+            drillable: boolean;
+            key: string;
+            /** @enum {string} */
+            kind: "breakdown";
+            rows: components["schemas"]["BreakdownRow"][];
+        } | {
+            key: string;
+            /** @enum {string} */
+            kind: "series";
+            points: components["schemas"]["SeriesPoint"][];
+            unit: components["schemas"]["MeasureUnit"];
+        };
         /** @description Withdraw the submission the caller saw. */
         WithdrawRequest: {
             /**
@@ -9410,6 +9651,202 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getAnalyticsDashboard: {
+        parameters: {
+            query?: {
+                /** @description First day of the period (UTC). Default: 89 days before `to`. */
+                from?: string;
+                /** @description Last day of the period (UTC). Default: today. */
+                to?: string;
+                /** @description Repeatable. Default: every unit where the caller holds analytics.read. Ignored by talent_privacy. */
+                business_unit_id?: string[];
+                /** @description jobs_funnel only: show this job's funnel. */
+                job_id?: string;
+            };
+            header?: never;
+            path: {
+                /** @description executive, jobs_funnel, sourcing, or talent_privacy */
+                dashboard: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The dashboard. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalyticsDashboard"];
+                };
+            };
+            /** @description Malformed query. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unknown dashboard, or a unit or job outside the caller's scope. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description analytics-period-invalid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The data could not be read in time; retry. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getAnalyticsDrilldown: {
+        parameters: {
+            query: {
+                /** @description executive, jobs_funnel, or sourcing */
+                dashboard: string;
+                /** @description The widget's key. */
+                widget: string;
+                /** @description The bar's or row's key. */
+                bar: string;
+                /** @description A funnel: reached (default), moved_on, or did_not_move_on. A breakdown: applications, reached_interview, or hires. */
+                measure?: string;
+                from?: string;
+                to?: string;
+                /** @description Repeatable. */
+                business_unit_id?: string[];
+                /** @description jobs_funnel only. */
+                job_id?: string;
+                cursor?: string;
+                /** @description 1 to 100, default 50. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the list. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalyticsDrilldown"];
+                };
+            };
+            /** @description Malformed query or cursor, or a widget or bar that is not drillable. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A unit or job outside the caller's scope. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description analytics-period-invalid, or an invalid limit. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The data could not be read in time; retry. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -15476,6 +15913,15 @@ export interface operations {
                     "application/json": components["schemas"]["JobRanking"];
                 };
             };
+            /** @description Malformed cursor or identifier. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
             /** @description Unauthenticated. */
             401: {
                 headers: {
@@ -15503,7 +15949,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Invalid preview weights. */
+            /** @description Invalid preview weights or page size. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -21363,6 +21809,53 @@ export interface operations {
                 };
             };
             /** @description Service Unavailable. Nothing was done; retry. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    listPortalApplications: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The candidate's applications. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PortalApplicationList"];
+                };
+            };
+            /** @description Unauthenticated: no portal session, or it expired or ended; or the request carries an `Authorization` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable: the candidate's record stayed locked by another change, or too many portal requests are in progress. Nothing was done; retry the request. */
             503: {
                 headers: {
                     [name: string]: unknown;

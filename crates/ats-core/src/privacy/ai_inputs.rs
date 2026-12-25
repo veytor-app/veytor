@@ -11,7 +11,7 @@ use std::fmt;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::ai::Label;
+use crate::ai::{Label, ProvenImage};
 use crate::db::DbError;
 use crate::fit::explain::{paged_text, requirements_text};
 use crate::ids::{CandidateId, OrganizationId};
@@ -169,6 +169,35 @@ pub fn job_requirements(
         label: Label::new("job_requirements").expect("a valid label"),
         text: requirements_text(title, description, criteria),
     }
+}
+
+/// The image document of one of the candidate's resumes, to be sanitized into the call's image
+/// input ([`crate::ai::ProvenImage::sanitize`]).
+pub async fn resume_image(
+    tx: &mut TenantTx,
+    proof: &ConsentProof,
+    document: Uuid,
+) -> Result<ProvenImage, ConsentError> {
+    proof.check(tx)?;
+    let object_key: Option<String> = sqlx::query_scalar(&repo::tenant_sql(
+        "SELECT object_key FROM candidate_documents
+         WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
+           AND id = $4",
+    ))
+    .bind(proof.organization_id().as_uuid())
+    .bind(proof.business_unit_id().as_uuid())
+    .bind(proof.candidate_id().as_uuid())
+    .bind(document)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(DbError::from)?;
+    Ok(ProvenImage {
+        organization_id: proof.organization_id(),
+        candidate_id: proof.candidate_id(),
+        consent_id: proof.consent_id(),
+        document_id: document,
+        object_key: object_key.ok_or(ConsentError::NotFound)?,
+    })
 }
 
 /// One skill of a parse, ready to embed.

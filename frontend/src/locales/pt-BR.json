@@ -278,6 +278,7 @@
     "settingsLicense": "Licença",
     "settingsMcp": "MCP e webhooks",
     "referrals": "Indicações",
+    "analytics": "Indicadores",
     "offers": "Ofertas"
   },
   "shell": {
@@ -946,6 +947,7 @@
         "closed": "Esta vaga não aceita mais candidaturas.",
         "csrf": "A página não conseguiu enviar a candidatura. Recarregue e tente de novo.",
         "unavailable": "Sua candidatura não foi enviada. Tente novamente em alguns minutos.",
+        "offline": "Você está offline, por isso sua candidatura não foi enviada. Envie novamente quando estiver online.",
         "unknownOutcome": "Não sabemos se sua candidatura foi enviada. Verifique se a mensagem de confirmação chegou antes de enviar novamente."
       },
       "receipt": {
@@ -1070,6 +1072,74 @@
         "saveFailed": "Não foi possível salvar o limite."
       },
       "languageFailed": "Não foi possível carregar o formulário neste idioma. O que você preencheu foi mantido."
+    },
+    "matching": {
+      "retry": "Tentar novamente",
+      "pending": "Pendente",
+      "notScored": "Sem nota",
+      "tiers": {
+        "high": "Aderência alta",
+        "medium": "Aderência média",
+        "low": "Aderência baixa"
+      },
+      "reasons": {
+        "no_consent": "Sem consentimento de IA",
+        "no_resume": "Sem currículo",
+        "parse_pending": "Currículo em análise",
+        "parse_failed": "Falha na análise do currículo",
+        "no_criteria": "A vaga não tem critérios",
+        "no_active_component": "Nenhum componente com peso se aplica",
+        "stale": "Desatualizada, recalculando",
+        "ai_not_configured": "Nenhum provedor de IA está configurado",
+        "capability_unsupported": "O provedor de IA não consegue avaliar",
+        "evaluation_failed": "Falha na avaliação"
+      },
+      "components": {
+        "overall_skill": "Competências gerais",
+        "recent_skill": "Competências recentes",
+        "seniority": "Senioridade"
+      },
+      "breakdown": {
+        "title": "Aderência à vaga",
+        "loading": "Carregando aderência",
+        "loadFailed": "Não foi possível carregar a aderência.",
+        "evaluate": "Avaliar novamente",
+        "evaluateFailed": "Não foi possível iniciar a avaliação.",
+        "requested": "Pontuação solicitada. Isso pode levar um instante.",
+        "consentRequired": "O candidato não consentiu com a avaliação por IA.",
+        "weight": "peso {{weight}}",
+        "unused": "Não usado",
+        "mustHave": "Obrigatório",
+        "similarity": "Similaridade",
+        "bestSkill": "Melhor competência",
+        "bestRecentSkill": "Melhor competência recente",
+        "monthsSinceUse": "Meses sem uso",
+        "recencyFactor": "Fator de recência",
+        "distance": "Distância",
+        "none": "Nenhum"
+      },
+      "consent": "Consentimento de IA",
+      "consentShort": "Consent. IA",
+      "explanation": {
+        "title": "Explicação",
+        "pending": "Escrevendo a explicação. Isso pode levar um momento.",
+        "failed": "Não foi possível escrever a explicação.",
+        "empty": "A explicação não tem critérios.",
+        "dimensions": {
+          "skill_relevance": "Relevância de competências",
+          "experience_relevance": "Relevância da experiência"
+        },
+        "polarity": {
+          "supporting": "Favorável",
+          "contradicting": "Contrário",
+          "missing": "Ausente",
+          "unverified": "Não verificado"
+        },
+        "masked": "A afirmação está oculta para o seu perfil.",
+        "notFound": "Não encontrado no currículo",
+        "cite": "Mostrar no currículo, página {{page}}: {{criterion}}",
+        "source": "Escrito por IA:"
+      }
     }
   },
   "candidates": {
@@ -1834,6 +1904,9 @@
         "messaging": {
           "manage": "Gerenciar contas de mensagens"
         },
+        "analytics": {
+          "read": "Ver painéis de recrutamento"
+        },
         "screening": {
           "read": "Ver sessões de triagem",
           "manage": "Confirmar destinatários de triagem"
@@ -2516,6 +2589,7 @@
       "submit": "Enviar link de redefinição",
       "backToSignIn": "Voltar para o login",
       "submitting": "Enviando…",
+      "offline": "Você está offline, por isso nada foi enviado. Tente novamente quando estiver online.",
       "sentTitle": "Confira seu e-mail",
       "sentDescription": "Se esta organização tiver uma conta ativa com esse e-mail, enviamos a ela um link para definir uma nova senha. O link vale por uma hora."
     },
@@ -2937,6 +3011,7 @@
       "sentDescription": "Se esta organização tiver uma candidatura com esse e-mail, enviamos para ele um link do portal de privacidade. O link funciona uma vez, por 24 horas.",
       "invalidLinkTitle": "Este link não funciona",
       "invalidLinkDescription": "O link está incompleto, expirou ou já foi usado. Peça um novo abaixo.",
+      "offline": "Você está offline, por isso nada foi enviado. Tente novamente quando estiver online.",
       "linkConsumedTitle": "Este link já foi usado",
       "linkConsumedDescription": "O link foi usado, mas não conseguimos concluir o seu acesso. Ele não funciona de novo. Peça um novo abaixo.",
       "signedOut": "Você saiu do portal de privacidade.",
@@ -3194,6 +3269,137 @@
       "description": "Abra uma vaga publicada e escolha Obter link de indicação."
     }
   },
+  "analytics": {
+    "description": "Como a contratação está no período e as candidaturas por trás de cada número.",
+    "dashboards": "Painéis",
+    "tabs": {
+      "executive": "Executivo",
+      "jobs_funnel": "Vagas e funil",
+      "sourcing": "Atração",
+      "talent_privacy": "Banco de talentos e privacidade"
+    },
+    "period": "Período",
+    "days": "{{days}} dias",
+    "custom": "Intervalo personalizado",
+    "from": "De",
+    "to": "Até",
+    "apply": "Aplicar",
+    "unlistedJob": "Vaga selecionada (fora desta lista)",
+    "periodProblem": {
+      "incomplete": "Informe as duas datas.",
+      "order": "A data final não pode ser anterior à inicial.",
+      "outOfRange": "Escolha datas entre 2000 e hoje.",
+      "tooLong": "Escolha no máximo 366 dias."
+    },
+    "allUnits": "Todas as unidades de negócio",
+    "unitCount_one": "{{count}} unidade de negócio",
+    "unitCount_other": "{{count}} unidades de negócio",
+    "organizationWide": "Abrange toda a organização.",
+    "job": "Vaga",
+    "allJobs": "Todas as vagas",
+    "updatedAt": "Atualizado em",
+    "stale": "A última atualização falhou. Estes números não estão atualizados.",
+    "loading": "Carregando painel",
+    "loadFailed": "Não foi possível carregar o painel.",
+    "listFailed": "Não foi possível carregar a lista.",
+    "retry": "Tentar novamente",
+    "clearFilters": "Limpar filtros de vaga e unidade",
+    "noValue": "Sem dados neste período",
+    "ratio": "{{numerator}} de {{denominator}}",
+    "backlogWarning": "Este valor deveria ser zero. Verifique se as tarefas em segundo plano estão em execução.",
+    "median": "Mediana",
+    "mean": "Média",
+    "sample": "Contabilizados",
+    "showTable": "Mostrar como tabela",
+    "showChart": "Mostrar como gráfico",
+    "passthrough": "Avançaram para a próxima etapa",
+    "stage": "Etapa",
+    "openList": "{{column}} em {{row}}: {{count}}. Mostrar a lista.",
+    "emptyRows": "Nada para mostrar neste período.",
+    "week": "Semana de",
+    "weekValue": "Semana de {{week}}: {{value}}",
+    "partialWeekValue": "Semana de {{week}} (parcial): {{value}}",
+    "partial": "parcial",
+    "partialNote": "Uma barra tracejada é uma semana apenas em parte dentro do período.",
+    "peak": "Maior semana: {{value}}",
+    "close": "Fechar",
+    "total": "Candidaturas:",
+    "emptyList": "Nenhuma candidatura.",
+    "loadMore": "Carregar mais",
+    "measureGroup": "Quais candidaturas",
+    "measures": {
+      "reached": "Chegaram",
+      "moved_on": "Avançaram",
+      "did_not_move_on": "Não avançaram",
+      "applications": "Candidaturas",
+      "reached_interview": "Chegaram à entrevista",
+      "hires": "Contratações"
+    },
+    "widgets": {
+      "open_jobs": "Vagas abertas",
+      "applications_received": "Candidaturas recebidas",
+      "hires": "Contratações",
+      "time_to_hire": "Tempo até a contratação",
+      "time_to_fill": "Tempo de preenchimento",
+      "funnel": "Funil de contratação",
+      "applications_per_week": "Candidaturas por semana",
+      "hires_per_week": "Contratações por semana",
+      "jobs": "Vagas",
+      "sources": "Origens",
+      "hires_by_source": "Contratações por origem",
+      "talent_pool_size": "Banco de talentos",
+      "consents": "Consentimentos",
+      "privacy_requests": "Solicitações de privacidade",
+      "legal_holds": "Exclusões em retenção legal",
+      "anonymized": "Candidatos anonimizados",
+      "retention_backlog": "Após o prazo de retenção",
+      "object_deletion_backlog": "Arquivos aguardando exclusão"
+    },
+    "columns": {
+      "job": "Vaga",
+      "source": "Origem",
+      "purpose": "Finalidade",
+      "request": "Solicitação",
+      "status": "Situação",
+      "applications": "Candidaturas",
+      "reached": "Chegaram",
+      "reached_interview": "Chegaram à entrevista",
+      "passthrough_to_interview": "Chegaram à entrevista (%)",
+      "hires": "Contratações",
+      "conversion_rate": "Conversão",
+      "share_of_hires": "Participação nas contratações",
+      "time_to_fill": "Tempo de preenchimento (mediana)",
+      "open_openings": "Posições abertas",
+      "active": "Ativos",
+      "granted": "Concedidos",
+      "withdrawn": "Retirados",
+      "expired": "Expirados",
+      "opened": "Abertas",
+      "completed": "Concluídas",
+      "open": "Em aberto",
+      "overdue": "Atrasadas",
+      "on_time_rate": "No prazo"
+    },
+    "sources": {
+      "staff": "Adicionada pela equipe",
+      "career_site": "Site de carreiras",
+      "job_board": "Portal de vagas",
+      "referral": "Indicação",
+      "email": "E-mail",
+      "talent_rediscovery": "Redescoberta de talentos"
+    },
+    "purposes": {
+      "ai_scoring": "Avaliação por IA",
+      "interview_recording": "Gravação de entrevista",
+      "talent_pool": "Banco de talentos"
+    },
+    "requestKinds": {
+      "export": "Exportação de dados",
+      "erasure": "Exclusão",
+      "human_review": "Revisão humana",
+      "dispute": "Contestação"
+    }
+  },
   "offers": {
     "loading": "Carregando ofertas…",
     "retry": "Tentar novamente",
@@ -3380,6 +3586,13 @@
       },
       "sharedEarlier": "Compartilhada por link.",
       "contactChanged": "O contato da pessoa candidata mudou depois da aprovação. Um link criado antes dessa mudança não funciona mais. Se você não reenviou nem compartilhou a oferta desde a mudança, faça isso agora."
+    },
+    "answer": {
+      "signedBy": "Assinada por",
+      "signedAt": "Assinada em",
+      "declinedAt": "Recusada em",
+      "reason": "Motivo",
+      "note": "Observação da pessoa candidata"
     }
   },
   "offerPage": {
@@ -3451,8 +3664,8 @@
     },
     "accepted": {
       "title": "Você aceitou esta proposta",
-      "signedBy": "Assinado por",
-      "signedAt": "Assinado em",
+      "signedBy": "Assinada por",
+      "signedAt": "Assinada em",
       "noReceipt": "Nenhum comprovante será enviado por e-mail. Imprima ou salve esta página.",
       "print": "Imprimir ou salvar"
     },

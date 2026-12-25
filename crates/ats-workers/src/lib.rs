@@ -347,9 +347,15 @@ impl WorkerSettings {
     }
 }
 
-/// The connections the started jobs hold while idle: two notification listeners per job's
-/// worker (up to 27 jobs), and an advisory lock and a listener per scheduler of a scheduled job (11).
-pub const IDLE_CONNECTIONS: u32 = 2 * 27 + 2 * 11;
+/// The jobs that start a worker when every setting of [`WorkerSettings`] is given.
+pub const JOB_WORKERS: u32 = 28;
+
+/// The jobs that also have a schedule, and so a running scheduler.
+pub const SCHEDULERS: u32 = 12;
+
+/// The connections the started jobs hold while idle: one notification listener per job's
+/// worker, and an advisory lock and a listener per scheduler.
+pub const IDLE_CONNECTIONS: u32 = JOB_WORKERS + 2 * SCHEDULERS;
 
 /// The connections the fit jobs hold while all their tasks run, two for each task.
 const FIT_CONNECTIONS: u32 = 2
@@ -585,6 +591,7 @@ impl Workers {
                             gateway: resumes.gateway,
                             store,
                             extractor: resumes.extractor,
+                            images: resumes.images,
                             queue,
                             clock,
                             lock_timeout: resumes.lock_timeout,
@@ -606,6 +613,13 @@ impl Workers {
             fast_apply_jobs::add_confirmation_email(&mut supervisor, pool.clone(), mail).await?;
         }
         if let Some(mail) = settings.offer_mail {
+            offers::add_recovery(
+                &mut supervisor,
+                pool.clone(),
+                settings.clock.clone(),
+                mail.lock_timeout,
+            )
+            .await?;
             offers::add(&mut supervisor, pool.clone(), mail).await?;
         }
         let webhook_queue = webhooks::DispatchQueue::build(pool.clone()).await?;

@@ -174,6 +174,7 @@ fn queue_inputs() -> BTreeMap<&'static str, Value> {
         ats_workers::webhooks::RECOVERY_JOB,
         ats_workers::webhooks::RETENTION_JOB,
         "pipeline.stage_entry_recovery",
+        ats_workers::offers::RECOVERY_JOB,
     ] {
         inputs.insert(queue, empty());
     }

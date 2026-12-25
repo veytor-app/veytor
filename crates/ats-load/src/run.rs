@@ -1,8 +1,12 @@
 //! One run: start the API, seed, load, stop the API, judge.
 
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use ats_core::auth::api_keys::ApiKeyToken;
+use ats_core::config::DatabaseSettings;
 use base64::Engine as _;
 use sqlx::postgres::PgConnectOptions;
 use sqlx::{Connection, PgConnection};
@@ -12,8 +16,8 @@ use uuid::Uuid;
 use crate::api::{ApiProcess, ApiSettings};
 use crate::budgets::Budgets;
 use crate::cpu::Snapshot;
-use crate::report::{Report, Runner, Tally, evaluate};
-use crate::scenario::pipeline_board;
+use crate::report::{Report, Runner, SlowestStatement, Tally, evaluate};
+use crate::scenario::{analytics, match_ranking, pipeline_board};
 
 /// The command line of a run.
 #[derive(Debug, Clone)]
@@ -42,12 +46,16 @@ impl Options {
         }
         let scenario = args.next().ok_or("name a scenario")?.clone();
         let mut options = Self {
+            operations: if scenario == match_ranking::NAME {
+                match_ranking::DEFAULT_OPERATIONS
+            } else {
+                pipeline_board::DEFAULT_OPERATIONS
+            },
             scenario,
             api_binary: env("ATS_LOAD_API_BIN").unwrap_or_default(),
             database_url: env("DATABASE_URL").unwrap_or_default(),
             report_path: None,
             summary_path: None,
-            operations: pipeline_board::DEFAULT_OPERATIONS,
             sessions: pipeline_board::DEFAULT_SESSIONS,
             seed: Self::DEFAULT_SEED,
             listen_addr: "127.0.0.1:8181".to_owned(),
@@ -89,25 +97,47 @@ impl Options {
 /// Runs the scenario and returns its report. `Err` is a failure of the harness itself (the API
 /// does not start, the database refuses the seed); a missed budget is a report that did not pass.
 pub async fn run(options: Options) -> Result<Report, String> {
-    if options.scenario != pipeline_board::NAME {
-        return Err(format!("unknown scenario {}", options.scenario));
-    }
-    let budgets = Budgets::parse(pipeline_board::BUDGETS_JSON)?;
+    let (budgets, env): (_, &[(&str, &str)]) = match options.scenario.as_str() {
+        pipeline_board::NAME => (pipeline_board::BUDGETS_JSON, &[]),
+        match_ranking::NAME => (match_ranking::BUDGETS_JSON, &match_ranking::API_ENV),
+        analytics::NAME => (analytics::BUDGETS_JSON, &[]),
+        other => return Err(format!("unknown scenario {other}")),
+    };
+    let budgets = Budgets::parse(budgets)?;
     // A key for this run only: nothing it protects outlives the throwaway database.
     let digest_key = {
         let mut bytes = Uuid::new_v4().as_bytes().to_vec();
         bytes.extend_from_slice(Uuid::new_v4().as_bytes());
         base64::engine::general_purpose::STANDARD.encode(bytes)
     };
+    // The analytics run keeps the API's log next to its report: a failed run explains itself.
+    let log_path = options
+        .report_path
+        .as_deref()
+        .filter(|_| options.scenario == analytics::NAME)
+        .map(|report| Path::new(report).with_file_name("api.log"));
+    if let Some(path) = &log_path {
+        // Each process of the run appends: start from an empty file.
+        std::fs::File::create(path)
+            .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
+    }
     let settings = ApiSettings {
         binary: &options.api_binary,
         database_url: &options.database_url,
         listen_addr: &options.listen_addr,
         db_connections: options.db_connections,
         identity_digest_key: &digest_key,
+        env,
+        log_path: log_path.as_deref(),
     };
     let mut api = ApiProcess::start(&settings, Duration::from_secs(300))?;
-    let outcome = measure(&options, &budgets, &mut api, &settings).await;
+    let outcome = if options.scenario == match_ranking::NAME {
+        measure_ranking(&options, &budgets, &mut api, &settings).await
+    } else if options.scenario == analytics::NAME {
+        measure_analytics(&options, &budgets, &mut api, &settings).await
+    } else {
+        measure(&options, &budgets, &mut api, &settings).await
+    };
     api.stop();
     let report = outcome?;
     if let Some(path) = &options.report_path {
@@ -119,6 +149,79 @@ pub async fn run(options: Options) -> Result<Report, String> {
             .map_err(|error| format!("cannot write {path}: {error}"))?;
     }
     Ok(report)
+}
+
+/// One phase per operation, each with its own API process and log (scenario README).
+async fn measure_ranking(
+    options: &Options,
+    budgets: &Budgets,
+    api: &mut ApiProcess,
+    settings: &ApiSettings<'_>,
+) -> Result<Report, String> {
+    let connect_options = PgConnectOptions::from_str(&options.database_url)
+        .map_err(|_| "DATABASE_URL is not a PostgreSQL URL".to_owned())?;
+    let mut connection = PgConnection::connect_with(&connect_options)
+        .await
+        .map_err(|error| format!("cannot connect to the database: {error}"))?;
+    match_ranking::seed(&mut connection).await?;
+    let key = ApiKeyToken::generate();
+    pipeline_board::issue_key(&mut connection, &key).await?;
+    let dataset = match_ranking::Dataset::load(&mut connection).await?;
+    api.stop();
+
+    let share = options.operations / match_ranking::OPERATIONS.len() as u64;
+    let base = format!("http://{}", options.listen_addr);
+    let runner = Runner::detect();
+    let (mut results, mut failures) = (Vec::new(), Vec::new());
+    let mut elapsed = 0.0;
+    let mut cpu = None;
+    for spec in &match_ranking::OPERATIONS {
+        let mut phase = ApiProcess::start(settings, Duration::from_secs(300))?;
+        let before = Snapshot::take(phase.pid());
+        let started = Instant::now();
+        let tally = match_ranking::drive(
+            &dataset,
+            &base,
+            key.expose(),
+            spec.name,
+            options.sessions,
+            share,
+        )
+        .await?;
+        let took = started.elapsed().as_secs_f64();
+        // The report shows the CPU of the slowest phase.
+        let used = Snapshot::take(phase.pid()).since(&before, took, runner.cpus);
+        if took > elapsed {
+            (elapsed, cpu) = (took, Some(used));
+        }
+        let only = Budgets {
+            p95_ms: budgets
+                .p95_ms
+                .iter()
+                .filter(|(name, _)| *name == spec.name)
+                .map(|(name, budget)| (name.clone(), *budget))
+                .collect(),
+            ..budgets.clone()
+        };
+        let (result, failed) = evaluate(std::slice::from_ref(spec), &only, &phase.stop(), &tally);
+        results.extend(result);
+        failures.extend(failed);
+        failures.extend(tally.samples.iter().map(|s| format!("error sample: {s}")));
+    }
+    Ok(Report {
+        scenario: options.scenario.clone(),
+        runner,
+        seed: options.seed,
+        sessions: options.sessions,
+        operations: options.operations,
+        elapsed_secs: elapsed,
+        results,
+        heap_fetches: Vec::new(),
+        cpu: cpu.ok_or("no phase ran")?,
+        slowest_statement: None,
+        passed: failures.is_empty(),
+        failures,
+    })
 }
 
 async fn measure(
@@ -202,6 +305,102 @@ async fn measure(
         results,
         heap_fetches: heap,
         cpu,
+        slowest_statement: None,
+        passed: failures.is_empty(),
+        failures,
+    })
+}
+
+/// Each dashboard and the drill-down alone, then the board's load under dashboard readers.
+async fn measure_analytics(
+    options: &Options,
+    budgets: &Budgets,
+    api: &mut ApiProcess,
+    settings: &ApiSettings<'_>,
+) -> Result<Report, String> {
+    let connect_options = PgConnectOptions::from_str(&options.database_url)
+        .map_err(|_| "DATABASE_URL is not a PostgreSQL URL".to_owned())?;
+    let mut connection = PgConnection::connect_with(&connect_options)
+        .await
+        .map_err(|error| format!("cannot connect to the database: {error}"))?;
+    pipeline_board::seed(&mut connection).await?;
+    analytics::seed(&mut connection).await?;
+    let key = ApiKeyToken::generate();
+    pipeline_board::issue_key(&mut connection, &key).await?;
+    let dataset = pipeline_board::Dataset::load(&mut connection).await?;
+    let base = format!("http://{}", options.listen_addr);
+    api.stop();
+
+    let started = Instant::now();
+    let mut tally = Tally::default();
+    let mut requests = Vec::new();
+    for operation in analytics::OPERATIONS {
+        let mut process = ApiProcess::start(settings, Duration::from_secs(300))?;
+        let urls = analytics::urls(operation.name, &base, dataset.large.id);
+        analytics::alone(operation.name, &urls, key.expose(), &mut tally).await?;
+        requests.extend(analytics::relabel(operation.name, process.stop()));
+    }
+    let (mut results, mut failures) = evaluate(&analytics::OPERATIONS, budgets, &requests, &tally);
+
+    // The board's own budgets, without the live delivery that needs the live writer's run.
+    let mut board_budgets = Budgets::parse(pipeline_board::BUDGETS_JSON)?;
+    board_budgets.p95_ms.remove("live_delivery");
+    let board_operations: Vec<_> = pipeline_board::OPERATIONS
+        .into_iter()
+        .filter(|operation| operation.name != "live_delivery")
+        .collect();
+    let mut mixed = ApiProcess::start(settings, Duration::from_secs(300))?;
+    let done = Arc::new(AtomicBool::new(false));
+    let readers = tokio::spawn({
+        let (done, base, key) = (Arc::clone(&done), base.clone(), key.expose().to_owned());
+        let large = dataset.large.id;
+        async move { analytics::read_until(done, &base, &key, large).await }
+    });
+    let board = pipeline_board::drive(
+        &dataset,
+        &base,
+        key.expose(),
+        options.sessions,
+        options.operations,
+        options.seed,
+    )
+    .await;
+    done.store(true, Ordering::Release);
+    failures.extend(
+        readers
+            .await
+            .map_err(|error| format!("the readers panicked: {error}"))??,
+    );
+    let board = board?;
+    let (board_results, board_failures) =
+        evaluate(&board_operations, &board_budgets, &mixed.stop(), &board);
+    let limit = DatabaseSettings::DEFAULT_ANALYTICS_STATEMENT_TIMEOUT;
+    let slowest_statement = mixed
+        .slowest_statement
+        .lock()
+        .expect("the slowest statement")
+        .take()
+        .map(|statement| SlowestStatement {
+            widget: statement.widget,
+            ms: Duration::from_micros(statement.elapsed_us).as_secs_f64() * 1000.0,
+            limit_ms: limit.as_secs_f64() * 1000.0,
+        });
+    results.extend(board_results);
+    failures.extend(board_failures);
+    for sample in tally.samples.iter().chain(&board.samples) {
+        failures.push(format!("error sample: {sample}"));
+    }
+    Ok(Report {
+        scenario: options.scenario.clone(),
+        runner: Runner::detect(),
+        seed: options.seed,
+        sessions: options.sessions,
+        operations: options.operations,
+        elapsed_secs: started.elapsed().as_secs_f64(),
+        results,
+        heap_fetches: Vec::new(),
+        cpu: Vec::new(),
+        slowest_statement,
         passed: failures.is_empty(),
         failures,
     })

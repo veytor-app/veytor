@@ -314,6 +314,7 @@ impl World {
         let request = CandidateRequest {
             instructions: "Score.".to_owned(),
             inputs: vec![input],
+            image: None,
             schema: ai_feature::schema(),
             max_output_tokens: 100,
         };

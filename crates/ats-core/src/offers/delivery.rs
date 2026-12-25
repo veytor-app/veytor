@@ -7,7 +7,7 @@
 //! stored and never logged.
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
 use sqlx::PgPool;
@@ -36,7 +36,9 @@ use super::{OfferStatus, contact_binding};
 
 /// The sends one row gets.
 const MAX_ATTEMPTS: i32 = 5;
-/// How long one send may take, inside its claim of 45 seconds.
+/// How long a claim lasts.
+const CLAIM: Duration = Duration::from_secs(45);
+/// How long one send may take, inside its claim.
 const SEND_DEADLINE: Duration = Duration::from_secs(15);
 
 /// Which offer a row is about, read without a lock: all three are immutable.
@@ -55,9 +57,10 @@ FOR UPDATE SKIP LOCKED";
 
 const CLAIM_ROW: &str = "\
 UPDATE offer_emails
-SET status = 'sending', claim_token = $3, claimed_until = now() + interval '45 seconds',
-    attempts = attempts + 1
-WHERE /*tenant*/organization_id = $1 AND id = $2";
+SET status = 'sending', claim_token = $3,
+    claimed_until = clock_timestamp() + $4::float8 * interval '1 second', attempts = attempts + 1
+WHERE /*tenant*/organization_id = $1 AND id = $2
+RETURNING extract(epoch FROM (claimed_until - clock_timestamp()))::float8";
 
 const SKIP: &str = "\
 UPDATE offer_emails
@@ -86,6 +89,8 @@ pub struct Settings {
     pub link_key: OfferLinkKey,
     pub digest_keys: DigestKeys,
     pub lock_timeout: Duration,
+    /// Measures how much of a claim is left when the send starts.
+    pub monotonic: Arc<dyn Fn() -> Instant + Send + Sync>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -130,6 +135,9 @@ struct Claimed {
     attempts: i32,
     message: OutboundEmail,
     message_id: String,
+    /// The monotonic time just before the claim statement, and what the claim had left then.
+    claimed_at: Instant,
+    budget: Duration,
 }
 
 enum Guarded {
@@ -152,6 +160,12 @@ pub async fn deliver(
         Guarded::Send(claimed) => claimed,
         Guarded::Done(outcome) => return Ok(outcome),
     };
+    // A send that could outlive the claim would let a second delivery send beside it. The row
+    // stays `sending`, and a delivery after the claim takes it.
+    let elapsed = (settings.monotonic)().saturating_duration_since(claimed.claimed_at);
+    if elapsed.saturating_add(SEND_DEADLINE) >= claimed.budget {
+        return Ok(Outcome::Retry);
+    }
 
     let sent = tokio::time::timeout(SEND_DEADLINE, settings.sender.send(claimed.message.clone()))
         .await
@@ -295,10 +309,19 @@ async fn claim(
                 user: None,
             }
         }
-        EmailRecipient::User { id: user_id } => match user_to(tx, unit, user_id, kind).await? {
-            Ok(to) => to,
-            Err(reason) => return skip(tx, id, reason).await,
-        },
+        EmailRecipient::User { id: user_id } => {
+            let to = match user_to(tx, unit, user_id, kind).await? {
+                Ok(to) => to,
+                Err(reason) => return skip(tx, id, reason).await,
+            };
+            // A request whose offer was recalled or decided since asks for nothing.
+            if kind == EmailKind::ApprovalRequest
+                && !repository::approval_awaited(tx, id, user_id).await?
+            {
+                return skip(tx, id, SkipReason::RecipientNoAccess).await;
+            }
+            to
+        }
     };
     if row.attempts >= MAX_ATTEMPTS {
         return fail(tx, id).await;
@@ -337,11 +360,14 @@ async fn claim(
         return fail(tx, id).await;
     };
     let token = Uuid::new_v4();
-    sqlx::query(&tenant_sql(CLAIM_ROW))
+    // Measured from before the claim statement, so the commit's latency counts.
+    let claimed_at = (settings.monotonic)();
+    let remaining: f64 = sqlx::query_scalar(&tenant_sql(CLAIM_ROW))
         .bind(organization_id.as_uuid())
         .bind(id.as_uuid())
         .bind(token)
-        .execute(tx.conn())
+        .bind(CLAIM.as_secs_f64())
+        .fetch_one(tx.conn())
         .await?;
     Ok(Guarded::Send(Box::new(Claimed {
         token,
@@ -352,6 +378,8 @@ async fn claim(
         attempts: row.attempts + 1,
         message,
         message_id,
+        claimed_at,
+        budget: Duration::from_secs_f64(remaining.max(0.0)),
     })))
 }
 

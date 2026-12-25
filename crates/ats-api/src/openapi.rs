@@ -28,12 +28,12 @@ use utoipa_axum::router::UtoipaMethodRouterExt;
 use crate::error::{PROBLEM_JSON, ProblemDetails};
 use crate::health;
 use crate::routes::{
-    ai_audit_logs, api_keys, application_submissions, audit_logs, auth, business_units,
+    ai_audit_logs, analytics, api_keys, application_submissions, audit_logs, auth, business_units,
     candidate_exports, candidates, career_site, code_channel, compliance_exports, countries,
     erasure, fast_apply, files, fit, invitations, job_workflow, jobs, license, llm_credentials,
-    mcp_keys, messaging_accounts, offer_page, offers, organization, password_reset,
-    phone_enrollment, pipeline, portal, portal_codes, privacy_requests, public_jobs,
-    recorded_requests, recovery_code, referral_links, resumes, roles, scorecards,
+    match_settings, mcp_keys, messaging_accounts, offer_page, offers, organization, password_reset,
+    phone_enrollment, pipeline, portal, portal_applications, portal_codes, privacy_requests,
+    public_jobs, recorded_requests, recovery_code, referral_links, resumes, roles, scorecards,
     screening_questions, screening_sessions, screening_webhooks, sso, staff_intake,
     submission_erasure, users, webhooks,
 };
@@ -125,12 +125,19 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(candidates::record_privacy_notice))
         .routes(routes!(phone_enrollment::enroll_candidate_phone))
         .routes(routes!(recovery_code::send_candidate_recovery_code))
+        .routes(routes!(analytics::get_analytics_dashboard))
+        .routes(routes!(analytics::get_analytics_drilldown))
         .routes(routes!(jobs::list_jobs, jobs::create_job))
         .routes(routes!(jobs::get_job, jobs::update_job))
         .routes(routes!(
             pipeline::list_pipeline_stages,
             pipeline::create_pipeline_stage
         ))
+        .routes(routes!(
+            match_settings::get_match_settings,
+            match_settings::update_match_settings
+        ))
+        .routes(routes!(match_settings::get_job_ranking))
         .routes(routes!(pipeline::update_pipeline_stage))
         .routes(routes!(pipeline::archive_pipeline_stage))
         .routes(routes!(pipeline::get_pipeline_board))
@@ -262,6 +269,7 @@ fn documented_routes() -> OpenApiRouter<AppState> {
             application_submissions::confirm_application_submission
         ))
         .routes(routes!(portal::get_portal_me))
+        .routes(routes!(portal_applications::list_portal_applications))
         .routes(routes!(portal::put_portal_consent))
         .routes(routes!(portal::get_portal_consent_receipt))
         .routes(routes!(audit_logs::list_audit_logs))

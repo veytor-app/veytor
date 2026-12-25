@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use ats_core::ai::{BoxFuture, LlmGateway};
+use ats_core::ai::{BoxFuture, ImageFailure, ImageFormat, ImageSanitizer, LlmGateway};
 use ats_core::db::DbError;
 use ats_core::fit::job::FitJobs;
 use ats_core::queue::{
@@ -41,6 +41,8 @@ pub const PURGE_CONCURRENCY: usize = 1;
 pub struct ResumeSettings {
     pub gateway: LlmGateway,
     pub extractor: Arc<dyn TextExtractor>,
+    /// Re-encodes a photo before the OCR call reads it.
+    pub images: Arc<dyn ImageSanitizer>,
     pub lock_timeout: Duration,
 }
 
@@ -59,6 +61,8 @@ pub const REEVALUATION_CONCURRENCY: usize = 1;
 pub struct SandboxExtractor {
     pdf: Launcher,
     docx: Launcher,
+    jpeg: Launcher,
+    png: Launcher,
 }
 
 impl SandboxExtractor {
@@ -72,7 +76,9 @@ impl SandboxExtractor {
     pub fn with(launcher: Launcher) -> Self {
         Self {
             pdf: launcher.clone().arg("pdf"),
-            docx: launcher.arg("docx"),
+            docx: launcher.clone().arg("docx"),
+            jpeg: launcher.clone().arg("jpeg"),
+            png: launcher.arg("png"),
         }
     }
 }
@@ -107,6 +113,29 @@ impl TextExtractor for SandboxExtractor {
                 Err(error) => child_failure(&error)?,
             };
             Err(ExtractionFailure::Document(code))
+        })
+    }
+}
+
+impl ImageSanitizer for SandboxExtractor {
+    fn sanitize<'a>(
+        &'a self,
+        format: ImageFormat,
+        image: &'a [u8],
+    ) -> BoxFuture<'a, Result<Vec<u8>, ImageFailure>> {
+        Box::pin(async move {
+            let launcher = match format {
+                ImageFormat::Jpeg => &self.jpeg,
+                ImageFormat::Png => &self.png,
+            };
+            match launcher.sanitize_image(image).await {
+                Ok(outcome) => outcome,
+                Err(error) => Err(match child_failure(&error) {
+                    Ok(ParseFailureCode::TooLarge) => ImageFailure::TooLarge,
+                    Ok(_) => ImageFailure::Unreadable,
+                    Err(_) => ImageFailure::Operator,
+                }),
+            }
         })
     }
 }

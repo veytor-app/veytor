@@ -98,7 +98,6 @@ export function PortalExport({
           data-testid="privacy-export-download"
           disabled={download.isPending}
           onClick={() => {
-            // An offline mutation can stay paused until after this page unmounts.
             const controller = new AbortController();
             pending.current = controller;
             download.mutate(controller);

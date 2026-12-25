@@ -24,7 +24,7 @@ consent-minimums = { max-threads = 1 }
 
 [[profile.default.overrides]]
 filter = """
-binary_id(ats-workers::noop) | binary_id(ats-workers::privacy_jobs)
+binary_id(ats-workers::connections) | binary_id(ats-workers::noop) | binary_id(ats-workers::privacy_jobs)
 | binary_id(ats-workers::purge_rate_windows) | binary_id(ats-workers::scheduled_deletions)
 | (binary_id(ats-api::startup) & test(=serving_runs_the_job_workers_and_stops_them_on_shutdown))
 """

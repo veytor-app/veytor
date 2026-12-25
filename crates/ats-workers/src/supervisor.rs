@@ -3,7 +3,8 @@
 //! Underway ends a worker or a scheduler on one database error, and ends a scheduler without an
 //! error when another process holds the queue's scheduler lock. Both are started again here until
 //! the supervisor is told to stop. A scheduler that stays up through an outage skips ticks, so
-//! each scheduler run is also replaced after [`RestartPolicy::renew`]. The next run of a part starts only after the last one ended,
+//! each scheduler run is also replaced after [`RestartPolicy::renew`], and a run enqueues once on
+//! its start when a tick was missed. The next run of a part starts only after the last one ended,
 //! so one process never runs two workers of one job. Dropping the [`Supervisor`] stops its jobs.
 
 use std::collections::HashSet;
@@ -15,7 +16,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use sqlx::PgPool;
 use tokio::sync::watch;
-use tokio::task::JoinHandle;
+use tokio::task::{JoinError, JoinHandle};
 use tokio::time::Instant;
 use underway::Job;
 use underway::job::Error;
@@ -34,6 +35,9 @@ pub struct RestartPolicy {
     /// How long one scheduler run lasts before it is replaced. Underway drops a tick for every
     /// database error its listener reports, so a run that outlived an outage can be days behind.
     pub renew: Duration,
+    /// How long a scheduler asked to stop may take to release its lock. Its run is then aborted,
+    /// which closes the lock's connection: on a dead one the release would wait for TCP.
+    pub halt: Duration,
 }
 
 impl Default for RestartPolicy {
@@ -43,6 +47,7 @@ impl Default for RestartPolicy {
             max: Duration::from_secs(60),
             standby: Duration::from_secs(30),
             renew: Duration::from_secs(5 * 60),
+            halt: Duration::from_secs(10),
         }
     }
 }
@@ -220,6 +225,43 @@ async fn stopped(stop: &mut watch::Receiver<bool>) {
     let _ = stop.wait_for(|stop| *stop).await;
 }
 
+/// How a run ended: what it returned, or why its task did not return.
+type Ended = Result<Result<(), Error>, JoinError>;
+
+/// Waits for a run that was asked to stop, and aborts one that takes longer than `limit`.
+async fn halted(run: &mut Task, limit: Option<Duration>) -> Ended {
+    let Some(limit) = limit else {
+        return run.await;
+    };
+    match tokio::time::timeout(limit, &mut *run).await {
+        Ok(ended) => ended,
+        Err(_) => {
+            run.abort();
+            run.await
+        }
+    }
+}
+
+/// What to log for a run that failed. A panic message may hold data that must stay out of the
+/// log, so a task that did not return gets a fixed text.
+fn failure(ended: Ended) -> Option<String> {
+    match ended {
+        Ok(result) => result.err().map(|err| err.to_string()),
+        Err(err) if err.is_panic() => Some("the run panicked".to_owned()),
+        Err(_) => Some("the run did not stop in time and was aborted".to_owned()),
+    }
+}
+
+/// The result of the run a shutdown waited for. A task that did not return is logged here, so
+/// that its panic message does not reach the caller's log.
+fn stopped_run(queue: &'static str, part: Part, ended: Ended) -> Result<(), Error> {
+    ended.unwrap_or_else(|err| {
+        let error = failure(Err(err));
+        tracing::error!(queue, ?part, ?error, "job did not stop cleanly");
+        Ok(())
+    })
+}
+
 /// Runs what `launch` builds, again and again, until a stop is requested. `launch` returns one
 /// run and the way to ask that run to stop.
 async fn supervise<L, R, H>(
@@ -234,6 +276,11 @@ where
     H: FnOnce() + Send,
 {
     let mut failures = 0;
+    // A worker finishes its running tasks, however long they take.
+    let limit = match part {
+        Part::Scheduler => Some(shared.policy.halt),
+        Part::Worker => None,
+    };
     while !*shared.stop.borrow() {
         let started = Instant::now();
         let (run, halt) = launch();
@@ -250,14 +297,16 @@ where
             ended = &mut run => ended,
             () = stopped(&mut shared.stop) => {
                 halt();
-                return run.await?;
+                return stopped_run(queue, part, halted(&mut run, limit).await);
             }
             () = expired => {
                 halt();
                 // Releasing the lock needs the database, so a halted run can take a while.
                 let ended = tokio::select! {
-                    ended = &mut run => ended,
-                    () = stopped(&mut shared.stop) => return run.await?,
+                    ended = halted(&mut run, limit) => ended,
+                    () = stopped(&mut shared.stop) => {
+                        return stopped_run(queue, part, halted(&mut run, limit).await);
+                    }
                 };
                 if matches!(ended, Ok(Ok(()))) {
                     failures = 0;
@@ -269,9 +318,8 @@ where
         if started.elapsed() >= shared.policy.max {
             failures = 0;
         }
-        let ended = ended.map_err(Error::from).and_then(|result| result);
         let delay = match ended {
-            Ok(()) if part == Part::Scheduler => {
+            Ok(Ok(())) if part == Part::Scheduler => {
                 failures = 0;
                 let delay = jittered(shared.policy.standby);
                 tracing::debug!(queue, ?delay, "another process schedules this queue");
@@ -280,7 +328,7 @@ where
             ended => {
                 failures += 1;
                 let delay = jittered(shared.policy.backoff(failures));
-                let error = ended.err().map(|err| err.to_string());
+                let error = failure(ended);
                 tracing::error!(queue, ?part, ?error, ?delay, "job ended; starting it again");
                 delay
             }
@@ -297,7 +345,123 @@ where
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
+    use std::fmt::{Debug, Write};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use tracing::field::{Field, Visit};
+    use tracing::span;
+
     use super::*;
+
+    thread_local! {
+        /// The fields of every event this thread logged.
+        static LOGGED: RefCell<String> = const { RefCell::new(String::new()) };
+    }
+
+    /// Writes into [`LOGGED`]. It is the global subscriber: one set for a thread only would miss
+    /// a callsite that a parallel test reached first.
+    struct Log;
+
+    impl Visit for Log {
+        fn record_debug(&mut self, field: &Field, value: &dyn Debug) {
+            LOGGED.with_borrow_mut(|log| {
+                let _ = writeln!(log, "{field}={value:?}");
+            });
+        }
+    }
+
+    impl tracing::Subscriber for Log {
+        fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+            true
+        }
+        fn new_span(&self, _: &span::Attributes<'_>) -> span::Id {
+            span::Id::from_u64(1)
+        }
+        fn record(&self, _: &span::Id, _: &span::Record<'_>) {}
+        fn record_follows_from(&self, _: &span::Id, _: &span::Id) {}
+        fn event(&self, event: &tracing::Event<'_>) {
+            event.record(&mut Log);
+        }
+        fn enter(&self, _: &span::Id) {}
+        fn exit(&self, _: &span::Id) {}
+    }
+
+    /// What the supervisor logs when a worker run ends as `run` does.
+    async fn logged<R>(run: fn() -> R) -> String
+    where
+        R: Future<Output = Result<(), Error>> + Send + 'static,
+    {
+        // An error means another test of this binary installed it.
+        let _ = tracing::subscriber::set_global_default(Log);
+        let stop = watch::Sender::new(false);
+        let ended = Arc::new(watch::Sender::new(0));
+        let mut runs = ended.subscribe();
+        let shared = Shared {
+            stop: stop.subscribe(),
+            ended,
+            policy: RestartPolicy::default(),
+        };
+        tokio::select! {
+            _ = supervise("test", Part::Worker, shared, move || (run(), || {})) => {}
+            _ = runs.changed() => {}
+        }
+        LOGGED.take()
+    }
+
+    #[tokio::test]
+    async fn a_panic_is_logged_without_its_message() {
+        let text = logged(|| async { panic!("secret-candidate-name") }).await;
+        assert!(text.contains("the run panicked"), "{text}");
+        assert!(!text.contains("secret-candidate-name"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn an_error_is_logged_with_its_text() {
+        let text = logged(|| async { Err(Error::Database(sqlx::Error::PoolClosed)) }).await;
+        assert!(
+            text.contains(&sqlx::Error::PoolClosed.to_string()),
+            "{text}"
+        );
+    }
+
+    /// Counts the runs that are alive.
+    struct Alive(Arc<AtomicUsize>);
+
+    impl Drop for Alive {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_scheduler_that_ignores_its_halt_is_aborted_before_the_next_one_starts() {
+        let alive = Arc::new(AtomicUsize::new(0));
+        let (launched, mut launches) = tokio::sync::mpsc::unbounded_channel();
+        let stop = watch::Sender::new(false);
+        let shared = Shared {
+            stop: stop.subscribe(),
+            ended: Arc::new(watch::Sender::new(0)),
+            policy: RestartPolicy::default(),
+        };
+        let counted = alive.clone();
+        let supervision = tokio::spawn(supervise("test", Part::Scheduler, shared, move || {
+            let _ = launched.send(counted.fetch_add(1, Ordering::SeqCst));
+            let guard = Alive(counted.clone());
+            let run = async move {
+                let _guard = guard;
+                std::future::pending::<Result<(), Error>>().await
+            };
+            (run, || {})
+        }));
+
+        for _ in 0..3 {
+            assert_eq!(launches.recv().await, Some(0), "one run at a time");
+        }
+        stop.send_replace(true);
+        supervision.await.expect("supervision").expect("stopped");
+        assert_eq!(alive.load(Ordering::SeqCst), 0);
+    }
 
     #[test]
     fn the_delay_doubles_up_to_the_cap_and_jitter_stays_below_it() {

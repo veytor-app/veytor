@@ -430,6 +430,8 @@ pub struct AppState {
     /// `VEYTOR_DB_LOCK_TIMEOUT_MS`: how long a guarded write waits for each lock before it
     /// answers a retryable `503` (ADR 0007 §1).
     pub lock_timeout: std::time::Duration,
+    /// `ANALYTICS_STATEMENT_TIMEOUT_MS`: the ceiling on each analytics statement.
+    pub analytics_statement_timeout: std::time::Duration,
     /// The identity digest keys (ADR 0010 section 2), loaded and checked against the database
     /// at startup. Every digest the API computes (a tax ID, a portal credential's binding) comes
     /// from here.
@@ -515,6 +517,7 @@ impl AppState {
             geocoder: Arc::new(TsvPostalGeocoder::default()),
             resume_queues: Arc::new(OnceCell::new()),
             lock_timeout: DatabaseSettings::DEFAULT_LOCK_TIMEOUT,
+            analytics_statement_timeout: DatabaseSettings::DEFAULT_ANALYTICS_STATEMENT_TIMEOUT,
             email_send_deadline: DEFAULT_EMAIL_SEND_DEADLINE,
             llm_gateway: None,
             account_validators: ats_core::messaging::accounts::AccountValidators::default(),
@@ -655,6 +658,7 @@ impl AppState {
             link_key: self.offer_link_key.clone(),
             digest_keys: self.digest_keys.clone(),
             lock_timeout: self.lock_timeout,
+            monotonic: Arc::new(std::time::Instant::now),
         })
     }
 
@@ -980,6 +984,31 @@ pub async fn check_append_only_privileges(pool: &PgPool) -> Result<(), StartupEr
     Ok(())
 }
 
+/// Warns once when the pools of this process (the API's own of `api_connections`, the live
+/// board's poller, and the job workers') can open more connections than the database server
+/// gives an ordinary role. It does not stop the API, which may run with little traffic for a
+/// long time before a connection is refused.
+async fn check_connection_limit(pool: &PgPool, api_connections: u32) -> Result<(), StartupError> {
+    let available: i32 = sqlx::query_scalar(
+        "SELECT current_setting('max_connections')::int
+              - current_setting('superuser_reserved_connections')::int
+              - COALESCE(current_setting('reserved_connections', true)::int, 0)",
+    )
+    .fetch_one(pool)
+    .await
+    .map_err(DbError::from)?;
+    let opens = i64::from(api_connections) + 1 + i64::from(ats_workers::POOL_CONNECTIONS);
+    if opens > i64::from(available) {
+        tracing::warn!(
+            opens,
+            available,
+            "this process can open more database connections than the server gives it; raise \
+             max_connections or lower VEYTOR_DB_MAX_CONNECTIONS (docs/deployment/database.md)"
+        );
+    }
+    Ok(())
+}
+
 /// A connected, migrated API that has not bound its listener yet.
 #[derive(Debug)]
 pub struct PreparedApi {
@@ -1027,6 +1056,7 @@ impl PreparedApi {
             return Err(err.into());
         }
         check_append_only_privileges(&pool).await?;
+        check_connection_limit(&pool, config.database.max_connections).await?;
         let digest_keys = {
             let raw = config.identity_digest_key.clone();
             match DigestKeys::load_with(&pool, |name| {
@@ -1071,6 +1101,7 @@ impl PreparedApi {
             .with_email_send_deadline(config.email_send_deadline)
             .with_upload_limits(config.admission.upload)
             .with_erasure_limits(config.admission.erasure);
+        state.analytics_statement_timeout = config.database.analytics_statement_timeout;
         state.privacy_notice_trusted_origins = config.privacy_notice_trusted_origins.clone();
         state.privacy_notice_recovery_origin = config.privacy_notice_recovery_origin.clone();
         state.storage = storage;
@@ -1155,13 +1186,17 @@ impl PreparedApi {
         shutdown: impl Future<Output = ()> + Send + 'static,
     ) -> Result<(), StartupError> {
         let resumes = match &self.state.llm_gateway {
-            Some(gateway) => Some(ResumeSettings {
-                gateway: gateway.clone(),
-                extractor: Arc::new(SandboxExtractor::of_server(
+            Some(gateway) => {
+                let sandbox = Arc::new(SandboxExtractor::of_server(
                     std::env::current_exe().map_err(StartupError::Executable)?,
-                )),
-                lock_timeout: self.state.lock_timeout,
-            }),
+                ));
+                Some(ResumeSettings {
+                    gateway: gateway.clone(),
+                    extractor: sandbox.clone(),
+                    images: sandbox,
+                    lock_timeout: self.state.lock_timeout,
+                })
+            }
             None => None,
         };
         let settings = WorkerSettings {
@@ -1285,6 +1320,7 @@ async fn served_fake_discards_prompts_and_embeddings() {
         model: config.model.clone(),
         instructions: "fixture".into(),
         content: "brief-canary".into(),
+        image: None,
         schema: serde_json::json!({"type":"object"}),
         max_output_tokens: 500,
     };
