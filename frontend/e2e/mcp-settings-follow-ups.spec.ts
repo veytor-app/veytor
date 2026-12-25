@@ -315,11 +315,7 @@ test("an action confirmed while offline fails at once and is not sent later", as
     await openAsNewAdmin(app, owner);
     await redact(page, /\/v1\/webhook-endpoints(\/[0-9a-f-]{36}\/rotate-secret)?$/, "secret");
     const url = `http://127.0.0.1:9/offline-rotate-${randomUUID()}`;
-    const created = page.waitForResponse(
-      (response) => response.request().method() === "POST" && response.url().endsWith("/v1/webhook-endpoints"),
-    );
     await createEndpoint(page, url);
-    const stored = (await (await created).json()) as { id: string };
     const rotations: string[] = [];
     page.on("request", (request) => {
       if (request.url().endsWith("/rotate-secret")) {
@@ -349,7 +345,7 @@ test("an action confirmed while offline fails at once and is not sent later", as
       await page.getByTestId("mcp-run").click();
       await context.setOffline(true);
       await page.getByTestId("mcp-run-dialog-confirm").click();
-      await expect(page.getByTestId("mcp-run-error")).toHaveText(app.t("errors.notSent"));
+      await expect(page.getByTestId("mcp-run-dialog-error")).toHaveText(app.t("errors.notSent"));
       await context.setOffline(false);
     });
   } finally {
