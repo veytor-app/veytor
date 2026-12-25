@@ -44,6 +44,11 @@ export function FitBreakdown({
   const client = useQueryClient();
   const fit = useQuery(fitQuery(unit, applicationId));
   const answer = answerOf(fit.data);
+  // A board refresh resets the fit before it reads it again. The last explanation stays mounted,
+  // hidden, so a resume opened from a citation stays open.
+  const [last, setLast] = useState(fit.data);
+  if (fit.data && fit.data !== last) setLast(fit.data);
+  const cited = fit.data ?? (fit.isPending ? last : undefined);
   // The answer at the time of "Score again". The request only enqueues, so the drawer reads until it changes.
   const [requestedFrom, setRequestedFrom] = useState<string | null>(null);
   const awaiting = requestedFrom !== null && answer === requestedFrom;
@@ -127,13 +132,13 @@ export function FitBreakdown({
           onRetry={() => void fit.refetch()}
         />
       ) : (
-        <>
-          <Breakdown fit={fit.data} />
-          {fit.data.explanation ? (
-            <FitExplanation unit={unit} candidateId={candidateId} fit={fit.data} explanation={fit.data.explanation} />
-          ) : null}
-        </>
+        <Breakdown fit={fit.data} />
       )}
+      {cited?.explanation ? (
+        <div hidden={!fit.data}>
+          <FitExplanation unit={unit} candidateId={candidateId} fit={cited} explanation={cited.explanation} />
+        </div>
+      ) : null}
     </section>
   );
 }

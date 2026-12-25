@@ -259,3 +259,41 @@ scenario("leaves the drawer unchanged without an explanation", async ({ page, ap
   await openDrawer(page, appLocale, () => fitWith(null));
   await expect(page.getByTestId("fit-explanation")).toHaveCount(0);
 });
+
+scenario("keeps a cited resume open while the board reads the application again", async ({ page, appLocale }) => {
+  await page.clock.install();
+  let reads = 0;
+  await openDrawer(page, appLocale, () => {
+    reads += 1;
+    return fitWith(explanation);
+  });
+  let held: Promise<void> | undefined;
+  let release = () => {};
+  await page.route(
+    (url) => url.pathname.endsWith(`/applications/${ids.application}`),
+    async (route) => {
+      await held;
+      await route.fallback();
+    },
+  );
+  await page.getByTestId(`fit-explanation-cite-${skill(1)}`).click();
+  await expectCited(page, first);
+
+  // The fixture ends the event stream, so the board polls.
+  held = new Promise((resolve) => {
+    release = resolve;
+  });
+  const before = reads;
+  await expect
+    .poll(async () => {
+      await page.clock.runFor(5_000);
+      return reads;
+    })
+    .toBeGreaterThan(before);
+  // The open viewer hides the drawer behind it from the accessibility tree, not from the DOM.
+  await expect(page.getByTestId("pipeline-application-loading")).toBeAttached();
+  await expectCited(page, first);
+  release();
+  await expect(page.getByTestId("pipeline-application-loading")).toHaveCount(0);
+  await expectCited(page, first);
+});
