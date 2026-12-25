@@ -30,6 +30,7 @@ const EXEMPT: [&str; 4] = [
 ];
 
 const PASSWORD: &str = "correct horse battery staple";
+const LOCK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 fn now() -> Timestamp {
     "2026-11-30T10:00:00Z".parse().unwrap()
@@ -530,7 +531,7 @@ async fn cleanup_deletes_expired_reset_tokens_and_windows() {
     let [(acme, _), (globex, _)] = two_tenants(&pool).await;
     // A reset link for each owner at 10:00; acme's is used at once.
     for slug in ["acme", "globex"] {
-        let link = password_reset::prepare(&pool, slug, "owner@example.com", now())
+        let link = password_reset::prepare(&pool, slug, "owner@example.com", now(), LOCK_TIMEOUT)
             .await
             .unwrap()
             .expect("an active owner gets a link");
