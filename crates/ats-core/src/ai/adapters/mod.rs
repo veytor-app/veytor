@@ -71,36 +71,72 @@ struct Egress {
     restricted: reqwest::Client,
 }
 
-/// Whether `ip` is not a public unicast address: loopback, private, link-local, shared
-/// (`100.64.0.0/10`), unique-local, multicast, or unspecified. An IPv4-mapped IPv6 address is
-/// checked as its IPv4 address.
+/// Whether `ip` is anything but a global unicast address. This is an allow rule:
+///
+/// - IPv4: every address outside the special-purpose, multicast, and reserved blocks
+///   ([`SPECIAL_IPV4`]);
+/// - IPv6: `2000::/3` outside its special-purpose blocks ([`SPECIAL_IPV6`]).
+///
+/// An IPv4-mapped (`::ffff:0:0/96`), IPv4-compatible (`::/96`), or NAT64 (`64:ff9b::/96`)
+/// address is checked as the IPv4 address it carries.
 pub fn is_non_public_ip(ip: std::net::IpAddr) -> bool {
-    use std::net::IpAddr;
+    use std::net::{IpAddr, Ipv4Addr};
     match ip {
-        IpAddr::V4(v4) => {
-            let o = v4.octets();
-            v4.is_loopback()
-                || v4.is_private()
-                || v4.is_link_local()
-                || v4.is_unspecified()
-                || v4.is_multicast()
-                || v4.is_broadcast()
-                || o[0] == 0
-                || (o[0] == 100 && (o[1] & 0xc0) == 64)
-        }
+        IpAddr::V4(v4) => SPECIAL_IPV4
+            .iter()
+            .any(|&(block, prefix)| (v4.to_bits() ^ block.to_bits()) >> (32 - prefix) == 0),
         IpAddr::V6(v6) => {
-            if let Some(v4) = v6.to_ipv4_mapped() {
+            if let [0, 0, 0, 0, 0, 0 | 0xffff, high, low] | [0x64, 0xff9b, 0, 0, 0, 0, high, low] =
+                v6.segments()
+            {
+                let v4 = Ipv4Addr::from_bits(u32::from(high) << 16 | u32::from(low));
                 return is_non_public_ip(IpAddr::V4(v4));
             }
-            let first = v6.segments()[0];
-            v6.is_loopback()
-                || v6.is_unspecified()
-                || v6.is_multicast()
-                || (first & 0xfe00) == 0xfc00
-                || (first & 0xffc0) == 0xfe80
+            let bits = v6.to_bits();
+            v6.segments()[0] & 0xe000 != 0x2000
+                || SPECIAL_IPV6
+                    .iter()
+                    .any(|&(block, prefix)| (bits ^ block.to_bits()) >> (128 - prefix) == 0)
         }
     }
 }
+
+/// The IPv4 blocks that are not global unicast, or are reserved for a special purpose (IANA
+/// special-purpose address registry).
+const SPECIAL_IPV4: &[(std::net::Ipv4Addr, u32)] = {
+    use std::net::Ipv4Addr;
+    &[
+        (Ipv4Addr::new(0, 0, 0, 0), 8),       // "this network"
+        (Ipv4Addr::new(10, 0, 0, 0), 8),      // private
+        (Ipv4Addr::new(100, 64, 0, 0), 10),   // shared (carrier-grade NAT)
+        (Ipv4Addr::new(127, 0, 0, 0), 8),     // loopback
+        (Ipv4Addr::new(169, 254, 0, 0), 16),  // link-local
+        (Ipv4Addr::new(172, 16, 0, 0), 12),   // private
+        (Ipv4Addr::new(192, 0, 0, 0), 24),    // IETF protocol assignments
+        (Ipv4Addr::new(192, 0, 2, 0), 24),    // documentation
+        (Ipv4Addr::new(192, 31, 196, 0), 24), // AS112
+        (Ipv4Addr::new(192, 88, 99, 0), 24),  // 6to4 relay anycast
+        (Ipv4Addr::new(192, 168, 0, 0), 16),  // private
+        (Ipv4Addr::new(192, 175, 48, 0), 24), // AS112
+        (Ipv4Addr::new(198, 18, 0, 0), 15),   // benchmarking
+        (Ipv4Addr::new(198, 51, 100, 0), 24), // documentation
+        (Ipv4Addr::new(203, 0, 113, 0), 24),  // documentation
+        (Ipv4Addr::new(224, 0, 0, 0), 4),     // multicast
+        (Ipv4Addr::new(240, 0, 0, 0), 4),     // reserved and broadcast
+    ]
+};
+
+/// The special-purpose blocks inside `2000::/3`.
+const SPECIAL_IPV6: &[(std::net::Ipv6Addr, u32)] = {
+    use std::net::Ipv6Addr;
+    &[
+        // IETF protocol assignments: Teredo, benchmarking, ORCHID.
+        (Ipv6Addr::new(0x2001, 0, 0, 0, 0, 0, 0, 0), 23),
+        (Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 0), 32), // documentation
+        (Ipv6Addr::new(0x2002, 0, 0, 0, 0, 0, 0, 0), 16),     // 6to4
+        (Ipv6Addr::new(0x3fff, 0, 0, 0, 0, 0, 0, 0), 20),     // documentation
+    ]
+};
 
 #[derive(Clone, Copy)]
 enum AddressPolicy {
@@ -510,6 +546,167 @@ mod tests {
             AddressPolicy::Public.filter_answers([private, public, loopback, mapped]),
             [public, mapped]
         );
+    }
+
+    /// One address or more of every range an organization's endpoint must never reach.
+    const NOT_GLOBAL_UNICAST: &[&str] = &[
+        "0.0.0.1",
+        "10.0.0.1",
+        "100.64.0.1",
+        "127.0.0.1",
+        "169.254.169.254",
+        "172.16.0.1",
+        "192.0.0.8",
+        "192.0.2.1",
+        "192.31.196.1",
+        "192.88.99.1",
+        "192.168.1.1",
+        "192.175.48.1",
+        "198.18.0.1",
+        "198.19.255.254",
+        "198.51.100.1",
+        "203.0.113.1",
+        "224.0.0.1",
+        "240.0.0.1",
+        "255.255.255.255",
+        // IPv4-compatible.
+        "::",
+        "::1",
+        "::10.0.0.1",
+        "::127.0.0.1",
+        // IPv4-mapped.
+        "::ffff:10.0.0.1",
+        "::ffff:198.18.0.1",
+        // NAT64, well-known and local-use.
+        "64:ff9b::10.0.0.1",
+        "64:ff9b::169.254.169.254",
+        "64:ff9b::240.0.0.1",
+        "64:ff9b:1::8.8.8.8",
+        // IPv4-translated, discard, and segment routing.
+        "::ffff:0:8.8.8.8",
+        "100::1",
+        "5f00::1",
+        // Special-purpose blocks inside 2000::/3.
+        "2001::1",
+        "2001:2::1",
+        "2001:1ff:ffff::1",
+        "2001:db8::1",
+        "2002:a00:1::1",
+        "3fff::1",
+        "3fff:fff:ffff::1",
+        // Unique-local, link-local, site-local, multicast, and unassigned.
+        "fc00::1",
+        "fe80::1",
+        "fec0::1",
+        "feff::1",
+        "ff02::1",
+        "4000::1",
+    ];
+
+    const GLOBAL_UNICAST: &[&str] = &[
+        "8.8.8.8",
+        "93.184.216.34",
+        "100.128.0.1",
+        "198.17.255.255",
+        "198.20.0.1",
+        "223.255.255.254",
+        "::8.8.8.8",
+        "::ffff:8.8.8.8",
+        "64:ff9b::8.8.8.8",
+        "2001:200::1",
+        "2001:4860:4860::8888",
+        "2606:2800:220:1:248:1893:25c8:1946",
+        "3fff:1000::1",
+    ];
+
+    fn stored_https(ip: std::net::IpAddr) -> String {
+        format!("https://{}/v1", std::net::SocketAddr::new(ip, 443))
+    }
+
+    #[test]
+    fn a_stored_literal_outside_global_unicast_selects_no_client() {
+        let http = ProviderHttp::direct(Arc::new(crate::ai::SystemClock))
+            .unwrap()
+            .deny_private_endpoints()
+            .unwrap();
+        for value in NOT_GLOBAL_UNICAST {
+            let url = stored_https(value.parse().unwrap());
+            assert!(
+                matches!(
+                    http.client_for(&url, true),
+                    Err(LlmError::ProviderUnavailable)
+                ),
+                "{value}"
+            );
+        }
+        for value in GLOBAL_UNICAST {
+            let url = stored_https(value.parse().unwrap());
+            assert!(http.client_for(&url, true).is_ok(), "{value}");
+        }
+    }
+
+    #[test]
+    fn public_dns_answers_keep_global_unicast_only() {
+        let answer = |value: &&str| std::net::SocketAddr::new(value.parse().unwrap(), 443);
+        for value in NOT_GLOBAL_UNICAST {
+            assert!(
+                AddressPolicy::Public
+                    .filter_answers([answer(value)])
+                    .is_empty(),
+                "{value}"
+            );
+        }
+        let public: Vec<_> = GLOBAL_UNICAST.iter().map(answer).collect();
+        assert_eq!(AddressPolicy::Public.filter_answers(public.clone()), public);
+    }
+
+    #[test]
+    fn a_stored_default_provider_origin_is_refused_before_any_connection() {
+        // Ollama's documented endpoint: stored by an organization, it is a stored endpoint
+        // like any other. Nothing here depends on whether its port is in use.
+        let http = ProviderHttp::direct(Arc::new(crate::ai::SystemClock))
+            .unwrap()
+            .deny_private_endpoints()
+            .unwrap();
+        let url = "http://localhost:11434";
+        assert!(matches!(
+            http.client_for(url, true),
+            Err(LlmError::ProviderUnavailable)
+        ));
+        assert!(http.client_for(url, false).is_ok());
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn an_embedded_ipv4_address_is_checked_as_ipv4(
+            v4 in proptest::prelude::any::<std::net::Ipv4Addr>(),
+        ) {
+            let [a, b, c, d] = v4.octets();
+            let high = u16::from_be_bytes([a, b]);
+            let low = u16::from_be_bytes([c, d]);
+            let expected = is_non_public_ip(v4.into());
+            for embedded in [
+                v4.to_ipv6_mapped(),
+                std::net::Ipv6Addr::new(0, 0, 0, 0, 0, 0, high, low),
+                std::net::Ipv6Addr::new(0x64, 0xff9b, 0, 0, 0, 0, high, low),
+            ] {
+                proptest::prop_assert_eq!(is_non_public_ip(embedded.into()), expected);
+            }
+        }
+
+        #[test]
+        fn ipv6_outside_the_global_unicast_block_needs_an_embedded_ipv4_form(
+            segments in proptest::prelude::any::<[u16; 8]>(),
+        ) {
+            let ip = std::net::Ipv6Addr::from(segments);
+            let embedded = matches!(
+                segments,
+                [0, 0, 0, 0, 0, 0 | 0xffff, _, _] | [0x64, 0xff9b, 0, 0, 0, 0, _, _]
+            );
+            if segments[0] & 0xe000 != 0x2000 && !embedded {
+                proptest::prop_assert!(is_non_public_ip(ip.into()));
+            }
+        }
     }
 
     #[test]
