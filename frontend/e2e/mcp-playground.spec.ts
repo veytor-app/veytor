@@ -34,7 +34,7 @@ async function redactCreatedKeys(page: Page): Promise<void> {
 
 /** The API URLs this journey makes the page call. */
 function apiRequests(app: AppDriver): string[] {
-  return app.monitor.apiRequests().filter((url) => /\/(v1\/me\/mcp-keys|mcp)(\/[0-9a-f-]{36})?$/.test(url));
+  return app.monitor.apiRequests().filter((url) => /\/(v1\/me\/mcp-keys|v1\/me\/gate-proposals|mcp)(\/[0-9a-f-]{36})?$/.test(url));
 }
 
 async function runTool(app: AppDriver, confirm: boolean): Promise<void> {
