@@ -319,7 +319,11 @@ async fn measure_ranking(
     }
     if options.only.is_none() {
         let mut workers = ApiProcess::start(settings, Duration::from_secs(300))?;
-        match match_ranking::fan_out_finished(&mut connection, dataset.job).await {
+        let saved = match match_ranking::fresh_save(&dataset, &base, key.expose()).await {
+            Ok(()) => match_ranking::fan_out_finished(&mut connection, dataset.job).await,
+            Err(failure) => Err(failure),
+        };
+        match saved {
             Ok(took) => eprintln!("fan-out finished after {:.1} s", took.as_secs_f64()),
             Err(failure) => failures.push(failure),
         }

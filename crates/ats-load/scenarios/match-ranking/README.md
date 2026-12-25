@@ -33,7 +33,7 @@ For each pass other than the paced one the report gives the CPU of each process 
 backends spent running and waiting (`pg_stat_activity`, looked at every 20 ms), and the time of
 each statement. 
 
-After the phases, the API runs once more until the fan-out of the last save has paged all 120,000
+After the phases, the API runs once more, takes one new save, and runs until the fan-out of the last save has paged all 120,000
 applications (240 batches of at most 500). The run fails when that takes more than 10 minutes.
 
 ## Run

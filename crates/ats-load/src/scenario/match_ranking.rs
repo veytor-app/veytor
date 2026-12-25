@@ -188,6 +188,27 @@ pub const OPERATIONS: [OperationSpec; 8] = [
     },
 ];
 
+/// Saves weights that no session of [`drive`] sends, so the settings take a new version and the
+/// save starts a fan-out of its own. [`drop_tasks`] deleted the ones of the saves before it.
+pub async fn fresh_save(dataset: &Dataset, base_url: &str, key: &str) -> Result<(), String> {
+    let (path, _) = dataset.request("match_settings_save", 0);
+    let response = reqwest::Client::builder()
+        .timeout(REQUEST_TIMEOUT)
+        .build()
+        .map_err(|error| format!("cannot build the HTTP client: {error}"))?
+        .put(format!("{base_url}{path}"))
+        .header("content-type", "application/json")
+        .body(r#"{"weights":{"overall_skill":50,"recent_skill":50,"seniority":0},"recency_window_months":36,"seniority_level":null}"#)
+        .bearer_auth(key)
+        .send()
+        .await
+        .map_err(|error| format!("the last save: {error}"))?;
+    match response.status() {
+        status if status.is_success() => Ok(()),
+        status => Err(format!("the last save: status {status}")),
+    }
+}
+
 /// The time the fan-out of the last save may take before the run fails.
 const FAN_OUT_LIMIT: Duration = Duration::from_secs(600);
 
