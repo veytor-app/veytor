@@ -13,6 +13,8 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+use crate::probe::Statements;
+
 /// One logged request: no path value, no query, no body.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RequestLine {
@@ -67,6 +69,14 @@ fn parse_statement_line(line: &str) -> Option<StatementTime> {
     })
 }
 
+/// Parses a `sqlx::query` debug line: the statement's first words and its time in seconds.
+fn parse_query_line(line: &str) -> Option<(&str, f64)> {
+    let (_, fields) = line.split_once(" sqlx::query: ")?;
+    let summary = fields.split_once("summary=\"")?.1.split_once('"')?.0;
+    let secs = fields.rsplit_once("elapsed_secs=")?.1;
+    Some((summary, secs.split_whitespace().next()?.parse().ok()?))
+}
+
 /// Reads the API's log to its end: a request line into `requests`, the slowest statement line into
 /// `slowest`, every other line into `log`.
 fn drain(
@@ -74,6 +84,7 @@ fn drain(
     requests: &Mutex<Vec<RequestLine>>,
     commits: &Mutex<Vec<u64>>,
     slowest: &Mutex<Option<StatementTime>>,
+    statements: &Mutex<Statements>,
     serving: &Sender<()>,
     mut log: Option<impl Write>,
 ) {
@@ -87,6 +98,13 @@ fn drain(
         }
         if let Some(request) = parse_request_line(&line) {
             requests.lock().expect("the log sink").push(request);
+            continue;
+        }
+        if let Some((summary, secs)) = parse_query_line(&line) {
+            let mut statements = statements.lock().expect("the statements");
+            let (runs, total) = statements.entry(summary.to_owned()).or_default();
+            *runs += 1;
+            *total += secs;
             continue;
         }
         if let Some(statement) = parse_statement_line(&line) {
@@ -127,9 +145,11 @@ pub struct ApiProcess {
     pub slowest_statement: Arc<Mutex<Option<StatementTime>>>,
     requests: Arc<Mutex<Vec<RequestLine>>>,
     reader: Option<JoinHandle<()>>,
+    pub statements: Arc<Mutex<Statements>>,
 }
 
 /// How the API is started.
+#[derive(Clone, Copy)]
 pub struct ApiSettings<'a> {
     pub binary: &'a str,
     pub database_url: &'a str,
@@ -192,9 +212,19 @@ impl ApiProcess {
         let timestamps = Arc::clone(&commits);
         let slowest_statement = Arc::new(Mutex::new(None));
         let slowest = Arc::clone(&slowest_statement);
+        let statements = Arc::new(Mutex::new(Statements::new()));
+        let queries = Arc::clone(&statements);
         let reader = std::thread::spawn(move || {
             let source = BufReader::new(stderr);
-            drain(source, &sink, &timestamps, &slowest, &serving_tx, log);
+            drain(
+                source,
+                &sink,
+                &timestamps,
+                &slowest,
+                &queries,
+                &serving_tx,
+                log,
+            );
         });
         let mut api = Self {
             child,
@@ -202,6 +232,7 @@ impl ApiProcess {
             slowest_statement,
             requests,
             reader: Some(reader),
+            statements,
         };
         match wait_for_serving(&serving_rx, ready_within) {
             Ok(()) => Ok(api),
@@ -274,6 +305,7 @@ WARN ats_api::analytics: the statement timed out\n";
             &requests,
             &Mutex::new(Vec::new()),
             &Mutex::new(None),
+            &Mutex::new(Statements::new()),
             &serving,
             Some(&mut log),
         );
@@ -298,6 +330,7 @@ DEBUG analytics_statement: ran widget=\"funnel\" elapsed_us=900\n";
             &requests,
             &Mutex::new(Vec::new()),
             &slowest,
+            &Mutex::new(Statements::new()),
             &serving,
             Some(&mut log),
         );
@@ -309,6 +342,13 @@ DEBUG analytics_statement: ran widget=\"funnel\" elapsed_us=900\n";
             })
         );
         assert!(log.is_empty());
+    }
+
+    #[test]
+    fn a_query_line_yields_its_summary_and_time() {
+        let line = r#"2026 DEBUG sqlx::query: summary="SELECT a, b FROM …" db.statement="\n\nSELECT a, b FROM t\n" rows_affected=0 rows_returned=1 elapsed=1.5ms elapsed_secs=0.0015"#;
+        assert_eq!(parse_query_line(line), Some(("SELECT a, b FROM …", 0.0015)));
+        assert_eq!(parse_query_line("2026 INFO x: serving"), None);
     }
 
     #[test]
