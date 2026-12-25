@@ -68,6 +68,8 @@ Everything in §4 of the shared core spec, the multi-tenant spec, the consent an
   | `reevaluate_job_fit` (§7.6) | none: it reads and enqueues |
 
   The settings save takes `FOR NO KEY UPDATE`, not `FOR UPDATE`, for the reason ADR 0008 §1 gives for stage writes: it conflicts with the evaluation's `FOR SHARE`, so a save and a commit serialize, and it does not make moves wait on the foreign-key `FOR KEY SHARE`. A criteria change is the job workflow of ADR 0005 §1 (`FOR UPDATE`, nothing else).
+
+  In front of the job row stands the job gate of ADR 0005 §1: the settings save, the stage writes and the job workflow take it exclusive, and the commits of an evaluation or an explanation, the fan-out batches and the recovery of a re-score take it shared. A save therefore waits only for the background transactions that already run, not for those that start after it.
 - **No scorecard content.** No step of this epic reads scorecard content: the score and the explanation read only the scoring parse, the job's criteria, and the match settings. The source test of ADR 0008 §4 therefore holds for this epic with no exemption, and no operation of this epic reaches `VisibleSubmission` or `ExportedSubmission`. No operation of this epic returns a body that is not JSON (the resume file is read through ATS-005's signed URL).
 - **Typed IDs.** `ResumeParseId`, `FitEvaluationId`, `FitExplanationId`, and `InboundEmailReceiptId` are distinct newtypes over UUID.
 - **Business-unit-owned.** Every table of this epic belongs to one business unit and every route is under `/v1/business-units/{business_unit_id}/…` (`…` below), except the portal route (§7.10). Repository functions take `(&mut TenantTx, BusinessUnitId, …)` and filter on both columns (REL-01).
