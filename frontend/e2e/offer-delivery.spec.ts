@@ -135,6 +135,7 @@ test("the drawer names a changed contact, a busy server and a link that cannot b
       app.t("offers.delivery.contactChanged"),
     );
     await settled(page);
+    await page.getByTestId("offer-delivery-contact-changed").scrollIntoViewIfNeeded();
     await page.screenshot({ path: testInfo.outputPath("delivery-contact-changed.png") });
   });
 
