@@ -138,19 +138,26 @@ async fn batch(jobs: &FitJobs, input: &RescoreJobInput) -> Result<bool, Retry> {
             .map(|subject| subject.application)
             .collect()
     };
-    for application in cohort {
-        let child = EvaluateFitInput {
-            organization_id: input.organization_id,
-            business_unit_id: input.business_unit_id,
-            application_id: application,
-        };
-        let key = child_key(application, input);
-        if settings_run {
+    let child = |application| EvaluateFitInput {
+        organization_id: input.organization_id,
+        business_unit_id: input.business_unit_id,
+        application_id: application,
+    };
+    if settings_run {
+        let children: Vec<_> = cohort
+            .into_iter()
+            .map(|application| (child(application), child_key(application, input)))
+            .collect();
+        if !children.is_empty() {
             jobs.queue
-                .rescore_application(tx.conn(), &child, &key)
+                .rescore_applications(tx.conn(), &children)
                 .await?;
-        } else {
-            jobs.queue.evaluate_fit(tx.conn(), &child).await?;
+        }
+    } else {
+        for application in cohort {
+            jobs.queue
+                .evaluate_fit(tx.conn(), &child(application))
+                .await?;
         }
     }
     let done = i64::try_from(page.len()).unwrap_or(BATCH) < BATCH;

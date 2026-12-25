@@ -231,18 +231,19 @@ impl ResumeQueue for RecordingResumeQueue {
         })
     }
 
-    fn rescore_application<'a>(
+    fn rescore_applications<'a>(
         &'a self,
         _connection: &'a mut PgConnection,
-        input: &'a EvaluateFitInput,
-        _key: &'a str,
+        children: &'a [(EvaluateFitInput, String)],
     ) -> Enqueued<'a> {
         Box::pin(async move {
-            self.spend()?;
-            self.rescored_applications
-                .lock()
-                .expect("the re-scores")
-                .push(*input);
+            for (input, _) in children {
+                self.spend()?;
+                self.rescored_applications
+                    .lock()
+                    .expect("the re-scores")
+                    .push(*input);
+            }
             Ok(())
         })
     }

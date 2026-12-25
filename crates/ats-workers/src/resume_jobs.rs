@@ -448,15 +448,14 @@ impl ResumeQueue for ResumeQueues {
         })
     }
 
-    fn rescore_application<'a>(
+    fn rescore_applications<'a>(
         &'a self,
         connection: &'a mut PgConnection,
-        input: &'a EvaluateFitInput,
-        key: &'a str,
+        children: &'a [(EvaluateFitInput, String)],
     ) -> Enqueued<'a> {
         Box::pin(async move {
             self.rescore_application
-                .enqueue_if_absent_using(connection, input, key)
+                .enqueue_if_absent_multi_using(connection, children)
                 .await
                 .map_err(queue_error)?;
             Ok(())

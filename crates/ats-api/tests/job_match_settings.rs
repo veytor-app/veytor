@@ -693,6 +693,66 @@ async fn a_fan_out_goes_on_after_its_last_batch_and_stops_for_a_newer_save() {
     assert_eq!(f.number(untouched).await, 1);
 }
 
+/// A batch holds the job gate, so its children go in with one statement, and a child whose key
+/// is live is skipped without stopping the others.
+#[tokio::test]
+async fn a_batch_of_children_is_one_insert_that_skips_the_live_keys() {
+    let mut f = Scored::new().await;
+    copy_evaluated(&f.app.pool, 498).await;
+    f.jobs.queue = Arc::new(
+        ats_workers::resume_jobs::ResumeQueues::build(f.app.pool.clone())
+            .await
+            .expect("the queues"),
+    );
+    f.call(
+        "PUT",
+        "match-settings",
+        Some(settings(50, 50, 0, Value::Null)),
+    )
+    .await;
+    let task = f.rescores().await[0];
+    execute(
+        &f.app.pool,
+        &format!(
+            "INSERT INTO underway.task (id, task_queue_name, input, timeout, heartbeat, ttl,
+                 delay, retry_policy, concurrency_key, priority)
+             SELECT gen_random_uuid(), 'fit.rescore_application', input, timeout, heartbeat,
+                    ttl, delay, retry_policy, (SELECT min(id::text) FROM applications)
+                    || ':{}:0', priority
+             FROM underway.task WHERE task_queue_name = 'fit.rescore_job'",
+            task.match_settings_version
+        ),
+    )
+    .await;
+    sqlx::raw_sql(
+        "CREATE TABLE task_inserts (rows bigint NOT NULL);
+         CREATE FUNCTION count_task_insert() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN INSERT INTO task_inserts SELECT count(*) FROM added; RETURN NULL; END $$;
+         CREATE TRIGGER count_task_insert AFTER INSERT ON underway.task
+         REFERENCING NEW TABLE AS added
+         FOR EACH STATEMENT EXECUTE FUNCTION count_task_insert();",
+    )
+    .execute(&f.app.pool)
+    .await
+    .unwrap();
+
+    enqueue_fanout(&f.jobs, task).await.expect("the fan-out");
+
+    assert_eq!(f.number("SELECT count(*) FROM task_inserts").await, 1);
+    assert_eq!(
+        f.number("SELECT sum(rows)::bigint FROM task_inserts").await,
+        499
+    );
+    let children = "SELECT count(DISTINCT concurrency_key) FROM underway.task
+        WHERE task_queue_name = 'fit.rescore_application'";
+    assert_eq!(f.number(children).await, 500);
+    let runs = "SELECT count(DISTINCT input->>'job_id') FROM underway.task
+        WHERE task_queue_name = 'fit.rescore_application'
+          AND concurrency_key <> (SELECT min(id::text) FROM applications) || ':' ||
+              (SELECT match_settings_version FROM jobs LIMIT 1) || ':0'";
+    assert_eq!(f.number(runs).await, 499);
+}
+
 /// A saved job whose fan-out ran and whose children were all lost.
 async fn lost_children() -> Scored {
     let f = Scored::new().await;
