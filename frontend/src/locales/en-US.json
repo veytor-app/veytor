@@ -3563,7 +3563,9 @@
     "revised": "This offer has a new revision. Close this window and read it before you continue.",
     "approveRevised": {
       "message": "This offer changed while it was open. It is now revision {{revision}}. Read the terms above before you approve.",
-      "acknowledge": "I have read revision {{revision}}"
+      "acknowledge": "I have read revision {{revision}}",
+      "otherOfferMessage": "This is not the offer you were reading: another one has taken its place. Read the terms above before you approve.",
+      "otherOfferAcknowledge": "I have read this offer"
     },
     "days_one": "{{count}} day",
     "days_other": "{{count}} days",

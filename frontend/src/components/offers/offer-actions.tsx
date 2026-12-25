@@ -37,6 +37,9 @@ const TERM_LABELS = {
   additional_terms: "offers.fields.additional_terms",
 } as const satisfies Record<Term, string>;
 
+/** The terms a user has read, which are the only ones Approve may send. */
+export type ReadTerms = { offer: string; revision: number };
+
 /** The actions an offer's status allows this user (spec S5 item 3); the API enforces each. */
 export function OfferActions({
   unit,
@@ -44,6 +47,8 @@ export function OfferActions({
   offer,
   replaced,
   hold,
+  read,
+  acknowledge,
 }: {
   unit: string;
   job: string;
@@ -51,6 +56,8 @@ export function OfferActions({
   /** Another offer is the current one now: what is open stays, and can change nothing. */
   replaced: boolean;
   hold: (offer: string | undefined) => void;
+  read: ReadTerms | undefined;
+  acknowledge: () => void;
 }) {
   const { t, i18n } = useTranslation();
   const me = useMe();
@@ -60,9 +67,8 @@ export function OfferActions({
   // The revision the confirm dialog was opened on: the one its user has read.
   const [openedOn, setOpenedOn] = useState(offer.revision);
   const revised = confirm !== undefined && offer.revision !== openedOn;
-  // The revision Approve would send: the one that was on screen first, or the one acknowledged since.
-  const [seen, setSeen] = useState(offer.revision);
-  const unread = offer.revision !== seen;
+  const otherOffer = read !== undefined && read.offer !== offer.id;
+  const unread = otherOffer || (read !== undefined && read.revision !== offer.revision);
   const [editing, setEditing] = useState(false);
   const [link, setLink] = useState<string>();
   const shareButton = useRef<HTMLButtonElement>(null);
@@ -155,10 +161,14 @@ export function OfferActions({
       {canApprove && !changed && offer.recipient.tag && unread ? (
         <div className="bg-card space-y-2 rounded-md border p-3 text-sm">
           <p role="alert" data-testid="offer-approve-revised" className="text-destructive font-medium">
-            {t("offers.approveRevised.message", { revision: offer.revision })}
+            {otherOffer
+              ? t("offers.approveRevised.otherOfferMessage")
+              : t("offers.approveRevised.message", { revision: offer.revision })}
           </p>
-          <Button variant="outline" data-testid="offer-approve-acknowledge" onClick={() => setSeen(offer.revision)}>
-            {t("offers.approveRevised.acknowledge", { revision: offer.revision })}
+          <Button variant="outline" data-testid="offer-approve-acknowledge" onClick={acknowledge}>
+            {otherOffer
+              ? t("offers.approveRevised.otherOfferAcknowledge")
+              : t("offers.approveRevised.acknowledge", { revision: offer.revision })}
           </Button>
         </div>
       ) : null}

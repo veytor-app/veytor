@@ -74,8 +74,14 @@ async function openDrawer(page: Page, status: Offer["status"]) {
     failures: 0,
   };
   // What the API answers for the offers now, and whether each read of them was marked as background.
-  // A `replacement` is the draft a colleague created after withdrawing the first offer.
-  const server = { status, revision: 1, replacement: false, offerReads: [] as boolean[] };
+  // A `replacement` is the offer a colleague created after withdrawing the first one.
+  const server = {
+    status,
+    revision: 1,
+    replacement: false,
+    replacementStatus: "draft" as Offer["status"],
+    offerReads: [] as boolean[],
+  };
   const me: Schema["Me"] = {
     business_units: [
       {
@@ -136,7 +142,14 @@ async function openDrawer(page: Page, status: Offer["status"]) {
       : route.fulfill({
           json: {
             items: server.replacement
-              ? [{ ...offer("draft"), id: replacementId }, offer("withdrawn")]
+              ? [
+                  {
+                    ...offer(server.replacementStatus),
+                    id: replacementId,
+                    approvers: [{ user_id: user, display_name: "Example Recruiter", decision: "pending" }],
+                  },
+                  offer("withdrawn"),
+                ]
               : [
                   {
                     ...offer(server.status),
@@ -370,6 +383,31 @@ test("Approve waits for each new revision to be acknowledged", async ({ page }, 
   expect(sent).toEqual([]);
   await approve.click();
   await expect.poll(() => sent).toEqual([{ revision: 3, recipient_tag: "synthetic-tag" }]);
+});
+
+test("Approve waits when another offer has taken the place of the one read", async ({ page }) => {
+  const drawer = await openDrawer(page, "pending_approver");
+  const sent: unknown[] = [];
+  await page.route(`**/offers/${replacementId}/approve`, (route) => {
+    sent.push(route.request().postDataJSON());
+    return route.fulfill({ json: offer("pending_approver") });
+  });
+  // A colleague withdraws the offer, then creates and submits another, all between two reads.
+  drawer.server.replacementStatus = "pending_approver";
+  drawer.server.replacement = true;
+  await drawer.poll("current");
+
+  await expect(page.getByTestId("offer-summary")).toHaveAttribute("data-offer", replacementId);
+  await expect(page.getByTestId("offer-approve-revised")).toHaveText(
+    translate(drawer.locale, "offers.approveRevised.otherOfferMessage"),
+  );
+  const approve = page.getByTestId("offer-approve");
+  await expect(approve).toBeDisabled();
+  await page.getByTestId("offer-approve-acknowledge").click();
+  await expect(approve).toBeEnabled();
+  expect(sent).toEqual([]);
+  await approve.click();
+  await expect.poll(() => sent).toEqual([{ revision: 1, recipient_tag: "synthetic-tag" }]);
 });
 
 test("an offer withdrawn and then replaced keeps a typed rejection and cannot send it", async ({ page }) => {
