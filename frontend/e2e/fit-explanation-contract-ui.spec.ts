@@ -357,13 +357,17 @@ for (const status of [403, 404, 500]) {
       );
       await refocus(page);
 
+      // The assertions on the explanation wait for the error first, and then only briefly: a later
+      // board poll resets the fit, which would take the old answer off the screen by itself.
+      const soon = { timeout: 1_000 };
+      const error = status === 403 ? "forbidden-page" : "application-fit-error";
+      await expect(page.getByTestId(error)).toBeAttached({ timeout: 15_000 });
       if (status === 500) {
-        await expect(page.getByTestId("application-fit-error")).toBeAttached({ timeout: 15_000 });
-        await expect(page.getByTestId("fit-explanation")).toBeHidden();
+        await expect(page.getByTestId("fit-explanation")).toBeHidden(soon);
         await expectCited(page, first);
       } else {
-        await expect(page.getByTestId("fit-explanation")).toHaveCount(0, { timeout: 15_000 });
-        await expect(page.getByTestId("resume-viewer")).toHaveCount(0);
+        await expect(page.getByTestId("fit-explanation")).toHaveCount(0, soon);
+        await expect(page.getByTestId("resume-viewer")).toHaveCount(0, soon);
       }
     },
   );
