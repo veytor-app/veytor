@@ -82,8 +82,11 @@ async fn link_issuance_gives_up_on_a_locked_candidate_and_keeps_the_connection()
     )
     .await
     .expect("lock the candidate for writing");
-    let writer_pid = testing::backend_pid(&mut writer).await;
 
+    // On one connection the lock wait lasts 1 ms, too short to watch in the database: the log
+    // of the background work says that it reached the locked candidate.
+    let logs = common::CapturedLogs::default();
+    let guard = logs.install();
     let body = json!({ "organization_slug": "acme", "email": email });
     tokio::time::timeout(Duration::from_secs(30), async {
         let response = common::send(
@@ -93,7 +96,6 @@ async fn link_issuance_gives_up_on_a_locked_candidate_and_keeps_the_connection()
         .await;
         // The public answer is the uniform one; the work goes on in the background.
         assert_eq!(response.status, 202, "{}", response.text);
-        testing::until_someone_waits_on(&app.pool, writer_pid).await;
         // The candidate stays locked: issuance gives up at its own bound.
         app.background.idle().await;
         // The only connection is back in the pool.
@@ -102,6 +104,9 @@ async fn link_issuance_gives_up_on_a_locked_candidate_and_keeps_the_connection()
     })
     .await
     .expect("issuance does not keep its connection past the lock bound");
+    drop(guard);
+    let logs = logs.contents();
+    assert!(logs.contains("a lock was not granted in time"), "{logs}");
     assert_eq!(sender.sent().len(), sent_before, "no email was sent");
     assert_eq!(
         rows_of(&app, "portal_links", &id).await,
