@@ -1,8 +1,12 @@
 use std::{result::Result as StdResult, str::FromStr, sync::Arc, time::Duration as StdDuration};
 
-use jiff::{tz::TimeZone, Zoned};
+use jiff::{tz::TimeZone, SignedDuration, Timestamp, Zoned};
 use jiff_cron::{Schedule, ScheduleIterator};
-use sqlx::postgres::{PgAdvisoryLock, PgListener};
+use sqlx::{
+    pool::PoolConnection,
+    postgres::{PgAdvisoryLock, PgListener},
+    Postgres,
+};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 use tracing::instrument;
@@ -27,6 +31,21 @@ pub enum Error {
 
     #[error(transparent)]
     Cron(#[from] jiff_cron::error::Error),
+}
+
+/// The connection of the scheduler lock. While it holds the lock it is closed, not returned to
+/// the pool, so that a run that ends without a release, or is dropped during one, frees the lock.
+struct LockConnection {
+    conn: PoolConnection<Postgres>,
+    locked: bool,
+}
+
+impl Drop for LockConnection {
+    fn drop(&mut self) {
+        if self.locked {
+            self.conn.close_on_drop();
+        }
+    }
 }
 
 /// Scheduler for running task schedules.
@@ -258,11 +277,15 @@ impl<T: Task> Scheduler<T> {
     /// ```
     #[instrument(skip(self), fields(queue.name = self.queue.name), err)]
     pub async fn run(&self) -> Result {
-        let conn = self.queue.pool.acquire().await?;
-        let Some(guard) = try_acquire_advisory_lock(conn, &self.queue_lock).await? else {
+        let mut lock = LockConnection {
+            conn: self.queue.pool.acquire().await?,
+            locked: false,
+        };
+        let Some(guard) = try_acquire_advisory_lock(&mut lock.conn, &self.queue_lock).await? else {
             tracing::trace!("Scheduler could not acquire lock, exiting");
             return Ok(());
         };
+        lock.locked = true;
 
         let Some((zoned_schedule, input)) = self.queue.task_schedule(&self.queue.pool).await?
         else {
@@ -277,7 +300,13 @@ impl<T: Task> Scheduler<T> {
 
         // TODO: Handle updates to schedules?
 
-        for next in zoned_schedule.iter() {
+        // One instant for both, so that no tick falls between the catch-up and the loop.
+        let started = Zoned::now().with_time_zone(zoned_schedule.timezone.clone());
+        if self.missed_tick(&zoned_schedule, &started).await? {
+            self.process_next_schedule(&input).await?;
+        }
+
+        for next in zoned_schedule.schedule.after(&started) {
             tracing::debug!(?next, "Waiting until next scheduled task enqueue");
 
             tokio::select! {
@@ -294,6 +323,7 @@ impl<T: Task> Scheduler<T> {
 
                 _ = self.shutdown_token.cancelled() => {
                     guard.release_now().await?;
+                    lock.locked = false;
                     break
                 }
 
@@ -304,6 +334,34 @@ impl<T: Task> Scheduler<T> {
         }
 
         Ok(())
+    }
+
+    /// Whether a tick fell after the queue's last enqueue and not after `now`. A queue that never
+    /// ran has missed nothing.
+    async fn missed_tick(&self, schedule: &ZonedSchedule, now: &Zoned) -> Result<bool> {
+        let (last, database_now): (Option<i64>, i64) = sqlx::query_as(
+            "select (extract(epoch from max(created_at)) * 1000000)::bigint,
+                    (extract(epoch from now()) * 1000000)::bigint
+             from underway.task where task_queue_name = $1",
+        )
+        .bind(&self.queue.name)
+        .fetch_one(&self.queue.pool)
+        .await?;
+        let Some(last) = last else {
+            return Ok(false);
+        };
+        // The database stamped the enqueue and the ticks follow this clock. Read after the
+        // query, the difference errs towards a later enqueue, never towards a second one.
+        let ahead = Timestamp::now().as_microsecond() - database_now;
+        let last = Timestamp::from_microsecond(last)?
+            .checked_add(SignedDuration::from_micros(ahead))?
+            .to_zoned(schedule.timezone.clone());
+
+        Ok(schedule
+            .schedule
+            .after(&last)
+            .next()
+            .is_some_and(|tick| tick <= *now))
     }
 
     #[instrument(skip_all, fields(task.id = tracing::field::Empty), err)]

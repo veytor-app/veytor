@@ -33,6 +33,8 @@ These annotations preserve the existing lifetime inference. The crate is exclude
 
 `src/worker.rs` listens for the shutdown and for task changes on one connection in `run_every` and tells them apart by channel. Upstream opens a listener for each, so every worker holds two idle connections, and 24 workers took the API process past PostgreSQL's usual `max_connections`. `crates/ats-workers/tests/shared_listener.rs` and `tests/connections.rs` cover it.
 
+`src/scheduler.rs` also enqueues once when a run starts, holds the lock and finds a tick after the queue's last enqueue: upstream computes ticks from the current time, so a tick between two runs was lost. It also closes the lock's connection, instead of returning it to the pool, when a run ends or is dropped while it holds the lock. `crates/ats-workers/tests/scheduler_catch_up.rs` and `supervision.rs` cover both.
+
 ## Why
 
 `runtime-tokio-rustls` turns on SQLx's `tls-rustls-ring`, which uses the bundled `webpki-roots` certificate store. Cargo features only add up, so our crates cannot turn it off. With both that store and our `tls-rustls-ring-native-roots` on, SQLx trusts the bundled store as well as the operating system's roots. Veytor trusts only the operating system's roots, so TLS must come only from the SQLx features in the root `Cargo.toml`. This change also keeps `webpki-roots` (`CDLA-Permissive-2.0`) out of the dependency tree.
