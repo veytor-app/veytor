@@ -9,7 +9,6 @@
 //! exclusive lock on one of those rows, so none can commit between a check and what it protects.
 //! The caller takes the candidate lock before it calls in here.
 
-use std::collections::HashSet;
 use std::time::Duration;
 
 use jiff::Timestamp;
@@ -92,8 +91,6 @@ pub struct Export {
     redelivery: bool,
     /// The last entry this document holds.
     high_water: i64,
-    /// Entries kept back for a previous address. The same ones on every page.
-    previous: HashSet<Uuid>,
     /// What the other sections left out.
     omitted: Vec<Value>,
     withheld: bool,
@@ -121,14 +118,14 @@ fn session_of(audience: &ExportAudience) -> Uuid {
     }
 }
 
-/// Locks and checks what the caller's authority rests on. The caller of this function already
-/// holds the candidate's row.
+/// Locks and checks what the caller's authority rests on, and returns the candidate. The caller of
+/// this function already holds the candidate's row.
 async fn hold_authority(
     tx: &mut TenantTx,
     reference: &CandidateRef,
     audience: &ExportAudience,
     context: &ExportContext<'_>,
-) -> Result<(), ExportError> {
+) -> Result<repo::candidates::Candidate, ExportError> {
     let candidate = repo::candidates::get(tx, reference.business_unit_id, reference.candidate_id)
         .await?
         .ok_or(PrivacyError::NotFound)?;
@@ -137,10 +134,11 @@ async fn hold_authority(
     }
     match audience {
         ExportAudience::Candidate(principal) => {
-            hold_portal(tx, reference, &candidate, principal, context).await
+            hold_portal(tx, reference, &candidate, principal, context).await?;
         }
-        ExportAudience::Staff(principal) => hold_staff(tx, principal, context).await,
+        ExportAudience::Staff(principal) => hold_staff(tx, principal, context).await?,
     }
+    Ok(candidate)
 }
 
 async fn hold_portal(
@@ -279,8 +277,6 @@ pub async fn begin(
     let withheld = head
         .get("offers_status")
         .is_some_and(|status| status == "partial");
-    let previous =
-        crate::resumes::privacy::previous_address_entries(tx, reference, &current).await?;
     let high_water = repo::export_requests::high_water(tx, unit, reference.candidate_id).await?;
     audit(
         tx,
@@ -299,7 +295,6 @@ pub async fn begin(
             request_id,
             redelivery,
             high_water,
-            previous,
             omitted,
             withheld,
         },
@@ -447,7 +442,7 @@ pub async fn page(
     context: &ExportContext<'_>,
 ) -> Result<Page, ExportError> {
     let reference = &export.reference;
-    hold_authority(tx, reference, audience, context).await?;
+    let candidate = hold_authority(tx, reference, audience, context).await?;
     let rows = repo::export_requests::page(
         tx,
         reference.business_unit_id,
@@ -457,6 +452,10 @@ pub async fn page(
         EXPORT_AI_PAGE_ROWS,
     )
     .await?;
+    let current = keys_of(tx, context, &candidate);
+    let ids: Vec<Uuid> = rows.iter().map(|(row, _)| row.id).collect();
+    let previous =
+        crate::resumes::privacy::previous_address_entries(tx, reference, &current, &ids).await?;
     let next_after = rows
         .last()
         .map(|(row, _)| row.chain_seq)
@@ -464,7 +463,7 @@ pub async fn page(
     let mut omitted = 0;
     let mut evaluations = Vec::with_capacity(rows.len());
     for (row, outcome) in rows {
-        if export.previous.contains(&row.id) {
+        if previous.contains(&row.id) {
             omitted += 1;
         } else {
             evaluations.push(evaluation(&row, outcome)?);

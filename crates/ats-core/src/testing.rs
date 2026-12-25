@@ -348,6 +348,9 @@ pub async fn export_document(
     Ok(document.into())
 }
 
+/// The export's read of the score entries under a previous address, for its plan.
+pub const SCORE_ENTRIES: &str = crate::resumes::privacy::SCORE_ENTRIES;
+
 /// The plan of `query`, run with the organization, the unit, the candidate and then `numbers` as
 /// its parameters, as JSON text.
 pub async fn explain_candidate_read(
