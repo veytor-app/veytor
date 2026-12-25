@@ -1,7 +1,6 @@
 //! Resume parsing and match scoring contracts (resume-parsing-matching-and-explainability spec
-//! §§7.1, 7.4–7.6). The operations listed in `ResumeMatchingContract` are published for clients
-//! before their handlers ship and are not served; the types of the served ones live here too,
-//! among them the fit detail and the manual evaluation, served by `routes::fit`.
+//! §§7.1, 7.4–7.6). Every operation is served by its route module; the public types they share
+//! live here.
 //! The fit explanation types are the final shape of §§7.7–7.9, attached to `GET …/fit` now and
 //! null until explanations are served.
 
@@ -9,7 +8,6 @@ use serde::{Deserialize, Serialize};
 use utoipa::{OpenApi, ToSchema};
 use uuid::Uuid;
 
-use crate::error::ProblemDetails;
 use crate::fast_apply_contract::CandidateDocumentItem;
 use crate::pipeline_contract::PipelineCandidate;
 
@@ -304,8 +302,9 @@ pub struct MatchSettings {
     pub weights: MatchWeightsBody,
     #[schema(minimum = 12, maximum = 60)]
     pub recency_window_months: u8,
-    /// Null leaves seniority out of the score.
-    #[serde(default)]
+    /// Null leaves seniority out of the score. The member is required, so that a write without
+    /// it does not clear the level.
+    #[serde(deserialize_with = "Option::deserialize")]
     #[schema(required = true)]
     pub seniority_level: Option<MatchSeniorityLevel>,
 }
@@ -492,87 +491,22 @@ pub struct JobRanking {
     pub not_scored_next_cursor: Option<String>,
 }
 
-#[utoipa::path(
-    get, path = "/v1/business-units/{business_unit_id}/jobs/{job_id}/match-settings", tag = "jobs",
-    operation_id = "getMatchSettings",
-    description = "Resume matching contract preview. Requires jobs.read.",
-    params(("business_unit_id" = String, Path, format = "uuid"), ("job_id" = String, Path, format = "uuid")),
-    responses(
-        (status = 200, description = "Success.", body = JobMatchSettings),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "Not found.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn get_match_settings() {}
-
-#[utoipa::path(
-    put, path = "/v1/business-units/{business_unit_id}/jobs/{job_id}/match-settings", tag = "jobs",
-    operation_id = "updateMatchSettings",
-    description = "Resume matching contract preview. Requires jobs.manage.",
-    params(("business_unit_id" = String, Path, format = "uuid"), ("job_id" = String, Path, format = "uuid")),
-    request_body = MatchSettings,
-    responses(
-        (status = 200, description = "Success.", body = JobMatchSettings),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "Not found.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Validation failed.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 503, description = "Retryable: service unavailable.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn update_match_settings() {}
-
-#[utoipa::path(
-    get, path = "/v1/business-units/{business_unit_id}/jobs/{job_id}/ranking", tag = "jobs",
-    operation_id = "getJobRanking",
-    description = "Resume matching contract preview. Requires applications.read.",
-    params(("business_unit_id" = String, Path, format = "uuid"), ("job_id" = String, Path, format = "uuid"), ("weights" = Option<String>, Query, description = "Preview weights `overall,recent,seniority`. Stores nothing."), ("stage_id" = Option<String>, Query, format = "uuid"), ("cursor" = Option<String>, Query), ("not_scored_cursor" = Option<String>, Query), ("limit" = Option<i32>, Query, minimum = 1, maximum = 100, description = "50 when absent.")),
-    responses(
-        (status = 200, description = "Success.", body = JobRanking),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "Not found.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Invalid preview weights.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn get_job_ranking() {}
-
 #[derive(OpenApi)]
-#[openapi(
-    paths(get_match_settings, update_match_settings, get_job_ranking,),
-    components(schemas(
-        CandidateDocumentItem,
-        ParsedProfile,
-        CandidateResumeSummary,
-        MatchSettings,
-        FitSummary,
-        FitEvaluation,
-        FitExplanation,
-        ExplanationItem,
-        Citation,
-        Distance,
-    ))
-)]
+#[openapi(components(schemas(
+    CandidateDocumentItem,
+    ParsedProfile,
+    CandidateResumeSummary,
+    MatchSettings,
+    FitSummary,
+    FitEvaluation,
+    FitExplanation,
+    ExplanationItem,
+    Citation,
+    Distance,
+)))]
 struct ResumeMatchingContract;
 
-/// Adds the unserved operations, marked `x-contract-only`, and the shared schemas.
+/// Adds the shared schemas. Every operation of this contract is served.
 pub(crate) fn add_to(document: &mut utoipa::openapi::OpenApi) {
-    let mut preview = ResumeMatchingContract::openapi();
-    for path in preview.paths.paths.values_mut() {
-        for operation in [&mut path.get, &mut path.put, &mut path.post]
-            .into_iter()
-            .flatten()
-        {
-            operation.extensions = Some(
-                [("x-contract-only", serde_json::Value::Bool(true))]
-                    .into_iter()
-                    .collect(),
-            );
-        }
-    }
-    document.merge(preview);
+    document.merge(ResumeMatchingContract::openapi());
 }

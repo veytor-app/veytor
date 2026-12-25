@@ -24,7 +24,7 @@ consent-minimums = { max-threads = 1 }
 
 [[profile.default.overrides]]
 filter = """
-binary_id(ats-workers::noop) | binary_id(ats-workers::privacy_jobs)
+binary_id(ats-workers::connections) | binary_id(ats-workers::noop) | binary_id(ats-workers::privacy_jobs)
 | binary_id(ats-workers::purge_rate_windows) | binary_id(ats-workers::scheduled_deletions)
 | (binary_id(ats-api::startup) & test(=serving_runs_the_job_workers_and_stops_them_on_shutdown))
 """
@@ -50,4 +50,10 @@ binary_id(ats-api::pipeline_board) & (
     | test(=overlapping_batches_of_one_hundred_items_commit_once_and_page_the_ties)
 )
 """
+threads-required = "num-cpus"
+
+# This case measures the wall time of 200 fit evaluations against the 150 ms p95 budget of
+# resume spec section 6.7. Reserve the runner while it executes, so no other test competes for it.
+[[profile.default.overrides]]
+filter = "binary_id(ats-core::fit_evaluation) & test(=an_evaluation_of_stored_vectors_meets_the_latency_budget)"
 threads-required = "num-cpus"

@@ -274,7 +274,6 @@ async fn an_application_from_email_stays_readable_after_a_confirmed_resubmission
     assert_eq!(read["intake"]["source"], "email", "{read}");
 }
 
-/// Opens the queued confirmation link and confirms its submission, as the applicant does.
 #[tokio::test]
 async fn a_viewer_without_contact_details_does_not_see_the_senders_domain() {
     let f = fixture().await;
@@ -304,6 +303,7 @@ async fn a_viewer_without_contact_details_does_not_see_the_senders_domain() {
     );
 }
 
+/// Opens the queued confirmation link and confirms its submission, as the applicant does.
 async fn confirm_application(f: &Fixture) {
     let mut tx = f.app.pool.begin().await.unwrap();
     sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")

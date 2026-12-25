@@ -272,7 +272,7 @@ pub(crate) async fn reevaluate(
     Ok(request_reevaluation(queue, tx, unit, job).await?)
 }
 
-fn reason(reason: Reason) -> FitReason {
+pub(crate) fn reason(reason: Reason) -> FitReason {
     match reason {
         Reason::NoConsent => FitReason::NoConsent,
         Reason::NoResume => FitReason::NoResume,
@@ -286,7 +286,7 @@ fn reason(reason: Reason) -> FitReason {
     }
 }
 
-fn summary(standing: Standing) -> FitSummary {
+pub(crate) fn summary(standing: Standing) -> FitSummary {
     let unscored = |status, why| FitSummary {
         status,
         score: None,

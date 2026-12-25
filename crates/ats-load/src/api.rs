@@ -137,6 +137,8 @@ pub struct ApiSettings<'a> {
     pub db_connections: u32,
     /// `IDENTITY_DIGEST_KEY`, base64 of at least 16 bytes: the API refuses to start without one.
     pub identity_digest_key: &'a str,
+    /// What a scenario adds to the environment.
+    pub env: &'a [(&'a str, &'a str)],
     /// A file that gets every line of the log that is not a request, appended.
     pub log_path: Option<&'a Path>,
 }
@@ -176,6 +178,7 @@ impl ApiProcess {
                 ats_core::auth::sessions::SessionToken::generate().cookie_value(),
             )
             .env("NO_COLOR", "1")
+            .envs(settings.env.iter().copied())
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())

@@ -61,7 +61,7 @@ use crate::common::{self, AuthApp, TestResponse};
 
 /// The steps of the pass, in order: one documented operation each, its path as documented. A
 /// step's request fills the path's parameters from what the caller's earlier steps created.
-pub const SWITCH_STEPS: [(&str, &str); 107] = [
+pub const SWITCH_STEPS: [(&str, &str); 108] = [
     ("get", "/v1/organization"),
     ("patch", "/v1/organization"),
     ("get", "/v1/me"),
@@ -98,6 +98,10 @@ pub const SWITCH_STEPS: [(&str, &str); 107] = [
     (
         "put",
         "/v1/business-units/{business_unit_id}/jobs/{job_id}/screening-questions",
+    ),
+    (
+        "put",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/match-settings",
     ),
     (
         "post",
@@ -1427,6 +1431,14 @@ async fn switch(
             }] })),
             200,
         ),
+        ("put", "/v1/business-units/{business_unit_id}/jobs/{job_id}/match-settings") => (
+            Auth::Staff,
+            Some(json!({
+                "weights": { "overall_skill": 50, "recent_skill": 30, "seniority": 20 },
+                "recency_window_months": 24, "seniority_level": null,
+            })),
+            200,
+        ),
         ("post", "/v1/messaging/accounts") => (
             Auth::Staff,
             Some(json!({
@@ -2222,6 +2234,11 @@ async fn switch(
                 .created
                 .insert(json["id"].as_str().expect("a set ID").to_owned());
             stored = Some(("screening_question_sets", "job_id", job));
+        }
+        ("put", "/v1/business-units/{business_unit_id}/jobs/{job_id}/match-settings") => {
+            let job = Caller::id(&caller.job, "job");
+            assert_eq!(json["recency_window_months"], 24, "{what}");
+            stored = Some(("jobs", "id", job));
         }
         ("post", "/v1/messaging/accounts") => {
             let id = json["id"].as_str().expect("an account ID").to_owned();

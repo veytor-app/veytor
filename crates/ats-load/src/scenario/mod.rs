@@ -3,4 +3,5 @@
 
 pub mod analytics;
 pub mod live;
+pub mod match_ranking;
 pub mod pipeline_board;
