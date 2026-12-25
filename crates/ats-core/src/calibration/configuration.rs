@@ -1,6 +1,7 @@
 //! The organization's scan for missing scores (resume matching spec §7.6): after a change of the
 //! embedding configuration (ADR 0016 A4), and hourly for what no other job asks for again.
-//! Reads report these as `pending` at once; this asks for the evaluations.
+//! Reads report these as `pending` at once; this asks for the evaluations, and hourly for the
+//! missing explanations of current scores (§7.7).
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -10,10 +11,12 @@ use uuid::Uuid;
 use super::recovery::live;
 use crate::ai::EmbeddingSupport;
 use crate::db::DbError;
-use crate::fit::job::{FitJobs, Retry};
+use crate::fit::job::{FitJobs, Retry, request_explanation};
 use crate::fit::read::{self, Standing};
 use crate::ids::{BusinessUnitId, OrganizationId};
-use crate::queue::{EvaluateFitInput, RescoreOrganizationInput, ResumeQueue};
+use crate::queue::{
+    EVALUATE_FIT_QUEUE, EXPLAIN_FIT_QUEUE, EvaluateFitInput, RescoreOrganizationInput, ResumeQueue,
+};
 use crate::repo::tenant_sql;
 use crate::talent::EmbeddingConfiguration;
 use crate::tenancy::{SystemTx, TenantScope, TenantTx};
@@ -29,6 +32,10 @@ WHERE /*tenant*/r.organization_id = $1 AND r.job_id = ANY($2) AND r.calibration_
 
 /// The applications of one batch.
 const BATCH: i64 = 500;
+
+/// The explanations one run of the sweep asks for at most, so a large job does not fill the
+/// queue. The next run goes on with the rest.
+const EXPLANATIONS: usize = 500;
 
 /// The applications of open jobs, after `$2`.
 const OPEN_APPLICATIONS: &str = "\
@@ -86,6 +93,12 @@ pub async fn rescore_organization(
     let organization = OrganizationId::from_uuid(input.organization_id);
     let mut target = input.target.clone();
     let mut after = Uuid::nil();
+    // Only the hourly sweep asks for explanations: a new score asks for its own.
+    let mut explanations = if input.target.is_none() {
+        EXPLANATIONS
+    } else {
+        0
+    };
     loop {
         let mut tx = TenantTx::begin_guarded(
             &jobs.pool,
@@ -141,9 +154,39 @@ pub async fn rescore_organization(
                     .await?
                     .into_iter()
                     .collect();
-                let running = live(&mut tx, input.organization_id, &ids).await?;
+                let running =
+                    live(&mut tx, EVALUATE_FIT_QUEUE, input.organization_id, &ids).await?;
                 Some((runs, running))
             };
+            if explanations > 0 {
+                // Read before what is stored: a task that has ended since has committed it.
+                let explaining =
+                    live(&mut tx, EXPLAIN_FIT_QUEUE, input.organization_id, &ids).await?;
+                let scored: Vec<(Uuid, Uuid)> = subjects
+                    .iter()
+                    .filter(|subject| {
+                        matches!(
+                            standings.get(&subject.application),
+                            Some(Standing::Scored { .. })
+                        ) && !explaining.contains(&subject.application)
+                    })
+                    .map(|subject| (subject.application, subject.candidate))
+                    .collect();
+                let missing = read::unexplained(
+                    &mut tx,
+                    &jobs.keys,
+                    &support,
+                    unit,
+                    &scored,
+                    i64::try_from(explanations).unwrap_or(i64::MAX),
+                    now,
+                )
+                .await?;
+                for application in missing {
+                    request_explanation(&*jobs.queue, &mut tx, unit, application).await?;
+                    explanations -= 1;
+                }
+            }
             for subject in subjects {
                 let pending = matches!(
                     standings.get(&subject.application),

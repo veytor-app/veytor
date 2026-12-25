@@ -262,14 +262,15 @@ async fn page_of_job(
         .await?)
 }
 
-/// The applications among `applications` that have an evaluation queued or running.
+/// The applications among `applications` that have a task of `queue` queued or running.
 pub(super) async fn live(
     tx: &mut TenantTx,
+    queue: &str,
     organization_id: Uuid,
     applications: &[Uuid],
 ) -> Result<HashSet<Uuid>, DbError> {
     let found: Vec<String> = sqlx::query_scalar(LIVE)
-        .bind(EVALUATE_FIT_QUEUE)
+        .bind(queue)
         .bind(organization_id)
         .bind(applications)
         .fetch_all(tx.conn())
@@ -394,7 +395,7 @@ async fn charge_page(
     }
     let discovered: Vec<Uuid> = found.iter().map(|one| one.application).collect();
     let still = outstanding(&mut tx, jobs, input, &discovered).await?;
-    let running = live(&mut tx, input.organization_id, &discovered).await?;
+    let running = live(&mut tx, EVALUATE_FIT_QUEUE, input.organization_id, &discovered).await?;
     for one in still.iter().filter(|one| locked.contains(&one.candidate)) {
         sqlx::query(
             "INSERT INTO job_rescore_recovery_attempts (organization_id, business_unit_id,
@@ -512,7 +513,7 @@ async fn cohort(jobs: &FitJobs, input: &RescoreJobInput) -> Result<Snapshot, Ret
                 .get(&(one.application, one.evidence.to_vec()))
                 .is_some_and(|&spent| spent >= ATTEMPTS)
         });
-        snapshot.running |= !live(&mut tx, input.organization_id, &ids).await?.is_empty();
+        snapshot.running |= !live(&mut tx, EVALUATE_FIT_QUEUE, input.organization_id, &ids).await?.is_empty();
     }
 }
 

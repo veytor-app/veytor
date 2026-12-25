@@ -12,6 +12,7 @@ use sqlx::Row;
 use sqlx::postgres::PgRow;
 use uuid::Uuid;
 
+use super::current::current_explanation_inputs;
 use super::score::criteria_digest;
 use super::{
     CriterionDetail, ExplanationItem, ExplanationStatus, FitTier, MatchSettings,
@@ -659,6 +660,64 @@ SELECT EXISTS (SELECT 1 FROM audit_logs
       AND subject ->> 'kind' = 'candidate' AND subject ->> 'id' = $3::uuid::text
       AND action = 'ai.failed_after_call' AND details ->> 'application_id' = $4::uuid::text
       AND details ->> 'inputs' = $5)";
+
+/// The applications of `$3`, each with the hash `$4` and the candidate `$5` at its place, that
+/// have no explanation a read would show and no recorded failure of that hash.
+const UNEXPLAINED: &str = "\
+SELECT w.application_id
+FROM unnest($3::uuid[], $4::bytea[], $5::uuid[]) AS w(application_id, input_hash, candidate_id)
+WHERE NOT EXISTS (SELECT 1 FROM fit_explanations e
+    WHERE /*tenant*/e.organization_id = $1 AND e.business_unit_id = $2
+      AND e.application_id = w.application_id AND e.input_hash = w.input_hash
+      AND (e.status <> 'succeeded'
+           OR talvoro_consent_active(e.organization_id, e.business_unit_id, e.candidate_id,
+                  'ai_scoring', e.consent_grant_id, to_timestamp($6::float8 / 1000000))))
+  AND NOT EXISTS (SELECT 1 FROM audit_logs l
+    WHERE /*tenant*/l.organization_id = $1 AND l.business_unit_id = $2
+      AND l.subject ->> 'kind' = 'candidate' AND l.subject ->> 'id' = w.candidate_id::text
+      AND l.action = 'ai.failed_after_call'
+      AND l.details ->> 'application_id' = w.application_id::text
+      AND l.details ->> 'inputs' = encode(w.input_hash, 'hex'))
+ORDER BY w.application_id
+LIMIT $7";
+
+/// At most `limit` of the scored applications `scored`, each with its candidate, whose
+/// explanation was never stored and never paid for.
+pub(crate) async fn unexplained(
+    tx: &mut TenantTx,
+    keys: &DigestKeys,
+    support: &EmbeddingSupport,
+    unit: BusinessUnitId,
+    scored: &[(Uuid, Uuid)],
+    limit: i64,
+    now: Timestamp,
+) -> Result<Vec<Uuid>, DbError> {
+    let ids: Vec<Uuid> = scored.iter().map(|(application, _)| *application).collect();
+    let current = current_explanation_inputs(tx, keys, support, unit, &ids).await?;
+    let mut applications = Vec::with_capacity(current.len());
+    let mut hashes = Vec::with_capacity(current.len());
+    let mut candidates = Vec::with_capacity(current.len());
+    for &(application, candidate) in scored {
+        if let Some(input) = current.get(&application) {
+            applications.push(application);
+            hashes.push(input.input_hash.to_vec());
+            candidates.push(candidate);
+        }
+    }
+    if applications.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(sqlx::query_scalar(&tenant_sql(UNEXPLAINED))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(&applications)
+        .bind(&hashes)
+        .bind(&candidates)
+        .bind(now.as_microsecond() as f64)
+        .bind(limit)
+        .fetch_all(tx.conn())
+        .await?)
+}
 
 const EXPLAINED_BY: &str = "\
 SELECT provider, model FROM ai_scoring_audit_logs
