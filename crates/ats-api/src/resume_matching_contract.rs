@@ -314,6 +314,29 @@ pub struct MatchSettings {
     pub candidate_explanation_visible: Option<bool>,
 }
 
+/// A save of the settings: `MatchSettings`, and the version of the form it was made from.
+#[derive(Clone, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MatchSettingsUpdate {
+    pub weights: MatchWeightsBody,
+    #[schema(minimum = 12, maximum = 60)]
+    pub recency_window_months: u8,
+    /// Null leaves seniority out of the score. The member is required, so that a write without
+    /// it does not clear the level.
+    #[serde(deserialize_with = "Option::deserialize")]
+    #[schema(required = true)]
+    pub seniority_level: Option<MatchSeniorityLevel>,
+    /// Whether candidates see their AI evaluation. A write that leaves it out, or sends null,
+    /// keeps the stored value.
+    #[serde(default)]
+    pub candidate_explanation_visible: Option<bool>,
+    /// The `version` that was read. When it is no longer the stored one and the write would change
+    /// the scoring settings, it is refused. Left out or null, the write replaces what is stored.
+    #[serde(default)]
+    #[schema(minimum = 1)]
+    pub expected_version: Option<i32>,
+}
+
 #[derive(Clone, Deserialize, Serialize, ToSchema)]
 pub struct SimilarityBounds {
     pub floor: f64,
@@ -337,6 +360,8 @@ pub struct JobMatchSettings {
     pub similarity: SimilarityBounds,
     pub seniority_levels: Vec<SeniorityLevelYears>,
     pub candidate_explanation_visible: bool,
+    /// Grows with each change of the weights, the window or the level.
+    pub version: i32,
 }
 
 #[derive(Clone, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
