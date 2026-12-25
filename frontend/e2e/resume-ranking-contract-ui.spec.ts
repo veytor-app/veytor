@@ -225,7 +225,8 @@ for (const status of [403, 404]) {
       },
     );
     await page.getByTestId("match-weight-recent_skill").fill("70");
-    await expect(page.getByTestId("matches-error")).toBeVisible({ timeout: 15_000 });
+    const refusal = status === 403 ? "forbidden-page" : "matches-error";
+    await expect(page.getByTestId(refusal)).toBeVisible({ timeout: 15_000 });
     await expect(page.getByTestId("matches-table")).toHaveCount(0);
   });
 }
