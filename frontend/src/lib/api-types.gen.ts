@@ -399,7 +399,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Resume matching contract preview. Requires applications.read. */
+        /** @description The fit of one application. Requires applications.read. */
         get: operations["getApplicationFit"];
         put?: never;
         post?: never;
@@ -418,7 +418,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Resume matching contract preview. Requires applications.manage. */
+        /** @description Ask for an application to be scored. Requires applications.manage. */
         post: operations["evaluateApplicationFit"];
         delete?: never;
         options?: never;
@@ -10427,6 +10427,15 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Retryable: service unavailable. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
