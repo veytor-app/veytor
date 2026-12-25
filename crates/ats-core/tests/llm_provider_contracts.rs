@@ -418,6 +418,7 @@ async fn an_unreachable_provider_is_unavailable() {
         model: MODEL.into(),
         instructions: INSTRUCTIONS.into(),
         content: RESUME.into(),
+        image: None,
         schema: skills_schema().value().clone(),
         max_output_tokens: MAX_OUTPUT_TOKENS,
     };
@@ -465,5 +466,109 @@ async fn openai_embedding_indices_must_be_exactly_the_input_positions() {
             .await
             .unwrap();
         assert_eq!((counter.used, counter.reserved), (11, 0), "{fixture}");
+    }
+}
+
+fn image_request() -> ats_core::ai::provider::ProviderRequest {
+    ats_core::ai::provider::ProviderRequest {
+        purpose: "resume.ocr",
+        model: MODEL.into(),
+        instructions: INSTRUCTIONS.into(),
+        content: RESUME.into(),
+        image: Some(ats_core::ai::ImagePayload {
+            format: ats_core::ai::ImageFormat::Png,
+            bytes: b"\x89PNG\r\n\x1a\nbytes".to_vec().into(),
+        }),
+        schema: skills_schema().value().clone(),
+        max_output_tokens: MAX_OUTPUT_TOKENS,
+    }
+}
+
+/// Resume matching spec §7.2: the OpenAI-compatible adapter sends the image as a data URL
+/// content part after the delimited text.
+#[test]
+fn openai_sends_an_image_as_a_data_url_content_part() {
+    let body = ats_core::ai::adapters::openai::completion_body(&image_request());
+    assert_eq!(
+        body["messages"],
+        serde_json::json!([
+            {"role": "system", "content": INSTRUCTIONS},
+            {"role": "user", "content": [
+                {"type": "text", "text": RESUME},
+                {"type": "image_url",
+                 "image_url": {"url": "data:image/png;base64,iVBORw0KGgpieXRlcw=="}},
+            ]},
+        ])
+    );
+}
+
+/// Spec §7.2: the OpenAI-compatible adapter declares vision, which the gateway requires before
+/// it sends an image, and the recorded OCR answer parses.
+#[tokio::test]
+async fn openai_accepts_an_image_and_its_ocr_fixture_parses() {
+    let case = CASES
+        .iter()
+        .find(|case| case.kind == ProviderKind::OpenAiCompatible)
+        .unwrap();
+    let mock = MockProvider::start(vec![Fixture::load(case, "ocr_success")]).await;
+    let http = ProviderHttp::direct(std::sync::Arc::new(SystemClock)).unwrap();
+    let adapter = ats_core::ai::adapter_for(case.kind, &http);
+    assert!(adapter.supports_images());
+    let config = ats_core::ai::ProviderConfig {
+        endpoint_source: ats_core::ai::EndpointSource::Operator,
+        provider: case.kind,
+        base_url: Some(mock.url("/v1")),
+        model: MODEL.into(),
+        api_key: ats_core::secret::Secret::new(TEST_KEY.into()),
+        embedding_model: None,
+        account_generation: None,
+    };
+    let answer = adapter.complete(&config, &image_request()).await.unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&answer.output).unwrap(),
+        serde_json::json!({"text": "Backend Engineer at Example Ltda", "pages": 1})
+    );
+    let body = String::from_utf8(mock.requests()[0].body.clone()).unwrap();
+    assert!(body.contains(r#""type":"image_url""#), "{body}");
+}
+
+/// Spec §7.2: the other adapters refuse an image without a network call. A call would answer
+/// `ProviderUnavailable` here, for nothing listens on the port.
+#[tokio::test]
+async fn adapters_without_vision_refuse_an_image_without_a_request() {
+    let reserved = tokio::net::TcpSocket::new_v4().unwrap();
+    reserved.bind(([127, 0, 0, 1], 0).into()).unwrap();
+    let port = reserved.local_addr().unwrap().port();
+    let http = ProviderHttp::direct(std::sync::Arc::new(SystemClock)).unwrap();
+    for case in CASES {
+        if case.kind == ProviderKind::OpenAiCompatible {
+            continue;
+        }
+        let adapter = ats_core::ai::adapter_for(case.kind, &http);
+        assert!(!adapter.supports_images(), "{}", case.dir);
+        let config = ats_core::ai::ProviderConfig {
+            endpoint_source: ats_core::ai::EndpointSource::Operator,
+            provider: case.kind,
+            base_url: Some(format!("http://127.0.0.1:{port}")),
+            model: MODEL.into(),
+            api_key: ats_core::secret::Secret::new(TEST_KEY.into()),
+            embedding_model: None,
+            account_generation: None,
+        };
+        let error = adapter
+            .complete(&config, &image_request())
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(
+                error.error,
+                LlmError::Unsupported {
+                    capability: "vision"
+                }
+            ),
+            "{}: {:?}",
+            case.dir,
+            error.error
+        );
     }
 }
