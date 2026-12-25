@@ -364,9 +364,26 @@ test.describe("Privacy portal overview and erasure", () => {
     await app.expectGlobalCriteria("privacy.erase.title", { apiRequests: [...baseRequests, erasureUrl] });
     await screenshot(page, "privacy-erase-recent-sign-in");
 
+    // Offline, no link is asked for: the page says so and keeps the button.
+    let linkAttempts = 0;
+    page.on("request", (request) => {
+      if (request.url() === linksUrl && request.method() === "POST") linkAttempts += 1;
+    });
+    await page.context().setOffline(true);
+    await page.getByTestId("privacy-erase-new-link").click();
+    await expect(page.getByTestId("privacy-erase-link-offline")).toHaveText(app.t("privacy.request.offline"));
+    await expect(page.getByTestId("privacy-erase-link-sent")).toHaveCount(0);
+    await expect(page.getByTestId("privacy-erase-new-link")).toBeEnabled();
+    await screenshot(page, "privacy-erase-link-offline");
+    const reread = page.waitForResponse(apiUrl(app, "v1/portal/me"));
+    await page.context().setOffline(false);
+    await reread;
+    expect(linkAttempts).toBe(0);
+
     const linkRequest = page.waitForRequest((request) => request.url() === linksUrl);
     expect(await answerTo(page, "POST", linksUrl, () => page.getByTestId("privacy-erase-new-link").click())).toBe(202);
     expect((await linkRequest).postDataJSON()).toEqual({ organization_slug: slug, email });
+    expect(linkAttempts).toBe(1);
     await expect(page.getByTestId("privacy-erase-link-sent")).toContainText(app.t("privacy.erase.linkSentDescription"));
     // The new link arrives: the third email, after the notice and the first link.
     await emailedPortalLink(email, slug, 3);
