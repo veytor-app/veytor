@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { type QueryKey, useQueryClient } from "@tanstack/react-query";
+import { type FetchQueryOptions, type QueryKey, useQueryClient } from "@tanstack/react-query";
 
 import type { DefaultValues, FieldValues, UseFormReturn } from "react-hook-form";
 
@@ -21,7 +21,7 @@ export type SaveNotice = {
  * background read brought in. With no open edit, a newer configuration replaces the values. After an
  * out-of-date refusal or a lost answer it reads the configuration again.
  */
-export function useVersionedForm<Stored extends { version: string }, Values extends FieldValues>({
+export function useVersionedForm<Stored extends { version: string }, Values extends FieldValues, Key extends QueryKey>({
   form,
   stored,
   query,
@@ -32,7 +32,7 @@ export function useVersionedForm<Stored extends { version: string }, Values exte
 }: {
   form: UseFormReturn<Values>;
   stored: Stored | null;
-  query: { queryKey: QueryKey; queryFn?: unknown };
+  query: FetchQueryOptions<Stored | null, Error, Stored | null, Key> & { queryKey: Key };
   valuesOf: (stored: Stored | null) => Values;
   /** The write-only field. */
   secret: keyof Values & string;
@@ -69,7 +69,7 @@ export function useVersionedForm<Stored extends { version: string }, Values exte
     try {
       // A read that started before the save could answer with what was stored then.
       await queryClient.cancelQueries({ queryKey: query.queryKey, exact: true });
-      latest = (await queryClient.fetchQuery({ ...(query as { queryKey: QueryKey }), staleTime: 0 })) as Stored | null;
+      latest = await queryClient.fetchQuery({ ...query, staleTime: 0 });
     } catch {
       const secretTyped = form.getValues()[secret] !== "";
       if (outdated) {
