@@ -662,8 +662,16 @@ SELECT EXISTS (SELECT 1 FROM audit_logs
       AND details ->> 'inputs' = $5)";
 
 /// The applications of `$3`, each with the hash `$4` and the candidate `$5` at its place, that
-/// have no explanation a read would show and no recorded failure of that hash.
+/// have no explanation a read would show and no recorded failure of that hash. The failures are
+/// read once: row-level security keeps `->>` out of the subject index, so a read per application
+/// would scan the trail that often.
 const UNEXPLAINED: &str = "\
+WITH failed AS MATERIALIZED (
+    SELECT l.details ->> 'application_id' AS application_id, l.details ->> 'inputs' AS inputs
+    FROM audit_logs l
+    WHERE /*tenant*/l.organization_id = $1 AND l.business_unit_id = $2
+      AND l.subject ->> 'kind' = 'candidate' AND l.subject ->> 'id' = ANY($5::uuid[]::text[])
+      AND l.action = 'ai.failed_after_call')
 SELECT w.application_id
 FROM unnest($3::uuid[], $4::bytea[], $5::uuid[]) AS w(application_id, input_hash, candidate_id)
 WHERE NOT EXISTS (SELECT 1 FROM fit_explanations e
@@ -672,12 +680,8 @@ WHERE NOT EXISTS (SELECT 1 FROM fit_explanations e
       AND (e.status <> 'succeeded'
            OR talvoro_consent_active(e.organization_id, e.business_unit_id, e.candidate_id,
                   'ai_scoring', e.consent_grant_id, to_timestamp($6::float8 / 1000000))))
-  AND NOT EXISTS (SELECT 1 FROM audit_logs l
-    WHERE /*tenant*/l.organization_id = $1 AND l.business_unit_id = $2
-      AND l.subject ->> 'kind' = 'candidate' AND l.subject ->> 'id' = w.candidate_id::text
-      AND l.action = 'ai.failed_after_call'
-      AND l.details ->> 'application_id' = w.application_id::text
-      AND l.details ->> 'inputs' = encode(w.input_hash, 'hex'))
+  AND NOT EXISTS (SELECT 1 FROM failed f
+    WHERE f.application_id = w.application_id::text AND f.inputs = encode(w.input_hash, 'hex'))
 ORDER BY w.application_id
 LIMIT $7";
 
@@ -824,3 +828,6 @@ pub async fn explanation(
         ExplanationStatus::Pending
     })))
 }
+
+#[cfg(test)]
+mod tests;

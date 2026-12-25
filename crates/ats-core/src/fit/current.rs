@@ -30,8 +30,7 @@ WHERE /*tenant*/a.organization_id = $1 AND a.business_unit_id = $2 AND a.id = AN
 
 /// The scoring parse of each document: its latest `succeeded` parse.
 const SCORING_PARSES: &str = "\
-SELECT DISTINCT ON (document_id) document_id, id,
-    sha256(convert_to(source_text, 'UTF8')) AS source_text_sha256
+SELECT DISTINCT ON (document_id) document_id, id, source_text_sha256
 FROM resume_parses
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND document_id = ANY($3)
   AND status = 'succeeded'

@@ -833,6 +833,32 @@ async fn criteria_saved_while_the_call_is_prepared_wait_for_it() {
 }
 
 #[tokio::test]
+async fn a_job_that_closes_before_the_request_is_not_explained() {
+    let mut f = fixture().await;
+    let configuration = f.switchable();
+    f.scored().await;
+    let (checking, send) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    let ready = Arc::new(Notify::new());
+    ready.notify_one();
+    // The read of the call's preparation passes, and the check before the request waits.
+    configuration.holds.lock().unwrap().extend([
+        (Arc::new(Notify::new()), ready),
+        (checking.clone(), send.clone()),
+    ]);
+    tokio::join!(f.explain(), async {
+        checking.notified().await;
+        f.run(&format!(
+            "UPDATE jobs SET status = 'closed', closed_at = now() WHERE id = '{}'",
+            f.job
+        ))
+        .await;
+        send.notify_one();
+    });
+    assert_eq!(f.explain_requests(), 0);
+    assert_eq!(f.count("fit_explanations").await, 0);
+}
+
+#[tokio::test]
 async fn an_explanation_that_times_out_at_the_job_gate_commits_on_a_retry_of_one_call() {
     let mut f = fixture().await;
     f.jobs.lock_timeout = Duration::from_millis(500);
