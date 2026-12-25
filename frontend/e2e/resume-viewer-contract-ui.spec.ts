@@ -493,7 +493,7 @@ scenario("reads a merged candidate's resume as background only", async ({ page }
   });
   await page.clock.install();
   await page.goto(`/jobs/${pipeline.job}/pipeline?application=${pipeline.application}`);
-  await expect(page.getByTestId("resume-latest")).toBeVisible();
+  await expect(page.getByTestId("resume-empty")).toBeVisible();
   // The fixture ends the event stream, so the poll loads the application again.
   merge = true;
   await expect

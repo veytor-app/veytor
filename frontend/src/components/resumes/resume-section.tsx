@@ -90,10 +90,14 @@ export function ResumeSection({
       return refresh();
     },
     // The app reads again here, at once or on reconnect, so these reads are background reads.
-    onError: (error) =>
-      isCandidateWriteOutcomeUnknown(error)
-        ? Promise.all([rereadResume(client, unit, candidateId), refreshActive(client, pipelineKey(unit))])
-        : undefined,
+    // Not awaited: offline, the reads wait for the reconnect, and the error must not wait with them.
+    onError: (error) => {
+      if (!isCandidateWriteOutcomeUnknown(error)) return;
+      // A failed read shows in the section itself.
+      void Promise.all([rereadResume(client, unit, candidateId), refreshActive(client, pipelineKey(unit))]).catch(
+        () => undefined,
+      );
+    },
   });
   const reparse = useMutation({
     ...parseAgainMutation(unit, candidateId),
