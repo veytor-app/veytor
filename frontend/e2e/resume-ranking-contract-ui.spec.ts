@@ -211,6 +211,25 @@ scenario("keeps the table when a background read fails", async ({ page, appLocal
   await expect(page.getByTestId("matches-error")).toHaveCount(0);
 });
 
+for (const status of [403, 404]) {
+  scenario(`drops the table when a background read is refused with ${status}`, async ({ page, appLocale }) => {
+    let reads = 0;
+    await openMatches(page, appLocale);
+    await page.route(
+      ({ pathname }) => pathname.endsWith(rankingPath),
+      (route) => {
+        reads += 1;
+        return reads === 1
+          ? route.fulfill({ json: { ...rankingFixture, pending_count: 1 } })
+          : route.fulfill({ status, json: {} });
+      },
+    );
+    await page.getByTestId("match-weight-recent_skill").fill("70");
+    await expect(page.getByTestId("matches-error")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId("matches-table")).toHaveCount(0);
+  });
+}
+
 scenario("shows the settings read only without jobs.manage", async ({ page, appLocale }) => {
   await openMatches(page, appLocale, false);
   await expect(page.getByTestId("match-settings-read-only")).toBeVisible();

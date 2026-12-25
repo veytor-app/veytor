@@ -42,4 +42,25 @@ describe("rankingQuery", () => {
     expect(Object.fromEntries(url.searchParams)).toEqual({ weights: "20,70,10", stage_id: "s", cursor: "c" });
     expect(requests.map((request) => request.headers.get("X-Talvoro-Background"))).toEqual([null, "1"]);
   });
+
+  it.each([401, 403, 404])("drops every view of the job's ranking when a read answers %i", async (status) => {
+    let refused = false;
+    vi.stubGlobal("location", new URL("http://localhost/"));
+    vi.stubGlobal("fetch", async () =>
+      refused ? Response.json({}, { status }) : Response.json({ items: [], not_scored: [], pending_count: 0 }),
+    );
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const other = rankingQuery("unit", "job", { stage: "s" });
+    await client.fetchQuery(other);
+    const observer = new QueryObserver(client, rankingQuery("unit", "job", {}));
+    const unsubscribe = observer.subscribe(() => undefined);
+    await vi.waitFor(() => expect(observer.getCurrentResult().isSuccess).toBe(true));
+    refused = true;
+    await observer.refetch();
+    unsubscribe();
+
+    expect(observer.getCurrentResult().isError).toBe(true);
+    expect(observer.getCurrentResult().data).toBeUndefined();
+    expect(client.getQueryData(other.queryKey)).toBeUndefined();
+  });
 });
