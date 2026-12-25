@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { useParams } from "@tanstack/react-router";
@@ -26,7 +26,8 @@ import { useLeavePortal } from "./use-leave-portal";
 export function useOlderEvaluations(sessionReference: string, cursor: string | null) {
   const { organizationSlug } = useParams({ strict: false });
   const leavePortal = useLeavePortal(organizationSlug ?? "");
-  const [loaded, setLoaded] = useState(0);
+  // How many pages were held when a page was last asked for.
+  const [askedFrom, setAskedFrom] = useState<number | null>(null);
   const query = useInfiniteQuery({
     queryKey: portalEvaluationsQueryKey(sessionReference, cursor),
     queryFn: ({ pageParam, signal }) => fetchOlderEvaluations(sessionReference, pageParam, signal),
@@ -38,32 +39,28 @@ export function useOlderEvaluations(sessionReference: string, cursor: string | n
   });
   const items: PortalAiEvaluation[] = query.data?.pages.flatMap((page) => page.items) ?? [];
 
-  /** Reads the next page. Answers with its evaluations, or `undefined` when it failed. */
+  // Read from the list, not from `load`'s answer: a read that a sign-out cancelled answers with the
+  // pages of before, and its page arrives later, when the sign-out fails and the read runs again.
+  const arrived = askedFrom === null ? undefined : query.data?.pages[askedFrom]?.items;
+
+  /** Reads the next page. */
   const load = async () => {
-    setLoaded(0);
-    const before = query.data?.pages.length ?? 0;
-    const result = await query.fetchNextPage({ cancelRefetch: false });
-    if (result.isError) {
-      const { error } = result;
-      if (isSignedOutOfPortal(error)) {
-        leavePortal("session-ended");
-      } else if (error instanceof PortalSessionReplaced || (isApiError(error) && error.status === 403)) {
-        leavePortal("session-changed");
-      }
-      return undefined;
+    setAskedFrom(query.data?.pages.length ?? 0);
+    const { isError, error } = await query.fetchNextPage({ cancelRefetch: false });
+    if (!isError) return;
+    if (isSignedOutOfPortal(error)) {
+      leavePortal("session-ended");
+    } else if (error instanceof PortalSessionReplaced || (isApiError(error) && error.status === 403)) {
+      leavePortal("session-changed");
     }
-    // A cancelled read (a sign-out) answers with the pages of before: nothing new to announce.
-    const pages = result.data?.pages ?? [];
-    const page = pages.length > before ? pages.at(-1) : undefined;
-    if (page) setLoaded(page.items.length);
-    return page?.items;
   };
 
   return {
     items,
     load,
-    // A list that started again holds no page, so nothing is announced as loaded.
-    loaded: query.data ? loaded : 0,
+    /** The page that was asked for, once it is in the list. */
+    arrived,
+    loaded: arrived?.length ?? 0,
     hasMore: cursor !== null && (query.data === undefined || query.hasNextPage),
     isLoading: query.isFetching,
     isError: query.isError && !query.isFetching,
@@ -84,10 +81,12 @@ export function OlderEvaluationsControl({
   onLoaded?: (items: PortalAiEvaluation[]) => void;
 }) {
   const { t } = useTranslation();
+  const { arrived } = older;
+  useEffect(() => {
+    if (arrived) onLoaded?.(arrived);
+  }, [arrived, onLoaded]);
   const load = async () => {
-    if (older.isLoading) return;
-    const items = await older.load();
-    if (items) onLoaded?.(items);
+    if (!older.isLoading) await older.load();
   };
 
   return (
