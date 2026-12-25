@@ -11,6 +11,7 @@ use ats_core::ai::{
     ProviderKind, StaticCredentialResolver,
 };
 use ats_core::auth::OrgRole;
+use ats_core::auth::permissions::BusinessUnitRole;
 use ats_core::country_packs::Purpose;
 use ats_core::fit::job::FitJobs;
 use ats_core::ids::{BusinessUnitId, OrganizationId, UserId};
@@ -29,6 +30,7 @@ use common::{AuthApp, TestResponse, call};
 
 struct Org {
     app: AuthApp,
+    id: OrganizationId,
     unit: BusinessUnitId,
     owner: String,
     job: String,
@@ -53,6 +55,7 @@ impl Org {
         let job = response.json()["id"].as_str().unwrap().to_owned();
         Self {
             app,
+            id,
             unit,
             owner,
             job,
@@ -144,6 +147,33 @@ async fn the_ranking_of_a_job_without_applications_and_its_refusals() {
     ] {
         let refused = org.call("GET", &format!("ranking?{query}"), None).await;
         assert_eq!(refused.status, status, "{query}: {}", refused.text);
+    }
+}
+
+#[tokio::test]
+async fn a_job_outside_the_unit_is_not_found_before_the_permission_is_checked() {
+    let org = Org::new("ms-e").await;
+    let user = testing::insert_user(
+        &org.app.pool,
+        org.id,
+        "interviewer@example.com",
+        OrgRole::Member,
+        None,
+    )
+    .await;
+    testing::insert_membership(
+        &org.app.pool,
+        org.id,
+        user,
+        org.unit,
+        BusinessUnitRole::Interviewer,
+    )
+    .await;
+    let interviewer = common::session_for(&org.app.pool, org.id, user).await;
+    for (job, status) in [(org.job.clone(), 403), (Uuid::new_v4().to_string(), 404)] {
+        let uri = format!("/v1/business-units/{}/jobs/{job}/ranking", org.unit);
+        let refused = call(&org.app.router, "GET", &uri, &interviewer, None).await;
+        assert_eq!(refused.status, status, "{}", refused.text);
     }
 }
 
