@@ -14,6 +14,7 @@ type Reload = "current" | "held" | "failing" | "erased" | "gone";
 const unit = ids.businessUnit;
 const user = "10000000-0000-4000-8000-000000000011";
 const offerId = "10000000-0000-4000-8000-000000000012";
+const replacementId = "10000000-0000-4000-8000-000000000014";
 const link = "https://careers.example.test/offer#token=synthetic";
 const at = "2026-01-01T00:00:00Z";
 /** A read of the application that fails is made this often: once, then its two retries. */
@@ -66,6 +67,9 @@ async function openDrawer(page: Page, status: Offer["status"]) {
     unanswered: 0,
     failures: 0,
   };
+  // What the API answers for the offers now, and whether each read of them was marked as background.
+  // A `replacement` is the draft a colleague created after withdrawing the first offer.
+  const server = { status, revision: 1, replacement: false, offerReads: [] as boolean[] };
   const me: Schema["Me"] = {
     business_units: [
       {
@@ -83,7 +87,7 @@ async function openDrawer(page: Page, status: Offer["status"]) {
     enterprise_modules: [],
     permissions: {
       organization: ["organization.read"],
-      business_units: { [unit]: ["applications.read", "jobs.read", "offers.read", "offers.manage"] },
+      business_units: { [unit]: ["applications.read", "jobs.read", "offers.read", "offers.manage", "offers.approve"] },
     },
     user: { id: user, org_role: "owner", display_name: "Example Recruiter", email: "recruiter@example.test" },
   };
@@ -118,12 +122,25 @@ async function openDrawer(page: Page, status: Offer["status"]) {
       state.unanswered -= 1;
     }
   });
-  await page.route(`**/applications/${ids.application}/offers`, (route) =>
+  await page.route(`**/applications/${ids.application}/offers`, (route) => {
+    server.offerReads.push(route.request().headers()["x-talvoro-background"] === "1");
     // After an erasure the offers cannot be read again, so anything still shown comes from before it.
-    state.reload === "erased"
+    return state.reload === "erased"
       ? route.fulfill({ status: 500, json: { status: 500 } })
-      : route.fulfill({ json: { items: [offer(status)] } }),
-  );
+      : route.fulfill({
+          json: {
+            items: server.replacement
+              ? [{ ...offer("draft"), id: replacementId }, offer("withdrawn")]
+              : [
+                  {
+                    ...offer(server.status),
+                    revision: server.revision,
+                    approvers: [{ user_id: user, display_name: "Example Recruiter", decision: "pending" }],
+                  },
+                ],
+          },
+        });
+  });
   await page.route(`**/offers/${offerId}/share`, (route) => route.fulfill({ json: { url: link } }));
   await page.clock.install();
   await page.goto(`/jobs/${ids.job}/pipeline?application=${ids.application}`);
@@ -152,8 +169,9 @@ async function openDrawer(page: Page, status: Offer["status"]) {
   async function failReload(start: () => unknown) {
     const before = state.failures;
     await start();
-    // The clock moves for the retry delays only, and stands while a read waits for its answer:
-    // the next poll starts the read again and hides the error.
+    // The clock is moved on for the retry delays only, and not while a read is being answered here,
+    // because the next poll starts the read again and hides the error. The installed clock also
+    // follows real time, so this makes that unlikely and does not rule it out.
     await expect
       .poll(
         async () => {
@@ -180,7 +198,7 @@ async function openDrawer(page: Page, status: Offer["status"]) {
     await check();
   }
 
-  return { poll, failReload, surviveReload };
+  return { poll, failReload, surviveReload, server };
 }
 
 test("a reload of the application keeps the confirm dialog", async ({ page }) => {
@@ -205,6 +223,112 @@ test("a reload of the application keeps the share link", async ({ page }) => {
   await drawer.surviveReload(() => expect(page.getByTestId("offer-share-url")).toHaveValue(link));
 });
 
+test("a live refresh reads the offer again and keeps the confirm dialog", async ({ page }) => {
+  const drawer = await openDrawer(page, "sent_to_candidate");
+  await page.getByTestId("offer-withdraw").click();
+  drawer.server.status = "accepted";
+  drawer.server.offerReads = [];
+  await drawer.poll("current");
+  await expect(page.getByTestId("offer-status")).toHaveAttribute("data-status", "accepted");
+  await expect(page.getByTestId("offer-confirm")).toBeVisible();
+  expect(drawer.server.offerReads).not.toContain(false);
+});
+
+const openOnOldOffer = [
+  {
+    name: "editor",
+    status: "draft",
+    open: async (page: Page) => {
+      await page.getByTestId("offer-edit").click();
+      await page.getByTestId("field-offer-additional_terms").fill("Unsaved terms");
+    },
+    kept: (page: Page) => expect(page.getByTestId("field-offer-additional_terms")).toHaveValue("Unsaved terms"),
+    blocked: "offer-editor-save",
+    close: "offer-editor-cancel",
+  },
+  {
+    name: "send dialog",
+    status: "approved",
+    open: (page: Page) => page.getByTestId("offer-send").click(),
+    kept: (page: Page) => expect(page.getByTestId("offer-confirm")).toBeVisible(),
+    blocked: "offer-confirm-submit",
+    close: "offer-confirm-cancel",
+  },
+  {
+    name: "share link",
+    status: "sent_to_candidate",
+    open: async (page: Page) => {
+      await page.getByTestId("offer-share").click();
+      await page.getByTestId("offer-confirm-submit").click();
+    },
+    kept: (page: Page) => expect(page.getByTestId("offer-share-url")).toHaveValue(link),
+    blocked: "offer-share-copy",
+    close: "offer-share-close",
+  },
+] as const;
+
+for (const old of openOnOldOffer) {
+  test(`a replaced offer keeps its open ${old.name} until it is closed`, async ({ page }) => {
+    const drawer = await openDrawer(page, old.status);
+    await old.open(page);
+    drawer.server.replacement = true;
+    await drawer.poll("current");
+    await expect(page.getByTestId("offer-replaced")).toBeVisible();
+    await old.kept(page);
+    await expect(page.getByTestId(old.blocked)).toBeDisabled();
+    await page.getByTestId(old.close).click();
+    await expect(page.getByTestId("offer-summary")).toHaveAttribute("data-offer", replacementId);
+    // The closed dialog leaves the page usable.
+    await page.getByTestId("offer-edit").click();
+    await expect(page.getByTestId("offer-replaced")).toHaveCount(0);
+  });
+}
+
+const openOnOldRevision = [
+  { action: "reject", status: "pending_approver" },
+  { action: "send", status: "approved" },
+  { action: "resend", status: "sent_to_candidate" },
+] as const;
+
+for (const { action, status } of openOnOldRevision) {
+  test(`a new revision blocks the open ${action} dialog`, async ({ page }) => {
+    const drawer = await openDrawer(page, status);
+    const sent: unknown[] = [];
+    await page.route(`**/offers/${offerId}/${action}`, (route) => {
+      sent.push(route.request().postDataJSON());
+      return route.fulfill({ json: offer(status) });
+    });
+    const comment = page.getByTestId("offer-reject-comment");
+    const submit = page.getByTestId("offer-confirm-submit");
+    await page.getByTestId(`offer-${action}`).click();
+    if (action === "reject") await comment.fill("The salary is too low");
+    await expect(submit).toBeEnabled();
+
+    // A colleague recalls, edits and submits the same offer again.
+    drawer.server.revision = 2;
+    await drawer.poll("current");
+    await expect(page.getByTestId("offer-revised")).toBeVisible();
+    await expect(submit).toBeDisabled();
+    if (action === "reject") await expect(comment).toHaveValue("The salary is too low");
+
+    // Opened again, the dialog is about the revision that is on screen now.
+    await page.getByTestId("offer-confirm-cancel").click();
+    await page.getByTestId(`offer-${action}`).click();
+    await expect(page.getByTestId("offer-revised")).toHaveCount(0);
+    if (action === "reject") await comment.fill("Still too low");
+    await submit.click();
+    await expect(page.getByTestId("offer-confirm")).toHaveCount(0);
+    expect(sent).toEqual([action === "reject" ? { revision: 2, comment: "Still too low" } : {}]);
+  });
+}
+
+test("a replaced offer with nothing open gives way at once", async ({ page }) => {
+  const drawer = await openDrawer(page, "sent_to_candidate");
+  drawer.server.replacement = true;
+  await drawer.poll("current");
+  await expect(page.getByTestId("offer-summary")).toHaveAttribute("data-offer", replacementId);
+});
+
 test("the offer is not shown while the application cannot be read again", async ({ page }) => {
   const drawer = await openDrawer(page, "sent_to_candidate");
   // The candidate may have been erased since the last read, so the letter must not stay up.
@@ -220,9 +344,20 @@ for (const reload of ["erased", "gone"] as const) {
     await page.getByTestId("offer-share").click();
     await page.getByTestId("offer-confirm-submit").click();
     await expect(page.getByTestId("offer-share-url")).toHaveValue(link);
+    drawer.server.offerReads = [];
     await drawer.poll(reload);
     await expect(page.getByTestId("offer-share-dialog")).toHaveCount(0);
     await expect(page.getByTestId("offer-summary")).toHaveCount(0);
+    if (reload === "erased") {
+      // The section mounts again and reads the offers; its error says that this read has ended.
+      await expect
+        .poll(async () => {
+          await page.clock.fastForward(1_000);
+          return page.getByTestId("offer-load-error").isVisible();
+        })
+        .toBe(true);
+    }
+    expect(drawer.server.offerReads).not.toContain(false);
   });
 
   test(`a reload that finds the candidate ${reload} closes the editor and drops the offer`, async ({ page }) => {

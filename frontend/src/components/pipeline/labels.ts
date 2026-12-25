@@ -50,6 +50,8 @@ export function pipelineError(t: TFunction, error: unknown) {
       return t("pipeline.error.notReady");
     case "urn:talvoro:problem:application-exists":
       return t("pipeline.error.exists");
+    case "urn:talvoro:problem:offer-live":
+      return t("pipeline.error.offerLive");
     case "urn:talvoro:problem:candidate-anonymized":
       return t("pipeline.error.anonymized");
     default:

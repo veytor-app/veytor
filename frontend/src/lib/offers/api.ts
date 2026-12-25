@@ -1,4 +1,4 @@
-import { infiniteQueryOptions, type QueryClient, queryOptions } from "@tanstack/react-query";
+import { infiniteQueryOptions, onlineManager, type QueryClient, queryOptions } from "@tanstack/react-query";
 
 import { apiClient, isApiError } from "@/lib/api-client";
 import type { components } from "@/lib/api-types.gen";
@@ -125,9 +125,11 @@ export type OfferAction =
 
 export function runOfferAction(
   unit: string,
-  offer: Offer,
+  offer: Pick<Offer, "id" | "revision">,
   request: OfferAction,
 ): Promise<Offer | Schema["SharedOffer"]> {
+  // Offline, send nothing: a request without a response reads as an unknown outcome.
+  if (!onlineManager.isOnline()) return Promise.reject(new Error("Offline: nothing was sent"));
   const params = { path: { business_unit_id: unit, offer_id: offer.id } };
   switch (request.action) {
     case "approve":

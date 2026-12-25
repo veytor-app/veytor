@@ -36,7 +36,11 @@ function Offers({ unit, job, applicationId }: { unit: string; job: string; appli
   const offers = useQuery(applicationOffersQuery(unit, applicationId));
   const items = offers.data?.items ?? [];
   const live = items.find((offer) => isLive(offer.status));
-  const shown = live ?? items[0];
+  const current = live ?? items[0];
+  // An offer with an open editor or dialog stays until that is closed, also when another offer has
+  // taken its place, so that no typed text is lost.
+  const [held, setHeld] = useState<string>();
+  const shown = items.find((offer) => offer.id === held) ?? current;
   return (
     <section aria-labelledby="offer-section-heading" data-testid="offer-section" className="space-y-3">
       <h3 id="offer-section-heading" className="font-display text-sm font-semibold">
@@ -57,7 +61,14 @@ function Offers({ unit, job, applicationId }: { unit: string; job: string; appli
       {offers.data ? (
         <>
           {shown ? (
-            <OfferSummary key={shown.id} unit={unit} job={job} offer={shown} />
+            <OfferSummary
+              key={shown.id}
+              unit={unit}
+              job={job}
+              offer={shown}
+              replaced={shown.id !== current?.id}
+              hold={setHeld}
+            />
           ) : (
             <p className="text-muted-foreground text-sm" data-testid="offer-empty">
               {t("offers.section.empty")}
@@ -146,7 +157,19 @@ function Term({ id, label, value, mono }: { id: string; label: string; value: Re
   );
 }
 
-function OfferSummary({ unit, job, offer }: { unit: string; job: string; offer: Offer }) {
+function OfferSummary({
+  unit,
+  job,
+  offer,
+  replaced,
+  hold,
+}: {
+  unit: string;
+  job: string;
+  offer: Offer;
+  replaced: boolean;
+  hold: (offer: string | undefined) => void;
+}) {
   const { t } = useTranslation();
   const labels = useJobLabels();
   const money = useFormatAmount();
@@ -232,7 +255,7 @@ function OfferSummary({ unit, job, offer }: { unit: string; job: string; offer: 
       ) : null}
       <OfferDeliveries offer={offer} />
       <Approvers offer={offer} />
-      <OfferActions unit={unit} job={job} offer={offer} />
+      <OfferActions unit={unit} job={job} offer={offer} replaced={replaced} hold={hold} />
     </div>
   );
 }
