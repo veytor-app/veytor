@@ -7,9 +7,10 @@
  * Dark.
  */
 
-import type { Route } from "@playwright/test";
+import type { Page, Route } from "@playwright/test";
 
-import { expect, test } from "./support/app-test";
+import type { E2eAccount } from "./support/accounts";
+import { type AppDriver, expect, test } from "./support/app-test";
 import { animationsFinished, findContrastFailures } from "./support/audits";
 import { useOwnClientAddress } from "./support/client-address";
 import { emailedPortalLink, messageCount } from "./support/mailpit";
@@ -49,6 +50,21 @@ const RECENT_SIGN_IN_REQUIRED = {
 
 /** The name of the cookie that records which organization a portal session was opened for. */
 const RECORD_COOKIE = "talvoro_portal_org";
+
+/** A window focus, on which the page reads the overview again. */
+function focusAgain(page: Page): Promise<void> {
+  return page.evaluate(() => {
+    window.dispatchEvent(new Event("visibilitychange"));
+  });
+}
+
+/** Signs a candidate in and opens the erasure confirmation. */
+async function openErasureConfirmation(app: AppDriver, page: Page, account: E2eAccount) {
+  const signedIn = await signInToPortal(app, account);
+  await page.getByTestId("privacy-erase-open").click();
+  await page.getByTestId("privacy-erase-start").click();
+  return signedIn;
+}
 
 test.describe("Privacy portal overview and erasure", () => {
   test("the overview lists AI evaluations and requests with their status and due dates", async ({
@@ -779,6 +795,17 @@ test.describe("Privacy portal overview and erasure", () => {
       apiUrl(app, "v1/portal/sessions"),
     ];
     await signInToPortal(app, account);
+    await page.getByTestId("privacy-erase-open").click();
+    await expect(page.getByTestId("privacy-erase")).toBeVisible();
+
+    // The erasure ends the session, so any later overview read answers 401: each one is held until
+    // the page has shown the lost answer.
+    const meUrl = apiUrl(app, "v1/portal/me");
+    const release = latch();
+    await page.route(meUrl, async (route) => {
+      await release.opened;
+      await route.continue();
+    });
 
     // The erasure reaches the API, which erases the data; its answer never reaches the page.
     app.monitor.expectFailedRequest(erasureUrl);
@@ -787,7 +814,6 @@ test.describe("Privacy portal overview and erasure", () => {
       expect(response.status()).toBe(200);
       await route.abort("connectionclosed");
     });
-    await page.getByTestId("privacy-erase-open").click();
     await page.getByTestId("privacy-erase-start").click();
     // Started offline, the erasure sends nothing and says so.
     const confirm = () => page.getByTestId("privacy-erase-confirm").click();
@@ -810,5 +836,93 @@ test.describe("Privacy portal overview and erasure", () => {
     await screenshot(page, "privacy-erase-unconfirmed");
     // A later offline attempt settles nothing about the lost one.
     await actOffline(page, confirm, dialogError, app.t("privacy.erase.unconfirmedDialog"));
+
+    // The overview answers at last, without a session: the result stays unconfirmed.
+    app.monitor.expectErrorResponse({ url: meUrl, status: 401 });
+    expect(
+      await answerTo(page, "GET", meUrl, async () => {
+        release.open();
+        await focusAgain(page);
+      }),
+    ).toBe(401);
+    await expect(page.getByTestId("privacy-erase-dialog")).toHaveCount(0);
+    await expect(page.getByTestId("privacy-erase-unconfirmed")).toContainText(app.t("privacy.erase.unconfirmedTitle"));
+    await expect(page.getByText(app.t("privacy.request.sessionEnded"))).toHaveCount(0);
+  });
+
+  for (const outcome of ["completed", "lost"] as const) {
+    test(`an overview 401 during a pending erasure leaves the page waiting for its ${outcome} answer`, async ({
+      app,
+      page,
+      account,
+    }) => {
+      test.setTimeout(180_000);
+      await useOwnClientAddress(page);
+      const meUrl = apiUrl(app, "v1/portal/me");
+      const erasureUrl = apiUrl(app, "v1/portal/erasure");
+      const { email, fullName } = await openErasureConfirmation(app, page, account);
+
+      // The API runs the erasure at once; its answer is held until the overview answered 401.
+      const erased = latch();
+      const release = latch();
+      await page.route(erasureUrl, async (route) => {
+        const response = await route.fetch();
+        erased.open();
+        await release.opened;
+        await (outcome === "lost" ? route.abort("connectionclosed") : route.fulfill({ response }));
+      });
+      await page.getByTestId("privacy-erase-confirm").click();
+      await erased.opened;
+      app.monitor.expectErrorResponse({ url: meUrl, status: 401 });
+      expect(await answerTo(page, "GET", meUrl, () => focusAgain(page))).toBe(401);
+
+      await expect(page.getByTestId("privacy-erase-waiting")).toContainText(app.t("privacy.erase.erasing"));
+      await expect(page.getByText(app.t("privacy.request.sessionEnded"))).toHaveCount(0);
+      await expect(page.getByText(email)).toHaveCount(0);
+      await expect(page.getByText(fullName)).toHaveCount(0);
+
+      if (outcome === "completed") {
+        release.open();
+        await expect(page.getByTestId("privacy-erasure-receipt")).toBeVisible();
+        return;
+      }
+      app.monitor.expectFailedRequest(erasureUrl);
+      release.open();
+      const unconfirmed = page.getByTestId("privacy-erase-unconfirmed");
+      await expect(unconfirmed).toContainText(app.t("privacy.erase.unconfirmedDescription"));
+      expect(await answerTo(page, "GET", meUrl, () => focusAgain(page))).toBe(401);
+      await expect(unconfirmed).toBeVisible();
+      await expect(page.getByTestId("privacy-erase-unconfirmed-check")).toBeVisible();
+      await expect(page.getByText(app.t("privacy.request.sessionEnded"))).toHaveCount(0);
+      await expect(page.getByText(email)).toHaveCount(0);
+      await screenshot(page, "privacy-erase-unconfirmed-session-ended");
+    });
+  }
+
+  test("a second erasure attempt that answers 401 stays unconfirmed", async ({ app, page, account }) => {
+    test.setTimeout(180_000);
+    await useOwnClientAddress(page);
+    const erasureUrl = apiUrl(app, "v1/portal/erasure");
+    const { email } = await openErasureConfirmation(app, page, account);
+    const problem = (status: number) => ({
+      status,
+      contentType: "application/problem+json",
+      json: { type: "about:blank", title: "Problem", status },
+    });
+
+    app.monitor.expectErrorResponse({ url: erasureUrl, status: 500 });
+    await page.route(erasureUrl, (route) => route.fulfill(problem(500)));
+    await page.getByTestId("privacy-erase-confirm").click();
+    await expect(page.getByTestId("privacy-erase-dialog-error")).toHaveAttribute("data-failure", "unconfirmed");
+
+    await page.unroute(erasureUrl);
+    app.monitor.expectErrorResponse({ url: erasureUrl, status: 401 });
+    await page.route(erasureUrl, (route) => route.fulfill(problem(401)));
+    await page.getByTestId("privacy-erase-confirm").click();
+
+    await expect(page.getByTestId("privacy-erase-dialog")).toHaveCount(0);
+    await expect(page.getByTestId("privacy-erase-unconfirmed")).toContainText(app.t("privacy.erase.unconfirmedTitle"));
+    await expect(page.getByText(app.t("privacy.request.sessionEnded"))).toHaveCount(0);
+    await expect(page.getByText(email)).toHaveCount(0);
   });
 });
