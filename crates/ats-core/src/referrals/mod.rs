@@ -2,13 +2,15 @@
 //! job, the code that attributes a submission to it, and the user's own list with the count of
 //! the applications it brought. A referrer never reads those applications.
 
+use std::collections::HashMap;
+
 use argon2::password_hash::rand_core::{OsRng, RngCore};
 use jiff::Timestamp;
 use sqlx::Row;
 use uuid::Uuid;
 
 use crate::db::DbError;
-use crate::ids::{ApplicationId, BusinessUnitId, JobId, ReferralLinkId, UserId};
+use crate::ids::{BusinessUnitId, JobId, ReferralLinkId, UserId};
 use crate::jobs::JobStatus;
 use crate::jobs::drafts::ListCursor;
 use crate::repo::{from_micros, jobs, micros, record_query, tenant_sql};
@@ -48,16 +50,16 @@ JOIN users u ON u.organization_id = l.organization_id AND u.id = l.referrer_user
 WHERE /*tenant*/l.organization_id = $1 AND l.business_unit_id = $2 AND l.job_id = $3
   AND l.code = $4 AND u.status = 'active'";
 
-const REFERRER: &str = "SELECT u.id, u.display_name
+const REFERRERS: &str = "SELECT a.id AS application_id, u.id, u.display_name
 FROM applications a
 JOIN referral_links l ON l.organization_id = a.organization_id AND l.id = a.referral_link_id
 JOIN users u ON u.organization_id = l.organization_id AND u.id = l.referrer_user_id
-WHERE /*tenant*/a.organization_id = $1 AND a.business_unit_id = $2 AND a.id = $3";
+WHERE /*tenant*/a.organization_id = $1 AND a.business_unit_id = $2 AND a.id = ANY($3)";
 
 const SLUG: &str = "SELECT slug FROM organizations WHERE id = $1";
 
 /// The queries of this module, for the REL-01 test.
-pub const QUERIES: [&str; 5] = [INSERT, OWN, LIST, RESOLVE, REFERRER];
+pub const QUERIES: [&str; 5] = [INSERT, OWN, LIST, RESOLVE, REFERRERS];
 
 /// A row of `referral_links`: one user's link to one job.
 ///
@@ -253,25 +255,29 @@ pub(crate) async fn resolve(
     Ok(found.map(ReferralLinkId::from_uuid))
 }
 
-/// Who referred the application, for staff who read it.
-pub(crate) async fn referrer(
+/// Who referred each of `applications` that was referred, for staff who read them.
+pub(crate) async fn referrers(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
-    application: ApplicationId,
-) -> Result<Option<Referrer>, DbError> {
-    let row = sqlx::query(&tenant_sql(REFERRER))
+    applications: &[Uuid],
+) -> Result<HashMap<Uuid, Referrer>, DbError> {
+    let rows = sqlx::query(&tenant_sql(REFERRERS))
         .bind(tx.organization_id().as_uuid())
         .bind(unit.as_uuid())
-        .bind(application.as_uuid())
-        .fetch_optional(tx.conn())
+        .bind(applications)
+        .fetch_all(tx.conn())
         .await?;
-    row.map(|row| {
-        Ok(Referrer {
-            id: UserId::from_uuid(row.try_get("id")?),
-            display_name: row.try_get("display_name")?,
+    rows.iter()
+        .map(|row| {
+            Ok((
+                row.try_get("application_id")?,
+                Referrer {
+                    id: UserId::from_uuid(row.try_get("id")?),
+                    display_name: row.try_get("display_name")?,
+                },
+            ))
         })
-    })
-    .transpose()
+        .collect()
 }
 
 /// The slug of the transaction's organization, which its public job pages are under.
