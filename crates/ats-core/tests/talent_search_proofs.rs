@@ -12,6 +12,7 @@ use ats_core::ai::{
     ManualClock,
 };
 use ats_core::auth::OrgRole;
+use ats_core::candidates::identity::KeyKind;
 use ats_core::country_packs::{CountryCode, Purpose};
 use ats_core::cursor::Sealer;
 use ats_core::db;
@@ -21,6 +22,7 @@ use ats_core::llm_credentials::{CredentialsFallback, DbCredentialResolver};
 use ats_core::privacy::audit::Actor;
 use ats_core::privacy::consents::ConsentAction;
 use ats_core::talent::jobs::TalentAi;
+use ats_core::talent::lookup::{LookupRequest, TalentLookup};
 use ats_core::talent::page::{Page, PageRequest, SearchError, SearchFilter, TalentSearch};
 use ats_core::talent::query_embedding::QueryEmbeddings;
 use ats_core::talent::settings::SearchSettings;
@@ -517,4 +519,123 @@ fn a_search_reads_and_writes_only_its_own_organization() {
             Ok(())
         })
         .expect("no cross-tenant access");
+}
+
+/// The candidates a lookup of `key` in `unit` answers to the owner of `w`'s organization;
+/// `None` when it is refused.
+async fn look_up(w: &World, unit: BusinessUnitId, key: &str) -> Option<Vec<CandidateId>> {
+    let digest_keys = testing::digest_keys();
+    let lookup = TalentLookup {
+        pool: &w.pool,
+        digest_keys: &digest_keys,
+        lock_timeout: Duration::from_secs(30),
+    };
+    let request = LookupRequest {
+        organization_id: w.org,
+        business_unit_id: unit,
+        country: CountryCode::parse("US").expect("a country"),
+        actor: Actor::User(w.owner),
+        key,
+        trace_id: None,
+    };
+    let found = lookup
+        .lookup(request, |_: KeyKind| true, now())
+        .await
+        .ok()?;
+    Some(found.matches.iter().map(|m| m.candidate_id).collect())
+}
+
+async fn email_of(w: &World, candidate: CandidateId) -> String {
+    let mut tx = w.raw().await;
+    sqlx::query_scalar("SELECT email FROM candidates WHERE id = $1")
+        .bind(candidate.as_uuid())
+        .fetch_one(&mut *tx)
+        .await
+        .expect("an email")
+}
+
+#[test]
+fn a_lookup_reads_and_writes_only_its_own_organization() {
+    let runtime = tokio::runtime::Runtime::new().expect("a runtime");
+    let test_db = runtime.block_on(TestDatabase::create());
+    let pool = runtime.block_on(async {
+        let pool = db::connect(&test_db.settings()).await.expect("connect");
+        db::migrate(&pool).await.expect("migrate");
+        pool
+    });
+    let mut runner = TestRunner::new(Config {
+        cases: 12,
+        failure_persistence: None,
+        ..Config::default()
+    });
+    let sizes = (prop::collection::vec(1usize..3, 2..=3), 0usize..3);
+    runner
+        .run(&sizes, |(sizes, asking)| {
+            runtime.block_on(async {
+                let mut orgs = Vec::new();
+                for size in sizes {
+                    let slug = format!("org-{}", Uuid::new_v4().simple());
+                    let (org, unit) = testing::create_organization(&pool, &slug).await;
+                    let email = format!("owner@{slug}.test");
+                    let owner =
+                        testing::insert_user(&pool, org, &email, OrgRole::Owner, None).await;
+                    let w = World::attach(pool.clone(), org, unit, owner, now());
+                    let mut own = Vec::new();
+                    for _ in 0..size {
+                        own.push(engineer(&w, 12).await);
+                    }
+                    orgs.push((w, own));
+                }
+                let asking = asking % orgs.len();
+                let (w, own) = &orgs[asking];
+                for &candidate in own {
+                    let key = email_of(w, candidate).await;
+                    assert_eq!(look_up(w, w.unit, &key).await, Some(vec![candidate]));
+                }
+                for (index, (other, theirs)) in orgs.iter().enumerate() {
+                    if index == asking {
+                        continue;
+                    }
+                    let key = email_of(other, theirs[0]).await;
+                    assert_eq!(look_up(w, w.unit, &key).await, Some(Vec::new()));
+                    // Another organization's unit may be refused outright.
+                    let named = look_up(w, other.unit, &key).await;
+                    assert_eq!(named.unwrap_or_default(), Vec::new());
+
+                    let mut tx = w.raw().await;
+                    let rows: i64 = sqlx::query_scalar(
+                        "SELECT count(*) FROM audit_logs
+                         WHERE organization_id = $1 AND action = 'talent_pool.key_looked_up'",
+                    )
+                    .bind(other.org.as_uuid())
+                    .fetch_one(&mut *tx)
+                    .await
+                    .expect("a count");
+                    assert_eq!(rows, 0);
+                }
+            });
+            Ok(())
+        })
+        .expect("no cross-tenant access");
+}
+
+#[tokio::test]
+async fn a_key_changed_while_the_lookup_waits_for_its_holder_finds_nobody() {
+    let w = world().await;
+    let candidate = engineer(&w, 12).await;
+    let key = email_of(&w, candidate).await;
+    let (mut held, backend) = hold(&w, candidate).await;
+
+    let changed = async {
+        awaited(&w, backend).await;
+        sqlx::query("UPDATE candidates SET email = 'new@acme.test' WHERE id = $1")
+            .bind(candidate.as_uuid())
+            .execute(&mut *held)
+            .await
+            .expect("a new key");
+        held.commit().await.expect("commit");
+    };
+    let (found, ()) = tokio::join!(look_up(&w, w.unit, &key), changed);
+
+    assert_eq!(found, Some(Vec::new()));
 }

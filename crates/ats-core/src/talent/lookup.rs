@@ -92,7 +92,7 @@ impl TalentLookup<'_> {
             self.lock_timeout,
         )
         .await?;
-        let holders = repo::candidates::lookup_by_key(&mut tx, unit, &query, visible).await?;
+        let holders = repo::candidates::lookup_by_key(&mut tx, unit, &query, &visible).await?;
         let ids: Vec<Uuid> = holders
             .iter()
             .map(|holder| holder.candidate_id.as_uuid())
@@ -122,11 +122,16 @@ impl TalentLookup<'_> {
             ));
         }
         let pooled = in_pool(&mut tx, unit, &profiles, now).await?;
-        // Read under the locks of the check.
+        // Read under the locks of the check. The key may have changed hands since the first
+        // lookup, which locked nothing.
+        let still = repo::candidates::lookup_by_key(&mut tx, unit, &query, &visible).await?;
         let candidates = repo::candidates::get_many(&mut tx, unit, &ids).await?;
         let mut matches = Vec::new();
         for holder in holders {
-            if !pooled.contains_key(&holder.candidate_id) {
+            let holds = still
+                .iter()
+                .any(|h| h.candidate_id == holder.candidate_id && h.key == holder.key);
+            if !holds || !pooled.contains_key(&holder.candidate_id) {
                 continue;
             }
             let Some(candidate) = candidates.iter().find(|c| c.id == holder.candidate_id) else {

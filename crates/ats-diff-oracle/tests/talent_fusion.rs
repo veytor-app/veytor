@@ -23,6 +23,7 @@ fn ordered(ranks: &[Ranks]) -> Vec<Found> {
                 k1,
                 k2,
                 semantic_rank,
+                distance: None,
                 text_rank,
             }
         })

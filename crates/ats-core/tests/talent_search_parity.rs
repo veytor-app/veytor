@@ -10,19 +10,20 @@ use ats_core::ai::{
     ManualClock,
 };
 use ats_core::auth::OrgRole;
-use ats_core::country_packs::{CountryCode, DistanceUnit, NoticeLocale, Purpose};
+use ats_core::country_packs::{CountryCode, DistanceUnit};
 use ats_core::db;
 use ats_core::geo::{FixturePostalGeocoder, LatLon};
-use ats_core::ids::{BusinessUnitId, CandidateId, ConsentId, OrganizationId, UserId};
+use ats_core::ids::{BusinessUnitId, OrganizationId, UserId};
 use ats_core::llm_credentials::{CredentialsFallback, DbCredentialResolver};
 use ats_core::privacy::audit::Actor;
-use ats_core::privacy::consents::{ConsentAction, ConsentRecord, ConsentSource, NoticeIdentity};
 use ats_core::talent::page::{PageRequest, SearchFilter, TalentSearch};
 use ats_core::talent::query_embedding::QueryEmbeddings;
-use ats_core::talent::search::{Filters, PayCeiling, QueryVector, SearchQuery, ranked};
+use ats_core::talent::search::{
+    BRANCH_DEPTH, Filters, MAX_RESULTS, PayCeiling, QueryVector, RRF_K, SearchQuery, ranked,
+};
 use ats_core::talent::settings::SearchSettings;
 use ats_core::testing::{self, TestDatabase};
-use ats_diff_oracle::talent_search as oracle;
+use ats_diff_oracle::talent_search::{self as oracle, Action, Purpose};
 use jiff::{SignedDuration, Timestamp};
 use proptest::prelude::*;
 use proptest::test_runner::{Config, TestRunner};
@@ -32,6 +33,9 @@ use uuid::Uuid;
 
 const DIGEST: &str = "abababababababababababababababababababababababababababababababab";
 const OTHER_DIGEST: &str = "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd";
+/// The dimensions of the parity pool's vectors (ADR 0012 §4).
+const DIMENSIONS: usize = 768;
+const QUERY_SEED: u64 = 0;
 const CENTRE: (f64, f64) = (37.0, -122.0);
 const MIN_VERSION: u32 = 2;
 
@@ -62,14 +66,15 @@ struct Person {
     pool: History,
     scoring: History,
     anonymized: bool,
+    erasure_scheduled: bool,
     skills: Vec<&'static str>,
     months: i32,
     country: Option<&'static str>,
     /// Degrees from the centre.
     offset: Option<(i8, i8)>,
     words: Vec<&'static str>,
-    /// Degrees from the query's direction, and whether under the search's configuration.
-    angle: Option<(u8, bool)>,
+    /// The seed of the vector, and whether under the search's configuration.
+    embedding: Option<(u64, bool)>,
     pay: Option<(i64, &'static str, &'static str)>,
     contracts: Vec<&'static str>,
 }
@@ -106,14 +111,25 @@ fn words() -> impl Strategy<Value = Vec<&'static str>> {
 }
 
 fn person() -> impl Strategy<Value = Person> {
-    let consent = (history(), history(), prop::bool::weighted(0.04));
+    let consent = (
+        history(),
+        history(),
+        prop::bool::weighted(0.04),
+        prop::bool::weighted(0.04),
+    );
     let profile = (
         prop::sample::subsequence(vec!["go", "rust", "sql"], 0..=3),
         0i32..240,
         prop::option::of(prop::sample::select(vec!["BR", "US"])),
         prop::option::of((-3i8..=3, -3i8..=3)),
         words(),
-        prop::option::weighted(0.8, (0u8..180, prop::bool::weighted(0.9))),
+        prop::option::weighted(
+            0.8,
+            (
+                prop_oneof![1 => 1u64..4, 9 => any::<u64>()],
+                prop::bool::weighted(0.9),
+            ),
+        ),
     );
     let preferences = (
         prop::option::of((
@@ -127,12 +143,13 @@ fn person() -> impl Strategy<Value = Person> {
         pool: consent.0,
         scoring: consent.1,
         anonymized: consent.2,
+        erasure_scheduled: consent.3,
         skills: profile.0,
         months: profile.1,
         country: profile.2,
         offset: profile.3,
         words: profile.4,
-        angle: profile.5,
+        embedding: profile.5,
         pay: preferences.0,
         contracts: preferences.1,
     })
@@ -179,86 +196,73 @@ fn periods(period: &str) -> i64 {
     }
 }
 
-fn vector(degrees: u8) -> Vec<f32> {
-    let angle = f64::from(degrees).to_radians();
-    #[allow(clippy::cast_possible_truncation)]
-    let pair = vec![angle.cos() as f32, angle.sin() as f32];
-    pair
+/// Integer components from -16 to 16 (ADR 0012 §4): every dot product and squared norm is an
+/// integer that `float` holds exactly, so both sides compute the same distance, bit for bit.
+fn vector(seed: u64) -> Vec<f32> {
+    let mut state = seed;
+    (0..DIMENSIONS)
+        .map(|_| {
+            // SplitMix64.
+            state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut z = state;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            let component = i16::try_from((z ^ (z >> 31)) % 33).expect("small") - 16;
+            f32::from(component)
+        })
+        .collect()
 }
 
 /// The ledger rows of one purpose, and the grant the profile was built under.
-fn ledger(
-    history: History,
-    unit: BusinessUnitId,
-    candidate: Uuid,
-    purpose: Purpose,
-) -> (Vec<ConsentRecord>, Option<Uuid>) {
-    let row = |action, version, expires_at: Option<Timestamp>, at| ConsentRecord {
-        id: ConsentId::new(),
-        business_unit_id: unit,
-        candidate_id: CandidateId::from_uuid(candidate),
+fn ledger(history: History, purpose: Purpose) -> (Vec<oracle::ConsentRow>, Option<Uuid>) {
+    let row = |action, notice_version, expires_at: Option<Timestamp>, at| oracle::ConsentRow {
+        id: Uuid::new_v4(),
         purpose,
         action,
-        notice: NoticeIdentity {
-            pack: "generic".to_owned(),
-            version,
-            locale: NoticeLocale::EnUs,
-            sha256: "a".repeat(64),
-        },
-        source: ConsentSource::Portal,
-        evidence_message_id: None,
+        notice_version,
         // A talent pool grant always expires.
         expires_at: expires_at.or_else(|| {
-            (action == ConsentAction::Granted && purpose == Purpose::TalentPool)
+            (action == Action::Granted && purpose == Purpose::TalentPool)
                 .then(|| now() + SignedDuration::from_hours(24))
         }),
         occurred_at: at,
     };
-    let granted = |at| row(ConsentAction::Granted, MIN_VERSION, None, at);
+    let granted = |at| row(Action::Granted, MIN_VERSION, None, at);
     let rows = match history {
         History::Never => Vec::new(),
         History::Granted => vec![granted(ago(60))],
         History::Withdrawn => vec![
             granted(ago(60)),
-            row(ConsentAction::Withdrawn, MIN_VERSION, None, ago(30)),
+            row(Action::Withdrawn, MIN_VERSION, None, ago(30)),
         ],
         History::Regranted { .. } => vec![
             granted(ago(60)),
-            row(ConsentAction::Withdrawn, MIN_VERSION, None, ago(30)),
+            row(Action::Withdrawn, MIN_VERSION, None, ago(30)),
             granted(ago(10)),
         ],
-        History::ExpiredNotSwept => vec![row(
-            ConsentAction::Granted,
-            MIN_VERSION,
-            Some(ago(1)),
-            ago(60),
-        )],
-        History::BelowMinimum => vec![row(ConsentAction::Granted, MIN_VERSION - 1, None, ago(60))],
+        History::ExpiredNotSwept => vec![row(Action::Granted, MIN_VERSION, Some(ago(1)), ago(60))],
+        History::BelowMinimum => vec![row(Action::Granted, MIN_VERSION - 1, None, ago(60))],
     };
     let built = match history {
         History::Regranted { stale: false } => rows.last(),
         _ => rows.first(),
     }
-    .map(|row| row.id.as_uuid());
+    .map(|row| row.id);
     (rows, built)
 }
 
-fn reference(
-    people: &[Person],
-    ids: &[Uuid],
-    unit: BusinessUnitId,
-) -> oracle::ReferenceInMemoryHybridSearcher {
+fn reference(people: &[Person], ids: &[Uuid]) -> oracle::ReferenceInMemoryHybridSearcher {
     let pool = people
         .iter()
         .zip(ids)
         .map(|(person, &id)| {
-            let (mut rows, pool_grant) = ledger(person.pool, unit, id, Purpose::TalentPool);
-            let (scoring, scoring_grant) = ledger(person.scoring, unit, id, Purpose::AiScoring);
+            let (mut rows, pool_grant) = ledger(person.pool, Purpose::TalentPool);
+            let (scoring, scoring_grant) = ledger(person.scoring, Purpose::AiScoring);
             rows.extend(scoring);
             oracle::Candidate {
                 id,
                 anonymized: person.anonymized,
-                erasure_scheduled: false,
+                erasure_scheduled: person.erasure_scheduled,
                 ledger: rows,
                 desired_pay: person
                     .pay
@@ -280,9 +284,9 @@ fn reference(
                         point: person.offset.map(|(lat, lon)| {
                             (CENTRE.0 + f64::from(lat), CENTRE.1 + f64::from(lon))
                         }),
-                        embedding: person.angle.map(|(degrees, current)| oracle::Embedding {
+                        embedding: person.embedding.map(|(seed, current)| oracle::Embedding {
                             config_digest: if current { DIGEST } else { OTHER_DIGEST }.to_owned(),
-                            vector: vector(degrees),
+                            vector: vector(seed),
                         }),
                         text_score: None,
                     }),
@@ -352,6 +356,7 @@ async fn store(
             "profile": Uuid::new_v4(),
             "built": profile.is_some(),
             "anonymized": candidate.anonymized,
+            "erasure": candidate.erasure_scheduled,
             "pay": pay.map(|p| p.min_cents),
             "currency": pay.map(|p| &p.currency),
             "period": period,
@@ -369,11 +374,18 @@ async fn store(
         }));
         for row in &candidate.ledger {
             consents.push(json!({
-                "id": row.id.as_uuid(),
+                "id": row.id,
                 "candidate": candidate.id,
-                "purpose": row.purpose.as_str(),
-                "action": row.action.as_str(),
-                "version": row.notice.version,
+                "purpose": match row.purpose {
+                    Purpose::TalentPool => "talent_pool",
+                    Purpose::AiScoring => "ai_scoring",
+                },
+                "action": match row.action {
+                    Action::Granted => "granted",
+                    Action::Withdrawn => "withdrawn",
+                    Action::Expired => "expired",
+                },
+                "version": row.notice_version,
                 "expires_at": row.expires_at.map(micros),
                 "occurred_at": micros(row.occurred_at),
             }));
@@ -383,7 +395,8 @@ async fn store(
     let records = "jsonb_to_recordset($3) AS r(id uuid, document uuid, parse uuid, profile uuid,
         built bool, anonymized bool, pay bigint, currency text, period text, contracts text[],
         pool_grant uuid, scoring_grant uuid, words text, skills text[], months int,
-        country text, latitude float8, longitude float8, digest text, vector text)";
+        country text, latitude float8, longitude float8, digest text, vector text,
+        erasure bool)";
     let mut tx = pool.begin().await.expect("begin");
     sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
         .execute(&mut *tx)
@@ -443,9 +456,14 @@ async fn store(
         "INSERT INTO talent_profile_embeddings (organization_id, business_unit_id, candidate_id,
              talent_profile_id, text_digest, model, dimensions, config_digest, embedding,
              ai_scoring_grant_id, talent_pool_grant_id)
-         SELECT $1, $2, r.id, r.profile, sha256('x'), 'fake-embed', 2, r.digest,
+         SELECT $1, $2, r.id, r.profile, sha256('x'), 'fake-embed', vector_dims(r.vector::vector),
+             r.digest,
              r.vector::vector, r.scoring_grant, r.pool_grant
          FROM RECORDS WHERE r.built AND r.vector IS NOT NULL",
+        "INSERT INTO privacy_requests (id, organization_id, business_unit_id, candidate_id,
+             kind, status, requested_by, due_at, execute_after, created_at)
+         SELECT gen_random_uuid(), $1, $2, r.id, 'erasure', 'scheduled', 'candidate', now(),
+             now(), now() FROM RECORDS WHERE r.erasure",
         // Anonymized after the rows exist, as a real one is.
         "UPDATE candidates c SET full_name = NULL, email = NULL, anonymized_at = now()
          FROM RECORDS WHERE r.anonymized AND c.id = r.id AND c.organization_id = $1
@@ -531,7 +549,7 @@ fn query(ask: &Ask, searcher: &oracle::ReferenceInMemoryHybridSearcher) -> oracl
         has_text: ask.text.is_some(),
         vector: ask.semantic.then(|| oracle::Embedding {
             config_digest: DIGEST.to_owned(),
-            vector: vector(0),
+            vector: vector(QUERY_SEED),
         }),
     }
 }
@@ -590,7 +608,8 @@ async fn statement(
             id: row.key.candidate_id.as_uuid(),
             k1: row.key.k1,
             k2: row.key.k2,
-            semantic_rank: row.semantic.map(|s| s.rank),
+            semantic_rank: row.semantic.as_ref().map(|s| s.rank),
+            distance: row.semantic.map(|s| s.distance),
             text_rank: row.text_rank,
         })
         .collect()
@@ -669,6 +688,24 @@ fn case(max: usize) -> impl Strategy<Value = (Vec<Person>, Ask)> {
     )
 }
 
+/// The reference has its own constants; a drift of either side fails here.
+#[test]
+fn the_reference_and_production_agree_on_the_constants() {
+    assert_eq!(oracle::RRF_K, RRF_K);
+    assert_eq!(oracle::BRANCH_DEPTH as i64, BRANCH_DEPTH);
+    assert_eq!(oracle::MAX_RESULTS as i64, MAX_RESULTS);
+    let runtime = tokio::runtime::Runtime::new().expect("a runtime");
+    let (_db, pool) = runtime.block_on(database());
+    // Half a great circle is pi times the radius the database uses.
+    let half: f64 = runtime.block_on(async {
+        sqlx::query_scalar("SELECT talvoro_haversine_km(0, 0, 0, 180)")
+            .fetch_one(&pool)
+            .await
+            .expect("a distance")
+    });
+    assert!((half / std::f64::consts::PI - oracle::EARTH_RADIUS_KM).abs() < 1e-9);
+}
+
 /// Parity on the full ordered result, and no candidate outside the talent pool.
 #[test]
 fn the_statement_and_the_page_answer_as_the_reference_does() {
@@ -679,7 +716,7 @@ fn the_statement_and_the_page_answer_as_the_reference_does() {
             runtime.block_on(async {
                 let tenant = tenant(&pool).await;
                 let ids: Vec<Uuid> = people.iter().map(|_| Uuid::new_v4()).collect();
-                let mut searcher = reference(&people, &ids, tenant.unit);
+                let mut searcher = reference(&people, &ids);
                 let words = |id| {
                     let at = ids.iter().position(|other| *other == id).expect("listed");
                     people[at].words.join(" ")
@@ -738,7 +775,7 @@ fn insertion_order_changes_nothing_and_fewer_filters_drop_nobody() {
                 let mut answers = Vec::new();
                 for (database, reversed) in [(&first, false), (&second, true)] {
                     let tenant = tenant(database).await;
-                    let mut searcher = reference(&people, &ids, tenant.unit);
+                    let mut searcher = reference(&people, &ids);
                     // Ledger IDs are primary keys, so each database has its own.
                     if reversed {
                         searcher.pool.reverse();
@@ -761,4 +798,78 @@ fn insertion_order_changes_nothing_and_fewer_filters_drop_nobody() {
             Ok(())
         })
         .expect("determinism");
+}
+
+/// A query vector along the first axis, and a candidate `ones` steps away from it: the more
+/// steps, the farther.
+fn step(ones: usize) -> Vec<f32> {
+    let mut values = vec![0.0; DIMENSIONS];
+    values[0] = 16.0;
+    values[1..=ones].fill(1.0);
+    values
+}
+
+/// Broadening a filter recomputes every rank over the new eligible pool, and a candidate pushed
+/// past the cutoff of 200 leaves the result (ADR 0012 §4).
+#[test]
+fn a_broadened_filter_recomputes_the_ranks_and_the_cutoff() {
+    let runtime = tokio::runtime::Runtime::new().expect("a runtime");
+    runtime.block_on(async {
+        let (_db, pool) = database().await;
+        let tenant = tenant(&pool).await;
+        // By distance: 0..100 without the chip, then 100..250 with it.
+        let ids: Vec<Uuid> = (0..250).map(|_| Uuid::new_v4()).collect();
+        let people: Vec<Person> = (0..ids.len())
+            .map(|at| Person {
+                pool: History::Granted,
+                scoring: History::Granted,
+                anonymized: false,
+                erasure_scheduled: false,
+                skills: if at < 100 { Vec::new() } else { vec!["go"] },
+                months: 24,
+                country: None,
+                offset: None,
+                words: vec!["engineer"],
+                embedding: Some((0, true)),
+                pay: None,
+                contracts: Vec::new(),
+            })
+            .collect();
+        let mut searcher = reference(&people, &ids);
+        for (at, candidate) in searcher.pool.iter_mut().enumerate() {
+            let profile = candidate.profile.as_mut().expect("a profile");
+            profile.embedding.as_mut().expect("an embedding").vector = step(at);
+        }
+        store(&pool, &tenant, &searcher, &|_| "engineer".to_owned()).await;
+        let ask = |skills: &[&str]| oracle::Query {
+            now: now(),
+            min_notice_versions: [MIN_VERSION; 2],
+            filters: oracle::Filters {
+                skill_keys: skills.iter().map(|&s| s.to_owned()).collect(),
+                ..oracle::Filters::default()
+            },
+            has_text: false,
+            vector: Some(oracle::Embedding {
+                config_digest: DIGEST.to_owned(),
+                vector: step(0),
+            }),
+        };
+
+        for (skills, expected) in [(&["go"][..], &ids[100..]), (&[], &ids[..200])] {
+            let query = ask(skills);
+            let found = statement(&pool, &tenant, None, &query).await;
+
+            assert_eq!(found, searcher.search(&query));
+            let ranks: Vec<(Uuid, Option<u32>, i64)> = found
+                .iter()
+                .map(|f| (f.id, f.semantic_rank, f.k1))
+                .collect();
+            let wanted: Vec<(Uuid, Option<u32>, i64)> = expected
+                .iter()
+                .zip(1u32..)
+                .map(|(&id, rank)| (id, Some(rank), 1_000_000_000 / (60 + i64::from(rank))))
+                .collect();
+            assert_eq!(ranks, wanted);
+        }
+    });
 }
