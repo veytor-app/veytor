@@ -13,10 +13,12 @@ use sqlx::postgres::PgRow;
 use uuid::Uuid;
 
 use crate::candidates::identity::{Digest, DigestKeys, KeyKind, LookupQuery, ProofKind};
+use crate::candidates::preferences::{DesiredPay, JobPreferences};
 use crate::candidates::{ListCursor, StoredTaxId, ValidCandidate};
 use crate::country_packs::{CountryCode, NoticeLocale};
 use crate::db::DbError;
 use crate::ids::{ApiKeyId, BusinessUnitId, CandidateId, UserId};
+use crate::jobs::SalaryPeriod;
 use crate::privacy::notice::{NoticeOutcome, NoticeStatus, PublicNotice};
 use crate::repo::{from_micros, micros, record_query, tenant_sql};
 use crate::tenancy::TenantTx;
@@ -74,6 +76,8 @@ pub struct Candidate {
     pub postal_code: Option<String>,
     pub country: Option<CountryCode>,
     pub locale: NoticeLocale,
+    /// States nothing once anonymized.
+    pub job_preferences: JobPreferences,
     /// `None` for a candidate who was never owed a privacy notice.
     pub privacy_notice: Option<PublicNotice>,
     pub created_by: CreatedBy,
@@ -135,6 +139,7 @@ impl fmt::Debug for Candidate {
             .field("postal_code", &redacted(&self.postal_code))
             .field("country", &self.country)
             .field("locale", &self.locale)
+            .field("job_preferences", &self.job_preferences)
             .field("privacy_notice", &self.privacy_notice)
             .field("created_by", &self.created_by)
             .field("phone_revision", &self.phone_revision)
@@ -215,6 +220,7 @@ macro_rules! columns {
     () => {
         "id, business_unit_id, full_name, email, phone, tax_id_kind, tax_id_digest, linkedin_url,
        postal_code, country_code, locale, created_by::text AS created_by,
+       desired_pay_min_cents, desired_pay_currency, desired_pay_period, desired_contract_types,
        privacy_notice_status, privacy_notice_outcome, phone_revision,
        (extract(epoch FROM phone_enrolled_at) * 1000000)::bigint AS phone_enrolled_at,
        (extract(epoch FROM privacy_notice_due_at) * 1000000)::bigint AS privacy_notice_due_at,
@@ -311,6 +317,13 @@ RETURNING previous.email IS DISTINCT FROM c.email AS email_changed,
           (previous.country_code, previous.postal_code, previous.locale)
               IS DISTINCT FROM (c.country_code, c.postal_code, c.locale) AS location_changed";
 
+const SET_JOB_PREFERENCES: &str = "\
+UPDATE candidates
+SET desired_pay_min_cents = $4, desired_pay_currency = $5, desired_pay_period = $6,
+    desired_contract_types = $7
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+  AND anonymized_at IS NULL";
+
 /// The other candidates of the unit, not anonymized, that hold one of the keys of a write. Run in
 /// the write's transaction before the write (ADR 0010 section 3); the unique indexes stay the
 /// backstop for two writes at the same moment.
@@ -337,7 +350,7 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2
 
 /// The queries of this module. The REL-01 test runs each of them through this module's
 /// functions and proves they filter on both the organization and the unit.
-pub const UNIT_QUERIES: [&str; 9] = [
+pub const UNIT_QUERIES: [&str; 10] = [
     GET,
     GET_FOR_UPDATE,
     GET_MANY_FOR_UPDATE,
@@ -347,6 +360,7 @@ pub const UNIT_QUERIES: [&str; 9] = [
     CONFLICTS,
     COUNTRIES,
     SET_RETENTION,
+    SET_JOB_PREFERENCES,
 ];
 
 /// The keyed digest of a phone that a write stores beside it, so the sending job finds the holders
@@ -393,7 +407,23 @@ fn read(row: PgRow) -> Result<Candidate, DbError> {
             })
         })
         .transpose()?;
+    let pay_min: Option<i64> = row.try_get("desired_pay_min_cents")?;
+    let pay_currency: Option<String> = row.try_get("desired_pay_currency")?;
+    let pay_period: Option<String> = row.try_get("desired_pay_period")?;
+    let desired_pay = match (pay_min, pay_currency, pay_period) {
+        (Some(min_cents), Some(currency), Some(period)) => Some(DesiredPay {
+            min_cents,
+            currency,
+            period: SalaryPeriod::parse(&period).ok_or_else(|| unknown("desired_pay_period"))?,
+        }),
+        _ => None,
+    };
+    let job_preferences = JobPreferences {
+        desired_pay,
+        contract_types: row.try_get("desired_contract_types")?,
+    };
     Ok(Candidate {
+        job_preferences,
         id: CandidateId::from_uuid(row.try_get("id")?),
         business_unit_id: BusinessUnitId::from_uuid(row.try_get("business_unit_id")?),
         full_name: row.try_get("full_name")?,
@@ -547,6 +577,29 @@ pub async fn create(
     Ok(get(tx, unit, id)
         .await?
         .expect("the candidate was just created"))
+}
+
+/// Replaces the job preferences of one candidate of `unit` that is not anonymized. The caller
+/// validates them and holds the candidate's row lock.
+pub async fn set_job_preferences(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    id: CandidateId,
+    preferences: &JobPreferences,
+) -> Result<(), DbError> {
+    let organization_id = tx.organization_id();
+    let pay = preferences.desired_pay.as_ref();
+    sqlx::query(&tenant_sql(SET_JOB_PREFERENCES))
+        .bind(organization_id.as_uuid())
+        .bind(unit.as_uuid())
+        .bind(id.as_uuid())
+        .bind(pay.map(|pay| pay.min_cents))
+        .bind(pay.map(|pay| pay.currency.as_str()))
+        .bind(pay.map(|pay| pay.period.as_str()))
+        .bind(&preferences.contract_types)
+        .execute(tx.conn())
+        .await?;
+    Ok(())
 }
 
 /// Which contact keys an [`update`] changed, for the audit trail and the portal credentials.

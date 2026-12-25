@@ -170,6 +170,7 @@ describe("candidate writes", () => {
     email: null,
     locale: "en-US",
     phone_revision: 0,
+    job_preferences: null,
     masked_fields: [],
     created_at: "2026-01-01T00:00:00Z",
     last_activity_at: "2026-01-01T00:00:00Z",

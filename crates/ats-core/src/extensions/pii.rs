@@ -26,10 +26,12 @@ pub enum PiiField {
     PersonalTaxId,
     BirthDate,
     ProfileUrl,
+    /// The pay and contract types a candidate wants.
+    JobPreferences,
 }
 
 impl PiiField {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::FullName,
         Self::Email,
         Self::Phone,
@@ -37,6 +39,7 @@ impl PiiField {
         Self::PersonalTaxId,
         Self::BirthDate,
         Self::ProfileUrl,
+        Self::JobPreferences,
     ];
 }
 

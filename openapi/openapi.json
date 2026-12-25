@@ -1708,6 +1708,17 @@
             "format": "uuid",
             "type": "string"
           },
+          "job_preferences": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/JobPreferences",
+                "description": "The pay and contract types the candidate wants, as staff recorded them. `null` once\nanonymized, or when masked for the caller (listed in `masked_fields`)."
+              }
+            ]
+          },
           "last_activity_at": {
             "description": "Set at creation and by every change to the record by staff.",
             "format": "date-time",
@@ -1724,7 +1735,7 @@
             "$ref": "#/components/schemas/CandidateLocale"
           },
           "masked_fields": {
-            "description": "The fields masked for the caller, written as `null`. Always empty in the Community\nEdition; in the Enterprise Edition a `client_reviewer` of an external-client unit gets\n`email`, `phone`, `tax_id` and `linkedin_url` here and a `full_name` shortened to the\ngiven name and the last name's initial.",
+            "description": "The fields masked for the caller, written as `null`. Always empty in the Community\nEdition; in the Enterprise Edition a `client_reviewer` of an external-client unit gets\n`email`, `phone`, `tax_id`, `linkedin_url`, `postal_code` and `job_preferences` here and a\n`full_name` shortened to the given name and the last name's initial.",
             "items": {
               "type": "string"
             },
@@ -1800,6 +1811,7 @@
           "id",
           "business_unit_id",
           "locale",
+          "job_preferences",
           "phone_revision",
           "created_at",
           "last_activity_at",
@@ -3977,6 +3989,10 @@
           "full_name": {
             "description": "1 to 200 characters after trimming.",
             "type": "string"
+          },
+          "job_preferences": {
+            "$ref": "#/components/schemas/JobPreferences",
+            "description": "Contract type IDs come from the pack of `country_code`, else of the unit's country."
           },
           "linkedin_url": {
             "description": "A LinkedIn profile URL, such as `https://www.linkedin.com/in/name`. Stored in its\ncanonical form and unique in the business unit among candidates who are not anonymized.",
@@ -15649,6 +15665,10 @@
           },
           "full_name": {
             "type": "string"
+          },
+          "job_preferences": {
+            "$ref": "#/components/schemas/JobPreferences",
+            "description": "Replaces both preferences; a `null` `desired_pay` clears the pay. A missing member keeps\nwhat is on file."
           },
           "linkedin_url": {
             "description": "`null` removes the profile URL.",
