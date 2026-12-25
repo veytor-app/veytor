@@ -1,8 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { onlineManager } from "@tanstack/react-query";
 
-import { ApiError } from "@/lib/api-client";
+import { describe, expect, it, vi } from "vitest";
+
+import { ApiError, apiClient } from "@/lib/api-client";
 import ptBR from "@/locales/pt-BR.json";
 
+import { type Offer, runOfferAction } from "./api";
 import { offerErrorKey, offerErrorWait } from "./errors";
 import { type OfferForm, offerBody, offerPatch } from "./form";
 import { letterBlocks, missingTerms, previewLetter } from "./letter";
@@ -158,3 +161,19 @@ describe("an action without a response", () => {
     expect(offerErrorKey(unanswered)).toBe("offers.errors.generic");
   });
 });
+
+it.each(["send", "resend", "share"] as const)(
+  "sends no %s while offline and never calls its outcome unknown",
+  async (action) => {
+    const post = vi.spyOn(apiClient, "POST").mockResolvedValue({} as never);
+    onlineManager.setOnline(false);
+    try {
+      const error = await runOfferAction("unit", { id: "offer", revision: 1 } as Offer, { action }).catch((e) => e);
+      expect(offerErrorKey(error, { unanswered: true })).toBe("offers.errors.generic");
+      expect(post).not.toHaveBeenCalled();
+    } finally {
+      onlineManager.setOnline(true);
+      post.mockRestore();
+    }
+  },
+);
