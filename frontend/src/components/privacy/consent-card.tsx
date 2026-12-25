@@ -7,6 +7,7 @@ import { FileText } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { AuthNotice } from "@/components/auth/auth-card";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { isCandidateWriteOutcomeUnknown } from "@/lib/candidates";
 import { isNotSent, onlineWrites } from "@/lib/not-sent";
@@ -75,9 +76,14 @@ export function ConsentCard({
   // A decision whose answer was lost stays unknown, whatever a later offline attempt does,
   // until a decision succeeds: that settles the state of the consent.
   const [writes, setWrites] = useState(decisionWrites);
-  // The read that was on screen when an answer was lost: a decision needs a newer one.
-  const [lostRead, setLostRead] = useState<number | null>(null);
-  const unread = lostRead !== null && readAt <= lostRead;
+  // The decision whose answer was lost, and the read that was on screen then: the next decision
+  // needs a newer one.
+  const [lost, setLost] = useState<{ action: ConsentDecisionAction; readAt: number } | null>(null);
+  const unread = lost !== null && readAt <= lost.readAt;
+  // A read can finish before a slow decision commits. Until one shows that decision, or a later
+  // decision succeeds, the status it gives is not shown as current.
+  const unsettled = lost !== null && (state.status === "active") !== (lost.action === "grant");
+  if (lost && !unread && !unsettled) setLost(null);
   const mutation = useMutation({
     mutationFn: (action: ConsentDecisionAction) =>
       writes[action](() => decideConsent(purpose, action, notice, sessionReference)),
@@ -92,7 +98,9 @@ export function ConsentCard({
             ? { ...receipt, expires_at: null }
             : null,
         );
-        return refreshPhoneOverview(queryClient);
+        await refreshPhoneOverview(queryClient);
+        setLost(null);
+        return;
       }
       const receipt = result.receipt ?? null;
       const written = await recordPortalConsent(queryClient, sessionReference, purpose, {
@@ -104,6 +112,7 @@ export function ConsentCard({
       if (written && receipt) {
         queryClient.setQueryData<ConsentReceipt>(portalReceiptQueryKey(receipt.consent_id), receipt);
       }
+      setLost(null);
     },
     onError: (error, action) => {
       if (isNotSent(error)) {
@@ -117,7 +126,7 @@ export function ConsentCard({
       }
       // The decision may be saved, and another session may have changed it since.
       if (isCandidateWriteOutcomeUnknown(error)) {
-        setLostRead(readAt);
+        setLost({ action, readAt });
         void (phone
           ? refreshPhoneOverview(queryClient)
           : queryClient.invalidateQueries({ queryKey: PORTAL_ME_QUERY_KEY }));
@@ -161,7 +170,7 @@ export function ConsentCard({
   return (
     <article
       data-testid={`consent-card-${purpose}`}
-      data-status={state.status}
+      data-status={unsettled ? "unconfirmed" : state.status}
       aria-labelledby={`consent-${purpose}-title`}
       className="bg-card text-card-foreground flex flex-col gap-4 rounded-md border p-5"
     >
@@ -172,7 +181,13 @@ export function ConsentCard({
           </h3>
           <p className="text-muted-foreground text-sm">{t(`privacy.purposes.${purpose}.summary`)}</p>
         </div>
-        <ConsentStatusBadge status={state.status} testId={`consent-status-${purpose}`} />
+        {unsettled ? (
+          <Badge variant="outline" data-testid={`consent-status-${purpose}`} data-status="unconfirmed">
+            {t("privacy.consents.statusUnconfirmed")}
+          </Badge>
+        ) : (
+          <ConsentStatusBadge status={state.status} testId={`consent-status-${purpose}`} />
+        )}
       </header>
       <NoticeText
         text={notice.text}
@@ -188,7 +203,7 @@ export function ConsentCard({
             {notice.version}
           </dd>
         </div>
-        {state.since ? (
+        {state.since && !unsettled ? (
           <div className="flex items-baseline gap-1.5">
             <dt>{t("privacy.consents.since")}</dt>
             <dd className={MONO_CLASSES} data-testid={`consent-since-${purpose}`} {...USER_CONTENT}>
@@ -196,7 +211,7 @@ export function ConsentCard({
             </dd>
           </div>
         ) : null}
-        {!phone && active && state.expires_at ? (
+        {!phone && active && !unsettled && state.expires_at ? (
           <div className="flex items-baseline gap-1.5">
             <dt>{t("privacy.consents.expires")}</dt>
             <dd className={MONO_CLASSES} data-testid={`consent-expires-${purpose}`} {...USER_CONTENT}>

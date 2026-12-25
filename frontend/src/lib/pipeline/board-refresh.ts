@@ -27,6 +27,16 @@ export function hasPendingCard({ client, unit, job }: BoardTarget) {
     .some(([, data]) => data?.pages.some((page) => page.items.some((card) => card.fit?.status === "pending")));
 }
 
+/** One tick of the Pending-card timer: only a visible tab with no drag in progress reads. */
+export function readPendingCards(
+  reads: { cards: (target: BoardTarget) => unknown },
+  target: BoardTarget,
+  held: () => boolean,
+) {
+  if (document.visibilityState !== "visible" || held() || !hasPendingCard(target)) return;
+  void reads.cards(target);
+}
+
 /** The board a refresh reads. */
 export type BoardTarget = { client: QueryClient; unit: string; job: string };
 
@@ -45,14 +55,19 @@ export function createBoardRefresh({
   onDenied: (status: number) => void;
 }) {
   let running: symbol | null = null;
-  let queued = false;
+  /** What the next pass reads for: one event's targets, or everything. */
+  let queued: LiveEvent | "all" | null = null;
+  /** The pass in flight reads the cards alone. */
+  let cardsOnly = false;
   let waited = 0;
 
   async function refresh({ client, unit, job }: BoardTarget, event?: LiveEvent) {
     // Coalesce moves, but never wait for an old snapshot when an erasure
     // or a resync could have invalidated personally identifiable data.
     if (running && event && event.kind !== "candidates_changed") {
-      queued = true;
+      // Behind a read of the cards alone, one event keeps its own targets, so the open drawer is
+      // not reset.
+      queued = cardsOnly && queued === null ? event : "all";
       return;
     }
     const generation = Symbol();
@@ -63,6 +78,7 @@ export function createBoardRefresh({
     // the replacement snapshot before clearing the flag. A full reset
     // also cancels obsolete drawer reads before they can publish data.
     let change = queued ? undefined : event;
+    cardsOnly = false;
     const read = async (...key: string[]) => {
       const detail = key[0] === "application" || key[0] === "scorecards";
       try {
@@ -81,7 +97,8 @@ export function createBoardRefresh({
     };
     try {
       do {
-        queued = false;
+        queued = null;
+        cardsOnly = change === CARDS;
         waited = 0;
         const reads = [read("board", job)];
         const data = change?.data;
@@ -92,7 +109,7 @@ export function createBoardRefresh({
         } else {
           for (const stage of data.stage_ids) reads.push(read("column", job, stage));
         }
-        if (!data || change?.kind === "stages_changed") reads.push(read("stages", job));
+        if (change !== CARDS && (!data || change?.kind === "stages_changed")) reads.push(read("stages", job));
         if (data && change?.kind === "candidates_changed") {
           for (const id of data.application_ids) {
             reads.push(read("application", id), read("scorecards", "application", id));
@@ -108,7 +125,8 @@ export function createBoardRefresh({
         // Only a pass that read everything says the board is current again; waiting for the
         // queue to empty would keep a slow board delayed, and polling, for ever.
         if (!change) onRead();
-        change = undefined;
+        const next = queued as LiveEvent | "all" | null;
+        change = next === "all" || next === null ? undefined : next;
       } while (queued);
     } catch (error) {
       if (running !== generation) return;
@@ -125,7 +143,7 @@ export function createBoardRefresh({
     /** Reads the cards again. It never restarts a read that is running. */
     cards(target: BoardTarget) {
       const { client, unit, job } = target;
-      const reading = ["board", "column"].some((part) =>
+      const reading = ["board", "column", "stages"].some((part) =>
         client.isFetching({ queryKey: [...pipelineKey(unit), part, job] }),
       );
       return running || reading ? Promise.resolve() : refresh(target, CARDS);
@@ -134,7 +152,7 @@ export function createBoardRefresh({
     /** Forgets the running refresh and what waits for it: their results no longer count. */
     stop() {
       running = null;
-      queued = false;
+      queued = null;
     },
 
     // A failed subscription retry can coincide with the fallback timer or a
@@ -142,7 +160,7 @@ export function createBoardRefresh({
     // A running refresh reads once more instead, so a retry never restarts its slow columns.
     fallback(target: BoardTarget) {
       const { client, unit, job } = target;
-      if (running) queued = true;
+      if (running) queued = "all";
       else if (!client.isFetching({ queryKey: [...pipelineKey(unit), "board", job] })) void refresh(target);
     },
 
@@ -151,7 +169,7 @@ export function createBoardRefresh({
       // Reading again now would restart a column slower than the poll, for ever. The running
       // refresh reads once more when all of its reads have settled.
       if (running && ++waited < HUNG_REFRESH_POLLS) {
-        queued = true;
+        queued = "all";
         return;
       }
       const reading = running

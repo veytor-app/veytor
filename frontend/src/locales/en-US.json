@@ -3199,7 +3199,8 @@
         "expired": "Expired",
         "none": "Not granted"
       },
-      "unconfirmed": "We could not confirm your decision. It may already be saved. Check the status shown here before you choose again."
+      "unconfirmed": "We could not confirm your decision. It may already be saved, or still be on its way. You can send it again.",
+      "statusUnconfirmed": "Not confirmed"
     },
     "purposes": {
       "ai_scoring": {

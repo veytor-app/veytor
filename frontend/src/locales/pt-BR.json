@@ -3199,7 +3199,8 @@
         "expired": "Expirado",
         "none": "Não concedido"
       },
-      "unconfirmed": "Não foi possível confirmar sua decisão. Ela pode já ter sido salva. Confira o status exibido aqui antes de escolher novamente."
+      "unconfirmed": "Não foi possível confirmar sua decisão. Ela pode já ter sido salva ou ainda estar a caminho. Você pode enviá-la de novo.",
+      "statusUnconfirmed": "Não confirmado"
     },
     "purposes": {
       "ai_scoring": {

@@ -6,7 +6,7 @@ import { ApiError, apiClient } from "@/lib/api-client";
 import { applicationOffersQuery } from "@/lib/offers/api";
 
 import { pipelineKey } from "./api";
-import { createBoardRefresh, HUNG_REFRESH_POLLS, hasPendingCard } from "./board-refresh";
+import { createBoardRefresh, HUNG_REFRESH_POLLS, hasPendingCard, readPendingCards } from "./board-refresh";
 import type { LiveEvent } from "./live";
 
 const moved: LiveEvent = {
@@ -211,4 +211,77 @@ it("finds a Pending card among the loaded columns", () => {
   expect(hasPendingCard(target)).toBe(true);
   target.client.setQueryData(key, column("scored"));
   expect(hasPendingCard(target)).toBe(false);
+});
+
+it.each([
+  ["a visible tab with no drag", "visible", false, 1],
+  ["a hidden tab", "hidden", false, 0],
+  ["a drag in progress", "visible", true, 0],
+])("reads Pending cards on the timer: %s", (_, visibilityState, held, reads) => {
+  vi.stubGlobal("document", { visibilityState });
+  const { target } = openBoard();
+  const observer = new QueryObserver(target.client, {
+    queryKey: [...pipelineKey("unit"), "column", "job", "applied"],
+    staleTime: Number.POSITIVE_INFINITY,
+    initialData: { pages: [{ items: [{ fit: { status: "pending" } }] }] },
+  });
+  observer.subscribe(() => {});
+  const cards = vi.fn();
+  readPendingCards({ cards }, target, () => held);
+  expect(cards).toHaveBeenCalledTimes(reads);
+  vi.unstubAllGlobals();
+});
+
+/** A board whose other queries are open too, with the reads each one sends. */
+function openPanels(board: ReturnType<typeof openBoard>) {
+  const sent: Record<string, number> = {};
+  const release: (() => void)[] = [];
+  for (const key of [
+    ["stages", "job"],
+    ["column", "job", "applied"],
+    ["application", "a"],
+  ]) {
+    const name = key[0] as string;
+    const observer = new QueryObserver(board.target.client, {
+      queryKey: [...pipelineKey("unit"), ...key],
+      initialData: 0,
+      staleTime: Number.POSITIVE_INFINITY,
+      queryFn: () => {
+        sent[name] = (sent[name] ?? 0) + 1;
+        return new Promise<number>((resolve) => release.push(() => resolve(1)));
+      },
+    });
+    observer.subscribe(() => {});
+  }
+  return {
+    sent,
+    release: () => {
+      for (const resolve of release.splice(0)) resolve();
+    },
+  };
+}
+
+it("reads the cards alone, and keeps the targets of an event that arrives meanwhile", async () => {
+  const board = openBoard();
+  const panels = openPanels(board);
+  const done = board.reads.cards(board.target);
+  const first = await board.read(1);
+  void board.reads.refresh(board.target, moved);
+  first.resolve();
+  panels.release();
+  (await board.read(2)).resolve();
+  await vi.waitFor(() => expect(panels.sent.column).toBe(2));
+  panels.release();
+  await done;
+  // The event reads the open drawer as it always does; the stages, which only a full pass reads, stay.
+  expect(panels.sent).toEqual({ column: 2, application: 1 });
+});
+
+it("does not read the cards while the stages are being read", async () => {
+  const board = openBoard();
+  const panels = openPanels(board);
+  void board.target.client.refetchQueries({ queryKey: [...pipelineKey("unit"), "stages", "job"] });
+  await board.reads.cards(board.target);
+  expect(board.started()).toBe(0);
+  panels.release();
 });

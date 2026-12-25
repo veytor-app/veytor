@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { useTranslation } from "react-i18next";
 
@@ -68,6 +68,12 @@ export function PortalPhone({
   /** An answer about this code was lost, so no later refusal can say whether it was wrong or used up. */
   const [lost, setLost] = useState(false);
   const refused = lost ? "unconfirmed" : "refused";
+  const input = useRef<HTMLInputElement>(null);
+  /** How often a new code was asked for: its button goes away, so the phone field takes the focus. */
+  const [restarts, setRestarts] = useState(0);
+  useEffect(() => {
+    if (restarts) input.current?.focus();
+  }, [restarts]);
   async function submit(value: string) {
     if (pending) return;
     setPending(true);
@@ -152,6 +158,7 @@ export function PortalPhone({
         >
           <Label htmlFor="portal-value">{enteringCode ? t("privacy.phone.code") : t("privacy.phone.number")}</Label>
           <Input
+            ref={input}
             className="font-mono"
             id="portal-value"
             name="value"
@@ -193,6 +200,7 @@ export function PortalPhone({
             setUnits([]);
             setFailed(null);
             setLost(false);
+            setRestarts((count) => count + 1);
           }}
           data-testid="portal-code-again"
         >

@@ -10,6 +10,7 @@ import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { isApiError } from "@/lib/api-client";
+import { refreshActive } from "@/lib/background-reads";
 import { isCandidateWriteOutcomeUnknown } from "@/lib/candidates";
 import { onlineWrites } from "@/lib/not-sent";
 import { pipelineKey } from "@/lib/pipeline/api";
@@ -88,7 +89,11 @@ export function ResumeSection({
       if (document) setUploaded({ documentId: document.id, at: Date.now() });
       return refresh();
     },
-    onError: (error) => (isCandidateWriteOutcomeUnknown(error) ? refresh() : undefined),
+    // The app reads again here, at once or on reconnect, so these reads are background reads.
+    onError: (error) =>
+      isCandidateWriteOutcomeUnknown(error)
+        ? Promise.all([rereadResume(client, unit, candidateId), refreshActive(client, pipelineKey(unit))])
+        : undefined,
   });
   const reparse = useMutation({
     ...parseAgainMutation(unit, candidateId),
