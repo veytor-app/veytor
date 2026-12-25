@@ -99,11 +99,18 @@ const fitWith = (value: Schema["FitExplanation"] | null): Schema["FitEvaluation"
   })),
 });
 
+const allPermissions = ["applications.read", "candidates.read", "jobs.read"];
+const withoutCandidates = ["applications.read", "jobs.read"];
+
+/** The window gets the focus again, which reads the stale queries without a reset. */
+const refocus = (page: Page) => page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+
 /** Opens the application drawer; `answer` answers each read of the fit, numbered from 1. */
 async function openDrawer(
   page: Page,
   locale: AppOptions["appLocale"],
   answer: (read: number) => Schema["FitEvaluation"],
+  unitPermissions: () => string[] = () => allPermissions,
 ) {
   const me: Schema["Me"] = {
     business_units: [
@@ -122,11 +129,15 @@ async function openDrawer(
     enterprise_modules: [],
     permissions: {
       organization: ["organization.read"],
-      business_units: { [ids.businessUnit]: ["applications.read", "candidates.read", "jobs.read"] },
+      business_units: { [ids.businessUnit]: unitPermissions() },
     },
     user: { id: ids.candidate, org_role: "owner", display_name: "Example Recruiter", email: "recruiter@example.test" },
   };
-  await page.route("**/v1/me", (route) => route.fulfill({ json: me }));
+  await page.route("**/v1/me", (route) =>
+    route.fulfill({
+      json: { ...me, permissions: { ...me.permissions, business_units: { [ids.businessUnit]: unitPermissions() } } },
+    }),
+  );
   await page.route("**/readyz", (route) => route.fulfill({ json: { status: "ready", checks: [] } }));
   await installPipelineFixture(page);
   // Registered last, so these answer before the pipeline fixture.
@@ -331,3 +342,65 @@ for (const [change, parseId] of [
     await expectCited(page, first);
   });
 }
+
+for (const status of [403, 404, 500]) {
+  scenario(
+    `takes the explanation off the screen when a read of the fit answers ${status}`,
+    async ({ page, appLocale }) => {
+      await openDrawer(page, appLocale, () => fitWith(explanation));
+      await page.getByTestId(`fit-explanation-cite-${skill(1)}`).click();
+      await expectCited(page, first);
+
+      await page.route(
+        (url) => url.pathname.endsWith(`/applications/${ids.application}/fit`),
+        (route) => route.fulfill({ status, contentType: "application/problem+json", json: { status } }),
+      );
+      await refocus(page);
+
+      // The assertions on the explanation wait for the error first, and then only briefly: a later
+      // board poll resets the fit, which would take the old answer off the screen by itself.
+      const soon = { timeout: 1_000 };
+      const error = status === 403 ? "forbidden-page" : "application-fit-error";
+      await expect(page.getByTestId(error)).toBeAttached({ timeout: 15_000 });
+      if (status === 500) {
+        await expect(page.getByTestId("fit-explanation")).toBeHidden(soon);
+        await expectCited(page, first);
+      } else {
+        await expect(page.getByTestId("fit-explanation")).toHaveCount(0, soon);
+        await expect(page.getByTestId("resume-viewer")).toHaveCount(0, soon);
+      }
+    },
+  );
+}
+
+scenario("shows the page of a quote without a button to who may not read candidates", async ({ page, appLocale }) => {
+  await openDrawer(
+    page,
+    appLocale,
+    () => fitWith(explanation),
+    () => withoutCandidates,
+  );
+  await expect(page.getByTestId(`fit-explanation-page-${skill(3)}`)).toHaveText(
+    translate(appLocale, "candidates.resume.viewer.page").replace("{{page}}", "2"),
+  );
+  await expect(page.getByTestId(/^fit-explanation-cite-/)).toHaveCount(0);
+});
+
+scenario("closes the resume when the permission to read candidates is lost", async ({ page, appLocale }) => {
+  let permissions = allPermissions;
+  await openDrawer(
+    page,
+    appLocale,
+    () => fitWith(explanation),
+    () => permissions,
+  );
+  await page.getByTestId(`fit-explanation-cite-${skill(1)}`).click();
+  await expectCited(page, first);
+
+  permissions = withoutCandidates;
+  await refocus(page);
+
+  await expect(page.getByTestId("resume-viewer")).toHaveCount(0);
+  await expect(page.getByTestId(/^fit-explanation-cite-/)).toHaveCount(0);
+  await expect(page.getByTestId(`fit-explanation-page-${skill(1)}`)).toBeVisible();
+});
