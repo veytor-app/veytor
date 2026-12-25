@@ -1905,6 +1905,36 @@ fn a_run_moved_out_from_under_a_shape_in_front_is_kept_with_a_limit() {
 }
 
 #[test]
+fn a_shape_in_front_elsewhere_does_not_show_a_moved_white_run() {
+    let raised = r#"<w:color w:val="FFFFFF"/><w:position w:val="24"/>"#;
+    let elsewhere = paragraph(&anchored(
+        0,
+        (8000, 12_000),
+        (500, 500),
+        &rectangle("101010", 100_000),
+    ));
+    let text = paragraph(&run(raised, "Secret"));
+    let body = text.clone() + &line("Seen") + &elsewhere;
+    let extraction = read_parts(&body, &[]);
+    assert_eq!(extraction.source_text, "Seen");
+    assert_eq!(extraction.hidden_text, "Secret");
+
+    // In a header or footer, with the shape in front in the body or in the part itself.
+    for kind in ["header", "footer"] {
+        for (of_part, of_body) in [
+            (String::new(), elsewhere.clone()),
+            (elsewhere.clone(), String::new()),
+        ] {
+            let body = of_body + &line("Body") + &section(&reference(kind, "default", "p"));
+            let part = Part("p", kind, "part1.xml", text.clone() + &of_part);
+            let extraction = read_parts(&body, &[part]);
+            assert_eq!(extraction.source_text, "Body", "{kind}");
+            assert_eq!(extraction.hidden_text, "Secret", "{kind}");
+        }
+    }
+}
+
+#[test]
 fn a_moved_header_run_under_a_shape_of_the_body_is_kept_with_a_limit() {
     let header = paragraph(&run(r#"<w:position w:val="-96"/>"#, "Name"));
     let body = page_band(0, "FFFFFF", 1300)

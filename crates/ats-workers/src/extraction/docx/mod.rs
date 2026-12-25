@@ -405,14 +405,20 @@ impl Stack<'_> {
             return self.judge_unplaced(piece);
         }
         // Where a moved run lies among the shapes of its pages is not known.
-        let displaced = piece.moved
-            && self.shapes.iter().any(|shape| {
-                self.is_on(shape, piece.page)
-                    || piece
-                        .part
-                        .is_some_and(|part| self.pages[part].has(shape.page))
-            });
-        let unread = piece.unread || displaced;
+        let around = || {
+            self.shapes.iter().filter(|shape| {
+                piece.moved
+                    && (self.is_on(shape, piece.page)
+                        || piece
+                            .part
+                            .is_some_and(|part| self.pages[part].has(shape.page)))
+            })
+        };
+        // A shape in front only leaves a cover uncertain. One that may lie under the run may
+        // give it a contrast that its line does not have.
+        let displaced = around().next().is_some();
+        let unread = piece.unread
+            || around().any(|shape| shape.level < piece.level || self.is_beside(shape, piece));
         if piece.part.is_some() {
             // The body lies over a header or footer. It hides a line only when it covers it
             // from the front on every page that shows the part.
@@ -444,7 +450,7 @@ impl Stack<'_> {
                     && shape.level > piece.level
                     && shape.area.overlaps(piece.line)
             });
-            if (crossed || over().next().is_some()) && self.may_show(piece, unread) {
+            if (crossed || over().next().is_some()) && self.may_show(piece, displaced, unread) {
                 let mut limits = vec![HiddenTextLimit::UnplacedLine];
                 if displaced {
                     limits.push(HiddenTextLimit::UnreadConstruct);
@@ -466,11 +472,15 @@ impl Stack<'_> {
                     })
             })
         });
-        if !shown && elsewhere && self.may_show(piece, unread) {
-            return (true, vec![HiddenTextLimit::UnplacedLine]);
+        if !shown && elsewhere && self.may_show(piece, displaced, unread) {
+            let mut limits = vec![HiddenTextLimit::UnplacedLine];
+            if displaced {
+                limits.push(HiddenTextLimit::UnreadConstruct);
+            }
+            return (true, limits);
         }
         let mut limits = Vec::new();
-        if unread || background == Backing::Unread {
+        if unread || displaced || background == Backing::Unread {
             limits.push(HiddenTextLimit::UnreadConstruct);
         }
         if background == Backing::Mixed {
@@ -482,8 +492,8 @@ impl Stack<'_> {
 
     /// Whether a reader may see a header or footer line: with the shapes of the other placed
     /// part, or without them, since on which pages and in which order the two meet is not
-    /// certain.
-    fn may_show(&self, piece: &Piece, unread: bool) -> bool {
+    /// certain. No shape is taken to cover a displaced run.
+    fn may_show(&self, piece: &Piece, displaced: bool, unread: bool) -> bool {
         if piece.hidden {
             return false;
         }
@@ -504,7 +514,8 @@ impl Stack<'_> {
             .into_iter()
             .any(|under| {
                 let background = self.background(piece, under);
-                shows(piece, alone.clone(), background, unread)
+                let veils = if displaced { Vec::new() } else { alone.clone() };
+                shows(piece, veils, background, unread)
             })
     }
 
