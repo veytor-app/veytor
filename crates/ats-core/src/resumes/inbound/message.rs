@@ -149,8 +149,12 @@ fn delimiter(body: &[u8], boundary: &str) -> Option<(usize, usize, bool)> {
             .strip_prefix(b"--")
             .and_then(|rest| rest.strip_prefix(boundary.as_bytes()))
         {
-            let close = rest.starts_with(b"--");
-            if close || rest.iter().all(u8::is_ascii_whitespace) {
+            // A longer boundary of an inner part may start with this one and `--`.
+            let (close, padding) = match rest.strip_prefix(b"--") {
+                Some(padding) => (true, padding),
+                None => (false, rest),
+            };
+            if padding.iter().all(u8::is_ascii_whitespace) {
                 return Some((at, end, close));
             }
         }
