@@ -423,13 +423,13 @@ impl CappedWorker {
 }
 
 const RESCORE_SWEEP_JOB: &str = "fit.reconcile_rescore_runs";
-const RESCORE_SWEEP_SCHEDULE: &str = "* * * * *[UTC]";
+const RESCORE_SWEEP_SCHEDULE: &str = "0 * * * * *[UTC]";
 
 #[derive(Clone, Serialize, Deserialize)]
 struct ReconcileRescoreRuns {}
 
 const DIGEST_SWEEP_JOB: &str = "fit.reconcile_embedding_digests";
-const DIGEST_SWEEP_SCHEDULE: &str = "17 * * * *[UTC]";
+const DIGEST_SWEEP_SCHEDULE: &str = "0 17 * * * *[UTC]";
 
 #[derive(Clone, Serialize, Deserialize)]
 struct ReconcileEmbeddingDigests {}

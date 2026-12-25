@@ -189,6 +189,12 @@ async fn measure_ranking(
         failures.extend(failed);
         failures.extend(tally.samples.iter().map(|s| format!("error sample: {s}")));
     }
+    let mut workers = ApiProcess::start(settings, Duration::from_secs(300))?;
+    match match_ranking::fan_out_finished(&mut connection, dataset.job).await {
+        Ok(took) => eprintln!("fan-out finished after {:.1} s", took.as_secs_f64()),
+        Err(failure) => failures.push(failure),
+    }
+    workers.stop();
     Ok(Report {
         scenario: options.scenario.clone(),
         runner,

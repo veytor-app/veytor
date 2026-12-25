@@ -7,8 +7,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ats_core::ai::{
-    EndpointSource, FakeProvider, GatewaySettings, InMemoryUsageStore, LlmGateway, ProviderConfig,
-    ProviderKind, StaticCredentialResolver,
+    EmbedStep, EndpointSource, FakeProvider, GatewaySettings, InMemoryUsageStore, LlmError,
+    LlmGateway, ProviderConfig, ProviderKind, StaticCredentialResolver,
 };
 use ats_core::auth::OrgRole;
 use ats_core::calibration::configuration::{reconcile_embedding_digests, rescore_organization};
@@ -27,6 +27,7 @@ use ats_core::testing::pipeline::insert_application;
 use ats_core::testing::resumes::RecordingResumeQueue;
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use tokio::sync::Notify;
 use uuid::Uuid;
 
 use common::{AuthApp, TestResponse, call};
@@ -712,6 +713,144 @@ async fn another_embedding_configuration_evaluates_the_scores_of_the_organizatio
         .await
         .expect("the scan");
     assert_eq!(f.queue.take_evaluations().len(), 2);
+}
+
+#[tokio::test]
+async fn an_evaluation_commit_a_settings_save_and_a_move_finish_together() {
+    let f = Scored::new().await;
+    let application: Uuid = scalar(
+        &f.app.pool,
+        "SELECT application_id FROM application_fit_evaluations LIMIT 1",
+    )
+    .await;
+
+    // A save finishes while another transaction holds every application row.
+    let mut held = f.app.pool.begin().await.unwrap();
+    sqlx::query("SELECT id FROM applications FOR UPDATE")
+        .execute(&mut *held)
+        .await
+        .unwrap();
+    f.call(
+        "PUT",
+        "match-settings",
+        Some(settings(50, 50, 0, Value::Null)),
+    )
+    .await;
+    held.rollback().await.unwrap();
+
+    // An evaluation with a candidate call is paused right before its commit.
+    forget_the_scores(&f).await;
+    let task = f.rescores().await[0];
+    let evaluation = EvaluateFitInput {
+        organization_id: task.organization_id,
+        business_unit_id: task.business_unit_id,
+        application_id: application,
+    };
+    let (started, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    f.fake.script_embed(EmbedStep::Gated {
+        started: started.clone(),
+        release: release.clone(),
+    });
+    let stages = f.call("GET", "stages", None).await;
+    let uri = format!(
+        "/v1/business-units/{}/applications/{application}/move-stage",
+        f.unit
+    );
+    let body = json!({
+        "from_stage_id": stages["items"][0]["id"],
+        "to_stage_id": stages["items"][1]["id"],
+        "expected_revision": 0,
+    });
+    let others = async {
+        started.notified().await;
+        release.notify_one();
+        tokio::join!(
+            f.call(
+                "PUT",
+                "match-settings",
+                Some(settings(60, 40, 0, Value::Null))
+            ),
+            call(&f.app.router, "POST", &uri, &f.owner, Some(body)),
+        )
+    };
+    let (evaluated, (_, moved)) = tokio::join!(f.jobs.evaluate(evaluation), others);
+    evaluated.expect("no deadlock in the evaluation");
+    assert_eq!(moved.status, 200, "{}", moved.text);
+}
+
+/// What the hourly scan asks for.
+async fn swept(f: &Scored) -> Vec<EvaluateFitInput> {
+    let organization_id = scalar(&f.app.pool, "SELECT organization_id FROM jobs").await;
+    let scan = RescoreOrganizationInput {
+        organization_id,
+        changed: false,
+    };
+    rescore_organization(&f.jobs, scan).await.expect("the scan");
+    f.queue.take_evaluations()
+}
+
+async fn forget_the_scores(f: &Scored) {
+    for table in ["application_fit_evaluations", "candidate_skill_embeddings"] {
+        execute(&f.app.pool, &format!("DELETE FROM {table}")).await;
+    }
+}
+
+fn away() -> LlmError {
+    LlmError::ProviderRejected { status: 400 }
+}
+
+#[tokio::test]
+async fn the_sweep_asks_again_for_a_score_that_gave_up_before_anything_was_sent() {
+    let f = Scored::new().await;
+    forget_the_scores(&f).await;
+    execute(&f.app.pool, "DELETE FROM job_criterion_embeddings").await;
+    reconcile_embedding_digests(&f.app.pool, &f.queue)
+        .await
+        .expect("the sweep");
+    assert_eq!(f.queue.take_organization_scans().len(), 1);
+
+    // The embedding of the criteria fails, so nothing of a candidate is sent or recorded.
+    let asked = swept(&f).await;
+    assert_eq!(asked.len(), 2);
+    f.fake.script_embed_failure(away());
+    assert!(f.jobs.evaluate(asked[0]).await.is_err());
+
+    // While a task is unfinished, its application is left to it.
+    let queues = ats_workers::resume_jobs::ResumeQueues::build(f.app.pool.clone())
+        .await
+        .expect("the queues");
+    let mut connection = f.app.pool.acquire().await.unwrap();
+    ResumeQueue::evaluate_fit(&queues, &mut connection, &asked[0])
+        .await
+        .expect("the enqueue");
+    assert_eq!(swept(&f).await, [asked[1]]);
+    execute(&f.app.pool, "DELETE FROM underway.task").await;
+
+    for evaluation in swept(&f).await {
+        f.jobs.evaluate(evaluation).await.expect("the job");
+    }
+    assert_eq!(f.counts().await, (2, 0));
+    assert!(swept(&f).await.is_empty());
+}
+
+#[tokio::test]
+async fn the_sweep_leaves_alone_what_it_must_not_ask_for() {
+    let f = Scored::new().await;
+    forget_the_scores(&f).await;
+    assert_eq!(swept(&f).await.len(), 2);
+
+    f.status("closed").await;
+    assert!(swept(&f).await.is_empty());
+    f.status("open").await;
+
+    // A call that was sent and failed was paid.
+    let asked = swept(&f).await;
+    f.fake.script_embed_failure(away());
+    f.jobs.evaluate(asked[0]).await.expect("the recorded end");
+    assert_eq!(swept(&f).await, [asked[1]]);
+
+    execute(&f.app.pool, "DELETE FROM resume_parses").await;
+    assert!(swept(&f).await.is_empty());
 }
 
 /// An open job with two criteria and two applications, each with a consented, parsed resume.

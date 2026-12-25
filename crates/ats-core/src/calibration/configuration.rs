@@ -1,19 +1,30 @@
-//! Scores after a change of the embedding configuration (ADR 0016 A4). Reads report `pending` on
-//! a digest mismatch at once; this asks for the evaluations.
+//! The organization's scan for missing scores (resume matching spec §7.6): after a change of the
+//! embedding configuration (ADR 0016 A4), and hourly for what no other job asks for again.
+//! Reads report these as `pending` at once; this asks for the evaluations.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
+use super::recovery::live;
 use crate::ai::EmbeddingSupport;
 use crate::db::DbError;
 use crate::fit::job::{FitJobs, Retry};
-use crate::fit::read;
+use crate::fit::read::{self, Standing};
 use crate::ids::{BusinessUnitId, OrganizationId};
 use crate::queue::{EvaluateFitInput, RescoreOrganizationInput, ResumeQueue};
 use crate::repo::tenant_sql;
 use crate::tenancy::{SystemTx, TenantScope, TenantTx};
+
+/// The jobs of `$2` with a re-score run of their current settings. The run recovery owns their
+/// missing scores.
+const CURRENT_RUNS: &str = "\
+SELECT r.job_id FROM job_rescore_runs r
+JOIN jobs j ON j.organization_id = r.organization_id
+  AND j.business_unit_id = r.business_unit_id AND j.id = r.job_id
+  AND j.match_settings_version = r.match_settings_version
+WHERE /*tenant*/r.organization_id = $1 AND r.job_id = ANY($2) AND r.calibration_version = 0";
 
 /// The applications of one batch.
 const BATCH: i64 = 500;
@@ -36,15 +47,15 @@ pub async fn request_rescore(queue: &dyn ResumeQueue, tx: &mut TenantTx) -> Resu
     queue.rescore_organization(tx.conn(), &input, None).await
 }
 
-/// The sweep's half of A4: one task per organization that stores a score, so a changed
-/// deployment default, which writes nothing, is found too.
+/// The hourly sweep: one task per organization with an open job. It finds a changed deployment
+/// default, which writes nothing, and an evaluation that gave up before anything was sent.
 pub async fn reconcile_embedding_digests(
     pool: &PgPool,
     queue: &dyn ResumeQueue,
 ) -> Result<(), DbError> {
     let mut tx = SystemTx::begin(pool).await?;
     let organizations: Vec<Uuid> =
-        sqlx::query_scalar("SELECT DISTINCT organization_id FROM application_fit_evaluations")
+        sqlx::query_scalar("SELECT DISTINCT organization_id FROM jobs WHERE status = 'open'")
             .fetch_all(tx.conn())
             .await?;
     for organization_id in organizations {
@@ -60,9 +71,10 @@ pub async fn reconcile_embedding_digests(
 }
 
 /// The one task of an organization. After a stored change it asks for every eligible application
-/// without a current evaluation. From the sweep it asks only for a stored evaluation of another
-/// configuration, so a failing application is not sent to the provider at every sweep. It stops
-/// when a newer configuration takes effect.
+/// without a current evaluation. From the sweep it asks for one that is `pending` with no task
+/// under way, and in a job with a current run only for one of another configuration. A recorded
+/// `evaluation_failed` is not `pending`: that call was paid. It stops when a newer configuration
+/// takes effect.
 pub async fn rescore_organization(
     jobs: &FitJobs,
     input: RescoreOrganizationInput,
@@ -114,17 +126,40 @@ pub async fn rescore_organization(
             let facts = read::jobs(&mut tx, unit, &job_ids).await?;
             let subjects = read::subjects(&mut tx, &jobs.keys, unit, &ids, now).await?;
             let evaluations = read::evaluations(&mut tx, unit, &ids).await?;
+            let sweep = if input.changed {
+                None
+            } else {
+                let standings =
+                    read::standings(&mut tx, &jobs.keys, &support, unit, &ids, now).await?;
+                let runs: HashSet<Uuid> = sqlx::query_scalar(&tenant_sql(CURRENT_RUNS))
+                    .bind(input.organization_id)
+                    .bind(&job_ids)
+                    .fetch_all(tx.conn())
+                    .await?
+                    .into_iter()
+                    .collect();
+                let running = live(&mut tx, input.organization_id, &ids).await?;
+                Some((standings, runs, running))
+            };
             for subject in subjects {
                 let Some(job) = facts.get(&subject.job) else {
                     continue;
                 };
                 let stored = evaluations.get(&subject.application);
-                let asks = match stored {
-                    Some(stored) if stored.is_current(&subject, job, &support) => false,
-                    Some(stored) if !input.changed => stored.dimensions.is_none_or(|dimensions| {
-                        configuration.digest(dimensions) != stored.config_digest
-                    }),
-                    _ => input.changed,
+                let asks = match &sweep {
+                    None => !stored.is_some_and(|s| s.is_current(&subject, job, &support)),
+                    Some((standings, runs, running)) => {
+                        matches!(
+                            standings.get(&subject.application),
+                            Some(Standing::Pending(_))
+                        ) && !running.contains(&subject.application)
+                            && (!runs.contains(&subject.job)
+                                || stored.is_some_and(|stored| {
+                                    stored.dimensions.is_none_or(|dimensions| {
+                                        configuration.digest(dimensions) != stored.config_digest
+                                    })
+                                }))
+                    }
                 };
                 if !asks || subject.eligible().is_none() {
                     continue;
