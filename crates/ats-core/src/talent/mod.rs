@@ -10,6 +10,7 @@ mod embedding_config;
 mod identity_runs;
 pub mod jobs;
 pub(crate) mod privacy;
+pub mod query;
 pub mod queue;
 pub mod sanitize;
 pub mod search;
