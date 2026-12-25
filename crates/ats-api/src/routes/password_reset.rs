@@ -155,10 +155,11 @@ pub async fn request_password_reset(
         return Ok(StatusCode::ACCEPTED);
     };
     let pool = state.pool.clone();
+    let lock_timeout = state.lock_timeout;
     let slug = request.organization_slug;
     let locale = request.locale.unwrap_or(NoticeLocale::EnUs);
     state.background.spawn(async move {
-        let link = match password_reset::prepare(&pool, &slug, &email, now).await {
+        let link = match password_reset::prepare(&pool, &slug, &email, now, lock_timeout).await {
             Ok(Some(link)) => link,
             Ok(None) => {
                 tracing::info!(
@@ -436,6 +437,10 @@ pub async fn change_password(
         return Err(ApiError::InvalidCredentials);
     }
     repo::users::set_password_hash(&mut tx, session.user_id(), &hash)
+        .await
+        .map_err(|error| database_error(error, lock_timeout))?;
+    // A link requested before the change must not set the password again.
+    repo::password_resets::delete_unused(&mut tx, session.user_id())
         .await
         .map_err(|error| database_error(error, lock_timeout))?;
     let sessions_ended = repo::sessions::revoke_for_user(

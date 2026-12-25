@@ -1200,6 +1200,18 @@
         "seniority": "A senioridade compara os anos de experiência com o mínimo do nível escolhido. Mais experiência nunca reduz o valor.",
         "level": "Nível",
         "minYears": "Anos mínimos"
+      },
+      "visibility": {
+        "label": "Mostrar aos candidatos os critérios da avaliação",
+        "help": "Para esta vaga. É salvo assim que você altera.",
+        "confirmTitle": "Mostrar os critérios aos candidatos?",
+        "confirmWhat": "Os candidatos veem os critérios da própria avaliação, com cada afirmação e os trechos citados do currículo, e podem pedir uma revisão humana. Eles nunca veem pontuação, faixa, peso ou posição no ranking.",
+        "confirmWhen": "Eles veem isso depois de entrar por um link enviado por e-mail, enquanto o consentimento para avaliação por IA estiver ativo.",
+        "cancel": "Cancelar",
+        "confirm": "Mostrar os critérios",
+        "saving": "Salvando",
+        "failed": "Esta configuração não foi salva.",
+        "unconfirmed": "Não foi possível confirmar se esta configuração foi salva. Recarregue a página para verificar."
       }
     }
   },
@@ -1592,6 +1604,7 @@
     },
     "error": {
       "generic": "A solicitação do funil falhou. Tente novamente.",
+      "offerLive": "Nada foi movido: uma oferta em aberto retém uma candidatura desta movimentação. Retire a oferta antes e mova novamente.",
       "stageConflict": "Alguém moveu uma candidatura antes da sua alteração. A movimentação foi cancelada.",
       "pipelineConflict": "A alteração de etapa conflita com o estado atual do funil.",
       "refreshBoard": "Não foi possível atualizar o funil. Tente novamente antes de mover outras candidaturas.",
@@ -3538,7 +3551,9 @@
     "loading": "Carregando ofertas…",
     "retry": "Tentar novamente",
     "notSet": "Não definido",
+    "replaced": "Esta oferta não é mais a atual. Feche esta janela para ver a oferta atual.",
     "revision": "Revisão {{revision}}",
+    "revised": "Esta oferta tem uma nova revisão. Feche esta janela e leia a revisão antes de continuar.",
     "days_one": "{{count}} dia",
     "days_other": "{{count}} dias",
     "history": "Decisões anteriores",
@@ -3689,7 +3704,7 @@
       "rateLimited_other": "Muitas solicitações. Tente novamente em {{count}} segundos.",
       "busy_one": "O servidor está ocupado. Tente novamente em {{count}} segundo.",
       "busy_other": "O servidor está ocupado. Tente novamente em {{count}} segundos.",
-      "outcomeUnknown": "A alteração pode ou não ter sido salva. Confira a proposta antes de tentar novamente."
+      "outcomeUnknown": "A alteração pode ou não ter sido salva. Confira a oferta antes de tentar novamente."
     },
     "share": {
       "title": "Link da oferta",
@@ -3719,7 +3734,7 @@
         "skipped": "O recibo não foi enviado."
       },
       "sharedEarlier": "Compartilhada por link.",
-      "contactChanged": "O contato da pessoa candidata mudou depois da aprovação. Um link criado antes dessa mudança não funciona mais. Se você não reenviou nem compartilhou a oferta desde a mudança, faça isso agora."
+      "contactChanged": "O contato da pessoa candidata mudou depois da aprovação. Um link criado antes dessa mudança não funciona mais. Se ninguém reenviou nem compartilhou a oferta desde a mudança, faça isso agora."
     },
     "answer": {
       "signedBy": "Assinada por",
