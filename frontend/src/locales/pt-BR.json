@@ -1005,7 +1005,8 @@
         "signOutFailed": "Não foi possível sair. Tente novamente.",
         "opening": "Abrindo seu link",
         "openFailed": "Não foi possível abrir o link. Tente novamente.",
-        "theOrganization": "a organização"
+        "theOrganization": "a organização",
+        "unconfirmed": "Não foi possível confirmar sua candidatura. Ela pode já ter sido enviada. Tente novamente em alguns minutos."
       },
       "documents": {
         "title": "Documentos",
@@ -1268,7 +1269,8 @@
         "phone": "Este telefone pertence a outra pessoa candidata.",
         "linkedin_url": "Este perfil do LinkedIn pertence a outra pessoa candidata.",
         "tax_id": "Este número de identificação fiscal pertence a outra pessoa candidata."
-      }
+      },
+      "unconfirmed": "Não foi possível confirmar a inclusão do candidato. Confira a lista de candidatos antes de tentar novamente."
     },
     "detail": {
       "pageTitle": "Candidato",
@@ -3191,7 +3193,8 @@
         "withdrawn": "Retirado",
         "expired": "Expirado",
         "none": "Não concedido"
-      }
+      },
+      "unconfirmed": "Não foi possível confirmar sua decisão. Ela pode já ter sido salva. Confira o status exibido aqui antes de escolher novamente."
     },
     "purposes": {
       "ai_scoring": {

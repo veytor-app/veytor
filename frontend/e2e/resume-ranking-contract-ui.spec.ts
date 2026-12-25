@@ -179,7 +179,11 @@ scenario("says why weights with no active component cannot rank", async ({ page,
     if (weights) previews.push(weights);
   });
   await page.getByTestId("match-weight-overall_skill").fill("0");
+  await expect(page.getByTestId("matches-preview")).toBeVisible();
   await page.getByTestId("match-weight-recent_skill").fill("0");
+  // A total other than 100 is normalized, which gives the skills some weight again.
+  await page.getByTestId("match-weight-seniority").fill("30");
+  await expect(page.getByTestId("matches-preview")).toHaveCount(0);
   await page.getByTestId("match-weight-seniority").fill("100");
   await expect(page.getByTestId("match-no-active-component")).toHaveText(
     translate(appLocale, "jobs.matching.settings.noActiveComponent"),
@@ -193,6 +197,86 @@ scenario("says why weights with no active component cannot rank", async ({ page,
   await expect(page.getByTestId("match-preview-needs-level")).toBeVisible();
   await expect(page.getByTestId("match-settings-save")).toBeEnabled();
   expect(previews).not.toContain("0,0,100");
+});
+
+scenario("previews nothing once the saved level is taken away from seniority alone", async ({ page, appLocale }) => {
+  await openMatches(page, appLocale);
+  await page.getByTestId("match-seniority").click();
+  await page.getByTestId("match-seniority-senior").click();
+  await page.getByTestId("match-settings-save").click();
+  await expect(page.getByTestId("match-settings-saved")).toBeVisible();
+  await page.getByTestId("match-weight-overall_skill").fill("0");
+  await page.getByTestId("match-weight-recent_skill").fill("0");
+  await page.getByTestId("match-weight-seniority").fill("100");
+  await expect(page.getByTestId("matches-preview")).toBeVisible();
+
+  await page.getByTestId("match-seniority").click();
+  await page.getByTestId("match-seniority-none").click();
+  await expect(page.getByTestId("match-no-active-component")).toBeVisible();
+  await expect(page.getByTestId("matches-preview")).toHaveCount(0);
+});
+
+scenario("says that the list could not be read again after a save", async ({ page, appLocale }) => {
+  await openMatches(page, appLocale);
+  let failing = true;
+  await page.route(
+    ({ pathname }) => pathname.endsWith(rankingPath),
+    (route) => (failing ? route.fulfill({ status: 400, json: {} }) : route.fulfill({ json: rankingFixture })),
+  );
+  await page.getByTestId("match-recency").fill("24");
+  await page.getByTestId("match-settings-save").click();
+  await expect(page.getByTestId("match-settings-saved")).toBeVisible();
+  await expect(page.getByTestId("matches-error")).toBeVisible();
+  await expect(page.getByTestId("matches-table")).toBeVisible();
+
+  failing = false;
+  await page.getByTestId("matches-error-retry").click();
+  await expect(page.getByTestId("matches-error")).toHaveCount(0);
+});
+
+scenario("says nothing of an earlier failure while the read after a save runs", async ({ page, appLocale }) => {
+  await openMatches(page, appLocale);
+  let reads = 0;
+  let failed = 0;
+  let hold = false;
+  let waiting = 0;
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(
+    ({ pathname }) => pathname.endsWith(rankingPath),
+    async (route) => {
+      // The preview of the edited weights is a query of its own, and it always answers.
+      if (new URL(route.request().url()).searchParams.has("weights")) {
+        return route.fulfill({ json: { ...rankingFixture, preview: true } });
+      }
+      reads += 1;
+      if (reads === 1) return route.fulfill({ json: { ...rankingFixture, pending_count: 1 } });
+      if (hold) {
+        waiting += 1;
+        await held;
+      }
+      failed += 1;
+      return route.fulfill({ status: 400, json: {} });
+    },
+  );
+  await page.getByTestId("matches-stage").click();
+  await page.getByTestId(`matches-stage-${screening.id}`).click();
+  // A second read starts only after the failure of the first one has been taken in.
+  await expect.poll(() => failed, { timeout: 25_000 }).toBeGreaterThanOrEqual(2);
+  await page.getByTestId("match-weight-recent_skill").fill("70");
+  await page.getByTestId("match-weight-normalize").click();
+  await expect(page.getByTestId("matches-preview")).toBeVisible();
+
+  hold = true;
+  await page.getByTestId("match-settings-save").click();
+  await expect(page.getByTestId("match-settings-saved")).toBeVisible();
+  await expect.poll(() => waiting).toBeGreaterThanOrEqual(1);
+  await expect(page.getByTestId("matches-preview")).toHaveCount(0);
+  await expect(page.getByTestId("matches-error")).toHaveCount(0);
+  release();
+  await expect(page.getByTestId("matches-error")).toBeVisible();
 });
 
 scenario("keeps the table when a background read fails", async ({ page, appLocale }) => {

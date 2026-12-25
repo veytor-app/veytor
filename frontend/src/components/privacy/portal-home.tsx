@@ -32,11 +32,13 @@ import { PortalDetail, PortalSection } from "./portal-section";
 export function PortalHome({
   organizationSlug,
   me,
+  readAt,
   onErased,
 }: {
   onErased: (value: Erased) => void;
   organizationSlug: string;
   me: ApiPortalMe;
+  readAt: number;
 }) {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
@@ -87,7 +89,7 @@ export function PortalHome({
       </div>
 
       {me.signed_in_with === "email_link" ? (
-        <EmailOverview onErased={onErased} organizationSlug={organizationSlug} overview={me} />
+        <EmailOverview onErased={onErased} organizationSlug={organizationSlug} overview={me} readAt={readAt} />
       ) : (
         <div className="grid gap-4" data-testid="portal-phone-overview">
           <h2 className="font-display text-lg font-semibold" {...USER_CONTENT}>
@@ -101,7 +103,13 @@ export function PortalHome({
               </dl>
             </PortalSection>
           ) : null}
-          <PortalApplications organizationSlug={organizationSlug} sessionReference={me.session_reference} phone />
+          {/* The overview names the candidate to an enrolled phone only (ADR 0010 §5). */}
+          <PortalApplications
+            organizationSlug={organizationSlug}
+            sessionReference={me.session_reference}
+            phone
+            signInByEmail={!me.candidate}
+          />
           <PortalSection id="privacy-notice" title={t("privacy.home.noticeTitle")}>
             <NoticeText
               text={me.notices.privacy.text}
@@ -135,6 +143,7 @@ export function PortalHome({
                 notice={me.notices[purpose]}
                 noticeLocale={i18n.resolvedLanguage ?? i18n.language}
                 sessionReference={me.session_reference}
+                readAt={readAt}
                 phone={{ canGrant: me.can_grant_consent }}
               />
             ))}
@@ -154,11 +163,13 @@ export function PortalHome({
 function EmailOverview({
   organizationSlug,
   overview,
+  readAt,
   onErased,
 }: {
   onErased: (value: Erased) => void;
   organizationSlug: string;
   overview: ApiPortalMe;
+  readAt: number;
 }) {
   const { t } = useTranslation();
   const countryName = useCountryName();
@@ -257,6 +268,7 @@ function EmailOverview({
               notice={notices[purpose]}
               noticeLocale={candidate.locale}
               sessionReference={me.session_reference}
+              readAt={readAt}
             />
           ))}
         </div>

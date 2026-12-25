@@ -24,10 +24,13 @@ export function PortalApplications({
   organizationSlug,
   sessionReference,
   phone,
+  signInByEmail = false,
 }: {
   organizationSlug: string;
   sessionReference: string;
   phone: boolean;
+  /** An unenrolled phone, which reads no application at all. */
+  signInByEmail?: boolean;
 }) {
   const { t } = useTranslation();
   const list = useQuery(portalApplicationsQueryOptions(sessionReference));
@@ -59,9 +62,9 @@ export function PortalApplications({
           {list.data.items.length === 0 ? (
             <p
               className="bg-card text-muted-foreground rounded-md border p-5 text-sm"
-              data-testid={phone ? "privacy-applications-phone" : "privacy-applications-empty"}
+              data-testid={signInByEmail ? "privacy-applications-phone" : "privacy-applications-empty"}
             >
-              {t(phone ? "privacy.applications.signInByEmail" : "privacy.applications.empty")}
+              {t(signInByEmail ? "privacy.applications.signInByEmail" : "privacy.applications.empty")}
             </p>
           ) : (
             <ul className="flex flex-col gap-4">

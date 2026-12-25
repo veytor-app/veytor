@@ -39,6 +39,9 @@ export function MatchSettingsPanel({
   stored,
   draft,
   onDraft,
+  level,
+  onLevel,
+  onSaved,
   canManage,
 }: {
   unit: string;
@@ -47,12 +50,15 @@ export function MatchSettingsPanel({
   /** The edited weights, or `null` while they are the stored ones. */
   draft: MatchWeights | null;
   onDraft: (weights: MatchWeights | null) => void;
+  /** The chosen seniority level, or `undefined` while it is the stored one. */
+  level: MatchSettings["seniority_level"] | undefined;
+  onLevel: (level: MatchSettings["seniority_level"] | undefined) => void;
+  onSaved: () => void;
   canManage: boolean;
 }) {
   const { t, i18n } = useTranslation();
   const client = useQueryClient();
   const [recency, setRecency] = useState<string | null>(null);
-  const [level, setLevel] = useState<MatchSettings["seniority_level"] | undefined>(undefined);
   const weights = draft ?? stored.weights;
   const total = weightsTotal(weights);
   const window = Number(recency ?? stored.recency_window_months);
@@ -73,7 +79,7 @@ export function MatchSettingsPanel({
     base.current = null;
     onDraft(null);
     setRecency(null);
-    setLevel(undefined);
+    onLevel(undefined);
     setMovedOn(false);
     setLost(null);
   };
@@ -91,6 +97,7 @@ export function MatchSettingsPanel({
       client.setQueryData<JobMatchSettings>(matchSettingsKey(unit, job), (previous) =>
         previous ? { ...previous, ...saved } : previous,
       );
+      onSaved();
       // The ranking and the board's cards follow the re-score.
       await client.invalidateQueries({ queryKey: pipelineKey(unit) });
       clearEdit();
@@ -132,7 +139,7 @@ export function MatchSettingsPanel({
     setMovedOn(true);
     // A field put back to what the edit started from was not edited: it takes the stored value.
     if (recency !== null && Number(recency) === from.recency_window_months) setRecency(null);
-    if (level === from.seniority_level) setLevel(undefined);
+    if (level === from.seniority_level) onLevel(undefined);
     if (draft) {
       const merged = { ...draft };
       for (const key of WEIGHT_KEYS) if (draft[key] === from.weights[key]) merged[key] = stored.weights[key];
@@ -245,7 +252,7 @@ export function MatchSettingsPanel({
           value={seniority ?? NO_LEVEL}
           disabled={!canManage || save.isPending}
           onValueChange={(value) =>
-            setLevel(stored.seniority_levels.find((entry) => entry.level === value)?.level ?? null)
+            onLevel(stored.seniority_levels.find((entry) => entry.level === value)?.level ?? null)
           }
         >
           <SelectTrigger id="match-seniority" className="w-full" data-testid="match-seniority">

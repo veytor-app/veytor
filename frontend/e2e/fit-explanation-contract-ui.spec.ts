@@ -242,6 +242,50 @@ scenario("opens the resume on the cited span and moves the highlight", async ({ 
   }
 });
 
+scenario("marks every warning, also one inside an earlier one or before a citation", async ({ page, appLocale }) => {
+  await openDrawer(page, appLocale, () => fitWith(explanation));
+  const quote = sourceText.indexOf(first);
+  // Each later span lies inside the first one or starts inside it, and all start before the quote.
+  // The last three overlap one another: the third's own piece starts where the first one ends.
+  const spans = [
+    [quote - 20, quote + 5, quote - 20, quote],
+    [quote - 18, quote - 15, quote - 18, quote - 15],
+    [quote - 10, quote + 10, quote - 10, quote],
+    [quote - 60, quote - 50, quote - 60, quote - 50],
+    [quote - 55, quote - 45, quote - 50, quote - 45],
+    [quote - 52, quote - 48, quote - 50, quote - 48],
+  ] as const;
+  await page.route(
+    (url) => url.pathname.endsWith(`/resume-parses/${resumeMatchingFixtureIds.parse}`),
+    (route) =>
+      route.fulfill({
+        json: {
+          ...parse,
+          authenticity: {
+            hidden_text_removed: 0,
+            warnings: spans.map(([start, end]) => ({
+              code: "prompt_injection",
+              page: 1,
+              start,
+              end,
+              excerpt: sourceText.slice(start, end),
+              limits: [],
+            })),
+          },
+        } satisfies Schema["ResumeParse"],
+      }),
+  );
+  await page.getByTestId(`fit-explanation-cite-${skill(1)}`).click();
+  await expectCited(page, first);
+  for (const [index, [, , from, to]] of spans.entries()) {
+    await page.getByTestId(`resume-viewer-warning-go-${index}`).click();
+    const mark = page.getByTestId(`resume-viewer-span-${index}`);
+    await expect(mark).toBeFocused();
+    // A span that the citation cuts is found at its first piece.
+    await expect(mark).toHaveText(sourceText.slice(from, to), { useInnerText: false });
+  }
+});
+
 scenario("does not scroll smoothly with reduced motion", async ({ page, appLocale }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await openDrawer(page, appLocale, () => fitWith(explanation));

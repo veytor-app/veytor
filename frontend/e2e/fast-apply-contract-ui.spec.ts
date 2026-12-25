@@ -176,6 +176,16 @@ scenario("shows the new consent state in the portal after a confirmation", async
     page.getByTestId("submission-error"),
     translate(appLocale, "errors.notSent"),
   );
+  // A confirmation whose answer is lost stays unconfirmed through a later offline attempt.
+  await page.route(
+    ({ pathname }) => pathname.endsWith(`/application-submissions/${ids.submission}/confirmation`),
+    (route) => route.abort("connectionreset"),
+    { times: 1 },
+  );
+  const unconfirmed = translate(appLocale, "jobs.fastApply.toConfirm.unconfirmed");
+  await confirmSubmission();
+  await expect(page.getByTestId("submission-error")).toHaveText(unconfirmed);
+  await actOffline(page, confirmSubmission, page.getByTestId("submission-error"), unconfirmed);
   await page.getByTestId(`submission-confirm-${ids.submission}`).click();
   await expect(page.getByTestId("confirmation-consent-granted")).toBeVisible();
   await expect(card).toHaveAttribute("data-status", "active");
