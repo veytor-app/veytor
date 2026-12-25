@@ -407,11 +407,28 @@ impl Default for LayerConfig {
     }
 }
 
+/// The longest the work of a portal link request waits for its capacity.
+const DEFAULT_LINK_WORK_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// The permits of the public portal gate and of the link work, for a pool of `max_connections`.
+/// Together they are at most half of a pool of 4 or more; a smaller pool gets one of each.
+fn portal_capacity(max_connections: u32) -> (usize, usize) {
+    let half = (max_connections as usize / 2).max(1);
+    let link_work = (half / 3).max(1);
+    ((half - link_work).max(1), link_work)
+}
+
 /// Shared handler state.
 #[derive(Clone)]
 pub struct AppState {
     pub pool: PgPool,
     pub(crate) portal_admission: Arc<Semaphore>,
+    /// The work a portal link request leaves for after its response. Separate from
+    /// `portal_admission`, so what that work does for one account never changes the answer to
+    /// another request.
+    pub(crate) link_work_admission: Arc<Semaphore>,
+    /// How long that work waits for `link_work_admission` before it gives up.
+    pub(crate) link_work_wait: std::time::Duration,
     pub(crate) compliance_export_admission: Arc<Semaphore>,
     /// Public resume uploads (ADR 0014 A5).
     pub(crate) upload_admission: Arc<Admission>,
@@ -512,13 +529,13 @@ impl AppState {
             Arc::new(SystemClock),
             pool.clone(),
         );
+        let (portal, link_work) = portal_capacity(pool.options().get_max_connections());
         Self {
             erasure: Erasure::new(pool.clone(), digest_keys.clone()),
             digest_keys,
-            // Portal sign-in and signed-in requests share at most half of a multi-connection pool.
-            portal_admission: Arc::new(Semaphore::new(
-                (pool.options().get_max_connections() as usize / 2).max(1),
-            )),
+            portal_admission: Arc::new(Semaphore::new(portal)),
+            link_work_admission: Arc::new(Semaphore::new(link_work)),
+            link_work_wait: DEFAULT_LINK_WORK_WAIT,
             // Keep export transactions and temporary downloads bounded per API process.
             compliance_export_admission: Arc::new(Semaphore::new(
                 (pool.options().get_max_connections() as usize / 2).clamp(1, 2),
@@ -757,6 +774,16 @@ impl AppState {
 
     pub fn with_erasure_limits(mut self, limits: Limits) -> Self {
         self.erasure_admission = Arc::new(Admission::new(limits));
+        self
+    }
+
+    /// The capacity of the work that portal link requests leave for after their response.
+    pub fn link_work_admission(&self) -> Arc<Semaphore> {
+        self.link_work_admission.clone()
+    }
+
+    pub fn with_link_work_wait(mut self, wait: std::time::Duration) -> Self {
+        self.link_work_wait = wait;
         self
     }
 
@@ -1382,4 +1409,19 @@ async fn served_fake_discards_prompts_and_embeddings() {
     .unwrap();
     assert!(fake.requests().is_empty());
     assert!(fake.embed_requests().is_empty());
+}
+
+#[cfg(test)]
+mod portal_capacity_tests {
+    #[test]
+    fn portal_requests_and_link_work_take_at_most_half_of_the_pool() {
+        for max in 4..=1_000 {
+            let (portal, link_work) = super::portal_capacity(max);
+            assert!(portal >= 1 && link_work >= 1, "{max}");
+            assert!(portal + link_work <= max as usize / 2, "{max}");
+        }
+        for max in 1..4 {
+            assert_eq!(super::portal_capacity(max), (1, 1), "{max}");
+        }
+    }
 }
