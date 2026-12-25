@@ -499,9 +499,42 @@ export function fetchPortalExport(
     .then((data) => ({ data, fileName: exportFileName(disposition) ?? EXPORT_FALLBACK_FILE_NAME }));
 }
 
-/** `DELETE /v1/portal/sessions/current`, then forgets everything the portal loaded. */
+/**
+ * The keys of the reads the portal home starts. The applications are under the overview's key;
+ * the two others are the applications to confirm and the older evaluations.
+ */
+const PORTAL_HOME_READ_KEYS = [PORTAL_ME_QUERY_KEY, ["portal", "application-submissions"], ["portal", "evaluations"]];
+
+/**
+ * Cancels the portal home's reads in flight. Returns how to run them again: each with its own
+ * options, and a next page of a list as a next page.
+ */
+async function cancelPortalHomeReads(queryClient: QueryClient): Promise<() => void> {
+  const reading = PORTAL_HOME_READ_KEYS.flatMap((queryKey) =>
+    queryClient.getQueryCache().findAll({ queryKey, predicate: (query) => query.state.fetchStatus !== "idle" }),
+  ).map((query) => ({ query, meta: query.state.fetchMeta }));
+  await Promise.all(PORTAL_HOME_READ_KEYS.map((queryKey) => queryClient.cancelQueries({ queryKey })));
+  return () => {
+    for (const { query, meta } of reading) {
+      // A failure is kept in the query, where its section shows it.
+      query.fetch(undefined, { meta: meta ?? undefined }).catch(() => {});
+    }
+  };
+}
+
+/**
+ * `DELETE /v1/portal/sessions/current`, then forgets everything the portal loaded. The reads in
+ * flight are cancelled first: one still running when the session ends answers `401`. They run
+ * again when the sign-out fails.
+ */
 export async function signOutOfPortal(queryClient: QueryClient, client: ApiClient = portalClient): Promise<void> {
-  await client.DELETE("/v1/portal/sessions/current");
+  const readAgain = await cancelPortalHomeReads(queryClient);
+  try {
+    await client.DELETE("/v1/portal/sessions/current");
+  } catch (error) {
+    readAgain();
+    throw error;
+  }
   clearPortalSessionRecord();
   endPortalSession(queryClient);
 }

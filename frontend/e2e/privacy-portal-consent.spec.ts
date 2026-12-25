@@ -812,4 +812,60 @@ test.describe("Privacy portal consent", () => {
 
     await requestLink(app, account.organizationSlug, email);
   });
+
+  /** Opens the portal home again with its applications read held until `release` runs. */
+  async function holdApplicationsRead(app: AppDriver) {
+    const { page } = app;
+    const applicationsUrl = apiUrl(app, "v1/portal/applications");
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(
+      applicationsUrl,
+      async (route) => {
+        await released;
+        await route.continue();
+      },
+      { times: 1 },
+    );
+    const sent = page.waitForRequest(applicationsUrl);
+    await page.reload();
+    const held = await sent;
+    await expect(page.getByTestId("privacy-applications-loading")).toBeVisible();
+    return { held, release };
+  }
+
+  test("signing out cancels a read that is still running", async ({ app, page, account }) => {
+    test.setTimeout(120_000);
+    await useOwnClientAddress(page);
+    await signInToPortal(app, account);
+    const signOutUrl = apiUrl(app, "v1/portal/sessions/current");
+    const read = await holdApplicationsRead(app);
+
+    expect(await answerTo(page, "DELETE", signOutUrl, () => page.getByTestId("privacy-sign-out").click())).toBe(204);
+    // The session has ended. The read goes on only now: a cancelled one gets no answer.
+    read.release();
+    expect(await read.held.response()).toBeNull();
+    // The overview read again after the sign-out answers `401`, which the sign-in declared.
+    await expect(page.getByTestId("privacy-signed-out")).toHaveText(app.t("privacy.request.signedOut"));
+    await expect(page.getByTestId("privacy-request-form")).toBeVisible();
+  });
+
+  test("a failed sign-out runs the cancelled reads again", async ({ app, page, account }) => {
+    test.setTimeout(120_000);
+    await useOwnClientAddress(page);
+    await signInToPortal(app, account);
+    const signOutUrl = apiUrl(app, "v1/portal/sessions/current");
+    const read = await holdApplicationsRead(app);
+    await page.route(signOutUrl, (route) => route.fulfill(problem503("service-unavailable", "Service Unavailable")));
+    app.monitor.expectErrorResponse({ url: signOutUrl, status: 503 });
+
+    await page.getByTestId("privacy-sign-out").click();
+    await expect(page.getByTestId("privacy-sign-out-error")).toContainText(app.t("privacy.home.signOutFailed"));
+    // The first read is still held, so only a new one can fill the section.
+    await expect(page.getByTestId("privacy-applications-empty")).toBeVisible();
+    await expect(page.getByTestId("privacy-applications-loading")).toHaveCount(0);
+    read.release();
+  });
 });
