@@ -148,10 +148,10 @@ describe("resume writes made offline", () => {
   const file = new File(["resume"], "resume.pdf");
 
   it.each([
-    ["an upload", uploadResumeMutation("unit", "candidate"), file],
-    ["Parse again", parseAgainMutation("unit", "candidate"), "document"],
-    ["Download", documentDownloadMutation("unit", "candidate", "document"), undefined],
-  ])("fails %s at once instead of sending it on reconnect", async (_name, options, input) => {
+    ["an upload", uploadResumeMutation("unit", "candidate"), file, 0],
+    ["Parse again", parseAgainMutation("unit", "candidate"), "document", 1],
+    ["Download", documentDownloadMutation("unit", "candidate", "document"), undefined, 1],
+  ])("fails %s at once instead of sending it on reconnect", async (_name, options, input, attempts) => {
     const post = vi.spyOn(apiClient, "POST").mockRejectedValue(new TypeError("offline"));
     const client = new QueryClient();
     client.mount();
@@ -163,7 +163,7 @@ describe("resume writes made offline", () => {
     expect(await sent).toBe("failed");
     onlineManager.setOnline(true);
     await client.resumePausedMutations();
-    expect(post).toHaveBeenCalledTimes(1);
+    expect(post).toHaveBeenCalledTimes(attempts);
     client.unmount();
     client.clear();
   });

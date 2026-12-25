@@ -155,7 +155,7 @@ function UnitCandidatePage({ unit, candidateId }: { unit: MeBusinessUnit; candid
           </Card>
         </div>
         {live && hasUnitPermission(me, unit.id, "candidates.read") ? (
-          <ResumeSection unit={unit.id} candidateId={candidate.data.id} canManage={canManage} />
+          <ResumeSection key={candidate.data.id} unit={unit.id} candidateId={candidate.data.id} canManage={canManage} />
         ) : null}
         <CandidateApplicationsSection unit={unit.id} candidate={candidate.data} />
         <CandidateDocumentsSection unit={unit.id} candidate={candidate.data.id} />
@@ -396,11 +396,11 @@ function RequestsTable({
     <div className="bg-card overflow-x-auto rounded-md border">
       {result && (
         <p
-          role={result === "uncertain" ? "alert" : "status"}
+          role={result === "uncertain" || result === "notSent" ? "alert" : "status"}
           className="p-3 text-sm"
           data-testid="request-completion-result"
         >
-          {t(`privacy.staffRecord.${result}`)}
+          {t(result === "notSent" ? "errors.notSent" : `privacy.staffRecord.${result}`)}
         </p>
       )}
       <Table data-testid="candidate-requests-table">
