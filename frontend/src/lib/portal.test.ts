@@ -23,6 +23,7 @@ import {
   newIdempotencyKey,
   PORTAL_APPLICATIONS_QUERY_KEY,
   PORTAL_ME_QUERY_KEY,
+  PORTAL_SUBMISSIONS_QUERY_KEY,
   type PortalMe,
   PortalSessionReplaced,
   portalEvaluationsQueryKey,
@@ -402,6 +403,38 @@ describe("sign-out with reads in flight", () => {
       close();
     }
   });
+});
+
+it.each([
+  ["overview", PORTAL_ME_QUERY_KEY],
+  ["applications to confirm", PORTAL_SUBMISSIONS_QUERY_KEY],
+])("cancels the %s read before a sign-out, and reads it again when that fails", async (_read, key) => {
+  const client = new QueryClient();
+  const signals: AbortSignal[] = [];
+  const observer = new QueryObserver(client, {
+    queryKey: [...key, "shown"],
+    queryFn: ({ signal }) => {
+      signals.push(signal);
+      return signals.length === 1 ? new Promise<string>(() => {}) : Promise.resolve("read again");
+    },
+    retry: false,
+  });
+  const unsubscribe = observer.subscribe(() => {});
+  let cancelled: boolean | undefined;
+  const api = {
+    DELETE: () => {
+      cancelled = signals[0]?.aborted;
+      return Promise.reject(new Error("offline"));
+    },
+  } as unknown as ApiClient;
+  try {
+    await expect(signOutOfPortal(client, api)).rejects.toThrow("offline");
+    expect(cancelled).toBe(true);
+    await expect.poll(() => observer.getCurrentResult().data).toBe("read again");
+  } finally {
+    unsubscribe();
+    client.clear();
+  }
 });
 
 describe("a consent decision written into the overview", () => {
