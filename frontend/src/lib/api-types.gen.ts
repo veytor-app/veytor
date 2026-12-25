@@ -5588,6 +5588,10 @@ export interface components {
         ExplanationDimension: "skill_relevance" | "experience_relevance";
         /** @enum {string} */
         ExplanationEvidence: "verified" | "relocated" | "unverified" | "none";
+        /**
+         * @description One statement about one criterion. A citation says where its quote was found in the resume,
+         *     never that the quote supports the statement.
+         */
         ExplanationItem: {
             citation: null | components["schemas"]["Citation"];
             /** Format: uuid */

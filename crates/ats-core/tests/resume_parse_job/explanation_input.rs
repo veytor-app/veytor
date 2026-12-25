@@ -1,7 +1,11 @@
 //! The current input of an explanation, and the approved title of a job (resume matching spec
 //! §§7.9, 7.10).
 
+use ats_core::ai::{
+    CredentialResolver, EndpointSource, ProviderConfig, ProviderKind, StaticCredentialResolver,
+};
 use ats_core::fit::current_explanation_input;
+use ats_core::secret::Secret;
 
 use super::*;
 
@@ -36,9 +40,20 @@ async fn the_current_input_follows_the_resume_and_the_job() {
         "UPDATE applications SET resume_document_id = '{document}' WHERE id = '{application}'"
     ))
     .await;
+    let resolver = StaticCredentialResolver::new(ProviderConfig {
+        provider: ProviderKind::Fake,
+        base_url: None,
+        endpoint_source: EndpointSource::Operator,
+        model: "fake-model".to_owned(),
+        api_key: Secret::default(),
+        embedding_model: Some("fake-embed".to_owned()),
+        account_generation: None,
+    });
     let input = async || {
         let mut tx = testing::tenant_tx(&f.pool, f.org).await;
-        current_explanation_input(&mut tx, &testing::digest_keys(), f.unit, application)
+        let support = resolver.embedding_support(&mut tx, false).await.unwrap();
+        let keys = testing::digest_keys();
+        current_explanation_input(&mut tx, &keys, &support, f.unit, application)
             .await
             .unwrap()
     };

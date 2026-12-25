@@ -1,8 +1,7 @@
 //! Resume parsing and match scoring contracts (resume-parsing-matching-and-explainability spec
 //! §§7.1, 7.4–7.6, 7.10). Every operation is served by its route module; the public types they
 //! share live here, among them the fit detail and the manual evaluation, served by `routes::fit`.
-//! The fit explanation types are the final shape of §§7.7–7.9, attached to `GET …/fit` now and
-//! null until explanations are served.
+//! The fit explanation types are the final shape of §§7.7–7.9, served on `GET …/fit`.
 
 use serde::{Deserialize, Serialize};
 use utoipa::{OpenApi, ToSchema};
@@ -413,6 +412,8 @@ pub enum Citation {
     },
 }
 
+/// One statement about one criterion. A citation says where its quote was found in the resume,
+/// never that the quote supports the statement.
 #[derive(Clone, Deserialize, Serialize, ToSchema)]
 pub struct ExplanationItem {
     #[schema(value_type = String, format = "uuid")]

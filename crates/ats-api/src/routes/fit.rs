@@ -24,8 +24,8 @@ use crate::app::AppState;
 use crate::auth::BusinessUnitScope;
 use crate::error::{ApiError, ProblemDetails};
 use crate::resume_matching_contract::{
-    FitCriterion, FitEvaluation, FitReason, FitStatus, FitSubscores, FitSummary, FitTierName,
-    MatchSettings,
+    FitCriterion, FitEvaluation, FitExplanation, FitReason, FitStatus, FitSubscores, FitSummary,
+    FitTierName, MatchSettings,
 };
 use crate::routes::distance;
 
@@ -67,7 +67,7 @@ impl Fits {
     }
 }
 
-async fn embedding_support(
+pub(crate) async fn embedding_support(
     tx: &mut TenantTx,
     state: &AppState,
 ) -> Result<EmbeddingSupport, ApiError> {
@@ -120,6 +120,17 @@ pub(crate) async fn get_application_fit(
     )
     .await?
     .unwrap_or((Standing::NotScored(Reason::NoConsent), None));
+    let explanation = read::explanation(
+        &mut tx,
+        &state.digest_keys,
+        &support,
+        unit,
+        application,
+        standing,
+        scored.as_ref(),
+        state.clock.now(),
+    )
+    .await?;
     let masker = state.extensions.pii_masker.as_ref();
     let viewer = scope.ctx.viewer();
     // Distance says where a candidate lives, so it is masked as their address is.
@@ -141,7 +152,9 @@ pub(crate) async fn get_application_fit(
         ai_audit_entry_id: None,
         evaluated_at: None,
         distance,
-        explanation: None,
+        explanation: explanation
+            .map(|found| explained(found, reveals_resume))
+            .transpose()?,
     };
     if let Some(scored) = scored {
         body.subscores = Some(FitSubscores {
@@ -228,6 +241,26 @@ pub(crate) async fn evaluate_application_fit(
 
 fn application_id(raw: &str) -> Result<Uuid, ApiError> {
     Uuid::parse_str(raw).map_err(|_| ApiError::NotFound)
+}
+
+/// A statement and a quote are free text about the resume, so a caller who may not see all of it
+/// gets neither.
+fn explained(stored: read::Explanation, reveals_resume: bool) -> Result<FitExplanation, ApiError> {
+    let mut body = serde_json::json!({
+        "status": stored.status,
+        "items": stored.items,
+        "downgraded_count": stored.downgraded_count,
+        "generated_at": stored.generated_at.map(|at| at.to_string()),
+        "provider": stored.provider,
+        "model": stored.model,
+    });
+    if !reveals_resume && let Some(items) = body["items"].as_array_mut() {
+        for item in items {
+            item["statement"] = serde_json::Value::Null;
+            item["citation"] = serde_json::Value::Null;
+        }
+    }
+    serde_json::from_value(body).map_err(ApiError::internal)
 }
 
 /// The stored settings under the names of the contract, which are the stored ones.
