@@ -57,7 +57,7 @@ CREATE DATABASE veytor OWNER talvoro_owner;
 
 The board search needs one more role (ADR 0003 §7). It owns a single function, cannot log in, and is
 the only role besides a superuser that bypasses row-level security; the migration gives it
-`SELECT` on five columns of `candidates` and nothing else, and lets only the roles that can read
+`SELECT` on four columns of `candidates` and nothing else, and lets only the roles that can read
 `candidates` call the function. The API's login role never becomes a member of it. Create it as a superuser, once per
 cluster, and let the owner hand the function over:
 
@@ -72,7 +72,7 @@ every candidate of the business unit, and a search over a unit with 100,000 cand
 budget. Create the role before the first `ats-api migrate` that includes the board search; if the
 migration already ran without it, create the role, then run
 `ALTER FUNCTION public.talvoro_search_candidates(uuid, uuid, text) OWNER TO talvoro_search_owner` and
-`GRANT SELECT (id, organization_id, business_unit_id, full_name, email) ON candidates TO talvoro_search_owner`
+`GRANT SELECT (id, organization_id, business_unit_id, search_key) ON candidates TO talvoro_search_owner`
 as `talvoro_owner` (the owner needs `CREATE` on the schema for the first statement: `GRANT CREATE ON
 SCHEMA public TO talvoro_search_owner`, then revoke it again).
 
@@ -154,6 +154,8 @@ all**: every search then uses the exact form, which is correct and slower.
 Before the first `ats-api migrate` that includes the talent pool, run as a superuser, connected to
 the `veytor` database:
 
+<!-- talent-index-role -->
+
 ```sql
 CREATE ROLE talvoro_index LOGIN PASSWORD 'change-me-as-well' NOSUPERUSER NOBYPASSRLS;
 GRANT talvoro_index TO talvoro_owner;
@@ -188,13 +190,48 @@ organization by setting `talvoro.system_access`, and it can read, update, and de
 organization's rows of `talent_hnsw_indexes` the same way. It has no privilege on any other table.
 
 The pipeline migration backfills default stages while the application fleet is stopped.
-It also builds `candidates_search_idx` within its transaction, which blocks writes to
-`candidates` for the duration of the build. For a large installation, prepare the extensions
-and SQL functions using the definitions in the pipeline migration, then run its exact
-`CREATE INDEX` statement with `CONCURRENTLY IF NOT EXISTS` before deploying. Verify that the
-index is valid before starting the migration. Run `REINDEX INDEX candidates_search_idx` after
-updates to `unaccent.rules`, PostgreSQL major upgrades, operating system locale or C library
-updates, and any change to the database's `LC_CTYPE`.
+
+The candidate search key migration adds the stored column `candidates.search_key`, a folded copy
+of the name and the email that PostgreSQL computes itself. It rewrites `candidates`, builds its
+search index and replaces the unique index of `applications` on the job and the candidate, all
+in the migration transaction: `candidates` cannot be read or written, and `applications` cannot
+be written, until it commits. Run it in the upgrade window, with the application stopped. The
+time grows with the number of candidates and applications. The column does not exist before the
+migration, so its index cannot be built beforehand. The copy is personal data: database backups
+and anything else that reads the table's files hold it, as they hold the name and the email.
+
+After updates to `unaccent.rules`, PostgreSQL major upgrades, operating system locale or C
+library updates, and any change to the database's `LC_CTYPE`, recompute the stored keys. A
+`REINDEX` alone does not do it. The statement rewrites `candidates` and rebuilds its indexes, so
+run it in an upgrade window too, as `talvoro_owner`:
+
+```sql
+ALTER TABLE candidates ALTER COLUMN search_key
+    SET EXPRESSION AS (public.talvoro_candidate_search_key(full_name, email));
+```
+
+The analytics migration builds `stage_transitions_analytics_idx` with a plain `CREATE INDEX`,
+which blocks writes to `stage_transitions` (so every stage move) while it builds. For a large
+installation, create it by hand before deploying; the migration then finds it:
+
+```sql
+CREATE INDEX CONCURRENTLY IF NOT EXISTS stage_transitions_analytics_idx
+    ON stage_transitions (organization_id, business_unit_id, to_stage_id, moved_at)
+    INCLUDE (application_id, from_stage_id);
+```
+
+It also builds the partial index `candidates_anonymized_idx`, which holds the anonymized
+candidates only but blocks writes to `candidates` while it reads the table. The same applies:
+
+```sql
+CREATE INDEX CONCURRENTLY IF NOT EXISTS candidates_anonymized_idx
+    ON candidates (organization_id, business_unit_id, anonymized_at) INCLUDE (id)
+    WHERE anonymized_at IS NOT NULL;
+```
+
+The dashboards read the live tables. `ANALYTICS_STATEMENT_TIMEOUT_MS` (default `5000`, accepted
+`1000` to `30000`) is the ceiling on each of their statements; a statement that passes it
+answers a retryable `503` with `Retry-After: 5`.
 
 The first migration run of a version that adds the job queue index
 `underway.veytor_task_live_idx` builds it, which blocks writes to `underway.task`, and so the
@@ -2202,11 +2239,30 @@ credential stay as they were: repair the cause and run it again. Keep the old re
 until it succeeds, because the old release is only safe against the old schema.
 
 After the migration succeeds, the old release cannot serve the database: it stores credentials
-without the email digest, which the new schema refuses. Roll back by restoring the backup taken
-before step 2, then starting the old release. A restore brings back the credentials that
-existed at the backup, so candidates who signed in after the cutover request a new link. To
-stay on the new schema, deploy a fixed forward release instead. Candidates request a new
-magic link either way; no credential issued before the cutover works after it.
+without the email digest, which the new schema refuses. To stay on the new schema, deploy a fixed
+forward release. To roll back instead, keep public traffic paused and:
+
+1. Stop every new API instance and confirm that its process has exited.
+2. Restore the backup taken before step 2 of the cutover.
+3. The restore brings back the portal links and sessions that existed at the backup. One of them
+   can belong to an address that the candidate no longer has, and the old release does not check
+   that. Delete all of them before the old release starts. As the database owner, run:
+
+   ```sql
+   TRUNCATE portal_links, portal_sessions;
+   ```
+
+   Use `TRUNCATE`: both tables force row-level security, so a plain `DELETE` by the owner
+   removes no rows and reports no error.
+4. Start the old release.
+
+Candidates request a new magic link after the upgrade and after a rollback: no portal link or
+session issued before the cutover works after either one.
+
+When you rehearse the rollback, take the backup while the unused link and the signed-in session of
+[Verify the upgrade](#verify-the-upgrade) still exist. After the old release starts, the old link
+must fail on `POST /v1/portal/sessions` and the old session must receive HTTP 401 on
+`GET /v1/portal/me`.
 
 ## Team writes and invitation email: supported deployment, lock timeout, and cutover
 
@@ -2239,22 +2295,25 @@ short transactions, never while the lock is held (ADR 0007). Three rules follow 
 One API process opens three connection pools with the same `DATABASE_URL`:
 
 - the API's own, of `VEYTOR_DB_MAX_CONNECTIONS` (default 10);
-- the job workers', of 70;
+- the job workers', of 96;
 - one connection that polls for the live pipeline boards.
 
-The workers' pool keeps up to 60 connections while idle: two notification listeners for each job
-worker (up to 20 workers), and an advisory lock and a listener for each scheduler of a scheduled
-job (up to 10 schedulers). The other 10 serve the jobs that run. The workers have their
-own pool, so they never take a connection that the API's requests need, and its size does not
-follow `VEYTOR_DB_MAX_CONNECTIONS`.
+The workers' pool keeps up to 68 connections while idle: one notification listener for each job
+worker (up to 36 workers), and an advisory lock and a listener for each scheduler of a scheduled
+job (up to 16 schedulers). The other 28 serve the jobs that run, and 18 of them are sized for the
+match score and explanation jobs. The workers have their own pool, so they never take a connection that the API's
+requests need, and its size does not follow `VEYTOR_DB_MAX_CONNECTIONS`.
 
-One API process therefore opens up to `VEYTOR_DB_MAX_CONNECTIONS` + 71 connections: 81 with the
+One API process therefore opens up to `VEYTOR_DB_MAX_CONNECTIONS` + 97 connections: 107 with the
 default. Size the server's `max_connections` for that per API process, counting the old and the
 new processes together during a rolling deploy, plus your other clients (the owner role that
-migrates, backups, monitoring), plus the connections the server reserves for superusers
-(`superuser_reserved_connections`, 3 by default). For example, two API processes with the
-default pool, deployed one at a time, need 3 × 81 = 243 connections, plus the other clients,
-plus 3. That is more than PostgreSQL's usual `max_connections` of 100.
+migrates, backups, monitoring), plus the connections the server reserves
+(`superuser_reserved_connections`, 3 by default, and `reserved_connections`). For example, two
+API processes with the default pool, deployed one at a time, need 3 × 107 = 321 connections, plus
+the other clients, plus 3. Already one process with the default pool needs more than PostgreSQL's
+usual `max_connections` of 100, so raise it before you start the release. A
+process whose pools can open more than the server gives an ordinary role logs one warning when it
+starts, with both numbers; it counts only itself.
 
 ## Stored stage counts of the pipeline board
 
@@ -2293,6 +2352,15 @@ GROUP BY organization_id, business_unit_id, job_id, current_stage_id;
 COMMIT;
 ```
 
+## AI audit log: encoding version 2
+
+From this release, new rows of the AI audit log use encoding version 2. Existing rows stay as they
+are. An instance of an earlier release cannot read version 2 and reports such a row as
+`row_hash_mismatch`, although nothing was changed. On a row with no usage record, its reads,
+verification, and export fail instead. Stop every old instance before you start the new release,
+and run `POST /v1/ai-audit-logs/verify` or a compliance export only after all instances are
+upgraded.
+
 ## Checking an install
 
 Connected as the API role, this query must return no rows:
@@ -2322,3 +2390,31 @@ idempotency key for every attempt, so providers that honor it can suppress dupli
 SMTP recipients may receive duplicates. Erasure skips pending and claimed runs. An email
 that has already been handed to a provider cannot be recalled, and the audit trail records
 both successful sends and potentially incomplete delivery during erasure.
+
+## Rebuilding the ranking state
+
+`application_ranking_states` holds, per application, the facts the ranked list of a job reads
+(ADR 0016 A11). Database triggers keep it, and it holds only copies of data stored elsewhere.
+Compute it again after a data-only restore (which loads rows with triggers off or in any order),
+after an identity digest key is retired, or when a comparison finds a difference.
+
+Run this as the database owner, in one transaction:
+
+```sql
+BEGIN;
+SET LOCAL talvoro.system_access = 'on';
+-- Every address is checked again by the worker. Until then it counts as a previous address.
+UPDATE candidate_documents SET under_previous_address = NULL
+WHERE under_previous_address IS NOT NULL AND channel IN ('fast_apply', 'inbound_email');
+SELECT veytor_refresh_ranking_states(organization_id, array_agg(DISTINCT candidate_id))
+FROM applications
+GROUP BY organization_id;
+COMMIT;
+```
+
+The worker task `matching.record_addresses` then fills the addresses, 500 candidates a minute.
+Scores from Fast Apply and inbound email resumes are listed again as it reaches them.
+
+The upgrade that adds the table starts the same way, with no address checked. Until the task has
+checked a stored resume, some applications are in neither list and in no count. A candidate whose
+check fails is logged and skipped, and the task tries it again on its next run.

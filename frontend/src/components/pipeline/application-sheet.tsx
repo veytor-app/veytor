@@ -5,13 +5,16 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 
 import { USER_CONTENT } from "@/components/jobs/user-content";
+import { FitBreakdown } from "@/components/matching/fit-breakdown";
 import { OfferSection } from "@/components/offers/offer-section";
 import { useFormatDateTime } from "@/components/privacy/portal-format";
+import { ResumeSection } from "@/components/resumes/resume-section";
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { hasUnitPermission, useMe } from "@/lib/access";
 import { isApiError } from "@/lib/api-client";
-import { refreshActive } from "@/lib/background-reads";
+import { readInBackground, refreshActive } from "@/lib/background-reads";
+import { applicationOffersQuery } from "@/lib/offers/api";
 import { applicationQuery, pipelineKey, stagesQuery } from "@/lib/pipeline/api";
 import { scorecardsQuery } from "@/lib/pipeline/scorecards";
 import { shouldRetryQuery } from "@/lib/query-client";
@@ -127,77 +130,162 @@ function ApplicationDetails({ unit, job, id }: { unit: string; job: string; id: 
     setRecommendation,
     setNotes,
   ]);
-  if (application.isPending || (valid && stages.isPending)) {
-    return <QueryLoading testId="pipeline-application-loading" label={t("pipeline.loading")} />;
-  }
-  if (application.isError || stages.isError) {
-    const failed = application.isError ? application : stages;
-    return (
-      <QueryError
-        error={failed.error}
-        testId="pipeline-application-error"
-        message={pipelineError(t, failed.error)}
-        retryLabel={t("pipeline.retry")}
-        onRetry={() => void failed.refetch()}
-      />
-    );
-  }
-  if (!application.data || !valid)
-    return (
-      <p className="px-4" role="alert">
-        {t("pipeline.applicationUnavailable")}
-      </p>
-    );
+  // The offers have their own query key, which the board's reset leaves alone. They are dropped
+  // here when this viewer loses the application, and once when the candidate turns out erased.
+  const lost =
+    [application.error, stages.error].some((error) => isApiError(error) && [401, 403, 404].includes(error.status)) ||
+    (application.isSuccess && !valid);
+  const [wiped, setWiped] = useState(false);
+  useEffect(() => {
+    if (lost || (erased && !wiped)) {
+      client.removeQueries({ queryKey: applicationOffersQuery(unit, id).queryKey });
+    }
+    // The section mounts again below: that read is the app's, not the user's.
+    if (erased && !wiped && !lost && confirmed && hasUnitPermission(me, unit, "offers.read")) {
+      readInBackground(client, applicationOffersQuery(unit, id));
+    }
+    if (erased) setWiped(true);
+  }, [client, me, unit, id, lost, erased, wiped, confirmed]);
+  // A reload of the same application must not unmount the offer section: it would close its
+  // dialogs and lose what was typed, and a share link that is shown only once.
+  const offers = confirmed && !lost && (!erased || wiped);
+
+  // The resume section stays mounted while the application is loaded again, as the stages and
+  // scorecards reads do: mounting it again would read without the background marker and close an
+  // open viewer.
+  const current = valid && !application.data?.candidate.anonymized ? application.data?.candidate.id : undefined;
+  const [remembered, setRemembered] = useState(current);
+  useEffect(() => {
+    if (application.data) setRemembered(current);
+  }, [application.data, current]);
+  const gone = [application.error, stages.error].some((error) => error && !shouldRetryQuery(0, error));
+  const kept = application.data ? current : recovering ? remembered : undefined;
+  const candidate = gone || !hasUnitPermission(me, unit, "candidates.read") ? undefined : kept;
+  const loading = application.isPending || (valid && stages.isPending);
+  const failed = application.isError ? application : stages.isError ? stages : undefined;
+  const ready = !loading && !failed && valid ? application.data : undefined;
+  const status = loading ? (
+    <QueryLoading testId="pipeline-application-loading" label={t("pipeline.loading")} />
+  ) : failed ? (
+    <QueryError
+      error={failed.error}
+      testId="pipeline-application-error"
+      message={pipelineError(t, failed.error)}
+      retryLabel={t("pipeline.retry")}
+      onRetry={() => void failed.refetch()}
+    />
+  ) : !ready ? (
+    <p className="px-4" role="alert">
+      {t("pipeline.applicationUnavailable")}
+    </p>
+  ) : null;
   const name = (stage: string) =>
     stageName(
       t,
       stages.data?.items.find(({ id }) => id === stage),
     );
+  // Each child keeps its place while the application reloads, so React keeps the offer section.
   return (
-    <div className="space-y-5 px-4 pb-4">
-      <div>
-        <h3 className="font-display text-lg font-semibold break-words">
-          <bdi {...USER_CONTENT}>{cardName(t, application.data)}</bdi>
-        </h3>
-        <p className="text-muted-foreground text-sm" data-testid="pipeline-application-stage">
-          {t("pipeline.currentStage", { stage: name(application.data.stage_id) })}
-        </p>
-      </div>
-      {application.data.intake && (
-        <ApplicationIntakeSection
-          intake={application.data.intake}
-          unit={unit}
-          candidate={application.data.candidate.id}
-        />
+    <div className={ready ? "space-y-5 px-4 pb-4" : undefined}>
+      {status}
+      {ready && (
+        <>
+          <div>
+            <h3 className="font-display text-lg font-semibold break-words">
+              <bdi {...USER_CONTENT}>{cardName(t, ready)}</bdi>
+            </h3>
+            <p className="text-muted-foreground text-sm" data-testid="pipeline-application-stage">
+              {t("pipeline.currentStage", { stage: name(ready.stage_id) })}
+            </p>
+          </div>
+        </>
       )}
-      <div>
-        <h3 className="font-display mb-2 text-sm font-semibold">{t("pipeline.history")}</h3>
-        <ol className="bg-card divide-y rounded-md border">
-          {application.data.history.map((entry) => (
-            <li key={entry.id} className="flex flex-col gap-1 p-3 text-sm" data-testid="pipeline-history-entry">
-              <span>
-                {entry.from_stage_id
-                  ? t("pipeline.historyMove", { from: name(entry.from_stage_id), to: name(entry.to_stage_id) })
-                  : t("pipeline.historyCreated", { to: name(entry.to_stage_id) })}
-              </span>
-              <time dateTime={entry.moved_at} className="text-muted-foreground font-mono text-xs tabular-nums">
-                {formatDate(entry.moved_at)}
-              </time>
-            </li>
-          ))}
-        </ol>
-      </div>
-      <AutomationRuns runs={application.data.automation_runs} history={application.data.history} stageName={name} />
-      <OfferSection unit={unit} job={job} applicationId={id} />
-      <DrawerDraft.Provider value={draft}>
-        <ApplicationScorecardsSection
-          scorecards={scorecards.isSuccess ? scorecards.data : undefined}
-          unit={unit}
-          applicationId={id}
-          canManage={hasUnitPermission(me, unit, "applications.manage")}
-          stageName={name}
-        />
-      </DrawerDraft.Provider>
+      {/*
+        The fit is derived from the candidate's data: an anonymized candidate has none. It stays
+        mounted while the application is loaded again, as the resume below does: mounting it again
+        would read without the background marker and forget a requested scoring.
+      */}
+      {!gone && kept && (
+        <div hidden={!ready}>
+          <FitBreakdown
+            key={id}
+            unit={unit}
+            candidateId={kept}
+            applicationId={id}
+            canManage={hasUnitPermission(me, unit, "applications.manage")}
+            canReadCandidate={hasUnitPermission(me, unit, "candidates.read")}
+          />
+        </div>
+      )}
+      {ready && (
+        <>
+          {ready.intake && (
+            <ApplicationIntakeSection intake={ready.intake} unit={unit} candidate={ready.candidate.id} />
+          )}
+          {/* A mailed-in resume leaves no submission, so the application states its source itself. */}
+          {!ready.intake && ready.source === "email" && (
+            <p className="text-sm" data-testid="application-source">
+              <span className="text-muted-foreground">{t("jobs.fastApply.intake.source")}: </span>
+              {t("jobs.fastApply.intake.sources.email")}
+            </p>
+          )}
+        </>
+      )}
+      {/* The resume is the candidate's data: an erased candidate has none. */}
+      {candidate && (
+        <div hidden={!ready}>
+          <ResumeSection
+            key={candidate}
+            unit={unit}
+            candidateId={candidate}
+            applicationId={id}
+            resumeDocumentId={application.data?.resume_document_id}
+            canSelect={hasUnitPermission(me, unit, "applications.manage")}
+            canManage={hasUnitPermission(me, unit, "candidates.manage")}
+            reloading={application.isPending}
+          />
+        </div>
+      )}
+      {ready && (
+        <>
+          <div>
+            <h3 className="font-display mb-2 text-sm font-semibold">{t("pipeline.history")}</h3>
+            <ol className="bg-card divide-y rounded-md border">
+              {ready.history.map((entry) => (
+                <li key={entry.id} className="flex flex-col gap-1 p-3 text-sm" data-testid="pipeline-history-entry">
+                  <span>
+                    {entry.from_stage_id
+                      ? t("pipeline.historyMove", { from: name(entry.from_stage_id), to: name(entry.to_stage_id) })
+                      : t("pipeline.historyCreated", { to: name(entry.to_stage_id) })}
+                  </span>
+                  <time dateTime={entry.moved_at} className="text-muted-foreground font-mono text-xs tabular-nums">
+                    {formatDate(entry.moved_at)}
+                  </time>
+                </li>
+              ))}
+            </ol>
+          </div>
+          <AutomationRuns runs={ready.automation_runs} history={ready.history} stageName={name} />
+        </>
+      )}
+      {/* Hidden, not unmounted, while the application is not shown: the candidate may have been
+          erased since the last read. */}
+      {offers && (
+        <div hidden={Boolean(status)} className="empty:hidden">
+          <OfferSection unit={unit} job={job} applicationId={id} />
+        </div>
+      )}
+      {ready && (
+        <DrawerDraft.Provider value={draft}>
+          <ApplicationScorecardsSection
+            scorecards={scorecards.isSuccess ? scorecards.data : undefined}
+            unit={unit}
+            applicationId={id}
+            canManage={hasUnitPermission(me, unit, "applications.manage")}
+            stageName={name}
+          />
+        </DrawerDraft.Provider>
+      )}
     </div>
   );
 }

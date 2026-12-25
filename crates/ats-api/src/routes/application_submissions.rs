@@ -100,7 +100,7 @@ pub async fn redeem_application_confirmation(
     ApiJson(request): ApiJson<ApplicationConfirmationToken>,
 ) -> Result<Response, ApiError> {
     let token = LinkToken::parse(&request.token).ok_or(ApiError::InvalidToken)?;
-    let _admission = admit_portal_request(&state)?;
+    let _admission = admit_portal_request(&state).await?;
     let session = session::redeem(&state.pool, &token, state.clock.as_ref())
         .await
         .map_err(|error| match error {
@@ -176,7 +176,7 @@ pub async fn list_application_submissions(
     _: NoAuthorization,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    let _admission = admit_portal_request(&state)?;
+    let _admission = admit_portal_request(&state).await?;
     for proof in proofs(&headers) {
         let listing =
             session::list(&state.pool, &state.digest_keys, &proof, state.clock.now()).await?;
@@ -211,7 +211,7 @@ pub async fn confirm_application_submission(
     headers: HeaderMap,
     Path(submission_id): Path<String>,
 ) -> Result<Response, ApiError> {
-    let _admission = admit_portal_request(&state)?;
+    let _admission = admit_portal_request(&state).await?;
     if proofs(&headers).next().is_none() {
         return Err(ApiError::Unauthenticated);
     }

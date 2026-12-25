@@ -16,11 +16,13 @@ import type { E2eAccount } from "./support/accounts";
 import { type AppDriver, expect, test } from "./support/app-test";
 import { testClientAddress, useOwnClientAddress } from "./support/client-address";
 import { emailedPortalLink, linkToken } from "./support/mailpit";
+import { actOffline } from "./support/offline";
 import {
   answerTo,
   apiUrl,
   capabilitiesUrl,
   type PortalMe,
+  portalHomeUrls,
   screenshot,
   signInToPortal,
   submissionsUrl,
@@ -195,12 +197,20 @@ test.describe("Privacy portal consent", () => {
       await expect(card.getByTestId(`consent-receipt-link-${purpose}`)).toHaveCount(0);
     }
     await app.expectGlobalCriteria("privacy.home.title", {
-      apiRequests: [capabilitiesUrl(app, account.organizationSlug), submissionsUrl(app), meUrl, linksUrl, sessionsUrl],
+      apiRequests: [
+        capabilitiesUrl(app, account.organizationSlug),
+        ...portalHomeUrls(app),
+        meUrl,
+        linksUrl,
+        sessionsUrl,
+      ],
     });
     await screenshot(page, `privacy-portal`);
 
     // AC 4: grant `ai_scoring`, naming the notice shown on the card.
     const aiCard = page.getByTestId("consent-card-ai_scoring");
+    const offlineGrant = () => aiCard.getByTestId("consent-grant-ai_scoring").click();
+    await actOffline(page, offlineGrant, page.getByTestId("consent-error-ai_scoring"), app.t("errors.notSent"));
     const grant = page.waitForRequest((candidate) => candidate.url() === consentUrl);
     expect(await answerTo(page, "PUT", consentUrl, () => aiCard.getByTestId("consent-grant-ai_scoring").click())).toBe(
       200,
@@ -223,7 +233,7 @@ test.describe("Privacy portal consent", () => {
     await app.expectGlobalCriteria("privacy.home.title", {
       apiRequests: [
         capabilitiesUrl(app, account.organizationSlug),
-        submissionsUrl(app),
+        ...portalHomeUrls(app),
         meUrl,
         linksUrl,
         sessionsUrl,
@@ -274,7 +284,7 @@ test.describe("Privacy portal consent", () => {
     await app.expectGlobalCriteria("privacy.receipt.title", {
       apiRequests: [
         capabilitiesUrl(app, account.organizationSlug),
-        submissionsUrl(app),
+        ...portalHomeUrls(app),
         meUrl,
         linksUrl,
         sessionsUrl,
@@ -310,7 +320,7 @@ test.describe("Privacy portal consent", () => {
     await app.expectGlobalCriteria("privacy.home.title", {
       apiRequests: [
         capabilitiesUrl(app, account.organizationSlug),
-        submissionsUrl(app),
+        ...portalHomeUrls(app),
         meUrl,
         linksUrl,
         sessionsUrl,
@@ -330,7 +340,7 @@ test.describe("Privacy portal consent", () => {
     await app.expectGlobalCriteria("privacy.home.title", {
       apiRequests: [
         capabilitiesUrl(app, account.organizationSlug),
-        submissionsUrl(app),
+        ...portalHomeUrls(app),
         meUrl,
         linksUrl,
         sessionsUrl,
@@ -353,7 +363,7 @@ test.describe("Privacy portal consent", () => {
     await app.expectGlobalCriteria("privacy.open.title", {
       apiRequests: [
         capabilitiesUrl(app, account.organizationSlug),
-        submissionsUrl(app),
+        ...portalHomeUrls(app),
         meUrl,
         linksUrl,
         sessionsUrl,
@@ -382,7 +392,7 @@ test.describe("Privacy portal consent", () => {
 
     await expectSessionEndedPage(app, slug, [
       capabilitiesUrl(app, account.organizationSlug),
-      submissionsUrl(app),
+      ...portalHomeUrls(app),
       meUrl,
       apiUrl(app, "v1/portal/links"),
       apiUrl(app, "v1/portal/sessions"),
@@ -421,7 +431,7 @@ test.describe("Privacy portal consent", () => {
 
     await expectSessionEndedPage(app, slug, [
       capabilitiesUrl(app, account.organizationSlug),
-      submissionsUrl(app),
+      ...portalHomeUrls(app),
       meUrl,
       apiUrl(app, "v1/portal/links"),
       apiUrl(app, "v1/portal/sessions"),
@@ -485,7 +495,7 @@ test.describe("Privacy portal consent", () => {
       await app.expectGlobalCriteria("privacy.home.title", {
         apiRequests: [
           capabilitiesUrl(app, account.organizationSlug),
-          submissionsUrl(app),
+          ...portalHomeUrls(app),
           meUrl,
           linksUrl,
           sessionsUrl,
@@ -505,7 +515,7 @@ test.describe("Privacy portal consent", () => {
       await app.expectGlobalCriteria("privacy.home.title", {
         apiRequests: [
           capabilitiesUrl(app, account.organizationSlug),
-          submissionsUrl(app),
+          ...portalHomeUrls(app),
           meUrl,
           linksUrl,
           sessionsUrl,
@@ -565,7 +575,7 @@ test.describe("Privacy portal consent", () => {
     await app.expectGlobalCriteria("privacy.home.title", {
       apiRequests: [
         capabilitiesUrl(app, account.organizationSlug),
-        submissionsUrl(app),
+        ...portalHomeUrls(app),
         meUrl,
         apiUrl(app, "v1/portal/links"),
         apiUrl(app, "v1/portal/sessions"),
@@ -619,7 +629,7 @@ test.describe("Privacy portal consent", () => {
     await app.expectGlobalCriteria("privacy.home.title", {
       apiRequests: [
         capabilitiesUrl(app, account.organizationSlug),
-        submissionsUrl(app),
+        ...portalHomeUrls(app),
         apiUrl(app, "v1/portal/me"),
         apiUrl(app, "v1/portal/links"),
         apiUrl(app, "v1/portal/sessions"),
@@ -684,7 +694,7 @@ test.describe("Privacy portal consent", () => {
     await app.expectGlobalCriteria("privacy.open.title", {
       apiRequests: [
         capabilitiesUrl(app, account.organizationSlug),
-        submissionsUrl(app),
+        ...portalHomeUrls(app),
         apiUrl(app, "v1/portal/me"),
         sessionsUrl,
       ],
@@ -713,7 +723,7 @@ test.describe("Privacy portal consent", () => {
     await app.expectGlobalCriteria("privacy.open.title", {
       apiRequests: [
         capabilitiesUrl(app, account.organizationSlug),
-        submissionsUrl(app),
+        ...portalHomeUrls(app),
         apiUrl(app, "v1/portal/me"),
         sessionsUrl,
       ],

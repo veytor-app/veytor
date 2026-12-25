@@ -6,7 +6,9 @@ mod common;
 use std::sync::Arc;
 use std::time::Duration;
 
+use ats_api::app::{AppState, AuthConfig, LayerConfig, router};
 use ats_core::ai::Clock;
+use ats_core::auth::link_token::LinkToken;
 use ats_core::email::{
     BoxFuture, EmailError, EmailSender, OutboundEmail, RecordingEmailSender, SentEmail,
 };
@@ -16,7 +18,7 @@ use common::portal::{
     change_email_while_waiting, create_candidate, open_path, portal_call, portal_request, redeem,
 };
 use common::team::{Org, org};
-use common::{AuthApp, TestResponse};
+use common::{AuthApp, CapturedLogs, TestResponse};
 use serde_json::json;
 use tokio::sync::{Notify, Semaphore};
 
@@ -63,6 +65,47 @@ async fn change_email(app: &AuthApp, org: &Org, id: CandidateId, email: &str) {
     )
     .await;
     assert_eq!(changed.status, 200, "{}", changed.text);
+}
+
+/// The state of an API on `pool` that shares the app's clock, email sender and background work.
+fn state_on(app: &AuthApp, pool: sqlx::PgPool) -> AppState {
+    let mut state = AppState::new(pool, testing::digest_keys())
+        .with_clock(app.clock.clone())
+        .with_auth(AuthConfig {
+            public_origin: Some(common::ORIGIN.to_owned()),
+            ..AuthConfig::default()
+        });
+    state.email = app.email.clone();
+    state.background = app.background.clone();
+    state
+}
+
+/// A router on the app's database, with its link work capacity and the given wait for it.
+fn router_with_link_work(app: &AuthApp, wait: Duration) -> (axum::Router, Arc<Semaphore>) {
+    let state = state_on(app, app.pool.clone()).with_link_work_wait(wait);
+    let capacity = state.link_work_admission();
+    (router(state, LayerConfig::default()), capacity)
+}
+
+async fn request_link_on(router: &axum::Router, email: &str) -> TestResponse {
+    let body = json!({ "organization_slug": "acme", "email": email });
+    common::send(
+        router,
+        portal_request("POST", "/v1/portal/links", None, Some(&body), common::PEER),
+    )
+    .await
+}
+
+async fn link_sent_rows(app: &AuthApp, candidate: CandidateId) -> usize {
+    testing::snapshot(&app.pool, "audit_logs")
+        .await
+        .iter()
+        .filter(|row| {
+            row.contains("portal.link_sent")
+                && row.contains("sign_in")
+                && row.contains(&candidate.to_string())
+        })
+        .count()
 }
 
 async fn hold_candidate(app: &AuthApp, org: &Org, id: CandidateId) -> ats_core::tenancy::TenantTx {
@@ -422,9 +465,9 @@ impl EmailSender for GatedSender {
 }
 
 #[tokio::test]
-async fn the_sent_audit_row_is_written_even_when_portal_admission_is_full() {
+async fn the_sent_audit_row_is_written_even_when_link_work_capacity_is_full() {
     let sender = Arc::new(GatedSender {
-        gate: Semaphore::new(2),
+        gate: Semaphore::new(1),
         entered: Notify::new(),
         inner: RecordingEmailSender::new(),
     });
@@ -432,52 +475,119 @@ async fn the_sent_audit_row_is_written_even_when_portal_admission_is_full() {
     let acme = org(&app, "acme").await;
     let email = unique_email("admission");
     let emailed = candidate_in(&app, &acme, acme.unit, &email).await;
-    let busy = candidate_in(&app, &acme, acme.unit, &unique_email("busy")).await;
-    let busy_token = last_token(&sender.inner, "acme");
-    sender.gate.forget_permits(2);
+    sender.gate.forget_permits(1);
     assert_eq!(sender.gate.available_permits(), 0);
-    // Drop the stored wake-up of the notice emails; only the link email counts below.
+    // Drop the stored wake-up of the notice email; only the link email counts below.
     let _ = tokio::time::timeout(Duration::ZERO, sender.entered.notified()).await;
 
-    // A pool of two connections admits one portal request at a time.
-    let mut settings = app.test_db.settings();
-    settings.max_connections = 2;
-    let pool = ats_core::db::connect(&settings).await.unwrap();
-    let router = app.router_on(&pool);
-    let body = json!({ "organization_slug": "acme", "email": email });
-    let accepted = common::send(
-        &router,
-        portal_request("POST", "/v1/portal/links", None, Some(&body), common::PEER),
-    )
-    .await;
-    assert_eq!(accepted.status, 202, "{}", accepted.text);
+    let (router, capacity) = router_with_link_work(&app, Duration::from_secs(60));
+    assert_eq!(request_link_on(&router, &email).await.status, 202);
     sender.entered.notified().await;
 
-    // The only admission is taken by a redemption that waits for a locked candidate.
-    let mut holder = hold_candidate(&app, &acme, busy).await;
-    let pid = testing::backend_pid(&mut holder).await;
-    let waiting = redeem(&router, &busy_token);
-    tokio::pin!(waiting);
-    tokio::select! {
-        response = &mut waiting => panic!("the redemption answered before waiting: {} {}", response.status, response.text),
-        () = testing::until_someone_waits_on(&app.pool, pid) => {}
-    }
-    // The email goes out while admission is full; its audit row waits for capacity.
+    // The email goes out while the capacity is full; its audit row waits for a permit.
+    let permits = capacity.available_permits() as u32;
+    let held = capacity.acquire_many_owned(permits).await.unwrap();
+    let before = sender.inner.sent().len();
     sender.gate.add_permits(1);
-    let response: TestResponse = waiting.await;
-    common::team::assert_problem(&response, 503, "service-unavailable");
+    while sender.inner.sent().len() == before {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(link_sent_rows(&app, emailed).await, 0);
+    drop(held);
+    app.background.idle().await;
+    assert_eq!(
+        link_sent_rows(&app, emailed).await,
+        1,
+        "one row for the link that was emailed"
+    );
+}
+
+#[tokio::test]
+async fn a_link_request_is_accepted_and_dropped_when_link_work_capacity_stays_full() {
+    let logs = CapturedLogs::default();
+    let _guard = logs.install();
+    let sender = Arc::new(RecordingEmailSender::new());
+    let app = AuthApp::with_email(sender.clone()).await;
+    let acme = org(&app, "acme").await;
+    let email = unique_email("overloaded");
+    let id = candidate_in(&app, &acme, acme.unit, &email).await;
+    let sent_before = sender.sent().len();
+    let links_before = rows_of(&app, "portal_links", &id.to_string()).await;
+
+    let (router, capacity) = router_with_link_work(&app, Duration::from_millis(1));
+    let permits = capacity.available_permits() as u32;
+    let _held = capacity.acquire_many_owned(permits).await.unwrap();
+    assert_eq!(request_link_on(&router, &email).await.status, 202);
+    app.background.idle().await;
+
+    assert_eq!(sender.sent().len(), sent_before, "no email was sent");
+    assert_eq!(
+        rows_of(&app, "portal_links", &id.to_string()).await,
+        links_before
+    );
+    let logs = logs.contents();
+    let outcomes: Vec<&str> = logs
+        .lines()
+        .filter(|line| line.contains("portal.link.requested"))
+        .collect();
+    assert_eq!(outcomes.len(), 1, "{logs}");
+    assert!(outcomes[0].contains("overloaded"), "{logs}");
+    assert!(!logs.contains(&email), "{logs}");
+}
+
+/// The status codes of two public portal requests that name no candidate.
+async fn public_answers(router: &axum::Router) -> [u16; 2] {
+    let body = json!({ "organization_slug": "acme", "email": unique_email("unknown") });
+    let link = common::send(
+        router,
+        portal_request(
+            "POST",
+            "/v1/portal/links",
+            None,
+            Some(&body),
+            "203.0.113.20",
+        ),
+    )
+    .await;
+    let session = redeem(router, LinkToken::generate().expose()).await;
+    [link.status.as_u16(), session.status.as_u16()]
+}
+
+#[tokio::test]
+async fn link_requests_for_a_locked_candidate_do_not_change_other_public_answers() {
+    let sender = Arc::new(RecordingEmailSender::new());
+    let app = AuthApp::with_email(sender.clone()).await;
+    let acme = org(&app, "acme").await;
+    let email = unique_email("locked");
+    let id = candidate_in(&app, &acme, acme.unit, &email).await;
+
+    // Four connections: the public gate and the detached link work share two.
+    let mut settings = app.test_db.settings();
+    settings.max_connections = 4;
+    let pool = ats_core::db::connect(&settings).await.unwrap();
+    // A public wait shorter than the 1 s that link work waits for the candidate lock: a public
+    // request that needed a permit of that work is refused, not served once the work gives up.
+    let state = state_on(&app, pool).with_portal_wait(Duration::from_millis(50));
+    let router = router(state, LayerConfig::default());
+    let unlocked = public_answers(&router).await;
+    app.background.idle().await;
+
+    let mut holder = hold_candidate(&app, &acme, id).await;
+    let pid = testing::backend_pid(&mut holder).await;
+    // As many as the two permits that one shared gate of this pool has.
+    let body = json!({ "organization_slug": "acme", "email": email });
+    for _ in 0..2 {
+        let accepted = common::send(
+            &router,
+            portal_request("POST", "/v1/portal/links", None, Some(&body), common::PEER),
+        )
+        .await;
+        assert_eq!(accepted.status, 202, "{}", accepted.text);
+    }
+    testing::until_someone_waits_on(&app.pool, pid).await;
+    assert_eq!(public_answers(&router).await, unlocked);
     holder.commit().await.unwrap();
     app.background.idle().await;
-    let sent: Vec<String> = testing::snapshot(&app.pool, "audit_logs")
-        .await
-        .into_iter()
-        .filter(|row| {
-            row.contains("portal.link_sent")
-                && row.contains("sign_in")
-                && row.contains(&emailed.to_string())
-        })
-        .collect();
-    assert_eq!(sent.len(), 1, "one row for the link that was emailed");
 }
 
 /// A request body that has sent nothing and never will: the client is slow.

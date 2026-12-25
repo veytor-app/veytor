@@ -37,6 +37,7 @@ const LIST: &str = concat!(
         AND ($3::uuid IS NULL OR candidate_id = $3)
         AND ($4::text IS NULL OR status = $4)
         AND ($5::text IS NULL OR kind = $5)
+        AND (status <> 'open' OR origin IS DISTINCT FROM 'portal_export')
         AND ($7::boolean IS NULL OR $7 =
              (status IN ('awaiting_identity_check', 'open', 'scheduled') AND due_at < to_timestamp($6::float8 / 1000000)))
       ORDER BY (status IN ('awaiting_identity_check', 'open', 'scheduled') AND due_at < to_timestamp($6::float8 / 1000000)) DESC,

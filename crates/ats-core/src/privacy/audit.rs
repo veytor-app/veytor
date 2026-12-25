@@ -58,7 +58,11 @@ pub enum AuditAction {
     ConsentExpired,
     PortalLinkSent,
     PortalSignedIn,
+    /// The first part of a candidate export was released to its caller.
+    ExportStarted,
     ExportGenerated,
+    /// A completed export was downloaded again.
+    ExportRedelivered,
     ComplianceExportGenerated,
     PrivacyRequestCreated,
     /// A user with `privacy.manage` recorded that they checked the person of a request filed in
@@ -97,6 +101,8 @@ pub enum AuditAction {
     MessagingAccountDisabled,
     /// A job's screening questions were saved (async screening spec §7.4).
     ScreeningQuestionsUpdated,
+    /// A job's match settings were saved (resume matching spec §7.5).
+    JobMatchSettingsUpdated,
     /// Staff started a screening session (async screening spec §7.5).
     ScreeningStarted,
     /// A screening session moved to another status (spec §6.1).
@@ -158,6 +164,11 @@ pub enum AuditAction {
     OfferEmailSent,
     /// `offer.viewed` (offers spec §7.6): the candidate's first read of a link version.
     OfferViewed,
+    /// `offer.accepted` (offers spec §7.7): IDs, the link version and what authorized it. Never
+    /// the signature or a digest.
+    OfferAccepted,
+    /// `offer.declined` (offers spec §7.7): as `offer.accepted`, never the reason or the note.
+    OfferDeclined,
     /// The first confirmation email of a day refused at the organization's ceiling
     /// (career-site spec §7.6).
     ConfirmationEmailCeilingReached,
@@ -167,6 +178,11 @@ pub enum AuditAction {
     CandidateDocumentUploaded,
     ApplicationResumeDocumentSelected,
     ResumeParseRequested,
+    /// A mailed-in message was stored for review (resume matching spec §7.4).
+    InboundEmailReceived,
+    InboundEmailRefused,
+    /// A person accepted or rejected a `pending_review` document.
+    CandidateDocumentReviewed,
     /// A user created an MCP key (MCP spec §7.3).
     McpKeyCreated,
     /// An MCP key was revoked: by its user, an administrator, or an account recovery.
@@ -183,7 +199,7 @@ pub enum AuditAction {
 }
 
 impl AuditAction {
-    pub const ALL: [Self; 97] = [
+    pub const ALL: [Self; 105] = [
         Self::ScreeningCancelled,
         Self::ScreeningRecipientConfirmed,
         Self::CandidateCreated,
@@ -204,7 +220,9 @@ impl AuditAction {
         Self::ConsentExpired,
         Self::PortalLinkSent,
         Self::PortalSignedIn,
+        Self::ExportStarted,
         Self::ExportGenerated,
+        Self::ExportRedelivered,
         Self::ComplianceExportGenerated,
         Self::PrivacyRequestCreated,
         Self::PrivacyRequestIdentityChecked,
@@ -236,6 +254,7 @@ impl AuditAction {
         Self::MessagingAccountUpdated,
         Self::MessagingAccountDisabled,
         Self::ScreeningQuestionsUpdated,
+        Self::JobMatchSettingsUpdated,
         Self::ScreeningStarted,
         Self::ScreeningStatusChanged,
         Self::MessagingMessageSent,
@@ -267,12 +286,17 @@ impl AuditAction {
         Self::OfferShared,
         Self::OfferEmailSent,
         Self::OfferViewed,
+        Self::OfferAccepted,
+        Self::OfferDeclined,
         Self::ConfirmationEmailCeilingReached,
         Self::ConfirmationEmailCeilingChanged,
         Self::CandidateDocumentDownloaded,
         Self::CandidateDocumentUploaded,
         Self::ApplicationResumeDocumentSelected,
         Self::ResumeParseRequested,
+        Self::InboundEmailReceived,
+        Self::InboundEmailRefused,
+        Self::CandidateDocumentReviewed,
         Self::McpKeyCreated,
         Self::McpKeyRevoked,
         Self::WebhookEndpointCreated,
@@ -304,7 +328,9 @@ impl AuditAction {
             Self::ConsentExpired => "consent.expired",
             Self::PortalLinkSent => "portal.link_sent",
             Self::PortalSignedIn => "portal.signed_in",
+            Self::ExportStarted => "export.started",
             Self::ExportGenerated => "export.generated",
+            Self::ExportRedelivered => "export.redelivered",
             Self::ComplianceExportGenerated => "compliance_export.generated",
             Self::PrivacyRequestCreated => "privacy_request.created",
             Self::PrivacyRequestIdentityChecked => "privacy_request.identity_checked",
@@ -336,6 +362,7 @@ impl AuditAction {
             Self::MessagingAccountUpdated => "messaging.account_updated",
             Self::MessagingAccountDisabled => "messaging.account_disabled",
             Self::ScreeningQuestionsUpdated => "screening.questions_updated",
+            Self::JobMatchSettingsUpdated => "job.match_settings_updated",
             Self::ScreeningStarted => "screening.started",
             Self::ScreeningStatusChanged => "screening.status_changed",
             Self::MessagingMessageSent => "messaging.message_sent",
@@ -369,12 +396,17 @@ impl AuditAction {
             Self::OfferShared => "offer.shared",
             Self::OfferEmailSent => "offer.email_sent",
             Self::OfferViewed => "offer.viewed",
+            Self::OfferAccepted => "offer.accepted",
+            Self::OfferDeclined => "offer.declined",
             Self::ConfirmationEmailCeilingReached => "confirmation_email.ceiling_reached",
             Self::ConfirmationEmailCeilingChanged => "confirmation_email.ceiling_changed",
             Self::CandidateDocumentDownloaded => "candidate_document.downloaded",
             Self::CandidateDocumentUploaded => "candidate_document.uploaded",
             Self::ApplicationResumeDocumentSelected => "application.resume_document_selected",
             Self::ResumeParseRequested => "resume_parse.requested",
+            Self::InboundEmailReceived => "inbound_email.received",
+            Self::InboundEmailRefused => "inbound_email.refused",
+            Self::CandidateDocumentReviewed => "candidate_document.reviewed",
             Self::McpKeyCreated => "mcp_key.created",
             Self::McpKeyRevoked => "mcp_key.revoked",
             Self::WebhookEndpointCreated => "webhook_endpoint.created",
@@ -700,6 +732,17 @@ pub struct DispatchedCall {
     pub attempt_key: String,
     /// The committed usage records of the requests sent, in dispatch order.
     pub usage_record_ids: Vec<Uuid>,
+    /// Set on the call of an evaluation, which has no parse of its own.
+    pub evaluation: Option<EvaluatedInputs>,
+}
+
+/// The application of an evaluation call and what it was computed from, as a digest: a failed
+/// call is shown only while the application still has the same inputs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EvaluatedInputs {
+    pub application_id: Uuid,
+    /// Lowercase hex SHA-256 over IDs and versions only.
+    pub inputs: String,
 }
 
 impl DispatchedCall {
@@ -707,6 +750,10 @@ impl DispatchedCall {
         details["parse_id"] = json!(self.parse_id);
         details["call_attempt_key"] = json!(self.attempt_key);
         details["usage_record_ids"] = json!(self.usage_record_ids);
+        if let Some(evaluation) = &self.evaluation {
+            details["application_id"] = json!(evaluation.application_id);
+            details["inputs"] = json!(evaluation.inputs);
+        }
     }
 }
 
@@ -729,6 +776,12 @@ pub enum AuditEvent {
     ScreeningQuestionsUpdated {
         job_id: JobId,
         questions: u64,
+    },
+    /// A job's match settings before and after a save: they describe the job, not a person.
+    JobMatchSettingsUpdated {
+        job_id: JobId,
+        old: serde_json::Value,
+        new: serde_json::Value,
     },
     /// Staff started a screening. `contact_permission` is the attested permission to message
     /// the number (basis, attesting principal, and text identity), never the number.
@@ -961,6 +1014,16 @@ pub enum AuditEvent {
         offer_id: JobOfferId,
         link_version: i32,
     },
+    OfferAccepted {
+        offer_id: JobOfferId,
+        link_version: i32,
+        answer_proof: &'static str,
+    },
+    OfferDeclined {
+        offer_id: JobOfferId,
+        link_version: i32,
+        answer_proof: &'static str,
+    },
     /// The names of the fields that changed, never their values.
     CandidateUpdated {
         fields: Vec<CandidateField>,
@@ -1085,7 +1148,15 @@ pub enum AuditEvent {
         broken_reason: Option<&'static str>,
         first_broken_entry_id: Option<AiAuditEntryId>,
     },
+    ExportStarted {
+        request_id: Uuid,
+        /// The portal or staff session that asked.
+        session_id: Uuid,
+    },
     ExportGenerated {
+        request_id: Uuid,
+    },
+    ExportRedelivered {
         request_id: Uuid,
     },
     /// A generated compliance pack, identified by its kind and requested time window.
@@ -1174,6 +1245,24 @@ pub enum AuditEvent {
     CandidateDocumentUploaded {
         document_id: Uuid,
     },
+    /// A mailed-in message was stored for review. IDs and the relay's result, never the sender.
+    InboundEmailReceived {
+        receipt_id: Uuid,
+        job_id: Option<JobId>,
+        document_ids: Vec<Uuid>,
+        /// The relay reported an aligned DMARC pass.
+        relay_verified: bool,
+    },
+    /// A mailed-in message was refused: the reason code and nothing else.
+    InboundEmailRefused {
+        reason: &'static str,
+    },
+    CandidateDocumentReviewed {
+        document_id: Uuid,
+        decision: &'static str,
+        /// The application an accept created or linked.
+        application_id: Option<Uuid>,
+    },
     /// Staff chose the resume document of an application.
     ApplicationResumeDocumentSelected {
         application_id: Uuid,
@@ -1239,6 +1328,7 @@ impl AuditEvent {
             Self::MessagingAccountUpdated { .. } => AuditAction::MessagingAccountUpdated,
             Self::MessagingAccountDisabled => AuditAction::MessagingAccountDisabled,
             Self::ScreeningQuestionsUpdated { .. } => AuditAction::ScreeningQuestionsUpdated,
+            Self::JobMatchSettingsUpdated { .. } => AuditAction::JobMatchSettingsUpdated,
             Self::ScreeningStarted { .. } => AuditAction::ScreeningStarted,
             Self::CareerSiteRevisionCreated { .. } => AuditAction::CareerSiteRevisionCreated,
             Self::CareerSitePublished { .. } => AuditAction::CareerSitePublished,
@@ -1282,6 +1372,8 @@ impl AuditEvent {
             Self::OfferShared { .. } => AuditAction::OfferShared,
             Self::OfferEmailSent { .. } => AuditAction::OfferEmailSent,
             Self::OfferViewed { .. } => AuditAction::OfferViewed,
+            Self::OfferAccepted { .. } => AuditAction::OfferAccepted,
+            Self::OfferDeclined { .. } => AuditAction::OfferDeclined,
             Self::CandidateUpdated { .. } => AuditAction::CandidateUpdated,
             Self::CandidateContactKeyChanged { .. } => AuditAction::CandidateContactKeyChanged,
             Self::PrivacyNoticeSent { .. } => AuditAction::PrivacyNoticeSent,
@@ -1313,7 +1405,9 @@ impl AuditEvent {
             Self::AiDiscardedSuperseded { .. } => AuditAction::AiDiscardedSuperseded,
             Self::AiFailedAfterCall { .. } => AuditAction::AiFailedAfterCall,
             Self::AiAuditChainVerified { .. } => AuditAction::AiAuditChainVerified,
+            Self::ExportStarted { .. } => AuditAction::ExportStarted,
             Self::ExportGenerated { .. } => AuditAction::ExportGenerated,
+            Self::ExportRedelivered { .. } => AuditAction::ExportRedelivered,
             Self::ComplianceExportGenerated { .. } => AuditAction::ComplianceExportGenerated,
             Self::PrivacyRequestCreated { .. } | Self::PrivacyRequestRecorded { .. } => {
                 AuditAction::PrivacyRequestCreated
@@ -1341,6 +1435,9 @@ impl AuditEvent {
                 AuditAction::ApplicationResumeDocumentSelected
             }
             Self::ResumeParseRequested { .. } => AuditAction::ResumeParseRequested,
+            Self::InboundEmailReceived { .. } => AuditAction::InboundEmailReceived,
+            Self::InboundEmailRefused { .. } => AuditAction::InboundEmailRefused,
+            Self::CandidateDocumentReviewed { .. } => AuditAction::CandidateDocumentReviewed,
             Self::McpKeyCreated { .. } => AuditAction::McpKeyCreated,
             Self::McpKeyRevoked { .. } => AuditAction::McpKeyRevoked,
         }
@@ -1365,6 +1462,9 @@ impl AuditEvent {
             Self::MessagingAccountUpdated { fields } => json!({ "fields": fields }),
             Self::ScreeningQuestionsUpdated { job_id, questions } => {
                 json!({ "job_id": job_id, "questions": questions })
+            }
+            Self::JobMatchSettingsUpdated { job_id, old, new } => {
+                json!({ "job_id": job_id, "old": old, "new": new })
             }
             Self::ScreeningStarted {
                 session_id,
@@ -1646,6 +1746,18 @@ impl AuditEvent {
                 offer_id,
                 link_version,
             } => json!({ "offer_id": offer_id, "link_version": link_version }),
+            Self::OfferAccepted {
+                offer_id,
+                link_version,
+                answer_proof,
+            }
+            | Self::OfferDeclined {
+                offer_id,
+                link_version,
+                answer_proof,
+            } => json!({
+                "offer_id": offer_id, "link_version": link_version, "answer_proof": answer_proof
+            }),
             Self::CandidateUpdated { fields } => {
                 let mut detail =
                     json!({ "fields": fields.iter().map(|f| f.as_str()).collect::<Vec<_>>() });
@@ -1769,7 +1881,13 @@ impl AuditEvent {
                 "broken_reason": broken_reason,
                 "first_broken_entry_id": first_broken_entry_id,
             }),
-            Self::ExportGenerated { request_id } => json!({ "request_id": request_id }),
+            Self::ExportStarted {
+                request_id,
+                session_id,
+            } => json!({ "request_id": request_id, "session_id": session_id }),
+            Self::ExportGenerated { request_id } | Self::ExportRedelivered { request_id } => {
+                json!({ "request_id": request_id })
+            }
             Self::ComplianceExportGenerated { pack, from, to } => json!({
                 "pack": pack.as_str(),
                 "from": from.to_string(),
@@ -1850,6 +1968,28 @@ impl AuditEvent {
                 document_id,
                 parse_id,
             } => json!({ "document_id": document_id, "parse_id": parse_id }),
+            Self::InboundEmailReceived {
+                receipt_id,
+                job_id,
+                document_ids,
+                relay_verified,
+            } => json!({
+                "receipt_id": receipt_id,
+                "job_id": job_id,
+                "document_ids": document_ids,
+                "review_status": "pending_review",
+                "dmarc": relay_verified.then_some("pass"),
+            }),
+            Self::InboundEmailRefused { reason } => json!({ "reason": reason }),
+            Self::CandidateDocumentReviewed {
+                document_id,
+                decision,
+                application_id,
+            } => json!({
+                "document_id": document_id,
+                "decision": decision,
+                "application_id": application_id,
+            }),
             Self::CodeChannelCeilingChanged { previous, ceiling } => {
                 json!({ "previous": previous, "ceiling": ceiling })
             }
@@ -2062,7 +2202,9 @@ mod tests {
                 AuditEvent::BusinessUnitRetentionChanged { previous_days: None, retention_days: Some(version), candidates: u64::from(version) },
                 AuditEvent::PortalLinkSent { link_id: PortalLinkId::new(), reason: LinkReason::SignIn },
                 AuditEvent::PortalSignedIn { portal_session_id: PortalSessionId::new(), link_id: PortalLinkId::new() },
+                AuditEvent::ExportStarted { request_id: Uuid::new_v4(), session_id: Uuid::new_v4() },
                 AuditEvent::ExportGenerated { request_id: Uuid::new_v4() },
+                AuditEvent::ExportRedelivered { request_id: Uuid::new_v4() },
                 AuditEvent::ComplianceExportGenerated {
                     pack,
                     from: Timestamp::UNIX_EPOCH,

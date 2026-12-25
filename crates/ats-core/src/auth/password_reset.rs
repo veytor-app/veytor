@@ -8,8 +8,9 @@
 //!   needs. Unknown slugs, unknown emails, deactivated users, and addresses over their limit all
 //!   return `None`, and the caller answers every case the same way.
 //! - **Confirm.** [`confirm`] finds the token in system scope, checks the new password, and in
-//!   the user's tenant transaction marks the token used, stores the new hash, and ends every
-//!   session of the user. The user is not signed in.
+//!   the user's tenant transaction marks the token used, deletes the user's other unused
+//!   tokens, stores the new hash, and ends every session of the user. The user is not signed in.
+//!   A signed-in password change deletes the user's unused tokens too.
 //!
 //! Counters live in `password_reset_windows`, keyed by SHA-256 hashes with a domain prefix,
 //! never the slug, email, or address in clear.
@@ -187,12 +188,14 @@ WHERE o.slug = $1";
 /// Prepares the reset link of the account named by `slug` and `email` at `now`, or returns
 /// `None`: for an unknown organization or email, a deactivated user, or an address that has had
 /// [`ADDRESS_LIMIT`] links this hour. The account lookup is system scope; the token is stored in
-/// the user's own tenant transaction.
+/// the user's own tenant transaction, under the user's authorization lock; a lock not granted
+/// within `lock_timeout` stores nothing and fails with [`DbError::LockTimeout`].
 pub async fn prepare(
     pool: &PgPool,
     slug: &str,
     email: &str,
     now: Timestamp,
+    lock_timeout: Duration,
 ) -> Result<Option<ResetLink>, DbError> {
     let slug = normalize_slug(slug);
     let email = normalize_email(email);
@@ -224,7 +227,11 @@ pub async fn prepare(
         display_name: row.try_get("display_name")?,
         organization_name: row.try_get("organization_name")?,
     };
-    let mut tx = TenantTx::begin(pool, &TenantScope::new(link.organization_id)).await?;
+    // Guarded, so `READ COMMITTED`: after the lock, `replace` sees the link that the request
+    // before this one committed.
+    let scope = TenantScope::new(link.organization_id);
+    let mut tx = TenantTx::begin_guarded(pool, &scope, lock_timeout).await?;
+    repo::authorization::lock_user(&mut tx, link.user_id).await?;
     repo::password_resets::replace(
         &mut tx,
         link.user_id,
@@ -275,7 +282,7 @@ WHERE t.token_hash = $1 AND t.used_at IS NULL
   AND t.expires_at > to_timestamp($2::float8 / 1000000)";
 
 /// Sets the password of the user whose reset token is `token`, at `now`, and ends every session
-/// of that user. The token works once.
+/// and every other reset link of that user. The token works once.
 pub async fn confirm(
     pool: &PgPool,
     passwords: Arc<dyn PasswordHasher>,
@@ -305,7 +312,9 @@ pub async fn confirm(
         .map_err(|_| ConfirmError::Hashing)?
         .map_err(|_| ConfirmError::Hashing)?;
 
-    let mut tx = TenantTx::begin(pool, &TenantScope::new(organization_id)).await?;
+    // `READ COMMITTED` whatever the database's default: each revocation below must see the keys
+    // and sessions committed while this waited for the authorization lock.
+    let mut tx = TenantTx::begin_read_committed(pool, &TenantScope::new(organization_id)).await?;
     // The authorization lock is the first lock of this writer (ADR 0014 A1):
     // it serializes with a sign-in that holds the user row and with an
     // erasure's final phase, held through commit.
@@ -316,6 +325,8 @@ pub async fn confirm(
     if !repo::password_resets::consume(&mut tx, token_id, token.hash(), now).await? {
         return Err(ConfirmError::InvalidToken);
     }
+    // The user's other links go with this one.
+    repo::password_resets::delete_unused(&mut tx, user_id).await?;
     repo::users::set_password_hash(&mut tx, user_id, &hash).await?;
     // Revoke after the hash write, in the same transaction: a sign-in that
     // committed its session while this waited on the user row sees it here.

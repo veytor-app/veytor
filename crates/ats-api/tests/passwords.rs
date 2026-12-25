@@ -893,3 +893,148 @@ async fn a_held_session_row_makes_the_change_answer_a_retryable_503() {
     assert!(!password_matches(&app, acme.owner, NEW_PASSWORD).await);
     assert_eq!(throttle_counts(&app).await, (2, 2));
 }
+
+/// On a database whose default is repeatable read, a reset confirmation that waits for the
+/// authorization lock still ends what its holder committed during the wait: the reset reads
+/// after the lock is granted, not from a snapshot taken before it.
+#[tokio::test]
+async fn a_reset_on_a_repeatable_read_database_ends_what_committed_while_it_waited() {
+    let app = Arc::new(AuthApp::with_repeatable_read(None).await);
+    let acme = org(&app, "acme").await;
+    let reset =
+        testing::insert_password_reset(&app.pool, acme.id, acme.owner, common::start_time()).await;
+
+    let mut holder = testing::guarded_tenant_tx(&app.pool, acme.id, Duration::from_secs(10)).await;
+    ats_core::repo::authorization::lock_user(&mut holder, acme.owner)
+        .await
+        .unwrap();
+    let holder_pid = testing::backend_pid(&mut holder).await;
+
+    let confirming = tokio::spawn({
+        let app = app.clone();
+        async move { confirm(&app, reset.expose(), RESET_PASSWORD).await }
+    });
+    testing::until_waiters_on(&app.pool, holder_pid, 1).await;
+
+    let session = common::session_for(&app.pool, acme.id, acme.owner).await;
+    ats_core::repo::mcp_keys::create(
+        &mut holder,
+        ats_core::ids::ApiKeyId::new(),
+        &ats_core::auth::api_keys::ApiKeyToken::generate(),
+        "Created during the wait",
+        acme.owner,
+        common::start_time(),
+        common::start_time() + jiff::SignedDuration::from_hours(24),
+    )
+    .await
+    .unwrap();
+    holder.commit().await.unwrap();
+
+    let confirmed = confirming.await.unwrap();
+    assert_eq!(confirmed.status, 204, "{}", confirmed.text);
+    assert_problem(
+        &common::me(&app.router, &session).await,
+        401,
+        "unauthenticated",
+    );
+    let mut tx = testing::tenant_tx(&app.pool, acme.id).await;
+    let keys = ats_core::repo::mcp_keys::list_for_user(&mut tx, acme.owner)
+        .await
+        .unwrap();
+    assert_eq!(keys.len(), 1);
+    assert!(keys[0].revoked_at.is_some(), "the MCP key is revoked");
+}
+
+async fn assert_link_is_invalid(app: &AuthApp, token: &str) {
+    assert_problem(
+        &confirm(app, token, NEW_PASSWORD).await,
+        400,
+        "invalid-token",
+    );
+}
+
+async fn assert_link_works(app: &AuthApp, token: &str) {
+    let confirmed = confirm(app, token, RESET_PASSWORD).await;
+    assert_eq!(confirmed.status, 204, "{}", confirmed.text);
+}
+
+/// A confirmed reset ends every other unused link of that user, and of nobody else.
+#[tokio::test]
+async fn a_confirmed_reset_ends_the_users_other_links() {
+    let app = AuthApp::new().await;
+    let acme = org(&app, "acme").await;
+    let globex = org(&app, "globex").await;
+    let admin = testing::insert_user(
+        &app.pool,
+        acme.id,
+        "admin@example.com",
+        OrgRole::Admin,
+        None,
+    )
+    .await;
+    let now = common::start_time();
+    let used = testing::insert_password_reset(&app.pool, acme.id, acme.owner, now).await;
+    let other = testing::insert_password_reset(&app.pool, acme.id, acme.owner, now).await;
+    let colleague = testing::insert_password_reset(&app.pool, acme.id, admin, now).await;
+    let foreign = testing::insert_password_reset(&app.pool, globex.id, globex.owner, now).await;
+
+    assert_link_works(&app, used.expose()).await;
+
+    assert_link_is_invalid(&app, other.expose()).await;
+    assert_link_works(&app, colleague.expose()).await;
+    assert_link_works(&app, foreign.expose()).await;
+}
+
+/// A refused confirmation, for the password rules or for a used link, ends no link.
+#[tokio::test]
+async fn a_refused_confirmation_keeps_the_users_links() {
+    let app = AuthApp::new().await;
+    let acme = org(&app, "acme").await;
+    let now = common::start_time();
+    let used = testing::insert_password_reset(&app.pool, acme.id, acme.owner, now).await;
+    assert_link_works(&app, used.expose()).await;
+    let first = testing::insert_password_reset(&app.pool, acme.id, acme.owner, now).await;
+    let second = testing::insert_password_reset(&app.pool, acme.id, acme.owner, now).await;
+
+    assert_eq!(
+        error_codes(&confirm(&app, first.expose(), "short").await),
+        vec!["new_password.too_short"]
+    );
+    assert_link_is_invalid(&app, used.expose()).await;
+
+    let rows = testing::snapshot(&app.pool, "password_reset_tokens").await;
+    assert_eq!(rows.len(), 3, "the used token and both unused ones");
+    assert_link_works(&app, second.expose()).await;
+}
+
+/// A link requested before a signed-in password change stops working with it.
+#[tokio::test]
+async fn a_password_change_ends_the_users_links() {
+    let app = AuthApp::new().await;
+    let acme = org(&app, "acme").await;
+    let link =
+        testing::insert_password_reset(&app.pool, acme.id, acme.owner, common::start_time()).await;
+
+    let changed = change(&app, &acme.owner_token, OWNER_PASSWORD, NEW_PASSWORD).await;
+    assert_eq!(changed.status, 204, "{}", changed.text);
+
+    assert_link_is_invalid(&app, link.expose()).await;
+    assert!(password_matches(&app, acme.owner, NEW_PASSWORD).await);
+}
+
+/// A refused password change leaves the link valid.
+#[tokio::test]
+async fn a_refused_password_change_keeps_the_users_links() {
+    let app = AuthApp::new().await;
+    let acme = org(&app, "acme").await;
+    let link =
+        testing::insert_password_reset(&app.pool, acme.id, acme.owner, common::start_time()).await;
+
+    assert_problem(
+        &change(&app, &acme.owner_token, "not the password", NEW_PASSWORD).await,
+        401,
+        "invalid-credentials",
+    );
+
+    assert_link_works(&app, link.expose()).await;
+}

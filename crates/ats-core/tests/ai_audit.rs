@@ -18,6 +18,12 @@
 //! - AC 13 and REL-01: every query of `repo::ai_audit` filters on the organization (and the unit
 //!   and candidate where it names one), proven with row-level security open.
 
+use ats_core::ai::ProviderKind;
+use ats_core::ids::ConsentId;
+use ats_core::privacy::ai_audit::{
+    NewScoreEntry, ScoreComponents, ScoreEmbeddings, WeightedCriterion, Weights,
+};
+use sqlx::migrate::Migrator;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -51,6 +57,8 @@ use tokio::sync::Notify;
 
 /// A bound on waits for work that normally finishes in milliseconds; never a delay.
 const BOUND: Duration = Duration::from_secs(60);
+
+const PARSE_ID: uuid::Uuid = uuid::Uuid::from_u128(0x0189_0000_0000_7000_8000_0000_0000_0001);
 
 fn start() -> Timestamp {
     "2026-12-07T09:00:00Z".parse().unwrap()
@@ -122,6 +130,10 @@ async fn organization(
 async fn world() -> World {
     let test_db = TestDatabase::create().await;
     let pool = migrated(&test_db).await;
+    world_on(test_db, pool).await
+}
+
+async fn world_on(test_db: TestDatabase, pool: PgPool) -> World {
     let (org, unit, candidate, other) = organization(&pool, "acme").await;
     // The gateway's request timeout never fires: a call held on the fake's gate stays in flight.
     let clock = Arc::new(
@@ -371,6 +383,7 @@ async fn a_proof_is_refused_in_another_transaction() {
             CandidateRequest {
                 instructions: "Score.".to_owned(),
                 inputs: vec![input],
+                image: None,
                 schema: ai_feature::schema(),
                 max_output_tokens: 100,
             },
@@ -430,6 +443,7 @@ async fn a_ticket_of_another_organization_or_candidate_is_refused_before_any_cal
     let request = |inputs| CandidateRequest {
         instructions: "Score.".to_owned(),
         inputs,
+        image: None,
         schema: ai_feature::schema(),
         max_output_tokens: 100,
     };
@@ -751,6 +765,7 @@ async fn append_in_flight(w: &World, candidate: CandidateId) -> TenantTx {
             CandidateRequest {
                 instructions: "Score.".to_owned(),
                 inputs: vec![input],
+                image: None,
                 schema: ai_feature::schema(),
                 max_output_tokens: 100,
             },
@@ -874,15 +889,12 @@ async fn a_head_moved_back_behind_committed_rows_is_a_broken_chain() {
     );
 }
 
-#[test]
-fn the_encoding_of_a_fixed_row_matches_the_committed_vector() {
-    let text = std::fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/fixtures/ai-audit-chain-v1.json"
-    ))
-    .unwrap();
-    let vector: Value = serde_json::from_str(&text).unwrap();
-    let r = &vector["row"];
+fn fixture(name: &str) -> Value {
+    let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
+    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+fn vector_row(r: &Value) -> ChainRow {
     let uuid = |key: &str| uuid::Uuid::parse_str(r[key].as_str().unwrap()).unwrap();
     let text = |key: &str| r[key].as_str().unwrap().to_owned();
     let bytes = |key: &str| -> [u8; 32] {
@@ -896,7 +908,7 @@ fn the_encoding_of_a_fixed_row_matches_the_committed_vector() {
         occurred_at.as_microsecond(),
         r["occurred_at_micros"].as_i64().unwrap()
     );
-    let row = ChainRow {
+    ChainRow {
         id: uuid("id"),
         organization_id: uuid("organization_id"),
         business_unit_id: uuid("business_unit_id"),
@@ -911,22 +923,331 @@ fn the_encoding_of_a_fixed_row_matches_the_committed_vector() {
         weights: text("weights"),
         input_digest: bytes("input_digest_hex"),
         payload_digest: bytes("payload_digest_hex"),
-        usage_record_id: uuid("usage_record_id"),
+        usage_record_id: r["usage_record_id"]
+            .as_str()
+            .map(|id| uuid::Uuid::parse_str(id).unwrap()),
         request_id: text("request_id"),
         occurred_at_micros: occurred_at.as_microsecond(),
         chain_version: i32::try_from(r["chain_version"].as_i64().unwrap()).unwrap(),
         chain_seq: r["chain_seq"].as_i64().unwrap(),
         prev_hash: bytes("prev_hash_hex"),
         row_hash: [0; 32],
-    };
+    }
+}
+
+fn assert_vector(vector: &Value) {
+    let row = vector_row(&vector["row"]);
     assert_eq!(
-        hex::encode(row.encode_v1()),
+        hex::encode(row.encode().unwrap()),
         vector["encoding_hex"].as_str().unwrap()
     );
     assert_eq!(
         hex::encode(row.compute_hash().unwrap()),
         vector["row_hash_hex"].as_str().unwrap()
     );
+}
+
+#[test]
+fn the_encoding_of_a_fixed_row_matches_the_committed_vector() {
+    let v1 = fixture("ai-audit-chain-v1.json");
+    assert_vector(&v1);
+    for v2 in fixture("ai-audit-chain-v2.json")["vectors"]
+        .as_array()
+        .unwrap()
+    {
+        assert_vector(v2);
+    }
+    // Version 1 has no way to say that there is no usage record.
+    let mut row = vector_row(&v1["row"]);
+    row.usage_record_id = None;
+    assert_eq!(row.encode(), None);
+}
+
+const BEFORE_V2: i64 = 20261231000200;
+
+/// The rows version 1 wrote, as stored, without the columns a later migration may add.
+async fn scoped(pool: &PgPool, org: OrganizationId) -> sqlx::Transaction<'static, sqlx::Postgres> {
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+        .bind(org.to_string())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx
+}
+
+async fn stored_rows(pool: &PgPool, org: OrganizationId) -> Value {
+    let mut tx = scoped(pool, org).await;
+    let rows: Value = sqlx::query_scalar(
+        "SELECT jsonb_agg(to_jsonb(l) ORDER BY l.chain_seq) FROM ai_scoring_audit_logs l
+         WHERE l.chain_version = 1",
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    rows
+}
+
+/// Appends a row as the version 1 writer does.
+async fn append_v1(w: &World, consent: ConsentId) {
+    ai_feature::append_version_1_row(&w.pool, w.org, w.unit, w.candidate, consent, w.clock.now())
+        .await;
+}
+
+/// Records a score computed from stored embeddings.
+async fn append_stored_score(w: &World) -> AiAuditEntryId {
+    let weights = Weights {
+        criteria: vec![WeightedCriterion {
+            criterion_id: Some(uuid::Uuid::from_u128(1)),
+            name: String::new(),
+            weight: 100,
+        }],
+        components: Some(ScoreComponents {
+            overall_skill: 40,
+            recent_skill: 40,
+            seniority: 20,
+            recency_window_months: 36,
+            seniority_min_years: None,
+        }),
+    };
+    let mut tx = testing::tenant_tx(&w.pool, w.org).await;
+    let proof = require_active_consent(
+        &mut tx,
+        w.unit,
+        w.candidate,
+        Purpose::AiScoring,
+        w.clock.now(),
+    )
+    .await
+    .unwrap();
+    let outcome = json!({ "score_100": 80 });
+    let id = ai_audit::append_score(
+        &mut tx,
+        &proof,
+        NewScoreEntry {
+            embeddings: ScoreEmbeddings::Stored {
+                provider: ProviderKind::Fake,
+                model: "fake-embed",
+                inputs: &[("criteria", "digests")],
+                request_id: "",
+            },
+            prompt_version: "1",
+            weights: &weights,
+            resume_parse_id: PARSE_ID,
+            outcome: &outcome,
+        },
+        w.clock.now(),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    id
+}
+
+#[tokio::test]
+async fn a_stored_score_keeps_its_resume_parse_in_a_payload_the_chain_covers() {
+    let w = world().await;
+    w.consent(w.candidate, ConsentAction::Granted).await;
+    let id = append_stored_score(&w).await;
+
+    let mut tx = scoped(&w.pool, w.org).await;
+    let parse: Option<String> = sqlx::query_scalar(
+        "SELECT outcome::jsonb ->> 'resume_parse_id' FROM ai_audit_payloads WHERE entry_id = $1",
+    )
+    .bind(id.as_uuid())
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    drop(tx);
+    assert_eq!(parse, Some(PARSE_ID.to_string()));
+    assert!(w.verify(w.org).await.verified);
+
+    ai_feature::tamper_with_ai_audit_log(
+        &w.pool,
+        &format!(
+            "UPDATE ai_audit_payloads SET outcome = replace(outcome, '{PARSE_ID}', \
+             '{}') WHERE entry_id = '{}'",
+            uuid::Uuid::nil(),
+            id.as_uuid()
+        ),
+    )
+    .await;
+    let report = w.verify(w.org).await;
+    assert_eq!(
+        report.broken_reason,
+        Some(ai_audit::BrokenReason::PayloadMismatch),
+        "{report:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_score_outcome_that_cannot_hold_the_resume_parse_is_refused() {
+    let w = world().await;
+    w.consent(w.candidate, ConsentAction::Granted).await;
+    for outcome in [
+        json!([80]),
+        json!("80"),
+        json!(null),
+        json!({ "resume_parse_id": PARSE_ID }),
+    ] {
+        let mut tx = testing::tenant_tx(&w.pool, w.org).await;
+        let proof = require_active_consent(
+            &mut tx,
+            w.unit,
+            w.candidate,
+            Purpose::AiScoring,
+            w.clock.now(),
+        )
+        .await
+        .unwrap();
+        let result = ai_audit::append_score(
+            &mut tx,
+            &proof,
+            NewScoreEntry {
+                embeddings: ScoreEmbeddings::Stored {
+                    provider: ProviderKind::Fake,
+                    model: "fake-embed",
+                    inputs: &[("criteria", "digests")],
+                    request_id: "",
+                },
+                prompt_version: "1",
+                weights: &Weights::default(),
+                resume_parse_id: PARSE_ID,
+                outcome: &outcome,
+            },
+            w.clock.now(),
+        )
+        .await;
+        assert!(
+            matches!(result, Err(ai_audit::AppendError::UnusableScoreOutcome)),
+            "{outcome}: {result:?}"
+        );
+    }
+    assert!(w.entries().await.is_empty());
+}
+
+/// A criterion's name is recruiter text, which a score never puts on the chain (spec §4).
+#[tokio::test]
+async fn a_score_whose_weights_name_a_criterion_is_refused() {
+    let w = world().await;
+    w.consent(w.candidate, ConsentAction::Granted).await;
+    let weights = Weights {
+        criteria: vec![ai_audit::WeightedCriterion {
+            criterion_id: Some(PARSE_ID),
+            name: "Ten years of Rust".to_owned(),
+            weight: 5,
+        }],
+        components: None,
+    };
+    let mut tx = testing::tenant_tx(&w.pool, w.org).await;
+    let proof = require_active_consent(
+        &mut tx,
+        w.unit,
+        w.candidate,
+        Purpose::AiScoring,
+        w.clock.now(),
+    )
+    .await
+    .unwrap();
+    let result = ai_audit::append_score(
+        &mut tx,
+        &proof,
+        NewScoreEntry {
+            embeddings: ScoreEmbeddings::Stored {
+                provider: ProviderKind::Fake,
+                model: "fake-embed",
+                inputs: &[("criteria", "digests")],
+                request_id: "",
+            },
+            prompt_version: "1",
+            weights: &weights,
+            resume_parse_id: PARSE_ID,
+            outcome: &json!({ "score_100": 80 }),
+        },
+        w.clock.now(),
+    )
+    .await;
+    assert!(
+        matches!(result, Err(ai_audit::AppendError::NamedScoreCriterion)),
+        "{result:?}"
+    );
+    tx.commit().await.unwrap();
+    assert!(w.entries().await.is_empty());
+}
+
+#[tokio::test]
+async fn rows_of_version_1_keep_their_bytes_and_verify_in_a_mixed_chain() {
+    let test_db = TestDatabase::create().await;
+    let pool = db::connect(&test_db.settings()).await.expect("connect");
+    Migrator {
+        migrations: db::MIGRATOR
+            .iter()
+            .filter(|migration| migration.version < BEFORE_V2)
+            .cloned()
+            .collect(),
+        ..Migrator::DEFAULT
+    }
+    .run(&pool)
+    .await
+    .expect("the schema before version 2");
+    let w = world_on(test_db, pool).await;
+    let grant = w.consent(w.candidate, ConsentAction::Granted).await;
+    append_v1(&w, grant.id).await;
+    append_v1(&w, grant.id).await;
+    let before = stored_rows(&w.pool, w.org).await;
+
+    db::migrate(&w.pool).await.expect("migrate");
+    let score = append_stored_score(&w).await;
+
+    assert_eq!(stored_rows(&w.pool, w.org).await, before);
+    let report = w.verify(w.org).await;
+    assert!(report.verified, "{report:?}");
+    assert_eq!(report.entries, 3);
+    let entry = &w.entries().await[0];
+    assert_eq!(entry.id, score);
+    assert_eq!(
+        (entry.chain_version, entry.usage_record_id),
+        (2, None),
+        "a score from stored embeddings"
+    );
+    assert_eq!(
+        (
+            entry.feature.as_str(),
+            entry.provider.as_str(),
+            entry.model.as_str()
+        ),
+        ("fit.score", "fake", "fake-embed")
+    );
+    assert_eq!(entry.weights.components.unwrap().recency_window_months, 36);
+}
+
+#[tokio::test]
+async fn only_a_version_2_score_may_lack_a_usage_record() {
+    let w = world().await;
+    w.consent(w.candidate, ConsentAction::Granted).await;
+    append_stored_score(&w).await;
+    for (change, seq) in [("feature = 'resume.parse'", 2), ("chain_version = 1", 3)] {
+        let mut tx = scoped(&w.pool, w.org).await;
+        let columns: String = sqlx::query_scalar(
+            "SELECT string_agg(column_name, ', ' ORDER BY ordinal_position)
+             FROM information_schema.columns
+             WHERE table_schema = current_schema() AND table_name = 'ai_scoring_audit_logs'",
+        )
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+        let copy = format!(
+            "CREATE TEMP TABLE copy ON COMMIT DROP AS SELECT * FROM ai_scoring_audit_logs LIMIT 1;
+             UPDATE copy SET id = gen_random_uuid(), chain_seq = {seq}, {change};
+             INSERT INTO ai_scoring_audit_logs ({columns}) SELECT {columns} FROM copy"
+        );
+        let error = sqlx::raw_sql(&copy).execute(&mut *tx).await.unwrap_err();
+        assert!(
+            error.to_string().contains("usage_record_check"),
+            "{change}: {error}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -1072,23 +1393,36 @@ async fn ai_audit_queries_filter_on_the_organization_the_unit_and_the_candidate(
         .is_empty()
     );
     assert!(
-        repo::ai_audit::for_candidate(&mut tx, globex_unit, globex_candidate)
+        repo::ai_audit::for_candidate(&mut tx, globex_unit, globex_candidate, None, 100)
             .await
             .unwrap()
             .is_empty()
     );
     assert!(
-        repo::ai_audit::for_candidate(&mut tx, second_unit, w.candidate)
+        repo::ai_audit::for_candidate(&mut tx, second_unit, w.candidate, None, 100)
             .await
             .unwrap()
             .is_empty()
     );
     assert_eq!(
-        repo::ai_audit::for_candidate(&mut tx, w.unit, w.candidate)
+        repo::ai_audit::for_candidate(&mut tx, w.unit, w.candidate, None, 100)
             .await
             .unwrap()
             .len(),
         1
+    );
+    // A later page, after a key.
+    assert!(
+        repo::ai_audit::for_candidate(
+            &mut tx,
+            globex_unit,
+            globex_candidate,
+            Some((0, uuid::Uuid::nil())),
+            100
+        )
+        .await
+        .unwrap()
+        .is_empty()
     );
     assert!(
         repo::ai_audit::digest_and_salt(&mut tx, foreign)

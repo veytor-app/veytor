@@ -380,6 +380,16 @@ impl AuthApp {
         &self,
         channel: Arc<dyn ats_core::identity::CodeChannel>,
     ) -> Router {
+        let gateway = default_test_gateway(&self.pool, self.clock.clone());
+        self.router_with_code_channel_and_gateway(channel, gateway)
+    }
+
+    /// [`Self::router_with_code_channel`] with `gateway`.
+    pub fn router_with_code_channel_and_gateway(
+        &self,
+        channel: Arc<dyn ats_core::identity::CodeChannel>,
+        gateway: ats_core::ai::LlmGateway,
+    ) -> Router {
         let mut extensions = ats_core::extensions::Extensions::community();
         extensions.code_channel = channel;
         let mut state = AppState::new(self.pool.clone(), ats_core::testing::digest_keys())
@@ -390,7 +400,7 @@ impl AuthApp {
                 sessions: SessionSettings::default(),
                 trusted_proxies: Vec::new(),
             })
-            .with_llm_gateway(default_test_gateway(&self.pool, self.clock.clone()))
+            .with_llm_gateway(gateway)
             .with_extensions(extensions);
         state.email = self.email.clone();
         state.background = self.background.clone();
@@ -506,6 +516,7 @@ pub fn default_test_gateway(pool: &PgPool, clock: Arc<ManualClock>) -> ats_core:
             model: "fake-model".to_owned(),
             api_key: Secret::default(),
             embedding_model: None,
+            account_generation: None,
         })),
         Arc::new(PgUsageStore::new(pool.clone())),
         clock as Arc<dyn Clock>,

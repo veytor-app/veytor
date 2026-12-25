@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
@@ -18,13 +18,16 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { saveJsonFile } from "@/lib/download";
+import { isNotSent, onlineWrites } from "@/lib/not-sent";
 import {
   confirmPortalRequest,
   endPortalSession,
   fetchPortalOverview,
+  isErasureRefused,
   isPortalSessionChanged,
   isRecentSignInRequired,
   isSignedOutOfPortal,
+  PORTAL_APPLICATIONS_QUERY_KEY,
   PORTAL_ME_QUERY_KEY,
   type PortalMe,
 } from "@/lib/portal";
@@ -60,41 +63,55 @@ export function PortalConfirmation({
       replace: true,
     });
   }
+  // An erasure whose answer was lost stays unknown, whatever a later offline attempt does.
+  const [write] = useState(() => onlineWrites((error) => kind === "erasure" && !isErasureRefused(error)));
   const action = useMutation({
     retry: false,
     gcTime: 0,
-    mutationFn: async () => {
-      const controller = new AbortController();
-      pending.current = controller;
-      const { signal } = controller;
-      const reference = me.session_reference;
-      try {
-        const outcome = await confirmPortalRequest(id, kind, reference, signal);
-        signal.throwIfAborted();
-        // Immediate erasure revokes this session, so a second overview cannot authenticate.
-        if (outcome.kind === "erasure" && outcome.receipt.status === "completed") {
-          clearPortalSessionRecord();
-          onErased({ receipt: outcome.receipt, organizationName: me.controller.organization_name });
-          endPortalSession(client);
-          return;
+    mutationFn: () =>
+      write(async () => {
+        const controller = new AbortController();
+        pending.current = controller;
+        const { signal } = controller;
+        const reference = me.session_reference;
+        // A scheduled or unconfirmed erasure may have withdrawn consent. A reset, not an
+        // invalidation: the evaluations on screen go at once, even when the next read fails.
+        const hideEvaluations = () => {
+          if (kind === "erasure") void client.resetQueries({ queryKey: PORTAL_APPLICATIONS_QUERY_KEY });
+        };
+        let accepted = false;
+        try {
+          const outcome = await confirmPortalRequest(id, kind, reference, signal);
+          signal.throwIfAborted();
+          accepted = true;
+          // Immediate erasure revokes this session, so a second overview cannot authenticate.
+          if (outcome.kind === "erasure" && outcome.receipt.status === "completed") {
+            clearPortalSessionRecord();
+            onErased({ receipt: outcome.receipt, organizationName: me.controller.organization_name });
+            endPortalSession(client);
+            return;
+          }
+          const current = await fetchPortalOverview(signal);
+          signal.throwIfAborted();
+          if (current.session_reference !== reference) {
+            leave("session-changed");
+            return;
+          }
+          if (outcome.kind === "export") saveJsonFile(outcome.file.data, outcome.file.fileName);
+          client.setQueryData(PORTAL_ME_QUERY_KEY, current);
+          hideEvaluations();
+        } catch (error) {
+          if (signal.aborted) return;
+          if (isPortalSessionChanged(error)) leave("session-changed");
+          else if (isSignedOutOfPortal(error)) leave("session-ended");
+          else {
+            if (accepted || !isErasureRefused(error)) hideEvaluations();
+            throw error;
+          }
+        } finally {
+          pending.current = null;
         }
-        const current = await fetchPortalOverview(signal);
-        signal.throwIfAborted();
-        if (current.session_reference !== reference) {
-          leave("session-changed");
-          return;
-        }
-        if (outcome.kind === "export") saveJsonFile(outcome.file.data, outcome.file.fileName);
-        client.setQueryData(PORTAL_ME_QUERY_KEY, current);
-      } catch (error) {
-        if (signal.aborted) return;
-        if (isPortalSessionChanged(error)) leave("session-changed");
-        else if (isSignedOutOfPortal(error)) leave("session-ended");
-        else throw error;
-      } finally {
-        pending.current = null;
-      }
-    },
+      }),
   });
   const hold = me.profile.legal_hold_until;
   return (
@@ -136,11 +153,13 @@ export function PortalConfirmation({
       )}
       {action.isError ? (
         <p role="alert" data-testid="privacy-confirm-error" className="mt-2 max-w-xs text-sm whitespace-normal">
-          {kind === "export"
-            ? t("privacy.export.failed")
-            : isRecentSignInRequired(action.error)
-              ? t("privacy.erase.recentSignInDescription")
-              : t("privacy.erase.unconfirmedDescription")}
+          {isNotSent(action.error)
+            ? t("errors.notSent")
+            : kind === "export"
+              ? t("privacy.export.failed")
+              : isRecentSignInRequired(action.error)
+                ? t("privacy.erase.recentSignInDescription")
+                : t("privacy.erase.unconfirmedDescription")}
         </p>
       ) : null}
     </div>

@@ -131,6 +131,46 @@ pub(super) async fn offer_sent(
     insert(tx, ctx, email, queue).await
 }
 
+/// The receipt of an accept, born `skipped` when it must not be emailed (§7.7 step 6).
+pub(super) async fn accepted_receipt(
+    tx: &mut TenantTx,
+    ctx: &Context<'_>,
+    offer: JobOfferId,
+    link_version: i32,
+    binding: &str,
+    skip: Option<SkipReason>,
+    queue: &dyn OfferEmailQueue,
+) -> Result<(), OfferError> {
+    let email = NewEmail {
+        offer,
+        kind: EmailKind::OfferAcceptedReceipt,
+        recipient: EmailRecipient::Candidate {},
+        link_version: Some(link_version),
+        binding: Some(binding),
+        skip,
+    };
+    insert(tx, ctx, email, queue).await
+}
+
+/// Tells a submitter or an approver that the candidate answered.
+pub(super) async fn offer_answered(
+    tx: &mut TenantTx,
+    ctx: &Context<'_>,
+    offer: JobOfferId,
+    user: UserId,
+    queue: &dyn OfferEmailQueue,
+) -> Result<(), OfferError> {
+    let email = NewEmail {
+        offer,
+        kind: EmailKind::OfferAnswered,
+        recipient: EmailRecipient::User { id: user },
+        link_version: None,
+        binding: None,
+        skip: None,
+    };
+    insert(tx, ctx, email, queue).await
+}
+
 pub(super) async fn end_open(
     tx: &mut TenantTx,
     unit: BusinessUnitId,

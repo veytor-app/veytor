@@ -17,6 +17,7 @@ import {
   isCandidateWriteOutcomeUnknown,
 } from "@/lib/candidates";
 import { codeChannel } from "@/lib/code-channel";
+import { assertOnline, isNotSent } from "@/lib/not-sent";
 import { bindToIdentity } from "@/lib/session";
 
 type Action = "confirm" | "recover";
@@ -42,6 +43,7 @@ export function StaffPhone({ candidate, writing }: { candidate: Candidate; writi
     }: Snapshot & { received_on: string; received_via: string }) => {
       const sameIdentity = bindToIdentity();
       const params = { path: { business_unit_id: seen.business_unit_id, candidate_id: seen.id } };
+      assertOnline();
       const body = {
         received_on,
         received_via,
@@ -199,7 +201,9 @@ export function StaffPhone({ candidate, writing }: { candidate: Candidate; writi
                       ? "candidates.writeOutcomeUnknown"
                       : spent
                         ? "privacy.staffPhone.spent"
-                        : "privacy.staffPhone.failed",
+                        : isNotSent(mutation.error)
+                          ? "errors.notSent"
+                          : "privacy.staffPhone.failed",
                   )}
                 </p>
               )}

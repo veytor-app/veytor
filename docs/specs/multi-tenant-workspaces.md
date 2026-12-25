@@ -156,7 +156,7 @@ The full key `tlv_<key_id>_<secret>` is shown once, in the creation response. On
 
 - **Sessions** are stored on the server so that sign-out, deactivation, and password changes take effect at once. Storage details per ADR 0003. Each session records its user, organization, creation time, and last activity time.
 - **Invitations:** organization, email, intended `org_role`, intended memberships, inviter (a user: the original issuer, kept by every resend; for an invitation created with an API key, the key's creator, §7.5), `expires_at` (7 days after sending), `accepted_at`, `revoked_at`. A token hash, never the token. S8a3 adds a plain index on `(organization_id, email, created_at DESC)` in a migration of its own, so the newest-row read of §7.5 is an index scan with a limit of one row, however many invitations the address or the organization has had (ADR 0007 §2 and §4).
-- **Password reset tokens:** user, `expires_at` (1 hour), `used_at`. A token hash, never the token.
+- **Password reset tokens:** user, `expires_at` (1 hour), `used_at`. A token hash, never the token. A user has at most one unused token: a new request replaces it (§7.4). A confirmed reset and a signed-in password change delete the user's unused tokens.
 - **Login throttling** counters live in PostgreSQL, shared by every API process, one row per key per fixed window (as the LLM rate windows in the shared core spec). Keys are a SHA-256 of `(slug, email)` or the client IP; never the slug or email in clear.
 - **LLM credentials:** one row per organization with `provider`, `base_url`, `model`, `embedding_model`, the API key encrypted with AES-256-GCM under `SECRETS_ENCRYPTION_KEYS` and bound to the organization, table, and column (ADR 0003 §6), and `updated_at`, `updated_by`. The key is never returned by any endpoint.
 
@@ -213,6 +213,7 @@ The migration adds a foreign key to `organizations(id)` on `organization_id` in 
 | `screening.manage` | unit | owner, admin; users only, never a key (async screening spec §7.1) |
 | `scorecards.read_all` | unit | owner, admin, recruiter, hiring_manager (users only) |
 | `career_site.manage` | unit | owner, admin, recruiter (users only, never a key; career site spec §7.1) |
+| `analytics.read` | unit | owner, admin, recruiter, hiring_manager |
 | `referrals.create` | unit | owner, admin, recruiter, hiring_manager, interviewer (users only, never a key; career site spec §7.1) |
 
 - The `jobs.*`, `candidates.*`, and `interviews.*` rows are reserved here so later epics enforce them without changing roles. A later epic may narrow a grant to "assigned only" (for example interviewers on their own interviews), and may add permissions through a change to this spec.
@@ -283,7 +284,7 @@ An extractor for routes shaped `/v1/business-units/{business_unit_id}/…`. Late
 | `POST /v1/auth/password-reset` | `{ organization_slug, email }` | `202`, always the same body | `403 csrf-rejected`, `422`, `429 rate-limited` (per IP, 20 per hour) |
 | `POST /v1/auth/password-reset/confirm` | `{ token, new_password }` | `204`; all of the user's sessions end; the user is not signed in | `400 invalid-token`, `403 csrf-rejected`, `422` |
 
-For an active user with that slug and email, an email goes through the shared `EmailSender` with a link to `/auth/reset-password#token=…`, valid for 1 hour, single-use. Requesting a new link revokes the previous one, and each link's email has its own idempotency key, never shared with an earlier link of the same user, also when the clock has not moved (§7.5, delivery identity). At most 3 emails per `(slug, email)` per hour; requests beyond that still return `202` and send nothing. For unknown slugs, unknown emails, or deactivated users nothing is sent, and the response is identical.
+For an active user with that slug and email, an email goes through the shared `EmailSender` with a link to `/auth/reset-password#token=…`, valid for 1 hour, single-use. Requesting a new link revokes the previous one, also when two requests overlap. A confirmed reset and a signed-in password change (§7.3) revoke every unused link of the user; a refused confirmation or change revokes none. Each link's email has its own idempotency key, never shared with an earlier link of the same user, also when the clock has not moved (§7.5, delivery identity). At most 3 emails per `(slug, email)` per hour; requests beyond that still return `202` and send nothing. For unknown slugs, unknown emails, or deactivated users nothing is sent, and the response is identical.
 
 ### 7.5 Invitations and team (CE)
 
@@ -668,7 +669,7 @@ Depends on: S4.
 
 1. `/settings/team` lists users and pending invitations; an admin invites (email, organization role, business unit memberships), resends, revokes, edits roles and memberships, and deactivates or reactivates users. Owner-only actions are hidden for admins, and `client_reviewer` is not offered when `Me.edition` is `community`.
 2. `/auth/accept-invitation#token=…` reads the token from the fragment, sends it in the body of `POST /v1/invitations/lookup`, shows the organization name and email, takes a display name and password, and signs the user in. An invalid link shows a translated message with a link to sign-in.
-3. `/auth/forgot-password` takes organization and email, calls the API, and always shows the same confirmation; `/auth/reset-password#token=…` sets a new password and goes to sign-in.
+3. `/auth/forgot-password` takes organization and email, calls the API, and always shows the same confirmation for every request that was made (when the browser is already offline, the page says that nothing was sent, whatever the email); `/auth/reset-password#token=…` sets a new password and goes to sign-in.
 4. Playwright E2E (`frontend/e2e/team.spec.ts`), using Mailpit for the links: an owner invites a recruiter to one unit; the recruiter accepts, signs in, and sees only that unit in the switcher; a password reset round trip.
 5. Playwright E2E (`frontend/e2e/tenant-isolation.spec.ts`). **403 isolation** (roles and business units within one organization): the recruiter opening the other unit of the same organization sees the `403` page and the API answers `403`, and opening business unit settings shows the `403` page. **404 isolation** (another organization): a user of a second organization opening a unit ID of the first sees the not-found page and the API answers `404`. In `en-US` and `pt-BR`, Light and Dark.
 

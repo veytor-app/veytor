@@ -6,7 +6,7 @@ use std::str::FromStr;
 use serde_json::Value;
 
 use crate::ai::credentials::ProviderConfig;
-use crate::ai::{BoxFuture, LlmError, TokenUsage};
+use crate::ai::{BoxFuture, ImagePayload, LlmError, TokenUsage};
 
 /// The provider families the gateway knows. The real adapters live in [`crate::ai::adapters`];
 /// [`ProviderKind::Fake`] is the deterministic test provider.
@@ -83,6 +83,8 @@ pub struct ProviderRequest {
     pub instructions: String,
     /// The delimited, sanitized untrusted inputs.
     pub content: String,
+    /// The candidate image of the call, sanitized (spec §7.2).
+    pub image: Option<ImagePayload>,
     pub schema: Value,
     pub max_output_tokens: u32,
 }
@@ -94,6 +96,7 @@ impl fmt::Debug for ProviderRequest {
             .field("model", &self.model)
             .field("instructions_chars", &self.instructions.chars().count())
             .field("content_chars", &self.content.chars().count())
+            .field("image", &self.image)
             .field("max_output_tokens", &self.max_output_tokens)
             .finish_non_exhaustive()
     }
@@ -182,11 +185,22 @@ pub trait LlmProvider: Send + Sync {
         request: &'a ProviderRequest,
     ) -> BoxFuture<'a, Result<ProviderResponse, ProviderError>>;
 
+    /// Whether this provider reads image input. The gateway asks before any I/O and answers
+    /// `Unsupported { capability: "vision" }` when it does not.
+    fn supports_images(&self) -> bool {
+        false
+    }
+
     /// Whether this provider offers embeddings. The gateway asks before any I/O (rate slot,
     /// reservation, or network call) and answers `Unsupported { capability: "embeddings" }`
     /// when it does not.
     fn supports_embeddings(&self) -> bool {
         true
+    }
+
+    /// The most inputs one embedding request takes. The gateway splits a larger batch.
+    fn max_embed_inputs(&self) -> usize {
+        usize::MAX
     }
 
     /// Providers without embeddings also return `Unsupported { capability: "embeddings" }` here

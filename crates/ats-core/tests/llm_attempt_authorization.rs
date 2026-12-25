@@ -29,15 +29,20 @@ use ats_core::auth::OrgRole;
 use ats_core::country_packs::Purpose;
 use ats_core::db;
 use ats_core::ids::{BusinessUnitId, CandidateId, OrganizationId};
-use ats_core::privacy::ai_inputs;
+use ats_core::privacy::ai_audit::{
+    self, AiAuditFilter, AppendError, NewScoreEntry, ScoreEmbeddings, Weights,
+};
+use ats_core::privacy::ai_inputs::{self, CandidateAiInput, SkillInput};
 use ats_core::privacy::consents::ConsentAction;
-use ats_core::privacy::guard::{ConsentProof, ConsentTicket, require_active_consent};
+use ats_core::privacy::guard::{ConsentError, ConsentProof, ConsentTicket, require_active_consent};
 use ats_core::repo;
+use ats_core::talent::EmbeddingConfiguration;
 use ats_core::tenancy::TenantTx;
 use ats_core::testing::ai_feature::{self, append_consent};
 use ats_core::testing::{self, TestDatabase};
 use jiff::Timestamp;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use tokio::sync::Notify;
@@ -199,6 +204,10 @@ struct World {
 }
 
 async fn world() -> World {
+    world_with(FakeProvider::new()).await
+}
+
+async fn world_with(fake: FakeProvider) -> World {
     let test_db = TestDatabase::create().await;
     let pool = db::connect(&test_db.settings()).await.expect("connect");
     db::migrate(&pool).await.expect("migrate");
@@ -224,7 +233,7 @@ async fn world() -> World {
         unit,
         candidate,
         clock,
-        fake: Arc::new(FakeProvider::new()),
+        fake: Arc::new(fake),
         store: Arc::new(StoppingStore::new()),
     };
     w.consent(ConsentAction::Granted, None).await;
@@ -271,7 +280,8 @@ impl World {
             base_url: None,
             model: "fake-model".to_owned(),
             api_key: Default::default(),
-            embedding_model: None,
+            embedding_model: Some("fake-embed".to_owned()),
+            account_generation: None,
         };
         let gateway = LlmGateway::new(
             settings,
@@ -304,6 +314,7 @@ impl World {
         let request = CandidateRequest {
             instructions: "Score.".to_owned(),
             inputs: vec![input],
+            image: None,
             schema: ai_feature::schema(),
             max_output_tokens: 100,
         };
@@ -982,4 +993,347 @@ async fn nothing_is_held_across_the_provider_call_on_a_pool_of_one_connection() 
         "the authorized attempt completes"
     );
     assert_eq!(w.fake.requests().len(), 1);
+}
+
+impl World {
+    /// Stores a succeeded parse with `skills` for the candidate, under the active grant.
+    async fn parse(&self, skills: &[&str]) -> uuid::Uuid {
+        let (document, parse) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
+        let profile = json!({
+            "version": 1,
+            "positions": [],
+            "languages": [],
+            "skills": skills.iter().map(|name| json!({ "name": name })).collect::<Vec<_>>(),
+        });
+        let mut tx = self.pool.begin().await.unwrap();
+        sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+            .bind(self.org.to_string())
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO candidate_documents (id, organization_id, business_unit_id, candidate_id,
+                 kind, object_key, content_kind, size_bytes, sha256, created_at)
+             VALUES ($1, $2, $3, $4, 'resume', 'key/' || $1, 'pdf', 10, repeat('a', 64), now())",
+        )
+        .bind(document)
+        .bind(self.org.as_uuid())
+        .bind(self.unit.as_uuid())
+        .bind(self.candidate.as_uuid())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO resume_parses (id, organization_id, business_unit_id, candidate_id,
+                 document_id, status, extractor, parser_version, received_on, created_at,
+                 source_text, source_text_sha256, parsed_profile_json, consent_grant_id,
+                 completed_at)
+             SELECT $1, $2, $3, $4, $5, 'succeeded', 'pdf_text', 'rp1', '2026-01-01', now(),
+                 'text', sha256('text'), $6::jsonb, id, now()
+             FROM privacy_consents WHERE candidate_id = $4 ORDER BY occurred_at DESC LIMIT 1",
+        )
+        .bind(parse)
+        .bind(self.org.as_uuid())
+        .bind(self.unit.as_uuid())
+        .bind(self.candidate.as_uuid())
+        .bind(document)
+        .bind(profile.to_string())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        parse
+    }
+
+    async fn skills(&self, parse: uuid::Uuid) -> Result<Vec<SkillInput>, ConsentError> {
+        let mut tx = testing::tenant_tx(&self.pool, self.org).await;
+        let proof = require_active_consent(
+            &mut tx,
+            self.unit,
+            self.candidate,
+            Purpose::AiScoring,
+            self.clock.now(),
+        )
+        .await?;
+        let skills = ai_inputs::skill_names(&mut tx, &proof, parse).await;
+        tx.commit().await.unwrap();
+        skills
+    }
+
+    async fn resume_pages(&self, parse: uuid::Uuid) -> Result<CandidateAiInput, ConsentError> {
+        let mut tx = testing::tenant_tx(&self.pool, self.org).await;
+        let proof = require_active_consent(
+            &mut tx,
+            self.unit,
+            self.candidate,
+            Purpose::AiScoring,
+            self.clock.now(),
+        )
+        .await?;
+        let pages = ai_inputs::resume_pages(&mut tx, &proof, parse).await;
+        tx.commit().await.unwrap();
+        pages
+    }
+
+    /// The ticket and the skill inputs of a new parse.
+    async fn embed_inputs(&self, skills: &[&str]) -> (ConsentTicket, Vec<CandidateAiInput>) {
+        let parse = self.parse(skills).await;
+        let (ticket, _) = self.read().await;
+        let inputs = self.skills(parse).await.unwrap();
+        (
+            ticket,
+            inputs.into_iter().map(|skill| skill.input).collect(),
+        )
+    }
+
+    fn embed_ctx(&self) -> AiCallContext {
+        AiCallContext {
+            purpose: "fit.embed",
+            ..self.ctx()
+        }
+    }
+}
+
+fn batches_of_two() -> FakeProvider {
+    FakeProvider::new().with_embed_batch_limit(2)
+}
+
+#[tokio::test]
+async fn skill_names_are_normalized_and_read_only_under_the_grant_that_stored_them() {
+    let w = world().await;
+    let parse = w.parse(&["  Ｒｕｓｔ  Lang ", "   ", "SQL"]).await;
+    let skills = w.skills(parse).await.unwrap();
+    let read: Vec<_> = skills.iter().map(|s| (s.index, s.text_digest)).collect();
+    let digest = |text: &str| -> [u8; 32] { Sha256::digest(text).into() };
+    assert_eq!(read, [(0, digest("rust lang")), (2, digest("sql"))]);
+
+    w.consent(ConsentAction::Withdrawn, None).await;
+    w.consent(ConsentAction::Granted, None).await;
+    assert!(matches!(w.skills(parse).await, Err(ConsentError::NotFound)));
+}
+
+#[tokio::test]
+async fn ocr_text_is_read_only_under_the_grant_that_stored_it() {
+    let w = world().await;
+    let parse = w.parse(&["Rust"]).await;
+    let mut tx = w.pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+        .bind(w.org.to_string())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE resume_parses SET extractor = 'vision_ocr' WHERE id = $1")
+        .bind(parse)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    w.resume_pages(parse).await.unwrap();
+
+    w.consent(ConsentAction::Withdrawn, None).await;
+    w.consent(ConsentAction::Granted, None).await;
+    assert!(matches!(
+        w.resume_pages(parse).await,
+        Err(ConsentError::NotFound)
+    ));
+}
+
+#[tokio::test]
+async fn a_split_embedding_call_records_one_usage_per_request() {
+    let w = world_with(batches_of_two()).await;
+    let (ticket, inputs) = w.embed_inputs(&["a", "b", "c", "d", "e"]).await;
+    let gateway = w.gateway(Some(&w.pool), Duration::from_secs(5));
+    let answer = gateway
+        .embed_for_candidate(&w.embed_ctx(), &ticket, inputs, &NoFurtherCheck)
+        .await
+        .unwrap();
+
+    let requests = w.fake.embed_requests();
+    let sizes: Vec<_> = requests.iter().map(|r| r.inputs.len()).collect();
+    assert_eq!(sizes, [2, 2, 1]);
+    let records = w.store.inner.records();
+    let ids: Vec<_> = records.iter().map(|r| r.id).collect();
+    assert_eq!(answer.sent, ids);
+    assert_eq!(answer.usage_record_id, ids[2]);
+    assert_eq!(answer.embeddings.vectors.len(), 5);
+    assert_eq!(answer.embeddings.model, "fake-embed");
+    assert!(
+        records
+            .iter()
+            .all(|r| r.model.as_deref() == Some("fake-embed"))
+    );
+    let configuration = EmbeddingConfiguration {
+        provider: ProviderKind::Fake,
+        model: "fake-embed".to_owned(),
+        endpoint: None,
+        account_generation: None,
+    };
+    assert_eq!(
+        answer.embeddings.config_digest,
+        configuration.digest(answer.embeddings.dimensions)
+    );
+}
+
+#[tokio::test]
+async fn a_change_between_batches_stops_the_call_and_names_what_was_sent() {
+    for withdraw in [true, false] {
+        let w = world_with(batches_of_two()).await;
+        let (ticket, inputs) = w.embed_inputs(&["a", "b", "c"]).await;
+        let (reached, proceed) = w.store.stop_at(2);
+        let check = Arc::new(ToggleCheck {
+            refuse: AtomicBool::new(false),
+        });
+        let gateway = w.gateway(Some(&w.pool), Duration::from_secs(5));
+        let ctx = w.embed_ctx();
+        let task = tokio::spawn({
+            let check = check.clone();
+            async move {
+                gateway
+                    .embed_for_candidate(&ctx, &ticket, inputs, check.as_ref())
+                    .await
+            }
+        });
+        tokio::time::timeout(BOUND, reached.notified())
+            .await
+            .expect("the second batch's boundary");
+        if withdraw {
+            // A new grant is not the ticket's grant.
+            w.consent(ConsentAction::Withdrawn, None).await;
+            w.consent(ConsentAction::Granted, None).await;
+        } else {
+            check.refuse.store(true, Ordering::SeqCst);
+        }
+        proceed.notify_one();
+
+        let result = tokio::time::timeout(BOUND, task).await.unwrap().unwrap();
+        let Err(CandidateCallError::AttemptRefused { reason, sent }) = result else {
+            panic!("{result:?}")
+        };
+        let expected = if withdraw {
+            RefusalReason::Consent
+        } else {
+            RefusalReason::Feature("calibration_changed")
+        };
+        assert_eq!(reason, expected);
+        assert_eq!(sent, [w.store.inner.records()[0].id]);
+        assert_eq!(w.fake.embed_requests().len(), 1);
+        assert_eq!(w.reserved_tokens().await, 0);
+    }
+}
+
+#[tokio::test]
+async fn an_embedding_call_the_ticket_does_not_cover_sends_nothing() {
+    let w = world().await;
+    let other = world().await;
+    let (ticket, inputs) = w.embed_inputs(&["rust"]).await;
+    let (foreign_ticket, foreign_inputs) = other.embed_inputs(&["sql"]).await;
+    let gateway = w.gateway(Some(&w.pool), Duration::from_secs(5));
+    let mixed: Vec<_> = inputs.iter().chain(&foreign_inputs).cloned().collect();
+    let cases = [
+        // Another organization's ticket, and another organization's input.
+        (w.embed_ctx(), &foreign_ticket, foreign_inputs.clone()),
+        (w.embed_ctx(), &ticket, mixed),
+        (other.embed_ctx(), &ticket, inputs.clone()),
+    ];
+    for (ctx, ticket, inputs) in cases {
+        let result = gateway
+            .embed_for_candidate(&ctx, ticket, inputs, &NoFurtherCheck)
+            .await;
+        assert!(
+            matches!(result, Err(CandidateCallError::TicketMismatch)),
+            "{result:?}"
+        );
+    }
+    let none = gateway
+        .embed_for_candidate(&w.embed_ctx(), &ticket, Vec::new(), &NoFurtherCheck)
+        .await;
+    assert!(
+        matches!(none, Err(CandidateCallError::NoInputs)),
+        "{none:?}"
+    );
+    let many = vec![inputs[0].clone(); 101];
+    let many = gateway
+        .embed_for_candidate(&w.embed_ctx(), &ticket, many, &NoFurtherCheck)
+        .await;
+    assert!(
+        matches!(
+            many,
+            Err(CandidateCallError::Llm(LlmError::InputTooLarge { .. }))
+        ),
+        "{many:?}"
+    );
+    assert!(w.fake.embed_requests().is_empty());
+    assert!(w.store.inner.records().is_empty());
+}
+
+#[tokio::test]
+async fn a_malformed_embedding_answer_is_a_recorded_failure() {
+    let w = world_with(FakeProvider::new().with_dimensions(0)).await;
+    let (ticket, inputs) = w.embed_inputs(&["rust"]).await;
+    let gateway = w.gateway(Some(&w.pool), Duration::from_secs(5));
+    let result = gateway
+        .embed_for_candidate(&w.embed_ctx(), &ticket, inputs, &NoFurtherCheck)
+        .await;
+    let Err(CandidateCallError::AfterDispatch { cause, sent }) = result else {
+        panic!("{result:?}")
+    };
+    assert!(matches!(cause, LlmError::SchemaViolation), "{cause:?}");
+    let records = w.store.inner.records();
+    assert_eq!(sent, [records[0].id]);
+    assert_eq!(records[0].outcome, UsageOutcome::SchemaViolation);
+}
+
+/// A score of this evaluation's own call records that call, and only under its grant.
+#[tokio::test]
+async fn a_score_of_a_dispatched_call_records_its_usage_under_the_same_grant() {
+    let w = world().await;
+    let (ticket, inputs) = w.embed_inputs(&["rust"]).await;
+    let gateway = w.gateway(Some(&w.pool), Duration::from_secs(5));
+    let sent = gateway
+        .embed_for_candidate(&w.embed_ctx(), &ticket, inputs, &NoFurtherCheck)
+        .await
+        .unwrap();
+    let append = async || {
+        let mut tx = testing::tenant_tx(&w.pool, w.org).await;
+        let proof = require_active_consent(
+            &mut tx,
+            w.unit,
+            w.candidate,
+            Purpose::AiScoring,
+            w.clock.now(),
+        )
+        .await
+        .unwrap();
+        let result = ai_audit::append_score(
+            &mut tx,
+            &proof,
+            NewScoreEntry {
+                embeddings: ScoreEmbeddings::Sent(&sent),
+                prompt_version: "1",
+                weights: &Weights::default(),
+                resume_parse_id: uuid::Uuid::from_u128(1),
+                outcome: &json!({}),
+            },
+            w.clock.now(),
+        )
+        .await;
+        let entries = ai_audit::list(&mut tx, AiAuditFilter::default(), None, 10)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        (result, entries)
+    };
+    let (result, entries) = append().await;
+    result.unwrap();
+    assert_eq!(entries[0].usage_record_id, Some(sent.usage_record_id));
+    assert_eq!(entries[0].llm_purpose, "fit.embed");
+
+    w.consent(ConsentAction::Withdrawn, None).await;
+    w.consent(ConsentAction::Granted, None).await;
+    let (result, entries) = append().await;
+    assert!(
+        matches!(result, Err(AppendError::NotThisConsent)),
+        "{result:?}"
+    );
+    assert_eq!(entries.len(), 1);
 }
