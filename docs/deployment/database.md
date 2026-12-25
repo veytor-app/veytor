@@ -2251,21 +2251,21 @@ short transactions, never while the lock is held (ADR 0007). Three rules follow 
 One API process opens three connection pools with the same `DATABASE_URL`:
 
 - the API's own, of `VEYTOR_DB_MAX_CONNECTIONS` (default 10);
-- the job workers', of 70;
+- the job workers', of 90;
 - one connection that polls for the live pipeline boards.
 
-The workers' pool keeps up to 60 connections while idle: two notification listeners for each job
-worker (up to 20 workers), and an advisory lock and a listener for each scheduler of a scheduled
-job (up to 10 schedulers). The other 10 serve the jobs that run. The workers have their
-own pool, so they never take a connection that the API's requests need, and its size does not
-follow `VEYTOR_DB_MAX_CONNECTIONS`.
+The workers' pool keeps up to 74 connections while idle: two notification listeners for each job
+worker (up to 26 workers), and an advisory lock and a listener for each scheduler of a scheduled
+job (up to 11 schedulers). The other 16 serve the jobs that run, and 6 of them are sized for the
+match score jobs. The workers have their own pool, so they never take a connection that the API's
+requests need, and its size does not follow `VEYTOR_DB_MAX_CONNECTIONS`.
 
-One API process therefore opens up to `VEYTOR_DB_MAX_CONNECTIONS` + 71 connections: 81 with the
+One API process therefore opens up to `VEYTOR_DB_MAX_CONNECTIONS` + 91 connections: 101 with the
 default. Size the server's `max_connections` for that per API process, counting the old and the
 new processes together during a rolling deploy, plus your other clients (the owner role that
 migrates, backups, monitoring), plus the connections the server reserves for superusers
 (`superuser_reserved_connections`, 3 by default). For example, two API processes with the
-default pool, deployed one at a time, need 3 × 81 = 243 connections, plus the other clients,
+default pool, deployed one at a time, need 3 × 101 = 303 connections, plus the other clients,
 plus 3. That is more than PostgreSQL's usual `max_connections` of 100.
 
 ## Stored stage counts of the pipeline board
@@ -2304,6 +2304,15 @@ FROM applications
 GROUP BY organization_id, business_unit_id, job_id, current_stage_id;
 COMMIT;
 ```
+
+## AI audit log: encoding version 2
+
+From this release, new rows of the AI audit log use encoding version 2. Existing rows stay as they
+are. An instance of an earlier release cannot read version 2 and reports such a row as
+`row_hash_mismatch`, although nothing was changed. On a row with no usage record, its reads,
+verification, and export fail instead. Stop every old instance before you start the new release,
+and run `POST /v1/ai-audit-logs/verify` or a compliance export only after all instances are
+upgraded.
 
 ## Checking an install
 

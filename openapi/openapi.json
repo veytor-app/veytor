@@ -2006,6 +2006,13 @@
             },
             "type": "array"
           },
+          "application_fit_evaluations": {
+            "description": "The match scores of the candidate's applications.",
+            "items": {
+              "$ref": "#/components/schemas/ExportFitEvaluation"
+            },
+            "type": "array"
+          },
           "application_submissions": {
             "items": {
               "$ref": "#/components/schemas/ExportSubmission"
@@ -2111,6 +2118,7 @@
           "offers_status",
           "screenings",
           "resume_parses",
+          "application_fit_evaluations",
           "application_submissions",
           "status",
           "omitted"
@@ -4600,7 +4608,16 @@
       },
       "CriterionWeight": {
         "properties": {
+          "criterion_id": {
+            "description": "The criterion's ID on an entry that records it by ID; null on one that recorded only a\nname.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "name": {
+            "description": "The job's name for the criterion. The ID once the evaluation was erased.",
             "type": "string"
           },
           "weight": {
@@ -5450,6 +5467,123 @@
         ],
         "type": "object"
       },
+      "ExportFitCriterion": {
+        "properties": {
+          "best_recent_skill": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "best_skill": {
+            "description": "Null when the profile has no skill.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "criterion_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "months_since_used": {
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "recency_factor": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "similarity": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "criterion_id",
+          "name",
+          "similarity",
+          "best_skill",
+          "best_recent_skill",
+          "months_since_used",
+          "recency_factor"
+        ],
+        "type": "object"
+      },
+      "ExportFitEvaluation": {
+        "description": "The stored match score of one application. Similarities and factors are per mille.",
+        "properties": {
+          "application_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "criteria": {
+            "items": {
+              "$ref": "#/components/schemas/ExportFitCriterion"
+            },
+            "type": "array"
+          },
+          "evaluated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "job_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "overall_skill_sim": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "recent_skill_sim": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "score_100": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "seniority_fit": {
+            "description": "Null when the job has no seniority level.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "tier": {
+            "$ref": "#/components/schemas/FitTierName"
+          }
+        },
+        "required": [
+          "application_id",
+          "job_id",
+          "score_100",
+          "tier",
+          "overall_skill_sim",
+          "recent_skill_sim",
+          "seniority_fit",
+          "criteria",
+          "evaluated_at"
+        ],
+        "type": "object"
+      },
       "ExportMetadata": {
         "properties": {
           "format_version": {
@@ -5550,7 +5684,7 @@
             "type": "string"
           },
           "section": {
-            "description": "`application_submissions`, `resume_parses` or `ai_audit_entries`.",
+            "description": "`application_submissions`, `resume_parses`, `application_fit_evaluations` or\n`ai_audit_entries`.",
             "type": "string"
           }
         },
@@ -10021,6 +10155,10 @@
             "format": "date-time",
             "type": "string"
           },
+          "fit": {
+            "$ref": "#/components/schemas/FitSummary",
+            "description": "The match score. A score never reorders the board."
+          },
           "id": {
             "format": "uuid",
             "type": "string"
@@ -10058,6 +10196,7 @@
           "stage_entered_at",
           "created_at",
           "scorecards",
+          "fit",
           "unconfirmed",
           "confirmed_after_move",
           "authenticity_warning"
@@ -16331,7 +16470,16 @@
       "WeightedCriterionBody": {
         "description": "One criterion of an evaluation and its relative weight.",
         "properties": {
+          "criterion_id": {
+            "description": "The criterion's ID on an entry that records it by ID; null on one that recorded only a\nname.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "name": {
+            "description": "The job's name for the criterion. The ID once the evaluation was erased.",
             "type": "string"
           },
           "weight": {
