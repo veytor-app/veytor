@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { isApiError } from "@/lib/api-client";
+import { assertOnline, isNotSent } from "@/lib/not-sent";
 import {
   createReviewRequest,
   isPortalSessionChanged,
@@ -98,7 +99,9 @@ function ReviewRequestForm({ organizationSlug, me }: { organizationSlug: string;
   });
   const kind = useWatch({ control: form.control, name: "kind" });
   const mutation = useMutation({
-    mutationFn: (body: ReviewBody) => {
+    mutationFn: async (body: ReviewBody) => {
+      // A locked form stays locked, with its message: the lock does not depend on this error.
+      assertOnline();
       // The same submission keeps its key on every retry; a changed one is a new submission.
       const fingerprint = JSON.stringify(body);
       if (submission.current?.fingerprint !== fingerprint) {
@@ -115,6 +118,9 @@ function ReviewRequestForm({ organizationSlug, me }: { organizationSlug: string;
       });
     },
     onError: (error) => {
+      if (isNotSent(error)) {
+        return;
+      }
       if (isReviewOutcomeUncertain(error)) {
         setLocked(true);
       }
@@ -277,7 +283,11 @@ function ReviewRequestForm({ organizationSlug, me }: { organizationSlug: string;
               className="text-destructive flex items-start gap-2 text-sm font-medium"
             >
               <CircleAlert size={16} strokeWidth={1.75} aria-hidden="true" className="mt-0.5 shrink-0" />
-              {unconfirmed ? t("privacy.review.unconfirmed") : t("privacy.review.failed")}
+              {unconfirmed
+                ? t("privacy.review.unconfirmed")
+                : isNotSent(mutation.error)
+                  ? t("errors.notSent")
+                  : t("privacy.review.failed")}
             </p>
           ) : null}
         </div>

@@ -8,6 +8,7 @@ import type { AppOptions } from "./support/app-test";
 import { fastApplyIntake, fastApplyFixtureIds as ids } from "./support/fast-apply";
 import { chooseLocale } from "./support/locale";
 import { translate } from "./support/locale-bundles";
+import { actOffline } from "./support/offline";
 import { installPipelineFixture, pipelineFixtureIds as pipeline, pipelineFixture } from "./support/pipeline";
 
 type Schema = components["schemas"];
@@ -436,14 +437,20 @@ scenario(
     await expect(page.getByTestId("resume-latest")).toBeVisible();
     await localize(page, appLocale);
     const before = reads;
-    await page.getByTestId("resume-file").setInputFiles({
-      name: "resume.pdf",
-      mimeType: "application/pdf",
-      buffer: Buffer.from("%PDF-1.4"),
-    });
+    const upload = () =>
+      page.getByTestId("resume-file").setInputFiles({
+        name: "resume.pdf",
+        mimeType: "application/pdf",
+        buffer: Buffer.from("%PDF-1.4"),
+      });
+    const failure = page.getByTestId("resume-upload-error");
+    await actOffline(page, upload, failure, translate(appLocale, "errors.notSent"));
+    await upload();
     await expect(page.getByTestId("resume-upload-error")).toHaveText(
       translate(appLocale, "candidates.resume.upload.unknownOutcome"),
     );
     await expect.poll(() => reads).toBeGreaterThan(before);
+    // A later offline attempt settles nothing about the lost one.
+    await actOffline(page, upload, failure, translate(appLocale, "candidates.resume.upload.unknownOutcome"));
   },
 );

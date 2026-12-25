@@ -16,6 +16,7 @@ import type { E2eAccount } from "./support/accounts";
 import { type AppDriver, expect, test } from "./support/app-test";
 import { testClientAddress, useOwnClientAddress } from "./support/client-address";
 import { emailedPortalLink, linkToken } from "./support/mailpit";
+import { actOffline } from "./support/offline";
 import {
   answerTo,
   apiUrl,
@@ -201,6 +202,8 @@ test.describe("Privacy portal consent", () => {
 
     // AC 4: grant `ai_scoring`, naming the notice shown on the card.
     const aiCard = page.getByTestId("consent-card-ai_scoring");
+    const offlineGrant = () => aiCard.getByTestId("consent-grant-ai_scoring").click();
+    await actOffline(page, offlineGrant, page.getByTestId("consent-error-ai_scoring"), app.t("errors.notSent"));
     const grant = page.waitForRequest((candidate) => candidate.url() === consentUrl);
     expect(await answerTo(page, "PUT", consentUrl, () => aiCard.getByTestId("consent-grant-ai_scoring").click())).toBe(
       200,
