@@ -4,6 +4,7 @@
 import { expect, type Page, test } from "@playwright/test";
 
 import type { components } from "../src/lib/api-types.gen";
+import { type AppLocale, translate } from "./support/locale-bundles";
 import { pipelineFixtureIds as ids, installPipelineFixture, pipelineFixture } from "./support/pipeline";
 
 type Schema = components["schemas"];
@@ -147,6 +148,8 @@ async function openDrawer(page: Page, status: Offer["status"]) {
         });
   });
   await page.route(`**/offers/${offerId}/share`, (route) => route.fulfill({ json: { url: link } }));
+  const locale: AppLocale = test.info().project.name.startsWith("pt-BR") ? "pt-BR" : "en-US";
+  await page.addInitScript((value) => localStorage.setItem("talvoro.locale", value), locale);
   await page.clock.install();
   await page.goto(`/jobs/${ids.job}/pipeline?application=${ids.application}`);
   await expect(page.getByTestId("offer-summary")).toBeVisible();
@@ -203,7 +206,7 @@ async function openDrawer(page: Page, status: Offer["status"]) {
     await check();
   }
 
-  return { poll, failReload, surviveReload, server };
+  return { poll, failReload, surviveReload, server, locale };
 }
 
 test("a reload of the application keeps the confirm dialog", async ({ page }) => {
@@ -342,7 +345,7 @@ test("Approve takes one click while the revision is the one on screen", async ({
   await expect.poll(() => sent).toEqual([{ revision: 1, recipient_tag: "synthetic-tag" }]);
 });
 
-test("Approve waits for each new revision to be acknowledged", async ({ page }) => {
+test("Approve waits for each new revision to be acknowledged", async ({ page }, testInfo) => {
   const drawer = await openDrawer(page, "pending_approver");
   const sent: unknown[] = [];
   await page.route(`**/offers/${offerId}/approve`, (route) => {
@@ -354,8 +357,12 @@ test("Approve waits for each new revision to be acknowledged", async ({ page }) 
     // A colleague recalls, edits and submits the same offer again.
     drawer.server.revision = revision;
     await drawer.poll("current");
-    await expect(page.getByTestId("offer-approve-revised")).toContainText(String(revision));
+    await expect(page.getByTestId("offer-approve-revised")).toHaveText(
+      translate(drawer.locale, "offers.approveRevised.message", { revision: String(revision) }),
+    );
     await expect(approve).toBeDisabled();
+    await page.getByTestId("offer-approve-acknowledge").scrollIntoViewIfNeeded();
+    await page.screenshot({ path: testInfo.outputPath(`approve-revised-${revision}.png`) });
     await page.getByTestId("offer-approve-acknowledge").click();
     await expect(page.getByTestId("offer-approve-revised")).toHaveCount(0);
     await expect(approve).toBeEnabled();
