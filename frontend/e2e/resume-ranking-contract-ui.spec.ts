@@ -470,17 +470,23 @@ scenario("keeps the saved visibility when an older read answers late", async ({ 
   let saved: Record<string, unknown> | undefined;
   let held: { request: Request; answer: () => Promise<void> } | undefined;
   let holding = true;
+  const stored: Schema["JobMatchSettings"] = {
+    ...rankingFixture.settings,
+    similarity: { floor: 0.3, ceiling: 0.85 },
+    seniority_levels: [],
+    candidate_explanation_visible: false,
+  };
   await page.route(
     ({ pathname }) => pathname.endsWith(`/jobs/${ids.job}/match-settings`),
     async (route) => {
       if (route.request().method() === "PUT") {
         saved = route.request().postDataJSON() as Record<string, unknown>;
-        return route.fulfill({ json: saved });
+        return route.fulfill({ json: { ...stored, ...saved } });
       }
       if (!holding) return route.fallback();
       holding = false;
       // The page may have cancelled this read by the time it is answered.
-      held = { request: route.request(), answer: () => route.fallback().catch(() => undefined) };
+      held = { request: route.request(), answer: () => route.fulfill({ json: stored }).catch(() => undefined) };
     },
   );
   await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
