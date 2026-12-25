@@ -11,7 +11,6 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { isApiError } from "@/lib/api-client";
 import { isCandidateWriteOutcomeUnknown } from "@/lib/candidates";
-import { candidateDocumentsQueryOptions } from "@/lib/fast-apply";
 import { onlineWrites } from "@/lib/not-sent";
 import { pipelineKey } from "@/lib/pipeline/api";
 import {

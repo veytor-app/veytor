@@ -397,7 +397,8 @@ describe("candidate writes", () => {
 
       onlineManager.setOnline(true);
       await expect.poll(() => observer.getCurrentResult().data).toEqual(write.result);
-      expect(reads()).toBe(1);
+      // The reconnect reads once more after the read that was paused.
+      await expect.poll(() => [reads(), observer.getCurrentResult().fetchStatus]).toEqual([2, "idle"]);
     } finally {
       onlineManager.setOnline(true);
       leave();
