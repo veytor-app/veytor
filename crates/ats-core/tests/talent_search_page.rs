@@ -527,11 +527,16 @@ async fn the_batch_guard_decides_as_the_single_one() {
         .await;
     let anonymized = w.profile(Profile::default()).await;
     let mut tx = w.raw().await;
-    sqlx::query("UPDATE candidates SET anonymized_at = now() WHERE id = $1")
-        .bind(anonymized.as_uuid())
-        .execute(&mut *tx)
-        .await
-        .expect("anonymized");
+    sqlx::query(
+        "UPDATE candidates SET anonymized_at = now(), full_name = NULL, email = NULL,
+             phone = NULL, linkedin_url = NULL, tax_id_kind = NULL, tax_id_digest = NULL,
+             privacy_notice_status = NULL
+         WHERE id = $1",
+    )
+    .bind(anonymized.as_uuid())
+    .execute(&mut *tx)
+    .await
+    .expect("anonymized");
     tx.commit().await.expect("commit");
     let absent = CandidateId::from_uuid(Uuid::new_v4());
     let all = [active, withdrawn, anonymized, absent];

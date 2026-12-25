@@ -237,12 +237,8 @@ async fn hold(w: &World, candidate: CandidateId) -> (Transaction<'static, Postgr
     (tx, backend)
 }
 
-/// Withdraws the candidate's consent once the search waits for this holder, then releases.
-async fn withdraw_when_awaited(
-    w: &World,
-    candidate: CandidateId,
-    (mut tx, backend): (Transaction<'static, Postgres>, i32),
-) {
+/// Returns once a backend waits for this holder.
+async fn awaited(w: &World, backend: i32) {
     loop {
         let awaited: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)))",
@@ -252,10 +248,31 @@ async fn withdraw_when_awaited(
         .await
         .expect("activity");
         if awaited {
-            break;
+            return;
         }
         tokio::task::yield_now().await;
     }
+}
+
+/// Returns once `count` backends of this database wait for a lock.
+async fn lock_waiters(w: &World, count: i64) {
+    loop {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity
+             WHERE datname = current_database() AND wait_event_type = 'Lock'",
+        )
+        .fetch_one(&w.pool)
+        .await
+        .expect("activity");
+        if waiting == count {
+            return;
+        }
+        tokio::task::yield_now().await;
+    }
+}
+
+/// Withdraws the candidate's consent in the holder's transaction, then releases.
+async fn withdraw(mut tx: Transaction<'static, Postgres>, candidate: CandidateId) {
     sqlx::query(
         "INSERT INTO privacy_consents
          SELECT (jsonb_populate_record(g, jsonb_build_object('id', gen_random_uuid(),
@@ -277,18 +294,27 @@ async fn a_page_whose_every_attempt_drops_a_row_answers_busy_and_writes_nothing(
     for months in 12..16 {
         candidates.push(engineer(&w, months).await);
     }
-    // The guard locks in ascending ID order.
-    candidates.sort_by_key(|id| id.as_uuid());
-    let first = hold(&w, candidates[0]).await;
-    let second = hold(&w, candidates[1]).await;
-    let third = hold(&w, candidates[2]).await;
+    // The guard locks in ascending ID order, so with these held one at a time, from the highest
+    // down, each attempt stops at the next of them.
+    candidates.sort_by_key(|id| std::cmp::Reverse(id.as_uuid()));
+    let mut held = hold(&w, candidates[0]).await;
     let fake = Arc::new(FakeProvider::new());
     let service = search(&w, &fake);
 
     let withdrawals = async {
-        withdraw_when_awaited(&w, candidates[0], first).await;
-        withdraw_when_awaited(&w, candidates[1], second).await;
-        withdraw_when_awaited(&w, candidates[2], third).await;
+        for attempt in 0..2 {
+            awaited(&w, held.1).await;
+            // It queues behind the attempt's share lock.
+            let next = hold(&w, candidates[attempt + 1]);
+            let release = async {
+                lock_waiters(&w, 2).await;
+                withdraw(held.0, candidates[attempt]).await;
+            };
+            let (next, ()) = tokio::join!(next, release);
+            held = next;
+        }
+        awaited(&w, held.1).await;
+        withdraw(held.0, candidates[2]).await;
     };
     let (refused, ()) = tokio::join!(run(&w, &service, ask(&w, "engineer")), withdrawals);
 
