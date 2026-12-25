@@ -3,7 +3,7 @@
 //!
 //! The scenario and its choices are in `scenarios/match-ranking/README.md`.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ats_core::ai::{CredentialResolver, EnvCredentialResolver, ProviderKind};
 use ats_core::auth::api_keys;
@@ -85,6 +85,39 @@ pub const OPERATIONS: [OperationSpec; 8] = [
         route: SETTINGS,
     },
 ];
+
+/// The time the fan-out of the last save may take before the run fails.
+const FAN_OUT_LIMIT: Duration = Duration::from_secs(600);
+
+/// Waits until the workers of a running API paged the whole job for its current settings: the
+/// 240 batches of §6.8. The answer is the time waited.
+pub async fn fan_out_finished(
+    connection: &mut PgConnection,
+    job: Uuid,
+) -> Result<Duration, String> {
+    let started = Instant::now();
+    let mut ticks = tokio::time::interval(Duration::from_secs(1));
+    while started.elapsed() < FAN_OUT_LIMIT {
+        ticks.tick().await;
+        let done: bool = sqlx::query_scalar(
+            "SELECT coalesce(bool_or(r.completed_at IS NOT NULL), false)
+             FROM job_rescore_runs r JOIN jobs j ON j.organization_id = r.organization_id
+               AND j.id = r.job_id AND j.match_settings_version = r.match_settings_version
+             WHERE j.id = $1",
+        )
+        .bind(job)
+        .fetch_one(&mut *connection)
+        .await
+        .map_err(|error| format!("cannot read the re-score run: {error}"))?;
+        if done {
+            return Ok(started.elapsed());
+        }
+    }
+    Err(format!(
+        "the fan-out of the last save did not finish in {} seconds",
+        FAN_OUT_LIMIT.as_secs()
+    ))
+}
 
 /// What the sessions need to know of the seeded rows.
 #[derive(Debug, Clone)]

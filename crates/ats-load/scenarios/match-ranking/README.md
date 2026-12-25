@@ -22,6 +22,9 @@ job. The run compares every stored ranking state of both jobs with the full rule
 the save phase, while the scores are current, and again after the load. It fails on a difference,
 and when the first comparison finds a job with no scored row.
 
+After the phases, the API runs once more until the fan-out of the last save has paged all 120,000
+applications (240 batches of at most 500). The run fails when that takes more than 10 minutes.
+
 ## Run
 
 ```sh

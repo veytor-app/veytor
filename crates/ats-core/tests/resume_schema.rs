@@ -450,6 +450,8 @@ async fn an_export_or_erasure_fails_closed_while_nothing_handles_a_parsing_recor
                      'candidate_skill_embeddings'::regclass,
                      'application_fit_evaluations'::regclass,
                      'fit_explanations'::regclass,
+                     'job_rescore_recovery_attempts'::regclass,
+                     'application_ranking_states'::regclass,
                      'inbound_email_receipts'::regclass)
              LOOP
                  EXECUTE format('ALTER TABLE %s DROP CONSTRAINT %I', key.held, key.conname);

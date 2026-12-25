@@ -2012,6 +2012,7 @@ impl World {
             digest_keys: testing::digest_keys(),
             lock_timeout: std::time::Duration::from_secs(5),
             monotonic,
+            clock: self.app.clock.clone(),
         };
         let input = OfferEmailInput {
             organization_id: self.org.as_uuid(),
@@ -2333,6 +2334,130 @@ async fn an_approval_request_skips_an_approver_who_lost_the_unit() {
         "skipped:recipient_no_access"
     );
     assert!(mail.sender.sent().is_empty());
+}
+
+/// A sent offer's email, with the clock moved to `before` short of the offer's expiry.
+async fn offer_email_near_expiry(before: Duration) -> (Mail, String) {
+    let mail = Mail::new().await;
+    let world = &mail.world;
+    let applied = world.apply().await;
+    let approved = world.approved(&applied, 0).await;
+    let response = world
+        .dispatch(&world.recruiter.token, &approved, "send")
+        .await;
+    let sent = assert_status(&response, 200);
+    let email = world.email(&sent, "offer_sent").await;
+    let expires_at: jiff::Timestamp = text(&sent["expires_at"]).parse().unwrap();
+    let now = ats_core::ai::Clock::now(world.app.clock.as_ref());
+    let left = expires_at.duration_since(now).unsigned_abs();
+    world.app.clock.advance(left - before);
+    (mail, email)
+}
+
+/// Spec §7.8: an offer's link is not mailed from the instant the offer expires.
+#[tokio::test]
+async fn an_expired_offer_is_not_mailed() {
+    let (mail, email) = offer_email_near_expiry(Duration::from_secs(1)).await;
+    assert_eq!(mail.deliver(&email).await, Outcome::Sent);
+
+    let (mail, email) = offer_email_near_expiry(Duration::ZERO).await;
+    assert_eq!(mail.deliver(&email).await, Outcome::Failed);
+    assert_eq!(mail.world.email_state(&email).await, "failed");
+    let attempts = format!("SELECT attempts::text FROM offer_emails WHERE id = '{email}'");
+    assert_eq!(mail.world.scalar(&attempts).await.as_deref(), Some("0"));
+    assert!(mail.sender.sent().is_empty());
+}
+
+/// Spec §7.8: the receipt of an accepted offer still goes out after the offer's expiry.
+#[tokio::test]
+async fn a_receipt_goes_out_after_the_offers_expiry() {
+    let mail = Mail::new().await;
+    let world = &mail.world;
+    let applied = world.apply().await;
+    let approved = world.approved(&applied, 0).await;
+    let recruiter = &world.recruiter.token;
+    let sent = assert_status(&world.dispatch(recruiter, &approved, "send").await, 200);
+    let token = link_of(&sent, 1).token(&OfferLinkKey::new(LINK_KEY));
+    let state = world.state(&token).await;
+    let answer = world.answer(&token, "accept", &signature(&state)).await;
+    assert_status(&answer, 200);
+    world
+        .app
+        .clock
+        .advance(Duration::from_secs(366 * 24 * 3600));
+
+    let receipt = world.email(&sent, "offer_accepted_receipt").await;
+    assert_eq!(mail.deliver(&receipt).await, Outcome::Sent);
+}
+
+/// Spec §7.8: an archived unit's offers are told only to who manages units.
+#[tokio::test]
+async fn a_user_email_of_an_archived_unit_goes_only_to_who_manages_units() {
+    let mail = Mail::new().await;
+    let world = &mail.world;
+    let applied = world.apply().await;
+    let approvers = [world.manager.id, world.owner.id];
+    let pending = world.pending(&applied, 0, &approvers).await;
+    let requests = approval_requests(world, &pending).await;
+    testing::create_business_unit(&world.app.pool, world.org, "Other").await;
+    let archive = format!("/v1/business-units/{}/archive", world.unit);
+    let archived = world.call(&world.owner.token, "POST", &archive, None).await;
+    assert_status(&archived, 200);
+
+    for request in requests {
+        assert_only_the_owner_is_told(&mail, &request).await;
+    }
+}
+
+#[tokio::test]
+async fn an_answer_in_an_archived_unit_is_told_only_to_who_manages_units() {
+    let mail = Mail::new().await;
+    let world = &mail.world;
+    let applied = world.apply().await;
+    let approvers = [world.manager.id, world.owner.id];
+    let pending = world.pending(&applied, 0, &approvers).await;
+    let approved = assert_status(&world.approve(&world.manager.token, &pending).await, 200);
+    let approved = assert_status(&world.approve(&world.owner.token, &approved).await, 200);
+    let response = world
+        .dispatch(&world.recruiter.token, &approved, "send")
+        .await;
+    let sent = assert_status(&response, 200);
+    let token = link_of(&sent, 1).token(&OfferLinkKey::new(LINK_KEY));
+    assert_status(&world.answer(&token, "decline", &refusal()).await, 200);
+    testing::create_business_unit(&world.app.pool, world.org, "Other").await;
+    let archive = format!("/v1/business-units/{}/archive", world.unit);
+    let archived = world.call(&world.owner.token, "POST", &archive, None).await;
+    assert_status(&archived, 200);
+
+    let id = text(&sent["id"]);
+    let rows = world
+        .scalar(&format!(
+            "SELECT string_agg(id::text, ',') FROM offer_emails
+             WHERE offer_id = '{id}' AND kind = 'offer_answered'"
+        ))
+        .await
+        .expect("answer emails");
+    for email in rows.split(',') {
+        assert_only_the_owner_is_told(&mail, email).await;
+    }
+    assert!(!mail.sender.sent().is_empty());
+}
+
+async fn assert_only_the_owner_is_told(mail: &Mail, email: &str) {
+    let world = &mail.world;
+    let to_owner = format!(
+        "SELECT (recipient->>'id' = '{}')::text FROM offer_emails WHERE id = '{email}'",
+        world.owner.id
+    );
+    if world.scalar(&to_owner).await.as_deref() == Some("true") {
+        assert_eq!(mail.deliver(email).await, Outcome::Sent);
+    } else {
+        assert_eq!(mail.deliver(email).await, Outcome::Skipped);
+        assert_eq!(
+            world.email_state(email).await,
+            "skipped:recipient_no_access"
+        );
+    }
 }
 
 /// The rows of the offer's approval requests, oldest first.

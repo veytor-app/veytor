@@ -711,6 +711,7 @@ impl AppState {
             digest_keys: self.digest_keys.clone(),
             lock_timeout: self.lock_timeout,
             monotonic: Arc::new(std::time::Instant::now),
+            clock: self.clock.clone(),
         })
     }
 
