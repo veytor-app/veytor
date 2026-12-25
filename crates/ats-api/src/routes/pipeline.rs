@@ -660,8 +660,17 @@ pub(crate) async fn application_body(
         masked_fields.push("distance".to_owned());
         None
     };
+    let source = repo::applications::source(tx, unit, application.as_uuid())
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    let resume_document_id =
+        resumes::application_documents(tx, &state.digest_keys, unit, &[application.as_uuid()])
+            .await?
+            .remove(&application.as_uuid());
     let fits = Fits::read(tx, state, unit, &[card.id]).await?;
     Ok(PipelineApplication {
+        source: decode(Value::String(source))?,
+        resume_document_id,
         automation_runs,
         card: {
             let warned = warned(tx, state, unit, [&card]).await?;

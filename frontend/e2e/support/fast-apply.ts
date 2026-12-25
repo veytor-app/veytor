@@ -225,6 +225,7 @@ export function fastApplyFixture({
               review_status: "accepted",
               sender_authentication: null,
               posted_by: null,
+              requested_job: null,
               created_at: at,
             },
           ],
