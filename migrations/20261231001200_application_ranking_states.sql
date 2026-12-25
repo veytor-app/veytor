@@ -55,20 +55,34 @@ CREATE TABLE application_ranking_states (
 CREATE INDEX application_ranking_states_candidate_idx
     ON application_ranking_states (organization_id, candidate_id, application_id);
 
--- The pending count and the preview read only this index.
-CREATE INDEX application_ranking_states_job_idx
-    ON application_ranking_states (organization_id, job_id, application_id)
-    INCLUDE (business_unit_id, candidate_id, application_created_at, grant_id, grant_expires_at,
-             grant_notice_version, document_id, parse_id, parse_status, parse_grant_id,
-             eval_parse_id, eval_grant_id, eval_settings_version, eval_criteria_digest,
-             eval_config_digest, overall_skill_sim, recent_skill_sim, seniority_fit, fit_raw,
-             score_halves, failed_inputs);
+-- A row is settled when its parse and evaluation are of the grant it holds, so only the job can
+-- make its score stale. The ranking statements repeat that condition as written here.
 
--- The stored order.
+-- The job's rows by application.
+CREATE INDEX application_ranking_states_job_idx
+    ON application_ranking_states (organization_id, job_id, application_id);
+
+-- The pending count, first way: the row's own facts leave it open.
+CREATE INDEX application_ranking_states_open_idx
+    ON application_ranking_states (organization_id, job_id, application_id)
+    INCLUDE (business_unit_id, grant_id, grant_expires_at, grant_notice_version, document_id,
+             parse_id, parse_status, parse_grant_id, eval_parse_id, failed_inputs)
+    WHERE grant_id IS NOT NULL AND document_id IS NOT NULL
+          AND parse_status IS DISTINCT FROM 'failed'
+          AND (parse_status = 'succeeded' AND parse_grant_id = grant_id
+               AND eval_parse_id = parse_id AND eval_grant_id = grant_id) IS NOT TRUE;
+
+-- The stored order of the settled rows. It also serves the preview and, around the job's current
+-- values, the pending count's second way.
 CREATE INDEX application_ranking_states_order_idx
-    ON application_ranking_states (organization_id, job_id, eval_settings_version, fit_raw DESC,
+    ON application_ranking_states (organization_id, job_id, eval_settings_version,
+                                   eval_criteria_digest, eval_config_digest, fit_raw DESC,
                                    application_created_at, application_id)
-    WHERE eval_settings_version IS NOT NULL;
+    INCLUDE (business_unit_id, grant_id, grant_expires_at, grant_notice_version, document_id,
+             parse_id, parse_status, parse_grant_id, eval_parse_id, eval_grant_id,
+             overall_skill_sim, recent_skill_sim, seniority_fit, score_halves, failed_inputs)
+    WHERE parse_status = 'succeeded' AND parse_grant_id = grant_id
+          AND eval_parse_id = parse_id AND eval_grant_id = grant_id;
 
 -- The not-scored page: each way a row is listed for its own facts, and the two ways a grant stops
 -- counting without a write.

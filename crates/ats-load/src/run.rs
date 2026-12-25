@@ -167,6 +167,12 @@ async fn measure_ranking(
     let mut elapsed = 0.0;
     let mut cpu = None;
     for spec in &match_ranking::OPERATIONS {
+        // The save makes every stored score stale, so the scored rows are compared before it.
+        if spec.name == "match_settings_save" {
+            failures.extend(
+                match_ranking::check_states(&pool, &keys, key.expose(), &dataset, true).await?,
+            );
+        }
         let mut phase = ApiProcess::start(settings, Duration::from_secs(300))?;
         let before = Snapshot::take(phase.pid());
         let started = Instant::now();
@@ -199,7 +205,8 @@ async fn measure_ranking(
         failures.extend(failed);
         failures.extend(tally.samples.iter().map(|s| format!("error sample: {s}")));
     }
-    failures.extend(match_ranking::check_states(&pool, &keys, key.expose(), &dataset).await?);
+    failures
+        .extend(match_ranking::check_states(&pool, &keys, key.expose(), &dataset, false).await?);
     Ok(Report {
         scenario: options.scenario.clone(),
         runner,

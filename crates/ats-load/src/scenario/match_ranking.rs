@@ -163,12 +163,14 @@ async fn seed_addresses(connection: &mut PgConnection, keys: &DigestKeys) -> Res
 }
 
 /// Compares every stored ranking state of both jobs with the full rule (ADR 0016 A11), and
-/// returns a failure for each job that differs.
+/// returns a failure for each job that differs. With `scores_expected`, a job with no scored row
+/// fails too: the comparison would say nothing about the rows the budgets are about.
 pub async fn check_states(
     pool: &PgPool,
     keys: &DigestKeys,
     api_key: &str,
     dataset: &Dataset,
+    scores_expected: bool,
 ) -> Result<Vec<String>, String> {
     let scope = api_keys::resolve(pool, api_key, jiff::Timestamp::now())
         .await
@@ -191,7 +193,7 @@ pub async fn check_states(
             .embedding_support(&mut tx, false)
             .await
             .map_err(|error| error.to_string())?;
-        let different = ranking::differences(
+        let compared = ranking::differences(
             &mut tx,
             keys,
             &support,
@@ -202,6 +204,10 @@ pub async fn check_states(
         .await
         .map_err(|error| error.to_string())?;
         tx.commit().await.map_err(|error| error.to_string())?;
+        if scores_expected && compared.scored == 0 {
+            failures.push(format!("job {job} has no scored row to compare"));
+        }
+        let different = compared.different;
         if !different.is_empty() {
             failures.push(format!(
                 "{} stored ranking states of job {job} differ from the full rule, the first {}",

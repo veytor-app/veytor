@@ -1,6 +1,8 @@
 //! The stored ranking state (ADR 0016 A11): after any change, the list, the reasons and the count
 //! equal the full current-evaluation rule.
 
+use ats_core::ai::EmbeddingSupport;
+use ats_core::fit::MatchWeights;
 use ats_core::fit::ranking::{self, RankingQuery, UnscoredReason};
 use ats_core::ids::JobId;
 use ats_core::privacy::erasure::{Erasure, Requester};
@@ -28,17 +30,37 @@ impl Fixture {
             .embedding_support(&mut tx, false)
             .await
             .expect("support");
+        drop(tx);
+        self.assert_equals_full_rule_under(&support, at, context)
+            .await;
+        self.assert_equals_full_rule_under(
+            &EmbeddingSupport::NotConfigured,
+            at,
+            &format!("{context}, provider not configured"),
+        )
+        .await;
+    }
+
+    async fn assert_equals_full_rule_under(
+        &self,
+        support: &EmbeddingSupport,
+        at: Timestamp,
+        context: &str,
+    ) {
+        let mut tx = testing::tenant_tx(&self.pool, self.org).await;
         let job = JobId::from_uuid(self.job);
-        let different =
-            ranking::differences(&mut tx, &self.jobs.keys, &support, self.unit, job, at)
-                .await
-                .expect("differences");
-        assert!(different.is_empty(), "stored rows differ {context}");
+        let compared = ranking::differences(&mut tx, &self.jobs.keys, support, self.unit, job, at)
+            .await
+            .expect("differences");
+        assert!(
+            compared.different.is_empty(),
+            "stored rows differ {context}"
+        );
 
         let full = read::standings(
             &mut tx,
             &self.jobs.keys,
-            &support,
+            support,
             self.unit,
             &[self.application],
             at,
@@ -55,7 +77,7 @@ impl Fixture {
         let listed = ranking::ranking(
             &mut tx,
             &self.jobs.keys,
-            &support,
+            support,
             self.unit,
             job,
             &query,
@@ -65,6 +87,27 @@ impl Fixture {
         .expect("ranking")
         .expect("the job")
         .expect("no preview");
+        let preview = RankingQuery {
+            weights: Some(MatchWeights {
+                overall_skill: 50,
+                recent_skill: 50,
+                seniority: 0,
+            }),
+            ..query
+        };
+        let previewed = ranking::ranking(
+            &mut tx,
+            &self.jobs.keys,
+            support,
+            self.unit,
+            job,
+            &preview,
+            at,
+        )
+        .await
+        .expect("ranking")
+        .expect("the job")
+        .expect("valid weights");
         let scored: Vec<Uuid> = listed.items.iter().map(|item| item.application).collect();
         let unscored: Vec<(Uuid, Reason)> = listed
             .not_scored
@@ -81,11 +124,89 @@ impl Fixture {
             None => (vec![], vec![(self.application, Reason::NoConsent)], 0),
         };
         assert_eq!(scored, want_scored, "items {context}");
+        let in_preview: Vec<Uuid> = previewed
+            .items
+            .iter()
+            .map(|item| item.application)
+            .collect();
+        assert_eq!(in_preview, want_scored, "preview items {context}");
+        assert_eq!(
+            previewed.pending_count, want_pending,
+            "preview pending_count {context}"
+        );
         assert_eq!(unscored, want_unscored, "not_scored {context}");
         assert_eq!(
             listed.pending_count, want_pending,
             "pending_count {context}"
         );
+    }
+
+    /// Changes a column of the state row by hand, and returns what the comparison reports and
+    /// how many applications the list ranks.
+    async fn damage(&self, set: &str) -> (Vec<Uuid>, usize) {
+        self.run(&format!(
+            "UPDATE application_ranking_states SET {set} WHERE application_id = '{}'",
+            self.application
+        ))
+        .await;
+        let mut tx = testing::tenant_tx(&self.pool, self.org).await;
+        let support = self
+            .jobs
+            .gateway
+            .embedding_support(&mut tx, false)
+            .await
+            .expect("support");
+        let job = JobId::from_uuid(self.job);
+        let compared =
+            ranking::differences(&mut tx, &self.jobs.keys, &support, self.unit, job, self.now)
+                .await
+                .expect("differences");
+        let query = RankingQuery {
+            weights: None,
+            stage: None,
+            cursor: None,
+            not_scored_cursor: None,
+            limit: 50,
+        };
+        let listed = ranking::ranking(
+            &mut tx,
+            &self.jobs.keys,
+            &support,
+            self.unit,
+            job,
+            &query,
+            self.now,
+        )
+        .await
+        .expect("ranking")
+        .expect("the job")
+        .expect("no preview");
+        (compared.different, listed.items.len())
+    }
+
+    /// A vector of the job's criterion in another space of the configured model.
+    async fn add_embedding_space(&self, dimensions: usize) {
+        let mut tx = testing::tenant_tx(&self.pool, self.org).await;
+        let EmbeddingSupport::Configured(configured) = self
+            .jobs
+            .gateway
+            .embedding_support(&mut tx, false)
+            .await
+            .expect("support")
+        else {
+            panic!("the fake provider embeds");
+        };
+        drop(tx);
+        let digest = configured.digest(dimensions);
+        let vector = format!("[{}]", vec!["1"; dimensions].join(","));
+        self.run(&format!(
+            "INSERT INTO job_criterion_embeddings (organization_id, business_unit_id, job_id,
+                 criterion_id, text_digest, provider, model, dimensions, config_digest, embedding)
+             SELECT organization_id, business_unit_id, job_id, criterion_id, text_digest,
+                 provider, model || '-{dimensions}', {dimensions}, '{digest}', '{vector}'
+             FROM job_criterion_embeddings LIMIT 1"
+        ))
+        .await;
     }
 
     async fn state(&self, columns: &str) -> String {
@@ -377,6 +498,62 @@ async fn an_expired_grant_stops_counting_as_scored_with_no_write() {
             .await,
         written
     );
+}
+
+#[tokio::test]
+async fn a_copied_value_that_differs_is_reported_and_a_wrong_score_is_not_listed() {
+    for (set, listed) in [
+        ("overall_skill_sim = (overall_skill_sim + 1) % 1001", 1),
+        ("recent_skill_sim = (recent_skill_sim + 1) % 1001", 1),
+        ("seniority_fit = 1", 1),
+        ("fit_raw = (fit_raw + 1) % 1001", 1),
+        (
+            "application_created_at = application_created_at + interval '1 second'",
+            1,
+        ),
+        ("score_halves = (score_halves + 1) % 11", 0),
+    ] {
+        let f = fixture().await;
+        f.ready(&["Rust"]).await;
+        f.evaluate().await;
+        assert_eq!(
+            f.damage(set).await,
+            (vec![f.application], listed),
+            "after {set}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn pending_and_scored_rows_follow_the_job_and_the_embedding_spaces() {
+    let f = fixture().await;
+    f.ready(&["Rust"]).await;
+    f.evaluate().await;
+    f.assert_stored_equals_full_rule(f.now, "scored").await;
+
+    f.add_embedding_space(3).await;
+    f.add_embedding_space(5).await;
+    f.assert_stored_equals_full_rule(f.now, "with three spaces")
+        .await;
+
+    // The last attempt failed on a row whose facts are complete.
+    f.run("UPDATE jobs SET match_settings_version = match_settings_version + 1")
+        .await;
+    f.assert_stored_equals_full_rule(f.now, "settings saved")
+        .await;
+    for _ in 0..3 {
+        f.fake.script_embed_failure(LlmError::ProviderUnavailable);
+    }
+    let _ = f.jobs.evaluate(f.input(f.application)).await;
+    f.assert_stored_equals_full_rule(f.now, "failed on a settled row")
+        .await;
+
+    f.run("DELETE FROM job_criterion_embeddings").await;
+    f.assert_stored_equals_full_rule(f.now, "with no space")
+        .await;
+    f.criteria(&[]).await;
+    f.assert_stored_equals_full_rule(f.now, "with no criteria")
+        .await;
 }
 
 #[tokio::test]

@@ -18,8 +18,9 @@ the API logs the same route for the four kinds of ranking read, so a mixed run c
 apart. Each phase restarts the API and reads its own log. `--operations` is shared equally among the
 eight operations. `match_settings_save` runs last, because every save that changes the settings makes
 the stored scores stale; its sessions alternate between two sets of weights. The `ranking_scored_*` operations read the second
-job. After the load, the run compares every stored ranking state of both jobs with the full rule
-(ADR 0016 A11) and fails on a difference.
+job. The run compares every stored ranking state of both jobs with the full rule (ADR 0016 A11) before
+the save phase, while the scores are current, and again after the load. It fails on a difference,
+and when the first comparison finds a job with no scored row.
 
 ## Run
 
