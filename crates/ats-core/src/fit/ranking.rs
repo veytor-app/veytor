@@ -664,7 +664,9 @@ async fn inputs(
         .await?;
 
     let (mut spaces, mut configuration) = (Vec::new(), String::new());
-    if let EmbeddingSupport::Configured(configured) = support {
+    if let EmbeddingSupport::Configured(configured) | EmbeddingSupport::Unusable(configured) =
+        support
+    {
         configuration = configured.digest(0);
         for row in sqlx::query(&tenant_sql(SPACES))
             .bind(organization.as_uuid())
@@ -692,7 +694,7 @@ async fn inputs(
         spaces,
         support: match support {
             EmbeddingSupport::Configured(_) => "configured",
-            EmbeddingSupport::NotConfigured => "not_configured",
+            EmbeddingSupport::NotConfigured | EmbeddingSupport::Unusable(_) => "not_configured",
             EmbeddingSupport::Unsupported => "unsupported",
         },
         no_criteria: facts.criteria.is_empty(),

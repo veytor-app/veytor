@@ -38,7 +38,7 @@ fn answer(items: &[Value]) -> String {
     json!({ "items": items }).to_string()
 }
 
-fn one_real_quote() -> String {
+pub(super) fn one_real_quote() -> String {
     answer(&[item(
         1,
         "skill_relevance",
@@ -49,7 +49,7 @@ fn one_real_quote() -> String {
 
 impl Fixture {
     /// A scored application whose parse holds [`RESUME`].
-    async fn scored(&self) -> (Uuid, Uuid, Uuid) {
+    pub(super) async fn scored(&self) -> (Uuid, Uuid, Uuid) {
         let ready = self.ready(&["Rust"]).await;
         self.text(ready.2, RESUME).await;
         self.evaluate().await;
@@ -64,7 +64,7 @@ impl Fixture {
         .await;
     }
 
-    async fn explain(&self) {
+    pub(super) async fn explain(&self) {
         self.jobs
             .explain(ExplainFitInput {
                 organization_id: self.org.as_uuid(),
@@ -113,11 +113,11 @@ impl Fixture {
         .expect("the explanation")
     }
 
-    async fn status(&self) -> Option<ExplanationStatus> {
+    pub(super) async fn status(&self) -> Option<ExplanationStatus> {
         self.read_explanation().await.map(|found| found.status)
     }
 
-    fn explain_requests(&self) -> usize {
+    pub(super) fn explain_requests(&self) -> usize {
         let requests = self.fake.requests();
         requests
             .iter()
@@ -304,7 +304,7 @@ async fn a_changed_description_is_explained_again_and_changed_settings_are_not()
 async fn a_failed_call_stores_nothing_and_leaves_one_record_without_content() {
     let scored_answer = json!({ "items": [], "score": 5 }).to_string();
     for step in [
-        FakeStep::Fail(LlmError::ProviderUnavailable),
+        FakeStep::Fail(LlmError::AuthenticationFailed),
         FakeStep::Respond(scored_answer),
     ] {
         let f = fixture().await;
@@ -318,7 +318,7 @@ async fn a_failed_call_stores_nothing_and_leaves_one_record_without_content() {
         for _ in 0..3 {
             f.fake.script(match &repeat {
                 Some(output) => FakeStep::Respond(output.clone()),
-                None => FakeStep::Fail(LlmError::ProviderUnavailable),
+                None => FakeStep::Fail(LlmError::AuthenticationFailed),
             });
         }
         f.explain().await;

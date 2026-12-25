@@ -20,6 +20,7 @@ use sha2::{Digest, Sha256};
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
+use super::claims;
 use super::read::{self, Evaluation, JobFacts, Subject};
 use super::score::{self, CriterionSimilarities, Evidence, Score, similarity_per_mille};
 use crate::ai::{
@@ -217,6 +218,11 @@ pub async fn request_evaluation(
     Ok(())
 }
 
+/// Gives an application fresh claims on both paid calls. Only a request by staff does this.
+pub async fn reset_claims(tx: &mut TenantTx, application: Uuid) -> Result<(), DbError> {
+    claims::clear(tx, application, None).await
+}
+
 /// What the scoring jobs need.
 #[derive(Clone)]
 pub struct FitJobs {
@@ -272,12 +278,14 @@ struct Scoring {
     ticket: ConsentTicket,
     skills: Vec<SkillInput>,
     reused: HashMap<u16, Held>,
+    /// The claim on the candidate call this run is about to make.
+    claim: Option<Uuid>,
 }
 
 /// How the run ended. `sent` lists the usage records of the requests that reached the provider.
 enum End {
     Vectors(Option<Box<CandidateEmbeddings>>),
-    Failed { sent: Vec<Uuid> },
+    Failed { sent: Vec<Uuid>, again: bool },
     Superseded { sent: Vec<Uuid> },
     ConsentChanged { sent: Vec<Uuid> },
 }
@@ -286,9 +294,9 @@ impl End {
     fn sent(&self) -> &[Uuid] {
         match self {
             Self::Vectors(embeddings) => embeddings.as_ref().map_or(&[], |e| &e.sent),
-            Self::Failed { sent } | Self::Superseded { sent } | Self::ConsentChanged { sent } => {
-                sent
-            }
+            Self::Failed { sent, .. }
+            | Self::Superseded { sent }
+            | Self::ConsentChanged { sent } => sent,
         }
     }
 
@@ -362,6 +370,20 @@ async fn subject(
             .await?
             .pop(),
     )
+}
+
+/// Whether the candidate call ended before any request left, so its claim is given back.
+/// Accounting that fails after the first request lists nothing, so it never does.
+fn sent_nothing(error: &CandidateCallError) -> bool {
+    match error {
+        CandidateCallError::Llm(_)
+        | CandidateCallError::TicketMismatch
+        | CandidateCallError::NoInputs => true,
+        CandidateCallError::AttemptRefused { sent, .. } => sent.is_empty(),
+        CandidateCallError::AuthorizationUnavailable { .. }
+        | CandidateCallError::AccountingUnavailable { .. }
+        | CandidateCallError::AfterDispatch { .. } => false,
+    }
 }
 
 /// The active `ai_scoring` grant under the candidate lock, or `None`.
@@ -463,7 +485,7 @@ impl FitJobs {
                 Err(_) => return Err(Retry),
             }
         };
-        let Some(scoring) = self.authorize(target, &plan).await? else {
+        let Some(scoring) = self.authorize(target, &plan, true).await? else {
             return Ok(());
         };
         let missing: Vec<_> = scoring
@@ -486,11 +508,16 @@ impl FitJobs {
                 parse: scoring.parse,
                 now: self.clock.now(),
             };
-            match self
+            let result = self
                 .gateway
                 .embed_for_candidate(&ctx, &scoring.ticket, missing, &check)
-                .await
+                .await;
+            if let (Err(error), Some(claim)) = (&result, scoring.claim)
+                && sent_nothing(error)
             {
+                self.give_back(target.organization, claim).await;
+            }
+            match result {
                 Ok(embeddings) => End::Vectors(Some(Box::new(embeddings))),
                 Err(CandidateCallError::AttemptRefused { reason, sent }) => match reason {
                     RefusalReason::Consent => End::ConsentChanged { sent },
@@ -500,9 +527,12 @@ impl FitJobs {
                 },
                 Err(
                     CandidateCallError::AuthorizationUnavailable { sent }
-                    | CandidateCallError::AccountingUnavailable { sent }
-                    | CandidateCallError::AfterDispatch { sent, .. },
-                ) => End::Failed { sent },
+                    | CandidateCallError::AccountingUnavailable { sent },
+                ) => End::Failed { sent, again: true },
+                Err(CandidateCallError::AfterDispatch { cause, sent }) => End::Failed {
+                    again: claims::may_ask_again(&cause),
+                    sent,
+                },
                 // Nothing was sent.
                 Err(CandidateCallError::Llm(
                     LlmError::NotConfigured | LlmError::Unsupported { .. },
@@ -519,6 +549,20 @@ impl FitJobs {
             request_id,
         };
         self.finish(&call, &end).await
+    }
+
+    /// Takes back the claim of a call that sent nothing. When this fails the claim stays, which
+    /// costs one of five calls and never one more.
+    async fn give_back(&self, organization: OrganizationId, claim: Uuid) {
+        let done: Result<(), DbError> = async {
+            let mut tx = self.begin(organization).await?;
+            claims::give_back(&mut tx, claim).await?;
+            tx.commit().await
+        }
+        .await;
+        if done.is_err() {
+            tracing::warn!("a claim on an AI call that sent nothing could not be given back");
+        }
     }
 
     /// `rescore_application_fit_job` (§6.8): the score of a stored evaluation under the settings
@@ -545,7 +589,7 @@ impl FitJobs {
         if !plan.missing.is_empty() {
             return self.hand_off(target, &plan.job).await;
         }
-        let Some(scoring) = self.authorize(target, &plan).await? else {
+        let Some(scoring) = self.authorize(target, &plan, false).await? else {
             return Ok(());
         };
         if scoring
@@ -698,7 +742,14 @@ impl FitJobs {
     }
 
     /// The guard, the scoring parse's skills and the ticket, under one transaction.
-    async fn authorize(&self, target: Target, plan: &Plan) -> Result<Option<Scoring>, Retry> {
+    /// With `calls`, a missing skill vector is claimed here, committed before the call; with no
+    /// claim left or still waiting, the run ends.
+    async fn authorize(
+        &self,
+        target: Target,
+        plan: &Plan,
+        calls: bool,
+    ) -> Result<Option<Scoring>, Retry> {
         let mut tx = self.begin(target.organization).await?;
         let now = self.clock.now();
         let Some(proof) = active_grant(&mut tx, target.unit, plan.candidate, now).await? else {
@@ -738,9 +789,31 @@ impl FitJobs {
                 reused.insert(index, held);
             }
         }
+        let missing = skills
+            .iter()
+            .any(|skill| !reused.contains_key(&skill_index(skill)));
+        let mut claim = None;
+        if calls && missing {
+            let support = EmbeddingSupport::Configured(plan.configuration.clone());
+            let inputs = read::inputs_digest(parse, grant, &plan.job, &support);
+            let mut input_hash = [0; 32];
+            hex::decode_to_slice(&inputs, &mut input_hash).map_err(|_| Retry)?;
+            let wanted = claims::Claimed {
+                unit: target.unit,
+                candidate: plan.candidate.as_uuid(),
+                application: target.application,
+                purpose: PURPOSE_FIT_EMBED,
+                input_hash,
+            };
+            claim = claims::take(&mut tx, &wanted, now).await?;
+            if claim.is_none() {
+                return Ok(None);
+            }
+        }
         let ticket = proof.ticket();
         tx.commit().await?;
         Ok(Some(Scoring {
+            claim,
             parse,
             ticket,
             skills,
@@ -791,6 +864,7 @@ impl FitJobs {
         .execute(tx.conn())
         .await?;
         repo::jobs::get_for_scoring(&mut tx, target.unit, JobId::from_uuid(plan.job_id)).await?;
+        claims::lock(&mut tx, target.application, PURPOSE_FIT_EMBED).await?;
         let support = self
             .gateway
             .embedding_support(&mut tx, true)
@@ -809,18 +883,18 @@ impl FitJobs {
                     .await?;
                 // Under a newer grant the purge parses the resume again; this asks too.
                 if proof.is_some() {
-                    self.enqueue(&mut tx, target).await?;
+                    self.ask_again(&mut tx, target).await?;
                 }
             }
             End::ConsentChanged { .. } => {
                 self.discard(&mut tx, call, end, Some(proof.as_ref()), now)
                     .await?;
-                self.enqueue(&mut tx, target).await?;
+                self.ask_again(&mut tx, target).await?;
             }
             End::Failed { .. } => self.discard(&mut tx, call, end, None, now).await?,
             End::Superseded { .. } => {
                 self.discard(&mut tx, call, end, None, now).await?;
-                self.enqueue(&mut tx, target).await?;
+                self.ask_again(&mut tx, target).await?;
             }
             End::Vectors(embeddings) => {
                 let proof = same_grant.expect("checked above");
@@ -837,24 +911,26 @@ impl FitJobs {
                 }
                 match stored {
                     Stored::Score => {
+                        claims::clear(&mut tx, target.application, Some(PURPOSE_FIT_EMBED)).await?;
                         request_explanation(&*self.queue, &mut tx, target.unit, target.application)
                             .await?;
                     }
                     Stored::Superseded => {
                         self.discard(&mut tx, call, end, None, now).await?;
-                        self.enqueue(&mut tx, target).await?;
+                        self.ask_again(&mut tx, target).await?;
                     }
                     // Outside the savepoint: the next run finds no vector of the old space and
                     // embeds everything in one, so it cannot end here again.
                     Stored::StaleCache(current) => {
                         drop_vectors(&mut tx, call, current.as_deref()).await?;
                         self.discard(&mut tx, call, end, None, now).await?;
-                        self.enqueue(&mut tx, target).await?;
+                        self.ask_again(&mut tx, target).await?;
                     }
                     // Asking again would pay again for a provider that does not settle.
                     Stored::Disagreement => {
                         let failed = End::Failed {
                             sent: end.sent().to_vec(),
+                            again: false,
                         };
                         self.discard(&mut tx, call, &failed, None, now).await?;
                     }
@@ -862,6 +938,12 @@ impl FitJobs {
             }
         }
         tx.commit().await
+    }
+
+    /// A run that asks for itself again does not wait for the spacing of its claims.
+    async fn ask_again(&self, tx: &mut TenantTx, target: &Target) -> Result<(), DbError> {
+        claims::no_wait(tx, target.application, PURPOSE_FIT_EMBED).await?;
+        self.enqueue(tx, target).await
     }
 
     async fn enqueue(&self, tx: &mut TenantTx, target: &Target) -> Result<(), DbError> {
@@ -903,9 +985,13 @@ impl FitJobs {
             }),
         };
         let event = match (end, consent) {
-            (End::Failed { .. }, None) => AuditEvent::AiFailedAfterCall {
+            (End::Failed { again, .. }, None) => AuditEvent::AiFailedAfterCall {
                 feature: FEATURE,
-                failure_code: "provider_error",
+                failure_code: if *again {
+                    claims::ASK_AGAIN_CODE
+                } else {
+                    "provider_error"
+                },
                 provider: None,
                 model: None,
                 call: dispatched,

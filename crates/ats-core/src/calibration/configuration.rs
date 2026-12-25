@@ -11,6 +11,7 @@ use uuid::Uuid;
 use super::recovery::live;
 use crate::ai::EmbeddingSupport;
 use crate::db::DbError;
+use crate::fit::claims;
 use crate::fit::job::{FitJobs, Retry, request_explanation};
 use crate::fit::read::{self, Standing};
 use crate::ids::{BusinessUnitId, OrganizationId};
@@ -187,6 +188,9 @@ pub async fn rescore_organization(
                     explanations -= 1;
                 }
             }
+            let facts = read::jobs(&mut tx, unit, &job_ids).await?;
+            // A claim that waits, or is spent, lets no run call: leave those out.
+            let closed = claims::closed_scores(&mut tx, &ids, now).await?;
             for subject in subjects {
                 let pending = matches!(
                     standings.get(&subject.application),
@@ -202,7 +206,13 @@ pub async fn rescore_organization(
                                     })
                                 }))
                     });
-                if !asks || subject.eligible().is_none() {
+                let Some((parse, grant)) = subject.eligible().filter(|_| asks) else {
+                    continue;
+                };
+                if facts.get(&subject.job).is_some_and(|job| {
+                    let inputs = read::inputs_digest(parse, grant, job, &support);
+                    closed.contains(&(subject.application, inputs))
+                }) {
                     continue;
                 }
                 let evaluation = EvaluateFitInput {

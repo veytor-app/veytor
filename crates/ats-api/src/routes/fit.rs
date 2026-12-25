@@ -8,7 +8,7 @@ use ats_core::auth::permissions::UnitPermission;
 use ats_core::country_packs::Purpose;
 use ats_core::extensions::pii::PiiField;
 use ats_core::fit::FitTier;
-use ats_core::fit::job::{has_resumes, request_evaluation, request_reevaluation};
+use ats_core::fit::job::{has_resumes, request_evaluation, request_reevaluation, reset_claims};
 use ats_core::fit::read::{self, Reason, Standing};
 use ats_core::ids::{BusinessUnitId, CandidateId, JobId};
 use ats_core::privacy::guard::{ConsentError, require_active_consent};
@@ -234,6 +234,7 @@ pub(crate) async fn evaluate_application_fit(
         }
         error @ ConsentError::ProofFromAnotherTransaction => ApiError::internal(error),
     })?;
+    reset_claims(&mut tx, application).await?;
     request_evaluation(queue, &mut tx, unit, application).await?;
     tx.commit().await?;
     Ok(StatusCode::ACCEPTED)

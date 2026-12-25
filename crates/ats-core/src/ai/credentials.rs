@@ -81,6 +81,9 @@ pub trait CredentialResolver: Send + Sync {
 #[derive(Debug, Clone)]
 pub enum EmbeddingSupport {
     Configured(EmbeddingConfiguration),
+    /// The stored configuration, whose key cannot be used: what was scored under it stays
+    /// current, and nothing new is asked for.
+    Unusable(EmbeddingConfiguration),
     /// A provider is configured, with no embedding model.
     Unsupported,
     NotConfigured,

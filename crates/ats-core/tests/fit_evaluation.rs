@@ -38,6 +38,9 @@ use sqlx::PgPool;
 use tokio::sync::Notify;
 use uuid::Uuid;
 
+#[path = "fit_evaluation/claims.rs"]
+mod claims;
+
 #[path = "fit_evaluation/explanation.rs"]
 mod explanation;
 
@@ -531,9 +534,7 @@ async fn a_failed_candidate_call_leaves_one_record_until_its_inputs_change() {
     let f = fixture().await;
     f.ready(&["Rust"]).await;
     f.fake.script_embed(EmbedStep::Answer);
-    f.fake.script_embed_failure(LlmError::ProviderUnavailable);
-    f.fake.script_embed_failure(LlmError::ProviderUnavailable);
-    f.fake.script_embed_failure(LlmError::ProviderUnavailable);
+    f.fake.script_embed_failure(LlmError::AuthenticationFailed);
     f.evaluate().await;
 
     assert_eq!(f.scores().await, 0);
@@ -588,7 +589,13 @@ async fn an_older_run_never_replaces_the_score_a_newer_one_committed() {
     let f = fixture().await;
     f.ready(&["Rust"]).await;
     // The older run is held at its candidate call; a second run of the same inputs commits.
-    f.evaluate_while(f.evaluate()).await;
+    f.evaluate_while(async {
+        // As if the wait between claims on these inputs were over.
+        f.run("UPDATE ai_fit_call_claims SET claimed_at = NULL")
+            .await;
+        f.evaluate().await;
+    })
+    .await;
     assert_eq!(f.scores().await, 1);
     let revision: i64 = f
         .sql("SELECT revision FROM application_fit_evaluations")
@@ -1297,7 +1304,8 @@ async fn a_retried_finalization_leaves_one_record() {
 
 fn locked_application(f: &Fixture) -> String {
     format!(
-        "SELECT 1 FROM applications WHERE id = '{}' FOR UPDATE",
+        // Blocks the finalization, and not the foreign key of a claim.
+        "SELECT 1 FROM applications WHERE id = '{}' FOR NO KEY UPDATE",
         f.application
     )
 }
@@ -1499,9 +1507,7 @@ mod ranking {
         let f = fixture().await;
         f.ready(&["Rust"]).await;
         f.fake.script_embed(EmbedStep::Answer);
-        for _ in 0..3 {
-            f.fake.script_embed_failure(LlmError::ProviderUnavailable);
-        }
+        f.fake.script_embed_failure(LlmError::AuthenticationFailed);
         f.evaluate().await;
         let failed = Standing::NotScored(Reason::EvaluationFailed);
         assert_eq!(f.standing().await, failed);

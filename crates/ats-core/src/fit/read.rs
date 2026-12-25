@@ -109,7 +109,14 @@ SELECT details ->> 'application_id' AS application_id, details ->> 'inputs' AS i
 FROM audit_logs
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2
   AND subject ->> 'kind' = 'candidate' AND subject ->> 'id' = ANY($3::uuid[]::text[])
-  AND action = 'ai.failed_after_call' AND details ->> 'application_id' = ANY($4::uuid[]::text[])";
+  AND action = 'ai.failed_after_call' AND details ->> 'application_id' = ANY($4::uuid[]::text[])
+  AND details ->> 'feature' = 'fit.score'
+  AND details ->> 'failure_code' IS DISTINCT FROM 'provider_unavailable'
+UNION ALL
+SELECT application_id::text, encode(input_hash, 'hex')
+FROM ai_fit_call_claims
+WHERE /*tenant*/organization_id = $1 AND application_id = ANY($4::uuid[])
+  AND purpose = 'fit.embed' AND calls >= 5";
 
 /// The resume an application is scored from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -182,7 +189,9 @@ impl Evaluation {
         job: &JobFacts,
         support: &EmbeddingSupport,
     ) -> bool {
-        let EmbeddingSupport::Configured(configuration) = support else {
+        let (EmbeddingSupport::Configured(configuration)
+        | EmbeddingSupport::Unusable(configuration)) = support
+        else {
             return false;
         };
         subject.eligible() == Some((self.resume_parse_id, self.consent_grant_id))
@@ -207,7 +216,9 @@ pub(crate) fn inputs_digest(
     hasher.update(grant.as_bytes());
     hasher.update(job.settings_version.to_be_bytes());
     hasher.update(job.criteria_digest);
-    if let EmbeddingSupport::Configured(configuration) = support {
+    if let EmbeddingSupport::Configured(configuration) | EmbeddingSupport::Unusable(configuration) =
+        support
+    {
         hasher.update(configuration.digest(0).as_bytes());
     }
     hasher
@@ -431,10 +442,12 @@ fn standing(
     match support {
         EmbeddingSupport::NotConfigured => Standing::NotScored(Reason::AiNotConfigured),
         EmbeddingSupport::Unsupported => Standing::NotScored(Reason::CapabilityUnsupported),
-        EmbeddingSupport::Configured(_) => {
+        EmbeddingSupport::Configured(_) | EmbeddingSupport::Unusable(_) => {
             let inputs = inputs_digest(parse, grant, job, support);
             if failed.contains(&(subject.application, inputs)) {
                 Standing::NotScored(Reason::EvaluationFailed)
+            } else if matches!(support, EmbeddingSupport::Unusable(_)) {
+                Standing::NotScored(Reason::AiNotConfigured)
             } else {
                 Standing::Pending(Reason::Stale)
             }
@@ -659,7 +672,11 @@ SELECT EXISTS (SELECT 1 FROM audit_logs
     WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2
       AND subject ->> 'kind' = 'candidate' AND subject ->> 'id' = $3::uuid::text
       AND action = 'ai.failed_after_call' AND details ->> 'application_id' = $4::uuid::text
-      AND details ->> 'inputs' = $5)";
+      AND details ->> 'inputs' = $5
+      AND details ->> 'failure_code' IS DISTINCT FROM 'provider_unavailable')
+    OR EXISTS (SELECT 1 FROM ai_fit_call_claims
+    WHERE /*tenant*/organization_id = $1 AND application_id = $4::uuid
+      AND purpose = 'fit.explain' AND input_hash = decode($5, 'hex') AND calls >= 5)";
 
 /// The applications of `$3`, each with the hash `$4` and the candidate `$5` at its place, that
 /// have no explanation a read would show and no recorded failure of that hash. The failures are
@@ -671,7 +688,8 @@ WITH failed AS MATERIALIZED (
     FROM audit_logs l
     WHERE /*tenant*/l.organization_id = $1 AND l.business_unit_id = $2
       AND l.subject ->> 'kind' = 'candidate' AND l.subject ->> 'id' = ANY($5::uuid[]::text[])
-      AND l.action = 'ai.failed_after_call')
+      AND l.action = 'ai.failed_after_call'
+      AND l.details ->> 'failure_code' IS DISTINCT FROM 'provider_unavailable')
 SELECT w.application_id
 FROM unnest($3::uuid[], $4::bytea[], $5::uuid[]) AS w(application_id, input_hash, candidate_id)
 WHERE NOT EXISTS (SELECT 1 FROM fit_explanations e
@@ -682,6 +700,10 @@ WHERE NOT EXISTS (SELECT 1 FROM fit_explanations e
                   'ai_scoring', e.consent_grant_id, to_timestamp($6::float8 / 1000000))))
   AND NOT EXISTS (SELECT 1 FROM failed f
     WHERE f.application_id = w.application_id::text AND f.inputs = encode(w.input_hash, 'hex'))
+  AND NOT EXISTS (SELECT 1 FROM ai_fit_call_claims k
+    WHERE /*tenant*/k.organization_id = $1 AND k.application_id = w.application_id
+      AND k.purpose = 'fit.explain' AND k.input_hash = w.input_hash
+      AND NOT veytor_fit_claim_open(k.calls, k.claimed_at, to_timestamp($6::float8 / 1000000)))
 ORDER BY w.application_id
 LIMIT $7";
 
@@ -822,6 +844,10 @@ pub async fn explanation(
         .bind(hex::encode(current.input_hash))
         .fetch_one(tx.conn())
         .await?;
+    // With a key that cannot be used nothing asks, so nothing is pending.
+    if !failed && matches!(support, EmbeddingSupport::Unusable(_)) {
+        return Ok(None);
+    }
     Ok(Some(Explanation::without_content(if failed {
         ExplanationStatus::Failed
     } else {
