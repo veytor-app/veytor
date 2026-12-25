@@ -357,9 +357,12 @@ pub const SCHEDULERS: u32 = 15;
 /// worker, and an advisory lock and a listener per scheduler.
 pub const IDLE_CONNECTIONS: u32 = JOB_WORKERS + 2 * SCHEDULERS;
 
-/// The connections the fit jobs hold while all their tasks run, two for each task.
-const FIT_CONNECTIONS: u32 =
-    2 * (2 * resume_jobs::EVALUATION_CONCURRENCY + resume_jobs::REEVALUATION_CONCURRENCY) as u32;
+/// The connections the fit jobs hold while all their tasks run, two for each task: the evaluation
+/// and the re-score of one application run at the evaluation concurrency, and the job
+/// re-evaluation, the job re-score, its recovery and the organization re-score at the
+/// re-evaluation concurrency.
+const FIT_CONNECTIONS: u32 = 2
+    * (2 * resume_jobs::EVALUATION_CONCURRENCY + 4 * resume_jobs::REEVALUATION_CONCURRENCY) as u32;
 
 /// The size of the workers' own pool: the idle connections, as many again as the API's default
 /// pool for the tasks that run, and those of the fit jobs, so they take none from the others.

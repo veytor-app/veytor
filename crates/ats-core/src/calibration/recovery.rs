@@ -154,7 +154,7 @@ async fn lock_run(tx: &mut TenantTx, input: &RescoreJobInput) -> Result<Option<R
     }))
 }
 
-/// Ends a run whose passes failed to settle. `$6` is `$7` failed passes, `$8` now.
+/// Ends a run whose passes failed to settle. `$6` is the number of failed passes, `$7` now.
 const GIVE_UP: &str = "\
 UPDATE job_rescore_runs SET unsettled_recovery_passes = $6, pending_recovery_revision = NULL,
   incomplete_at = to_timestamp($7::float8 / 1000000), incomplete_reason = 'settlement_failed'

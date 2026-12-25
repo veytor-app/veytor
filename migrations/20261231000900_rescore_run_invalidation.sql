@@ -5,11 +5,18 @@
 -- counter. A parse also reopens the candidate's other jobs: their next pass settles them again.
 -- The functions run as the invoker.
 
--- New evidence: the sweep settles the run again. Runs are locked in job order.
+-- New evidence: the sweep settles the run again. The jobs are locked before their runs, the order
+-- of a job transition: the changing transaction also takes `FOR KEY SHARE` on the jobs when it
+-- writes their pipeline events. Jobs and runs are locked in job order.
 CREATE FUNCTION public.veytor_invalidate_rescore_runs(organization uuid, job_ids uuid[])
     RETURNS void
     LANGUAGE sql SECURITY INVOKER SET search_path = pg_catalog, public
     AS $$
+SELECT 1 FROM public.jobs
+WHERE organization_id = organization AND id = ANY (job_ids)
+ORDER BY id
+FOR KEY SHARE;
+
 WITH stale AS (
     SELECT r.job_id, r.calibration_version, r.match_settings_version
     FROM public.job_rescore_runs r

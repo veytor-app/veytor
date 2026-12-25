@@ -43,7 +43,7 @@ These annotations preserve the existing lifetime inference. The crate is exclude
 
 ## Removal
 
-Migrate the privacy workers to an equivalent per-task ID first, and check that the release stops the heartbeat on every exit, pauses after errors, and ends on a closed pool. Delete this directory and the `[patch.crates-io]` entry when an Underway release lets the caller choose the SQLx TLS backend (for example, by not turning on a TLS feature itself). Check with `cargo tree -i webpki-roots --all-features`, which must find nothing.
+Migrate the privacy workers to an equivalent per-task ID first, and check that the release stops the heartbeat on every exit, pauses after errors, ends on a closed pool, and can enqueue without failing while a pending or running task holds the concurrency key (the use of `enqueue_if_absent`). Delete this directory and the `[patch.crates-io]` entry when an Underway release lets the caller choose the SQLx TLS backend (for example, by not turning on a TLS feature itself). Check with `cargo tree -i webpki-roots --all-features`, which must find nothing.
 
 ## Updating
 

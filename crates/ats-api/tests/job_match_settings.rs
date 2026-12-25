@@ -793,6 +793,57 @@ async fn new_evidence_and_the_job_status_reopen_a_settled_run() {
     assert_eq!(f.queue.take_evaluations().len(), 1);
 }
 
+/// A transition locks the job and then its run. A contact edit, which reopens the run, takes them
+/// in the same order, so neither is the victim of a deadlock.
+#[tokio::test]
+async fn a_contact_edit_and_a_job_transition_do_not_deadlock() {
+    let f = lost_children().await;
+    let candidate: Uuid = scalar(
+        &f.app.pool,
+        "SELECT candidate_id FROM applications ORDER BY id LIMIT 1",
+    )
+    .await;
+    let organization: Uuid = scalar(&f.app.pool, "SELECT organization_id FROM jobs").await;
+    let organization = OrganizationId::from_uuid(organization);
+    let mut transition = testing::tenant_tx(&f.app.pool, organization).await;
+    // As a transition does: the job first.
+    testing::execute_plain(&mut transition, "SELECT id FROM jobs FOR UPDATE").await;
+    let holder = testing::backend_pid(&mut transition).await;
+
+    let router = f.app.router.clone();
+    let owner = f.owner.clone();
+    let uri = format!("/v1/business-units/{}/candidates/{candidate}", f.unit);
+    let mut edit = tokio::spawn(async move {
+        let body = json!({ "phone": "+14155550143" });
+        call(&router, "PATCH", &uri, &owner, Some(body)).await
+    });
+    // The edit holds what it took before it waits for the job.
+    while !sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)))",
+    )
+    .bind(holder)
+    .fetch_one(&f.app.pool)
+    .await
+    .unwrap()
+    {
+        if edit.is_finished() {
+            let done = (&mut edit).await.unwrap();
+            panic!("the edit never waited: {} {}", done.status, done.text);
+        }
+        tokio::task::yield_now().await;
+    }
+    // Panics on a deadlock. The edit must hold no run lock here.
+    testing::execute_plain(
+        &mut transition,
+        "UPDATE jobs SET status = 'closed', closed_at = now()",
+    )
+    .await;
+    transition.commit().await.unwrap();
+
+    let edited = edit.await.unwrap();
+    assert_eq!(edited.status, 200, "{}", edited.text);
+}
+
 #[tokio::test]
 async fn a_pass_whose_evidence_changed_neither_settles_nor_charges_a_failure() {
     let f = lost_children().await;
