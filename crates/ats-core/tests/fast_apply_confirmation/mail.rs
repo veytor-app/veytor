@@ -2,7 +2,9 @@
 //! connections.
 
 use std::future::pending;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
+use ats_core::db::DbError;
 use ats_core::fast_apply::delivery::MAIL_ATTEMPTS;
 use ats_core::privacy::jobs::{
     EnqueueDueDeletions, delete_due_objects_job, enqueue_due_deletions_job,
@@ -127,4 +129,116 @@ async fn another_organization_drains_its_deletions_while_every_mail_attempt_is_s
     for attempt in stalled {
         attempt.abort();
     }
+}
+
+/// Accepts every email and counts them.
+struct Counting {
+    sends: AtomicUsize,
+}
+
+impl EmailSender for Counting {
+    fn send(&self, _: OutboundEmail) -> BoxFuture<'_, Result<SentEmail, EmailError>> {
+        Box::pin(async move {
+            self.sends.fetch_add(1, Ordering::SeqCst);
+            Ok(SentEmail {
+                message_id: "counted".to_owned(),
+            })
+        })
+    }
+}
+
+fn counting() -> Arc<Counting> {
+    Arc::new(Counting {
+        sends: AtomicUsize::new(0),
+    })
+}
+
+fn confirmation_mail(fixture: &Fixture, sender: Arc<Counting>) -> ConfirmationMail {
+    ConfirmationMail::new(
+        fixture.pool.clone(),
+        fixture.keys.clone(),
+        sender,
+        ORIGIN.to_owned(),
+        Arc::new(ManualClock::new(now()).holding_every_sleep()),
+        Duration::from_millis(500),
+        Duration::from_secs(10),
+    )
+}
+
+/// A queued email whose first attempt timed out on the submission's lock.
+async fn timed_out() -> (
+    Fixture,
+    ApplicationSubmissionId,
+    Arc<Counting>,
+    ConfirmationMail,
+) {
+    let fixture = fixture().await;
+    let submission = fixture.submit("New Person", 'a').await;
+    let sender = counting();
+    let mail = confirmation_mail(&fixture, sender.clone());
+    let (holder, _) = hold(&fixture, &lock_submission(submission)).await;
+    assert!(matches!(mail.drain().await, Err(DbError::LockTimeout)));
+    assert_eq!(sender.sends.load(Ordering::SeqCst), 0);
+    holder.rollback().await.unwrap();
+    (fixture, submission, sender, mail)
+}
+
+#[tokio::test]
+async fn an_email_whose_lock_timed_out_is_sent_once_by_the_next_drain() {
+    let (_fixture, _, sender, mail) = timed_out().await;
+
+    assert_eq!(mail.drain().await.unwrap(), 1);
+    assert_eq!(mail.drain().await.unwrap(), 0);
+
+    assert_eq!(sender.sends.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn nothing_is_sent_for_a_submission_removed_after_a_timed_out_attempt() {
+    let (fixture, submission, sender, mail) = timed_out().await;
+    // As every removal does, with the payload and the link removed first.
+    for (table, column) in [
+        ("confirmation_email_outbox", "application_submission_id"),
+        ("portal_links", "application_submission_id"),
+        ("application_submissions", "id"),
+    ] {
+        fixture
+            .run(&format!(
+                "DELETE FROM {table} WHERE {column} = '{}'",
+                submission.as_uuid()
+            ))
+            .await;
+    }
+
+    mail.drain().await.unwrap();
+
+    assert_eq!(sender.sends.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn a_failure_after_the_provider_call_sends_no_second_email() {
+    let fixture = fixture().await;
+    fixture.submit("New Person", 'a').await;
+    fixture
+        .run(
+            "CREATE FUNCTION refuse_retire() RETURNS trigger LANGUAGE plpgsql AS
+             $$ BEGIN RAISE EXCEPTION USING ERRCODE = 'lock_not_available'; END $$",
+        )
+        .await;
+    let sender = counting();
+    fixture
+        .run(
+            "CREATE TRIGGER refuse_retire BEFORE DELETE ON confirmation_email_outbox
+             FOR EACH ROW EXECUTE FUNCTION refuse_retire()",
+        )
+        .await;
+    let mail = confirmation_mail(&fixture, sender.clone());
+
+    assert!(matches!(mail.drain().await, Err(DbError::LockTimeout)));
+    fixture
+        .run("DROP TRIGGER refuse_retire ON confirmation_email_outbox")
+        .await;
+    assert_eq!(mail.drain().await.unwrap(), 0);
+
+    assert_eq!(sender.sends.load(Ordering::SeqCst), 1);
 }

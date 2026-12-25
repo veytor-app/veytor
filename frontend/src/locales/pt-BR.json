@@ -3136,7 +3136,7 @@
       "linkConsumedTitle": "Este link já foi usado",
       "linkConsumedDescription": "O link foi usado, mas não conseguimos concluir o seu acesso. Ele não funciona de novo. Peça um novo abaixo.",
       "signedOut": "Você saiu do portal de privacidade.",
-      "sessionEnded": "Sua sessão no portal de privacidade terminou. Peça um novo link para continuar. Nada foi alterado.",
+      "sessionEnded": "Sua sessão no portal de privacidade terminou. Peça um novo link para continuar.",
       "sessionChanged": "Sua sessão no portal de privacidade mudou. Sua ação não alterou nada. Carregue a visão geral atual antes de tomar uma nova decisão.",
       "refreshOverview": "Carregar visão geral atual",
       "organizationMismatch": "Este link é de outra organização. Solicite abaixo um novo link de acesso para este portal."
@@ -3292,7 +3292,14 @@
       "empty": "Nenhuma avaliação de IA dos seus dados foi registrada.",
       "purpose": "Finalidade",
       "occurredAt": "Quando",
-      "model": "Recurso, provedor e modelo"
+      "model": "Recurso, provedor e modelo",
+      "older": {
+        "load": "Carregar avaliações mais antigas",
+        "loading": "Carregando avaliações mais antigas…",
+        "failed": "Não foi possível carregar as avaliações mais antigas. Tente de novo.",
+        "loaded_one": "{{count}} avaliação mais antiga carregada.",
+        "loaded_other": "{{count}} avaliações mais antigas carregadas."
+      }
     },
     "requests": {
       "confirmExport": "Confirmar e baixar",
