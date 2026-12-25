@@ -15,6 +15,7 @@ import {
   type MatchSettings,
   type MatchWeights,
   matchSettingsKey,
+  matchSettingsScope,
   normalizeMatchWeights,
   RECENCY_WINDOW,
   saveMatchSettings,
@@ -23,6 +24,8 @@ import {
 import { WEIGHT_KEYS } from "@/lib/matching-fit";
 import { assertOnline, isNotSent } from "@/lib/not-sent";
 import { pipelineKey } from "@/lib/pipeline/api";
+
+import { CandidateVisibilitySetting } from "./candidate-visibility-setting";
 
 const NO_LEVEL = "none";
 
@@ -58,6 +61,7 @@ export function MatchSettingsPanel({
   const save = useMutation({
     // Offline, a save fails and says so, instead of waiting and being sent later.
     networkMode: "always",
+    scope: matchSettingsScope(job),
     mutationFn: (body: MatchSettings) => {
       assertOnline();
       return saveMatchSettings(unit, job, body);
@@ -226,6 +230,12 @@ export function MatchSettingsPanel({
           </Button>
         </div>
       ) : null}
+      <CandidateVisibilitySetting
+        unit={unit}
+        job={job}
+        visible={stored.candidate_explanation_visible}
+        canManage={canManage}
+      />
       <details className="border-t pt-3 text-sm" data-testid="match-score-help">
         <summary className="cursor-pointer font-medium" data-testid="match-score-help-toggle">
           {t("jobs.matching.help.title")}

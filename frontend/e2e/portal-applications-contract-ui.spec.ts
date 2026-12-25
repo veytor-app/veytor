@@ -87,6 +87,7 @@ type Options = {
   signedInWith?: "email_link" | "phone_code";
   list?: () => Schema["PortalApplicationList"] | null;
   scoring?: Schema["PortalConsentState"];
+  requests?: Schema["PortalPrivacyRequest"][];
 };
 
 /** Every `/v1` call is answered here; a `null` list answers `500`. */
@@ -94,7 +95,7 @@ async function openPortal(
   page: Page,
   baseURL: string | undefined,
   appLocale: AppLocale,
-  { signedInWith = "email_link", list = () => complete, scoring }: Options = {},
+  { signedInWith = "email_link", list = () => complete, scoring, requests = [] }: Options = {},
 ) {
   const record = { organizationSlug: slug, organizationName: "Northstar", businessUnitName: "Engineering" };
   await page.context().addCookies([
@@ -112,7 +113,7 @@ async function openPortal(
   await page.route(
     ({ pathname }) => pathname === "/v1/portal/me",
     (route) => {
-      const me = overview(appLocale, signedInWith);
+      const me = { ...overview(appLocale, signedInWith), requests };
       return route.fulfill({ json: scoring ? { ...me, consents: { ...me.consents, ai_scoring: scoring } } : me });
     },
   );
@@ -311,5 +312,47 @@ for (const [name, replyLost, readFails] of [
     ).toBeVisible();
     await expect(evaluation).toHaveCount(0);
     await expect(page.getByTestId(`privacy-application-review-${ids.scored}`)).toHaveCount(0);
+  });
+}
+
+for (const replyLost of [false, true]) {
+  const name = replyLost ? "whose reply is lost" : "that is scheduled";
+  scenario(`removes the evaluation after an erasure ${name}`, async ({ page, baseURL, appLocale }) => {
+    let erasing = false;
+    const hidden: Schema["PortalApplicationList"] = { ...complete, items: [{ ...scored, evaluation: null }, plain] };
+    await openPortal(page, baseURL, appLocale, {
+      list: () => (erasing ? hidden : complete),
+      requests: [
+        {
+          id: ids.request,
+          kind: "erasure",
+          status: "awaiting_identity_check",
+          received_via: "letter",
+          created_at: at,
+          due_at: at,
+        },
+      ],
+    });
+    await page.route(
+      ({ pathname }) => pathname === `/v1/portal/requests/${ids.request}/confirm`,
+      (route) => {
+        erasing = true;
+        const receipt: Schema["ErasureBody"] = {
+          request_id: ids.request,
+          status: "scheduled",
+          execute_after: "2028-01-01T09:00:00Z",
+          notice: "Fixture notice.",
+        };
+        return replyLost ? route.abort() : route.fulfill({ json: receipt });
+      },
+    );
+    const evaluation = page.getByTestId(`privacy-application-evaluation-${ids.scored}`);
+    await expect(evaluation).toBeVisible();
+
+    await page.getByTestId(`privacy-confirm-${ids.request}`).click();
+    await page.getByTestId("privacy-confirm-erase").click();
+
+    await expect(page.getByTestId(`privacy-application-${ids.scored}`)).toBeVisible();
+    await expect(evaluation).toHaveCount(0);
   });
 }

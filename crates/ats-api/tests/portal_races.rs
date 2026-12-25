@@ -67,17 +67,22 @@ async fn change_email(app: &AuthApp, org: &Org, id: CandidateId, email: &str) {
     assert_eq!(changed.status, 200, "{}", changed.text);
 }
 
-/// A router on the app's database, with its link work capacity and the given wait for it.
-fn router_with_link_work(app: &AuthApp, wait: Duration) -> (axum::Router, Arc<Semaphore>) {
-    let mut state = AppState::new(app.pool.clone(), testing::digest_keys())
+/// The state of an API on `pool` that shares the app's clock, email sender and background work.
+fn state_on(app: &AuthApp, pool: sqlx::PgPool) -> AppState {
+    let mut state = AppState::new(pool, testing::digest_keys())
         .with_clock(app.clock.clone())
         .with_auth(AuthConfig {
             public_origin: Some(common::ORIGIN.to_owned()),
             ..AuthConfig::default()
-        })
-        .with_link_work_wait(wait);
+        });
     state.email = app.email.clone();
     state.background = app.background.clone();
+    state
+}
+
+/// A router on the app's database, with its link work capacity and the given wait for it.
+fn router_with_link_work(app: &AuthApp, wait: Duration) -> (axum::Router, Arc<Semaphore>) {
+    let state = state_on(app, app.pool.clone()).with_link_work_wait(wait);
     let capacity = state.link_work_admission();
     (router(state, LayerConfig::default()), capacity)
 }
@@ -560,7 +565,10 @@ async fn link_requests_for_a_locked_candidate_do_not_change_other_public_answers
     let mut settings = app.test_db.settings();
     settings.max_connections = 4;
     let pool = ats_core::db::connect(&settings).await.unwrap();
-    let router = app.router_on(&pool);
+    // A public wait shorter than the 1 s that link work waits for the candidate lock: a public
+    // request that needed a permit of that work is refused, not served once the work gives up.
+    let state = state_on(&app, pool).with_portal_wait(Duration::from_millis(50));
+    let router = router(state, LayerConfig::default());
     let unlocked = public_answers(&router).await;
     app.background.idle().await;
 

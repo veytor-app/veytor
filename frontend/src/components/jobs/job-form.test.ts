@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { Job } from "@/lib/jobs/api";
 
-import { characterCount, jobFormSchema, jobFormValues, openingsBody, updateJobBody } from "./job-form";
+import { characterCount, jobBody, jobFormSchema, jobFormValues, openingsBody, updateJobBody } from "./job-form";
 
 const OPENING_ID = "8d0c3f5e-3c8a-4f36-9f7c-5a1d2b3c4d5e";
 const CRITERION_ID = "0b6f0f8e-1f2a-4c3d-8e9f-a0b1c2d3e4f5";
@@ -39,9 +39,9 @@ describe("job form conversion", () => {
     const previous = job({ department: "Design" });
     const values = jobFormValues(previous, "BRL");
     expect(values.department).toBe("Design");
-    expect(updateJobBody(values, previous)).not.toHaveProperty("department");
-    expect(updateJobBody({ ...values, department: " Engineering " }, previous).department).toBe("Engineering");
-    expect(updateJobBody({ ...values, department: "" }, previous).department).toBeNull();
+    expect(updateJobBody(values, values)).not.toHaveProperty("department");
+    expect(updateJobBody({ ...values, department: " Engineering " }, values).department).toBe("Engineering");
+    expect(updateJobBody({ ...values, department: "" }, values).department).toBeNull();
     expect(jobFormSchema.safeParse({ ...values, department: "a".repeat(81) }).success).toBe(false);
   });
 
@@ -58,10 +58,10 @@ describe("job form conversion", () => {
 
   it("sends the currency only with a salary, as exact minor units", () => {
     const values = jobFormValues(job(), "BRL");
-    const withoutSalary = updateJobBody({ ...values, currency: "USD" });
+    const withoutSalary = jobBody({ ...values, currency: "USD" });
     expect(withoutSalary).not.toHaveProperty("currency");
     expect(withoutSalary).toMatchObject({ salary_min_cents: null, salary_max_cents: null, salary_period: null });
-    const withSalary = updateJobBody({ ...values, salary_min: "0.29", salary_max: "1.15", salary_period: "hour" });
+    const withSalary = jobBody({ ...values, salary_min: "0.29", salary_max: "1.15", salary_period: "hour" });
     expect(withSalary).toMatchObject({ currency: "BRL", salary_min_cents: 29, salary_max_cents: 115 });
   });
 
@@ -74,7 +74,7 @@ describe("job form conversion", () => {
         { id: null, name: "Gone", description: "", criterion_key: "removed" },
       ],
     };
-    const body = updateJobBody(values);
+    const body = jobBody(values);
     expect(body.requirements_json?.criteria).toEqual([
       { id: CRITERION_ID, name: "SQL", description: "", weight: 100, must_have: true },
     ]);
@@ -84,13 +84,42 @@ describe("job form conversion", () => {
   it("sends the openings only when they changed", () => {
     const current = job();
     const values = jobFormValues(current, "BRL");
-    expect(openingsBody(values, current)).toBeNull();
+    expect(openingsBody(values, values)).toBeNull();
     expect(
       openingsBody(
         { ...values, openings: [...values.openings, { id: null, target_start_date: "2027-01-04" }] },
-        current,
+        values,
       ),
     ).toEqual([{ id: OPENING_ID, target_start_date: null }, { target_start_date: "2027-01-04" }]);
+  });
+});
+
+describe("job edits", () => {
+  const baseline = jobFormValues(job({ contract_type: "clt" }), "BRL");
+
+  it("sends nothing for an untouched form, and one member for one change", () => {
+    expect(updateJobBody(baseline, baseline)).toEqual({});
+    expect(updateJobBody({ ...baseline, title: "Analyst" }, baseline)).toEqual({ title: "Analyst" });
+  });
+
+  it("sends the members that belong together", () => {
+    const paid = { ...baseline, salary_min: "10", salary_max: "20", salary_period: "hour" as const };
+    expect(updateJobBody({ ...paid, salary_max: "30" }, paid)).toEqual({
+      currency: "BRL",
+      salary_min_cents: 1000,
+      salary_max_cents: 3000,
+      salary_period: "hour",
+    });
+    expect(updateJobBody({ ...baseline, location_country_code: "US", contract_type: "clt" }, baseline)).toEqual({
+      location_country_code: "US",
+      location_subdivision_code: null,
+      contract_type: "clt",
+    });
+    const criteria = [{ key: CRITERION_ID, name: "SQL", description: "", weight: "100", must_have: false }];
+    expect(Object.keys(updateJobBody({ ...baseline, criteria }, baseline))).toEqual([
+      "requirements_json",
+      "scorecard_template",
+    ]);
   });
 });
 
