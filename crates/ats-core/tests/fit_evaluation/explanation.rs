@@ -13,6 +13,9 @@ use ats_core::tenancy::TenantTx;
 
 use super::*;
 
+#[path = "explanation_sweep.rs"]
+mod sweep;
+
 const RESUME: &str = "Led the Rust services team.\n\
     Built billing   pipelines in Postgres.\n\
     Enjoys long walks on the beach.";
@@ -783,11 +786,6 @@ async fn criteria_saved_while_the_call_is_prepared_wait_for_it() {
     let mut f = fixture().await;
     let configuration = f.switchable();
     f.scored().await;
-    f.run(&format!(
-        "UPDATE jobs SET status = 'draft' WHERE id = '{}'",
-        f.job
-    ))
-    .await;
     // The read of the call's preparation, then the check before the request.
     let gate = || (Arc::new(Notify::new()), Arc::new(Notify::new()));
     let ((reached, resume), (checking, send)) = (gate(), gate());
@@ -830,6 +828,32 @@ async fn criteria_saved_while_the_call_is_prepared_wait_for_it() {
     let ((), waited) = tokio::join!(f.explain(), meanwhile);
     assert!(waited, "the save did not wait for the job lock");
     // The hash of the call was of the criteria it was made from, so the check refuses it.
+    assert_eq!(f.explain_requests(), 0);
+    assert_eq!(f.count("fit_explanations").await, 0);
+}
+
+#[tokio::test]
+async fn a_job_that_closes_before_the_request_is_not_explained() {
+    let mut f = fixture().await;
+    let configuration = f.switchable();
+    f.scored().await;
+    let (checking, send) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    let ready = Arc::new(Notify::new());
+    ready.notify_one();
+    // The read of the call's preparation passes, and the check before the request waits.
+    configuration.holds.lock().unwrap().extend([
+        (Arc::new(Notify::new()), ready),
+        (checking.clone(), send.clone()),
+    ]);
+    tokio::join!(f.explain(), async {
+        checking.notified().await;
+        f.run(&format!(
+            "UPDATE jobs SET status = 'closed', closed_at = now() WHERE id = '{}'",
+            f.job
+        ))
+        .await;
+        send.notify_one();
+    });
     assert_eq!(f.explain_requests(), 0);
     assert_eq!(f.count("fit_explanations").await, 0);
 }
