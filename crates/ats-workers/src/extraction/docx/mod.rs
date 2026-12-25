@@ -407,16 +407,20 @@ impl Stack<'_> {
         // Where a moved run lies among the shapes of its pages is not known.
         let around = || {
             self.shapes.iter().filter(|shape| {
-                piece.moved
+                piece.raise != 0.0
                     && (self.is_on(shape, piece.page)
                         || piece
                             .part
                             .is_some_and(|part| self.pages[part].has(shape.page)))
             })
         };
-        // A shape in front only leaves a cover uncertain. One that may lie under the run may
-        // give it a contrast that its line does not have.
-        let displaced = around().next().is_some();
+        // A shape in front that does not hold all the run can reach leaves a cover uncertain.
+        // One that may lie under the run may give it a contrast that its line does not have.
+        let displaced = around().any(|shape| {
+            shape.level > piece.level
+                && shape.area.overlaps(piece.reach())
+                && !shape.area.contains(piece.reach())
+        });
         let unread = piece.unread
             || around().any(|shape| shape.level < piece.level || self.is_beside(shape, piece));
         if piece.part.is_some() {
@@ -435,13 +439,12 @@ impl Stack<'_> {
                     shape.level.0 == BODY_LAYERS + 2
                         && !shape.unread
                         && shape.alpha >= COVERS
-                        && shape.area.contains(piece.line)
+                        && shape.area.contains(piece.reach())
                 })
                 .map(|shape| shape.page)
                 .collect();
             let every_page = piece.part.is_some_and(|part| !self.parts[part].more_pages);
-            if !displaced && every_page && pages.is_some_and(|pages| covered.len() == pages.count())
-            {
+            if every_page && pages.is_some_and(|pages| covered.len() == pages.count()) {
                 return (false, Vec::new());
             }
             // Whether the header or the footer lies in front of the other is not certain.
@@ -450,7 +453,7 @@ impl Stack<'_> {
                     && shape.level > piece.level
                     && shape.area.overlaps(piece.line)
             });
-            if (crossed || over().next().is_some()) && self.may_show(piece, displaced, unread) {
+            if (crossed || over().next().is_some()) && self.may_show(piece, unread) {
                 let mut limits = vec![HiddenTextLimit::UnplacedLine];
                 if displaced {
                     limits.push(HiddenTextLimit::UnreadConstruct);
@@ -460,9 +463,7 @@ impl Stack<'_> {
         }
         let meeting: Vec<&Shape> = self.meeting(piece).collect();
         let background = self.background(piece, under(piece, &meeting));
-        // A displaced run may be out from under what covers its line.
-        let veils = if displaced { Vec::new() } else { meeting };
-        let shown = shows(piece, veils, background, unread);
+        let shown = shows(piece, meeting, background, unread);
         // The other part's shape is no reason to remove the line where it may be missing.
         let elsewhere = piece.part.is_some_and(|own| {
             self.meeting(piece).any(|shape| {
@@ -472,7 +473,7 @@ impl Stack<'_> {
                     })
             })
         });
-        if !shown && elsewhere && self.may_show(piece, displaced, unread) {
+        if !shown && elsewhere && self.may_show(piece, unread) {
             let mut limits = vec![HiddenTextLimit::UnplacedLine];
             if displaced {
                 limits.push(HiddenTextLimit::UnreadConstruct);
@@ -492,8 +493,8 @@ impl Stack<'_> {
 
     /// Whether a reader may see a header or footer line: with the shapes of the other placed
     /// part, or without them, since on which pages and in which order the two meet is not
-    /// certain. No shape is taken to cover a displaced run.
-    fn may_show(&self, piece: &Piece, displaced: bool, unread: bool) -> bool {
+    /// certain.
+    fn may_show(&self, piece: &Piece, unread: bool) -> bool {
         if piece.hidden {
             return false;
         }
@@ -514,8 +515,7 @@ impl Stack<'_> {
             .into_iter()
             .any(|under| {
                 let background = self.background(piece, under);
-                let veils = if displaced { Vec::new() } else { alone.clone() };
-                shows(piece, veils, background, unread)
+                shows(piece, alone.clone(), background, unread)
             })
     }
 
@@ -625,7 +625,7 @@ fn shows(piece: &Piece, meeting: Vec<&Shape>, background: Backing, unread: bool)
     let mut veils: Vec<&Shape> = meeting
         .into_iter()
         .filter(|shape| {
-            !shape.unread && shape.level > piece.level && shape.area.contains(piece.line)
+            !shape.unread && shape.level > piece.level && shape.area.contains(piece.reach())
         })
         .collect();
     if veils.iter().any(|shape| shape.alpha >= COVERS) {
@@ -667,6 +667,29 @@ fn shows(piece: &Piece, meeting: Vec<&Shape>, background: Backing, unread: bool)
             && veil(stop.color.over(background, stop.alpha)).contrast(veil(background))
                 >= MIN_CONTRAST_RATIO
     })
+}
+
+/// The distance of a `w:position`, in twips: half-points, or a number with a unit. A value
+/// that is neither moves nothing.
+fn raise_in_twips(position: &str) -> f64 {
+    const UNITS: [(&str, f64); 6] = [
+        ("pt", 20.0),
+        ("pc", 240.0),
+        ("pi", 240.0),
+        ("in", 1440.0),
+        ("cm", 1440.0 / 2.54),
+        ("mm", 1440.0 / 25.4),
+    ];
+    let (number, twips) = UNITS
+        .iter()
+        .find_map(|(unit, twips)| Some((position.strip_suffix(unit)?, *twips)))
+        .unwrap_or((position, 10.0));
+    number
+        .parse::<f64>()
+        .ok()
+        .map(|number| number * twips)
+        .filter(|raise| raise.is_finite())
+        .unwrap_or_default()
 }
 
 fn page_background(root: Node<'_, '_>, theme: &Theme) -> Option<Rgb> {
@@ -878,8 +901,8 @@ struct RunProperties {
     fonts: [Option<Font>; 4],
     /// Whether `w:hint` gives the characters of two slots to the East Asian one.
     east_asian_hint: Option<bool>,
-    /// `w:position` raises or lowers the run.
-    moved: Option<bool>,
+    /// How far `w:position` raises the run, in twips.
+    raise: Option<f64>,
     /// `w:spacing`, in twips.
     spacing: Option<f64>,
 }
@@ -943,7 +966,7 @@ impl RunProperties {
             east_asian_hint: child(properties, "rFonts")
                 .and_then(|fonts| value(fonts, "hint"))
                 .map(|hint| hint == "eastAsia"),
-            moved: of("position").map(|position| position.parse() != Ok(0.0_f64)),
+            raise: of("position").map(raise_in_twips),
             fonts: SLOTS.map(|(slot, theme_slot)| {
                 let fonts = child(properties, "rFonts")?;
                 if let Some(name) = value(fonts, theme_slot) {
@@ -982,7 +1005,7 @@ impl RunProperties {
                 fonts
             },
             east_asian_hint: over.east_asian_hint.or(self.east_asian_hint),
-            moved: over.moved.or(self.moved),
+            raise: over.raise.or(self.raise),
             spacing: over.spacing.or(self.spacing),
         }
     }
@@ -1767,7 +1790,7 @@ impl Reader<'_> {
             .or(open.paragraph.shade);
         let paint = effective.paint();
         let unread = effective.unread;
-        let moved = effective.moved == Some(true);
+        let raise = effective.raise.unwrap_or_default();
         let (level, boxed, fill) = (flow.level, flow.boxed, flow.fill);
         let piece = |hidden: bool| {
             let paint = paint.clone();
@@ -1777,7 +1800,7 @@ impl Reader<'_> {
                 boxed,
                 hidden,
                 unread,
-                moved,
+                raise,
                 paint: paint.clone(),
                 shade,
                 fill,

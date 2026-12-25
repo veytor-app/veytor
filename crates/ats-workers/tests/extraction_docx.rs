@@ -1904,6 +1904,58 @@ fn a_run_moved_out_from_under_a_shape_in_front_is_kept_with_a_limit() {
     }
 }
 
+/// A shift hides nothing from a reader only while the cover still holds all the run can reach.
+#[test]
+fn a_cover_with_room_for_the_shift_still_hides_a_moved_run() {
+    let cover = paragraph(&anchored(
+        0,
+        (-5000, -5000),
+        (40_000, 40_000),
+        &rectangle("FFFFFF", 100_000),
+    ));
+    for position in ["1", "-1", "96", "-96", "6pt", "unread"] {
+        let moved = run(&format!(r#"<w:position w:val="{position}"/>"#), "Secret");
+        // The control line lies on no page of the cover.
+        let apart = paragraph(r#"<w:r><w:br w:type="page"/></w:r>"#) + &line("Seen");
+        let body = paragraph(&moved) + &cover + &apart;
+        let extraction = read_parts(&body, &[]);
+        assert_eq!(extraction.source_text.trim(), "Seen", "{position}");
+        assert_eq!(extraction.hidden_text, "Secret", "{position}");
+
+        // The cover of each part leaves the middle of the page, where the body is, clear.
+        for (kind, top) in [("header", -3000), ("footer", 12_000)] {
+            let cover = paragraph(&anchored(
+                0,
+                (0, top),
+                (12_240, 6000),
+                &rectangle("FFFFFF", 100_000),
+            ));
+            let body = cover
+                + &"<w:p/>".repeat(20)
+                + &line("Body")
+                + &section(&reference(kind, "default", "p"));
+            let part = Part("p", kind, "part1.xml", paragraph(&moved));
+            let extraction = read_parts(&body, &[part]);
+            assert_eq!(extraction.source_text.trim(), "Body", "{kind} {position}");
+            assert_eq!(extraction.hidden_text, "Secret", "{kind} {position}");
+        }
+    }
+}
+
+/// A measure with a unit is a distance like a number of half-points.
+#[test]
+fn a_shift_given_with_a_unit_moves_a_run_out_from_under_a_shape() {
+    for position in ["24pt", "-24pt", "0.34in", "-8.5mm"] {
+        let moved = format!(r#"<w:position w:val="{position}"/>"#);
+        let body = paragraph(&run(&moved, "Secret"))
+            + &line("Seen")
+            + &paragraph(&band(0, 260, &rectangle("101010", 100_000)));
+        let extraction = read_parts(&body, &[]);
+        assert_eq!(extraction.source_text, "Secret\nSeen", "{position}");
+        assert!(limited(&extraction, HiddenTextLimit::UnreadConstruct));
+    }
+}
+
 #[test]
 fn a_shape_in_front_elsewhere_does_not_show_a_moved_white_run() {
     let raised = r#"<w:color w:val="FFFFFF"/><w:position w:val="24"/>"#;
