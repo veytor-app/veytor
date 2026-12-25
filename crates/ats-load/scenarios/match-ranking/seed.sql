@@ -66,6 +66,17 @@ SELECT i, CASE WHEN i < 120000 THEN 'job' ELSE 'scored-job' END AS job,
        timestamptz '2026-01-01 00:00:00+00' + i * interval '1 second' AS at
 FROM generate_series(0, 239999) AS i;
 
+-- The ranking state triggers plan their refresh with no statistics while one transaction fills the
+-- tables, which takes hours at this size. They are off for the bulk inserts, and one refresh after
+-- ANALYZE writes every row, as the migration's backfill does. The run then compares the rows with
+-- the full rule.
+ALTER TABLE applications DISABLE TRIGGER applications_ranking_insert;
+ALTER TABLE privacy_consents DISABLE TRIGGER privacy_consents_ranking_insert;
+ALTER TABLE candidate_documents DISABLE TRIGGER candidate_documents_ranking_insert;
+ALTER TABLE application_submissions DISABLE TRIGGER application_submissions_ranking_insert;
+ALTER TABLE resume_parses DISABLE TRIGGER resume_parses_ranking_insert;
+ALTER TABLE application_fit_evaluations DISABLE TRIGGER application_fit_evaluations_ranking_insert;
+
 INSERT INTO candidates (id, organization_id, business_unit_id, full_name, email, created_by,
                         last_activity_at, retention_until, created_at)
 SELECT candidate, md5('ats-load:org')::uuid, md5('ats-load:unit')::uuid, 'Candidate ' || i,
@@ -134,6 +145,22 @@ FROM (
            ((((i * 7919) % 1001 + ((i::bigint * 104729) % 1001)::int) / 2) * 20 + 1000) / 2000 AS halves
     FROM ats_load_rows r WHERE r.scored
 ) AS scored;
+
+ALTER TABLE applications ENABLE TRIGGER applications_ranking_insert;
+ALTER TABLE privacy_consents ENABLE TRIGGER privacy_consents_ranking_insert;
+ALTER TABLE candidate_documents ENABLE TRIGGER candidate_documents_ranking_insert;
+ALTER TABLE application_submissions ENABLE TRIGGER application_submissions_ranking_insert;
+ALTER TABLE resume_parses ENABLE TRIGGER resume_parses_ranking_insert;
+ALTER TABLE application_fit_evaluations ENABLE TRIGGER application_fit_evaluations_ranking_insert;
+ANALYZE candidates;
+ANALYZE applications;
+ANALYZE privacy_consents;
+ANALYZE candidate_documents;
+ANALYZE application_submissions;
+ANALYZE resume_parses;
+ANALYZE application_fit_evaluations;
+SELECT public.veytor_refresh_ranking_states(md5('ats-load:org')::uuid, array_agg(id))
+FROM candidates WHERE organization_id = md5('ats-load:org')::uuid;
 
 DROP TABLE ats_load_rows;
 DROP TABLE ats_load_addresses;
