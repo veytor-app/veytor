@@ -2274,21 +2274,21 @@ short transactions, never while the lock is held (ADR 0007). Three rules follow 
 One API process opens three connection pools with the same `DATABASE_URL`:
 
 - the API's own, of `VEYTOR_DB_MAX_CONNECTIONS` (default 10);
-- the job workers', of 67;
+- the job workers', of 70;
 - one connection that polls for the live pipeline boards.
 
-The workers' pool keeps up to 51 connections while idle: one notification listener for each job
-worker (up to 27 workers), and an advisory lock and a listener for each scheduler of a scheduled
-job (up to 12 schedulers). The other 16 serve the jobs that run, and 6 of them are sized for the
+The workers' pool keeps up to 54 connections while idle: one notification listener for each job
+worker (up to 28 workers), and an advisory lock and a listener for each scheduler of a scheduled
+job (up to 13 schedulers). The other 16 serve the jobs that run, and 6 of them are sized for the
 match score jobs. The workers have their own pool, so they never take a connection that the API's
 requests need, and its size does not follow `VEYTOR_DB_MAX_CONNECTIONS`.
 
-One API process therefore opens up to `VEYTOR_DB_MAX_CONNECTIONS` + 68 connections: 78 with the
+One API process therefore opens up to `VEYTOR_DB_MAX_CONNECTIONS` + 71 connections: 81 with the
 default. Size the server's `max_connections` for that per API process, counting the old and the
 new processes together during a rolling deploy, plus your other clients (the owner role that
 migrates, backups, monitoring), plus the connections the server reserves
 (`superuser_reserved_connections`, 3 by default, and `reserved_connections`). For example, two
-API processes with the default pool, deployed one at a time, need 3 × 78 = 234 connections, plus
+API processes with the default pool, deployed one at a time, need 3 × 81 = 243 connections, plus
 the other clients, plus 3. That is more than PostgreSQL's usual `max_connections` of 100. A
 process whose pools can open more than the server gives an ordinary role logs one warning when it
 starts, with both numbers; it counts only itself.
@@ -2368,3 +2368,27 @@ idempotency key for every attempt, so providers that honor it can suppress dupli
 SMTP recipients may receive duplicates. Erasure skips pending and claimed runs. An email
 that has already been handed to a provider cannot be recalled, and the audit trail records
 both successful sends and potentially incomplete delivery during erasure.
+
+## Rebuilding the ranking state
+
+`application_ranking_states` holds, per application, the facts the ranked list of a job reads
+(ADR 0016 A11). Database triggers keep it, and it holds only copies of data stored elsewhere.
+Compute it again after a data-only restore (which loads rows with triggers off or in any order),
+after an identity digest key is retired, or when a comparison finds a difference.
+
+Run this as the database owner, in one transaction:
+
+```sql
+BEGIN;
+SET LOCAL talvoro.system_access = 'on';
+-- Every address is checked again by the worker. Until then it counts as a previous address.
+UPDATE candidate_documents SET under_previous_address = NULL
+WHERE under_previous_address IS NOT NULL AND channel IN ('fast_apply', 'inbound_email');
+SELECT veytor_refresh_ranking_states(organization_id, array_agg(DISTINCT candidate_id))
+FROM applications
+GROUP BY organization_id;
+COMMIT;
+```
+
+The worker task `matching.record_addresses` then fills the addresses, 500 candidates a minute.
+Scores from Fast Apply and inbound email resumes are listed again as it reaches them.

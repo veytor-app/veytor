@@ -852,6 +852,8 @@ impl FitJobs {
             },
         )
         .await?;
+        // No trigger reads the audit trail, and a failed call changes what the ranking says.
+        super::ranking::refresh(tx, call.plan.candidate.as_uuid()).await?;
         Ok(())
     }
 

@@ -1,17 +1,22 @@
 //! The match ranking scenario (resume matching spec §6.8): the ranked list, its preview and the
-//! save of the match settings on a job of 120,000 applications.
+//! save of the match settings on two jobs of 120,000 applications.
 //!
 //! The scenario and its choices are in `scenarios/match-ranking/README.md`.
 
 use std::time::Duration;
 
-use ats_core::ai::ProviderKind;
+use ats_core::ai::{CredentialResolver, EnvCredentialResolver, ProviderKind};
+use ats_core::auth::api_keys;
+use ats_core::candidates::identity::{DigestKeys, ProofKind};
+use ats_core::fit::ranking;
 use ats_core::fit::score::criteria_digest;
+use ats_core::ids::{BusinessUnitId, JobId, OrganizationId};
 use ats_core::jobs::Criterion;
 use ats_core::talent::embedding_config_digest;
+use ats_core::tenancy::TenantTx;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use sqlx::PgConnection;
+use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use crate::report::{OperationSpec, Tally};
@@ -19,7 +24,9 @@ use crate::report::{OperationSpec, Tally};
 pub const NAME: &str = "match-ranking";
 pub const SEED_SQL: &str = include_str!("../../scenarios/match-ranking/seed.sql");
 pub const BUDGETS_JSON: &str = include_str!("../../scenarios/match-ranking/budgets.json");
-pub const DEFAULT_OPERATIONS: u64 = 2_500;
+pub const DEFAULT_OPERATIONS: u64 = 4_000;
+/// The rows the seed numbers, over both jobs.
+const ROWS: i32 = 240_000;
 
 /// The provider the API is started with.
 pub const API_ENV: [(&str, &str); 4] = [
@@ -36,7 +43,7 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 const CURSOR_EVERY: i64 = 2_000;
 
 /// In the order they run.
-pub const OPERATIONS: [OperationSpec; 5] = [
+pub const OPERATIONS: [OperationSpec; 8] = [
     OperationSpec {
         name: "ranking_first_page",
         method: "GET",
@@ -58,6 +65,21 @@ pub const OPERATIONS: [OperationSpec; 5] = [
         route: RANKING,
     },
     OperationSpec {
+        name: "ranking_scored_first_page",
+        method: "GET",
+        route: RANKING,
+    },
+    OperationSpec {
+        name: "ranking_scored_next_page",
+        method: "GET",
+        route: RANKING,
+    },
+    OperationSpec {
+        name: "ranking_scored_preview",
+        method: "GET",
+        route: RANKING,
+    },
+    OperationSpec {
         name: "match_settings_save",
         method: "PUT",
         route: SETTINGS,
@@ -69,12 +91,15 @@ pub const OPERATIONS: [OperationSpec; 5] = [
 pub struct Dataset {
     pub unit: Uuid,
     pub job: Uuid,
+    /// The job where every application is scored.
+    pub scored_job: Uuid,
     cursors: Vec<String>,
+    scored_cursors: Vec<String>,
     not_scored_cursors: Vec<Uuid>,
 }
 
 /// Seeds the dataset and vacuums it.
-pub async fn seed(connection: &mut PgConnection) -> Result<(), String> {
+pub async fn seed(connection: &mut PgConnection, keys: &DigestKeys) -> Result<(), String> {
     let criteria = [Criterion {
         id: Uuid::from_u128(1),
         name: "Rust".to_owned(),
@@ -94,6 +119,7 @@ pub async fn seed(connection: &mut PgConnection) -> Result<(), String> {
         .execute(&mut *connection)
         .await
         .map_err(|error| error.to_string())?;
+    seed_addresses(connection, keys).await?;
     sqlx::raw_sql(&sql)
         .execute(&mut *connection)
         .await
@@ -105,6 +131,94 @@ pub async fn seed(connection: &mut PgConnection) -> Result<(), String> {
     Ok(())
 }
 
+/// The digest of each row's email under the run's key, which SQL cannot compute. The API checks
+/// it for every Fast Apply and inbound email resume of a page.
+async fn seed_addresses(connection: &mut PgConnection, keys: &DigestKeys) -> Result<(), String> {
+    let organization: Uuid = sqlx::query_scalar("SELECT md5('ats-load:org')::uuid")
+        .fetch_one(&mut *connection)
+        .await
+        .map_err(|error| error.to_string())?;
+    let organization = OrganizationId::from_uuid(organization);
+    let numbers: Vec<i32> = (0..ROWS).collect();
+    let digests: Vec<Vec<u8>> = numbers
+        .iter()
+        .map(|i| {
+            let email = format!("candidate-{i}@volume.example.test");
+            keys.proof_key_digest(organization, ProofKind::Email, &email)
+                .as_bytes()
+                .to_vec()
+        })
+        .collect();
+    sqlx::query("CREATE TEMPORARY TABLE ats_load_addresses (i int PRIMARY KEY, digest bytea)")
+        .execute(&mut *connection)
+        .await
+        .map_err(|error| error.to_string())?;
+    sqlx::query("INSERT INTO ats_load_addresses SELECT * FROM unnest($1::int[], $2::bytea[])")
+        .bind(numbers)
+        .bind(digests)
+        .execute(&mut *connection)
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+/// Compares every stored ranking state of both jobs with the full rule (ADR 0016 A11), and
+/// returns a failure for each job that differs. With `scores_expected`, a job with no scored row
+/// fails too: the comparison would say nothing about the rows the budgets are about.
+pub async fn check_states(
+    pool: &PgPool,
+    keys: &DigestKeys,
+    api_key: &str,
+    dataset: &Dataset,
+    scores_expected: bool,
+) -> Result<Vec<String>, String> {
+    let scope = api_keys::resolve(pool, api_key, jiff::Timestamp::now())
+        .await
+        .map_err(|error| error.to_string())?
+        .ok_or("the run's API key is refused")?
+        .scope;
+    let resolver = EnvCredentialResolver::from_lookup(|name| {
+        API_ENV
+            .iter()
+            .find(|(variable, _)| *variable == name)
+            .map(|(_, value)| (*value).to_owned())
+    })
+    .map_err(|error| error.to_string())?;
+    let mut failures = Vec::new();
+    for job in [dataset.job, dataset.scored_job] {
+        let mut tx = TenantTx::begin(pool, &scope)
+            .await
+            .map_err(|error| error.to_string())?;
+        let support = resolver
+            .embedding_support(&mut tx, false)
+            .await
+            .map_err(|error| error.to_string())?;
+        let compared = ranking::differences(
+            &mut tx,
+            keys,
+            &support,
+            BusinessUnitId::from_uuid(dataset.unit),
+            JobId::from_uuid(job),
+            jiff::Timestamp::now(),
+        )
+        .await
+        .map_err(|error| error.to_string())?;
+        tx.commit().await.map_err(|error| error.to_string())?;
+        if scores_expected && compared.scored == 0 {
+            failures.push(format!("job {job} has no scored row to compare"));
+        }
+        let different = compared.different;
+        if !different.is_empty() {
+            failures.push(format!(
+                "{} stored ranking states of job {job} differ from the full rule, the first {}",
+                different.len(),
+                different[0]
+            ));
+        }
+    }
+    Ok(failures)
+}
+
 impl Dataset {
     pub async fn load(connection: &mut PgConnection) -> Result<Self, String> {
         let (unit, job): (Uuid, Uuid) = sqlx::query_as(
@@ -113,20 +227,13 @@ impl Dataset {
         .fetch_one(&mut *connection)
         .await
         .map_err(|error| error.to_string())?;
-        let rows: Vec<(i32, i64, Uuid)> = sqlx::query_as(
-            "SELECT fit_raw, micros, application_id FROM (
-                 SELECT fit_raw, application_id,
-                        (extract(epoch FROM application_created_at) * 1000000)::bigint AS micros,
-                        row_number() OVER (ORDER BY fit_raw DESC, application_created_at,
-                                                    application_id) AS position
-                 FROM application_fit_evaluations WHERE job_id = $1
-             ) numbered WHERE position % $2 = 0",
-        )
-        .bind(job)
-        .bind(CURSOR_EVERY)
-        .fetch_all(&mut *connection)
-        .await
-        .map_err(|error| error.to_string())?;
+        let scored_job: Uuid =
+            sqlx::query_scalar("SELECT id FROM jobs WHERE title = 'Volume scored job'")
+                .fetch_one(&mut *connection)
+                .await
+                .map_err(|error| error.to_string())?;
+        let cursors = page_cursors(connection, job).await?;
+        let scored_cursors = page_cursors(connection, scored_job).await?;
         let not_scored_cursors: Vec<Uuid> = sqlx::query_scalar(
             "SELECT id FROM (
                  SELECT id, row_number() OVER (ORDER BY id) AS position
@@ -138,16 +245,15 @@ impl Dataset {
         .fetch_all(&mut *connection)
         .await
         .map_err(|error| error.to_string())?;
-        if rows.is_empty() || not_scored_cursors.is_empty() {
+        if cursors.is_empty() || scored_cursors.is_empty() || not_scored_cursors.is_empty() {
             return Err("the seed holds no rows to page over".to_owned());
         }
         Ok(Self {
             unit,
             job,
-            cursors: rows
-                .into_iter()
-                .map(|(fit, micros, application)| cursor(fit, micros, application))
-                .collect(),
+            scored_job,
+            cursors,
+            scored_cursors,
             not_scored_cursors,
         })
     }
@@ -155,11 +261,17 @@ impl Dataset {
     /// The request of the `number`th run of `operation`: the URL below the API's root, and a body
     /// for the save.
     fn request(&self, operation: &str, number: usize) -> (String, Option<String>) {
-        let job = format!("/v1/business-units/{}/jobs/{}", self.unit, self.job);
+        let (operation, job, cursors) = match operation.strip_prefix("ranking_scored_") {
+            Some("first_page") => ("ranking_first_page", self.scored_job, &self.scored_cursors),
+            Some("next_page") => ("ranking_next_page", self.scored_job, &self.scored_cursors),
+            Some(_) => ("ranking_preview", self.scored_job, &self.scored_cursors),
+            None => (operation, self.job, &self.cursors),
+        };
+        let job = format!("/v1/business-units/{}/jobs/{job}", self.unit);
         let ranking = format!("{job}/ranking?limit=50");
         match operation {
             "ranking_next_page" => {
-                let cursor = &self.cursors[number % self.cursors.len()];
+                let cursor = &cursors[number % cursors.len()];
                 (format!("{ranking}&cursor={cursor}"), None)
             }
             "ranking_preview" => {
@@ -180,6 +292,28 @@ impl Dataset {
             _ => (ranking, None),
         }
     }
+}
+
+/// A cursor after every [`CURSOR_EVERY`] scored rows of the job.
+async fn page_cursors(connection: &mut PgConnection, job: Uuid) -> Result<Vec<String>, String> {
+    let rows: Vec<(i32, i64, Uuid)> = sqlx::query_as(
+        "SELECT fit_raw, micros, application_id FROM (
+             SELECT fit_raw, application_id,
+                    (extract(epoch FROM application_created_at) * 1000000)::bigint AS micros,
+                    row_number() OVER (ORDER BY fit_raw DESC, application_created_at,
+                                                application_id) AS position
+             FROM application_fit_evaluations WHERE job_id = $1
+         ) numbered WHERE position % $2 = 0",
+    )
+    .bind(job)
+    .bind(CURSOR_EVERY)
+    .fetch_all(&mut *connection)
+    .await
+    .map_err(|error| error.to_string())?;
+    Ok(rows
+        .into_iter()
+        .map(|(fit, micros, application)| cursor(fit, micros, application))
+        .collect())
 }
 
 /// The cursor a later page reads after: base64url of the score, the `created_at` in microseconds
@@ -276,6 +410,9 @@ mod tests {
         assert_eq!(budgets.p95_ms["ranking_next_page"], 100);
         assert_eq!(budgets.p95_ms["ranking_preview"], 400);
         assert_eq!(budgets.p95_ms["ranking_not_scored_page"], 100);
+        assert_eq!(budgets.p95_ms["ranking_scored_first_page"], 150);
+        assert_eq!(budgets.p95_ms["ranking_scored_next_page"], 100);
+        assert_eq!(budgets.p95_ms["ranking_scored_preview"], 400);
         assert_eq!(budgets.p95_ms["match_settings_save"], 150);
         assert_eq!(budgets.p95_ms.len(), OPERATIONS.len());
     }
