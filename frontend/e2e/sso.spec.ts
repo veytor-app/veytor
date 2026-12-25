@@ -83,6 +83,23 @@ async function saveConfiguration(app: AppDriver, { enabled = true } = {}): Promi
   }
 }
 
+/** The colleague: a second owner session that reads and replaces the configuration. */
+async function colleagueConfiguration(app: AppDriver) {
+  const colleague = await OwnerApi.signIn(app.monitor.appOrigin, app.account);
+  return {
+    read: () => colleague.read<Record<string, unknown>>("/v1/sso/oidc"),
+    save: (change: Record<string, unknown>) =>
+      colleague.write("put", "/v1/sso/oidc", {
+        issuer: identityProviderOrigin(),
+        client_id: SSO_CLIENT.id,
+        allowed_email_domains: [domainOf(app)],
+        enabled: true,
+        ...change,
+      }),
+    dispose: () => colleague.dispose(),
+  };
+}
+
 /** An owner of the SSO organization, with the configuration for the test provider and a recruiter. */
 async function arrange(app: AppDriver): Promise<CreatedUser> {
   await saveConfiguration(app);
@@ -116,6 +133,36 @@ async function expectSsoResult(app: AppDriver, result: (typeof SSO_ERRORS)[numbe
   await expect(page.getByTestId("sso-result")).toHaveText(app.t(`auth.signIn.sso.results.${result}`));
   await expect.poll(() => new URL(page.url()).searchParams.has("sso_error")).toBe(false);
   expect(new URL(page.url()).pathname).toBe("/auth/sign-in");
+}
+
+/** A read of the configuration that the page starts by itself, as after a minute in the background. */
+async function backgroundRead(page: Page, url: string): Promise<void> {
+  await page.clock.fastForward("01:00");
+  const read = page.waitForResponse((response) => response.url() === url);
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  await read;
+}
+
+/**
+ * Lets the server take the next `PUT` to `url` and store it, then drops the answer. With `offline`,
+ * the connection is gone from then on, so the page cannot read what is stored.
+ */
+async function loseNextAnswer(app: AppDriver, url: string, { offline = false } = {}): Promise<void> {
+  let lost = false;
+  app.monitor.expectFailedRequest(url);
+  await app.page.route(url, async (route) => {
+    if (lost || route.request().method() !== "PUT") {
+      await route.fallback();
+      return;
+    }
+    lost = true;
+    const response = await route.fetch();
+    expect(response.ok(), "the server stored the write").toBe(true);
+    if (offline) {
+      await app.page.context().setOffline(true);
+    }
+    await route.abort();
+  });
 }
 
 const enterpriseTest = appTest.extend({
@@ -238,6 +285,7 @@ enterpriseTest.describe("Single sign-on (Enterprise)", () => {
           client_secret: secret,
           allowed_email_domains: [domainOf(app)],
           enabled: true,
+          expected_version: null,
         });
         await expect(page.getByTestId("sso-outcome")).toHaveText(app.t("settings.sso.status.saved"));
         await expect(page.getByTestId("sso-secret-status")).toHaveText(app.t("settings.sso.status.secretSet"));
@@ -506,6 +554,134 @@ enterpriseTest.describe("Single sign-on (Enterprise)", () => {
       await expectSsoResult(app, "no_account");
       await app.expectGlobalCriteria("auth.signIn.title");
       await screenshot(page, `sso-result-${testInfo.project.name}.png`, (name) => testInfo.outputPath(name));
+    },
+  );
+
+  enterpriseTest(
+    "an out-of-date save is refused and keeps only what the person changed",
+    async ({ app, page }, testInfo) => {
+      await saveConfiguration(app);
+      const url = api(app, "v1/sso/oidc");
+      const colleague = await colleagueConfiguration(app);
+      const notice = page.getByTestId("sso-save-notice");
+      const save = async () => {
+        const answer = page.waitForResponse((r) => r.url() === url && r.request().method() === "PUT");
+        await page.getByTestId("sso-save").click();
+        return answer;
+      };
+      try {
+        const started = (await colleague.read()).version;
+        await page.clock.install();
+        await app.open("/settings/sso");
+        await expect(page.getByTestId("field-client-id")).toHaveValue(SSO_CLIENT.id);
+
+        // The person replaces only the secret; the colleague pauses SSO and adds a domain.
+        const typed = `e2e-secret-${randomUUID()}`;
+        await page.getByTestId("field-client-secret").fill(typed);
+        await colleague.save({ allowed_email_domains: [domainOf(app), "theirs.example.com"], enabled: false });
+        await backgroundRead(page, url);
+        app.monitor.expectErrorResponse({ url, status: 409 });
+        const refused = await save();
+        expect(refused.status()).toBe(409);
+        expect(refused.request().postDataJSON()).toMatchObject({ expected_version: started });
+        await expect(notice).toHaveText(app.t("settings.sso.notice.changed"));
+        await expect(page.getByTestId("sso-domain-theirs.example.com")).toBeVisible();
+        await expect(page.getByTestId("field-enabled")).not.toBeChecked();
+        await expect(page.getByTestId("field-client-secret")).toHaveValue(typed);
+        await screenshot(page, `sso-changed-${testInfo.project.name}.png`, (name) => testInfo.outputPath(name));
+        expect((await save()).status()).toBe(200);
+        expect(await colleague.read()).toMatchObject({
+          enabled: false,
+          allowed_email_domains: expect.arrayContaining(["theirs.example.com"]),
+        });
+
+        // A typed secret never follows a configuration that moved to another client.
+        await page.getByTestId("field-client-secret").fill(typed);
+        await colleague.save({ client_id: "another-client", client_secret: "another-secret" });
+        app.monitor.expectErrorResponse({ url, status: 409 });
+        expect((await save()).status()).toBe(409);
+        await expect(notice).toContainText(app.t("settings.sso.notice.secretCleared"));
+        await expect(page.getByTestId("field-client-secret")).toHaveValue("");
+        await expect(page.getByTestId("field-client-id")).toHaveValue("another-client");
+      } finally {
+        await colleague.dispose();
+      }
+    },
+  );
+
+  enterpriseTest(
+    "after a background read, a save over a changed client is still sent and refused as out of date",
+    async ({ app, page }) => {
+      await saveConfiguration(app);
+      const url = api(app, "v1/sso/oidc");
+      const colleague = await colleagueConfiguration(app);
+      try {
+        const started = (await colleague.read()).version;
+        await page.clock.install();
+        await app.open("/settings/sso");
+        await expect(page.getByTestId("field-client-id")).toHaveValue(SSO_CLIENT.id);
+        await page.getByTestId("field-enabled").click();
+        await colleague.save({ client_id: "another-client", client_secret: "another-secret" });
+        await backgroundRead(page, url);
+
+        // The edit still is for the client it started from, so no secret is asked for.
+        await expect(page.getByTestId("field-client-secret")).toHaveAttribute("data-secret-required", "false");
+        await expect(page.getByTestId("sso-identity-notice")).toHaveCount(0);
+        app.monitor.expectErrorResponse({ url, status: 409 });
+        const answer = page.waitForResponse((r) => r.url() === url && r.request().method() === "PUT");
+        await page.getByTestId("sso-save").click();
+        const refused = await answer;
+        expect(refused.status()).toBe(409);
+        expect(refused.request().postDataJSON()).toMatchObject({ expected_version: started });
+        await expect(page.getByTestId("sso-save-notice")).toHaveText(app.t("settings.sso.notice.changed"));
+        await expect(page.getByTestId("field-enabled")).not.toBeChecked();
+        await expect(page.getByTestId("field-client-id")).toHaveValue("another-client");
+      } finally {
+        await colleague.dispose();
+      }
+    },
+  );
+
+  enterpriseTest(
+    "a save whose connection drops is reported as unconfirmed, also while offline",
+    async ({ app, page }) => {
+      await saveConfiguration(app);
+      const url = api(app, "v1/sso/oidc");
+      await app.open("/settings/sso");
+      await expect(page.getByTestId("field-client-id")).toHaveValue(SSO_CLIENT.id);
+      await page.getByTestId("field-enabled").click();
+      await loseNextAnswer(app, url, { offline: true });
+      try {
+        await page.getByTestId("sso-save").click();
+        await expect(page.getByTestId("sso-save-notice")).toContainText(app.t("settings.sso.notice.unconfirmedUnread"));
+        await expect(page.getByTestId("sso-save")).toBeEnabled();
+        await expect(page.getByTestId("field-enabled")).not.toBeChecked();
+      } finally {
+        await page.context().setOffline(false);
+      }
+    },
+  );
+
+  enterpriseTest(
+    "a save whose answer is lost is reported as unconfirmed, with what is stored",
+    async ({ app, page }, testInfo) => {
+      await saveConfiguration(app);
+      const url = api(app, "v1/sso/oidc");
+      await app.open("/settings/sso");
+      await expect(page.getByTestId("field-client-id")).toHaveValue(SSO_CLIENT.id);
+      await page.getByTestId("field-client-secret").fill(`e2e-secret-${randomUUID()}`);
+      await page.getByTestId("field-enabled").click();
+      await loseNextAnswer(app, url);
+      await page.getByTestId("sso-save").click();
+
+      const notice = page.getByTestId("sso-save-notice");
+      await expect(notice).toContainText(app.t("settings.sso.notice.unconfirmed"));
+      await expect(notice).toContainText(app.t("settings.sso.notice.secretUnchecked"));
+      await expect(page.getByTestId("sso-outcome")).toHaveCount(0);
+      await expect(page.getByTestId("sso-form-error")).toHaveCount(0);
+      await expect(page.getByTestId("sso-enabled-status")).toHaveAttribute("data-enabled", "false");
+      await expect(page.getByTestId("field-client-secret")).toHaveValue("");
+      await screenshot(page, `sso-unconfirmed-${testInfo.project.name}.png`, (name) => testInfo.outputPath(name));
     },
   );
 

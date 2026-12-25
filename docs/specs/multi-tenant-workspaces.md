@@ -78,6 +78,8 @@ Everything in §4 of the shared core spec applies: typed configuration, `Secret`
 | `conflict` | 409 | The request breaks an invariant: email already in use in this organization, slug already taken, removing the last active owner, archiving the last active business unit, and so on. `detail` says which. |
 | `encryption-not-configured` | 503 | An operation must store a third-party secret (BYOK key) and `SECRETS_ENCRYPTION_KEYS` is not set. Nothing is stored. |
 | `rate-limited` | 429 | Already defined. Now also used for sign-in and password reset throttling, with `Retry-After`. |
+| `llm-credentials-changed` | 409 | The stored LLM configuration is not the `expected_version` of the save (§7.9). |
+| `sso-configuration-changed` | 409 | The stored OIDC configuration is not the `expected_version` of the save (§7.9). |
 
 - **Validation error codes.** Each item of the `validation-failed` `errors` array gains an optional stable `code` (for example `tax_id.invalid_checksum`, `password.too_short`), so the frontend can show a translated message. `message` stays `en-US`. The change is additive.
 
@@ -353,8 +355,8 @@ For an active user with that slug and email, an email goes through the shared `E
 
 | Operation | Permission | Notes |
 | :--- | :--- | :--- |
-| `GET /v1/llm-credentials` | `llm_credentials.manage` | `{ provider, base_url, model, embedding_model, api_key_set: bool, updated_at, updated_by }` or `404` when none. Never the key. |
-| `PUT /v1/llm-credentials` | `llm_credentials.manage` | Full configuration. `api_key` may be omitted to keep the stored one, unless the endpoint changes (below). When `SECRETS_ENCRYPTION_KEYS` is not set, it fails with `503 encryption-not-configured` and stores nothing, never plain text; the settings page shows the translated message. |
+| `GET /v1/llm-credentials` | `llm_credentials.manage` | `{ provider, base_url, model, embedding_model, api_key_set: bool, version, updated_at, updated_by }` or `404` when none. Never the key. |
+| `PUT /v1/llm-credentials` | `llm_credentials.manage` | Full configuration. `api_key` may be omitted to keep the stored one, unless the endpoint changes (below). When `SECRETS_ENCRYPTION_KEYS` is not set, it fails with `503 encryption-not-configured` and stores nothing, never plain text; the settings page shows the translated message. It takes an optional `expected_version` and answers `409 llm-credentials-changed` when that is outdated (below). |
 | `DELETE /v1/llm-credentials` | `llm_credentials.manage` | Removes it; the next gateway call for that organization fails `NotConfigured`. |
 
 **Changing the endpoint.** A stored key is only ever sent to the endpoint it was saved for. A `PUT` changes the endpoint when its `provider` differs from the stored one, or its `base_url` differs from the stored one after the normalization the save already applies (adding, removing, or changing `base_url` all count). On such a `PUT`:
@@ -364,6 +366,13 @@ For an active user with that slug and email, an email goes through the shared `E
 - without one, when the new provider needs no key (`ollama`), the save succeeds and the stored key is removed (`api_key_set: false`).
 
 A `PUT` that changes neither (for example only `model` or `embedding_model`) keeps the stored key when `api_key` is omitted. Without this rule, anyone with `llm_credentials.manage` could point `base_url` at a host they control and receive, on the next gateway call, the plaintext of a key the API never returns, or send one provider's key to another provider.
+
+**Saving over a state the caller has not seen.** This rule covers `PUT /v1/llm-credentials` and `PUT /v1/sso/oidc` (§9.2.2), which both replace the whole configuration.
+
+- `GET` and a successful `PUT` return `version`: an opaque lower-case hex SHA-256 with a domain tag, computed on read. For the LLM configuration it covers `provider`, `base_url`, `model`, `embedding_model`, and the account generation, which changes with every stored key. For OIDC it covers `issuer`, `client_id`, `allowed_email_domains`, `enabled`, and the stored secret's ciphertext.
+- The `PUT` body takes an optional `expected_version`: a `version` the caller read, or `null` for "I saw no configuration". Left out, the save replaces whatever is stored. Any other value that is not 64 lower-case hex characters is `422 validation-failed` (pointer `/expected_version`, code `expected_version.invalid`).
+- An outdated `expected_version` is `409 llm-credentials-changed` or `409 sso-configuration-changed`, and nothing is written: no row, no re-scoring, no "saved" security event. The answer says nothing about the other change. The one exception is a request without a key or secret whose members all equal the stored ones, such as a resend after a lost answer: `200`, also writing nothing.
+- The comparison runs under the organization lock, after the authentication, permission, and edition checks, and before the rules that require a key or a secret. The OIDC route also compares before validation and discovery, and again under the lock. `version` is never logged.
 
 `DbCredentialResolver` implements the shared core `CredentialResolver`: the organization's stored configuration, else `NotConfigured`. A stored key that fails to decrypt (for example a ciphertext copied from another organization's row) also gives `NotConfigured` and logs an event with the organization ID, never the value. When `LLM_CREDENTIALS_FALLBACK=env` is set, an organization without stored configuration uses the environment configuration (for single-company self-hosting); the default is no fallback.
 
@@ -429,10 +438,10 @@ Permission `sso.manage` (owner only, users only, never an API key; §6.2). An ad
 | Operation | Request | Success | Errors |
 | :--- | :--- | :--- | :--- |
 | `GET /v1/sso/oidc` | — | `200` `SsoConfiguration` | `401`, `403 forbidden`, `403 enterprise-feature`, `404 not-found` when the organization has none |
-| `PUT /v1/sso/oidc` | `{ issuer, client_id, client_secret?, allowed_email_domains, enabled }` | `200` `SsoConfiguration` | `401`, `403 forbidden`, `403 csrf-rejected`, `403 enterprise-feature`, `422 validation-failed`, `503 encryption-not-configured` |
+| `PUT /v1/sso/oidc` | `{ issuer, client_id, client_secret?, allowed_email_domains, enabled, expected_version? }` | `200` `SsoConfiguration` | `401`, `403 forbidden`, `403 csrf-rejected`, `403 enterprise-feature`, `409 sso-configuration-changed` (§7.9), `422 validation-failed`, `503 encryption-not-configured` |
 | `DELETE /v1/sso/oidc` | — | `204`, also when there is none | `401`, `403 forbidden`, `403 csrf-rejected`, `403 enterprise-feature` |
 
-`SsoConfiguration` = `{ issuer, client_id, client_secret_set: true, allowed_email_domains: [..], enabled, redirect_uri, updated_at, updated_by }`. `redirect_uri` is `<PUBLIC_ORIGIN>/v1/auth/sso/callback`, the same for every organization; the owner registers it at the identity provider. The client secret is never returned, by this or any other route.
+`SsoConfiguration` = `{ issuer, client_id, client_secret_set: true, allowed_email_domains: [..], enabled, redirect_uri, version, updated_at, updated_by }`. `redirect_uri` is `<PUBLIC_ORIGIN>/v1/auth/sso/callback`, the same for every organization; the owner registers it at the identity provider. The client secret is never returned, by this or any other route.
 
 Validation on `PUT`, in this order; any failure is `422 validation-failed` with the pointer and code below, and stores nothing:
 

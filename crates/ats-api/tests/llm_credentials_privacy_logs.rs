@@ -56,6 +56,7 @@ async fn credential_logs_carry_events_and_never_the_key() {
     texts.push(invalid.text);
     let read = call(&app.router, "GET", PATH, &token, None).await;
     assert_eq!(read.status, 200, "{}", read.text);
+    let version = read.json()["version"].as_str().unwrap().to_owned();
     texts.push(read.text);
     let deleted = call(&app.router, "DELETE", PATH, &token, None).await;
     assert_eq!(deleted.status, 204, "{}", deleted.text);
@@ -70,6 +71,7 @@ async fn credential_logs_carry_events_and_never_the_key() {
     }
     assert!(text.contains(&org.to_string()), "{text}");
     assert!(text.contains(&owner.to_string()), "{text}");
+    assert!(!text.contains(&version), "{text}");
     texts.push(text);
     for text in texts {
         assert!(!text.contains(KEY), "{text}");

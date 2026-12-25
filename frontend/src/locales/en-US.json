@@ -2296,6 +2296,14 @@
         "failed": "This did not work. Try again in a moment.",
         "forbidden": "Your role does not allow this change.",
         "encryptionNotConfigured": "This server cannot store API keys yet: its administrator must set up secret encryption first. Nothing was saved."
+      },
+      "notice": {
+        "changed": "The configuration was changed meanwhile, so nothing was saved. The fields you did not change now show what is stored. Check them, then save again.",
+        "changedUnread": "The configuration was changed meanwhile, so nothing was saved. It could not be read again: try to save once more.",
+        "unconfirmed": "We could not confirm that the configuration was saved. The form now shows what is stored.",
+        "unconfirmedUnread": "We could not confirm that the configuration was saved, and could not read what is stored now. Reload the page to check it.",
+        "keyCleared": "The API key you typed was cleared, so that it is not sent to an endpoint you did not enter it for. Enter it again if it is still needed.",
+        "keyUnchecked": "A stored key cannot be checked. If you entered a new one, enter it again and save."
       }
     },
     "privacy": {
@@ -2381,6 +2389,14 @@
         "failed": "This did not work. Try again in a moment.",
         "forbidden": "Only an owner can change single sign-on.",
         "encryptionNotConfigured": "This server cannot store secrets yet: its administrator must set up secret encryption first. Nothing was saved."
+      },
+      "notice": {
+        "changed": "The configuration was changed meanwhile, so nothing was saved. The fields you did not change now show what is stored. Check them, then save again.",
+        "changedUnread": "The configuration was changed meanwhile, so nothing was saved. It could not be read again: try to save once more.",
+        "unconfirmed": "We could not confirm that the configuration was saved. The form now shows what is stored.",
+        "unconfirmedUnread": "We could not confirm that the configuration was saved, and could not read what is stored now. Reload the page to check it.",
+        "secretCleared": "The client secret you typed was cleared, so that it is not sent to a provider you did not enter it for. Enter it again if it is still needed.",
+        "secretUnchecked": "A stored secret cannot be checked. If you entered a new one, enter it again and save."
       }
     },
     "license": {

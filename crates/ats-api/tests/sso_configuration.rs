@@ -3,6 +3,7 @@
 mod common;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use ats_api::app::{AppState, AuthConfig, LayerConfig, router};
 use ats_core::ai::{BoxFuture, clock::ManualClock};
@@ -1164,5 +1165,213 @@ async fn successful_starts_do_not_count_toward_the_per_ip_limit() {
         .await;
         assert_eq!(start.status, 200, "start {attempt}: {}", start.text);
     }
+    pool.close().await;
+}
+
+fn enterprise_app(pool: sqlx::PgPool) -> axum::Router {
+    enterprise_app_at(pool, Arc::new(ManualClock::new(common::start_time())))
+}
+
+fn enterprise_app_at(pool: sqlx::PgPool, clock: Arc<ManualClock>) -> axum::Router {
+    let state = state(pool).with_clock(clock);
+    let mut extensions = state.extensions.clone();
+    extensions.edition = ats_core::extensions::Edition::Enterprise;
+    extensions.sso_provider = Some(Arc::new(TestProvider));
+    router(
+        state
+            .with_extensions(extensions)
+            .with_secrets(common::test_secret_keys()),
+        LayerConfig::default(),
+    )
+}
+
+fn configuration(secret: Option<&str>, version: Option<&serde_json::Value>) -> serde_json::Value {
+    let mut body = json!({
+        "issuer": "https://identity.example.com/",
+        "client_id": "client",
+        "allowed_email_domains": ["example.com"],
+        "enabled": true,
+    });
+    if let Some(secret) = secret {
+        body["client_secret"] = secret.into();
+    }
+    if let Some(version) = version {
+        body["expected_version"] = version.clone();
+    }
+    body
+}
+
+fn assert_stale(response: &common::TestResponse) {
+    response.assert_problem(
+        "urn:talvoro:problem:sso-configuration-changed",
+        "SSO Configuration Changed",
+        409,
+        PATH,
+    );
+    assert!(
+        response.json().get("version").is_none(),
+        "{}",
+        response.text
+    );
+}
+
+#[tokio::test]
+async fn a_save_of_a_configuration_the_owner_has_not_seen_is_refused() {
+    let (_db, pool, owner, admin) = setup().await;
+    let app = enterprise_app(pool.clone());
+    let put = async |token: &str, body| common::call(&app, "PUT", PATH, token, Some(body)).await;
+    let rows = async || testing::snapshot(&pool, "sso_oidc_configurations").await;
+    let none = serde_json::Value::Null;
+
+    let ghost = json!("0".repeat(64));
+    assert_stale(&put(&owner, configuration(Some("first"), Some(&ghost))).await);
+    assert!(rows().await.is_empty());
+
+    let first = put(&owner, configuration(Some("first"), Some(&none))).await;
+    assert_eq!(first.status, 200, "{}", first.text);
+    let v1 = first.json()["version"].clone();
+    assert_eq!(v1.as_str().unwrap().len(), 64);
+    let read = common::call(&app, "GET", PATH, &owner, None).await;
+    assert_eq!(read.json()["version"], v1);
+
+    // A replaced secret alone moves the version.
+    let second = put(&owner, configuration(Some("second"), Some(&v1))).await;
+    assert_eq!(second.status, 200, "{}", second.text);
+    let v2 = second.json()["version"].clone();
+    assert_ne!(v1, v2);
+
+    let before = rows().await;
+    // Without a secret, another identity would need one: the old page still learns it is old.
+    let mut moved = configuration(None, Some(&v1));
+    moved["client_id"] = "other-client".into();
+    assert_stale(&put(&owner, moved).await);
+    // So would input that fails validation or discovery.
+    for (field, value) in [
+        ("issuer", json!("https://unreachable.example.com/")),
+        ("allowed_email_domains", json!([])),
+        ("enabled", json!(false)),
+    ] {
+        let mut body = configuration(None, Some(&v1));
+        body[field] = value;
+        assert_stale(&put(&owner, body).await);
+    }
+    assert_stale(&put(&owner, configuration(Some("second"), Some(&v1))).await);
+    assert_stale(&put(&owner, configuration(Some("first"), Some(&none))).await);
+    let forbidden = put(&admin, configuration(None, Some(&v1))).await;
+    assert_eq!(forbidden.status, 403, "{}", forbidden.text);
+    assert_eq!(rows().await, before);
+
+    // A resend after a lost answer, compared after normalization.
+    let mut resend = configuration(None, Some(&v1));
+    resend["allowed_email_domains"] = json!(["EXAMPLE.COM."]);
+    let resent = put(&owner, resend).await;
+    assert_eq!(resent.status, 200, "{}", resent.text);
+    assert_eq!(resent.json()["version"], v2);
+    assert_eq!(rows().await, before);
+
+    for bad in [json!(""), json!("A".repeat(64))] {
+        let response = put(&owner, configuration(None, Some(&bad))).await;
+        assert_eq!(response.status, 422, "{bad}: {}", response.text);
+        assert_eq!(response.json()["errors"][0]["pointer"], "/expected_version");
+        assert_eq!(
+            response.json()["errors"][0]["code"],
+            "expected_version.invalid"
+        );
+    }
+    assert_eq!(rows().await, before);
+
+    let blind = put(&owner, configuration(None, None)).await;
+    assert_eq!(blind.status, 200, "{}", blind.text);
+    let seen = blind.json()["version"].clone();
+    let removed = common::call(&app, "DELETE", PATH, &owner, None).await;
+    assert_eq!(removed.status, 204);
+    assert_stale(&put(&owner, configuration(Some("third"), Some(&seen))).await);
+    assert!(rows().await.is_empty());
+    pool.close().await;
+}
+
+/// A transaction that holds every organization's lock, and its backend.
+async fn hold_organizations(
+    pool: &sqlx::PgPool,
+) -> (sqlx::Transaction<'static, sqlx::Postgres>, i32) {
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let pid = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query("SELECT id FROM organizations FOR NO KEY UPDATE")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    (tx, pid)
+}
+
+/// Both requests reach the organization lock before either can compare.
+#[tokio::test]
+async fn of_two_sso_saves_with_the_same_version_one_is_refused() {
+    let (_db, pool, owner, _) = setup().await;
+    let app = enterprise_app(pool.clone());
+    let first = common::call(
+        &app,
+        "PUT",
+        PATH,
+        &owner,
+        Some(configuration(Some("first"), None)),
+    )
+    .await;
+    let version = first.json()["version"].clone();
+    let (hold, pid) = hold_organizations(&pool).await;
+    let save = |secret: &'static str| {
+        let (app, owner) = (app.clone(), owner.clone());
+        let body = configuration(Some(secret), Some(&version));
+        tokio::spawn(async move { common::call(&app, "PUT", PATH, &owner, Some(body)).await })
+    };
+    let (one, two) = (save("one"), save("two"));
+    testing::until_waiters_on(&pool, pid, 2).await;
+    hold.commit().await.unwrap();
+
+    let mut statuses = [one.await.unwrap().status, two.await.unwrap().status];
+    statuses.sort_unstable();
+    assert_eq!(statuses.map(|status| status.as_u16()), [200, 409]);
+    pool.close().await;
+}
+
+/// Both refusals come after the credential check, so the session's activity is recorded
+/// (spec §7.1 step 4): the one before discovery, and the one under the organization lock.
+#[tokio::test]
+async fn a_refused_sso_save_still_records_the_sessions_activity() {
+    let (_db, pool, owner, _) = setup().await;
+    let clock = Arc::new(ManualClock::new(common::start_time()));
+    let app = enterprise_app_at(pool.clone(), clock.clone());
+    let save = |secret: &str, version: Option<&serde_json::Value>| {
+        let (app, owner) = (app.clone(), owner.clone());
+        let body = configuration(Some(secret), version);
+        tokio::spawn(async move { common::call(&app, "PUT", PATH, &owner, Some(body)).await })
+    };
+    let version = save("first", None).await.unwrap().json()["version"].clone();
+
+    // Far enough apart for each extension to be due.
+    clock.set(common::start_time() + Duration::from_secs(600));
+    let sessions = testing::snapshot(&pool, "sessions").await;
+    assert_stale(&save("second", Some(&json!("0".repeat(64)))).await.unwrap());
+    assert_ne!(testing::snapshot(&pool, "sessions").await, sessions);
+
+    clock.set(common::start_time() + Duration::from_secs(1200));
+    let sessions = testing::snapshot(&pool, "sessions").await;
+    let (mut hold, pid) = hold_organizations(&pool).await;
+    let refused = save("second", Some(&version));
+    // The request has passed the first comparison and waits for the lock.
+    testing::until_waiters_on(&pool, pid, 1).await;
+    sqlx::query("UPDATE sso_oidc_configurations SET enabled = false")
+        .execute(&mut *hold)
+        .await
+        .unwrap();
+    hold.commit().await.unwrap();
+    assert_stale(&refused.await.unwrap());
+    assert_ne!(testing::snapshot(&pool, "sessions").await, sessions);
     pool.close().await;
 }
