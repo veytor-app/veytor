@@ -2239,11 +2239,30 @@ credential stay as they were: repair the cause and run it again. Keep the old re
 until it succeeds, because the old release is only safe against the old schema.
 
 After the migration succeeds, the old release cannot serve the database: it stores credentials
-without the email digest, which the new schema refuses. Roll back by restoring the backup taken
-before step 2, then starting the old release. A restore brings back the credentials that
-existed at the backup, so candidates who signed in after the cutover request a new link. To
-stay on the new schema, deploy a fixed forward release instead. Candidates request a new
-magic link either way; no credential issued before the cutover works after it.
+without the email digest, which the new schema refuses. To stay on the new schema, deploy a fixed
+forward release. To roll back instead, keep public traffic paused and:
+
+1. Stop every new API instance and confirm that its process has exited.
+2. Restore the backup taken before step 2 of the cutover.
+3. The restore brings back the portal links and sessions that existed at the backup. One of them
+   can belong to an address that the candidate no longer has, and the old release does not check
+   that. Delete all of them before the old release starts. As the database owner, run:
+
+   ```sql
+   TRUNCATE portal_links, portal_sessions;
+   ```
+
+   Use `TRUNCATE`: both tables force row-level security, so a plain `DELETE` by the owner
+   removes no rows and reports no error.
+4. Start the old release.
+
+Candidates request a new magic link after the upgrade and after a rollback: no portal link or
+session issued before the cutover works after either one.
+
+When you rehearse the rollback, take the backup while the unused link and the signed-in session of
+[Verify the upgrade](#verify-the-upgrade) still exist. After the old release starts, the old link
+must fail on `POST /v1/portal/sessions` and the old session must receive HTTP 401 on
+`GET /v1/portal/me`.
 
 ## Team writes and invitation email: supported deployment, lock timeout, and cutover
 

@@ -14,6 +14,8 @@
 
 use ats_core::resumes::hooks::Hooks;
 use std::fmt;
+use std::sync::Arc;
+use std::time::Duration;
 
 use ats_core::auth::link_token::LinkToken;
 use ats_core::auth::validate;
@@ -36,6 +38,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use serde::{Deserialize, Serialize};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
@@ -453,8 +456,13 @@ impl<S: Send + Sync> FromRequestParts<S> for NoAuthorization {
     }
 }
 
-/// The longest the audit row of an emailed link waits for portal capacity.
-const RECORD_ADMISSION_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+/// A permit of the link work, or `None` when none is free within `wait`.
+async fn admit_link_work(gate: &Arc<Semaphore>, wait: Duration) -> Option<OwnedSemaphorePermit> {
+    tokio::time::timeout(wait, gate.clone().acquire_owned())
+        .await
+        .ok()?
+        .ok()
+}
 
 /// Request a privacy portal link.
 ///
@@ -508,7 +516,7 @@ pub async fn request_portal_link(
         })
         .transpose()?;
     let now = state.clock.now();
-    // Admission comes before the first pool connection, also for the detached work below, so a
+    // Admission comes before the first pool connection, so a
     // burst of link requests cannot take the connections unrelated requests need. The answer to
     // "no capacity" does not depend on the account, so the uniform `202` is not weakened.
     let admission = admit_portal_request(&state)?;
@@ -526,6 +534,9 @@ pub async fn request_portal_link(
         );
         return Err(ApiError::RateLimited { retry_after });
     }
+    // The public gate ends with the public part of the request: how long the work below takes
+    // depends on the account.
+    drop(admission);
     let Some(email) = email else {
         tracing::info!(
             event = "portal.link.requested",
@@ -549,9 +560,19 @@ pub async fn request_portal_link(
     let keys = state.digest_keys.clone();
     let slug = request.organization_slug;
     let audit_trace = audit_trace_id(&request_id);
-    let admission_gate = state.portal_admission.clone();
+    let gate = state.link_work_admission.clone();
+    let wait = state.link_work_wait;
     // Everything that depends on the account happens after the response (decision B1).
     state.background.spawn(async move {
+        let Some(admission) = admit_link_work(&gate, wait).await else {
+            tracing::warn!(
+                event = "portal.link.requested",
+                outcome = "overloaded",
+                trace_id = trace,
+                "security event"
+            );
+            return;
+        };
         let domain = message_domain(&origin);
         let stored = links::request(&pool, &keys, &slug, &email, now, &domain).await;
         // Email delivery runs outside the candidate-lock transaction and holds no capacity.
@@ -619,13 +640,8 @@ pub async fn request_portal_link(
             }
             // The row is part of the spec (one per candidate actually emailed), so wait for
             // capacity within a bound instead of dropping it when the gate is momentarily full.
-            let recorded = match tokio::time::timeout(
-                RECORD_ADMISSION_WAIT,
-                admission_gate.clone().acquire_owned(),
-            )
-            .await
-            {
-                Ok(Ok(_admission)) => {
+            let recorded = match admit_link_work(&gate, wait).await {
+                Some(_admission) => {
                     links::record_sent(
                         &pool,
                         recipient.organization_id,
@@ -638,7 +654,7 @@ pub async fn request_portal_link(
                     )
                     .await
                 }
-                _ => Err(DbError::Unavailable(sqlx::Error::PoolTimedOut)),
+                None => Err(DbError::Unavailable(sqlx::Error::PoolTimedOut)),
             };
             tracing::info!(
                 event = "portal.link.requested",
