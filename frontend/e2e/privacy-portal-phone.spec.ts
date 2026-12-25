@@ -212,11 +212,12 @@ for (const scenario of [
   "held-completed",
   "held-lost",
   "held-scheduled",
+  "held-retried",
 ] as const) {
   const consentScenario = scenario === "consent" || scenario === "receipt-retry";
   const staleFiling = scenario === "stale-export" || scenario === "stale-erasure";
   // The confirmation from the request list, while its session ends or changes under it.
-  const held = scenario === "held-completed" || scenario === "held-lost" || scenario === "held-scheduled";
+  const held = scenario.startsWith("held-");
   const kind = consentScenario
     ? "consent"
     : scenario === "erasure" || scenario === "stale-erasure" || held
@@ -657,11 +658,24 @@ for (const scenario of [
     expect(session.session_reference).not.toBe(phone.session_reference);
     if (held) {
       const endpoint = url(`requests/${request.id}/confirm`);
-      const problem = (status: number) => ({
+      const problem = (status: number, type = "about:blank") => ({
         status,
         contentType: "application/problem+json",
-        json: { type: "about:blank", title: "Problem", status },
+        json: { type, title: "Problem", status },
       });
+      const answerOnce = async (status: number, type?: string) => {
+        app.monitor.expectErrorResponse({ url: endpoint, status });
+        await page.route(endpoint, (route) => route.fulfill(problem(status, type)), { times: 1 });
+      };
+      const scheduledAnswer = {
+        status: 200,
+        json: {
+          request_id: request.id,
+          status: "scheduled",
+          execute_after: "2031-01-01T00:00:00Z",
+          notice: "Scheduled",
+        },
+      };
       const focusAgain = () => page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
       const erase = async () => {
         await confirm.click();
@@ -675,6 +689,40 @@ for (const scenario of [
         await expect(page.getByTestId("privacy-portal")).toHaveCount(0);
       };
       await expect(confirm).toBeVisible();
+      const failure = page.getByTestId("privacy-confirm-error");
+      const loseAnswer = async () => {
+        await answerOnce(500);
+        await erase();
+        await expect(failure).toHaveText(app.t("privacy.erase.unconfirmedDescription"));
+      };
+
+      if (scenario === "held-retried") {
+        const signedOutForm = page.getByTestId("privacy-request-form");
+        const unconfirmed = page.getByTestId("privacy-erase-unconfirmed");
+        // A lost answer, then a scheduled erasure: the later answer settles the lost one, so the
+        // session ending afterwards shows the request form.
+        await loseAnswer();
+        await page.route(endpoint, (route) => route.fulfill(scheduledAnswer), { times: 1 });
+        expect(await answerTo(page, "GET", url("me"), erase)).toBe(200);
+        await expect(confirm).toBeEnabled();
+        app.monitor.expectErrorResponse({ url: url("me"), status: 401 });
+        await page.route(url("me"), (route) => route.fulfill(problem(401)), { times: 1 });
+        await focusAgain();
+        await expect(signedOutForm).toBeVisible();
+        await expect(unconfirmed).toHaveCount(0);
+        await focusAgain();
+        await expect(confirm).toBeVisible();
+
+        // A lost answer, then a completed erasure: the way out of the receipt is the request form.
+        await loseAnswer();
+        await erase();
+        await expect(page.getByTestId("privacy-erasure-receipt")).toBeVisible();
+        app.monitor.expectErrorResponse({ url: url("me"), status: 401 });
+        await page.getByTestId("privacy-erasure-receipt-back").click();
+        await expect(signedOutForm).toBeVisible();
+        await expect(unconfirmed).toHaveCount(0);
+        return;
+      }
 
       if (scenario === "held-scheduled") {
         // Another session takes over: the confirmation is cancelled and its overview is gone.
@@ -697,34 +745,33 @@ for (const scenario of [
         await expect(confirm).toBeEnabled();
         await expect(page.getByTestId("privacy-confirm-error")).toHaveCount(0);
 
-        // A second attempt after a lost answer that answers 401 stays unconfirmed.
-        app.monitor.expectErrorResponse({ url: endpoint, status: 500 });
-        await page.route(endpoint, (route) => route.fulfill(problem(500)), { times: 1 });
-        await erase();
-        await expect(page.getByTestId("privacy-confirm-error")).toHaveText(
-          app.t("privacy.erase.unconfirmedDescription"),
-        );
-        app.monitor.expectErrorResponse({ url: endpoint, status: 401 });
-        await page.route(endpoint, (route) => route.fulfill(problem(401)), { times: 1 });
-        await erase();
-        await expect(page.getByTestId("privacy-erase-unconfirmed")).toBeVisible();
-        await expectNoOverview();
-        await page.getByTestId("privacy-erase-unconfirmed-check").click();
-        await expect(confirm).toBeVisible();
+        // A second attempt after a lost answer stays unconfirmed, whether it answers that the
+        // session ended or that another one replaced it.
+        for (const [status, type] of [
+          [401, undefined],
+          [409, "urn:talvoro:problem:portal-session-changed"],
+        ] as const) {
+          await loseAnswer();
+          await answerOnce(status, type);
+          await erase();
+          await expect(page.getByTestId("privacy-erase-unconfirmed")).toBeVisible();
+          await expectNoOverview();
+          await page.getByTestId("privacy-erase-unconfirmed-check").click();
+          await expect(confirm).toBeVisible();
+        }
+
+        // The next session knows nothing of a lost answer: offline, it only says nothing was sent.
+        await loseAnswer();
+        await replacePortalSession(app, account, email, (await messageCount(email)) + 1);
+        await focusAgain();
+        await expect(failure).toHaveCount(0);
+        await actOffline(page, erase, failure, app.t("errors.notSent"));
 
         // The API accepts a scheduled erasure, and the overview read that follows answers 401.
         app.monitor.expectErrorResponse({ url: url("me"), status: 401 });
         await page.route(endpoint, async (route) => {
           await page.route(url("me"), (read) => read.fulfill(problem(401)));
-          await route.fulfill({
-            status: 200,
-            json: {
-              request_id: request.id,
-              status: "scheduled",
-              execute_after: "2031-01-01T00:00:00Z",
-              notice: "Scheduled",
-            },
-          });
+          await route.fulfill(scheduledAnswer);
         });
         await erase();
         await expect(page.getByTestId("privacy-erasure-scheduled-id")).toHaveText(request.id);

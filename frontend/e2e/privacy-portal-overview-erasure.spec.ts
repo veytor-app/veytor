@@ -942,4 +942,39 @@ test.describe("Privacy portal overview and erasure", () => {
     await expect(page.getByText(app.t("privacy.request.sessionEnded"))).toHaveCount(0);
     await expect(page.getByText(email)).toHaveCount(0);
   });
+
+  test("another session during a pending erasure shows neither candidate until the answer arrives", async ({
+    app,
+    page,
+    account,
+  }) => {
+    test.setTimeout(240_000);
+    await useOwnClientAddress(page);
+    const meUrl = apiUrl(app, "v1/portal/me");
+    const erasureUrl = apiUrl(app, "v1/portal/erasure");
+    const { email, fullName } = await openErasureConfirmation(app, page, account);
+
+    const erased = latch();
+    const release = latch();
+    await page.route(erasureUrl, async (route) => {
+      const response = await route.fetch();
+      erased.open();
+      await release.opened;
+      await route.fulfill({ response });
+    });
+    await page.getByTestId("privacy-erase-confirm").click();
+    await erased.opened;
+
+    const other = await signInInOtherTab(app, account, "during-pending");
+    expect(await answerTo(page, "GET", meUrl, () => focusAgain(page))).toBe(200);
+    await expect(page.getByTestId("privacy-erase-waiting")).toContainText(app.t("privacy.erase.erasing"));
+    await expect(page.getByText(email)).toHaveCount(0);
+    await expect(page.getByText(fullName)).toHaveCount(0);
+    await expect(page.getByText(other.email)).toHaveCount(0);
+    await expect(page.getByText("Other during-pending")).toHaveCount(0);
+
+    release.open();
+    await expect(page.getByTestId("privacy-erasure-receipt")).toBeVisible();
+    await other.tab.close();
+  });
 });

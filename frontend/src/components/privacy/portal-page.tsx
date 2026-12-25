@@ -120,8 +120,7 @@ function PortalOverview({ notice, onLeaveErasure }: { notice?: PortalRequestReas
     erasure.clear();
     onLeaveErasure();
   };
-  if (erased)
-    return <ErasureReceiptView erased={erased} organizationSlug={organizationSlug} onBack={() => setErased(null)} />;
+  if (erased) return <ErasureReceiptView erased={erased} organizationSlug={organizationSlug} onBack={leaveErasure} />;
 
   // An erasure this page confirmed outlives its overview: none of what follows may say that the
   // session ended with nothing changed.

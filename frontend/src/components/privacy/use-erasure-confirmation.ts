@@ -21,13 +21,16 @@ import { useLeavePortal } from "./use-leave-portal";
 /** One confirmed erasure request: the session it was confirmed in, and the name its receipt shows. */
 type Attempt = { id: string; session: string; organizationName: string };
 
+/** An erasure whose answer was lost stays unknown, whatever a later offline attempt does. */
+const erasureWrites = () => onlineWrites((error) => !isErasureRefused(error));
+
 export type ErasureConfirmation = {
   action: UseMutationResult<void, Error, Attempt>;
   /** A scheduled erasure the API accepted, until an overview that lists it has been read. */
   accepted: { receipt: ErasureReceipt; overviewGone: boolean } | null;
   /** An attempt's answer was lost: it may have erased the data and ended the session. */
   lost: boolean;
-  /** A later attempt answered that the session is over: nothing more can be learned here. */
+  /** A later attempt answered that the session is over or replaced: nothing more can be learned here. */
   ended: boolean;
   clear: () => void;
 };
@@ -49,8 +52,7 @@ export function useErasureConfirmation(
   const [accepted, setAccepted] = useState<ErasureConfirmation["accepted"]>(null);
   const [lost, setLost] = useState(false);
   const [ended, setEnded] = useState(false);
-  // An erasure whose answer was lost stays unknown, whatever a later offline attempt does.
-  const [write] = useState(() => onlineWrites((error) => !isErasureRefused(error)));
+  const [write, setWrite] = useState(erasureWrites);
   const action = useMutation({
     retry: false,
     gcTime: 0,
@@ -65,6 +67,8 @@ export function useErasureConfirmation(
           signal.throwIfAborted();
           if (outcome.kind !== "erasure") return;
           receipt = outcome.receipt;
+          // This answer settles what an earlier, lost attempt left unknown.
+          setLost(false);
           // Immediate erasure revokes this session, so a second overview cannot authenticate.
           if (receipt.status === "completed") {
             clearPortalSessionRecord();
@@ -84,12 +88,10 @@ export function useErasureConfirmation(
             // Accepted: whatever happened to the read that followed, the erasure is not undone.
             if (isSignedOutOfPortal(error)) setAccepted({ receipt, overviewGone: true });
             else void client.invalidateQueries({ queryKey: PORTAL_ME_QUERY_KEY });
-          } else if (isPortalSessionChanged(error)) {
-            leavePortal("session-changed");
-          } else if (isSignedOutOfPortal(error)) {
+          } else if (isSignedOutOfPortal(error) || isPortalSessionChanged(error)) {
             // After a lost attempt, that attempt may be what ended the session.
             if (lost) setEnded(true);
-            else leavePortal("session-ended");
+            else leavePortal(isPortalSessionChanged(error) ? "session-changed" : "session-ended");
           } else {
             if (!isErasureRefused(error)) setLost(true);
             throw error;
@@ -107,6 +109,8 @@ export function useErasureConfirmation(
     setLost(false);
     setEnded(false);
     reset();
+    // The next session starts with nothing unknown.
+    setWrite(() => erasureWrites());
   }, [reset]);
   const replaced = !!variables && !!sessionReference && variables.session !== sessionReference;
   // Cancel before a replacement can paint.
