@@ -284,7 +284,10 @@ pub async fn put_configuration(
                 caller.record_accepted(&state).await;
                 Ok(Json(configuration_body(stored, redirect_uri)))
             }
-            _ => Err(ApiError::SsoConfigurationChanged),
+            _ => {
+                caller.record_accepted(&state).await;
+                Err(ApiError::SsoConfigurationChanged)
+            }
         };
     }
     let input = validated.map_err(invalid_configuration)?;
@@ -299,10 +302,12 @@ pub async fn put_configuration(
     let now = check_owner_under_lock(&mut tx, &state, &caller.0).await?;
     let stored = sso::get(&mut tx).await?;
     if is_stale(&expected, stored.as_ref()) {
+        // Nothing was written. The locks end here: the activity is recorded outside them
+        // (ADR 0007 §1).
+        tx.commit().await?;
+        caller.record_accepted(&state).await;
         return match stored {
             Some(stored) if stored.is_unchanged_by(&input) => {
-                tx.commit().await?;
-                caller.record_accepted(&state).await;
                 Ok(Json(configuration_body(stored, redirect_uri)))
             }
             _ => Err(ApiError::SsoConfigurationChanged),

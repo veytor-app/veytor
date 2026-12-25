@@ -3,6 +3,7 @@
 mod common;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use ats_api::app::{AppState, AuthConfig, LayerConfig, router};
 use ats_core::ai::{BoxFuture, clock::ManualClock};
@@ -1168,7 +1169,11 @@ async fn successful_starts_do_not_count_toward_the_per_ip_limit() {
 }
 
 fn enterprise_app(pool: sqlx::PgPool) -> axum::Router {
-    let state = state(pool);
+    enterprise_app_at(pool, Arc::new(ManualClock::new(common::start_time())))
+}
+
+fn enterprise_app_at(pool: sqlx::PgPool, clock: Arc<ManualClock>) -> axum::Router {
+    let state = state(pool).with_clock(clock);
     let mut extensions = state.extensions.clone();
     extensions.edition = ats_core::extensions::Edition::Enterprise;
     extensions.sso_provider = Some(Arc::new(TestProvider));
@@ -1332,5 +1337,41 @@ async fn of_two_sso_saves_with_the_same_version_one_is_refused() {
     let mut statuses = [one.await.unwrap().status, two.await.unwrap().status];
     statuses.sort_unstable();
     assert_eq!(statuses.map(|status| status.as_u16()), [200, 409]);
+    pool.close().await;
+}
+
+/// Both refusals come after the credential check, so the session's activity is recorded
+/// (spec §7.1 step 4): the one before discovery, and the one under the organization lock.
+#[tokio::test]
+async fn a_refused_sso_save_still_records_the_sessions_activity() {
+    let (_db, pool, owner, _) = setup().await;
+    let clock = Arc::new(ManualClock::new(common::start_time()));
+    let app = enterprise_app_at(pool.clone(), clock.clone());
+    let save = |secret: &str, version: Option<&serde_json::Value>| {
+        let (app, owner) = (app.clone(), owner.clone());
+        let body = configuration(Some(secret), version);
+        tokio::spawn(async move { common::call(&app, "PUT", PATH, &owner, Some(body)).await })
+    };
+    let version = save("first", None).await.unwrap().json()["version"].clone();
+
+    // Far enough apart for each extension to be due.
+    clock.set(common::start_time() + Duration::from_secs(600));
+    let sessions = testing::snapshot(&pool, "sessions").await;
+    assert_stale(&save("second", Some(&json!("0".repeat(64)))).await.unwrap());
+    assert_ne!(testing::snapshot(&pool, "sessions").await, sessions);
+
+    clock.set(common::start_time() + Duration::from_secs(1200));
+    let sessions = testing::snapshot(&pool, "sessions").await;
+    let (mut hold, pid) = hold_organizations(&pool).await;
+    let refused = save("second", Some(&version));
+    // The request has passed the first comparison and waits for the lock.
+    testing::until_waiters_on(&pool, pid, 1).await;
+    sqlx::query("UPDATE sso_oidc_configurations SET enabled = false")
+        .execute(&mut *hold)
+        .await
+        .unwrap();
+    hold.commit().await.unwrap();
+    assert_stale(&refused.await.unwrap());
+    assert_ne!(testing::snapshot(&pool, "sessions").await, sessions);
     pool.close().await;
 }
