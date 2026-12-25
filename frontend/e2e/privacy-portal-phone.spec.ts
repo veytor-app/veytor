@@ -713,6 +713,18 @@ for (const scenario of [
         await focusAgain();
         await expect(confirm).toBeVisible();
 
+        // A lost answer, then a read that answers: the session outlived the attempt, so signing
+        // out shows the signed-out page.
+        await loseAnswer();
+        expect(await answerTo(page, "GET", url("me"), focusAgain)).toBe(200);
+        app.monitor.expectErrorResponse({ url: url("me"), status: 401 });
+        await page.getByTestId("privacy-sign-out").click();
+        await expect(page.getByTestId("privacy-signed-out")).toBeVisible();
+        await expect(unconfirmed).toHaveCount(0);
+        await replacePortalSession(app, account, email, (await messageCount(email)) + 1);
+        await focusAgain();
+        await expect(confirm).toBeVisible();
+
         // A lost answer, then a completed erasure: the way out of the receipt is the request form.
         await loseAnswer();
         await erase();
@@ -721,6 +733,8 @@ for (const scenario of [
         await page.getByTestId("privacy-erasure-receipt-back").click();
         await expect(signedOutForm).toBeVisible();
         await expect(unconfirmed).toHaveCount(0);
+        // The sign-out's notice does not survive the erasure.
+        await expect(page).not.toHaveURL(/notice=/);
         return;
       }
 
@@ -811,9 +825,20 @@ for (const scenario of [
       await expect(page.getByTestId("privacy-erase-waiting")).toBeVisible();
       await expectNoOverview();
 
+      // A page loaded afterwards knows nothing of the erasure: it must not say what changed.
+      const expectNoClaimAfterReload = async () => {
+        const home = new URL(page.url()).pathname;
+        for (const path of [`${home}/erase`, `${home}/requests/${request.id}`]) {
+          app.monitor.expectErrorResponse({ url: url("me"), status: 401 });
+          await page.goto(path);
+          await expect(page.getByText(app.t("privacy.request.sessionEnded"))).toBeVisible();
+          await expect(page.getByText(/Nothing was changed|Nada foi alterado/)).toHaveCount(0);
+        }
+      };
       if (scenario === "held-completed") {
         release.open();
         await expect(page.getByTestId("privacy-erasure-receipt")).toBeVisible();
+        await expectNoClaimAfterReload();
         return;
       }
       app.monitor.expectFailedRequest(endpoint);
@@ -822,6 +847,7 @@ for (const scenario of [
       expect(await answerTo(page, "GET", url("me"), focusAgain)).toBe(401);
       await expect(page.getByTestId("privacy-erase-unconfirmed")).toBeVisible();
       await expectNoOverview();
+      await expectNoClaimAfterReload();
       return;
     }
     if (scenario === "replaced") {
@@ -890,6 +916,9 @@ for (const scenario of [
       await erase();
       await expect(error).toHaveText(app.t("privacy.erase.unconfirmedDescription"));
       await actOffline(page, erase, error, app.t("privacy.erase.unconfirmedDescription"));
+      // This page cannot tell whether that attempt ran, so it would not say that another session's
+      // refusal changed nothing (the held scenarios). A page loaded afresh knows of no attempt.
+      await page.reload();
     }
     const path = `requests/${request.id}/confirm`;
     const submissions: unknown[] = [];

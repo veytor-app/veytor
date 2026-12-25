@@ -1200,6 +1200,18 @@
         "seniority": "Seniority compares years of experience with the minimum for the chosen level. More experience never lowers it.",
         "level": "Level",
         "minYears": "Minimum years"
+      },
+      "visibility": {
+        "label": "Show candidates the criteria of their evaluation",
+        "help": "For this job. It is saved as soon as you change it.",
+        "confirmTitle": "Show candidates the criteria?",
+        "confirmWhat": "Candidates see the criteria of their evaluation, with each statement and the quotes from their resume, and they can ask for a human review. They never see a score, tier, weight or rank.",
+        "confirmWhen": "They see this after signing in by an email link, while their consent to AI scoring is active.",
+        "cancel": "Cancel",
+        "confirm": "Show the criteria",
+        "saving": "Saving",
+        "failed": "This setting was not saved.",
+        "unconfirmed": "We could not confirm whether this setting was saved. Reload the page to check it."
       }
     }
   },
@@ -3123,7 +3135,7 @@
       "linkConsumedTitle": "This link was used",
       "linkConsumedDescription": "The link was used, but we could not finish signing you in. It does not work again. Ask for a new one below.",
       "signedOut": "You signed out of the privacy portal.",
-      "sessionEnded": "Your privacy portal session ended. Ask for a new link to continue. Nothing was changed.",
+      "sessionEnded": "Your privacy portal session ended. Ask for a new link to continue.",
       "sessionChanged": "Your privacy portal session changed. Nothing was changed by your action. Load the current overview before making a new decision.",
       "refreshOverview": "Load current overview",
       "organizationMismatch": "This link is for another organization. Request a new sign-in link for this portal below."

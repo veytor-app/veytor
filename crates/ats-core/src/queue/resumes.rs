@@ -56,10 +56,20 @@ pub struct PurgeAiDerivedInput {
 pub const EVALUATE_FIT_QUEUE: &str = "fit.evaluate_application";
 /// Underway queue that finds the applications of a job to score again.
 pub const REEVALUATE_FIT_QUEUE: &str = "fit.reevaluate_job";
+/// Underway queue of `explain_application_fit_job`.
+pub const EXPLAIN_FIT_QUEUE: &str = "fit.explain_application";
 
 /// The application to score.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EvaluateFitInput {
+    pub organization_id: Uuid,
+    pub business_unit_id: Uuid,
+    pub application_id: Uuid,
+}
+
+/// The application whose score is explained.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExplainFitInput {
     pub organization_id: Uuid,
     pub business_unit_id: Uuid,
     pub application_id: Uuid,
@@ -143,6 +153,12 @@ pub trait ResumeQueue: Send + Sync {
         &'a self,
         connection: &'a mut PgConnection,
         input: &'a ReevaluateFitInput,
+    ) -> Enqueued<'a>;
+
+    fn explain_fit<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        input: &'a ExplainFitInput,
     ) -> Enqueued<'a>;
 
     fn rescore_job<'a>(

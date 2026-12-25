@@ -131,6 +131,7 @@ async fn serving_runs_the_job_workers_and_stops_them_on_shutdown() {
         queues,
         vec![
             ats_core::queue::EVALUATE_FIT_QUEUE.to_owned(),
+            ats_core::queue::EXPLAIN_FIT_QUEUE.to_owned(),
             "fit.reconcile_embedding_digests".to_owned(),
             "fit.reconcile_rescore_runs".to_owned(),
             ats_core::queue::RECOVER_RESCORE_QUEUE.to_owned(),

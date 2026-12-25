@@ -1,6 +1,6 @@
 // The matches page and match settings, against the typed fixtures.
 
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, type Request, test } from "@playwright/test";
 
 import type { components } from "../src/lib/api-types.gen";
 import type { AppOptions } from "./support/app-test";
@@ -260,6 +260,7 @@ scenario("shows the settings read only without jobs.manage", async ({ page, appL
   await expect(page.getByTestId("match-weight-recent_skill")).toBeDisabled();
   await expect(page.getByTestId("match-recency")).toBeDisabled();
   await expect(page.getByTestId("match-settings-save")).toHaveCount(0);
+  await expect(page.getByTestId("match-candidate-visibility")).toBeDisabled();
 });
 
 scenario("reads a pending ranking again without extending the session", async ({ page, appLocale }) => {
@@ -316,6 +317,8 @@ scenario("keeps every unsaved setting when an automatic read fails", async ({ pa
   await page.getByTestId("match-recency").fill("24");
   await page.getByTestId("match-seniority").click();
   await page.getByTestId("match-seniority-senior").click();
+  // A visibility change that still waits for its confirmation is unsaved too.
+  await page.getByTestId("match-candidate-visibility").click();
   // A read that starts after the last try of the first one proves that its failure was taken in.
   await expect
     .poll(
@@ -326,6 +329,8 @@ scenario("keeps every unsaved setting when an automatic read fails", async ({ pa
       { timeout: 30_000 },
     )
     .toBeGreaterThan(RETRIES + 1);
+  await expect(page.getByTestId("match-candidate-visibility-dialog")).toBeVisible();
+  await page.getByTestId("match-candidate-visibility-cancel").click();
   await expect(page.getByTestId("match-weight-recent_skill")).toHaveValue("70");
   await expect(page.getByTestId("match-recency")).toHaveValue("24");
   await expect(page.getByTestId("match-seniority")).toContainText(translate(appLocale, "jobs.matching.levels.senior"));
@@ -373,4 +378,120 @@ scenario("reads no pending ranking while the page is hidden", async ({ page, app
   expect(reads).toBe(before);
   await visibility("visible");
   await expect.poll(() => reads).toBeGreaterThan(before);
+});
+
+scenario(
+  "shows candidates their criteria only after a confirmation, with the stored settings",
+  async ({ page, appLocale }, testInfo) => {
+    await openMatches(page, appLocale);
+    const sent: unknown[] = [];
+    page.on("request", (request) => {
+      if (request.method() === "PUT" && new URL(request.url()).pathname.endsWith("/match-settings"))
+        sent.push(request.postDataJSON());
+    });
+    const toggle = page.getByTestId("match-candidate-visibility");
+    await expect(toggle).not.toBeChecked();
+    await page.getByTestId("match-weight-recent_skill").fill("70");
+
+    await toggle.click();
+    const dialog = page.getByTestId("match-candidate-visibility-dialog");
+    await expect(dialog).toContainText(translate(appLocale, "jobs.matching.visibility.confirmWhat"));
+    await expect(dialog).toContainText(translate(appLocale, "jobs.matching.visibility.confirmWhen"));
+    await page.screenshot({ path: testInfo.outputPath("visibility-confirm.png"), animations: "disabled" });
+    await page.getByTestId("match-candidate-visibility-cancel").click();
+    await expect(dialog).toHaveCount(0);
+    await expect(toggle).toBeFocused();
+    await expect(toggle).not.toBeChecked();
+    expect(sent).toEqual([]);
+
+    // By keyboard: the focus stays on the switch through each save.
+    await toggle.press("Space");
+    await page.getByTestId("match-candidate-visibility-confirm").press("Enter");
+    await expect(toggle).toBeChecked();
+    await expect(toggle).toBeFocused();
+    // Off needs no confirmation.
+    await toggle.press("Space");
+    await expect(toggle).not.toBeChecked();
+    await expect(toggle).toBeFocused();
+    await expect(dialog).toHaveCount(0);
+
+    const stored = rankingFixture.settings;
+    expect(sent).toEqual([
+      { ...stored, candidate_explanation_visible: true },
+      { ...stored, candidate_explanation_visible: false },
+    ]);
+    // The unsaved weights are still being previewed.
+    await expect(page.getByTestId("match-weight-recent_skill")).toHaveValue("70");
+    await expect(page.getByTestId("matches-preview")).toBeVisible();
+
+    // A save of the scoring settings leaves the visibility out, so it stays as stored.
+    await page.getByTestId("match-weight-normalize").click();
+    await page.getByTestId("match-settings-save").click();
+    await expect.poll(() => sent.length).toBe(3);
+    expect(sent[2]).not.toHaveProperty("candidate_explanation_visible");
+  },
+);
+
+for (const failure of ["offline", "refused", "unread", "aborted", "failed"] as const) {
+  scenario(`keeps the stored visibility when the save is ${failure}`, async ({ page, context, appLocale }) => {
+    await openMatches(page, appLocale);
+    await page.route(
+      ({ pathname }) => pathname.endsWith(`/jobs/${ids.job}/match-settings`),
+      (route) => {
+        const put = route.request().method() === "PUT";
+        // The read before the write fails: nothing was sent.
+        if (failure === "offline" || (failure === "unread" && !put)) return route.abort();
+        if (!put) return route.fallback();
+        if (failure === "aborted") return route.abort();
+        return route.fulfill({ status: failure === "refused" ? 422 : 500, json: {} });
+      },
+    );
+    const toggle = page.getByTestId("match-candidate-visibility");
+    await toggle.click();
+    if (failure === "offline") await context.setOffline(true);
+    await page.getByTestId("match-candidate-visibility-confirm").click();
+    await expect(page.getByTestId("match-candidate-visibility-error")).toHaveText(
+      translate(
+        appLocale,
+        failure === "offline"
+          ? "errors.notSent"
+          : failure === "aborted" || failure === "failed"
+            ? "jobs.matching.visibility.unconfirmed"
+            : "jobs.matching.visibility.failed",
+      ),
+    );
+    await expect(toggle).not.toBeChecked();
+    await expect(toggle).toBeEnabled();
+  });
+}
+
+scenario("keeps the saved visibility when an older read answers late", async ({ page, appLocale }) => {
+  await openMatches(page, appLocale);
+  let saved: Record<string, unknown> | undefined;
+  let held: { request: Request; answer: () => Promise<void> } | undefined;
+  let holding = true;
+  await page.route(
+    ({ pathname }) => pathname.endsWith(`/jobs/${ids.job}/match-settings`),
+    async (route) => {
+      if (route.request().method() === "PUT") {
+        saved = route.request().postDataJSON() as Record<string, unknown>;
+        return route.fulfill({ json: saved });
+      }
+      if (!holding) return route.fallback();
+      holding = false;
+      // The page may have cancelled this read by the time it is answered.
+      held = { request: route.request(), answer: () => route.fallback().catch(() => undefined) };
+    },
+  );
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  await expect.poll(() => held).toBeDefined();
+  const cancelled = page.waitForEvent("requestfailed", (request) => request === held?.request);
+  const toggle = page.getByTestId("match-candidate-visibility");
+  await toggle.click();
+  await page.getByTestId("match-candidate-visibility-confirm").click();
+  await expect.poll(() => saved).toBeDefined();
+  // The save cancels the older read, so its answer is never applied.
+  await cancelled;
+  await held?.answer();
+  await expect(toggle).toBeChecked();
 });

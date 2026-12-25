@@ -114,11 +114,19 @@ function PortalOverview({ notice, onLeaveErasure }: { notice?: PortalRequestReas
   // answer, so the request form keeps what the person typed.
   const [wasSignedOut, setWasSignedOut] = useState(false);
   if ((me.isError || me.current) && wasSignedOut !== signedOut) setWasSignedOut(signedOut);
-  const erasure = useErasureConfirmation(organizationSlug, me.current?.session_reference, setErased);
+  const erasure = useErasureConfirmation(
+    organizationSlug,
+    me.current?.session_reference,
+    setErased,
+    me.current ? me.dataUpdatedAt : undefined,
+  );
+  const navigate = useNavigate();
   const overviewGone = signedOut || (wasSignedOut && !me.isError && !me.current);
   const leaveErasure = () => {
     erasure.clear();
     onLeaveErasure();
+    // A notice that brought the person here says nothing about what comes after the erasure.
+    void navigate({ to: "/privacy/$organizationSlug", params: { organizationSlug }, search: {}, replace: true });
   };
   if (erased) return <ErasureReceiptView erased={erased} organizationSlug={organizationSlug} onBack={leaveErasure} />;
 
