@@ -2180,7 +2180,7 @@ repair registers it in `talent_hnsw_indexes`; the index executor builds and drop
 executor every search uses the exact form, which is correct and slower, and the workers warn
 (`talent_hnsw_registry_stuck`) about rows that have waited for more than an hour.
 
-With the role split, run the executor as a process of its own, a sidecar or a scheduled task, with
+With the role split, run the executor as a process of its own or a sidecar, with
 the credential of `talvoro_index` and nothing else:
 
 ```sh

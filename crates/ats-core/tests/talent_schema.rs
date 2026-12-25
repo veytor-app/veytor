@@ -5,6 +5,8 @@
 //! that needs one runs the statements under a role name of its own. The event trigger of
 //! `docs/deployment/database.md` needs a superuser and is not exercised here.
 
+mod index_role;
+
 use std::sync::Arc;
 
 use ats_core::ai::ManualClock;
@@ -16,6 +18,7 @@ use ats_core::privacy::registry::{CandidateRef, CurrentKeys, PROVIDERS};
 use ats_core::secret::Secret;
 use ats_core::talent::hnsw::{ExecutorError, IndexExecutor};
 use ats_core::testing::{self, TestDatabase, tenant_tx};
+use index_role::IndexRole;
 use sqlx::{Connection, PgConnection, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
@@ -345,47 +348,10 @@ async fn a_single_role_install_keeps_its_owner_and_refuses_a_truncate() {
     assert_eq!(refused(&mut connection, TRUNCATE).await, TRUNCATE_REFUSED);
 }
 
-/// A login role of this test alone, a member of nothing, which the current role administers.
-struct IndexRole {
-    name: String,
-    password: String,
-}
-
-impl IndexRole {
-    async fn create(pool: &PgPool) -> Self {
-        let role = Self {
-            name: format!("talent_index_{}", Uuid::new_v4().simple()),
-            password: Uuid::new_v4().simple().to_string(),
-        };
-        let Self { name, password } = &role;
-        sqlx::raw_sql(&format!(
-            r#"CREATE ROLE "{name}" LOGIN PASSWORD '{password}' NOSUPERUSER NOBYPASSRLS;
-               GRANT "{name}" TO current_user WITH INHERIT TRUE, SET TRUE"#
-        ))
-        .execute(pool)
+async fn connect(role: &IndexRole, database: &TestDatabase) -> PgConnection {
+    PgConnection::connect_with(&role.options(database))
         .await
-        .unwrap();
-        role
-    }
-
-    async fn connect(&self, database: &TestDatabase) -> PgConnection {
-        let settings = database.settings();
-        let options = settings.connect_options.expose().clone();
-        PgConnection::connect_with(&options.username(&self.name).password(&self.password))
-            .await
-            .unwrap()
-    }
-
-    async fn drop(self, pool: &PgPool) {
-        let name = &self.name;
-        sqlx::raw_sql(&format!(
-            r#"REASSIGN OWNED BY "{name}" TO current_user; DROP OWNED BY "{name}";
-               DROP ROLE "{name}""#
-        ))
-        .execute(pool)
-        .await
-        .unwrap();
-    }
+        .unwrap()
 }
 
 /// The role-split assertions of ADR 0012 section 2 that need no superuser, for a database whose
@@ -395,7 +361,7 @@ async fn assert_role_split(database: &TestDatabase, pool: &PgPool, role: &IndexR
     let (a, b) = (tenant(pool, "split-a").await, tenant(pool, "split-b").await);
     seed(pool, a).await;
     seed(pool, b).await;
-    let mut index = role.connect(database).await;
+    let mut index = connect(role, database).await;
 
     // Every other table is denied, and nothing but the registry's three grants is held.
     let reachable: Vec<String> = sqlx::query_scalar(
@@ -456,7 +422,7 @@ async fn assert_role_split(database: &TestDatabase, pool: &PgPool, role: &IndexR
     .execute(pool)
     .await
     .unwrap();
-    let mut truncating = holder.connect(database).await;
+    let mut truncating = connect(&holder, database).await;
     assert_eq!(refused(&mut truncating, TRUNCATE).await, TRUNCATE_REFUSED);
     truncating.close().await.unwrap();
     holder.drop(pool).await;
@@ -508,9 +474,8 @@ async fn assert_role_split(database: &TestDatabase, pool: &PgPool, role: &IndexR
 }
 
 fn executor(database: &TestDatabase, role: &IndexRole) -> IndexExecutor {
-    let options = database.settings().connect_options.expose().clone();
     IndexExecutor::new(
-        Secret::new(options.username(&role.name).password(&role.password)),
+        Secret::new(role.options(database)),
         Arc::new(ManualClock::new(AT.parse().unwrap())),
     )
 }
@@ -550,19 +515,7 @@ async fn the_documented_statements_adopt_a_role_created_after_the_migration() {
         executor(&database, &role).check_ownership().await,
         Err(ExecutorError::NotTheOwner)
     ));
-    let document = include_str!("../../../docs/deployment/database.md");
-    let (_, rest) = document
-        .split_once("<!-- talent-index-adoption -->\n\n```sql\n")
-        .expect("the adoption statements");
-    let (statements, _) = rest.split_once("```").unwrap();
-    sqlx::raw_sql(
-        &statements
-            .replace("talvoro_index", &role.name)
-            .replace("talvoro_owner", "current_user"),
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
+    role.adopt(&pool).await;
     assert_role_split(&database, &pool, &role).await;
     role.drop(&pool).await;
 }
