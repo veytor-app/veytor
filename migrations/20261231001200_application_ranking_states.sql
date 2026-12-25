@@ -124,9 +124,16 @@ BEGIN
         e.config_digest, e.overall_skill_sim, e.recent_skill_sim, e.seniority_fit, e.fit_raw,
         e.score_halves, coalesce(f.inputs, '{}')
     FROM public.applications a
-    JOIN public.candidates c
-        ON c.organization_id = a.organization_id AND c.business_unit_id = a.business_unit_id
-        AND c.id = a.candidate_id
+    -- LATERAL with LIMIT keeps the whole key in the index condition. A transaction that has just
+    -- filled the tables has no statistics, and a plain join then reads every candidate of the
+    -- organization for each application.
+    JOIN LATERAL (
+        SELECT c.anonymized_at
+        FROM public.candidates c
+        WHERE c.organization_id = a.organization_id AND c.business_unit_id = a.business_unit_id
+          AND c.id = a.candidate_id
+        LIMIT 1
+    ) c ON true
     LEFT JOIN LATERAL (
         SELECT l.id, l.expires_at, l.notice_version
         FROM (
@@ -171,9 +178,15 @@ BEGIN
         ORDER BY (p.status = 'succeeded') DESC, p.created_at DESC, p.id DESC
         LIMIT 1
     ) p ON true
-    LEFT JOIN public.application_fit_evaluations e
-        ON e.organization_id = a.organization_id AND e.business_unit_id = a.business_unit_id
-        AND e.application_id = a.id AND c.anonymized_at IS NULL
+    LEFT JOIN LATERAL (
+        SELECT e.resume_parse_id, e.consent_grant_id, e.settings_version, e.criteria_digest,
+            e.config_digest, e.overall_skill_sim, e.recent_skill_sim, e.seniority_fit, e.fit_raw,
+            e.score_halves
+        FROM public.application_fit_evaluations e
+        WHERE e.organization_id = a.organization_id AND e.business_unit_id = a.business_unit_id
+          AND e.application_id = a.id AND c.anonymized_at IS NULL
+        LIMIT 1
+    ) e ON true
     LEFT JOIN LATERAL (
         SELECT array_agg(DISTINCT l.details ->> 'inputs') AS inputs
         FROM public.audit_logs l
