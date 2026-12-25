@@ -2515,3 +2515,43 @@ async fn invitation_issuance_refuses_the_credentials_the_origin_rules_refuse() {
     assert_eq!(sent.status, 201, "{}", sent.text);
     assert_eq!(mail.sent().len(), 1);
 }
+
+/// A key lookup that fails says nothing about the key, so it is not answered as a request
+/// without one: a valid key with no `Origin` gets a retryable `503`, not `403`. A request the
+/// lookup decides, or needs no lookup, is refused as before.
+#[tokio::test]
+async fn a_failed_key_lookup_answers_503_before_the_origin_check() {
+    let app = AuthApp::new().await;
+    let acme = org(&app, "acme").await;
+    let (_, key) = created(&app, &acme.owner_token, json!({ "role": "admin" })).await;
+    let write = async |authorization: Option<&str>, origin: Option<&str>| {
+        key_send(
+            &app,
+            "POST",
+            "/v1/business-units",
+            authorization,
+            None,
+            origin,
+            Some(json!({ "name": "After the outage" })),
+        )
+        .await
+    };
+
+    let unknown = bearer(&unknown_key());
+    assert_problem(&write(Some(&unknown), None).await, 403, "csrf-rejected");
+    assert_problem(
+        &write(None, Some(FOREIGN_ORIGIN)).await,
+        403,
+        "csrf-rejected",
+    );
+
+    app.pool.close().await;
+
+    let valid = bearer(&key);
+    assert_problem(&write(Some(&valid), None).await, 503, "service-unavailable");
+    assert_problem(
+        &write(None, Some(FOREIGN_ORIGIN)).await,
+        403,
+        "csrf-rejected",
+    );
+}

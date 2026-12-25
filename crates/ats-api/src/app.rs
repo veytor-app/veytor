@@ -984,6 +984,31 @@ pub async fn check_append_only_privileges(pool: &PgPool) -> Result<(), StartupEr
     Ok(())
 }
 
+/// Warns once when the pools of this process (the API's own of `api_connections`, the live
+/// board's poller, and the job workers') can open more connections than the database server
+/// gives an ordinary role. It does not stop the API, which may run with little traffic for a
+/// long time before a connection is refused.
+async fn check_connection_limit(pool: &PgPool, api_connections: u32) -> Result<(), StartupError> {
+    let available: i32 = sqlx::query_scalar(
+        "SELECT current_setting('max_connections')::int
+              - current_setting('superuser_reserved_connections')::int
+              - COALESCE(current_setting('reserved_connections', true)::int, 0)",
+    )
+    .fetch_one(pool)
+    .await
+    .map_err(DbError::from)?;
+    let opens = i64::from(api_connections) + 1 + i64::from(ats_workers::POOL_CONNECTIONS);
+    if opens > i64::from(available) {
+        tracing::warn!(
+            opens,
+            available,
+            "this process can open more database connections than the server gives it; raise \
+             max_connections or lower VEYTOR_DB_MAX_CONNECTIONS (docs/deployment/database.md)"
+        );
+    }
+    Ok(())
+}
+
 /// A connected, migrated API that has not bound its listener yet.
 #[derive(Debug)]
 pub struct PreparedApi {
@@ -1031,6 +1056,7 @@ impl PreparedApi {
             return Err(err.into());
         }
         check_append_only_privileges(&pool).await?;
+        check_connection_limit(&pool, config.database.max_connections).await?;
         let digest_keys = {
             let raw = config.identity_digest_key.clone();
             match DigestKeys::load_with(&pool, |name| {
