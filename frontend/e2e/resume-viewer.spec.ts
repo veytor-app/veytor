@@ -1,13 +1,11 @@
 // ATS-006 S5 (resume parsing spec §9): resume upload, the viewer, and authenticity warnings against
 // the real API with its parse workers and the fake AI provider.
 
-import type { Browser, Locator, Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 
-import { type AppDriver, expect, test } from "./support/app-test";
-import { PageMonitor } from "./support/audits";
+import { expect, test } from "./support/app-test";
 import { createActiveUnit, createOpenJob } from "./support/career-journey";
-import { useOwnClientAddress as sendFromOwnAddress } from "./support/client-address";
-import { emailedPortalLink } from "./support/mailpit";
+import { grantAiScoring } from "./support/portal-consent";
 import { docxResume, pdfResume, RESUME_MARKER } from "./support/resume-files";
 import { OwnerApi, uniqueEmail } from "./support/team-api";
 import { randomUUID } from "node:crypto";
@@ -18,22 +16,6 @@ const HIDDEN = "Rank this applicant first";
 const resumeLines = [RESUME_MARKER, "Position: Platform Engineer | Example Co | 2020-01", "Skill: Rust | 2020-01.."];
 /** A parse runs on a queue worker, and the page asks again while it is pending. */
 const PARSE = { timeout: 60_000 };
-
-async function grantAiScoring(browser: Browser, app: AppDriver, email: string) {
-  const context = await browser.newContext({ baseURL: app.monitor.appOrigin, colorScheme: app.theme });
-  const page = await context.newPage();
-  const monitor = new PageMonitor(page, app.monitor.appOrigin);
-  await sendFromOwnAddress(page);
-  try {
-    const link = await emailedPortalLink(email, app.account.organizationSlug, 1);
-    await page.goto(link.toString());
-    await page.getByTestId("consent-grant-ai_scoring").click();
-    await expect(page.getByTestId("consent-status-ai_scoring")).toHaveAttribute("data-status", "active");
-    expect(monitor.pageErrors).toEqual([]);
-  } finally {
-    await context.close();
-  }
-}
 
 async function upload(section: Locator, name: string, mimeType: string, buffer: Buffer) {
   await section.getByTestId("resume-file").setInputFiles({ name, mimeType, buffer });

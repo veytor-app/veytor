@@ -5,9 +5,15 @@ import { crc32 } from "node:zlib";
 
 export const RESUME_MARKER = "VEYTOR-RESUME-FIXTURE 1";
 
-/** A one-page PDF with `lines` as visible text. The lines hold no parenthesis or backslash. */
-export function pdfResume(lines: string[]): Buffer {
-  const content = lines.map((line, index) => `BT /F1 12 Tf 72 ${720 - index * 20} Td (${line}) Tj ET`).join("\n");
+/**
+ * A one-page PDF with `lines` as visible text and `hidden` as `#FEFEFE` text on the white page.
+ * The lines hold no parenthesis or backslash.
+ */
+export function pdfResume(lines: string[], hidden?: string): Buffer {
+  const show = (line: string, index: number) => `BT /F1 12 Tf 72 ${720 - index * 20} Td (${line}) Tj ET`;
+  const content = [...lines.map(show), ...(hidden ? [`0.996 0.996 0.996 rg ${show(hidden, lines.length)}`] : [])].join(
+    "\n",
+  );
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
     "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
