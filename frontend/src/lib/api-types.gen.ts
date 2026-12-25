@@ -1304,7 +1304,7 @@ export interface paths {
         };
         /** @description The job's match settings. Requires jobs.read. */
         get: operations["getMatchSettings"];
-        /** @description Replace the job's match settings. A change scores its applications again. Requires jobs.manage. */
+        /** @description Replace the job's match settings. A change to the scoring settings scores its applications again; candidate_explanation_visible alone does not, and stays as stored when left out. Requires jobs.manage. */
         put: operations["updateMatchSettings"];
         post?: never;
         delete?: never;
@@ -2818,6 +2818,27 @@ export interface paths {
          * @description Requires a confirmation session, or a portal session opened by an email link. Idempotent.
          */
         post: operations["confirmApplicationSubmission"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/portal/applications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The signed-in candidate's applications, newest first.
+         * @description A phone session never gets an evaluation, and an unenrolled one gets no application. An
+         *     evaluation is the explanation of the fit in plain language, without a score or a rank.
+         */
+        get: operations["listPortalApplications"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -6423,6 +6444,11 @@ export interface components {
         /** @enum {string} */
         MatchSeniorityLevel: "entry" | "junior" | "mid" | "senior" | "lead";
         MatchSettings: {
+            /**
+             * @description Whether candidates see their AI evaluation. A write that leaves it out, or sends null,
+             *     keeps the stored value. The ranking does not send it.
+             */
+            candidate_explanation_visible?: boolean | null;
             /** Format: int32 */
             recency_window_months: number;
             seniority_level: null | components["schemas"]["MatchSeniorityLevel"];
@@ -7330,6 +7356,26 @@ export interface components {
             provider: string;
             purpose: components["schemas"]["PurposeBody"];
         };
+        PortalApplication: {
+            business_unit_name: string;
+            /** Format: date-time */
+            created_at: string;
+            evaluation: null | components["schemas"]["PortalEvaluation"];
+            /** Format: uuid */
+            id: string;
+            job: components["schemas"]["PortalApplicationJob"];
+        };
+        PortalApplicationJob: {
+            title: string;
+        };
+        PortalApplicationList: {
+            items: components["schemas"]["PortalApplication"][];
+            omitted: components["schemas"]["ExportOmission"][];
+            /** @description `partial` when `omitted` says that an evaluation was left out. */
+            status: components["schemas"]["PortalApplicationsStatus"];
+        };
+        /** @enum {string} */
+        PortalApplicationsStatus: "complete" | "partial";
         /** @description The candidate's own record. */
         PortalCandidateBody: {
             /** @description `null` for a candidate who holds no email. */
@@ -7428,6 +7474,31 @@ export interface components {
             confirm: boolean;
             /** @description Reference from the displayed overview; required after session authentication. */
             session_reference: string;
+        };
+        PortalEvaluation: {
+            /** Format: uuid */
+            ai_audit_entry_id: string;
+            criteria: components["schemas"]["PortalEvaluationCriterion"][];
+            /** Format: date-time */
+            evaluated_at: string;
+            human_review: null | components["schemas"]["PortalEvaluationReview"];
+        };
+        /** @description One criterion in plain language. Never a score, a weight, or a rank. */
+        PortalEvaluationCriterion: {
+            dimension: components["schemas"]["ExplanationDimension"];
+            name: string;
+            /** @description `unverified` marks a downgraded item: the statement was not found in the resume. */
+            polarity: components["schemas"]["ExplanationPolarity"];
+            /** @description The resume's own words, only when the quote is verified or relocated. */
+            quote: string | null;
+            statement: string;
+        };
+        /** @description The human review request filed on an evaluation. */
+        PortalEvaluationReview: {
+            /** Format: uuid */
+            request_id: string;
+            /** @description Awaiting identity check, open, scheduled, completed, or rejected. */
+            status: string;
         };
         /** @description A magic link request. */
         PortalLinkRequest: {
@@ -15956,6 +16027,17 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
+            /** @description The ranking could not be read in time; retry. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
         };
     };
     createReferralLink: {
@@ -21798,6 +21880,53 @@ export interface operations {
                 };
             };
             /** @description Service Unavailable. Nothing was done; retry. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    listPortalApplications: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The candidate's applications. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PortalApplicationList"];
+                };
+            };
+            /** @description Unauthenticated: no portal session, or it expired or ended; or the request carries an `Authorization` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable: the candidate's record stayed locked by another change, or too many portal requests are in progress. Nothing was done; retry the request. */
             503: {
                 headers: {
                     [name: string]: unknown;

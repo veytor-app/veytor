@@ -33,11 +33,14 @@ export function FitExplanation({
   candidateId,
   fit,
   explanation,
+  canReadResume,
 }: {
   unit: string;
   candidateId: string;
   fit: FitEvaluation;
   explanation: Explanation;
+  /** `candidates.read` in the unit: without it a citation is a page number only. */
+  canReadResume: boolean;
 }) {
   const { t } = useTranslation();
   // The offsets hold only in the parse they were cited from: a new scoring parse must not move under them.
@@ -47,6 +50,8 @@ export function FitExplanation({
   const names = new Map(fit.criteria.map((criterion) => [criterion.criterion_id, criterion.name]));
   const parseId = fit.resume_parse_id;
   const { status, items, provider, model } = explanation;
+  // Losing the permission closes the viewer, and regaining it does not open it again.
+  if (!canReadResume && cited) setCited(null);
 
   return (
     <section aria-labelledby="fit-explanation-title" data-testid="fit-explanation" className="space-y-3">
@@ -96,7 +101,7 @@ export function FitExplanation({
                             {item.statement}
                           </p>
                         )}
-                        {span && parseId !== null ? (
+                        {span && parseId !== null && canReadResume ? (
                           <Button
                             size="sm"
                             variant="outline"
@@ -116,6 +121,13 @@ export function FitExplanation({
                             <Quote size={16} strokeWidth={1.75} aria-hidden="true" />
                             {t("candidates.resume.viewer.page", { page: span.page })}
                           </Button>
+                        ) : span && parseId !== null ? (
+                          <p
+                            className="text-muted-foreground font-mono text-xs tabular-nums"
+                            data-testid={`fit-explanation-page-${key}`}
+                          >
+                            {t("candidates.resume.viewer.page", { page: span.page })}
+                          </p>
                         ) : item.evidence === "unverified" ? (
                           <p className="text-muted-foreground text-xs" data-testid={`fit-explanation-not-found-${key}`}>
                             {t("jobs.matching.explanation.notFound")}
@@ -136,7 +148,7 @@ export function FitExplanation({
           ) : null}
         </div>
       )}
-      {cited ? (
+      {cited && canReadResume ? (
         <ResumeViewer
           unit={unit}
           candidateId={candidateId}

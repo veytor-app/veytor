@@ -15,6 +15,7 @@ use axum::http::HeaderMap;
 use axum::http::header::{CACHE_CONTROL, CONTENT_DISPOSITION};
 use axum::response::IntoResponse;
 use axum::{Extension, Json};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use utoipa::ToSchema;
 
@@ -239,7 +240,7 @@ pub struct ExportAnswer {
     pub answer: String,
 }
 
-#[derive(ToSchema)]
+#[derive(Clone, Deserialize, Serialize, ToSchema)]
 pub struct ExportOmission {
     /// `application_submissions`, `candidate_documents`, `resume_parses`,
     /// `application_fit_evaluations` or `ai_audit_entries`.
