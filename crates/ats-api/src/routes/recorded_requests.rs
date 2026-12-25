@@ -334,6 +334,7 @@ pub async fn record_request(
     };
     let now = state.clock.now();
     let received = received_on(&body.received_on, candidate.created_at, now)?;
+    let received_date = received.to_zoned(jiff::tz::TimeZone::UTC).date();
     let evaluation = body.ai_audit_entry_id.map(AiAuditEntryId::from_uuid);
     if evaluation.is_some() && kind != RequestKind::HumanReview {
         return Err(invalid(
@@ -371,7 +372,7 @@ pub async fn record_request(
             &candidate,
             revision,
             via,
-            None,
+            Some(received_date),
             scope.ctx.actor(),
             trace.clone(),
             now,
@@ -422,6 +423,7 @@ pub async fn record_request(
                 request_id: request.id,
                 kind,
                 received_via: via,
+                received_on: received_date,
             },
             trace,
             now,
