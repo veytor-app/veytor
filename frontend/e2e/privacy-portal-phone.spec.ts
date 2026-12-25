@@ -66,7 +66,7 @@ for (const phoneSignIn of [false, true]) {
   });
 }
 
-test("a lost answer to a code offers a new one", async ({ app, account, page }) => {
+test("a lost answer to a code offers a new one", async ({ app, account, page }, testInfo) => {
   // The real server cannot lose an answer, so both calls are answered here.
   await page.route(
     (url) => url.pathname.endsWith("/v1/portal/codes"),
@@ -85,6 +85,7 @@ test("a lost answer to a code offers a new one", async ({ app, account, page }) 
   await page.getByTestId("portal-code").fill("123456");
   await page.getByTestId("portal-code-verify").click();
   await expect(page.getByTestId("portal-code-error")).toHaveText(app.t("privacy.phone.unconfirmed"));
+  await page.screenshot({ path: testInfo.outputPath("code-unconfirmed.png"), animations: "disabled" });
   await page.getByTestId("portal-code-again").click();
   await expect(page.getByTestId("portal-phone")).toBeVisible();
   await expect(page.getByTestId("portal-code-error")).toHaveCount(0);
