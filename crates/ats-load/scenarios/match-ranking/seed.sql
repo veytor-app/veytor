@@ -68,8 +68,9 @@ FROM generate_series(0, 239999) AS i;
 
 -- The ranking state triggers plan their refresh with no statistics while one transaction fills the
 -- tables, which takes hours at this size. They are off for the bulk inserts, and one refresh after
--- ANALYZE writes every row, as the migration's backfill does. The run then compares the rows with
+-- them writes every row, as the migration's backfill does. The run then compares the rows with
 -- the full rule.
+-- The key checks plan the same way, so each table is analyzed before the rows that refer to it.
 ALTER TABLE applications DISABLE TRIGGER applications_ranking_insert;
 ALTER TABLE privacy_consents DISABLE TRIGGER privacy_consents_ranking_insert;
 ALTER TABLE candidate_documents DISABLE TRIGGER candidate_documents_ranking_insert;
@@ -84,6 +85,7 @@ SELECT candidate, md5('ats-load:org')::uuid, md5('ats-load:unit')::uuid, 'Candid
        jsonb_build_object('kind', 'user', 'id', md5('ats-load:user')::uuid),
        at, timestamptz '2028-01-01 00:00:00+00', at
 FROM ats_load_rows;
+ANALYZE candidates;
 
 INSERT INTO applications (id, organization_id, business_unit_id, job_id, candidate_id, current_stage_id,
                           stage_entered_at, source, created_by, created_at, updated_at)
@@ -91,6 +93,7 @@ SELECT application, md5('ats-load:org')::uuid, md5('ats-load:unit')::uuid, md5('
        candidate, md5('ats-load:stage:' || job || ':screening')::uuid, at, 'staff',
        jsonb_build_object('kind', 'user', 'id', md5('ats-load:user')::uuid), at, at
 FROM ats_load_rows;
+ANALYZE applications;
 
 INSERT INTO privacy_consents (id, organization_id, business_unit_id, candidate_id, purpose, action,
                               notice_pack_id, notice_version, notice_sha256, locale, source,
@@ -98,6 +101,7 @@ INSERT INTO privacy_consents (id, organization_id, business_unit_id, candidate_i
 SELECT consent, md5('ats-load:org')::uuid, md5('ats-load:unit')::uuid, candidate, 'ai_scoring',
        'granted', 'us', 1, repeat('a', 64), 'en-US', 'portal', at
 FROM ats_load_rows WHERE consented;
+ANALYZE privacy_consents;
 
 -- As the intakes write them: the address was checked when the document arrived.
 INSERT INTO candidate_documents (id, organization_id, business_unit_id, candidate_id, application_id,
@@ -108,6 +112,7 @@ SELECT document, md5('ats-load:org')::uuid, md5('ats-load:unit')::uuid, candidat
        at, channel, 'accepted', CASE WHEN channel = 'inbound_email' THEN digest END,
        CASE WHEN channel <> 'staff_upload' THEN false END
 FROM ats_load_rows JOIN ats_load_addresses USING (i);
+ANALYZE candidate_documents;
 
 INSERT INTO application_submissions (id, organization_id, business_unit_id, job_id, candidate_id,
     application_id, document_id, kind, reference, contact_key_kind, contact_key_digest,
@@ -119,6 +124,7 @@ SELECT md5('ats-load:submission:' || i)::uuid, md5('ats-load:org')::uuid, md5('a
        '{}'::jsonb, '1', 'career_site', '[]'::jsonb, at, 'email_link', at
 FROM ats_load_rows JOIN ats_load_addresses USING (i)
 WHERE channel = 'fast_apply';
+ANALYZE application_submissions;
 
 INSERT INTO resume_parses (id, organization_id, business_unit_id, candidate_id, document_id, status,
                            extractor, parser_version, source_text, source_text_sha256,
@@ -127,6 +133,7 @@ SELECT parse, md5('ats-load:org')::uuid, md5('ats-load:unit')::uuid, candidate, 
        'pdf_text', 'rp1', 'text', sha256(convert_to('text', 'UTF8')),
        '{"version":1,"positions":[],"skills":[],"languages":[]}'::jsonb, consent, date '2026-01-01', at, at
 FROM ats_load_rows WHERE scored;
+ANALYZE resume_parses;
 
 INSERT INTO application_fit_evaluations (id, organization_id, business_unit_id, application_id,
     application_created_at, candidate_id, job_id, resume_parse_id, settings, settings_version,
@@ -145,6 +152,7 @@ FROM (
            ((((i * 7919) % 1001 + ((i::bigint * 104729) % 1001)::int) / 2) * 20 + 1000) / 2000 AS halves
     FROM ats_load_rows r WHERE r.scored
 ) AS scored;
+ANALYZE application_fit_evaluations;
 
 ALTER TABLE applications ENABLE TRIGGER applications_ranking_insert;
 ALTER TABLE privacy_consents ENABLE TRIGGER privacy_consents_ranking_insert;
@@ -152,13 +160,6 @@ ALTER TABLE candidate_documents ENABLE TRIGGER candidate_documents_ranking_inser
 ALTER TABLE application_submissions ENABLE TRIGGER application_submissions_ranking_insert;
 ALTER TABLE resume_parses ENABLE TRIGGER resume_parses_ranking_insert;
 ALTER TABLE application_fit_evaluations ENABLE TRIGGER application_fit_evaluations_ranking_insert;
-ANALYZE candidates;
-ANALYZE applications;
-ANALYZE privacy_consents;
-ANALYZE candidate_documents;
-ANALYZE application_submissions;
-ANALYZE resume_parses;
-ANALYZE application_fit_evaluations;
 SELECT public.veytor_refresh_ranking_states(md5('ats-load:org')::uuid, array_agg(id))
 FROM candidates WHERE organization_id = md5('ats-load:org')::uuid;
 
