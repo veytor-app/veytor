@@ -5543,7 +5543,7 @@
             "type": "string"
           },
           "section": {
-            "description": "`application_submissions`, `resume_parses` or `ai_audit_entries`.",
+            "description": "`application_submissions`, `resume_parses`, `ai_audit_entries` or `privacy_requests`.",
             "type": "string"
           }
         },

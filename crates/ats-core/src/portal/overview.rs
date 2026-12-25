@@ -18,6 +18,7 @@ use crate::privacy::ai_audit::EvaluationCursor;
 use crate::privacy::ai_audit::{self, AiEvaluationSummary};
 use crate::privacy::audit::ReceivedVia;
 use crate::privacy::consents::ConsentState;
+use crate::privacy::registry::{CandidateRef, CurrentKeys};
 use crate::privacy::requests::{RequestKind, RequestStatus};
 use crate::repo;
 use crate::repo::business_units::BusinessUnit;
@@ -25,6 +26,8 @@ use crate::repo::candidates::Candidate;
 use crate::repo::organizations::Organization;
 use crate::repo::phone_state::GrantRefusal;
 use crate::repo::privacy_requests;
+use crate::resumes;
+pub use crate::resumes::privacy::Withheld;
 use crate::tenancy::TenantTx;
 
 /// How many AI evaluations the overview holds; the older ones are read page by page.
@@ -189,6 +192,29 @@ pub struct PortalOverview {
     pub requests: Vec<RequestSummary>,
 }
 
+/// What the principal's candidate does not read at `now`, by the keys they hold.
+pub async fn withheld(
+    tx: &mut TenantTx,
+    principal: &PortalPrincipal,
+    now: Timestamp,
+) -> Result<Withheld, DbError> {
+    let candidate =
+        repo::candidates::get(tx, principal.business_unit_id, principal.candidate_id).await?;
+    let contact = candidate.as_ref();
+    let current = CurrentKeys::of(
+        &principal.keys,
+        tx.organization_id(),
+        contact.and_then(|candidate| candidate.email.as_deref()),
+        contact.and_then(|candidate| candidate.phone.as_deref()),
+    );
+    let reference = CandidateRef {
+        business_unit_id: principal.business_unit_id,
+        candidate_id: principal.candidate_id,
+        at: now,
+    };
+    resumes::privacy::withheld(tx, &reference, &current).await
+}
+
 /// The overview of the principal's candidate at `now`, with links under `public_origin`.
 /// `None` when the candidate is gone or anonymized.
 ///
@@ -277,6 +303,7 @@ pub async fn overview(
         );
         consents.insert(purpose, state);
     }
+    let withheld = withheld(tx, principal, now).await?;
     let (ai_evaluations, ai_evaluations_next) = match phone_proof {
         Some(_) => (None, None),
         None => {
@@ -286,6 +313,7 @@ pub async fn overview(
                 principal.candidate_id,
                 None,
                 LATEST_EVALUATIONS,
+                &withheld.entries,
             )
             .await?;
             (Some(page.items), page.next)
@@ -302,6 +330,7 @@ pub async fn overview(
     )
     .await?
     .into_iter()
+    .filter(|request| !withheld.requests.contains(&request.id))
     .map(|request| RequestSummary {
         id: request.id,
         kind: request.kind,

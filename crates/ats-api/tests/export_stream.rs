@@ -32,6 +32,7 @@ use futures_util::TryStreamExt as _;
 use http_body_util::BodyExt as _;
 use serde_json::{Value, json};
 use tower::ServiceExt as _;
+use uuid::Uuid;
 
 const PAGE: usize = 500;
 
@@ -327,13 +328,15 @@ async fn a_long_history_is_exported_whole_and_read_by_its_indexes() {
         75
     );
 
-    let explain = async |query: &str, numbers: &[i64]| {
+    let explain = async |query: &str, numbers: &[i64], without: Option<&[Uuid]>| {
         let mut tx = testing::tenant_tx(&w.app.pool, w.org.id).await;
-        let plan = testing::explain_candidate_read(&mut tx, query, w.org.unit, w.id, numbers).await;
+        let plan =
+            testing::explain_candidate_read(&mut tx, query, w.org.unit, w.id, numbers, without)
+                .await;
         tx.commit().await.unwrap();
         plan
     };
-    let plan = explain(repo::ai_audit::QUERIES[10], &[50]).await;
+    let plan = explain(repo::ai_audit::QUERIES[10], &[50], Some(&[Uuid::new_v4()])).await;
     assert!(
         plan.contains("ai_scoring_audit_logs_candidate_recent_idx"),
         "{plan}"
@@ -345,7 +348,12 @@ async fn a_long_history_is_exported_whole_and_read_by_its_indexes() {
         .await
         .unwrap();
     tx.commit().await.unwrap();
-    let plan = explain(repo::export_requests::QUERIES[7], &[high - 3, high, 500]).await;
+    let plan = explain(
+        repo::export_requests::QUERIES[7],
+        &[high - 3, high, 500],
+        None,
+    )
+    .await;
     assert!(
         plan.contains("ai_scoring_audit_logs_candidate_seq_idx"),
         "{plan}"

@@ -927,12 +927,14 @@ pub async fn list_portal_ai_evaluations(
         .map(|text| EvaluationCursor::decode(text).ok_or(ApiError::MalformedRequest))
         .transpose()?;
     let mut tx = ctx.tenant_tx(PortalAccess::Read).await?;
+    let withheld = overview::withheld(&mut tx, &ctx.principal, state.clock.now()).await?;
     let page = ai_audit::for_candidate(
         &mut tx,
         ctx.principal.business_unit_id,
         ctx.principal.candidate_id,
         after,
         limit,
+        &withheld.entries,
     )
     .await?;
     tx.commit().await?;

@@ -29,6 +29,7 @@
 
 pub mod chain;
 
+use std::collections::HashSet;
 use std::time::Duration;
 
 use jiff::Timestamp;
@@ -650,7 +651,8 @@ pub struct EvaluationPage {
     pub next: Option<EvaluationCursor>,
 }
 
-/// Up to `limit` AI evaluations of one candidate of `unit` after `after`, newest first. It reads
+/// Up to `limit` AI evaluations of one candidate of `unit` after `after`, newest first, leaving
+/// out the entries `without`. It reads
 /// one row more than it returns, never the rest of the history.
 pub async fn for_candidate(
     tx: &mut TenantTx,
@@ -658,13 +660,16 @@ pub async fn for_candidate(
     candidate: CandidateId,
     after: Option<EvaluationCursor>,
     limit: u32,
+    without: &HashSet<Uuid>,
 ) -> Result<EvaluationPage, DbError> {
-    let mut rows = repo::ai_audit::for_candidate(
+    let without: Vec<Uuid> = without.iter().copied().collect();
+    let mut rows = repo::ai_audit::for_candidate_without(
         tx,
         unit,
         candidate,
         after.map(|cursor| (cursor.occurred_at_micros, cursor.id)),
         i64::from(limit) + 1,
+        &without,
     )
     .await?;
     let more = rows.len() > limit as usize;

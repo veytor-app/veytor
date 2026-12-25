@@ -5547,7 +5547,7 @@ export interface components {
             count: number;
             /** @description `confirmed_under_previous_address`. */
             reason: string;
-            /** @description `application_submissions`, `resume_parses` or `ai_audit_entries`. */
+            /** @description `application_submissions`, `resume_parses`, `ai_audit_entries` or `privacy_requests`. */
             section: string;
         };
         ExportPeriod: {

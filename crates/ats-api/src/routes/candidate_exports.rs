@@ -174,7 +174,7 @@ pub struct ExportAnswer {
 
 #[derive(ToSchema)]
 pub struct ExportOmission {
-    /// `application_submissions`, `resume_parses` or `ai_audit_entries`.
+    /// `application_submissions`, `resume_parses`, `ai_audit_entries` or `privacy_requests`.
     pub section: String,
     pub count: u64,
     /// `confirmed_under_previous_address`.

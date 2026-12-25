@@ -109,6 +109,7 @@ const FOR_CANDIDATE: &str = concat!(
     "
 FROM ai_scoring_audit_logs l
 WHERE /*tenant*/l.organization_id = $1 AND l.business_unit_id = $2 AND l.candidate_id = $3
+  AND l.id <> ALL($5)
 ORDER BY l.occurred_at DESC, l.id
 LIMIT $4"
 );
@@ -121,8 +122,9 @@ const FOR_CANDIDATE_AFTER: &str = concat!(
     "
 FROM ai_scoring_audit_logs l
 WHERE /*tenant*/l.organization_id = $1 AND l.business_unit_id = $2 AND l.candidate_id = $3
-  AND l.occurred_at <= timestamptz 'epoch' + $5::bigint * interval '1 microsecond'
-  AND (l.occurred_at < timestamptz 'epoch' + $5::bigint * interval '1 microsecond' OR l.id > $6)
+  AND l.id <> ALL($5)
+  AND l.occurred_at <= timestamptz 'epoch' + $6::bigint * interval '1 microsecond'
+  AND (l.occurred_at < timestamptz 'epoch' + $6::bigint * interval '1 microsecond' OR l.id > $7)
 ORDER BY l.occurred_at DESC, l.id
 LIMIT $4"
 );
@@ -399,6 +401,18 @@ pub async fn for_candidate(
     after: Option<(i64, uuid::Uuid)>,
     limit: i64,
 ) -> Result<Vec<ChainRow>, DbError> {
+    for_candidate_without(tx, unit, candidate, after, limit, &[]).await
+}
+
+/// [`for_candidate`] without the entries `without`.
+pub async fn for_candidate_without(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+    after: Option<(i64, uuid::Uuid)>,
+    limit: i64,
+    without: &[uuid::Uuid],
+) -> Result<Vec<ChainRow>, DbError> {
     let organization_id = tx.organization_id();
     let sql = tenant_sql(if after.is_some() {
         FOR_CANDIDATE_AFTER
@@ -409,7 +423,8 @@ pub async fn for_candidate(
         .bind(organization_id.as_uuid())
         .bind(unit.as_uuid())
         .bind(candidate.as_uuid())
-        .bind(limit);
+        .bind(limit)
+        .bind(without);
     if let Some((micros, id)) = after {
         query = query.bind(micros).bind(id);
     }
