@@ -218,6 +218,7 @@ async function serveCandidate(page: Page, preferences: Schema["CandidateBody"]["
   await page.route(`${path}/candidates/${ids.candidate}/resume-parses`, (route) =>
     route.fulfill({ json: { items: [], latest_parse_id: null } }),
   );
+  await page.route(`${path}/candidates/${ids.candidate}/documents`, (route) => route.fulfill({ json: { items: [] } }));
   await page.route(`${path}/privacy-requests`, (route) => route.fulfill({ json: { items: [] } }));
 }
 
