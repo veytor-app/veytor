@@ -10,7 +10,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { isApiError } from "@/lib/api-client";
 import { candidateDocumentsQueryOptions } from "@/lib/fast-apply";
-import { selectResumeDocumentMutation } from "@/lib/resume-matching";
+import { selectResumeDocumentMutation, selectResumeErrorKey } from "@/lib/resume-matching";
 
 /** Which accepted resume an application is read and scored from (spec §5.1a). */
 export function ResumeChoice({
@@ -73,11 +73,7 @@ export function ResumeChoice({
       </Select>
       {select.isError ? (
         <p role="alert" className="text-destructive text-sm" data-testid="resume-choice-error">
-          {t(
-            isApiError(select.error) && select.error.status === 422
-              ? "candidates.resume.selectIneligible"
-              : "candidates.resume.selectFailed",
-          )}
+          {t(selectResumeErrorKey(select.error))}
         </p>
       ) : null}
     </div>
