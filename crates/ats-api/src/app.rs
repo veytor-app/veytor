@@ -1,6 +1,7 @@
 //! Configuration, router, and startup.
 
 use ats_core::geo::{PostalGeocoder, TsvPostalGeocoder};
+use sqlx::postgres::PgConnectOptions;
 use std::future::Future;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -15,7 +16,7 @@ use ats_core::auth::SessionSettings;
 use ats_core::auth::password::{Argon2Passwords, PasswordHasher};
 use ats_core::candidates::identity::{DigestKeys, KeyError};
 use ats_core::config::{
-    ConfigError, DatabaseSettings, env_lookup, lookup_var, parse_origin, parse_var,
+    ConfigError, DatabaseSettings, env_lookup, lookup_var, parse_origin, parse_var, require_var,
 };
 use ats_core::db::{self, DbError};
 use ats_core::email::{EmailSender, EmailSettings};
@@ -120,6 +121,14 @@ pub struct ApiConfig {
     /// `TALENT_REPAIR_BATCH`: the profiles one daily talent pool repair of an organization
     /// refreshes, and the ones it purges (ADR 0012 section 1). Default 2,000.
     pub talent_repair_batch: u32,
+    /// `TALENT_DEDICATED_INDEX_MAX_PER_ORG`: the dedicated vector indexes one organization can
+    /// have (ADR 0012 section 2). Default 5.
+    pub talent_max_indexes_per_org: u32,
+    /// `TALENT_INDEX_EXECUTOR` (`off`, the default, or `inprocess`) with
+    /// `TALENT_INDEX_EXECUTOR_POLL_SECONDS` (default 30): `Some` when this process builds the
+    /// indexes itself. It has no field for `TALENT_INDEX_DDL_DATABASE_URL`, which only
+    /// `talent-index-executor` reads.
+    pub talent_inprocess_index_poll_seconds: Option<u32>,
     /// Sign-in, sessions, and the CSRF check.
     pub auth: AuthConfig,
     /// `DATABASE_ALLOW_RLS_BYPASS` (`true` or `false`), default `false`. When `true`, the API
@@ -147,6 +156,47 @@ pub struct ApiConfig {
     /// `OFFER_LINK_KEY`: 32 bytes, base64url, shared by every API instance (offers spec §7.6).
     /// Required: the API refuses to start without it.
     pub offer_link_key: Secret<String>,
+}
+
+/// `TALENT_INDEX_EXECUTOR_POLL_SECONDS`, from 1 to 59, default 30.
+fn index_poll_seconds(lookup: &impl Fn(&str) -> Option<String>) -> Result<u32, ConfigError> {
+    const NAME: &str = "TALENT_INDEX_EXECUTOR_POLL_SECONDS";
+    let seconds = parse_var(
+        lookup,
+        NAME,
+        ats_workers::talent_jobs::DEFAULT_INDEX_POLL_SECONDS,
+    )?;
+    if !(1..=ats_workers::talent_jobs::MAX_INDEX_POLL_SECONDS).contains(&seconds) {
+        return Err(ConfigError::Invalid { name: NAME });
+    }
+    Ok(seconds)
+}
+
+/// The settings of `talent-index-executor`, a process of its own.
+#[derive(Debug)]
+pub struct IndexExecutorConfig {
+    /// `TALENT_INDEX_DDL_DATABASE_URL`: the login that owns `talent_profile_embeddings`.
+    pub connect_options: Secret<PgConnectOptions>,
+    /// `TALENT_INDEX_EXECUTOR_POLL_SECONDS`.
+    pub poll: std::time::Duration,
+}
+
+impl IndexExecutorConfig {
+    pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {
+        const URL: &str = "TALENT_INDEX_DDL_DATABASE_URL";
+        let url = require_var(&lookup, URL)?;
+        let url = url.trim();
+        if !(url.starts_with("postgres://") || url.starts_with("postgresql://")) {
+            return Err(ConfigError::Invalid { name: URL });
+        }
+        Ok(Self {
+            connect_options: Secret::new(
+                url.parse()
+                    .map_err(|_| ConfigError::Invalid { name: URL })?,
+            ),
+            poll: std::time::Duration::from_secs(index_poll_seconds(&lookup)?.into()),
+        })
+    }
 }
 
 /// Settings of authentication and its HTTP checks (spec §7.1, §7.3).
@@ -267,6 +317,23 @@ impl ApiConfig {
                     });
                 }
                 batch
+            },
+            talent_max_indexes_per_org: parse_var(
+                &lookup,
+                "TALENT_DEDICATED_INDEX_MAX_PER_ORG",
+                ats_core::talent::hnsw::DEFAULT_MAX_PER_ORG,
+            )?,
+            talent_inprocess_index_poll_seconds: {
+                let poll = index_poll_seconds(&lookup)?;
+                match lookup_var(&lookup, "TALENT_INDEX_EXECUTOR").as_deref() {
+                    None | Some("off") => None,
+                    Some("inprocess") => Some(poll),
+                    Some(_) => {
+                        return Err(ConfigError::Invalid {
+                            name: "TALENT_INDEX_EXECUTOR",
+                        });
+                    }
+                }
             },
             email: EmailSettings::from_lookup(&lookup)?,
             email_send_deadline: {
@@ -1158,6 +1225,8 @@ impl PreparedApi {
             geocoder: state.geocoder.clone(),
             lock_timeout: state.lock_timeout,
             repair_batch: config.talent_repair_batch,
+            max_indexes_per_org: config.talent_max_indexes_per_org,
+            inprocess_index_poll_seconds: config.talent_inprocess_index_poll_seconds,
         };
         Ok(Self {
             talent,

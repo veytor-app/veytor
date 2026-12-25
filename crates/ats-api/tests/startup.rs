@@ -626,3 +626,134 @@ fn a_missing_or_short_offer_link_key_stops_the_start() {
         }
     }
 }
+
+/// The settings of a serving process with `extra` next to the required ones.
+fn api_config_with(
+    test_db: &TestDatabase,
+    extra: &[(&str, &str)],
+) -> Result<ApiConfig, ats_core::config::ConfigError> {
+    let url = test_db.url();
+    let mut config = ApiConfig::from_lookup(|name| {
+        assert_ne!(
+            name, "TALENT_INDEX_DDL_DATABASE_URL",
+            "the serving process never reads the index role's credential"
+        );
+        let value = match name {
+            "IDENTITY_DIGEST_KEY" => ats_core::testing::TEST_IDENTITY_DIGEST_KEY,
+            "PIPELINE_CURSOR_KEY" => ats_core::testing::TEST_PIPELINE_CURSOR_KEY,
+            "OFFER_LINK_KEY" => ats_core::testing::TEST_OFFER_LINK_KEY,
+            "DATABASE_URL" => &url,
+            _ => extra.iter().find(|(key, _)| *key == name)?.1,
+        };
+        Some(value.to_owned())
+    })?;
+    config.database = test_db.settings();
+    Ok(config)
+}
+
+#[tokio::test]
+async fn the_index_executor_settings_are_validated() {
+    let test_db = TestDatabase::create().await;
+
+    let off = api_config_with(&test_db, &[]).expect("the defaults");
+    assert_eq!(off.talent_inprocess_index_poll_seconds, None);
+    assert_eq!(off.talent_max_indexes_per_org, 5);
+    let on = api_config_with(&test_db, &[("TALENT_INDEX_EXECUTOR", "inprocess")]).expect("on");
+    assert_eq!(on.talent_inprocess_index_poll_seconds, Some(30));
+    for (name, value) in [
+        ("TALENT_INDEX_EXECUTOR", "yes"),
+        ("TALENT_INDEX_EXECUTOR_POLL_SECONDS", "0"),
+        ("TALENT_INDEX_EXECUTOR_POLL_SECONDS", "60"),
+        ("TALENT_DEDICATED_INDEX_MAX_PER_ORG", "-1"),
+    ] {
+        let error = api_config_with(&test_db, &[(name, value)]).expect_err(value);
+        assert!(error.to_string().contains(name), "{error}");
+    }
+}
+
+#[tokio::test]
+async fn the_executor_command_refuses_to_start_without_its_role() {
+    let missing = api_binary(&[], &["talent-index-executor"]);
+    assert_eq!(missing.status.code(), Some(2), "{missing:?}");
+
+    let secret = "mysql://index:hunter2@db/veytor";
+    let malformed = api_binary(
+        &[("TALENT_INDEX_DDL_DATABASE_URL", secret)],
+        &["talent-index-executor"],
+    );
+    assert_eq!(malformed.status.code(), Some(2), "{malformed:?}");
+    assert!(!String::from_utf8_lossy(&malformed.stderr).contains("hunter2"));
+
+    // A database whose embeddings table the role does not own, here one with no table at all.
+    let test_db = TestDatabase::create().await;
+    let url = test_db.url();
+    let not_owner = api_binary(
+        &[("TALENT_INDEX_DDL_DATABASE_URL", &url)],
+        &["talent-index-executor"],
+    );
+    assert_eq!(not_owner.status.code(), Some(1), "{not_owner:?}");
+    let stderr = String::from_utf8_lossy(&not_owner.stderr);
+    assert!(
+        stderr.contains(ats_core::talent::hnsw::NOT_THE_OWNER),
+        "{stderr}"
+    );
+}
+
+#[tokio::test]
+async fn a_single_role_install_builds_its_indexes_in_process() {
+    let test_db = TestDatabase::create().await;
+    let config = api_config_with(
+        &test_db,
+        &[
+            ("TALENT_INDEX_EXECUTOR", "inprocess"),
+            ("TALENT_INDEX_EXECUTOR_POLL_SECONDS", "1"),
+        ],
+    )
+    .expect("config");
+    let api = PreparedApi::prepare(&config).await.expect("prepare");
+    let pool = db::connect(&test_db.settings()).await.expect("connect");
+    let mut tx = pool.begin().await.expect("begin");
+    sqlx::raw_sql(
+        "SET LOCAL talvoro.system_access = 'on';
+         INSERT INTO talent_hnsw_indexes (id, organization_id, business_unit_id, config_digest,
+             dimensions, state, created_at, state_changed_at)
+         VALUES (gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), repeat('a', 64), 768,
+             'building', now(), now())",
+    )
+    .execute(&mut *tx)
+    .await
+    .expect("a registered scope");
+    tx.commit().await.expect("commit");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(api.serve(listener, async move {
+        let _ = stopped.await;
+    }));
+
+    // Every turn is a round trip; the job runs each second.
+    let built = async {
+        loop {
+            let mut tx = pool.begin().await.expect("begin");
+            sqlx::raw_sql("SET LOCAL talvoro.system_access = 'on'")
+                .execute(&mut *tx)
+                .await
+                .expect("system access");
+            let state: String = sqlx::query_scalar("SELECT state FROM talent_hnsw_indexes")
+                .fetch_one(&mut *tx)
+                .await
+                .expect("the row");
+            if state == "ready" {
+                break;
+            }
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(30), built)
+        .await
+        .expect("the in-process executor built the index");
+
+    stop.send(()).expect("server still running");
+    server.await.expect("server task").expect("shutdown");
+    pool.close().await;
+}
