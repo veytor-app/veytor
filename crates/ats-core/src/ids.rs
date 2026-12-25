@@ -71,6 +71,8 @@ typed_ids! {
     RediscoverySuggestionId;
     /// A row of the registry of dedicated vector indexes.
     TalentHnswIndexId;
+    /// A gate decision that `/mcp` proposed and a person has to confirm.
+    McpGateProposalId;
     /// A webhook endpoint of one organization.
     WebhookEndpointId;
     /// One outbox event: the `id` of a webhook payload.

@@ -8,6 +8,7 @@
 //! Security events (spec §4) are logged at `info` with IDs only: never a slug, an email, or a
 //! token.
 
+use ats_core::gate_proposals;
 use ats_core::auth::link_token::LinkToken;
 use ats_core::auth::mcp_keys;
 use ats_core::auth::password::Verification;
@@ -451,6 +452,10 @@ pub async fn change_password(
     )
     .await
     .map_err(|error| database_error(error, lock_timeout))?;
+    // Proposal rows come after session rows in the lock order (ADR 0020 B1).
+    gate_proposals::cancel_for_user_keys(&mut tx, session.user_id(), state.clock.now())
+        .await
+        .map_err(|error| database_error(error, lock_timeout))?;
     tx.commit()
         .await
         .map_err(|error| database_error(error, lock_timeout))?;

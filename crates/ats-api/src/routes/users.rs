@@ -10,6 +10,7 @@
 
 use std::collections::BTreeMap;
 
+use ats_core::gate_proposals;
 use ats_core::auth::access_version::{access_version, is_well_formed};
 use ats_core::auth::mcp_keys;
 use ats_core::auth::permissions::{BusinessUnitRole, OrgPermission};
@@ -623,6 +624,8 @@ async fn deactivate(
     repo::users::set_status(&mut tx, user.id, UserStatus::Deactivated).await?;
     let sessions_ended =
         repo::sessions::revoke_for_user(&mut tx, user.id, None, standing.now).await?;
+    // Proposal rows come after session rows in the lock order (ADR 0020 B1).
+    gate_proposals::cancel_for_user(&mut tx, user.id, standing.now).await?;
     let updated = user_body(ctx, &mut tx, user.id).await?;
     tx.commit().await?;
     let actor = actor_fields(standing.actor);

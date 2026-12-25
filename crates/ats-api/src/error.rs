@@ -177,6 +177,10 @@ pub enum ApiError {
     /// submitted value.
     #[error("conflict")]
     Conflict { detail: &'static str },
+    /// A gate decision proposal that cannot be confirmed (MCP spec §7.3a). `code` is
+    /// `proposal-stale`, `proposal-expired`, or `proposal-used`.
+    #[error("gate proposal conflict")]
+    ProposalConflict { code: &'static str },
     /// A user write named an access version that is no longer the stored one (spec §7.5). It
     /// carries nothing about the other change.
     #[error("user access changed")]
@@ -435,7 +439,7 @@ impl ApiError {
             Self::SsoProviderUnavailable => &SSO_PROVIDER_UNAVAILABLE,
             Self::CsrfRejected => &CSRF_REJECTED,
             Self::Forbidden | Self::PasswordRequired => &FORBIDDEN,
-            Self::McpKeyLimit => &CONFLICT,
+            Self::McpKeyLimit | Self::ProposalConflict { .. } => &CONFLICT,
             Self::ScopeRequired => &SCOPE_REQUIRED,
             Self::McpProtocolVersion => &MCP_PROTOCOL_VERSION,
             Self::NotAcceptable => &NOT_ACCEPTABLE,
@@ -517,6 +521,11 @@ impl ApiError {
             Self::JobTransitionConflict { status } => job_transition_detail(*status),
             Self::OpeningStateConflict { status } => opening_state_detail(*status),
             Self::PasswordRequired => "Creating an MCP key needs a password on this account.",
+            Self::ProposalConflict { code } => match *code {
+                "proposal-used" => "This proposal was already confirmed.",
+                "proposal-expired" => "This proposal expired. Propose the decision again.",
+                _ => "What this proposal was made for changed or ended. Propose the decision again.",
+            },
             Self::McpKeyLimit => "You already have 5 live MCP keys. Revoke one first.",
             _ => self.kind().detail,
         }
@@ -528,6 +537,7 @@ impl ApiError {
             Self::PasswordRequired => Some("password-required"),
             Self::ConsentRequired { purpose } => Some(purpose.as_str()),
             Self::McpKeyLimit => Some("mcp_keys.limit"),
+            Self::ProposalConflict { code } => Some(code),
             Self::WebhookLimit => Some("webhooks.limit"),
             Self::WebhookUrlRejected { rule } => Some(rule.as_str()),
             _ => None,
