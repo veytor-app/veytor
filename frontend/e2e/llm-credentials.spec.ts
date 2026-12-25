@@ -213,6 +213,7 @@ test.describe("AI provider settings", () => {
         model: "model-e2e-a",
         embedding_model: "embed-e2e-a",
         api_key: key,
+        expected_version: null,
       });
       await expect(page.getByTestId("ai-settings-outcome")).toHaveText(app.t("settings.ai.status.saved"));
       await expect(page.getByTestId("ai-settings-configured")).toHaveText(app.t("settings.ai.status.configured"));
@@ -297,17 +298,19 @@ test.describe("AI provider settings", () => {
       await expect(page.getByTestId("field-api-key-error")).toHaveCount(0);
 
       // Someone else moves the stored configuration to another endpoint meanwhile. This page's save
-      // now changes the endpoint without a key: the API refuses it with `api_key.required`, which
-      // shows on the key field, translated, and nothing is stored.
+      // is out of date: it is refused, and the page then shows that its endpoint needs a key.
       await api.save({ provider: "openai-compatible", base_url: MOVED_BASE_URL, model: "model-e2e-a", api_key: key });
       await page.getByTestId("field-model").fill("model-e2e-c");
-      app.monitor.expectErrorResponse({ url, status: 422 });
+      app.monitor.expectErrorResponse({ url, status: 409 });
       const refused = await save(app);
-      expect(refused.status).toBe(422);
+      expect(refused.status).toBe(409);
       expect(refused.body).not.toHaveProperty("api_key");
+      await expect(page.getByTestId("ai-settings-save-notice")).toHaveText(app.t("settings.ai.notice.changed"));
+      await expect(page.getByTestId("field-model")).toHaveValue("model-e2e-c");
+      await expectKeyRequired(app, true);
+      await page.getByTestId("ai-settings-save").click();
       await expect(page.getByTestId("field-api-key-error")).toHaveText(app.t("errors.fields.api_key.required"));
-      await expect(page.getByTestId("field-api-key")).toHaveAttribute("aria-invalid", "true");
-      await expect(page.getByTestId("ai-settings-form-error")).toHaveCount(0);
+      expect(puts, "only the refused PUT").toHaveLength(1);
       expect(await api.read()).toMatchObject({ base_url: MOVED_BASE_URL, model: "model-e2e-a", api_key_set: true });
 
       // Remove the configuration, with a confirmation.

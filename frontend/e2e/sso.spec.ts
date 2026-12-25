@@ -279,6 +279,7 @@ enterpriseTest.describe("Single sign-on (Enterprise)", () => {
           client_secret: secret,
           allowed_email_domains: [domainOf(app)],
           enabled: true,
+          expected_version: null,
         });
         await expect(page.getByTestId("sso-outcome")).toHaveText(app.t("settings.sso.status.saved"));
         await expect(page.getByTestId("sso-secret-status")).toHaveText(app.t("settings.sso.status.secretSet"));
