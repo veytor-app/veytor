@@ -1428,7 +1428,8 @@
         "unsupported": "Envie um arquivo PDF, DOCX, JPEG ou PNG.",
         "tooLarge": "O arquivo é maior que 10 MB.",
         "anonymized": "Este candidato foi anonimizado, então nenhum arquivo pode ser adicionado.",
-        "unknownOutcome": "Não sabemos se o currículo foi enviado. Confira o currículo aqui antes de enviá-lo novamente."
+        "unknownOutcome": "Não sabemos se o currículo foi enviado. Confira o currículo aqui antes de enviá-lo novamente.",
+        "keptChoice": "O arquivo foi enviado. O currículo escolhido para esta candidatura continua sendo o que está em uso."
       },
       "status": {
         "pending": "Em análise",
@@ -3124,7 +3125,10 @@
       "send": "Receber código por SMS",
       "error": "Não foi possível entrar. Confira os dados e tente novamente.",
       "description": "Use o telefone informado na candidatura. Se ele estiver cadastrado, você receberá um código de seis dígitos.",
-      "unavailable": "O acesso por telefone está indisponível."
+      "unavailable": "O acesso por telefone está indisponível.",
+      "unconfirmed": "Não foi possível confirmar o acesso. O código pode já ter sido usado, então peça um novo.",
+      "recoveryUnconfirmed": "Não foi possível confirmar o acesso. O código de recuperação pode já ter sido usado, então talvez você precise de um novo.",
+      "again": "Pedir um novo código"
     },
     "request": {
       "title": "Sua privacidade",

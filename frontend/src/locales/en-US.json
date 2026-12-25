@@ -1428,7 +1428,8 @@
         "unsupported": "Upload a PDF, DOCX, JPEG, or PNG file.",
         "tooLarge": "The file is larger than 10 MB.",
         "anonymized": "This candidate was anonymized, so no file can be added.",
-        "unknownOutcome": "We do not know whether the resume was uploaded. Check the resume here before you upload it again."
+        "unknownOutcome": "We do not know whether the resume was uploaded. Check the resume here before you upload it again.",
+        "keptChoice": "The file was uploaded. The resume chosen for this application is still the one in use."
       },
       "status": {
         "pending": "Parsing",
@@ -3124,7 +3125,10 @@
       "send": "Text me a code",
       "error": "We couldn’t sign you in. Check your details and try again.",
       "description": "Use the phone number you applied with. If it matches our records, you’ll receive a six-digit code.",
-      "unavailable": "Phone sign-in is unavailable."
+      "unavailable": "Phone sign-in is unavailable.",
+      "unconfirmed": "We could not confirm the sign-in. The code may already be used, so ask for a new one.",
+      "recoveryUnconfirmed": "We could not confirm the sign-in. The recovery code may already be used, so you may need a new one.",
+      "again": "Ask for a new code"
     },
     "request": {
       "title": "Your privacy",

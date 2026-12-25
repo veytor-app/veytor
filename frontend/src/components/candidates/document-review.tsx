@@ -34,6 +34,7 @@ export function DocumentReview({
   canReview,
   canCreateApplications,
   onDecided,
+  onAlreadyDecided,
 }: {
   unit: string;
   candidate: string;
@@ -41,6 +42,8 @@ export function DocumentReview({
   canReview: boolean;
   canCreateApplications: boolean;
   onDecided: () => void;
+  /** Somebody else decided first. The list's next read removes this card, so the list says it. */
+  onAlreadyDecided: () => void;
 }) {
   const { t } = useTranslation();
   const client = useQueryClient();
@@ -55,6 +58,9 @@ export function DocumentReview({
   const review = useMutation({
     ...reviewDocumentMutation(unit, candidate, document.id),
     onSuccess: onDecided,
+    onError: (error) => {
+      if (reviewErrorKey(error) === "candidates.documentReview.alreadyReviewed") onAlreadyDecided();
+    },
     // A refusal can mean that the list is out of date, so both outcomes read it again.
     onSettled: refresh,
   });

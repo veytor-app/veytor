@@ -104,10 +104,11 @@ export function MatchSettingsPanel({
     },
     onError: async (error, sent) => {
       const unknown = isCandidateWriteOutcomeUnknown(error);
+      const refused = isApiError(error) && error.type === MATCH_SETTINGS_CHANGED;
       // Offline after a lost answer, the same error is thrown again and nothing left: the earlier send stays.
-      if (error !== lost?.error) setLost(unknown ? { sent, error } : null);
-      if (unknown || (isApiError(error) && error.type === MATCH_SETTINGS_CHANGED))
-        await client.refetchQueries({ queryKey: matchSettingsKey(unit, job), exact: true });
+      // A `409` keeps it too: the version may have moved by that very save, which the next read shows.
+      if (error !== lost?.error && (unknown || !refused)) setLost(unknown ? { sent, error } : null);
+      if (unknown || refused) await client.refetchQueries({ queryKey: matchSettingsKey(unit, job), exact: true });
     },
   });
 
@@ -129,11 +130,12 @@ export function MatchSettingsPanel({
       save.reset();
       setLost(null);
       setMovedOn(false);
+      // The stored save re-scored the ranking, also when a newer edit is open.
+      onSaved();
+      void client.invalidateQueries({ queryKey: pipelineKey(unit) });
       if (sameScoring(stored, current)) {
         clearEdit();
         setConfirmed(true);
-        onSaved();
-        void client.invalidateQueries({ queryKey: pipelineKey(unit) });
       }
       return;
     }
@@ -141,6 +143,8 @@ export function MatchSettingsPanel({
     base.current = stored;
     if (!from || from.version === stored.version) return;
     setMovedOn(true);
+    // The stored values are not the lost ones, so that save says nothing about them any more.
+    if (lost) setLost(null);
     // A field put back to what the edit started from was not edited: it takes the stored value.
     if (recency !== null && Number(recency) === from.recency_window_months) setRecency(null);
     if (level === from.seniority_level) onLevel(undefined);

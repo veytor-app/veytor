@@ -240,6 +240,7 @@ function ApplicationDetails({ unit, job, id }: { unit: string; job: string; id: 
             candidateId={candidate}
             applicationId={id}
             resumeDocumentId={application.data?.resume_document_id}
+            resumeReadAt={application.dataUpdatedAt}
             canSelect={hasUnitPermission(me, unit, "applications.manage")}
             canManage={hasUnitPermission(me, unit, "candidates.manage")}
             reloading={application.isPending}

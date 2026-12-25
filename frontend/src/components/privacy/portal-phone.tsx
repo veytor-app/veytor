@@ -6,6 +6,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import type { components } from "@/lib/api-types.gen";
+import { isCandidateWriteOutcomeUnknown } from "@/lib/candidates";
+import { assertOnline, isNotSent } from "@/lib/not-sent";
 import { portalCodes } from "@/lib/portal-code";
 import { recordPortalSession } from "@/lib/portal-session";
 
@@ -60,12 +62,15 @@ export function PortalPhone({
   const enteringCode = Boolean(recoveryHandle || challenge);
   const [units, setUnits] = useState<components["schemas"]["PortalUnitChoice"][]>([]);
   const [pending, setPending] = useState(false);
-  const [failed, setFailed] = useState(false);
+  /** `unconfirmed`: a code was sent and its answer lost, so it may be used up. */
+  const [failed, setFailed] = useState<"refused" | "unconfirmed" | "notSent" | null>(null);
   async function submit(value: string) {
     if (pending) return;
     setPending(true);
-    setFailed(false);
+    setFailed(null);
+    const sendsCode = enteringCode || units.length > 0;
     try {
+      if (sendsCode) assertOnline();
       let me: components["schemas"]["PortalMe"];
       if (recoveryHandle) {
         me = await api.recover(recoveryHandle, value);
@@ -94,8 +99,9 @@ export function PortalPhone({
         businessUnitName: me.controller.business_unit_name,
       });
       window.location.replace(`/privacy/${encodeURIComponent(organizationSlug)}`);
-    } catch {
-      setFailed(true);
+    } catch (error) {
+      if (isNotSent(error)) setFailed("notSent");
+      else setFailed(sendsCode && isCandidateWriteOutcomeUnknown(error) ? "unconfirmed" : "refused");
       setPending(false);
     }
   }
@@ -124,7 +130,7 @@ export function PortalPhone({
             event.preventDefault();
             const value = String(new FormData(event.currentTarget).get("value"));
             if (enteringCode && !/^\d{6}$/.test(value)) {
-              setFailed(true);
+              setFailed("refused");
               return;
             }
             void submit(value);
@@ -154,8 +160,30 @@ export function PortalPhone({
       )}
       {failed && (
         <p role="alert" className="text-destructive text-sm" data-testid="portal-code-error">
-          {t("privacy.phone.error")}
+          {t(
+            failed === "notSent"
+              ? "errors.notSent"
+              : failed === "refused"
+                ? "privacy.phone.error"
+                : recoveryHandle
+                  ? "privacy.phone.recoveryUnconfirmed"
+                  : "privacy.phone.unconfirmed",
+          )}
         </p>
+      )}
+      {failed === "unconfirmed" && !recoveryHandle && (
+        <Button
+          variant="outline"
+          disabled={pending}
+          onClick={() => {
+            setChallenge("");
+            setUnits([]);
+            setFailed(null);
+          }}
+          data-testid="portal-code-again"
+        >
+          {t("privacy.phone.again")}
+        </Button>
       )}
       <Button variant="outline" disabled={pending} onClick={onBack} data-testid="portal-email-option">
         {t("privacy.request.submit")}
