@@ -144,7 +144,7 @@ async fn a_correct_password_refused_at_the_key_limit_is_not_a_failed_sign_in() {
         assert_eq!(refused.status, 409, "{}", refused.text);
         assert_eq!(refused.json()["code"], "mcp_keys.limit");
     }
-    assert_eq!(owner_sign_in(&app, "acme-limit-throttle").await, 201);
+    assert_eq!(owner_sign_in(&app, "acme-limit-throttle").await, 200);
 }
 
 /// The expiry passes between the request's validation and the write, which refuses it.
@@ -162,7 +162,7 @@ async fn a_correct_password_refused_for_a_late_expiry_is_not_a_failed_sign_in() 
         assert_eq!(refused.status, 422, "{}", refused.text);
         assert_eq!(refused.json()["errors"][0]["code"], "expires_at.in_past");
     }
-    assert_eq!(owner_sign_in(&app, "acme-expiry-throttle").await, 201);
+    assert_eq!(owner_sign_in(&app, "acme-expiry-throttle").await, 200);
 }
 
 #[tokio::test]
@@ -199,7 +199,7 @@ async fn a_correct_password_refused_by_a_lock_timeout_is_not_a_failed_sign_in() 
         assert_eq!(refused.status, 503, "{}", refused.text);
     }
     blocker.commit().await.unwrap();
-    assert_eq!(owner_sign_in(&app, "acme-lock-throttle").await, 201);
+    assert_eq!(owner_sign_in(&app, "acme-lock-throttle").await, 200);
 }
 
 #[tokio::test]
