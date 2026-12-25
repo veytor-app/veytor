@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { onlineManager, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 
 import { useTranslation } from "react-i18next";
@@ -17,6 +17,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useMe } from "@/lib/access";
 import { useActiveBusinessUnit } from "@/lib/active-business-unit";
 import { isApiError } from "@/lib/api-client";
+import { assertOnline, isNotSent } from "@/lib/not-sent";
 import {
   archiveStage,
   createStage,
@@ -81,12 +82,13 @@ function UnitStageSettings({ unit, job, createKey }: { unit: string; job: string
 
   const mutation = useMutation({
     mutationFn: async (write: StageWrite) => {
+      assertOnline();
       if ("archive" in write) await archiveStage(unit, job, write.archive);
       else if ("update" in write) await updateStage(unit, job, write.id, write.update);
       else await createStage(unit, job, write.name, write.after, write.requestKey);
     },
     onMutate: (write) => {
-      if ("requestKey" in write) {
+      if ("requestKey" in write && onlineManager.isOnline()) {
         // Save before sending so a reload or navigation cannot turn a retry into a new create.
         sessionStorage.setItem(createKey, JSON.stringify(write));
         setCreateAttempt(write);
@@ -141,7 +143,11 @@ function UnitStageSettings({ unit, job, createKey }: { unit: string; job: string
   }
   const items = stages.data?.items ?? [];
   const active = items.filter((stage) => stage.category === "active" && stage.archived_at === null);
-  const error = mutation.error ? pipelineError(t, mutation.error) : undefined;
+  const error = !mutation.error
+    ? undefined
+    : isNotSent(mutation.error)
+      ? t("errors.notSent")
+      : pipelineError(t, mutation.error);
   const automationConflict = isAutomationConflict(mutation.error);
   return (
     <div data-testid="pipeline-settings" className="max-w-4xl">

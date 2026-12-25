@@ -10,6 +10,7 @@ import type { Page } from "@playwright/test";
 
 import { type AppDriver, expect, test } from "./support/app-test";
 import { holdRequest } from "./support/held-request";
+import { actOffline } from "./support/offline";
 import { openJob } from "./support/pipeline-job";
 import { MEMBER_PASSWORD, OwnerApi, signInAs } from "./support/team-api";
 import { randomUUID } from "node:crypto";
@@ -80,6 +81,9 @@ test("a recruiter creates an MCP key and runs the job tools in the playground", 
       await expect(page.getByTestId("field-mcp-key-password-error")).toHaveText(
         app.t("settings.mcp.keys.errors.wrongPassword"),
       );
+      const createKey = () => page.getByTestId("mcp-key-create-submit").click();
+      await page.getByTestId("mcp-key-password").fill(MEMBER_PASSWORD);
+      await actOffline(page, createKey, page.getByTestId("mcp-key-form-error"), app.t("errors.notSent"));
       await page.getByTestId("mcp-key-password").fill(MEMBER_PASSWORD);
       await page.getByTestId("mcp-key-create-submit").click();
       await expect(page.getByTestId("mcp-key-created-value")).toHaveValue(REDACTED_KEY);

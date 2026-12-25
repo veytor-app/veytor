@@ -2,7 +2,9 @@
  * The public Fast Apply calls (career site spec §7.6) and the rules the form checks before it
  * sends, mirroring the API's. The API stays the authority.
  */
-import { mutationOptions, onlineManager, queryOptions } from "@tanstack/react-query";
+import { mutationOptions, queryOptions } from "@tanstack/react-query";
+
+import { assertOnline, isNotSent } from "@/lib/not-sent";
 
 import {
   type ApiClient,
@@ -52,11 +54,6 @@ export function applicationFormQueryOptions(
   });
 }
 
-/** The browser was already offline when the application was to be sent, so nothing left it. */
-export class ApplicationNotSentError extends Error {
-  override readonly name = "ApplicationNotSentError";
-}
-
 export async function submitApplication(
   organizationSlug: string,
   jobId: string,
@@ -64,7 +61,7 @@ export async function submitApplication(
   resume: File,
   client: ApiClient = publicClient,
 ) {
-  if (!onlineManager.isOnline()) throw new ApplicationNotSentError("Offline: the application was not sent");
+  assertOnline();
   return client.POST("/v1/public/organizations/{organization_slug}/jobs/{job_id}/applications", {
     params: { path: { organization_slug: organizationSlug, job_id: jobId } },
     // The generated type of a binary part is `string`; the serializer sends the file itself.
@@ -296,7 +293,7 @@ const FIELD_ERRORS: Record<string, ApplyErrorKey> = {
 
 export function submitFailure(error: unknown): SubmitFailure {
   const failure = (message: ApplyErrorKey, extra?: Partial<SubmitFailure>) => ({ message, fields: {}, ...extra });
-  if (error instanceof ApplicationNotSentError) return failure("offline");
+  if (isNotSent(error)) return failure("offline");
   if (!isApiError(error)) return failure("unavailable");
   // No answer from the API: the application may have been stored.
   const unanswered = error.type === NETWORK_ERROR_TYPE || error.type === INVALID_RESPONSE_TYPE;

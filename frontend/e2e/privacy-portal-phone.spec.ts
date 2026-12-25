@@ -6,6 +6,7 @@ import { CandidatePortalApi } from "./support/candidates";
 import { testClientAddress, useOwnClientAddress } from "./support/client-address";
 import { translate } from "./support/locale-bundles";
 import { emailedPortalLink, messageCount } from "./support/mailpit";
+import { actOffline } from "./support/offline";
 import { openCandidate } from "./support/open-candidate";
 import { phoneDeliveries } from "./support/phone-delivery";
 import { answerTo, apiUrl, type PortalMe, replacePortalSession, requestPortalLinkOnPage } from "./support/portal";
@@ -170,6 +171,8 @@ test("a phone-only candidate can correct a wrong code and choose their unit", as
   );
   const downloads: string[] = [];
   page.on("download", (file) => downloads.push(file.suggestedFilename()));
+  const fileExport = () => page.getByTestId("phone-file-export").click();
+  await actOffline(page, fileExport, page.getByTestId("phone-file-error"), app.t("errors.notSent"));
   const filing = page.waitForResponse(
     (r) => r.url() === apiUrl(app, "v1/portal/requests") && r.request().method() === "POST",
   );

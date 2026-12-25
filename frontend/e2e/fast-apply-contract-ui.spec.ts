@@ -15,6 +15,7 @@ import {
 } from "./support/fast-apply";
 import { chooseLocale } from "./support/locale";
 import { translate } from "./support/locale-bundles";
+import { actOffline } from "./support/offline";
 import { installPipelineFixture, pipelineFixtureIds as pipeline, pipelineFixture } from "./support/pipeline";
 
 const scenario = test.extend<AppOptions>({
@@ -168,6 +169,13 @@ scenario("shows the new consent state in the portal after a confirmation", async
   await page.goto(`/privacy/${ids.organizationSlug}`);
   const card = page.getByTestId("consent-card-ai_scoring");
   await expect(card).toHaveAttribute("data-status", "none");
+  const confirmSubmission = () => page.getByTestId(`submission-confirm-${ids.submission}`).click();
+  await actOffline(
+    page,
+    confirmSubmission,
+    page.getByTestId("submission-error"),
+    translate(appLocale, "errors.notSent"),
+  );
   await page.getByTestId(`submission-confirm-${ids.submission}`).click();
   await expect(page.getByTestId("confirmation-consent-granted")).toBeVisible();
   await expect(card).toHaveAttribute("data-status", "active");

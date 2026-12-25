@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { onlineManager, useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
@@ -10,6 +10,7 @@ import { AuthCard, AuthNotice } from "@/components/auth/auth-card";
 import { type PortalLinkValues, portalLinkSchema } from "@/components/auth/auth-schemas";
 import { FormField } from "@/components/auth/form-field";
 import { Button } from "@/components/ui/button";
+import { assertOnline } from "@/lib/not-sent";
 import { requestPortalLink } from "@/lib/portal";
 import { portalCodes } from "@/lib/portal-code";
 
@@ -50,7 +51,7 @@ export function PortalRequestCard({
   const mutation = useMutation({
     // The request never rejects, so offline it would show the confirmation for a request never sent.
     mutationFn: async (values: PortalLinkValues) => {
-      if (!onlineManager.isOnline()) throw new Error("Offline: nothing was sent");
+      assertOnline();
       await requestPortalLink({ organization_slug: organizationSlug, email: values.email });
     },
   });

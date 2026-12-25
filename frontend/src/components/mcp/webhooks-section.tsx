@@ -10,6 +10,8 @@ import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
+import { isCandidateWriteOutcomeUnknown } from "@/lib/candidates";
+import { onlineWrites } from "@/lib/not-sent";
 import { getIdentityEpoch } from "@/lib/session";
 import {
   deleteWebhookEndpoint,
@@ -107,13 +109,14 @@ function EndpointRow({
   const queryClient = useQueryClient();
   const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
   const [showLog, setShowLog] = useState(false);
+  const [write] = useState(() => onlineWrites(isCandidateWriteOutcomeUnknown));
   // Offline, fail at once: a paused write would be sent on reconnect, even after the page was left.
   const toggle = useMutation({
-    mutationFn: (enabled: boolean) => updateWebhookEndpoint(queryClient, endpoint.id, { enabled }),
+    mutationFn: (enabled: boolean) => write(() => updateWebhookEndpoint(queryClient, endpoint.id, { enabled })),
     networkMode: "always",
   });
   const test = useMutation({
-    mutationFn: () => sendWebhookTest(queryClient, endpoint.id),
+    mutationFn: () => write(() => sendWebhookTest(queryClient, endpoint.id)),
     onSuccess: () => setShowLog(true),
     networkMode: "always",
   });

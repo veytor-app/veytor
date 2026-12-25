@@ -9,6 +9,7 @@ import type { Page } from "@playwright/test";
 
 import { type AppDriver, expect, test } from "./support/app-test";
 import { holdRequest } from "./support/held-request";
+import { actOffline } from "./support/offline";
 import { OwnerApi, signInAs } from "./support/team-api";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
@@ -87,6 +88,7 @@ test("a create submitted offline is not sent again after reconnect", async ({ ac
       app.monitor.expectFailedRequest(new URL("v1/me/mcp-keys", app.monitor.apiBase).toString());
       await context.setOffline(true);
       await page.getByTestId("mcp-key-create-submit").click();
+      await expect(page.getByTestId("mcp-key-form-error")).toHaveText(app.t("errors.notSent"));
       await page.getByTestId("mcp-key-create-cancel").click();
       await expect(page.getByTestId("mcp-key-create-dialog")).toHaveCount(0);
       await redact(page, KEYS, "key");
@@ -106,6 +108,7 @@ test("a create submitted offline is not sent again after reconnect", async ({ ac
       await page.getByTestId("webhook-url-input").fill(url);
       await context.setOffline(true);
       await page.getByTestId("webhook-submit").click();
+      await expect(page.getByTestId("webhook-form-error")).toHaveText(app.t("errors.notSent"));
       await page.getByTestId("webhook-cancel").click();
       await expect(page.getByTestId("webhook-dialog")).toHaveCount(0);
       await redact(page, ENDPOINTS, "secret");
@@ -116,6 +119,13 @@ test("a create submitted offline is not sent again after reconnect", async ({ ac
       await page.getByTestId("webhook-secret-done").click();
       await expect(page.getByTestId("webhook-endpoint").filter({ hasText: url })).toHaveCount(1);
       expect(answers).toEqual([201]);
+      const endpoint = page.getByTestId("webhook-endpoint").filter({ hasText: url });
+      const testSend = () => endpoint.getByTestId("webhook-test").click();
+      await actOffline(page, testSend, page.getByTestId("webhook-action-error"), app.t("errors.notSent"));
+      await endpoint.getByTestId("webhook-delete").click();
+      const remove = () => page.getByTestId("webhook-delete-dialog-confirm").click();
+      await actOffline(page, remove, page.getByTestId("webhook-delete-dialog-error"), app.t("errors.notSent"));
+      await page.getByTestId("webhook-delete-dialog-cancel").click();
       await deleteEndpoint(page, url);
     });
   } finally {
