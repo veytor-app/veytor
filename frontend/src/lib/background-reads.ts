@@ -20,14 +20,9 @@ export function loadVisiblePage(client: QueryClient, queryKey: QueryKey) {
   }
 }
 
-/** Whether nobody asked for the read in flight or, when none is, for the last one. */
-export function isBackgroundRead(client: QueryClient, queryKey: QueryKey) {
-  const meta = client.getQueryState(queryKey)?.fetchMeta;
-  return meta === automatic || meta === nextPage;
-}
-
 export function backgroundHeaders({ client, queryKey }: { client: QueryClient; queryKey: QueryKey }) {
-  return isBackgroundRead(client, queryKey) ? { headers: { "X-Talvoro-Background": "1" } } : {};
+  const meta = client.getQueryState(queryKey)?.fetchMeta;
+  return meta === automatic || meta === nextPage ? { headers: { "X-Talvoro-Background": "1" } } : {};
 }
 
 export function refreshActive(client: QueryClient, queryKey: QueryKey, clear = false) {

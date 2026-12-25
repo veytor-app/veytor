@@ -30,8 +30,8 @@ async function expectText(page: Page, expected: Record<string, string>) {
 }
 
 /**
- * A page of an open list carries the background mark only when it follows a background read by
- * itself. The list is made up here: pages of one row, or of enough rows to hide the list's end.
+ * Every next page of an open list that loads by itself carries the background mark; only the one
+ * the button asks for does not. The list is made up here: pages of one row, or of enough rows to hide the list's end.
  */
 async function expectDrilldownMarks(page: Page, opener: Locator) {
   const url = /\/v1\/analytics\/drilldown/;
@@ -66,7 +66,20 @@ async function expectDrilldownMarks(page: Page, opener: Locator) {
     await expect(total).toHaveText(String(list.total));
   };
 
+  // A short list is opened: the next page loads by itself after the person's read.
+  list.more = true;
+  await opener.click();
+  await expect
+    .poll(() => reads)
+    .toEqual([
+      ["first", undefined],
+      ["next", "1"],
+    ]);
+  await close.click();
+
   // The list grows while its end is in view: the next page follows the background read.
+  list.more = false;
+  reads = [];
   await opener.click();
   await expect(total).toHaveText("1");
   list.more = true;
@@ -80,14 +93,14 @@ async function expectDrilldownMarks(page: Page, opener: Locator) {
     ]);
   await close.click();
 
-  // The reader scrolls to the end of a long list after a background read: that page is asked for.
+  // The reader scrolls to the end of a long list after a background read: that page loads by itself.
   list.rows = 40;
   await opener.click();
   await expect(more).toBeVisible();
   await readAgain();
   reads = [];
   await scrollToEnd();
-  await expect.poll(() => reads).toEqual([["next", undefined]]);
+  await expect.poll(() => reads).toEqual([["next", "1"]]);
   await close.click();
 
   // A repeated read leaves "Load more" enabled and focused, and a click meanwhile is ignored.
@@ -109,9 +122,10 @@ async function expectDrilldownMarks(page: Page, opener: Locator) {
   release();
   await expect(total).toHaveText(String(list.total));
   expect(reads).toEqual([["first", "1"]]);
-  // The click after it asks for the page, without the mark.
+  // The click after it asks for the page, without the mark. The keyboard does not scroll the
+  // button into view, which would load the page by itself first.
   reads = [];
-  await more.press("Enter");
+  await page.keyboard.press("Enter");
   await expect.poll(() => reads).toEqual([["next", undefined]]);
   await close.click();
   await page.unroute(url);

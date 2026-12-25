@@ -24,7 +24,7 @@ import {
   isRefused,
   REFRESH_INTERVAL_MS,
 } from "@/lib/analytics";
-import { isBackgroundRead, loadVisiblePage, refreshActive } from "@/lib/background-reads";
+import { loadVisiblePage, refreshActive } from "@/lib/background-reads";
 
 import { analyticsLabel } from "./labels";
 
@@ -80,16 +80,8 @@ export function DrilldownDialog({
     return () => clearInterval(timer);
   }, [client]);
 
-  // A scroll since the last read started means that the person asks for the next page.
-  const scrolled = useRef(false);
-  useEffect(() => {
-    if (isFetching) scrolled.current = false;
-  }, [isFetching]);
-  const autoLoad = useEffectEvent(() => {
-    // A page that follows a background read, with no scroll since, carries its mark.
-    if (!scrolled.current && isBackgroundRead(client, options.queryKey)) loadVisiblePage(client, options.queryKey);
-    else void fetchNextPage();
-  });
+  // Nobody asks for a page that loads by itself, so it carries the background mark. Only the button does not.
+  const loadNextInView = useEffectEvent(() => loadVisiblePage(client, options.queryKey));
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new page observes again, so a short page loads the next one.
   useEffect(() => {
@@ -97,7 +89,7 @@ export function DrilldownDialog({
     if (!scroller || !target || !hasNextPage || isFetching || isError) return;
     const observer = new IntersectionObserver(
       ([entry]) => {
-        if (entry?.isIntersecting) autoLoad();
+        if (entry?.isIntersecting) loadNextInView();
       },
       { root: scroller },
     );
@@ -159,14 +151,7 @@ export function DrilldownDialog({
             </span>
           </p>
         )}
-        <div
-          ref={setScroller}
-          onScroll={() => {
-            scrolled.current = true;
-          }}
-          className="min-h-0 overflow-y-auto"
-          data-testid="analytics-drilldown-list"
-        >
+        <div ref={setScroller} className="min-h-0 overflow-y-auto" data-testid="analytics-drilldown-list">
           {query.isPending ? (
             <QueryLoading testId="analytics-drilldown-loading" label={t("analytics.loading")} />
           ) : null}
