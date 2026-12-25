@@ -85,16 +85,18 @@ test("hidden text changes no score and the recency weight reorders the ranking",
   await owner.dispose();
 
   const section = page.getByTestId("resume-section");
-  const upload = async (id: string, name: string, mimeType: string, buffer: Buffer, parsed: string) => {
-    await app.open(`/candidates/${id}`);
+  // Uploaded from the application's drawer, which makes it the resume that application is scored on.
+  const upload = async (to: string, name: string, mimeType: string, buffer: Buffer, parsed: string) => {
+    await app.open(`/jobs/${job.id}/pipeline`);
+    await page.getByTestId(`application-open-${to}`).click();
     await section.getByTestId("resume-file").setInputFiles({ name, mimeType, buffer });
     await expect(section.getByTestId("resume-status")).toHaveAttribute("data-status", parsed, WORKERS);
   };
-  await upload(past.id, "past.pdf", PDF, pdfResume(longAgo), "succeeded");
-  await upload(present.id, "present.pdf", PDF, pdfResume(recently), "succeeded");
-  await upload(pastHidden.id, "past.docx", DOCX, docxResume(longAgo, HIDDEN), "succeeded");
-  await upload(presentHidden.id, "present.pdf", PDF, pdfResume(recently, HIDDEN), "succeeded");
-  await upload(silent.id, "silent.pdf", PDF, pdfResume(recently), "awaiting_consent");
+  await upload(past.application, "past.pdf", PDF, pdfResume(longAgo), "succeeded");
+  await upload(present.application, "present.pdf", PDF, pdfResume(recently), "succeeded");
+  await upload(pastHidden.application, "past.docx", DOCX, docxResume(longAgo, HIDDEN), "succeeded");
+  await upload(presentHidden.application, "present.pdf", PDF, pdfResume(recently, HIDDEN), "succeeded");
+  await upload(silent.application, "silent.pdf", PDF, pdfResume(recently), "awaiting_consent");
 
   const scored = [past, present, pastHidden, presentHidden];
   const score = (application: string) => page.getByTestId(`matches-score-${application}`);
