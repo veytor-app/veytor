@@ -1591,7 +1591,14 @@ async fn a_masked_caller_gets_the_same_409_with_no_conflicts_on_both_paths() {
     assert_eq!(seen["phone"], Value::Null);
     assert_eq!(
         seen["masked_fields"],
-        json!(["email", "phone", "tax_id", "linkedin_url", "postal_code"])
+        json!([
+            "email",
+            "phone",
+            "tax_id",
+            "linkedin_url",
+            "postal_code",
+            "job_preferences"
+        ])
     );
 
     // The unique-index backstop: another transaction holds the same email uncommitted, so the
