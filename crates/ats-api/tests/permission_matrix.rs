@@ -41,6 +41,9 @@ enum Requirement {
     /// A permission in the unit of the path, through `BusinessUnitScope` (an archived unit is
     /// `404` without `business_units.manage`).
     Unit(UnitPermission),
+    /// An organization-level read of the units where the caller holds the permission: `403`
+    /// exactly when the caller holds it in none.
+    AnyUnit(UnitPermission),
     /// Archived or unreadable units are hidden even from stream subscribers.
     LiveBoard,
     /// A permission in the unit of the path whose operation changes a job's status (job
@@ -1248,6 +1251,18 @@ fn requirement(
             "/v1/portal/requests/{review}/confirm",
             Some(json!({ "confirm": true })),
         ),
+        ("get", "/v1/analytics/dashboards/{dashboard}") => (
+            AnyUnit(UnitPermission::AnalyticsRead),
+            "GET",
+            "/v1/analytics/dashboards/executive",
+            None,
+        ),
+        ("get", "/v1/analytics/drilldown") => (
+            AnyUnit(UnitPermission::AnalyticsRead),
+            "GET",
+            "/v1/analytics/drilldown?dashboard=executive&widget=funnel&bar=applied",
+            None,
+        ),
         ("get", "/v1/api-keys") => (
             Organization(OrgPermission::ApiKeysManage),
             "GET",
@@ -1739,21 +1754,22 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
             "{verb} {uri} as {:?} with {:?} (unit archived: {archived}): {} {}",
             user.role, user.memberships, response.status, diagnostic
         );
-        // A membership in an archived unit gives no organization permission of its own.
+        // A membership in an archived unit counts neither for an organization permission of its
+        // own nor for "a permission in some unit".
+        let active: Vec<BusinessUnitRole> = user
+            .memberships
+            .iter()
+            .filter(|(id, _)| {
+                if **id == unit.id {
+                    !archived
+                } else {
+                    tenant.units.iter().any(|u| u.id == **id && !u.archived)
+                }
+            })
+            .map(|(_, role)| *role)
+            .collect();
         let holds = |permission| {
             if permission == OrgPermission::McpKeysManageOwn {
-                let active: Vec<BusinessUnitRole> = user
-                    .memberships
-                    .iter()
-                    .filter(|(id, _)| {
-                        if **id == unit.id {
-                            !archived
-                        } else {
-                            tenant.units.iter().any(|u| u.id == **id && !u.archived)
-                        }
-                    })
-                    .map(|(_, role)| *role)
-                    .collect();
                 spec_matrix::user_holds(user.role, &active, permission)
             } else {
                 holds(permission)
@@ -1782,6 +1798,13 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                     "urn:talvoro:problem:forbidden"
                 };
                 assert_eq!(response.json()["type"], expected, "{what}");
+            }
+            Requirement::AnyUnit(permission) => {
+                let allowed = spec_matrix::user_holds_in(user.role, None, permission)
+                    || active
+                        .iter()
+                        .any(|role| spec_matrix::user_holds_in(user.role, Some(*role), permission));
+                assert_eq!(response.status, if allowed { 200 } else { 403 }, "{what}");
             }
             Requirement::LiveBoard => {
                 let allowed =

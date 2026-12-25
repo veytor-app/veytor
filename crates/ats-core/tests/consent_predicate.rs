@@ -215,6 +215,44 @@ async fn run_case(pool: &PgPool, (purpose, changes): (Purpose, Vec<Change>), n: 
         now(),
     )
     .await;
+    // The set-based form sees more than one pair: a unit of another country with its own
+    // candidate, and another organization.
+    let second_unit = testing::create_business_unit(pool, org, "Berlin").await;
+    let second = testing::insert_candidate(
+        pool,
+        org,
+        second_unit,
+        user,
+        "Bo Braun",
+        &format!("bo-{n}@pred.test"),
+        now(),
+    )
+    .await;
+    let (other_org, other_unit) =
+        testing::create_organization(pool, &format!("pred-other-{n}")).await;
+    let other_user = testing::insert_user(
+        pool,
+        other_org,
+        &format!("owner-other-{n}@pred.test"),
+        OrgRole::Owner,
+        None,
+    )
+    .await;
+    let other = testing::insert_candidate(
+        pool,
+        other_org,
+        other_unit,
+        other_user,
+        "Cy Lee",
+        &format!("cy-{n}@pred.test"),
+        now(),
+    )
+    .await;
+    let mut pairs = [
+        Pair::new(org, unit, candidate),
+        Pair::new(org, second_unit, second),
+        Pair::new(other_org, other_unit, other),
+    ];
     let mut clock = now();
     let mut raised: Option<RaisedMinimum> = None;
     let mut anonymized = false;
@@ -235,19 +273,22 @@ async fn run_case(pool: &PgPool, (purpose, changes): (Purpose, Vec<Change>), n: 
                 };
                 let expires_at = expires_in
                     .map(|secs| clock.checked_add(SignedDuration::from_secs(secs)).unwrap());
-                let row = append_consent(
-                    pool,
-                    org,
-                    unit,
-                    candidate,
-                    purpose,
-                    ConsentAction::Granted,
-                    version,
-                    expires_at,
-                    clock,
-                )
-                .await;
-                grants.push(row.id);
+                for pair in &mut pairs {
+                    let row = append_consent(
+                        pool,
+                        pair.org,
+                        pair.unit,
+                        pair.candidate,
+                        purpose,
+                        ConsentAction::Granted,
+                        version,
+                        expires_at,
+                        clock,
+                    )
+                    .await;
+                    pair.grants.push(row.id);
+                }
+                grants = pairs[0].grants.clone();
             }
             Change::Withdraw | Change::Expire => {
                 let action = if matches!(change, Change::Withdraw) {
@@ -255,7 +296,21 @@ async fn run_case(pool: &PgPool, (purpose, changes): (Purpose, Vec<Change>), n: 
                 } else {
                     ConsentAction::Expired
                 };
-                append_consent(pool, org, unit, candidate, purpose, action, 1, None, clock).await;
+                // The other organization keeps its grants, so its rows stay there to be hidden.
+                for pair in &pairs[..2] {
+                    append_consent(
+                        pool,
+                        pair.org,
+                        pair.unit,
+                        pair.candidate,
+                        purpose,
+                        action,
+                        1,
+                        None,
+                        clock,
+                    )
+                    .await;
+                }
             }
             Change::RaiseMin(version) => match &raised {
                 Some(guard) => guard.raise(pool, version).await,
@@ -278,7 +333,101 @@ async fn run_case(pool: &PgPool, (purpose, changes): (Purpose, Vec<Change>), n: 
             Change::ScheduleErasure => {}
         }
         compare(pool, org, unit, candidate, purpose, &grants, clock).await;
+        compare_sets(pool, &pairs, purpose, clock).await;
     }
+}
+
+/// One candidate with the grants recorded for them.
+struct Pair {
+    org: OrganizationId,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+    grants: Vec<ConsentId>,
+}
+
+impl Pair {
+    fn new(org: OrganizationId, unit: BusinessUnitId, candidate: CandidateId) -> Self {
+        Self {
+            org,
+            unit,
+            candidate,
+            grants: Vec::new(),
+        }
+    }
+}
+
+/// `veytor_active_consents` for `p_org` and `units`, in a transaction scoped to `session`.
+async fn sql_active_set(
+    pool: &PgPool,
+    session: OrganizationId,
+    p_org: OrganizationId,
+    units: &[BusinessUnitId],
+    at: Timestamp,
+) -> Vec<(uuid::Uuid, uuid::Uuid, String)> {
+    let mut tx = pool.begin().await.expect("begin");
+    sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+        .bind(session.to_string())
+        .execute(&mut *tx)
+        .await
+        .expect("scope the transaction");
+    let rows = sqlx::query_as(
+        "SELECT business_unit_id, candidate_id, purpose
+         FROM veytor_active_consents($1, $2, to_timestamp($3::float8 / 1000000))
+         ORDER BY 1, 2, 3",
+    )
+    .bind(p_org.as_uuid())
+    .bind(units.iter().map(|unit| unit.as_uuid()).collect::<Vec<_>>())
+    .bind(at.as_microsecond())
+    .fetch_all(&mut *tx)
+    .await
+    .expect("call the set-based form");
+    tx.commit().await.expect("commit");
+    rows
+}
+
+/// The set-based form returns exactly the pairs for which the predicate is true for some grant,
+/// of the units asked for, and nothing of another organization.
+async fn compare_sets(pool: &PgPool, pairs: &[Pair; 3], purpose: Purpose, at: Timestamp) {
+    let [first, second, other] = pairs;
+    let org = first.org;
+    let mut expected = Vec::new();
+    for pair in [first, second] {
+        for grant in &pair.grants {
+            let grant = Some(*grant);
+            if sql_active(pool, org, pair.unit, pair.candidate, purpose, grant, at).await {
+                expected.push((
+                    pair.unit.as_uuid(),
+                    pair.candidate.as_uuid(),
+                    purpose.as_str().to_owned(),
+                ));
+            }
+        }
+    }
+    expected.sort();
+    let both = [first.unit, second.unit, other.unit];
+    assert_eq!(
+        sql_active_set(pool, org, org, &both, at).await,
+        expected,
+        "{purpose} at {at}: every unit"
+    );
+    for pair in [first, second] {
+        let of_unit: Vec<_> = expected
+            .iter()
+            .filter(|row| row.0 == pair.unit.as_uuid())
+            .cloned()
+            .collect();
+        assert_eq!(
+            sql_active_set(pool, org, org, &[pair.unit], at).await,
+            of_unit,
+            "{purpose} at {at}: one unit"
+        );
+    }
+    assert!(
+        sql_active_set(pool, org, other.org, &[other.unit], at)
+            .await
+            .is_empty(),
+        "{purpose} at {at}: another organization"
+    );
 }
 
 /// The SQL predicate and the guard agree on the pair's latest row; a replaced grant is never
@@ -791,6 +940,34 @@ async fn the_reference_table_and_the_predicate_are_what_the_adr_says() {
     assert_eq!(volatility, "s", "STABLE");
     assert_eq!(parallel, "s", "PARALLEL SAFE");
     assert!(returns_boolean);
+
+    // The set-based form keeps the same shape and has no `SET`, so PostgreSQL inlines it.
+    let (security_definer, volatility, parallel, strict, settings): (
+        bool,
+        String,
+        String,
+        bool,
+        Option<Vec<String>>,
+    ) = sqlx::query_as(
+        "SELECT prosecdef, provolatile::text, proparallel::text, proisstrict, proconfig
+         FROM pg_proc
+         WHERE oid = 'veytor_active_consents(uuid, uuid[], timestamptz)'::regprocedure",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(!security_definer && !strict && settings.is_none());
+    assert_eq!((volatility.as_str(), parallel.as_str()), ("s", "s"));
+    let plan: Vec<String> = sqlx::query_scalar(
+        "EXPLAIN SELECT * FROM veytor_active_consents('00000000-0000-0000-0000-000000000000', ARRAY[]::uuid[], now())",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert!(
+        !plan.iter().any(|line| line.contains("Function Scan")),
+        "{plan:#?}"
+    );
 
     pool.close().await;
 }

@@ -193,6 +193,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      # A published e-signature disclosure never changes (offers spec §6.4). It runs in this job
+      # because the required Community Edition check fails when it does. The base is the pull
+      # request's base commit, or for a push to `main` the commit before it.
+      - name: Test the disclosure lock check
+        run: bash .github/scripts/disclosure-lock-check.test.sh
+      - name: Require every published disclosure to be unchanged
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: bash .github/scripts/disclosure-lock-check.sh "$BASE_SHA"
       - name: Record the tested commit and tree
         env: *tested-tree-env
         run: *record-tested-tree

@@ -147,6 +147,25 @@ test.describe("Privacy portal export", () => {
     await screenshot(page, "privacy-export-downloaded");
   });
 
+  test("a portal link asked for offline fails at once and can be asked again", async ({ app, page, account }) => {
+    await useOwnClientAddress(page);
+    app.monitor.expectErrorResponse({ url: apiUrl(app, "v1/portal/me"), status: 401 });
+    await app.open(`/privacy/${account.organizationSlug}`, { layout: "auth" });
+    await page.getByTestId("field-email").fill("nobody@example.test");
+    await page.context().setOffline(true);
+    await page.getByTestId("privacy-request-submit").click();
+    await expect(page.getByTestId("privacy-request-offline")).toHaveText(app.t("privacy.request.offline"));
+    await screenshot(page, "privacy-request-offline");
+    // Reconnecting reads the overview again, and the signed-out form starts over.
+    const reread = page.waitForResponse(apiUrl(app, "v1/portal/me"));
+    await page.context().setOffline(false);
+    await reread;
+    await expect(page.getByTestId("privacy-request-offline")).toHaveCount(0);
+    await page.getByTestId("field-email").fill("nobody@example.test");
+    await page.getByTestId("privacy-request-submit").click();
+    await expect(page.getByTestId("privacy-request-confirmation")).toBeVisible();
+  });
+
   test("an offline export cannot start after leaving the overview and reconnecting", async ({ app, page, account }) => {
     await useOwnClientAddress(page);
     await signInToPortal(app, account);
@@ -161,14 +180,17 @@ test.describe("Privacy portal export", () => {
 
     await page.context().setOffline(true);
     await download.click();
-    await expect(download).toBeDisabled();
+    await expect(page.getByTestId("privacy-export-error")).toHaveText(app.t("privacy.export.failed"));
+    await screenshot(page, "privacy-export-offline");
+    // The browser reports the attempt that failed offline; nothing else may follow it.
+    const attempted = [...watched.references];
     await review.click();
     await expect(download).toHaveCount(0);
     const overview = page.waitForResponse(apiUrl(app, "v1/portal/me"));
     await page.context().setOffline(false);
     expect((await overview).status()).toBe(200);
     await expect(page.getByTestId("privacy-review-form")).toBeVisible();
-    expect(watched.references).toEqual([]);
+    expect(watched.references).toEqual(attempted);
     expect(watched.downloads).toEqual([]);
   });
 
