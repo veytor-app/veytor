@@ -192,11 +192,11 @@ pub trait ResumeQueue: Send + Sync {
         key: &'a str,
     ) -> EnqueuedIfAbsent<'a>;
 
-    /// The child of a fan-out. A live task with the same `key` absorbs it.
-    fn rescore_application<'a>(
+    /// The children of one batch of a fan-out, each with its key, in one statement: the batch
+    /// holds the job gate. A live task with the same key absorbs its child.
+    fn rescore_applications<'a>(
         &'a self,
         connection: &'a mut PgConnection,
-        input: &'a EvaluateFitInput,
-        key: &'a str,
+        children: &'a [(EvaluateFitInput, String)],
     ) -> Enqueued<'a>;
 }
