@@ -125,6 +125,103 @@ test.describe("Privacy portal overview and erasure", () => {
     await screenshot(page, "privacy-overview-lists");
   });
 
+  test("evaluations older than the latest ones load on request and can be reviewed", async ({ app, page, account }) => {
+    test.setTimeout(180_000);
+    await useOwnClientAddress(page);
+    const meUrl = apiUrl(app, "v1/portal/me");
+    await signInToPortal(app, account);
+    const evaluation = (occurredAt: string): PortalMe["ai_evaluations"][number] => ({
+      id: randomUUID(),
+      occurred_at: occurredAt,
+      purpose: "ai_scoring",
+      feature: "candidate_match",
+      provider: "fake",
+      model: "fake-model-1",
+    });
+    const latest = evaluation("2026-11-30T14:03:00Z");
+    const older = evaluation("2026-10-30T14:03:00Z");
+    const oldest = evaluation("2026-09-30T14:03:00Z");
+    // The real overview of a new candidate holds nothing older, so there is no control.
+    await expect(page.getByTestId("privacy-evaluations-empty")).toBeVisible();
+    await expect(page.getByTestId("privacy-evaluations-older")).toHaveCount(0);
+    await page.route(meUrl, async (route: Route) => {
+      const response = await route.fetch();
+      const body = (await response.json()) as PortalMe;
+      await route.fulfill({
+        response,
+        json: { ...body, ai_evaluations: [latest], ai_evaluations_next_cursor: "first" },
+      });
+    });
+    app.monitor.expectErrorResponse({ url: /\/v1\/portal\/ai-evaluations\?/, status: 503 });
+    let failNext = true;
+    // The first page that arrives waits for the test, so the loading state can be read.
+    const held = latch();
+    const cursors: (string | null)[] = [];
+    await page.route(
+      (url) => url.pathname.endsWith("/v1/portal/ai-evaluations"),
+      async (route: Route) => {
+        if (failNext) {
+          failNext = false;
+          await route.fulfill({ status: 503, json: {} });
+          return;
+        }
+        const cursor = new URL(route.request().url()).searchParams.get("cursor");
+        cursors.push(cursor);
+        const first = cursor === "first";
+        if (first) await held.opened;
+        await route.fulfill({
+          json: first ? { items: [older], next_cursor: "second" } : { items: [oldest], next_cursor: null },
+        });
+      },
+    );
+    await page.reload();
+
+    const button = page.getByTestId("privacy-evaluations-older");
+    const failure = page.getByTestId("privacy-evaluations-older-error");
+    const status = page.getByTestId("privacy-evaluations-older-status");
+    const loaded = app.t("privacy.evaluations.older.loaded_one").replace("{{count}}", "1");
+    await expect(button).toHaveText(app.t("privacy.evaluations.older.load"));
+    await button.press("Enter");
+    await expect(failure).toHaveText(app.t("privacy.evaluations.older.failed"));
+    await expect(button).toBeFocused();
+    await screenshot(page, "privacy-evaluations-older-error");
+
+    await button.press("Enter");
+    await expect(button).toHaveText(app.t("privacy.evaluations.older.loading"));
+    await expect(button).toHaveAttribute("aria-disabled", "true");
+    await expect(button).toBeFocused();
+    await button.press("Enter");
+    held.open();
+    await expect(page.getByTestId(`privacy-evaluation-${older.id}`)).toBeFocused();
+    expect(cursors, "a press while loading reads nothing").toEqual(["first"]);
+    await expect(failure).toHaveCount(0);
+    await expect(status).toHaveText(loaded);
+    await button.press("Enter");
+    await expect(page.getByTestId(`privacy-evaluation-${oldest.id}`)).toBeFocused();
+    await expect(button).toHaveCount(0);
+    await screenshot(page, "privacy-evaluations-older-loaded");
+
+    await page.getByTestId("privacy-review-new").click();
+    const select = page.getByTestId("field-review-evaluation");
+    await button.press("Enter");
+    await expect(status).toHaveText(loaded);
+    await button.press("Enter");
+    await expect(button).toHaveCount(0);
+    await expect(select).toBeFocused();
+    await select.click();
+    await page.getByTestId(`review-evaluation-option-${oldest.id}`).click();
+    await page.getByTestId("field-review-message").fill("Please review this evaluation.");
+    const requestsUrl = apiUrl(app, "v1/portal/requests");
+    // The evaluation exists only in this test's answers, so the request is read here and not sent on.
+    app.monitor.expectErrorResponse({ url: requestsUrl, status: 503 });
+    await page.route(requestsUrl, (route: Route) => route.fulfill({ status: 503, json: {} }));
+    const sent = page.waitForResponse(
+      (response) => response.url() === requestsUrl && response.request().method() === "POST",
+    );
+    await page.getByTestId("privacy-review-submit").click();
+    expect((await sent).request().postDataJSON()).toMatchObject({ kind: "human_review", ai_audit_entry_id: oldest.id });
+  });
+
   test("a candidate erases their data and keeps the receipt; the session ends and a new link sends nothing", async ({
     app,
     page,
