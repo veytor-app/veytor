@@ -115,6 +115,17 @@ test("a blind scorecard unlocks the others' scorecards only after the reader sub
     if (!pageA || !pageB) throw new Error("The interviewer contexts have no page.");
     await Promise.all([openAs(pageA, origin, interviewerA, appLocale), openAs(pageB, origin, interviewerB, appLocale)]);
 
+    // Interviewer A keeps a second tab open on the same scorecard and types there too.
+    const secondTab = await contextA?.newPage();
+    if (!secondTab) throw new Error("The interviewer context has no second page.");
+    await secondTab.goto("/interviews");
+    await openRequest(secondTab, "requested");
+    const typedNote = `A-second-tab-note-${randomUUID()}`;
+    const typedRating = `A-second-tab-rating-note-${randomUUID()}`;
+    await secondTab.getByTestId(`scorecard-note-${template.attributes[0]?.id}`).fill(typedRating);
+    await secondTab.getByTestId("scorecard-recommendation-choice-no").click();
+    await secondTab.getByTestId("scorecard-notes-input").fill(typedNote);
+
     // Interviewer A, in the first context, submits.
     const secretNote = `A-private-note-${randomUUID()}`;
     const secretRating = `A-private-rating-note-${randomUUID()}`;
@@ -134,6 +145,17 @@ test("a blind scorecard unlocks the others' scorecards only after the reader sub
     );
     await pageA.getByTestId("scorecard-confirm").click();
     await expect(pageA.getByTestId(`scorecard-submission-${interviewerA.id}`)).toContainText(secretNote);
+
+    // The second tab's submit is refused: what was typed there stays, and the tab says so.
+    await secondTab.getByTestId("scorecard-submit").click();
+    await secondTab.getByTestId("scorecard-confirm").click();
+    const unsaved = secondTab.getByTestId("scorecard-unsaved");
+    await expect(unsaved).toContainText(app.t("pipeline.scorecards.unsaved"));
+    await expect(unsaved).toContainText(typedNote);
+    await expect(unsaved).toContainText(typedRating);
+    await expect(secondTab.getByTestId(`scorecard-submission-${interviewerA.id}`)).toContainText(secretNote);
+    await secondTab.screenshot({ path: info.outputPath("scorecard-second-tab.png") });
+    await secondTab.close();
 
     // Interviewer B, in the second context, sees the lock and A's status, and none of A's content.
     const received: Promise<string>[] = [];

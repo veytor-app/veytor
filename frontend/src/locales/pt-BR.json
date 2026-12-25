@@ -724,7 +724,9 @@
       "errors": {
         "failed": "Não foi possível salvar a vaga. Tente novamente.",
         "invalid": "Alguns campos precisam de atenção. Nada foi salvo ainda.",
-        "conflict": "Esta vaga não é mais um rascunho e não pode ser alterada. Recarregue a página para vê-la."
+        "conflict": "Esta vaga não é mais um rascunho e não pode ser alterada. Recarregue a página para vê-la.",
+        "unconfirmed": "Não foi possível confirmar se a vaga foi salva. Confira o que está armazenado antes de tentar novamente.",
+        "currencyNeedsSalary": "A moeda é salva junto com um salário. Informe um salário ou escolha a moeda anterior."
       },
       "sections": {
         "basics": "Informações básicas",
@@ -1790,7 +1792,8 @@
         "attributeDescription": "Descrição",
         "add": "Adicionar atributo",
         "remove": "Remover"
-      }
+      },
+      "unsaved": "Já existe uma ficha sua enviada, mostrada abaixo. O que você digitou aqui é diferente e não foi salvo. Copie o que precisar antes de fechar."
     },
     "underAnHour": "há menos de 1 hora",
     "authenticityWarning": "Alerta de autenticidade no currículo. Revise você mesmo."
@@ -2684,7 +2687,8 @@
         "limit": "Uma organização pode ter 10 endpoints. Exclua um para adicionar outro.",
         "gone": "Este item não existe mais. Recarregue a página.",
         "stillPending": "Esta entrega ainda está pendente.",
-        "failed": "A solicitação falhou. Confira a lista antes de tentar novamente."
+        "failed": "A solicitação falhou. Confira a lista antes de tentar novamente.",
+        "unconfirmed": "Não foi possível confirmar se a ação foi concluída. Confira a lista antes de tentar novamente."
       },
       "abandoned": {
         "create": "Nenhuma resposta havia chegado quando você fechou a janela, então o endpoint pode existir. Se ele estiver na lista, troque o segredo para obter um novo.",
