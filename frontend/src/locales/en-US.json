@@ -1119,7 +1119,27 @@
         "none": "None"
       },
       "consent": "AI consent",
-      "consentShort": "AI consent"
+      "consentShort": "AI consent",
+      "explanation": {
+        "title": "Explanation",
+        "pending": "Writing the explanation. This can take a moment.",
+        "failed": "The explanation could not be written.",
+        "empty": "The explanation has no criteria.",
+        "dimensions": {
+          "skill_relevance": "Skill Relevance",
+          "experience_relevance": "Experience Relevance"
+        },
+        "polarity": {
+          "supporting": "Supporting",
+          "contradicting": "Contradicting",
+          "missing": "Missing",
+          "unverified": "Unverified"
+        },
+        "masked": "The statement is hidden for your role.",
+        "notFound": "Not found in the resume",
+        "cite": "Show in the resume, page {{page}}: {{criterion}}",
+        "source": "Written by AI:"
+      }
     }
   },
   "candidates": {
