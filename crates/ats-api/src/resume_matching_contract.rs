@@ -2,8 +2,7 @@
 //! §§7.1, 7.4–7.6, 7.10). The operations listed in `ResumeMatchingContract` are published for clients
 //! before their handlers ship and are not served; the types of the served ones live here too,
 //! among them the fit detail and the manual evaluation, served by `routes::fit`.
-//! The fit explanation types are the final shape of §§7.7–7.9, attached to `GET …/fit` now and
-//! null until explanations are served.
+//! The fit explanation types are the final shape of §§7.7–7.9, served on `GET …/fit`.
 
 use serde::{Deserialize, Serialize};
 use utoipa::{OpenApi, ToSchema};
