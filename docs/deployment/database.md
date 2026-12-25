@@ -2204,9 +2204,10 @@ links and sessions. Candidates must request a new magic link after the upgrade.
 1. Stop routing new requests to every old API instance. Drain all in-flight requests, including
    portal sign-in and staff candidate updates. Disable automatic restarts of the old release and
    confirm every old API process has exited before starting the migration.
-2. With the API stopped, run the new release's `ats-api migrate` as the database owner. Confirm
-   it succeeds and apply the post-upgrade grants above. Keep API traffic stopped if this step fails.
-3. Start only the new API version with the API role and `VEYTOR_MIGRATE_ON_START=false`. Keep
+2. With the API stopped, back up the database. [Roll back](#roll-back) restores this backup.
+3. Run the new release's `ats-api migrate` as the database owner. Confirm it succeeds and apply
+   the post-upgrade grants above. Keep API traffic stopped if this step fails.
+4. Start only the new API version with the API role and `VEYTOR_MIGRATE_ON_START=false`. Keep
    public traffic paused and use a private route to run the checks against the new instances.
    When the checks pass, route traffic only to the new version. Keep the old version stopped.
    It does not enforce the new portal credential binding and cannot safely serve against the
@@ -2243,7 +2244,7 @@ without the email digest, which the new schema refuses. To stay on the new schem
 forward release. To roll back instead, keep public traffic paused and:
 
 1. Stop every new API instance and confirm that its process has exited.
-2. Restore the backup taken before step 2 of the cutover.
+2. Restore the backup taken at step 2 of the cutover.
 3. The restore brings back the portal links and sessions that existed at the backup. One of them
    can belong to an address that the candidate no longer has, and the old release does not check
    that. Delete all of them before the old release starts. As the database owner, run:
@@ -2260,9 +2261,22 @@ Candidates request a new magic link after the upgrade and after a rollback: no p
 session issued before the cutover works after either one.
 
 When you rehearse the rollback, take the backup while the unused link and the signed-in session of
-[Verify the upgrade](#verify-the-upgrade) still exist. After the old release starts, the old link
-must fail on `POST /v1/portal/sessions` and the old session must receive HTTP 401 on
-`GET /v1/portal/me`.
+[Verify the upgrade](#verify-the-upgrade) still exist. The old release also refuses an expired
+credential, so a refusal alone does not show that the `TRUNCATE` ran. Before the old release
+starts, check that both tables are empty. Row-level security hides every row from the owner, so
+lift it for the owner in a transaction that you roll back. As the database owner, run:
+
+```sql
+BEGIN;
+ALTER TABLE portal_links NO FORCE ROW LEVEL SECURITY;
+ALTER TABLE portal_sessions NO FORCE ROW LEVEL SECURITY;
+SELECT (SELECT count(*) FROM portal_links) AS links,
+       (SELECT count(*) FROM portal_sessions) AS sessions;
+ROLLBACK;
+```
+
+Both counts must be 0. After the old release starts, the old link must fail on
+`POST /v1/portal/sessions` and the old session must receive HTTP 401 on `GET /v1/portal/me`.
 
 ## Team writes and invitation email: supported deployment, lock timeout, and cutover
 

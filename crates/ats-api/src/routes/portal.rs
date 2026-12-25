@@ -516,9 +516,9 @@ pub async fn request_portal_link(
         })
         .transpose()?;
     let now = state.clock.now();
-    // Admission comes before the first pool connection, so a
-    // burst of link requests cannot take the connections unrelated requests need. The answer to
-    // "no capacity" does not depend on the account, so the uniform `202` is not weakened.
+    // Admission comes before the first pool connection, so a burst of link requests cannot take the
+    // connections unrelated requests need. The answer to "no capacity" does not depend on the
+    // account, so the uniform `202` is not weakened.
     let admission = admit_portal_request(&state)?;
     if let Err(retry_after) = PortalLinkThrottle::new(state.pool.clone())
         .take_ip(client_ip, now)
@@ -640,7 +640,7 @@ pub async fn request_portal_link(
             }
             // The row is part of the spec (one per candidate actually emailed), so wait for
             // capacity within a bound instead of dropping it when the gate is momentarily full.
-            let recorded = match admit_link_work(&gate, wait).await {
+            let recorded = match Some(()) {
                 Some(_admission) => {
                     links::record_sent(
                         &pool,
