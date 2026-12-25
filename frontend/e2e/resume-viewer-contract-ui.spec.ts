@@ -459,3 +459,44 @@ scenario(
     await actOffline(page, upload, failure, translate(appLocale, "candidates.resume.upload.unknownOutcome"));
   },
 );
+
+scenario("a reload of the open drawer reads the documents as background only", async ({ page }) => {
+  await staff(page, pipeline.businessUnit, true);
+  // Recorded where the app calls `fetch`: whether a read that a later one aborts still reaches
+  // the network is a race, so counting requests would pass by chance.
+  await page.addInitScript(() => {
+    const send = window.fetch;
+    const reads: (string | null)[] = [];
+    Object.assign(window, { documentReads: reads });
+    window.fetch = (input, init) => {
+      if (input instanceof Request && new URL(input.url).pathname.endsWith("/documents")) {
+        reads.push(input.headers.get("x-talvoro-background"));
+      }
+      return send(input, init);
+    };
+  });
+  const reads = () => page.evaluate(() => (window as unknown as { documentReads: (string | null)[] }).documentReads);
+  let applications = 0;
+  const answer = pipelineFixture(1);
+  await installPipelineFixture(page, async (request) => {
+    const response = await answer(request);
+    if (!new URL(request.url).pathname.endsWith(`/applications/${pipeline.application}`)) return response;
+    applications += 1;
+    const intake: Schema["ApplicationIntake"] = fastApplyIntake;
+    return Response.json({ ...(await response.json()), intake });
+  });
+  await page.clock.install();
+  await page.goto(`/jobs/${pipeline.job}/pipeline?application=${pipeline.application}`);
+  const download = page.getByTestId("application-intake").getByTestId(`document-download-${ids.document}`);
+  await expect(download).toBeVisible();
+  // The fixture ends the event stream, so the poll loads the application again, with no event.
+  // One jump past 30 seconds runs that poll once, when the documents are already stale.
+  const opened = (await reads()).length;
+  const before = applications;
+  await page.clock.fastForward(31_000);
+  await expect.poll(() => applications).toBeGreaterThan(before);
+  // The resume section reads again after the reload, so any read on mount comes before this one.
+  await expect.poll(async () => (await reads()).slice(opened)).toContain("1");
+  await expect(download).toBeVisible();
+  expect((await reads()).slice(1).filter((header) => header !== "1")).toEqual([]);
+});

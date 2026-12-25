@@ -165,7 +165,9 @@ function SubmissionCard({ submission, unit, candidate }: { submission: Submissio
 
 /** The submission's file. A document can have no name, so only `can_download` decides the button. */
 function Resume({ unit, candidate, id }: { unit: string; candidate: string; id: string }) {
-  const documents = useQuery(candidateDocumentsQueryOptions(unit, candidate));
+  // This mounts again with every reload of the application, and a read on mount carries no
+  // background marker. The resume section stays mounted and keeps this query live.
+  const documents = useQuery({ ...candidateDocumentsQueryOptions(unit, candidate), refetchOnMount: false });
   const document = documents.data?.items.find((item) => item.id === id);
   if (!document) return null;
   return (
