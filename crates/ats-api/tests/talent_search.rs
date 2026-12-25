@@ -177,6 +177,35 @@ async fn a_country_without_a_place_is_warned_about() {
 }
 
 #[tokio::test]
+async fn a_postal_code_without_a_radius_searches_the_country_alone() {
+    let (app, acme) = pool_of(1).await;
+    let router = app.router_with_masker(Arc::new(CommunityMasker));
+    let located =
+        |location: Value| json!({ "semantic_text": "", "filter": { "location": location } });
+    let alone = search_on(&router, &acme, located(json!({ "country_code": "US" }))).await;
+    assert_eq!(alone.status, 200, "{}", alone.text);
+    let known = placed_body()["filter"]["location"]["postal_code"].clone();
+
+    for postal_code in [known, json!("00000")] {
+        let response = search_on(
+            &router,
+            &acme,
+            located(json!({ "country_code": "US", "postal_code": postal_code })),
+        )
+        .await;
+
+        assert_eq!(response.status, 200, "{}", response.text);
+        let (body, expected) = (response.json(), alone.json());
+        assert_eq!(body["total"], expected["total"], "{body}");
+        assert_eq!(body["findings"], expected["findings"], "{body}");
+        assert_eq!(
+            body["findings"][0]["code"],
+            "talent_search.country_without_place"
+        );
+    }
+}
+
+#[tokio::test]
 async fn only_a_user_with_the_pii_permission_may_search() {
     let (app, acme) = pool_of(1).await;
     let body = json!({ "semantic_text": "engineer", "filter": {} });
@@ -276,9 +305,11 @@ async fn a_request_is_refused_for_its_fields_and_its_words() {
     );
     assert!(!response.text.contains("jane@"));
 
-    let (codes, response) = refused(json!({ "semantic_text": "male only", "filter": {} })).await;
-    assert_eq!(codes, ["talent_search.query_blocked"]);
-    assert!(response.json()["errors"][0]["rule_id"].is_string());
+    for text in ["male only", "applicants under 30"] {
+        let (codes, response) = refused(json!({ "semantic_text": text, "filter": {} })).await;
+        assert_eq!(codes, ["talent_search.query_blocked"], "{text}");
+        assert!(response.json()["errors"][0]["rule_id"].is_string());
+    }
 }
 
 #[tokio::test]
