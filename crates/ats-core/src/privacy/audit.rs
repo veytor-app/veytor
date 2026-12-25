@@ -1206,14 +1206,14 @@ pub enum AuditEvent {
         /// The portal or staff session that asked.
         session_id: Uuid,
     },
-    /// A page of a talent search shown to a person (talent pool search spec §7.2): how it was
-    /// asked, the size of the result, and the candidates of the page. Never the query or a
-    /// fingerprint of it.
     /// A lookup by identity key in the talent pool. Never the key or its digest.
     TalentPoolKeyLookedUp {
         key_kinds: Vec<KeyKind>,
         candidate_ids: Vec<CandidateId>,
     },
+    /// A page of a talent search shown to a person (talent pool search spec §7.2): how it was
+    /// asked, the size of the result, and the candidates of the page. Never the query or a
+    /// fingerprint of it.
     TalentPoolSearched {
         kind: TalentSearchKind,
         total: u32,

@@ -9,8 +9,6 @@ publish = false
 
 # Every dependency is already in the tree.
 [dependencies]
-# The consent definition of the guard, which the reference searcher reads.
-ats-core = { path = "../ats-core", version = "0.1.0" }
 # The loopback stand-in for the WhatsApp provider.
 ats-channel-inspector = { path = "../ats-channel-inspector", version = "0.1.0" }
 # The loopback stand-in for the email provider.

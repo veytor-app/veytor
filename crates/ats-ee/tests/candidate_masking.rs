@@ -262,18 +262,47 @@ async fn a_client_reviewer_sees_shortened_names_and_no_contact_details() {
         .await;
     common::assert_problem(&refused, 403, "forbidden");
 
+    let linkedin = "https://www.linkedin.com/in/jane-doe";
+    // A tax ID is read in the unit's country.
+    let tax_id = "529.982.247-25";
+    let digest = LookupQuery::parse(
+        tax_id,
+        CountryCode::parse("BR").unwrap(),
+        app.organization,
+        &testing::digest_keys(),
+    )
+    .tax_id_digests[0];
+    let mut tx = app.pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE candidates SET linkedin_url = $2, tax_id_kind = 'cpf', tax_id_digest = $3
+         WHERE id = $1",
+    )
+    .bind(ids[1].parse::<uuid::Uuid>().unwrap())
+    .bind(linkedin)
+    .bind(digest.as_bytes())
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
     for (role, found) in [
         (BusinessUnitRole::Recruiter, 1),
         (BusinessUnitRole::ClientReviewer, 0),
     ] {
         let roles = BTreeMap::from([(unit, role)]);
-        for (key, field) in [
-            (CANDIDATES[1].2, PiiField::Email),
-            ("+447700900123", PiiField::Phone),
+        for (key, country, field) in [
+            (CANDIDATES[1].2, "GB", PiiField::Email),
+            ("+447700900123", "GB", PiiField::Phone),
+            (linkedin, "GB", PiiField::ProfileUrl),
+            (tax_id, "BR", PiiField::PersonalTaxId),
         ] {
             let query = LookupQuery::parse(
                 key,
-                CountryCode::parse("GB").unwrap(),
+                CountryCode::parse(country).unwrap(),
                 app.organization,
                 &testing::digest_keys(),
             );

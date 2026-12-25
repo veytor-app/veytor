@@ -1,22 +1,46 @@
 //! `ReferenceInMemoryHybridSearcher` (talent pool search spec §6.8): the talent search over an
 //! in-memory pool, written apart from the SQL it checks. It takes what the statement reads, and,
 //! for the full-text branch, the `ts_rank_cd` PostgreSQL returned: PostgreSQL's text search is
-//! not the subject of this oracle. Whether a consent is active is the guard's own definition,
-//! [`ConsentState`]; eligibility, the filters, the cosine, the Haversine distance, the two
-//! branches, the fusion and the order are its own.
+//! not the subject of this oracle. It depends on no code it checks (ADR 0012 §4): when a consent is
+//! active, eligibility, the filters, the cosine, the Haversine distance, the two branches, the
+//! fusion, the order and every constant are its own.
 
-use ats_core::country_packs::Purpose;
-use ats_core::privacy::consents::{ConsentRecord, ConsentState};
 use jiff::Timestamp;
 use uuid::Uuid;
 
 /// The constant of Reciprocal Rank Fusion (spec §6.5).
-const RRF_K: i64 = 60;
+pub const RRF_K: i64 = 60;
 /// The most candidates a branch ranks.
-const BRANCH_DEPTH: usize = 200;
+pub const BRANCH_DEPTH: usize = 200;
 /// The most candidates a result holds.
-const MAX_RESULTS: usize = 200;
-const EARTH_RADIUS_KM: f64 = 6371.0088;
+pub const MAX_RESULTS: usize = 200;
+pub const EARTH_RADIUS_KM: f64 = 6371.0088;
+
+/// The two purposes a talent pool profile needs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Purpose {
+    TalentPool,
+    AiScoring,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    Granted,
+    Withdrawn,
+    Expired,
+}
+
+/// One row of the consent ledger.
+#[derive(Debug, Clone)]
+pub struct ConsentRow {
+    /// The grant ID, which a profile holds.
+    pub id: Uuid,
+    pub purpose: Purpose,
+    pub action: Action,
+    pub notice_version: u32,
+    pub expires_at: Option<Timestamp>,
+    pub occurred_at: Timestamp,
+}
 
 #[derive(Debug, Clone)]
 pub struct Candidate {
@@ -24,7 +48,7 @@ pub struct Candidate {
     pub anonymized: bool,
     pub erasure_scheduled: bool,
     /// Every ledger row of the candidate, in any order.
-    pub ledger: Vec<ConsentRecord>,
+    pub ledger: Vec<ConsentRow>,
     pub desired_pay: Option<DesiredPay>,
     pub desired_contract_types: Vec<String>,
     pub profile: Option<Profile>,
@@ -91,13 +115,15 @@ pub struct Query {
     pub vector: Option<Embedding>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Found {
     pub id: Uuid,
     /// `k1` of the order: the fused score, or the months of experience without a branch.
     pub k1: i64,
     pub k2: i64,
     pub semantic_rank: Option<u32>,
+    /// The cosine distance to the query, of a candidate the semantic branch ranks.
+    pub distance: Option<f64>,
     pub text_rank: Option<u32>,
 }
 
@@ -129,8 +155,12 @@ pub fn in_pool(candidate: &Candidate, query: &Query) -> bool {
                 .iter()
                 .filter(|row| row.purpose == purpose)
                 .max_by_key(|row| row.occurred_at);
-            ConsentState::of(latest, query.now, min_version, false).is_active()
-                && latest.is_some_and(|row| row.id.as_uuid() == grant)
+            latest.is_some_and(|row| {
+                row.id == grant
+                    && row.action == Action::Granted
+                    && row.expires_at.is_none_or(|expiry| expiry > query.now)
+                    && row.notice_version >= min_version
+            })
         })
 }
 
@@ -218,6 +248,7 @@ impl ReferenceInMemoryHybridSearcher {
                     k1: i64::from(profile.experience_months),
                     k2: 0,
                     semantic_rank: None,
+                    distance: None,
                     text_rank: None,
                 })
                 .collect()
@@ -259,6 +290,8 @@ impl ReferenceInMemoryHybridSearcher {
                             k1,
                             k2,
                             semantic_rank,
+                            distance: semantic_rank
+                                .and_then(|_| nearest.iter().find(|n| n.1 == c.id).map(|n| n.0)),
                             text_rank,
                         }
                     })
