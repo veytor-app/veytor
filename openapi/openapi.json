@@ -211,7 +211,7 @@
             "type": "string"
           },
           "usage_record_id": {
-            "description": "The LLM gateway usage record of the call. Null on a score computed from stored embeddings.",
+            "description": "The LLM gateway usage record of the call. Null on a score computed from stored embeddings\nand on a `talent.search` entry.",
             "format": "uuid",
             "type": [
               "string",
@@ -3270,8 +3270,12 @@
           "row_hash": {
             "type": "string"
           },
+          "talent_search": {
+            "$ref": "#/components/schemas/TalentSearchWeightsBody",
+            "description": "The ranking settings of a talent pool entry."
+          },
           "usage_record_id": {
-            "description": "Null on a score computed from stored embeddings.",
+            "description": "Null on a score computed from stored embeddings and on a `talent.search` entry.",
             "format": "uuid",
             "type": [
               "string",
@@ -15342,6 +15346,21 @@
         ],
         "type": "object"
       },
+      "TalentSearchWeightsBody": {
+        "description": "The talent pool's ranking settings. Constants, so they link no entry to one search.",
+        "properties": {
+          "kind": {
+            "description": "`structured` or `natural`. Absent on a profile embedding's entry.",
+            "type": "string"
+          },
+          "rrf_k": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "TalentSemanticMatch": {
         "properties": {
           "rank": {
@@ -16352,6 +16371,10 @@
               "$ref": "#/components/schemas/WeightedCriterionBody"
             },
             "type": "array"
+          },
+          "talent_search": {
+            "$ref": "#/components/schemas/TalentSearchWeightsBody",
+            "description": "The ranking settings of a talent pool entry."
           }
         },
         "required": [
@@ -29325,7 +29348,7 @@
     },
     "/v1/business-units/{business_unit_id}/talent-pool/search": {
       "post": {
-        "description": "Talent pool contract preview. User session only. Requires candidates.pii.read.",
+        "description": "Needs a user session and `candidates.pii.read` in the unit. Ranks the candidates who gave both\nthe talent pool and the AI scoring consent. Every candidate returned gets an AI audit entry.\nAt most 60 searches per user per minute.",
         "operationId": "searchTalentPool",
         "parameters": [
           {
@@ -29367,7 +29390,7 @@
                 }
               }
             },
-            "description": "A cursor that does not open."
+            "description": "Malformed Request: the body is not JSON, or the cursor does not open."
           },
           "401": {
             "content": {
@@ -29387,7 +29410,7 @@
                 }
               }
             },
-            "description": "Forbidden."
+            "description": "Forbidden: an API key, or no `candidates.pii.read` in the unit."
           },
           "404": {
             "content": {
@@ -29440,10 +29463,10 @@
             "description": "Retryable: service unavailable."
           }
         },
+        "summary": "Searches the talent pool of one business unit.",
         "tags": [
           "talent-pool"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/unarchive": {
