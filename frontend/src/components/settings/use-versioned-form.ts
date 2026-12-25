@@ -18,7 +18,8 @@ export type SaveNotice = {
 /**
  * A settings form that replaces a whole configuration (ADR 0022 §2 to §4). It remembers the
  * configuration the edit started from, so a save carries that version and never a newer one that a
- * background read brought in. With no open edit, a newer configuration replaces the values. After an
+ * background read brought in. The page judges the edit against that same `base`, so such a read never
+ * stops the save that the server would refuse as out of date. With no open edit, a newer configuration replaces the values. After an
  * out-of-date refusal or a lost answer it reads the configuration again.
  */
 export function useVersionedForm<Stored extends { version: string }, Values extends FieldValues>({
@@ -34,7 +35,7 @@ export function useVersionedForm<Stored extends { version: string }, Values exte
   form: UseFormReturn<Values>;
   stored: Stored | null;
   queryKey: QueryKey;
-  /** Reads the configuration from the server, past anything cached. */
+  /** Reads the configuration from the server, past anything cached. It must fail, not wait, offline. */
   read: () => Promise<Stored | null>;
   valuesOf: (stored: Stored | null) => Values;
   /** The write-only field. */
@@ -45,19 +46,26 @@ export function useVersionedForm<Stored extends { version: string }, Values exte
   openOutsideForm?: boolean;
 }) {
   const queryClient = useQueryClient();
-  const base = useRef(stored);
+  // The ref is what a save and its recovery read; the state is what the page renders.
+  const baseRef = useRef(stored);
+  const [base, setBase] = useState(stored);
   const [notice, setNotice] = useState<SaveNotice | null>(null);
+
+  const startFrom = useCallback((latest: Stored | null) => {
+    baseRef.current = latest;
+    setBase(latest);
+  }, []);
 
   const adopt = useCallback(
     (latest: Stored | null) => {
-      base.current = latest;
+      startFrom(latest);
       form.reset(valuesOf(latest) as DefaultValues<Values>);
     },
-    [form, valuesOf],
+    [form, valuesOf, startFrom],
   );
 
   useEffect(() => {
-    if (!openOutsideForm && JSON.stringify(form.getValues()) === JSON.stringify(valuesOf(base.current))) {
+    if (!openOutsideForm && JSON.stringify(form.getValues()) === JSON.stringify(valuesOf(baseRef.current))) {
       adopt(stored);
     }
   }, [stored, openOutsideForm, form, valuesOf, adopt]);
@@ -90,16 +98,18 @@ export function useVersionedForm<Stored extends { version: string }, Values exte
       return;
     }
     const theirs = valuesOf(latest);
-    const next = rebase(valuesOf(base.current), mine, theirs);
+    const next = rebase(valuesOf(baseRef.current), mine, theirs);
     const dropSecret = secretTyped && !sameEndpoint(mine, theirs);
-    base.current = latest;
+    startFrom(latest);
     form.reset((dropSecret ? { ...next, [secret]: "" } : next) as DefaultValues<Values>);
     setNotice({ kind: "changed", secretTyped: dropSecret });
   };
 
   return {
+    /** The configuration the edit started from. */
+    base,
     /** The version the edit started from, `null` when it saw no configuration. */
-    expectedVersion: () => base.current?.version ?? null,
+    expectedVersion: () => baseRef.current?.version ?? null,
     adopt,
     recover,
     notice,

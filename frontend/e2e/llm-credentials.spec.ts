@@ -148,8 +148,11 @@ async function backgroundRead(page: Page, url: string): Promise<void> {
   await read;
 }
 
-/** Lets the server take the next `PUT` to `url` and store it, then drops the answer. */
-async function loseNextAnswer(app: AppDriver, url: string): Promise<void> {
+/**
+ * Lets the server take the next `PUT` to `url` and store it, then drops the answer. With `offline`,
+ * the connection is gone from then on, so the page cannot read what is stored.
+ */
+async function loseNextAnswer(app: AppDriver, url: string, { offline = false } = {}): Promise<void> {
   let lost = false;
   app.monitor.expectFailedRequest(url);
   await app.page.route(url, async (route) => {
@@ -160,6 +163,9 @@ async function loseNextAnswer(app: AppDriver, url: string): Promise<void> {
     lost = true;
     const response = await route.fetch();
     expect(response.ok(), "the server stored the write").toBe(true);
+    if (offline) {
+      await app.page.context().setOffline(true);
+    }
     await route.abort();
   });
 }
@@ -396,6 +402,62 @@ test.describe("AI provider settings", () => {
       expect(afterwards.status).toBe(200);
       expect(afterwards.body).not.toHaveProperty("api_key");
     } finally {
+      await api.dispose();
+    }
+  });
+
+  test("after a background read, a save over a moved endpoint is still sent and refused as out of date", async ({
+    app,
+    page,
+  }) => {
+    const url = credentialsUrl(app);
+    const api = await CredentialsApi.signIn(app);
+    const config = { provider: "openai-compatible", base_url: BASE_URL, model: "model-e2e-a" };
+    try {
+      await api.save({ ...config, api_key: fakeKey() });
+      const seen = (await api.read())?.version;
+      await page.clock.install();
+      await app.open("/settings/ai");
+      await expect(page.getByTestId("field-model")).toHaveValue("model-e2e-a");
+      await page.getByTestId("field-model").fill("model-e2e-mine");
+      await api.save({ ...config, base_url: MOVED_BASE_URL, api_key: fakeKey() });
+      await backgroundRead(page, url);
+
+      // The edit still goes to the endpoint it started from, so no key is asked for yet.
+      await expectKeyRequired(app, false);
+      await expect(page.getByTestId("ai-settings-endpoint-notice")).toHaveCount(0);
+      app.monitor.expectErrorResponse({ url, status: 409 });
+      const answer = page.waitForResponse((r) => r.url() === url && r.request().method() === "PUT");
+      await page.getByTestId("ai-settings-save").click();
+      const refused = await answer;
+      expect(refused.status()).toBe(409);
+      expect(refused.request().postDataJSON()).toMatchObject({ expected_version: seen });
+      await expect(page.getByTestId("ai-settings-save-notice")).toHaveText(app.t("settings.ai.notice.changed"));
+      await expect(page.getByTestId("field-model")).toHaveValue("model-e2e-mine");
+      await expect(page.getByTestId("field-base-url")).toHaveValue(MOVED_BASE_URL);
+    } finally {
+      await api.dispose();
+    }
+  });
+
+  test("a save whose connection drops is reported as unconfirmed, also while offline", async ({ app, page }) => {
+    const url = credentialsUrl(app);
+    const api = await CredentialsApi.signIn(app);
+    try {
+      await api.save({ provider: "openai-compatible", base_url: BASE_URL, model: "model-e2e-a", api_key: fakeKey() });
+      await app.open("/settings/ai");
+      await expect(page.getByTestId("field-model")).toHaveValue("model-e2e-a");
+      await page.getByTestId("field-model").fill("model-e2e-offline");
+      await loseNextAnswer(app, url, { offline: true });
+      await page.getByTestId("ai-settings-save").click();
+
+      await expect(page.getByTestId("ai-settings-save-notice")).toContainText(
+        app.t("settings.ai.notice.unconfirmedUnread"),
+      );
+      await expect(page.getByTestId("ai-settings-save")).toBeEnabled();
+      await expect(page.getByTestId("field-model")).toHaveValue("model-e2e-offline");
+    } finally {
+      await page.context().setOffline(false);
       await api.dispose();
     }
   });

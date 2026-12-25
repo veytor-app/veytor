@@ -198,17 +198,19 @@ function AiSettingsForm({
   const { errors } = form.formState;
   const provider = form.watch("provider");
   const baseUrl = form.watch("base_url");
-  const rule = keyRule(stored, { provider, base_url: baseUrl });
   const versioned = useVersionedForm({
     form,
     stored,
     queryKey: LLM_CREDENTIALS_QUERY_KEY,
-    read: () => queryClient.fetchQuery({ ...llmCredentialsQueryOptions(), staleTime: 0 }),
+    // Offline, the default network mode would pause this read and the page would stay on "Saving…".
+    read: () =>
+      queryClient.fetchQuery({ ...llmCredentialsQueryOptions(), staleTime: 0, networkMode: "always", retry: false }),
     valuesOf: formValuesOf,
     secret: "api_key",
     sameEndpoint: sameKeyEndpoint,
   });
   const { notice } = versioned;
+  const rule = keyRule(versioned.base, { provider, base_url: baseUrl });
   const keyRequired = rule.kind === "required";
 
   // A "key required" message goes away once the key is optional again (the endpoint is back).

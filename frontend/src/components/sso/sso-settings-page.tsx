@@ -281,19 +281,21 @@ function SsoSettingsForm({
   const clientId = form.watch("client_id");
   const domains = form.watch("allowed_email_domains");
   const enabled = form.watch("enabled");
-  const rule = secretRule(stored, { issuer, client_id: clientId });
-  const secretRequired = rule.kind === "required";
   const versioned = useVersionedForm({
     form,
     stored,
     queryKey: SSO_CONFIGURATION_QUERY_KEY,
-    read: () => queryClient.fetchQuery({ ...ssoConfigurationQueryOptions(), staleTime: 0 }),
+    // Offline, the default network mode would pause this read and the page would stay on "Saving…".
+    read: () =>
+      queryClient.fetchQuery({ ...ssoConfigurationQueryOptions(), staleTime: 0, networkMode: "always", retry: false }),
     valuesOf: formValuesOf,
     secret: "client_secret",
     sameEndpoint: sameProviderClient,
     openOutsideForm: draft.trim() !== "",
   });
   const { notice } = versioned;
+  const rule = secretRule(versioned.base, { issuer, client_id: clientId });
+  const secretRequired = rule.kind === "required";
 
   // A "secret required" message goes away once the secret is optional again.
   useEffect(() => {
