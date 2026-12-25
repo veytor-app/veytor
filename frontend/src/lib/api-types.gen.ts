@@ -2404,7 +2404,9 @@ export interface paths {
          *     `422 validation-failed` (pointer `/api_key`, code `api_key.required`) and nothing is stored,
          *     and `ollama`, which needs no key, is saved with the stored key removed. Without
          *     `SECRETS_ENCRYPTION_KEYS` on the server, a request with a key fails with
-         *     `503 encryption-not-configured` and stores nothing. Needs `llm_credentials.manage`.
+         *     `503 encryption-not-configured` and stores nothing. With `expected_version`, a save over
+         *     another state fails with `409 llm-credentials-changed` and stores nothing, unless the request
+         *     has no `api_key` and every member equals the stored one. Needs `llm_credentials.manage`.
          */
         put: operations["putLlmCredentials"];
         post?: never;
@@ -3503,7 +3505,10 @@ export interface paths {
         get: operations["getSsoConfiguration"];
         /**
          * Save the organization's OIDC configuration. A new issuer or client ID requires a client
-         *     secret, even when a secret is already stored for the previous provider identity.
+         *     secret, even when a secret is already stored for the previous provider identity. With
+         *     `expected_version`, a save over another state fails with `409 sso-configuration-changed` and
+         *     stores nothing, unless the request has no `client_secret` and every member equals the stored
+         *     one.
          */
         put: operations["putSsoConfiguration"];
         post?: never;
@@ -6421,6 +6426,8 @@ export interface components {
              * @description The user who saved it.
              */
             updated_by: string;
+            /** @description Opaque. Send it back as `expected_version` to save over this state only. */
+            version: string;
         };
         /**
          * @description An LLM provider an organization can use.
@@ -7862,6 +7869,11 @@ export interface components {
             base_url?: string | null;
             /** @description 1 to 200 characters; `null` or absent for none. */
             embedding_model?: string | null;
+            /**
+             * @description The `version` the caller read, or `null` when it saw no configuration. Leave it out to
+             *     replace whatever is stored.
+             */
+            expected_version?: string | null;
             /** @description 1 to 200 characters. */
             model: string;
             provider: components["schemas"]["LlmProviderName"];
@@ -7880,6 +7892,11 @@ export interface components {
             client_id: string;
             client_secret?: string | null;
             enabled: boolean;
+            /**
+             * @description The `version` the caller read, or `null` when it saw no configuration. Leave it out to
+             *     replace whatever is stored.
+             */
+            expected_version?: string | null;
             issuer: string;
         };
         /** @description A new ceiling for today. */
@@ -8711,6 +8728,8 @@ export interface components {
             updated_at: string;
             /** Format: uuid */
             updated_by: string;
+            /** @description Opaque. Send it back as `expected_version` to save over this state only. */
+            version: string;
         };
         /**
          * @description Names the open export request this export completes, and the share whose holder staff
@@ -20264,7 +20283,16 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Validation Failed. Codes: `base_url.invalid`, `model.invalid_length`, `api_key.invalid_length`, `api_key.required` (the provider needs a key and none is submitted, and none is stored for the same `provider` and `base_url`); or a field is missing, unknown, or of the wrong type. */
+            /** @description LLM Credentials Changed: the stored configuration is not the `expected_version`. Nothing was stored. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed. Codes: `expected_version.invalid`, `base_url.invalid`, `model.invalid_length`, `api_key.invalid_length`, `api_key.required` (the provider needs a key and none is submitted, and none is stored for the same `provider` and `base_url`); or a field is missing, unknown, or of the wrong type. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -24169,6 +24197,15 @@ export interface operations {
             };
             /** @description Forbidden, CSRF Rejected, or Enterprise Feature. */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description SSO Configuration Changed: the stored configuration is not the `expected_version`. Nothing was stored. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

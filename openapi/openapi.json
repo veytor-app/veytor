@@ -8143,12 +8143,17 @@
             "description": "The user who saved it.",
             "format": "uuid",
             "type": "string"
+          },
+          "version": {
+            "description": "Opaque. Send it back as `expected_version` to save over this state only.",
+            "type": "string"
           }
         },
         "required": [
           "provider",
           "model",
           "api_key_set",
+          "version",
           "updated_at",
           "updated_by"
         ],
@@ -12569,6 +12574,13 @@
               "null"
             ]
           },
+          "expected_version": {
+            "description": "The `version` the caller read, or `null` when it saw no configuration. Leave it out to\nreplace whatever is stored.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "model": {
             "description": "1 to 200 characters.",
             "type": "string"
@@ -12622,6 +12634,13 @@
           },
           "enabled": {
             "type": "boolean"
+          },
+          "expected_version": {
+            "description": "The `version` the caller read, or `null` when it saw no configuration. Leave it out to\nreplace whatever is stored.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "issuer": {
             "type": "string"
@@ -15174,6 +15193,10 @@
           "updated_by": {
             "format": "uuid",
             "type": "string"
+          },
+          "version": {
+            "description": "Opaque. Send it back as `expected_version` to save over this state only.",
+            "type": "string"
           }
         },
         "required": [
@@ -15183,6 +15206,7 @@
           "allowed_email_domains",
           "enabled",
           "redirect_uri",
+          "version",
           "updated_at",
           "updated_by"
         ],
@@ -31981,7 +32005,7 @@
         ]
       },
       "put": {
-        "description": "Replaces the whole configuration. `api_key` is encrypted for this organization before it is\nstored. A stored key is only ever sent to the endpoint it was saved for: omit `api_key` to\nkeep the stored key only when `provider` and `base_url` both stay the same (`base_url` is\ncompared after trimming spaces and a trailing slash; adding, removing, or changing it counts as\na change). When either changes and `api_key` is omitted, a provider that needs a key fails with\n`422 validation-failed` (pointer `/api_key`, code `api_key.required`) and nothing is stored,\nand `ollama`, which needs no key, is saved with the stored key removed. Without\n`SECRETS_ENCRYPTION_KEYS` on the server, a request with a key fails with\n`503 encryption-not-configured` and stores nothing. Needs `llm_credentials.manage`.",
+        "description": "Replaces the whole configuration. `api_key` is encrypted for this organization before it is\nstored. A stored key is only ever sent to the endpoint it was saved for: omit `api_key` to\nkeep the stored key only when `provider` and `base_url` both stay the same (`base_url` is\ncompared after trimming spaces and a trailing slash; adding, removing, or changing it counts as\na change). When either changes and `api_key` is omitted, a provider that needs a key fails with\n`422 validation-failed` (pointer `/api_key`, code `api_key.required`) and nothing is stored,\nand `ollama`, which needs no key, is saved with the stored key removed. Without\n`SECRETS_ENCRYPTION_KEYS` on the server, a request with a key fails with\n`503 encryption-not-configured` and stores nothing. With `expected_version`, a save over\nanother state fails with `409 llm-credentials-changed` and stores nothing, unless the request\nhas no `api_key` and every member equals the stored one. Needs `llm_credentials.manage`.",
         "operationId": "putLlmCredentials",
         "requestBody": {
           "content": {
@@ -32024,6 +32048,16 @@
             },
             "description": "Forbidden: the role lacks `llm_credentials.manage`; or CSRF Rejected: `Origin` is missing or not the public origin."
           },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "LLM Credentials Changed: the stored configuration is not the `expected_version`. Nothing was stored."
+          },
           "422": {
             "content": {
               "application/problem+json": {
@@ -32032,7 +32066,7 @@
                 }
               }
             },
-            "description": "Validation Failed. Codes: `base_url.invalid`, `model.invalid_length`, `api_key.invalid_length`, `api_key.required` (the provider needs a key and none is submitted, and none is stored for the same `provider` and `base_url`); or a field is missing, unknown, or of the wrong type."
+            "description": "Validation Failed. Codes: `expected_version.invalid`, `base_url.invalid`, `model.invalid_length`, `api_key.invalid_length`, `api_key.required` (the provider needs a key and none is submitted, and none is stored for the same `provider` and `base_url`); or a field is missing, unknown, or of the wrong type."
           },
           "500": {
             "content": {
@@ -37018,6 +37052,16 @@
             },
             "description": "Forbidden, CSRF Rejected, or Enterprise Feature."
           },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "SSO Configuration Changed: the stored configuration is not the `expected_version`. Nothing was stored."
+          },
           "422": {
             "content": {
               "application/problem+json": {
@@ -37049,7 +37093,7 @@
             "description": "Encryption Not Configured."
           }
         },
-        "summary": "Save the organization's OIDC configuration. A new issuer or client ID requires a client\nsecret, even when a secret is already stored for the previous provider identity.",
+        "summary": "Save the organization's OIDC configuration. A new issuer or client ID requires a client\nsecret, even when a secret is already stored for the previous provider identity. With\n`expected_version`, a save over another state fails with `409 sso-configuration-changed` and\nstores nothing, unless the request has no `client_secret` and every member equals the stored\none.",
         "tags": [
           "auth"
         ],
