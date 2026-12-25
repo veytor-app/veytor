@@ -27,7 +27,9 @@ use crate::privacy::ExportAudience;
 use crate::privacy::ai_audit::Weights;
 use crate::privacy::ai_audit::chain::ChainRow;
 use crate::privacy::audit::{Actor, AuditEvent, TraceId};
-use crate::privacy::registry::{self, CandidateRef, CurrentKeys, ExportContext, PrivacyError};
+use crate::privacy::registry::{
+    self, CandidateRef, CurrentKeys, ExportContext, PrivacyError, Recipient,
+};
 use crate::privacy::requests::{
     self, IdentityConfirmedVia, PrivacyRequest, RequestKind, RequestStatus, RequestedBy,
 };
@@ -263,7 +265,11 @@ pub async fn begin(
 
     // Assembled after the request exists, so `requests` lists it, unless it is the candidate's
     // own unfinished download.
-    let mut head = registry::assemble(tx, reference, audience, &current, &binding).await?;
+    let recipient = Recipient {
+        binding: &binding,
+        share_grant: context.share_grant,
+    };
+    let mut head = registry::assemble(tx, reference, audience, &current, recipient).await?;
     sign_files(&mut head, context).await?;
     let omitted = match head.remove("omitted") {
         Some(Value::Array(omitted)) => omitted,

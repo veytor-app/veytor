@@ -18,6 +18,7 @@ import {
   McpKeyCreateOutcomeUnknownError,
   mcpKeyExpiresAt,
 } from "@/lib/mcp-keys";
+import { isNotSent, onlineWrites } from "@/lib/not-sent";
 import { fieldErrorKey, serverFieldErrors } from "@/lib/server-errors";
 import { getIdentityEpoch, INVALID_CREDENTIALS_TYPE, subscribeIdentityEpoch } from "@/lib/session";
 
@@ -85,17 +86,21 @@ function CreateForm({
     [],
   );
 
+  // A create whose answer was lost stays unknown through a later offline attempt.
+  const [write] = useState(() => onlineWrites((error) => error instanceof McpKeyCreateOutcomeUnknownError));
   const mutation = useMutation({
     mutationFn: () =>
-      createMcpKey(
-        queryClient,
-        { name: name.trim(), expires_at: mcpKeyExpiresAt(Number(days), new Date()), current_password: password },
-        (key) => {
-          if (getIdentityEpoch() === openedFor.current) {
-            setCreatedKey(key);
-            setPassword("");
-          }
-        },
+      write(() =>
+        createMcpKey(
+          queryClient,
+          { name: name.trim(), expires_at: mcpKeyExpiresAt(Number(days), new Date()), current_password: password },
+          (key) => {
+            if (getIdentityEpoch() === openedFor.current) {
+              setCreatedKey(key);
+              setPassword("");
+            }
+          },
+        ),
       ),
     gcTime: 0,
     // Offline, fail at once: a paused create would be sent on reconnect, after the dialog closed.
@@ -115,6 +120,9 @@ function CreateForm({
   const generalError = (): string | null => {
     if (!mutation.isError || nameError || passwordError) {
       return null;
+    }
+    if (isNotSent(error)) {
+      return t("errors.notSent");
     }
     if (error instanceof McpKeyCreateOutcomeUnknownError) {
       return t("settings.mcp.keys.errors.unknownOutcome");

@@ -2,8 +2,10 @@ import { QueryClient, QueryObserver } from "@tanstack/react-query";
 
 import { afterEach, expect, it, vi } from "vitest";
 
+import { ApiError } from "@/lib/api-client";
+
 import { pipelineKey } from "./api";
-import { createBoardRefresh, HUNG_REFRESH_POLLS } from "./board-refresh";
+import { createBoardRefresh, HUNG_REFRESH_POLLS, hasPendingCard } from "./board-refresh";
 import type { LiveEvent } from "./live";
 
 const moved: LiveEvent = {
@@ -38,13 +40,15 @@ function openBoard() {
   observer.subscribe(() => {});
   const onRead = vi.fn();
   const onFailed = vi.fn();
-  const reads = createBoardRefresh({ onRead, onFailed, onDenied: vi.fn() });
+  const onDenied = vi.fn();
+  const reads = createBoardRefresh({ onRead, onFailed, onDenied });
   const target = { client, unit: "unit", job: "job" };
   return {
     reads,
     target,
     onRead,
     onFailed,
+    onDenied,
     started: () => started,
     poll: () => reads.poll(target, () => {}),
     /** Waits for the read with this number to start, so it can be answered. */
@@ -124,4 +128,66 @@ it("queues one more read for a stream error during a refresh, without restarting
   (await board.read(2)).resolve();
   await done;
   expect(board.started()).toBe(2);
+});
+
+/** An open drawer whose fit read answers `status`. */
+async function openDrawerFit(status: number) {
+  const board = openBoard();
+  const fit = new QueryObserver(board.target.client, {
+    queryKey: [...pipelineKey("unit"), "application", "a", "fit"],
+    queryFn: () => Promise.reject(new ApiError({ type: "about:blank", title: "unavailable", status })),
+  });
+  fit.subscribe(() => {});
+  await vi.waitFor(() => expect(fit.getCurrentResult().isError).toBe(true));
+  const done = board.reads.refresh(board.target);
+  (await board.read(1)).resolve();
+  await done;
+  return board;
+}
+
+it("leaves a failed fit read to the drawer", async () => {
+  const board = await openDrawerFit(500);
+  expect(board.onFailed).not.toHaveBeenCalled();
+  expect(board.onRead).toHaveBeenCalledTimes(1);
+});
+
+it("ends the board when the fit read finds the session gone", async () => {
+  const board = await openDrawerFit(401);
+  expect(board.onDenied).toHaveBeenCalledWith(401);
+});
+
+it("still marks the board as failed when its own read fails", async () => {
+  const board = openBoard();
+  const done = board.reads.refresh(board.target);
+  (await board.read(1)).reject();
+  await done;
+  expect(board.onFailed).toHaveBeenCalledTimes(1);
+});
+
+it("reads the cards without restarting a running refresh", async () => {
+  const board = openBoard();
+  const done = board.reads.refresh(board.target);
+  await board.read(1);
+  await board.reads.cards(board.target);
+  expect(board.started()).toBe(1);
+  (await board.read(1)).resolve();
+  await done;
+  const cards = board.reads.cards(board.target);
+  (await board.read(2)).resolve();
+  await cards;
+});
+
+it("finds a Pending card among the loaded columns", () => {
+  const { target } = openBoard();
+  const key = [...pipelineKey("unit"), "column", "job", "applied"];
+  const column = (status: string) => ({ pages: [{ items: [{ fit: { status } }] }] });
+  const observer = new QueryObserver(target.client, {
+    queryKey: key,
+    staleTime: Number.POSITIVE_INFINITY,
+    initialData: column("pending"),
+  });
+  observer.subscribe(() => {});
+  expect(hasPendingCard(target)).toBe(true);
+  target.client.setQueryData(key, column("scored"));
+  expect(hasPendingCard(target)).toBe(false);
 });

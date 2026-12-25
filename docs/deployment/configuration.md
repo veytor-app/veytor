@@ -117,6 +117,9 @@ test provider and is not for production.
 
 `LLM_BASE_URL` optionally replaces the provider's endpoint with another `http` or `https` URL.
 
+With these variables, a change of provider account behind the same provider, endpoint, and model
+label is not detected. An organization that needs it detected stores its own configuration.
+
 ### Stored secrets
 
 `SECRETS_ENCRYPTION_KEYS` encrypts the third-party secrets that organizations store, such as model
@@ -334,6 +337,11 @@ identity digest, encryption, page-token, and provider keys.
 
 The WhatsApp channel and its settings `WHATSAPP_GRAPH_BASE_URL` and `WHATSAPP_MEDIA_HOSTS` are on [Screening over WhatsApp](messaging.md).
 
+## Inbound email
+
+`INBOUND_EMAIL_AUTHSERV_ID` and `INBOUND_EMAIL_NEW_CANDIDATES_PER_HOUR` set up resumes received
+by email. See [Inbound email](inbound-email.md).
+
 ## Postal codes and distance
 
 An application shows the distance from the candidate to the job when both have a postal code and
@@ -345,13 +353,15 @@ Veytor knows where the codes are. No postal code data ships with Veytor: you sup
 
 - **Source.** Download the postal code files from
   <https://download.geonames.org/export/zip/>: one country (`US.zip`, `BR.zip`, and so on) or
-  `allCountries.zip`. Unpack it and point `POSTAL_CODES_PATH` at the `.txt` file. To cover several
+  `allCountries.zip`. For Canada, the United Kingdom, and the Netherlands those archives hold only
+  the first part of each code, which no full code matches: download `CA_full.csv.zip`,
+  `GB_full.csv.zip`, and `NL_full.csv.zip` instead. Unpack it and point `POSTAL_CODES_PATH` at the `.txt` file. To cover several
   countries, concatenate their files.
 - **License.** GeoNames data is licensed under
   [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Credit GeoNames
   (<https://www.geonames.org/>) where your installation credits third-party data.
 - **Loading.** The API reads the file once, at startup, and keeps only the country, the postal code
-  and the coordinates in memory. A configured file that cannot be read stops the startup. Restart
+  and the coordinates in memory. A configured file that cannot be read, or that holds no usable row, stops the startup. Restart
   the API to load a new file.
 - **Matching.** A code is matched in the form its country stores it: the first five digits of a US
   ZIP code, a Brazilian CEP as `NNNNN-NNN`, and uppercase with single spaces elsewhere. When a

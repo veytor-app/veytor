@@ -278,6 +278,7 @@
     "settingsLicense": "License",
     "settingsMcp": "MCP and webhooks",
     "referrals": "Referrals",
+    "analytics": "Analytics",
     "offers": "Offers"
   },
   "shell": {
@@ -759,7 +760,8 @@
         "period": "Period",
         "periodNone": "Choose a period",
         "description": "Job description",
-        "descriptionHint": "Plain text. Leave a blank line between paragraphs, and start a line with a hyphen and a space for a list item."
+        "descriptionHint": "Plain text. Leave a blank line between paragraphs, and start a line with a hyphen and a space for a list item.",
+        "postalCode": "Postal code"
       },
       "openings": {
         "targetStartDate": "Opening {{number}}: target start date",
@@ -946,6 +948,7 @@
         "closed": "This job no longer accepts applications.",
         "csrf": "The page could not send your application. Reload it and try again.",
         "unavailable": "Your application was not sent. Try again in a few minutes.",
+        "offline": "You are offline, so your application was not sent. Send it again when you are back online.",
         "unknownOutcome": "We do not know whether your application was sent. Check for the confirmation message before you send it again."
       },
       "receipt": {
@@ -1023,7 +1026,8 @@
           "talent_rediscovery": "Talent rediscovery",
           "career_site": "Career site",
           "job_board": "Job board",
-          "referral": "Referral"
+          "referral": "Referral",
+          "email": "Email"
         },
         "kinds": {
           "initial": "First submission",
@@ -1070,6 +1074,133 @@
         "saveFailed": "The limit could not be saved."
       },
       "languageFailed": "The form could not be loaded in this language. What you entered is kept."
+    },
+    "matching": {
+      "retry": "Try again",
+      "pending": "Pending",
+      "notScored": "Not scored",
+      "tiers": {
+        "high": "High match",
+        "medium": "Medium match",
+        "low": "Low match"
+      },
+      "reasons": {
+        "no_consent": "No AI consent",
+        "no_resume": "No resume",
+        "parse_pending": "Resume is being parsed",
+        "parse_failed": "Resume parsing failed",
+        "no_criteria": "The job has no criteria",
+        "no_active_component": "No weighted component applies",
+        "stale": "Out of date, scoring again",
+        "ai_not_configured": "No AI provider is configured",
+        "capability_unsupported": "The AI provider cannot score",
+        "evaluation_failed": "Scoring failed"
+      },
+      "components": {
+        "overall_skill": "Overall skills",
+        "recent_skill": "Recent skills",
+        "seniority": "Seniority"
+      },
+      "breakdown": {
+        "title": "Match fit",
+        "loading": "Loading match fit",
+        "loadFailed": "The match fit could not be loaded.",
+        "evaluate": "Score again",
+        "evaluateFailed": "Scoring could not be started.",
+        "requested": "Scoring requested. This can take a moment.",
+        "consentRequired": "The candidate has not consented to AI scoring.",
+        "weight": "weight {{weight}}",
+        "unused": "Not used",
+        "mustHave": "Must have",
+        "similarity": "Similarity",
+        "bestSkill": "Best skill",
+        "bestRecentSkill": "Best recent skill",
+        "monthsSinceUse": "Months since use",
+        "recencyFactor": "Recency factor",
+        "distance": "Distance",
+        "none": "None"
+      },
+      "consent": "AI consent",
+      "consentShort": "AI consent",
+      "explanation": {
+        "title": "Explanation",
+        "pending": "Writing the explanation. This can take a moment.",
+        "failed": "The explanation could not be written.",
+        "empty": "The explanation has no criteria.",
+        "dimensions": {
+          "skill_relevance": "Skill Relevance",
+          "experience_relevance": "Experience Relevance"
+        },
+        "polarity": {
+          "supporting": "Supporting",
+          "contradicting": "Contradicting",
+          "missing": "Missing",
+          "unverified": "Unverified"
+        },
+        "masked": "The statement is hidden for your role.",
+        "notFound": "Not found in the resume",
+        "cite": "Show in the resume, page {{page}}: {{criterion}}",
+        "source": "Written by AI:"
+      },
+      "pageTitle": "Matches",
+      "title": "Matches",
+      "description": "Applications ranked by match score. The pipeline board keeps its own order.",
+      "back": "Back to job",
+      "stage": "Stage",
+      "allStages": "All stages",
+      "preview": "Preview. Nothing is saved.",
+      "pendingCount_one": "{{count}} score pending",
+      "pendingCount_other": "{{count}} scores pending",
+      "loading": "Loading matches",
+      "loadFailed": "The matches could not be loaded.",
+      "empty": "No scored applications.",
+      "notScoredNote": "These applications have no score. They are not ranked low.",
+      "columns": {
+        "candidate": "Candidate",
+        "stage": "Stage",
+        "score": "Score"
+      },
+      "pages": {
+        "label": "Result pages",
+        "first": "First page",
+        "next": "Next page",
+        "nextNotScored": "More not scored"
+      },
+      "levels": {
+        "none": "Not set",
+        "entry": "Entry",
+        "junior": "Junior",
+        "mid": "Mid-level",
+        "senior": "Senior",
+        "lead": "Lead"
+      },
+      "settings": {
+        "title": "Match settings",
+        "loading": "Loading match settings",
+        "loadFailed": "The match settings could not be loaded.",
+        "readOnly": "You can view these settings but not change them.",
+        "total": "Total",
+        "normalize": "Normalize to 100",
+        "noActiveComponent": "Give a skill weight above 0, or set a seniority level. Otherwise nothing can be scored.",
+        "previewNeedsSavedLevel": "Save to see the order with this seniority level.",
+        "previewNormalized": "Weights must total 100 to save. Previewing as {{weights}}.",
+        "recency": "Recency window (months)",
+        "recencyRange": "Enter a whole number from {{min}} to {{max}}.",
+        "seniority": "Seniority level",
+        "save": "Save",
+        "reset": "Reset",
+        "saved": "Saved. Scores are updating.",
+        "saveFailed": "The settings could not be saved."
+      },
+      "help": {
+        "title": "How this score works",
+        "formula": "The score is the weighted average of overall skills, recent skills, and seniority, shown from 0.0 to 5.0 in steps of 0.5. A component that does not apply is left out.",
+        "recency": "A skill used within the recency window counts in full for recent skills; after it, its value declines.",
+        "similarity": "A criterion and a skill match by meaning. A similarity of {{floor}} or less is no match; {{ceiling}} or more is a full match.",
+        "seniority": "Seniority compares years of experience with the minimum for the chosen level. More experience never lowers it.",
+        "level": "Level",
+        "minYears": "Minimum years"
+      }
     }
   },
   "candidates": {
@@ -1104,7 +1235,8 @@
         "phoneCountry": "Phone country code",
         "phoneCountryHint": "For local numbers, enter a two-letter country code. Defaults to {{country}}.",
         "cpf": "Personal tax ID (CPF)",
-        "ssn": "Social Security number (SSN)"
+        "ssn": "Social Security number (SSN)",
+        "postalCode": "Postal code"
       },
       "submit": "Add candidate",
       "cancel": "Cancel",
@@ -1142,7 +1274,8 @@
         "retentionUntil": "Kept until",
         "id": "Candidate ID",
         "linkedin_url": "LinkedIn profile",
-        "tax_id": "Personal tax ID"
+        "tax_id": "Personal tax ID",
+        "postalCode": "Postal code"
       },
       "consentTitle": "Consent",
       "consentDescription": "Only the candidate gives or withdraws consent, in the privacy portal.",
@@ -1261,6 +1394,147 @@
       "date": "Date given",
       "save": "Save record",
       "failed": "The delivery could not be recorded. Check the current notice status before trying again."
+    },
+    "resume": {
+      "title": "Resume",
+      "loading": "Loading resume",
+      "loadFailed": "The resume could not be loaded.",
+      "retry": "Try again",
+      "empty": "No resume has been read for this candidate.",
+      "view": "View resume",
+      "parseAgain": "Parse again",
+      "parseAgainFailed": "The resume could not be queued for parsing.",
+      "parseAgainIneligible": "This document can no longer be parsed.",
+      "upload": {
+        "action": "Upload resume",
+        "uploading": "Uploading…",
+        "failed": "The resume could not be uploaded.",
+        "unsupported": "Upload a PDF, DOCX, JPEG, or PNG file.",
+        "tooLarge": "The file is larger than 10 MB.",
+        "anonymized": "This candidate was anonymized, so no file can be added.",
+        "unknownOutcome": "We do not know whether the resume was uploaded. Check the resume here before you upload it again."
+      },
+      "status": {
+        "pending": "Parsing",
+        "awaiting_consent": "Waiting for AI consent",
+        "succeeded": "Parsed",
+        "failed": "Parsing failed"
+      },
+      "failures": {
+        "no_text_layer": "The file has no text layer.",
+        "unreadable": "The file could not be read.",
+        "too_large": "The document is too long to parse.",
+        "no_text": "No text was found in the file.",
+        "invalid_profile": "A valid profile could not be built from the text.",
+        "ai_not_configured": "No AI provider is configured.",
+        "capability_unsupported": "The configured AI provider cannot read this file type.",
+        "provider_error": "The AI provider returned an error."
+      },
+      "warnings": {
+        "title": "Authenticity warnings",
+        "review": "Review these signals yourself. They never reject or move an application.",
+        "count_one": "{{count}} authenticity warning",
+        "count_other": "{{count}} authenticity warnings",
+        "hiddenRemoved": "Hidden text removed",
+        "excerpt": "Excerpt",
+        "removedCount_one": "{{count}} hidden character was removed from the text.",
+        "removedCount_other": "{{count}} hidden characters were removed from the text.",
+        "codes": {
+          "hidden_text": "Hidden text",
+          "prompt_injection": "Instructions aimed at AI",
+          "hidden_text_unchecked": "Hidden text could not be fully checked",
+          "delimiter_spoofing": "Imitation of system delimiters"
+        },
+        "limits": {
+          "multi_shape_cover": "Text covered by several shapes",
+          "composite_clip": "Combined clipping areas",
+          "non_uniform_background": "Uneven background",
+          "soft_mask": "Soft mask",
+          "group_alpha": "Group transparency",
+          "blend_mode": "Blend mode",
+          "annotation_over_text": "Annotation over text",
+          "empty_glyph": "Empty characters",
+          "type3_no_paint": "Font that draws nothing",
+          "unverified_encoding": "Unverified character encoding",
+          "picture_background": "Picture behind the text",
+          "vml_shape": "Legacy drawing shape",
+          "embedded_font": "Embedded font",
+          "unplaced_line": "Line with no position",
+          "unread_construct": "Formatting we could not check",
+          "photo": "Photo of a document"
+        }
+      },
+      "viewer": {
+        "title": "Resume",
+        "description": "Extracted text, warnings, and profile.",
+        "close": "Close",
+        "page": "Page {{page}}",
+        "imageAlt": "Photo of the resume",
+        "imageFailed": "The image could not be loaded.",
+        "noText": "No text is available for this resume.",
+        "masked": "Your role cannot see the resume text."
+      },
+      "profile": {
+        "title": "Parsed profile",
+        "positions": "Positions",
+        "skills": "Skills",
+        "languages": "Languages",
+        "present": "Present",
+        "noConsent": {
+          "title": "No AI consent",
+          "description": "The text is shown, but no profile is built or shown without the candidate's consent to AI scoring."
+        },
+        "noProfile": {
+          "title": "No profile yet",
+          "description": "A profile appears when parsing succeeds."
+        },
+        "masked": {
+          "title": "Profile hidden",
+          "description": "Your role cannot see the parsed profile."
+        },
+        "consent": "AI consent"
+      },
+      "others": "This application has no resume of its own. These are the candidate's other resumes.",
+      "choice": "Resume of this application",
+      "choosePlaceholder": "Choose a resume",
+      "unread": "This resume has not been read yet.",
+      "selectIneligible": "This file cannot be the resume of this application: it is not confirmed, or it came under an address the candidate no longer has.",
+      "selectFailed": "The resume was not changed. Try again."
+    },
+    "documentReview": {
+      "waiting": "Waiting for review",
+      "channel": "Received by",
+      "channels": {
+        "staff_upload": "Staff upload",
+        "api_upload": "API upload",
+        "fast_apply": "Application form",
+        "inbound_email": "Email"
+      },
+      "postedBy": "Posted by",
+      "posters": {
+        "user": "Team member",
+        "api_key": "API key"
+      },
+      "sender": "Sender",
+      "authenticated": "Authenticated by the mail relay (DMARC pass):",
+      "notAuthenticated": "Not authenticated. No mail relay vouched for this message.",
+      "job": "Job asked for",
+      "createsApplication": "Accepting creates the application for this job, or adds the file to the one the candidate already has.",
+      "needsApplications": "Accepting would create an application, so it also needs permission to manage applications.",
+      "accept": "Accept",
+      "acceptAndApply": "Accept and create application",
+      "reject": "Reject",
+      "rejectDialog": {
+        "title": "Reject this document?",
+        "description": "The file is deleted and no application is created. You cannot undo this.",
+        "cancel": "Cancel",
+        "confirm": "Reject and delete"
+      },
+      "jobClosed": "Not accepted: the job is not open. The document stays here; you can reject it.",
+      "pipelineNotReady": "Not accepted: the job's pipeline has no active stage. Add one, then accept again.",
+      "alreadyReviewed": "This document was already reviewed.",
+      "forbidden": "You do not have permission for this decision.",
+      "failed": "The decision was not saved. Try again."
     }
   },
   "pipeline": {
@@ -1496,7 +1770,8 @@
         "remove": "Remove"
       }
     },
-    "underAnHour": "less than an hour ago"
+    "underAnHour": "less than an hour ago",
+    "authenticityWarning": "Resume authenticity warning. Review it yourself."
   },
   "interviews": {
     "description": "The scorecards you are asked to fill in, and the ones you submitted.",
@@ -1732,6 +2007,9 @@
         },
         "messaging": {
           "manage": "Manage messaging accounts"
+        },
+        "analytics": {
+          "read": "View recruiting dashboards"
         },
         "screening": {
           "read": "View screening sessions",
@@ -2415,6 +2693,7 @@
       "submit": "Send reset link",
       "backToSignIn": "Back to sign in",
       "submitting": "Sending…",
+      "offline": "You are offline, so nothing was sent. Try again when you are back online.",
       "sentTitle": "Check your email",
       "sentDescription": "If this organization has an active account with that email, we sent it a link to set a new password. The link works for one hour."
     },
@@ -2462,6 +2741,7 @@
     }
   },
   "errors": {
+    "notSent": "You are offline, so nothing was sent. Try again when you are back online.",
     "notFound": {
       "title": "Page not found",
       "description": "This page does not exist or was moved.",
@@ -2693,6 +2973,9 @@
         "start_date_required": "Enter the start date.",
         "term_missing_from_letter": "The letter does not show one of the offer's terms. Add its placeholder.",
         "unknown_placeholder": "The letter has an unknown placeholder."
+      },
+      "postal_code": {
+        "invalid": "Enter a valid postal code."
       }
     }
   },
@@ -2836,6 +3119,7 @@
       "sentDescription": "If this organization holds an application with that email, we sent it a link to its privacy portal. The link works once, for 24 hours.",
       "invalidLinkTitle": "This link does not work",
       "invalidLinkDescription": "The link is incomplete, has expired, or was already used. Ask for a new one below.",
+      "offline": "You are offline, so nothing was sent. Try again when you are back online.",
       "linkConsumedTitle": "This link was used",
       "linkConsumedDescription": "The link was used, but we could not finish signing you in. It does not work again. Ask for a new one below.",
       "signedOut": "You signed out of the privacy portal.",
@@ -2965,7 +3249,8 @@
       "submit": "Send request",
       "submitting": "Sending…",
       "checkRequests": "Check your requests",
-      "sendAgain": "Send again"
+      "sendAgain": "Send again",
+      "applicationEvaluation": "The evaluation of your application"
     },
     "requestPage": {
       "title": "Your request",
@@ -3067,6 +3352,31 @@
         "description": "Remove your personal data from this organization. We explain what is removed and what is kept, and ask you to confirm, before anything happens.",
         "action": "Review erasure"
       }
+    },
+    "applications": {
+      "title": "Your applications",
+      "description": "Your applications and, where the organization shows it, what AI found in your resume for each job's criteria. AI never decides alone.",
+      "phoneDescription": "The jobs you applied to.",
+      "loading": "Loading your applications",
+      "loadFailed": "Your applications could not be loaded.",
+      "empty": "No application of yours is recorded here.",
+      "signInByEmail": "Your applications are shown after you sign in by an email link.",
+      "partial": "An AI evaluation is not shown because it comes from a document sent under an email address or phone number you no longer use.",
+      "evaluationTitle": "AI evaluation",
+      "evaluatedOn": "Evaluated on",
+      "quote": "From your resume",
+      "requestReview": "Request human review",
+      "reviewRequest": "Human review request",
+      "dimensions": {
+        "skill_relevance": "Skills",
+        "experience_relevance": "Experience"
+      },
+      "polarities": {
+        "supporting": "Supports this criterion",
+        "contradicting": "Counts against this criterion",
+        "missing": "Not shown in your resume",
+        "unverified": "Not found in the resume"
+      }
     }
   },
   "referrals": {
@@ -3091,6 +3401,137 @@
     "empty": {
       "title": "No referral links yet",
       "description": "Open a published job and choose Get referral link."
+    }
+  },
+  "analytics": {
+    "description": "How hiring is going in the period, and the applications behind each number.",
+    "dashboards": "Dashboards",
+    "tabs": {
+      "executive": "Executive",
+      "jobs_funnel": "Jobs & funnel",
+      "sourcing": "Sourcing",
+      "talent_privacy": "Talent pool & privacy"
+    },
+    "period": "Period",
+    "days": "{{days}} days",
+    "custom": "Custom range",
+    "from": "From",
+    "to": "To",
+    "apply": "Apply",
+    "unlistedJob": "Selected job (not in this list)",
+    "periodProblem": {
+      "incomplete": "Enter both dates.",
+      "order": "The end date must not be before the start date.",
+      "outOfRange": "Choose dates from 2000 up to today.",
+      "tooLong": "Choose at most 366 days."
+    },
+    "allUnits": "All business units",
+    "unitCount_one": "{{count}} business unit",
+    "unitCount_other": "{{count}} business units",
+    "organizationWide": "Covers the whole organization.",
+    "job": "Job",
+    "allJobs": "All jobs",
+    "updatedAt": "Updated at",
+    "stale": "The last refresh failed. These numbers are not current.",
+    "loading": "Loading dashboard",
+    "loadFailed": "The dashboard could not be loaded.",
+    "listFailed": "The list could not be loaded.",
+    "retry": "Try again",
+    "clearFilters": "Clear job and unit filters",
+    "noValue": "No data in this period",
+    "ratio": "{{numerator}} of {{denominator}}",
+    "backlogWarning": "This should be zero. Check that the background jobs are running.",
+    "median": "Median",
+    "mean": "Mean",
+    "sample": "Counted",
+    "showTable": "Show as table",
+    "showChart": "Show as chart",
+    "passthrough": "Passed to the next stage",
+    "stage": "Stage",
+    "openList": "{{column}} for {{row}}: {{count}}. Show the list.",
+    "emptyRows": "Nothing to show in this period.",
+    "week": "Week of",
+    "weekValue": "Week of {{week}}: {{value}}",
+    "partialWeekValue": "Week of {{week}} (partial): {{value}}",
+    "partial": "partial",
+    "partialNote": "A dashed bar is a week only partly inside the period.",
+    "peak": "Highest week: {{value}}",
+    "close": "Close",
+    "total": "Applications:",
+    "emptyList": "No applications.",
+    "loadMore": "Load more",
+    "measureGroup": "Which applications",
+    "measures": {
+      "reached": "Reached",
+      "moved_on": "Moved on",
+      "did_not_move_on": "Did not move on",
+      "applications": "Applications",
+      "reached_interview": "Reached interview",
+      "hires": "Hires"
+    },
+    "widgets": {
+      "open_jobs": "Open jobs",
+      "applications_received": "Applications received",
+      "hires": "Hires",
+      "time_to_hire": "Time to hire",
+      "time_to_fill": "Time to fill",
+      "funnel": "Hiring funnel",
+      "applications_per_week": "Applications per week",
+      "hires_per_week": "Hires per week",
+      "jobs": "Jobs",
+      "sources": "Sources",
+      "hires_by_source": "Hires by source",
+      "talent_pool_size": "Talent pool",
+      "consents": "Consents",
+      "privacy_requests": "Privacy requests",
+      "legal_holds": "Erasures on legal hold",
+      "anonymized": "Candidates anonymized",
+      "retention_backlog": "Past retention date",
+      "object_deletion_backlog": "Files waiting for deletion"
+    },
+    "columns": {
+      "job": "Job",
+      "source": "Source",
+      "purpose": "Purpose",
+      "request": "Request",
+      "status": "Status",
+      "applications": "Applications",
+      "reached": "Reached",
+      "reached_interview": "Reached interview",
+      "passthrough_to_interview": "Reached interview (%)",
+      "hires": "Hires",
+      "conversion_rate": "Conversion",
+      "share_of_hires": "Share of hires",
+      "time_to_fill": "Time to fill (median)",
+      "open_openings": "Open openings",
+      "active": "Active",
+      "granted": "Granted",
+      "withdrawn": "Withdrawn",
+      "expired": "Expired",
+      "opened": "Opened",
+      "completed": "Completed",
+      "open": "Open now",
+      "overdue": "Overdue",
+      "on_time_rate": "On time"
+    },
+    "sources": {
+      "staff": "Added by staff",
+      "career_site": "Career site",
+      "job_board": "Job board",
+      "referral": "Referral",
+      "email": "Email",
+      "talent_rediscovery": "Talent rediscovery"
+    },
+    "purposes": {
+      "ai_scoring": "AI scoring",
+      "interview_recording": "Interview recording",
+      "talent_pool": "Talent pool"
+    },
+    "requestKinds": {
+      "export": "Data export",
+      "erasure": "Erasure",
+      "human_review": "Human review",
+      "dispute": "Dispute"
     }
   },
   "offers": {
@@ -3193,7 +3634,8 @@
       "share": {
         "title": "Create a link to share?",
         "description": "Every older link stops working. Anyone holding the new link can sign the offer."
-      }
+      },
+      "contactChanged": "The candidate's contact changed after the approval. This is not the contact that the approver saw."
     },
     "recipient": {
       "title": "This approval is for",
@@ -3242,7 +3684,12 @@
       "validation": "Correct the marked fields.",
       "termMissing": "The letter does not show this term: {{term}}. Add {{placeholder}} to the letter.",
       "applicationRejected": "The application is in a rejected stage. Move it to another stage first.",
-      "recipientChangeNeedsUser": "The candidate's contact changed after the approval. A signed-in user must send this offer."
+      "recipientChangeNeedsUser": "The candidate's contact changed after the approval. A signed-in user must send this offer.",
+      "rateLimited_one": "Too many requests. Try again in {{count}} second.",
+      "rateLimited_other": "Too many requests. Try again in {{count}} seconds.",
+      "busy_one": "The server is busy. Try again in {{count}} second.",
+      "busy_other": "The server is busy. Try again in {{count}} seconds.",
+      "outcomeUnknown": "The change may or may not have been saved. Check the offer before you try again."
     },
     "share": {
       "title": "Offer link",
@@ -3270,7 +3717,16 @@
         "noEmail": "Receipt not sent: no email",
         "sharedRecord": "Receipt not sent: signed through a shared link",
         "skipped": "The receipt was not sent."
-      }
+      },
+      "sharedEarlier": "Shared by link.",
+      "contactChanged": "The candidate's contact changed after the approval. A link made before that change no longer works. If you have not resent or shared the offer since the change, do it now."
+    },
+    "answer": {
+      "signedBy": "Signed by",
+      "signedAt": "Signed on",
+      "declinedAt": "Declined on",
+      "reason": "Reason",
+      "note": "Candidate's note"
     }
   },
   "offerPage": {

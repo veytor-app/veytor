@@ -39,6 +39,12 @@ impl Login {
         )
         .await
         .unwrap();
+        // Dropping a test database ends the sessions of the roles the test role inherits. A
+        // session of this login, such as a foreign data wrapper connection that is still
+        // closing, would otherwise block the drop.
+        conn.execute(format!(r#"GRANT "{name}" TO CURRENT_USER WITH INHERIT TRUE"#).as_str())
+            .await
+            .unwrap();
         Self {
             admin,
             name,
@@ -455,6 +461,7 @@ async fn a_restricted_serving_login_enqueues_delivers_and_recovers_stage_entry_w
             moved_by: CreatedBy::User(user),
             trace_id: None,
             at: now,
+            candidate_message_provenance: None,
         },
         &dispatch,
     )
@@ -584,6 +591,7 @@ async fn a_restricted_serving_login_enqueues_delivers_and_recovers_stage_entry_w
             moved_by: CreatedBy::User(user),
             trace_id: None,
             at: now,
+            candidate_message_provenance: None,
         },
         &dispatch,
     )

@@ -144,7 +144,7 @@
             "type": "integer"
           },
           "chain_version": {
-            "description": "The canonical encoding version (`1` = `talvoro.ai-audit.v1`).",
+            "description": "The canonical encoding version (`1` = `talvoro.ai-audit.v1`, `2` = `talvoro.ai-audit.v2`).",
             "format": "int32",
             "type": "integer"
           },
@@ -211,9 +211,12 @@
             "type": "string"
           },
           "usage_record_id": {
-            "description": "The LLM gateway usage record of the call.",
+            "description": "The LLM gateway usage record of the call. Null on a score computed from stored embeddings.",
             "format": "uuid",
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "weights": {
             "$ref": "#/components/schemas/WeightsBody"
@@ -266,6 +269,84 @@
         ],
         "type": "object"
       },
+      "AnalyticsDashboard": {
+        "properties": {
+          "as_of": {
+            "description": "The database time of the snapshot every widget was read from.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "business_unit_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "dashboard": {
+            "type": "string"
+          },
+          "period": {
+            "$ref": "#/components/schemas/AnalyticsPeriod"
+          },
+          "widgets": {
+            "items": {
+              "$ref": "#/components/schemas/Widget"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "dashboard",
+          "as_of",
+          "period",
+          "business_unit_ids",
+          "widgets"
+        ],
+        "type": "object"
+      },
+      "AnalyticsDrilldown": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DrilldownApplication"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "total": {
+            "description": "The number on the bar or cell for the same filters.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "items"
+        ],
+        "type": "object"
+      },
+      "AnalyticsPeriod": {
+        "properties": {
+          "from": {
+            "format": "date",
+            "type": "string"
+          },
+          "to": {
+            "format": "date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "from",
+          "to"
+        ],
+        "type": "object"
+      },
       "ApiKeyBody": {
         "description": "An API key, without the key itself.",
         "properties": {
@@ -297,6 +378,10 @@
             "format": "uuid",
             "type": "string"
           },
+          "inbound_email_relay": {
+            "description": "The unit's inbound relay key: it can post mailed-in messages and nothing else.",
+            "type": "boolean"
+          },
           "last_used_at": {
             "description": "Recorded at most once per minute; `null` until the key is first used.",
             "format": "date-time",
@@ -323,7 +408,8 @@
           "display_prefix",
           "grant",
           "created_by",
-          "created_at"
+          "created_at",
+          "inbound_email_relay"
         ],
         "type": "object"
       },
@@ -1031,7 +1117,8 @@
           "talent_rediscovery",
           "career_site",
           "job_board",
-          "referral"
+          "referral",
+          "email"
         ],
         "type": "string"
       },
@@ -1434,6 +1521,34 @@
             "type": "string"
           }
         },
+        "type": "object"
+      },
+      "BreakdownRow": {
+        "description": "One row of a breakdown.",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "values": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/MetricValue"
+            },
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "key",
+          "values"
+        ],
         "type": "object"
       },
       "BrokenReasonBody": {
@@ -1928,6 +2043,17 @@
               }
             ]
           },
+          "requested_job": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RequestedJobReference",
+                "description": "The job a mailed-in document's message asked for. Null without one, and for a caller\nwithout `jobs.read` in the business unit."
+              }
+            ]
+          },
           "review_status": {
             "$ref": "#/components/schemas/ResumeDocumentReviewStatus"
           },
@@ -1969,6 +2095,7 @@
           "review_status",
           "sender_authentication",
           "posted_by",
+          "requested_job",
           "created_at"
         ],
         "type": "object"
@@ -2003,6 +2130,13 @@
             },
             "type": "array"
           },
+          "application_fit_evaluations": {
+            "description": "The match scores of the candidate's applications.",
+            "items": {
+              "$ref": "#/components/schemas/ExportFitEvaluation"
+            },
+            "type": "array"
+          },
           "application_submissions": {
             "items": {
               "$ref": "#/components/schemas/ExportSubmission"
@@ -2033,6 +2167,13 @@
             },
             "type": "array"
           },
+          "fit_explanations": {
+            "description": "The explanations of those match scores.",
+            "items": {
+              "$ref": "#/components/schemas/ExportFitExplanation"
+            },
+            "type": "array"
+          },
           "format": {
             "description": "Always `talvoro.candidate-export`.",
             "type": "string"
@@ -2040,6 +2181,12 @@
           "generated_at": {
             "format": "date-time",
             "type": "string"
+          },
+          "inbound_email_receipts": {
+            "items": {
+              "$ref": "#/components/schemas/ExportInboundEmail"
+            },
+            "type": "array"
           },
           "offers": {
             "description": "The offers sent to the candidate's current contact.",
@@ -2108,6 +2255,9 @@
           "offers_status",
           "screenings",
           "resume_parses",
+          "inbound_email_receipts",
+          "application_fit_evaluations",
+          "fit_explanations",
           "application_submissions",
           "status",
           "omitted"
@@ -3268,8 +3418,12 @@
             "type": "string"
           },
           "usage_record_id": {
+            "description": "Null on a score computed from stored embeddings.",
             "format": "uuid",
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "weights": {
             "items": {
@@ -3844,6 +3998,10 @@
           },
           "grant": {
             "$ref": "#/components/schemas/CreateApiKeyGrant"
+          },
+          "inbound_email_relay": {
+            "description": "Makes this the unit's inbound relay key, which holds no permission and reaches only\n`POST …/inbound-email`. Needs a business unit grant; one unit has at most one that is not\nrevoked.",
+            "type": "boolean"
           },
           "name": {
             "description": "1 to 80 characters after trimming, unique among the organization's keys that are not\nrevoked.",
@@ -4593,7 +4751,16 @@
       },
       "CriterionWeight": {
         "properties": {
+          "criterion_id": {
+            "description": "The criterion's ID on an entry that records it by ID; null on one that recorded only a\nname.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "name": {
+            "description": "The job's name for the criterion. The ID once the evaluation was erased.",
             "type": "string"
           },
           "weight": {
@@ -4658,6 +4825,11 @@
           "unresolved_within_deadline"
         ],
         "type": "object"
+      },
+      "Decimal2": {
+        "description": "A number of hundredths. No floating point takes part in making or printing one.",
+        "pattern": "^-?[0-9]+\\.[0-9]{2}$",
+        "type": "string"
       },
       "DeclineOfferRequest": {
         "additionalProperties": false,
@@ -4811,6 +4983,117 @@
           "dpo"
         ],
         "type": "string"
+      },
+      "DrilldownApplication": {
+        "properties": {
+          "application_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "business_unit_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "candidate": {
+            "$ref": "#/components/schemas/DrilldownCandidate"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "current_stage": {
+            "$ref": "#/components/schemas/DrilldownStage"
+          },
+          "event_at": {
+            "description": "The time the bar counts: the hire for hires, the creation otherwise.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "job": {
+            "$ref": "#/components/schemas/DrilldownJob"
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "application_id",
+          "business_unit_id",
+          "job",
+          "candidate",
+          "current_stage",
+          "source",
+          "created_at",
+          "event_at"
+        ],
+        "type": "object"
+      },
+      "DrilldownCandidate": {
+        "properties": {
+          "anonymized": {
+            "type": "boolean"
+          },
+          "display_name": {
+            "description": "`null` for an anonymized candidate, or when the caller sees the name masked.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "anonymized"
+        ],
+        "type": "object"
+      },
+      "DrilldownJob": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "type": "object"
+      },
+      "DrilldownStage": {
+        "properties": {
+          "category": {
+            "type": "string"
+          },
+          "default_key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "category"
+        ],
+        "type": "object"
       },
       "DuplicateHintKey": {
         "enum": [
@@ -5443,6 +5726,206 @@
         ],
         "type": "object"
       },
+      "ExportFitCriterion": {
+        "properties": {
+          "best_recent_skill": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "best_skill": {
+            "description": "Null when the profile has no skill.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "criterion_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "months_since_used": {
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "recency_factor": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "similarity": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "criterion_id",
+          "name",
+          "similarity",
+          "best_skill",
+          "best_recent_skill",
+          "months_since_used",
+          "recency_factor"
+        ],
+        "type": "object"
+      },
+      "ExportFitEvaluation": {
+        "description": "The stored match score of one application. Similarities and factors are per mille.",
+        "properties": {
+          "application_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "criteria": {
+            "items": {
+              "$ref": "#/components/schemas/ExportFitCriterion"
+            },
+            "type": "array"
+          },
+          "evaluated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "job_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "overall_skill_sim": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "recent_skill_sim": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "score_100": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "seniority_fit": {
+            "description": "Null when the job has no seniority level.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "tier": {
+            "$ref": "#/components/schemas/FitTierName"
+          }
+        },
+        "required": [
+          "application_id",
+          "job_id",
+          "score_100",
+          "tier",
+          "overall_skill_sim",
+          "recent_skill_sim",
+          "seniority_fit",
+          "criteria",
+          "evaluated_at"
+        ],
+        "type": "object"
+      },
+      "ExportFitExplanation": {
+        "description": "The stored explanation of one application's match score.",
+        "properties": {
+          "application_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "downgraded_count": {
+            "description": "Claimed quotes that were not found in their source.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "generated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ExplanationItem"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "application_id",
+          "items",
+          "downgraded_count",
+          "generated_at"
+        ],
+        "type": "object"
+      },
+      "ExportInboundEmail": {
+        "description": "One mailed-in message stored for the candidate.",
+        "properties": {
+          "candidate_created": {
+            "description": "Whether this message created the candidate.",
+            "type": "boolean"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "document_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "job_id": {
+            "description": "The job the message's address was for.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sender_authentication": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SenderAuthentication",
+                "description": "What the mail relay reported; null when a person or another key posted the message."
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "job_id",
+          "candidate_created",
+          "created_at",
+          "sender_authentication",
+          "document_ids"
+        ],
+        "type": "object"
+      },
       "ExportMetadata": {
         "properties": {
           "format_version": {
@@ -5543,7 +6026,7 @@
             "type": "string"
           },
           "section": {
-            "description": "`application_submissions`, `resume_parses` or `ai_audit_entries`.",
+            "description": "`application_submissions`, `candidate_documents`, `resume_parses`,\n`application_fit_evaluations` or `ai_audit_entries`.",
             "type": "string"
           }
         },
@@ -6388,6 +6871,49 @@
           "low"
         ],
         "type": "string"
+      },
+      "FunnelBar": {
+        "description": "One bar of a funnel.",
+        "properties": {
+          "key": {
+            "description": "The default stage key, or the stage's ID for a custom stage of a job funnel.",
+            "type": "string"
+          },
+          "label": {
+            "description": "The stage's custom name, in a job funnel.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "passthrough_rate": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Decimal2"
+              }
+            ]
+          },
+          "reached": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "stage_id": {
+            "description": "Present in a job funnel.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "key",
+          "reached"
+        ],
+        "type": "object"
       },
       "GenerateCareerSiteRevision": {
         "additionalProperties": false,
@@ -7753,6 +8279,13 @@
       "MatchSettings": {
         "additionalProperties": false,
         "properties": {
+          "candidate_explanation_visible": {
+            "description": "Whether candidates see their AI evaluation. A write that leaves it out, or sends null,\nkeeps the stored value. The ranking does not send it.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "recency_window_months": {
             "format": "int32",
             "maximum": 60,
@@ -7766,7 +8299,7 @@
               },
               {
                 "$ref": "#/components/schemas/MatchSeniorityLevel",
-                "description": "Null leaves seniority out of the score."
+                "description": "Null leaves seniority out of the score. The member is required, so that a write without\nit does not clear the level."
               }
             ]
           },
@@ -8089,6 +8622,16 @@
         ],
         "type": "object"
       },
+      "MeasureUnit": {
+        "description": "What the numbers of a widget count.",
+        "enum": [
+          "count",
+          "percent",
+          "days",
+          "hours"
+        ],
+        "type": "string"
+      },
       "MemberAccess": {
         "description": "How a person can act in one business unit.",
         "enum": [
@@ -8323,6 +8866,26 @@
           }
         },
         "type": "object"
+      },
+      "MetricValue": {
+        "anyOf": [
+          {
+            "format": "int64",
+            "type": "integer"
+          },
+          {
+            "description": "A number of hundredths. No floating point takes part in making or printing one.",
+            "pattern": "^-?[0-9]+\\.[0-9]{2}$",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "One value: a count is an integer; a rate or a duration is a string with two decimals, or `null` when its denominator is zero; `text` is a key such as a job's status."
       },
       "MovePipelineApplication": {
         "additionalProperties": false,
@@ -9985,12 +10548,26 @@
                   "type": "string"
                 },
                 "type": "array"
+              },
+              "resume_document_id": {
+                "description": "The resume document in effect: the selected one while it is eligible, else the newest\neligible one. Null when the application has none.",
+                "format": "uuid",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "source": {
+                "$ref": "#/components/schemas/ApplicationSource",
+                "description": "Where the application came from, also without submissions."
               }
             },
             "required": [
               "history",
               "automation_runs",
               "intake",
+              "source",
+              "resume_document_id",
               "distance",
               "masked_fields"
             ],
@@ -10013,6 +10590,10 @@
           "created_at": {
             "format": "date-time",
             "type": "string"
+          },
+          "fit": {
+            "$ref": "#/components/schemas/FitSummary",
+            "description": "The match score. A score never reorders the board."
           },
           "id": {
             "format": "uuid",
@@ -10051,6 +10632,7 @@
           "stage_entered_at",
           "created_at",
           "scorecards",
+          "fit",
           "unconfirmed",
           "confirmed_after_move",
           "authenticity_warning"
@@ -10558,6 +11140,87 @@
         ],
         "type": "object"
       },
+      "PortalApplication": {
+        "properties": {
+          "business_unit_name": {
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "evaluation": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PortalEvaluation",
+                "description": "Null in every phone session, and unless a current explanation may be shown."
+              }
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "job": {
+            "$ref": "#/components/schemas/PortalApplicationJob"
+          }
+        },
+        "required": [
+          "id",
+          "job",
+          "business_unit_name",
+          "created_at",
+          "evaluation"
+        ],
+        "type": "object"
+      },
+      "PortalApplicationJob": {
+        "properties": {
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "type": "object"
+      },
+      "PortalApplicationList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PortalApplication"
+            },
+            "type": "array"
+          },
+          "omitted": {
+            "items": {
+              "$ref": "#/components/schemas/ExportOmission"
+            },
+            "type": "array"
+          },
+          "status": {
+            "$ref": "#/components/schemas/PortalApplicationsStatus",
+            "description": "`partial` when `omitted` says that an evaluation was left out."
+          }
+        },
+        "required": [
+          "items",
+          "status",
+          "omitted"
+        ],
+        "type": "object"
+      },
+      "PortalApplicationsStatus": {
+        "enum": [
+          "complete",
+          "partial"
+        ],
+        "type": "string"
+      },
       "PortalCandidateBody": {
         "description": "The candidate's own record.",
         "properties": {
@@ -10844,6 +11507,92 @@
         "required": [
           "confirm",
           "session_reference"
+        ],
+        "type": "object"
+      },
+      "PortalEvaluation": {
+        "properties": {
+          "ai_audit_entry_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "criteria": {
+            "items": {
+              "$ref": "#/components/schemas/PortalEvaluationCriterion"
+            },
+            "type": "array"
+          },
+          "evaluated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "human_review": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PortalEvaluationReview"
+              }
+            ]
+          }
+        },
+        "required": [
+          "ai_audit_entry_id",
+          "evaluated_at",
+          "criteria",
+          "human_review"
+        ],
+        "type": "object"
+      },
+      "PortalEvaluationCriterion": {
+        "description": "One criterion in plain language. Never a score, a weight, or a rank.",
+        "properties": {
+          "dimension": {
+            "$ref": "#/components/schemas/ExplanationDimension"
+          },
+          "name": {
+            "type": "string"
+          },
+          "polarity": {
+            "$ref": "#/components/schemas/ExplanationPolarity",
+            "description": "`unverified` marks a downgraded item: the statement was not found in the resume."
+          },
+          "quote": {
+            "description": "The resume's own words, only when the quote is verified or relocated.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "statement": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "dimension",
+          "polarity",
+          "statement",
+          "quote"
+        ],
+        "type": "object"
+      },
+      "PortalEvaluationReview": {
+        "description": "The human review request filed on an evaluation.",
+        "properties": {
+          "request_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "status": {
+            "description": "Awaiting identity check, open, scheduled, completed, or rejected.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "status"
         ],
         "type": "object"
       },
@@ -12521,6 +13270,22 @@
           "id",
           "default_key",
           "name"
+        ],
+        "type": "object"
+      },
+      "RequestedJobReference": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title"
         ],
         "type": "object"
       },
@@ -14218,7 +14983,11 @@
             "$ref": "#/components/schemas/DmarcResult"
           },
           "header_from_domain": {
-            "type": "string"
+            "description": "The domain of the sender's address. Null for a viewer who does not see candidate PII.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -14242,6 +15011,29 @@
         "required": [
           "level",
           "min_years"
+        ],
+        "type": "object"
+      },
+      "SeriesPoint": {
+        "description": "One week of a series.",
+        "properties": {
+          "partial": {
+            "description": "The period holds only a part of the week.",
+            "type": "boolean"
+          },
+          "value": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "week_start": {
+            "description": "The Monday of the ISO week.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "week_start",
+          "partial",
+          "value"
         ],
         "type": "object"
       },
@@ -14426,17 +15218,19 @@
       },
       "StaffExportRequest": {
         "additionalProperties": false,
-        "description": "Names the open export request this export completes.",
+        "description": "Names the open export request this export completes, and the share whose holder staff\nidentified.",
         "properties": {
           "privacy_request_id": {
             "description": "A request of this candidate that is `open`: staff recorded it, or an identity check\nreleased it. Without it, the export is stored as a new completed request.",
             "format": "uuid",
             "type": "string"
+          },
+          "share_grant_id": {
+            "description": "A share grant of this candidate, issued under the contact they have now. The export then\nlists the answers and signature evidence given through that share; without it, none that\nwas given through any share.",
+            "format": "uuid",
+            "type": "string"
           }
         },
-        "required": [
-          "privacy_request_id"
-        ],
         "type": "object"
       },
       "StageEntryAutomation": {
@@ -16351,7 +17145,16 @@
       "WeightedCriterionBody": {
         "description": "One criterion of an evaluation and its relative weight.",
         "properties": {
+          "criterion_id": {
+            "description": "The criterion's ID on an entry that records it by ID; null on one that recorded only a\nname.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "name": {
+            "description": "The job's name for the criterion. The ID once the evaluation was erased.",
             "type": "string"
           },
           "weight": {
@@ -16380,6 +17183,181 @@
           "criteria"
         ],
         "type": "object"
+      },
+      "Widget": {
+        "description": "One widget of a dashboard, identified by a stable `key` the frontend translates.",
+        "oneOf": [
+          {
+            "properties": {
+              "denominator": {
+                "format": "int64",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "key": {
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "kpi"
+                ],
+                "type": "string"
+              },
+              "numerator": {
+                "format": "int64",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "unit": {
+                "$ref": "#/components/schemas/MeasureUnit"
+              },
+              "value": {
+                "$ref": "#/components/schemas/MetricValue"
+              }
+            },
+            "required": [
+              "key",
+              "value",
+              "unit",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "count": {
+                "format": "int64",
+                "type": "integer"
+              },
+              "key": {
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "duration"
+                ],
+                "type": "string"
+              },
+              "mean": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Decimal2"
+                  }
+                ]
+              },
+              "median": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Decimal2"
+                  }
+                ]
+              },
+              "unit": {
+                "$ref": "#/components/schemas/MeasureUnit"
+              }
+            },
+            "required": [
+              "key",
+              "unit",
+              "count",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "bars": {
+                "items": {
+                  "$ref": "#/components/schemas/FunnelBar"
+                },
+                "type": "array"
+              },
+              "key": {
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "funnel"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "key",
+              "bars",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "drillable": {
+                "type": "boolean"
+              },
+              "key": {
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "breakdown"
+                ],
+                "type": "string"
+              },
+              "rows": {
+                "items": {
+                  "$ref": "#/components/schemas/BreakdownRow"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "key",
+              "rows",
+              "drillable",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "series"
+                ],
+                "type": "string"
+              },
+              "points": {
+                "items": {
+                  "$ref": "#/components/schemas/SeriesPoint"
+                },
+                "type": "array"
+              },
+              "unit": {
+                "$ref": "#/components/schemas/MeasureUnit"
+              }
+            },
+            "required": [
+              "key",
+              "unit",
+              "points",
+              "kind"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "WithdrawRequest": {
         "additionalProperties": false,
@@ -16823,6 +17801,338 @@
         "summary": "Verify the AI audit chain.",
         "tags": [
           "privacy"
+        ]
+      }
+    },
+    "/v1/analytics/dashboards/{dashboard}": {
+      "get": {
+        "description": "The widgets of a recruiting dashboard, computed from live data. Requires analytics.read in every included business unit; talent_privacy requires privacy.read and covers the whole organization.",
+        "operationId": "getAnalyticsDashboard",
+        "parameters": [
+          {
+            "description": "executive, jobs_funnel, sourcing, or talent_privacy",
+            "in": "path",
+            "name": "dashboard",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "First day of the period (UTC). Default: 89 days before `to`.",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "format": "date",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Last day of the period (UTC). Default: today.",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "format": "date",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Repeatable. Default: every unit where the caller holds analytics.read. Ignored by talent_privacy.",
+            "in": "query",
+            "name": "business_unit_id",
+            "required": false,
+            "schema": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          {
+            "description": "jobs_funnel only: show this job's funnel.",
+            "in": "query",
+            "name": "job_id",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalyticsDashboard"
+                }
+              }
+            },
+            "description": "The dashboard."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed query."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unknown dashboard, or a unit or job outside the caller's scope."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "analytics-period-invalid."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The data could not be read in time; retry."
+          }
+        },
+        "tags": [
+          "analytics"
+        ]
+      }
+    },
+    "/v1/analytics/drilldown": {
+      "get": {
+        "description": "The applications behind a funnel bar or a breakdown cell, with the dashboard's own filters. Requires analytics.read and applications.read in every included business unit.",
+        "operationId": "getAnalyticsDrilldown",
+        "parameters": [
+          {
+            "description": "executive, jobs_funnel, or sourcing",
+            "in": "query",
+            "name": "dashboard",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The widget's key.",
+            "in": "query",
+            "name": "widget",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The bar's or row's key.",
+            "in": "query",
+            "name": "bar",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A funnel: reached (default), moved_on, or did_not_move_on. A breakdown: applications, reached_interview, or hires.",
+            "in": "query",
+            "name": "measure",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "format": "date",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "format": "date",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Repeatable.",
+            "in": "query",
+            "name": "business_unit_id",
+            "required": false,
+            "schema": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          {
+            "description": "jobs_funnel only.",
+            "in": "query",
+            "name": "job_id",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "1 to 100, default 50.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalyticsDrilldown"
+                }
+              }
+            },
+            "description": "A page of the list."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed query or cursor, or a widget or bar that is not drillable."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A unit or job outside the caller's scope."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "analytics-period-invalid, or an invalid limit."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The data could not be read in time; retry."
+          }
+        },
+        "tags": [
+          "analytics"
         ]
       }
     },
@@ -18078,7 +19388,7 @@
     },
     "/v1/business-units/{business_unit_id}/applications/{application_id}/fit": {
       "get": {
-        "description": "Resume matching contract preview. Requires applications.read.",
+        "description": "The fit of one application. Requires applications.read.",
         "operationId": "getApplicationFit",
         "parameters": [
           {
@@ -18150,17 +19460,26 @@
               }
             },
             "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Retryable: service unavailable."
           }
         },
         "tags": [
           "pipeline"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/applications/{application_id}/fit/evaluate": {
       "post": {
-        "description": "Resume matching contract preview. Requires applications.manage.",
+        "description": "Ask for an application to be scored. Requires applications.manage.",
         "operationId": "evaluateApplicationFit",
         "parameters": [
           {
@@ -18249,8 +19568,7 @@
         },
         "tags": [
           "pipeline"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/applications/{application_id}/move-stage": {
@@ -20503,7 +21821,7 @@
     },
     "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents/{document_id}/review": {
       "post": {
-        "description": "Resume matching contract preview. User session only. Requires candidates.manage, and applications.manage when the accept creates an application.",
+        "description": "Requires `candidates.manage` and a signed-in user: an API key gets `403`. Accepting a mailed-in\ndocument whose message named a job also creates the application, which requires\n`applications.manage`, or links the one the candidate has.",
         "operationId": "reviewCandidateDocument",
         "parameters": [
           {
@@ -20557,6 +21875,16 @@
           },
           "204": {
             "description": "Rejected."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed request."
           },
           "401": {
             "content": {
@@ -20639,10 +21967,10 @@
             "description": "Retryable: service unavailable."
           }
         },
+        "summary": "Accept or reject a resume that waits for review.",
         "tags": [
           "candidates"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/erasure": {
@@ -20809,7 +22137,7 @@
               }
             }
           },
-          "description": "Optional: the open request this export completes."
+          "description": "Optional: the open request this export completes, and a share grant."
         },
         "responses": {
           "200": {
@@ -20879,6 +22207,16 @@
               }
             },
             "description": "The candidate's personal data has been erased."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed: `share_grant_id` is not a share of this candidate under their current contact. Nothing was written."
           },
           "500": {
             "content": {
@@ -22493,7 +23831,7 @@
     },
     "/v1/business-units/{business_unit_id}/inbound-email": {
       "post": {
-        "description": "Resume matching contract preview. Requires candidates.manage, or the unit's inbound relay key.",
+        "description": "For the unit's inbound relay key, or a caller with `candidates.manage`. Every attached resume\nwaits for a person's review, and no application is created. The relay key's message must carry\nits server's `Authentication-Results` as the first header field, with an aligned DMARC pass.",
         "operationId": "receiveInboundEmail",
         "parameters": [
           {
@@ -22586,7 +23924,7 @@
                 }
               }
             },
-            "description": "Job-state-conflict or pipeline-not-ready."
+            "description": "Job-state-conflict, pipeline-not-ready, or a different message under this Message-ID."
           },
           "413": {
             "content": {
@@ -22647,10 +23985,10 @@
             "description": "Retryable: service unavailable."
           }
         },
+        "summary": "Receive a mailed-in message.",
         "tags": [
           "candidates"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/jobs": {
@@ -24045,7 +25383,7 @@
     },
     "/v1/business-units/{business_unit_id}/jobs/{job_id}/match-settings": {
       "get": {
-        "description": "Resume matching contract preview. Requires jobs.read.",
+        "description": "The job's match settings. Requires jobs.read.",
         "operationId": "getMatchSettings",
         "parameters": [
           {
@@ -24121,11 +25459,10 @@
         },
         "tags": [
           "jobs"
-        ],
-        "x-contract-only": true
+        ]
       },
       "put": {
-        "description": "Resume matching contract preview. Requires jobs.manage.",
+        "description": "Replace the job's match settings. A change to the scoring settings scores its applications again; candidate_explanation_visible alone does not, and stays as stored when left out. Requires jobs.manage.",
         "operationId": "updateMatchSettings",
         "parameters": [
           {
@@ -24231,8 +25568,7 @@
         },
         "tags": [
           "jobs"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings": {
@@ -24959,7 +26295,7 @@
     },
     "/v1/business-units/{business_unit_id}/jobs/{job_id}/ranking": {
       "get": {
-        "description": "Resume matching contract preview. Requires applications.read.",
+        "description": "The job's applications ranked by score, with those not scored listed apart. `weights` previews a ranking and stores nothing. Requires applications.read.",
         "operationId": "getJobRanking",
         "parameters": [
           {
@@ -25038,6 +26374,16 @@
             },
             "description": "Success."
           },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed cursor or identifier."
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -25076,7 +26422,7 @@
                 }
               }
             },
-            "description": "Invalid preview weights."
+            "description": "Invalid preview weights or page size."
           },
           "500": {
             "content": {
@@ -25087,12 +26433,31 @@
               }
             },
             "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The ranking could not be read in time; retry.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "tags": [
           "jobs"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/jobs/{job_id}/referral-links": {
@@ -31805,7 +33170,7 @@
     },
     "/v1/offers/current/accept": {
       "post": {
-        "description": "Candidate offer page contract preview. Public, with the link's token. Requires Origin. An identical retry of an accepted offer answers 200.",
+        "description": "Accepts the offer of the link's token. Public. Requires Origin. An identical retry of an accepted offer answers 200.",
         "operationId": "acceptCurrentOffer",
         "parameters": [
           {
@@ -31849,7 +33214,15 @@
                 }
               }
             },
-            "description": "Accepted."
+            "description": "Accepted.",
+            "headers": {
+              "Cache-Control": {
+                "description": "no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "400": {
             "content": {
@@ -31930,15 +33303,17 @@
             "description": "Retryable: service unavailable."
           }
         },
+        "security": [
+          {}
+        ],
         "tags": [
           "offers"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/offers/current/decline": {
       "post": {
-        "description": "Candidate offer page contract preview. Public, with the link's token. Requires Origin.",
+        "description": "Declines the offer of the link's token. Public. Requires Origin.",
         "operationId": "declineCurrentOffer",
         "parameters": [
           {
@@ -31982,7 +33357,15 @@
                 }
               }
             },
-            "description": "Declined."
+            "description": "Declined.",
+            "headers": {
+              "Cache-Control": {
+                "description": "no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "400": {
             "content": {
@@ -32063,10 +33446,12 @@
             "description": "Retryable: service unavailable."
           }
         },
+        "security": [
+          {}
+        ],
         "tags": [
           "offers"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/offers/current/proof": {
@@ -32819,6 +34204,58 @@
         ]
       }
     },
+    "/v1/portal/applications": {
+      "get": {
+        "description": "A phone session never gets an evaluation, and an unenrolled one gets no application. An\nevaluation is the explanation of the fit in plain language, without a score or a rank.",
+        "operationId": "listPortalApplications",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortalApplicationList"
+                }
+              }
+            },
+            "description": "The candidate's applications."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: no portal session, or it expired or ended; or the request carries an `Authorization` header."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable: the candidate's record stayed locked by another change, or too many portal requests are in progress. Nothing was done; retry the request."
+          }
+        },
+        "summary": "The signed-in candidate's applications, newest first.",
+        "tags": [
+          "portal"
+        ]
+      }
+    },
     "/v1/portal/capabilities": {
       "get": {
         "description": "Both flags are `true` exactly when the organization has a code channel. They read no counter,\nso a spent allowance never changes them and they cannot tell anyone whether a number is held.",
@@ -33420,7 +34857,7 @@
                 }
               }
             },
-            "description": "Service Unavailable: the candidate's record stayed locked by another change, or too many portal requests are in progress. Nothing was done; retry the request."
+            "description": "Service Unavailable. For `service-unavailable` the candidate's record stayed locked by another change, or too many portal requests are in progress: nothing was done; retry the request. For `outcome-unknown` the connection was lost while saving: the decision may be saved. Do not repeat the request blindly; read the current consent state (`GET /v1/portal/me`) and decide again."
           }
         },
         "summary": "Grant or withdraw consent.",

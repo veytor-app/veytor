@@ -158,13 +158,13 @@ One row per AI operation on a candidate's data, written in the same transaction 
 | `llm_purpose` | text | The gateway purpose of the call (shared core §5.6). |
 | `provider`, `model` | text | As reported by the gateway. |
 | `prompt_version` | text | Version of the trusted instructions. |
-| `weights` | text | The criteria and weights the evaluation used (they describe the job, not the person), stored as the exact JSON bytes that were hashed, not as `jsonb`. Parsed into a typed value with `#[serde(default)]` (REL-02). |
+| `weights` | text | The criteria and weights the evaluation used (they describe the job, not the person), stored as the exact JSON bytes that were hashed, not as `jsonb`. `fit.score` and `fit.explain` record each criterion by ID, without its name, and the numeric match settings; the names are in the erasable payload (ADR 0016 A6). Parsed into a typed value with `#[serde(default)]` (REL-02). |
 | `input_digest` | bytea (32) | `HMAC-SHA-256(salt, canonical inputs)`, under the payload's salt. Not verifiable: see below. |
 | `payload_digest` | bytea (32) | `HMAC-SHA-256(salt, outcome bytes)`. |
-| `usage_record_id` | uuid | The gateway usage record of the call. |
+| `usage_record_id` | uuid, nullable | The gateway usage record of the call. Null only in a version 2 `fit.score` row whose score came from stored embeddings, with no provider call for the candidate. |
 | `request_id` | text | The trace ID. |
 | `occurred_at` | timestamptz | |
-| `chain_version` | integer | The canonical encoding version (`1` = `talvoro.ai-audit.v1`). |
+| `chain_version` | integer | The canonical encoding version: `1` = `talvoro.ai-audit.v1`, `2` = `talvoro.ai-audit.v2` (ADR 0016 A6), which marks whether a usage record is present. New rows of every feature use 2. Version 1 rows are never rewritten, and one chain can hold both. |
 | `chain_seq` | bigint | `UNIQUE (organization_id, chain_seq)`; one more than the previous row of the organization. |
 | `prev_hash`, `row_hash` | bytea (32) | `row_hash = SHA-256(prev_hash ‖ encoding(row))` over every other column in the versioned binary encoding of ADR 0004 §4. |
 
@@ -683,7 +683,7 @@ Depends on: S2, ATS-001 S6 (merged), ADR 0004 (merged).
 
 Depends on: S3, ATS-001 S7 (the fragment-token page pattern).
 
-1. `/privacy/{organization_slug}` asks for an email and always shows the same confirmation; `/privacy/{organization_slug}/open#token=…` reads the token from the fragment and signs in; an invalid link shows a translated message with the request form.
+1. `/privacy/{organization_slug}` asks for an email and always shows the same confirmation for every request that was made (when the browser is already offline, the page says that nothing was sent, whatever the email); `/privacy/{organization_slug}/open#token=…` reads the token from the fragment and signs in; an invalid link shows a translated message with the request form.
 2. The portal home (`data-testid="privacy-portal"`) shows the controller, the privacy notice, and one card per purpose with its notice, status, and a grant or withdraw action; a receipt view per consent.
 3. Portal pages use the auth layout, not the app shell, and follow the design tokens.
 4. Playwright E2E (`frontend/e2e/privacy-portal-consent.spec.ts`), with the magic link read from Mailpit: request a link, open it, grant `ai_scoring`, see the receipt, withdraw it, sign out; in `en-US` and `pt-BR`, Light and Dark.

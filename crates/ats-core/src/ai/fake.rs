@@ -42,6 +42,22 @@ pub enum FakeStep {
     },
 }
 
+/// What one embedding request does, instead of answering at once.
+#[derive(Debug)]
+pub enum EmbedStep {
+    /// Answer by rule, so a later step applies to a later request.
+    Answer,
+    Fail(LlmError),
+    /// Answer with vectors of this size, as a model that was replaced behind the same name.
+    Resized(usize),
+    /// Signal `started` when the request arrives, then answer by rule once the test signals
+    /// `release`.
+    Gated {
+        started: Arc<Notify>,
+        release: Arc<Notify>,
+    },
+}
+
 /// What the fake does with one request.
 enum Answer {
     Ready(Result<(String, Option<TokenUsage>), ProviderError>),
@@ -66,6 +82,7 @@ pub struct FakeProvider {
     record: bool,
     dimensions: usize,
     embeddings: bool,
+    embed_batch_limit: usize,
     state: Mutex<State>,
 }
 
@@ -75,7 +92,7 @@ struct State {
     responses: HashMap<&'static str, Value>,
     marker_responses: Vec<(&'static str, String, Value)>,
     completions: VecDeque<FakeStep>,
-    embeds: VecDeque<LlmError>,
+    embeds: VecDeque<EmbedStep>,
     requests: Vec<ProviderRequest>,
     embed_requests: Vec<ProviderEmbedRequest>,
 }
@@ -92,6 +109,7 @@ impl FakeProvider {
             dimensions: DEFAULT_FAKE_DIMENSIONS,
             record: true,
             embeddings: true,
+            embed_batch_limit: usize::MAX,
             state: Mutex::new(State::default()),
         }
     }
@@ -107,6 +125,11 @@ impl FakeProvider {
     /// Embeddings with `dimensions` values per vector.
     pub fn with_dimensions(mut self, dimensions: usize) -> Self {
         self.dimensions = dimensions;
+        self
+    }
+
+    pub fn with_embed_batch_limit(mut self, limit: usize) -> Self {
+        self.embed_batch_limit = limit;
         self
     }
 
@@ -143,9 +166,14 @@ impl FakeProvider {
         self.lock().completions.push_back(step);
     }
 
-    /// Queues a failure for the next embeddings call.
+    /// Makes the next embedding request fail with `error`.
     pub fn script_embed_failure(&self, error: LlmError) {
-        self.lock().embeds.push_back(error);
+        self.script_embed(EmbedStep::Fail(error));
+    }
+
+    /// Queues what the next embedding request without a queued step does.
+    pub fn script_embed(&self, step: EmbedStep) {
+        self.lock().embeds.push_back(step);
     }
 
     /// Every completion request received, in order.
@@ -245,8 +273,16 @@ impl LlmProvider for FakeProvider {
         })
     }
 
+    fn supports_images(&self) -> bool {
+        true
+    }
+
     fn supports_embeddings(&self) -> bool {
         self.embeddings
+    }
+
+    fn max_embed_inputs(&self) -> usize {
+        self.embed_batch_limit
     }
 
     fn embed<'a>(
@@ -261,24 +297,32 @@ impl LlmProvider for FakeProvider {
                 }
                 .into());
             }
-            {
+            let step = {
                 let mut state = self.lock();
                 if self.record {
                     state.embed_requests.push(request.clone());
                 }
-                if let Some(error) = state.embeds.pop_front() {
-                    return Err(error.into());
+                state.embeds.pop_front()
+            };
+            let mut dimensions = self.dimensions;
+            match step {
+                Some(EmbedStep::Resized(size)) => dimensions = size,
+                Some(EmbedStep::Fail(error)) => return Err(error.into()),
+                Some(EmbedStep::Gated { started, release }) => {
+                    started.notify_one();
+                    release.notified().await;
                 }
+                Some(EmbedStep::Answer) | None => {}
             }
             let chars = request.inputs.iter().map(|t| t.chars().count()).sum();
             Ok(ProviderEmbeddings {
                 vectors: request
                     .inputs
                     .iter()
-                    .map(|text| embedding(text, self.dimensions))
+                    .map(|text| embedding(text, dimensions))
                     .collect(),
                 model: request.model.clone(),
-                dimensions: self.dimensions,
+                dimensions,
                 usage: TokenUsage {
                     input: estimate_tokens(chars),
                     output: 0,

@@ -11,7 +11,7 @@ use ats_core::ids::{CandidateId, OrganizationId};
 use ats_core::messaging::delivery::{Outcome, Settings, deliver};
 use ats_core::messaging::inbound::{Account, Content, InboundEvent, Received, Services, receive};
 use ats_core::messaging::session::Digit;
-use ats_core::messaging::turns::{handle, sweep};
+use ats_core::messaging::turns::{handle, sweep, sweep_all};
 use ats_core::messaging::{
     AudioMedia, Capabilities, ChannelAccount, ChannelKind, MediaError, MediaRef, MessagingChannel,
     OutboundMessage, SendFailure, SendResult, WindowDecision,
@@ -274,8 +274,15 @@ impl World {
             .await
     }
 
-    /// Delivers the opening and takes the choice, leaving the first question pending.
+    /// Delivers the opening, takes the choice and delivers its acknowledgement, leaving the
+    /// first question pending.
     async fn choose(&self) {
+        self.take_choice().await;
+        let acknowledgement = self.newest("consent_ack").await;
+        assert_eq!(self.deliver(acknowledgement).await, Outcome::Sent);
+    }
+
+    async fn take_choice(&self) {
         assert_eq!(self.deliver(self.opening).await, Outcome::Sent);
         let button = (self.channel.kind() == ChannelKind::Whatsapp).then_some(Digit::Two);
         self.reply("wamid.choice", "2", button).await;
@@ -652,7 +659,8 @@ async fn a_question_claimed_before_a_stop_is_sent_at_most_once() {
             .await
             .starts_with("skipped:session_ended")
     );
-    assert_eq!(world.channel.sends().len(), 1);
+    // The opening and the acknowledgement only.
+    assert_eq!(world.channel.sends().len(), 2);
 }
 
 /// Erases the candidate while the provider takes the message.
@@ -758,14 +766,26 @@ async fn a_retry_after_a_lost_result_and_an_enrollment_grants_nothing() {
     assert_eq!(world.grants().await, 0);
 }
 
-/// A provider that is slow to answer a send, and then refuses the message for good.
-struct RefusesLate {
+/// A provider that is slow to answer a send, and then accepts or refuses the message for good.
+struct AnswersLate {
     inner: FakeChannel,
+    refuse: bool,
     sending: Arc<Notify>,
     answer: Arc<Notify>,
 }
 
-impl MessagingChannel for RefusesLate {
+impl AnswersLate {
+    fn new(inner: &FakeChannel, refuse: bool) -> Self {
+        Self {
+            inner: inner.clone(),
+            refuse,
+            sending: Arc::new(Notify::new()),
+            answer: Arc::new(Notify::new()),
+        }
+    }
+}
+
+impl MessagingChannel for AnswersLate {
     fn kind(&self) -> ChannelKind {
         self.inner.kind()
     }
@@ -776,14 +796,17 @@ impl MessagingChannel for RefusesLate {
 
     fn send<'a>(
         &'a self,
-        _account: Option<&'a ChannelAccount>,
-        _message: &'a OutboundMessage,
-        _window: WindowDecision,
+        account: Option<&'a ChannelAccount>,
+        message: &'a OutboundMessage,
+        window: WindowDecision,
     ) -> BoxFuture<'a, SendResult> {
         Box::pin(async move {
             self.sending.notify_one();
             self.answer.notified().await;
-            Err(SendFailure::Permanent { code: "refused" })
+            if self.refuse {
+                return Err(SendFailure::Permanent { code: "refused" });
+            }
+            self.inner.send(account, message, window).await
         })
     }
 
@@ -840,11 +863,7 @@ async fn a_reminder_in_flight_when_the_candidate_replies_is_not_sent_again() {
 #[tokio::test]
 async fn a_reminder_that_fails_after_the_candidate_replied_does_not_end_the_session() {
     let (world, reminder) = World::reminding().await;
-    let channel = RefusesLate {
-        inner: world.channel.clone(),
-        sending: Arc::new(Notify::new()),
-        answer: Arc::new(Notify::new()),
-    };
+    let channel = AnswersLate::new(&world.channel, true);
     let (sending, answer) = (Arc::clone(&channel.sending), Arc::clone(&channel.answer));
 
     let (outcome, ()) = tokio::join!(
@@ -1024,4 +1043,152 @@ async fn an_invalid_choice_just_before_the_deadline_moves_it_for_the_reprompt() 
 
     assert_eq!(world.openings().await, 2);
     assert!(world.deadline_was_moved().await);
+}
+
+impl World {
+    /// The times the delivery job of `message` was enqueued.
+    fn jobs(&self, message: Uuid) -> usize {
+        let enqueued = self.queue.enqueued.lock().unwrap();
+        enqueued
+            .iter()
+            .filter(|input| input.message_id == message)
+            .count()
+    }
+
+    /// The acknowledgement and the first question of a choice just taken.
+    async fn chosen(kind: ChannelKind) -> (Self, Uuid, Uuid) {
+        let world = Self::start(kind).await;
+        world.take_choice().await;
+        let acknowledgement = world.newest("consent_ack").await;
+        let question = world.newest("question").await;
+        assert_eq!(
+            (world.jobs(acknowledgement), world.jobs(question)),
+            (1, 0),
+            "only the acknowledgement is enqueued"
+        );
+        (world, acknowledgement, question)
+    }
+
+    /// The text of the sends after the opening, against the stored messages.
+    async fn sent_after_the_opening(&self, messages: &[Uuid]) {
+        let sends = self.channel.sends();
+        assert_eq!(sends.len(), messages.len() + 1);
+        for (send, message) in sends.iter().skip(1).zip(messages) {
+            let body = self
+                .text(&format!(
+                    "SELECT body FROM messaging_messages WHERE id = '{message}'"
+                ))
+                .await;
+            let RecordedBody::Text(text) = &send.body else {
+                panic!("free-form");
+            };
+            // The stored body keeps the link's placeholder.
+            let stored = body.split("{link}").next().unwrap();
+            assert!(text.starts_with(stored), "{text}");
+        }
+    }
+}
+
+/// The acknowledgement is sent before the first question (spec §7.8), also when the question's
+/// job runs early, as the recovery sweep may make it.
+#[tokio::test]
+async fn the_first_question_waits_for_the_acknowledgement() {
+    let (world, acknowledgement, question) = World::chosen(ChannelKind::Whatsapp).await;
+    let channel = AnswersLate::new(&world.channel, false);
+    let (sending, answer) = (Arc::clone(&channel.sending), Arc::clone(&channel.answer));
+
+    let (outcome, ()) = tokio::join!(
+        world.deliver_over(acknowledgement, Arc::new(channel), &Instant::now),
+        async {
+            sending.notified().await;
+            assert_eq!(world.deliver(question).await, Outcome::Nothing);
+            assert_eq!(world.message(question).await, "pending:0");
+            assert_eq!(world.jobs(question), 0);
+            answer.notify_one();
+        }
+    );
+
+    assert_eq!(outcome, Outcome::Sent);
+    assert_eq!(world.jobs(question), 1);
+    assert_eq!(world.deliver(question).await, Outcome::Sent);
+    world
+        .sent_after_the_opening(&[acknowledgement, question])
+        .await;
+}
+
+#[tokio::test]
+async fn a_retried_acknowledgement_holds_the_first_question_until_its_result() {
+    let (world, acknowledgement, question) = World::chosen(ChannelKind::Whatsapp).await;
+    world.channel.fail_next(1, SendFailure::Retryable);
+
+    assert_eq!(world.deliver(acknowledgement).await, Outcome::Retry);
+    assert_eq!(world.jobs(question), 0);
+    assert_eq!(world.deliver(question).await, Outcome::Nothing);
+    assert_eq!(world.message(question).await, "pending:0");
+
+    assert_eq!(world.deliver(acknowledgement).await, Outcome::Sent);
+    assert_eq!(world.jobs(question), 1);
+}
+
+/// Refused by the provider, or out of attempts before the claim.
+#[tokio::test]
+async fn a_failed_acknowledgement_releases_the_first_question_once() {
+    for exhausted in [false, true] {
+        let (world, acknowledgement, question) = World::chosen(ChannelKind::Whatsapp).await;
+        if exhausted {
+            world
+                .fixture
+                .run(&format!(
+                    "UPDATE messaging_messages SET attempts = 5 WHERE id = '{acknowledgement}'"
+                ))
+                .await;
+        } else {
+            world
+                .channel
+                .fail_next(1, SendFailure::Permanent { code: "refused" });
+        }
+
+        assert_eq!(world.deliver(acknowledgement).await, Outcome::Failed);
+        assert_eq!(world.deliver(acknowledgement).await, Outcome::Nothing);
+        assert_eq!(world.jobs(question), 1);
+        assert_eq!(world.deliver(question).await, Outcome::Sent);
+        assert_eq!(world.status().await, "in_question_loop");
+    }
+}
+
+/// A stop, or the end of the session, while the acknowledgement is at the provider.
+#[tokio::test]
+async fn a_session_that_ends_before_the_acknowledgement_result_releases_no_question() {
+    for stop in [true, false] {
+        let (world, acknowledgement, question) = World::chosen(ChannelKind::Whatsapp).await;
+        let channel = AnswersLate::new(&world.channel, false);
+        let (sending, answer) = (Arc::clone(&channel.sending), Arc::clone(&channel.answer));
+
+        let (outcome, ()) = tokio::join!(
+            world.deliver_over(acknowledgement, Arc::new(channel), &Instant::now),
+            async {
+                sending.notified().await;
+                if stop {
+                    world.reply("wamid.stop", "STOP", None).await;
+                } else {
+                    world
+                        .fixture
+                        .run("UPDATE messaging_sessions SET reply_due_at = now() - interval '1 second'")
+                        .await;
+                    sweep_all(&world.fixture.pool, &world.services(), LOCK)
+                        .await
+                        .unwrap();
+                }
+                answer.notify_one();
+            }
+        );
+
+        assert_eq!(outcome, Outcome::Sent);
+        assert_eq!(world.jobs(question), 0);
+        assert_eq!(
+            world.message(question).await,
+            "skipped:session_ended:0",
+            "stop: {stop}"
+        );
+    }
 }

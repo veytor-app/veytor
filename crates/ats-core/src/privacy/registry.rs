@@ -3,6 +3,7 @@
 
 use jiff::Timestamp;
 use serde_json::{Map, Value, json};
+use uuid::Uuid;
 
 use crate::ai::Clock;
 use crate::candidates::identity::{DigestKeys, ProofKind};
@@ -77,6 +78,18 @@ pub struct ExportContext<'a> {
     /// Whether the license grants `white_label_rpo`, which decides what a staff membership
     /// still gives.
     pub white_label_rpo: bool,
+    /// The share grant whose holder staff identified (offers spec §7.16). `None` lists no
+    /// record made through a shared link, and the portal export is always `None`.
+    pub share_grant: Option<Uuid>,
+}
+
+/// Whose records an export may list, for a provider that lists them by who made them.
+#[derive(Debug, Clone, Copy)]
+pub struct Recipient<'a> {
+    /// The candidate's current contact binding (offers spec §7.16).
+    pub binding: &'a str,
+    /// [`ExportContext::share_grant`].
+    pub share_grant: Option<Uuid>,
 }
 
 /// The named fields a provider writes into the versioned document.
@@ -94,15 +107,15 @@ pub trait CandidateDataProvider: Send + Sync {
         current: &'a CurrentKeys,
     ) -> BoxFuture<'a, Result<ExportSection, PrivacyError>>;
 
-    /// [`Self::export`] with the candidate's current contact binding (offers spec §7.16), for a
-    /// provider whose records are listed only under the address they were made under.
+    /// [`Self::export`] with the recipient (offers spec §7.16), for a provider whose records are
+    /// listed only under the address or the share they were made under.
     fn export_bound<'a>(
         &'a self,
         tx: &'a mut TenantTx,
         candidate: &'a CandidateRef,
         audience: &'a ExportAudience,
         current: &'a CurrentKeys,
-        _binding: &'a str,
+        _recipient: Recipient<'a>,
     ) -> BoxFuture<'a, Result<ExportSection, PrivacyError>> {
         self.export(tx, candidate, audience, current)
     }
@@ -142,7 +155,7 @@ pub(crate) async fn assemble(
     reference: &CandidateRef,
     audience: &ExportAudience,
     current: &CurrentKeys,
-    binding: &str,
+    recipient: Recipient<'_>,
 ) -> Result<ExportSection, PrivacyError> {
     let mut document = Map::from_iter([
         ("format".into(), json!("talvoro.candidate-export")),
@@ -151,7 +164,7 @@ pub(crate) async fn assemble(
     ]);
     for provider in PROVIDERS {
         for (name, section) in provider
-            .export_bound(tx, reference, audience, current, binding)
+            .export_bound(tx, reference, audience, current, recipient)
             .await?
         {
             // Each provider says what it left out; the document lists them together.

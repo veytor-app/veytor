@@ -144,6 +144,7 @@ async fn panelist_cannot_read_peer_content_until_own_final_submission() {
             store: None,
             clock: &ManualClock::new(at),
             white_label_rpo: false,
+            share_grant: None,
         },
     )
     .await
@@ -182,6 +183,7 @@ async fn panelist_cannot_read_peer_content_until_own_final_submission() {
             store: None,
             clock: &clock,
             white_label_rpo: false,
+            share_grant: None,
         },
     )
     .await
@@ -271,6 +273,7 @@ async fn panelist_cannot_read_peer_content_until_own_final_submission() {
             store: None,
             clock: &ManualClock::new(at),
             white_label_rpo: false,
+            share_grant: None,
         },
     )
     .await

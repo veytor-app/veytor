@@ -34,16 +34,26 @@ export function OfferDeliveries({ offer }: { offer: Offer }) {
   const open = offer.status === "sent_to_candidate";
   const sent = latest(offer, "offer_sent");
   const receipt = latest(offer, "offer_accepted_receipt");
+  // A contact correction ends every link made before it, whatever the delivery rows still say.
+  const changed = open && offer.recipient.changed_since_submission;
   let link: ParseKeys | undefined;
   if (open && offer.link_delivery === "no_email") link = "offers.delivery.noEmail";
-  else if (open && offer.link_delivery === "shared") link = "offers.delivery.shared";
+  else if (open && offer.link_delivery === "shared")
+    link = changed ? "offers.delivery.sharedEarlier" : "offers.delivery.shared";
   else if (open && sent) link = emailLine(sent);
+  // The line for a skipped email already says that the contact changed.
+  const warn = changed && offer.link_delivery !== "no_email" && link !== "offers.delivery.email.recipientChanged";
   if (!link && !receipt) return null;
   return (
     <div className="bg-card divide-y rounded-md border text-sm">
       {link ? (
         <p className="p-3" data-testid="offer-delivery-link" data-delivery={offer.link_delivery}>
           {t(link)}
+        </p>
+      ) : null}
+      {warn ? (
+        <p className="text-destructive p-3 font-medium" data-testid="offer-delivery-contact-changed">
+          {t("offers.delivery.contactChanged")}
         </p>
       ) : null}
       {receipt ? (

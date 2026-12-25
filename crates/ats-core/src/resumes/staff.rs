@@ -41,24 +41,35 @@ pub struct Document {
     pub sender_authentication: Option<String>,
     /// Who posted the message, as stored. Set for an inbound email document only.
     pub posted_by: Option<String>,
+    /// The job the document's message asked for.
+    pub requested_job: Option<RequestedJob>,
     pub created_at: Timestamp,
+}
+
+pub struct RequestedJob {
+    pub id: Uuid,
+    pub title: String,
 }
 
 const DOCUMENTS: &str = "SELECT d.id, d.kind, d.content_kind, d.size_bytes, d.file_name,
     d.application_id, d.channel, d.review_status, s.id AS submission_id,
     r.sender_authentication::text AS sender_authentication, r.created_by::text AS posted_by,
+    j.id AS requested_job_id, j.title AS requested_job_title,
     (extract(epoch FROM d.created_at) * 1000000)::bigint AS created_at
 FROM candidate_documents d
 LEFT JOIN application_submissions s
   ON s.organization_id = d.organization_id AND s.business_unit_id = d.business_unit_id
   AND s.document_id = d.id
 LEFT JOIN LATERAL (
-    SELECT sender_authentication, created_by FROM inbound_email_receipts r
+    SELECT sender_authentication, created_by, job_id FROM inbound_email_receipts r
     WHERE d.channel = 'inbound_email' AND r.organization_id = d.organization_id
       AND r.business_unit_id = d.business_unit_id AND r.candidate_id = d.candidate_id
       AND d.id = ANY(r.document_ids)
     ORDER BY r.created_at, r.id LIMIT 1
 ) r ON true
+LEFT JOIN jobs j
+  ON j.organization_id = d.organization_id AND j.business_unit_id = d.business_unit_id
+  AND j.id = r.job_id
 WHERE /*tenant*/d.organization_id = $1 AND d.business_unit_id = $2 AND d.candidate_id = $3
   AND ($4::uuid IS NULL OR d.id = $4)
 ORDER BY d.created_at DESC, d.id DESC";
@@ -101,6 +112,15 @@ async fn read_documents(
                 review_status: named(row, "review_status", ReviewStatus::parse)?,
                 sender_authentication: row.try_get("sender_authentication")?,
                 posted_by: row.try_get("posted_by")?,
+                requested_job: row
+                    .try_get::<Option<Uuid>, _>("requested_job_id")?
+                    .map(|id| {
+                        Ok::<_, sqlx::Error>(RequestedJob {
+                            id,
+                            title: row.try_get("requested_job_title")?,
+                        })
+                    })
+                    .transpose()?,
                 created_at: from_micros(row.try_get("created_at")?),
             })
         })
@@ -125,6 +145,8 @@ pub struct NewDocument<'a> {
     pub application: Option<Uuid>,
     pub channel: DocumentChannel,
     pub review_status: ReviewStatus,
+    /// The proof digest of the address a mailed-in document came under, and of no other.
+    pub sender_key_digest: Option<&'a [u8; 32]>,
     pub orphan_id: Uuid,
     pub object_key: &'a ObjectKey,
     pub content_kind: DocumentContentKind,
@@ -150,9 +172,10 @@ impl From<sqlx::Error> for UploadError {
 
 const INSERT_DOCUMENT: &str = "INSERT INTO candidate_documents
     (id, organization_id, business_unit_id, candidate_id, application_id, kind, object_key,
-     content_kind, size_bytes, sha256, file_name, channel, review_status, created_at)
+     content_kind, size_bytes, sha256, file_name, channel, review_status, created_at,
+     sender_key_digest)
 VALUES ($4, $1, $2, $3, $5, 'resume', $6, $7, $8, $9, $10, $11, $12,
-    to_timestamp($13::float8 / 1000000))";
+    to_timestamp($13::float8 / 1000000), $14)";
 
 /// Takes the staged object over from its orphan row, stores the document, and inserts its parse
 /// when it is eligible. The caller holds the candidate's row.
@@ -189,6 +212,7 @@ pub async fn add_document(
         .bind(new.channel.as_str())
         .bind(new.review_status.as_str())
         .bind(micros(now) as f64)
+        .bind(new.sender_key_digest.map(|digest| &digest[..]))
         .execute(tx.conn())
         .await?;
     sqlx::query(&tenant_sql(
@@ -470,7 +494,7 @@ WHERE /*tenant*/a.organization_id = $1 AND a.business_unit_id = $2 AND a.id = AN
 ORDER BY a.id, (d.id = a.resume_document_id) IS TRUE DESC, d.created_at DESC, d.id DESC";
 
 /// The resume document of each of `applications` that has one.
-pub(crate) async fn application_documents(
+pub async fn application_documents(
     tx: &mut TenantTx,
     keys: &DigestKeys,
     unit: BusinessUnitId,

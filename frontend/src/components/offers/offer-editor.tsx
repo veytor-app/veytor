@@ -21,7 +21,7 @@ import { isApiError } from "@/lib/api-client";
 import { jobProfileQueryOptions, jobQueryOptions } from "@/lib/jobs/api";
 import { CURRENCY_CODES } from "@/lib/jobs/reference-data";
 import { mayApproveOffers, membersQuery, type Offer, refreshOffers, updateOffer } from "@/lib/offers/api";
-import { offerErrorKey } from "@/lib/offers/errors";
+import { offerErrorKey, offerErrorWait } from "@/lib/offers/errors";
 import { FORM_FIELDS, type OfferField, type OfferForm, offerBody, offerForm, offerPatch } from "@/lib/offers/form";
 import { PLACEHOLDERS, previewLetter } from "@/lib/offers/letter";
 import { fieldErrorKey } from "@/lib/server-errors";
@@ -329,7 +329,10 @@ export function OfferEditor({
           <div className="flex flex-wrap items-center justify-end gap-2 border-t px-5 py-3">
             {save.isError ? (
               <p role="alert" data-testid="offer-editor-error" className="text-destructive mr-auto text-sm font-medium">
-                {t(offerErrorKey(save.error), { status: t(`offers.statuses.${offer.status}`) })}
+                {t(offerErrorKey(save.error), {
+                  status: t(`offers.statuses.${offer.status}`),
+                  ...offerErrorWait(save.error),
+                })}
               </p>
             ) : null}
             <Button type="button" variant="outline" data-testid="offer-editor-cancel" onClick={close}>

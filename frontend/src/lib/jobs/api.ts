@@ -7,6 +7,7 @@ import { type QueryClient, queryOptions } from "@tanstack/react-query";
 
 import { type ApiClient, type ApiError, apiClient } from "../api-client";
 import type { components } from "../api-types.gen";
+import { backgroundHeaders, liveReads } from "../background-reads";
 import { VALIDATION_FAILED_TYPE } from "../business-units";
 import { bindToIdentity } from "../session";
 
@@ -41,7 +42,8 @@ export const JOBS_PAGE_SIZE = 100;
 export function jobsQueryOptions(businessUnitId: string, status: JobStatus | undefined, client: ApiClient = apiClient) {
   return queryOptions({
     queryKey: [...JOBS_QUERY_KEY, businessUnitId, "list", status ?? "all"],
-    queryFn: async ({ signal }) => {
+    ...liveReads,
+    queryFn: async (context) => {
       const items: Job[] = [];
       let cursor: string | undefined;
       do {
@@ -50,7 +52,8 @@ export function jobsQueryOptions(businessUnitId: string, status: JobStatus | und
             path: { business_unit_id: businessUnitId },
             query: { ...(status ? { status } : {}), limit: JOBS_PAGE_SIZE, ...(cursor ? { cursor } : {}) },
           },
-          signal,
+          signal: context.signal,
+          ...backgroundHeaders(context),
         });
         items.push(...page.items);
         cursor = page.next_cursor ?? undefined;
@@ -182,6 +185,7 @@ const DIRECT_FIELDS = new Set([
   "location_country_code",
   "location_subdivision_code",
   "location_city",
+  "location_postal_code",
   "currency",
   "salary_period",
   "description",

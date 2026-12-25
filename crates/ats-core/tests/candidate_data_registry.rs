@@ -155,6 +155,7 @@ async fn applications_export_includes_only_the_candidates_stage_history_and_surv
             store: None,
             clock: &clock,
             white_label_rpo: false,
+            share_grant: None,
         },
     )
     .await
