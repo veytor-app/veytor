@@ -1208,7 +1208,8 @@
         "cancel": "Cancel",
         "confirm": "Show the criteria",
         "saving": "Saving",
-        "failed": "This setting was not saved."
+        "failed": "This setting was not saved.",
+        "unconfirmed": "We could not confirm whether this setting was saved. Reload the page to check it."
       }
     }
   },

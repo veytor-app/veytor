@@ -107,6 +107,11 @@ const readMatchSettings = (unit: string, job: string, init?: { signal?: AbortSig
     ...init,
   });
 
+/** A visibility save that was sent and may have been stored: no answer, a timeout, or a `5xx`. */
+export class UnconfirmedSaveError extends Error {
+  override readonly name = "UnconfirmedSaveError";
+}
+
 /**
  * Saves only whether candidates see their criteria. The request replaces the settings, so it reads
  * them first and sends the stored ones back, never an unsaved edit.
@@ -114,12 +119,18 @@ const readMatchSettings = (unit: string, job: string, init?: { signal?: AbortSig
 export async function saveCandidateVisibility(unit: string, job: string, visible: boolean) {
   assertOnline();
   const stored = await readMatchSettings(unit, job);
-  return saveMatchSettings(unit, job, {
-    weights: stored.weights,
-    recency_window_months: stored.recency_window_months,
-    seniority_level: stored.seniority_level,
-    candidate_explanation_visible: visible,
-  });
+  try {
+    return await saveMatchSettings(unit, job, {
+      weights: stored.weights,
+      recency_window_months: stored.recency_window_months,
+      seniority_level: stored.seniority_level,
+      candidate_explanation_visible: visible,
+    });
+  } catch (error) {
+    // A `4xx` other than a timeout is a refusal: nothing was stored.
+    if (isApiError(error) && error.status >= 400 && error.status < 500 && error.status !== 408) throw error;
+    throw new UnconfirmedSaveError("The visibility save has no known outcome", { cause: error });
+  }
 }
 
 export function matchSettingsQuery(unit: string, job: string) {

@@ -1,6 +1,6 @@
 // The matches page and match settings, against the typed fixtures.
 
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, type Request, test } from "@playwright/test";
 
 import type { components } from "../src/lib/api-types.gen";
 import type { AppOptions } from "./support/app-test";
@@ -432,14 +432,18 @@ scenario(
   },
 );
 
-for (const failure of ["offline", "refused"] as const) {
+for (const failure of ["offline", "refused", "unread", "aborted", "failed"] as const) {
   scenario(`keeps the stored visibility when the save is ${failure}`, async ({ page, context, appLocale }) => {
     await openMatches(page, appLocale);
     await page.route(
       ({ pathname }) => pathname.endsWith(`/jobs/${ids.job}/match-settings`),
       (route) => {
-        if (failure === "offline") return route.abort();
-        return route.request().method() === "PUT" ? route.fulfill({ status: 500, json: {} }) : route.fallback();
+        const put = route.request().method() === "PUT";
+        // The read before the write fails: nothing was sent.
+        if (failure === "offline" || (failure === "unread" && !put)) return route.abort();
+        if (!put) return route.fallback();
+        if (failure === "aborted") return route.abort();
+        return route.fulfill({ status: failure === "refused" ? 422 : 500, json: {} });
       },
     );
     const toggle = page.getByTestId("match-candidate-visibility");
@@ -447,9 +451,47 @@ for (const failure of ["offline", "refused"] as const) {
     if (failure === "offline") await context.setOffline(true);
     await page.getByTestId("match-candidate-visibility-confirm").click();
     await expect(page.getByTestId("match-candidate-visibility-error")).toHaveText(
-      translate(appLocale, failure === "offline" ? "errors.notSent" : "jobs.matching.visibility.failed"),
+      translate(
+        appLocale,
+        failure === "offline"
+          ? "errors.notSent"
+          : failure === "aborted" || failure === "failed"
+            ? "jobs.matching.visibility.unconfirmed"
+            : "jobs.matching.visibility.failed",
+      ),
     );
     await expect(toggle).not.toBeChecked();
     await expect(toggle).toBeEnabled();
   });
 }
+
+scenario("keeps the saved visibility when an older read answers late", async ({ page, appLocale }) => {
+  await openMatches(page, appLocale);
+  let saved: Record<string, unknown> | undefined;
+  let held: { request: Request; answer: () => Promise<void> } | undefined;
+  let holding = true;
+  await page.route(
+    ({ pathname }) => pathname.endsWith(`/jobs/${ids.job}/match-settings`),
+    async (route) => {
+      if (route.request().method() === "PUT") {
+        saved = route.request().postDataJSON() as Record<string, unknown>;
+        return route.fulfill({ json: saved });
+      }
+      if (!holding) return route.fallback();
+      holding = false;
+      // The page may have cancelled this read by the time it is answered.
+      held = { request: route.request(), answer: () => route.fallback().catch(() => undefined) };
+    },
+  );
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  await expect.poll(() => held).toBeDefined();
+  const cancelled = page.waitForEvent("requestfailed", (request) => request === held?.request);
+  const toggle = page.getByTestId("match-candidate-visibility");
+  await toggle.click();
+  await page.getByTestId("match-candidate-visibility-confirm").click();
+  await expect.poll(() => saved).toBeDefined();
+  // The save cancels the older read, so its answer is never applied.
+  await cancelled;
+  await held?.answer();
+  await expect(toggle).toBeChecked();
+});

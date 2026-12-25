@@ -21,8 +21,9 @@ import {
   matchSettingsKey,
   matchSettingsScope,
   saveCandidateVisibility,
+  UnconfirmedSaveError,
 } from "@/lib/match-ranking";
-import { isNotSent } from "@/lib/not-sent";
+import { isNotSent, onlineWrites } from "@/lib/not-sent";
 
 /** Whether candidates see the criteria of their evaluation (spec §7.10), saved on its own. */
 export function CandidateVisibilitySetting({
@@ -41,11 +42,17 @@ export function CandidateVisibilitySetting({
   const client = useQueryClient();
   const [confirming, setConfirming] = useState(false);
   const toggle = useRef<HTMLButtonElement>(null);
+  // A save with no known outcome stays unknown, whatever a later offline attempt does.
+  const [write] = useState(() => onlineWrites((error) => error instanceof UnconfirmedSaveError));
   const save = useMutation({
     networkMode: "always",
     scope: matchSettingsScope(job),
-    mutationFn: (next: boolean) => saveCandidateVisibility(unit, job, next),
-    onSuccess: (saved) => client.setQueryData<JobMatchSettings>(matchSettingsKey(unit, job), saved),
+    mutationFn: (next: boolean) => write(() => saveCandidateVisibility(unit, job, next)),
+    onSuccess: async (saved) => {
+      // A read that started before the save must not put the switch back.
+      await client.cancelQueries({ queryKey: matchSettingsKey(unit, job) });
+      client.setQueryData<JobMatchSettings>(matchSettingsKey(unit, job), saved);
+    },
     // A save that failed on the way back may still be stored.
     onError: () => void client.invalidateQueries({ queryKey: matchSettingsKey(unit, job) }),
   });
@@ -83,7 +90,13 @@ export function CandidateVisibilitySetting({
       ) : null}
       {save.isError ? (
         <p role="alert" className="text-destructive text-sm" data-testid="match-candidate-visibility-error">
-          {t(isNotSent(save.error) ? "errors.notSent" : "jobs.matching.visibility.failed")}
+          {t(
+            isNotSent(save.error)
+              ? "errors.notSent"
+              : save.error instanceof UnconfirmedSaveError
+                ? "jobs.matching.visibility.unconfirmed"
+                : "jobs.matching.visibility.failed",
+          )}
         </p>
       ) : null}
       <AlertDialog open={confirming} onOpenChange={setConfirming}>

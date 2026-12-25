@@ -1208,7 +1208,8 @@
         "cancel": "Cancelar",
         "confirm": "Mostrar os critérios",
         "saving": "Salvando",
-        "failed": "Esta configuração não foi salva."
+        "failed": "Esta configuração não foi salva.",
+        "unconfirmed": "Não foi possível confirmar se esta configuração foi salva. Recarregue a página para verificar."
       }
     }
   },
