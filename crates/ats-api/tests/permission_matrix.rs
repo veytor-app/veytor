@@ -1718,21 +1718,22 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
             "{verb} {uri} as {:?} with {:?} (unit archived: {archived}): {} {}",
             user.role, user.memberships, response.status, diagnostic
         );
-        // A membership in an archived unit gives no organization permission of its own.
+        // A membership in an archived unit counts neither for an organization permission of its
+        // own nor for "a permission in some unit".
+        let active: Vec<BusinessUnitRole> = user
+            .memberships
+            .iter()
+            .filter(|(id, _)| {
+                if **id == unit.id {
+                    !archived
+                } else {
+                    tenant.units.iter().any(|u| u.id == **id && !u.archived)
+                }
+            })
+            .map(|(_, role)| *role)
+            .collect();
         let holds = |permission| {
             if permission == OrgPermission::McpKeysManageOwn {
-                let active: Vec<BusinessUnitRole> = user
-                    .memberships
-                    .iter()
-                    .filter(|(id, _)| {
-                        if **id == unit.id {
-                            !archived
-                        } else {
-                            tenant.units.iter().any(|u| u.id == **id && !u.archived)
-                        }
-                    })
-                    .map(|(_, role)| *role)
-                    .collect();
                 spec_matrix::user_holds(user.role, &active, permission)
             } else {
                 holds(permission)
@@ -1764,9 +1765,9 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
             }
             Requirement::AnyUnit(permission) => {
                 let allowed = spec_matrix::user_holds_in(user.role, None, permission)
-                    || user.memberships.iter().any(|(_, role)| {
-                        spec_matrix::user_holds_in(user.role, Some(*role), permission)
-                    });
+                    || active
+                        .iter()
+                        .any(|role| spec_matrix::user_holds_in(user.role, Some(*role), permission));
                 assert_eq!(response.status, if allowed { 200 } else { 403 }, "{what}");
             }
             Requirement::LiveBoard => {

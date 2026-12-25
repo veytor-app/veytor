@@ -410,10 +410,10 @@ pub(super) fn statement(selection: &Selection, cursor: Option<Cursor>, limit: i6
     let event_at = if selection.at_hire {
         sql.push_str(&format!(
             ", matched AS (
-    SELECT c.*, h.hired_at AS event_at
+    SELECT created_app.*, h.hired_at AS event_at
     FROM (
     {}
-    ) c
+    ) created_app
     JOIN (
         SELECT t.application_id, min(t.moved_at) AS hired_at FROM stages s
         CROSS JOIN LATERAL (
@@ -425,7 +425,7 @@ pub(super) fn statement(selection: &Selection, cursor: Option<Cursor>, limit: i6
         ) t
         WHERE {HIRED}
         GROUP BY t.application_id
-    ) h ON h.application_id = c.application_id
+    ) h ON h.application_id = created_app.application_id
 )",
             created("")
         ));

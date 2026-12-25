@@ -1897,7 +1897,7 @@ fn no_interleaving_sends_an_offer_its_approvers_did_not_approve() {
                 // Free the opening for the next case.
                 testing::system_execute(
                     &world.app.pool,
-                    "UPDATE job_openings SET status = 'open' WHERE status = 'filled'",
+                    "UPDATE job_openings SET status = 'open', filled_at = NULL WHERE status = 'filled'",
                 )
                 .await;
                 world
