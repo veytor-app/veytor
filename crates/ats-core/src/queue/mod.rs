@@ -20,9 +20,11 @@ pub use protected::{
     OrdinaryQueue, PROTECTED_QUEUE_SQL, ProtectedQueueRuntime, QUEUE_AUTHORITY_SQL, QueueLease,
 };
 pub use resumes::{
-    EVALUATE_FIT_QUEUE, Enqueued, EvaluateFitInput, Liveness, PARSE_RESUME_QUEUE,
-    PURGE_AI_DERIVED_QUEUE, ParseResumeInput, PurgeAiDerivedInput, RECOVER_RESUMES_QUEUE,
-    REEVALUATE_FIT_QUEUE, RecoverResumesInput, ReevaluateFitInput, ResumeQueue, purge_retry_policy,
+    EVALUATE_FIT_QUEUE, Enqueued, EnqueuedIfAbsent, EvaluateFitInput, Liveness, PARSE_RESUME_QUEUE,
+    PURGE_AI_DERIVED_QUEUE, ParseResumeInput, PurgeAiDerivedInput, RECOVER_RESCORE_QUEUE,
+    RECOVER_RESUMES_QUEUE, REEVALUATE_FIT_QUEUE, RESCORE_APPLICATION_QUEUE, RESCORE_JOB_QUEUE,
+    RESCORE_ORGANIZATION_QUEUE, RecoverResumesInput, ReevaluateFitInput, RescoreJobInput,
+    RescoreOrganizationInput, ResumeQueue, purge_retry_policy,
 };
 pub use stage_entry::{
     LegacyStageEntryRecovery, ProtectedStageEntryQueue, StageEntryProducer, StageEntryPurpose,

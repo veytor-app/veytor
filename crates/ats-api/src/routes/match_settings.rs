@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use ats_core::ai::EmbeddingSupport;
 use ats_core::auth::permissions::UnitPermission;
+use ats_core::calibration::rescore;
 use ats_core::db::DbError;
 use ats_core::extensions::pii::PiiField;
 use ats_core::fit::ranking::{
@@ -179,7 +180,7 @@ pub async fn update_match_settings(
         seniority_level: request.seniority_level.map(wire).transpose()?,
     };
     new.validate().map_err(refused)?;
-    let queue = fit::reevaluation_queue(&state, &scope, id).await?;
+    let queue = state.resume_queue().await?;
 
     let ctx = &scope.ctx;
     let caller = match ctx.session() {
@@ -221,8 +222,8 @@ pub async fn update_match_settings(
         .ok_or(ApiError::NotFound)?;
     let visible = request.candidate_explanation_visible.unwrap_or(was_visible);
     if old != new {
-        settings::save(&mut tx, unit, id, &new).await?;
-        fit::reevaluate(queue, &mut tx, unit, id).await?;
+        let version = settings::save(&mut tx, unit, id, &new).await?;
+        rescore::start_settings_run(queue, &mut tx, unit, id, version, checked.now).await?;
     }
     if visible != was_visible {
         settings::set_candidate_visible(&mut tx, unit, id, visible).await?;

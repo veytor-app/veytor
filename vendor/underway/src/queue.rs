@@ -566,6 +566,45 @@ impl<T: Task> Queue<T> {
         Ok(id)
     }
 
+    /// Enqueues the task under `concurrency_key` unless a pending or running task of this queue
+    /// holds that key. Returns whether a task was written.
+    pub async fn enqueue_if_absent<'a, E>(
+        &self,
+        executor: E,
+        task: &T,
+        input: &T::Input,
+        concurrency_key: &str,
+    ) -> Result<bool>
+    where
+        E: PgExecutor<'a>,
+    {
+        let written = sqlx::query(
+            r#"
+            insert into underway.task (
+              id, task_queue_name, input, timeout, heartbeat, ttl, delay, retry_policy,
+              concurrency_key, priority
+            ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+            on conflict (task_queue_name, concurrency_key)
+              where concurrency_key is not null and state in ('pending', 'in_progress')
+              do nothing
+            "#,
+        )
+        .bind(TaskId::new())
+        .bind(&self.name)
+        .bind(serde_json::to_value(input)?)
+        .bind(StdDuration::try_from(task.timeout())?)
+        .bind(StdDuration::try_from(task.heartbeat())?)
+        .bind(StdDuration::try_from(task.ttl())?)
+        .bind(StdDuration::try_from(task.delay())?)
+        .bind(task.retry_policy())
+        .bind(concurrency_key)
+        .bind(task.priority())
+        .execute(executor)
+        .await?
+        .rows_affected();
+        Ok(written == 1)
+    }
+
     /// Enqueues tasks in chunks (max 5000 per batch) within a single
     /// transaction.
     ///

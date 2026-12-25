@@ -59,6 +59,7 @@ const candidateSchema = z.object({
     }),
   linkedin_url: z.string().trim(),
   tax_id: z.string().trim(),
+  postal_code: z.string().trim(),
   remove_tax_id: z.boolean(),
   locale: z.enum(CANDIDATE_LOCALES),
 });
@@ -114,6 +115,7 @@ function CandidateForm({
     linkedin_url: candidate?.linkedin_url ?? "",
     tax_id: "",
     remove_tax_id: false,
+    postal_code: candidate?.postal_code ?? "",
     locale: candidate?.locale ?? CANDIDATE_LOCALES.find((locale) => locale === i18n.language) ?? "en-US",
   }));
   const form = useForm<CandidateValues>({ resolver: zodResolver(candidateSchema), defaultValues: defaults });
@@ -140,6 +142,7 @@ function CandidateForm({
             ...(phoneCountry ? { phone_country_code: phoneCountry } : {}),
             ...(values.linkedin_url ? { linkedin_url: values.linkedin_url } : {}),
             ...(taxId ? { tax_id: taxId } : {}),
+            ...(values.postal_code ? { postal_code: values.postal_code } : {}),
             locale: values.locale,
           });
         }
@@ -150,6 +153,7 @@ function CandidateForm({
           ...(phoneCountry ? { phone_country_code: phoneCountry } : {}),
           ...(values.linkedin_url !== defaults.linkedin_url ? { linkedin_url: values.linkedin_url || null } : {}),
           ...(taxId || values.remove_tax_id ? { tax_id: taxId } : {}),
+          ...(values.postal_code !== defaults.postal_code ? { postal_code: values.postal_code || null } : {}),
           ...(values.locale !== defaults.locale ? { locale: values.locale } : {}),
         };
         if (Object.keys(changes).length) await updateCandidate(queryClient, candidate, changes);
@@ -322,6 +326,21 @@ function CandidateForm({
             </label>
           ) : null}
         </fieldset>
+        <FieldShell
+          testId="candidate-postal-code"
+          label={t("candidates.create.fields.postalCode")}
+          error={errorText("postal_code")}
+        >
+          {(control) => (
+            <Input
+              {...control}
+              className="font-mono"
+              data-testid="field-candidate-postal-code"
+              autoComplete="off"
+              {...form.register("postal_code")}
+            />
+          )}
+        </FieldShell>
         <FieldShell
           testId="candidate-locale"
           label={t("candidates.create.fields.locale")}

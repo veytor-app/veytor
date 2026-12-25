@@ -85,6 +85,14 @@ async fn a_relayed_message_waits_for_review_and_a_retry_changes_nothing() {
     assert_eq!(documents[0]["review_status"], "pending_review");
     assert_eq!(documents[0]["sender_authentication"]["dmarc"], "pass");
     assert_eq!(documents[0]["posted_by"]["kind"], "api_key");
+    // The message for no job asked for none.
+    let asked: Vec<&Value> = documents.iter().map(|d| &d["requested_job"]).collect();
+    assert_eq!(asked.iter().filter(|job| job.is_null()).count(), 1);
+    assert!(
+        asked
+            .iter()
+            .any(|job| job["id"] == f.job.as_str() && job["title"].is_string())
+    );
 
     // Another message under the same ID is not taken for the retry.
     let other = message(&pass("example.com"), "ana@example.com", "1@x", "other file");
@@ -225,6 +233,17 @@ async fn accept_creates_the_application_and_reject_creates_nothing() {
     let document = ok(&response);
     assert_eq!(document["review_status"], "accepted");
     assert!(document["application_id"].is_string(), "{document}");
+    assert_eq!(document["requested_job"]["id"], f.job.as_str());
+    // No submission, so the source and the resume in effect are the only record of the message.
+    let uri = format!(
+        "{}/applications/{}",
+        f.unit_path(),
+        document["application_id"].as_str().unwrap()
+    );
+    let application = ok(&call(&f.router, "GET", &uri, &f.owner, None).await);
+    assert_eq!(application["source"], "email");
+    assert_eq!(application["intake"], Value::Null);
+    assert_eq!(application["resume_document_id"], document["id"]);
     assert_eq!(f.count("applications").await, 1);
     assert_eq!(f.count("resume_parses").await, 1);
     let sourced = f
