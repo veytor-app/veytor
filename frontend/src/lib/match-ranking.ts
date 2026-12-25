@@ -10,6 +10,7 @@ import type { components } from "./api-types.gen";
 import { backgroundHeaders, backgroundRefetch, liveReads } from "./background-reads";
 import { normalizeWeights, WEIGHT_TOTAL } from "./jobs/weights";
 import { WEIGHT_KEYS } from "./matching-fit";
+import { assertOnline } from "./not-sent";
 import { pipelineKey } from "./pipeline/api";
 import { shouldRetryQuery } from "./query-client";
 
@@ -111,6 +112,7 @@ const readMatchSettings = (unit: string, job: string, init?: { signal?: AbortSig
  * them first and sends the stored ones back, never an unsaved edit.
  */
 export async function saveCandidateVisibility(unit: string, job: string, visible: boolean) {
+  assertOnline();
   const stored = await readMatchSettings(unit, job);
   return saveMatchSettings(unit, job, {
     weights: stored.weights,
@@ -129,16 +131,10 @@ export function matchSettingsQuery(unit: string, job: string) {
   });
 }
 
-// TODO: take the generated request type once the API description lists this member.
-export type MatchSettingsUpdate = MatchSettings & {
-  /** Left out, the stored value stays. */
-  candidate_explanation_visible?: boolean;
-};
-
 /** One scope per job, so that the saves of its settings run one after the other. */
 export const matchSettingsScope = (job: string) => ({ id: `match-settings-${job}` });
 
-export function saveMatchSettings(unit: string, job: string, body: MatchSettingsUpdate) {
+export function saveMatchSettings(unit: string, job: string, body: MatchSettings) {
   return apiClient.PUT("/v1/business-units/{business_unit_id}/jobs/{job_id}/match-settings", {
     params: { path: jobPath(unit, job) },
     body,
