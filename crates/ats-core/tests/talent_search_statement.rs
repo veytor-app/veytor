@@ -375,7 +375,7 @@ async fn a_tied_score_and_best_rank_page_by_candidate() {
             ..Profile::default()
         })
         .await;
-    let mut expected = vec![near, worded];
+    let mut expected = [near, worded];
     expected.sort_by_key(|id| id.as_uuid());
 
     let seen = paged(&w, fused(&w)).await;
