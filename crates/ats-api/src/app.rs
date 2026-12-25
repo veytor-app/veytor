@@ -655,6 +655,7 @@ impl AppState {
             link_key: self.offer_link_key.clone(),
             digest_keys: self.digest_keys.clone(),
             lock_timeout: self.lock_timeout,
+            monotonic: Arc::new(std::time::Instant::now),
         })
     }
 
@@ -1181,13 +1182,17 @@ impl PreparedApi {
         shutdown: impl Future<Output = ()> + Send + 'static,
     ) -> Result<(), StartupError> {
         let resumes = match &self.state.llm_gateway {
-            Some(gateway) => Some(ResumeSettings {
-                gateway: gateway.clone(),
-                extractor: Arc::new(SandboxExtractor::of_server(
+            Some(gateway) => {
+                let sandbox = Arc::new(SandboxExtractor::of_server(
                     std::env::current_exe().map_err(StartupError::Executable)?,
-                )),
-                lock_timeout: self.state.lock_timeout,
-            }),
+                ));
+                Some(ResumeSettings {
+                    gateway: gateway.clone(),
+                    extractor: sandbox.clone(),
+                    images: sandbox,
+                    lock_timeout: self.state.lock_timeout,
+                })
+            }
             None => None,
         };
         let settings = WorkerSettings {
@@ -1203,6 +1208,7 @@ impl PreparedApi {
             screening: self.state.screening_settings(),
             confirmation_mail: self.state.confirmation_mail(),
             offer_mail: self.state.offer_mail_settings(),
+            restart: ats_workers::RestartPolicy::default(),
             webhooks: Some(WebhookWorkerSettings {
                 keys: self.state.secrets.clone(),
                 settings: self.state.webhooks.clone(),
@@ -1302,12 +1308,14 @@ async fn served_fake_discards_prompts_and_embeddings() {
         model: "fake-model".into(),
         api_key: Default::default(),
         embedding_model: None,
+        account_generation: None,
     };
     let request = ProviderRequest {
         purpose: architect::PURPOSE,
         model: config.model.clone(),
         instructions: "fixture".into(),
         content: "brief-canary".into(),
+        image: None,
         schema: serde_json::json!({"type":"object"}),
         max_output_tokens: 500,
     };

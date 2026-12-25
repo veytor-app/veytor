@@ -97,6 +97,7 @@ fn every_job(fixture: &Fixture, files: &std::path::Path) -> WorkerSettings {
         link_key: OfferLinkKey::parse(testing::TEST_OFFER_LINK_KEY).expect("offer link key"),
         digest_keys: keys,
         lock_timeout,
+        monotonic: Arc::new(std::time::Instant::now),
     });
     settings.webhooks = Some(WebhookWorkerSettings {
         keys: None,
@@ -109,6 +110,7 @@ fn every_job(fixture: &Fixture, files: &std::path::Path) -> WorkerSettings {
     settings.resumes = Some(ResumeSettings {
         gateway: fake_gateway(Arc::new(FakeProvider::new()), clock).with_authorization_pool(pool),
         extractor: Arc::new(SandboxExtractor::of_server("unused")),
+        images: Arc::new(SandboxExtractor::of_server("unused")),
         lock_timeout,
     });
     settings

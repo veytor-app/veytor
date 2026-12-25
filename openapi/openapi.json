@@ -144,7 +144,7 @@
             "type": "integer"
           },
           "chain_version": {
-            "description": "The canonical encoding version (`1` = `talvoro.ai-audit.v1`).",
+            "description": "The canonical encoding version (`1` = `talvoro.ai-audit.v1`, `2` = `talvoro.ai-audit.v2`).",
             "format": "int32",
             "type": "integer"
           },
@@ -211,9 +211,12 @@
             "type": "string"
           },
           "usage_record_id": {
-            "description": "The LLM gateway usage record of the call.",
+            "description": "The LLM gateway usage record of the call. Null on a score computed from stored embeddings.",
             "format": "uuid",
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "weights": {
             "$ref": "#/components/schemas/WeightsBody"
@@ -2003,6 +2006,13 @@
             },
             "type": "array"
           },
+          "application_fit_evaluations": {
+            "description": "The match scores of the candidate's applications.",
+            "items": {
+              "$ref": "#/components/schemas/ExportFitEvaluation"
+            },
+            "type": "array"
+          },
           "application_submissions": {
             "items": {
               "$ref": "#/components/schemas/ExportSubmission"
@@ -2108,6 +2118,7 @@
           "offers_status",
           "screenings",
           "resume_parses",
+          "application_fit_evaluations",
           "application_submissions",
           "status",
           "omitted"
@@ -3268,8 +3279,12 @@
             "type": "string"
           },
           "usage_record_id": {
+            "description": "Null on a score computed from stored embeddings.",
             "format": "uuid",
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "weights": {
             "items": {
@@ -4593,7 +4608,16 @@
       },
       "CriterionWeight": {
         "properties": {
+          "criterion_id": {
+            "description": "The criterion's ID on an entry that records it by ID; null on one that recorded only a\nname.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "name": {
+            "description": "The job's name for the criterion. The ID once the evaluation was erased.",
             "type": "string"
           },
           "weight": {
@@ -5443,6 +5467,123 @@
         ],
         "type": "object"
       },
+      "ExportFitCriterion": {
+        "properties": {
+          "best_recent_skill": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "best_skill": {
+            "description": "Null when the profile has no skill.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "criterion_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "months_since_used": {
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "recency_factor": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "similarity": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "criterion_id",
+          "name",
+          "similarity",
+          "best_skill",
+          "best_recent_skill",
+          "months_since_used",
+          "recency_factor"
+        ],
+        "type": "object"
+      },
+      "ExportFitEvaluation": {
+        "description": "The stored match score of one application. Similarities and factors are per mille.",
+        "properties": {
+          "application_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "criteria": {
+            "items": {
+              "$ref": "#/components/schemas/ExportFitCriterion"
+            },
+            "type": "array"
+          },
+          "evaluated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "job_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "overall_skill_sim": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "recent_skill_sim": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "score_100": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "seniority_fit": {
+            "description": "Null when the job has no seniority level.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "tier": {
+            "$ref": "#/components/schemas/FitTierName"
+          }
+        },
+        "required": [
+          "application_id",
+          "job_id",
+          "score_100",
+          "tier",
+          "overall_skill_sim",
+          "recent_skill_sim",
+          "seniority_fit",
+          "criteria",
+          "evaluated_at"
+        ],
+        "type": "object"
+      },
       "ExportMetadata": {
         "properties": {
           "format_version": {
@@ -5543,7 +5684,7 @@
             "type": "string"
           },
           "section": {
-            "description": "`application_submissions`, `resume_parses` or `ai_audit_entries`.",
+            "description": "`application_submissions`, `resume_parses`, `application_fit_evaluations` or\n`ai_audit_entries`.",
             "type": "string"
           }
         },
@@ -10014,6 +10155,10 @@
             "format": "date-time",
             "type": "string"
           },
+          "fit": {
+            "$ref": "#/components/schemas/FitSummary",
+            "description": "The match score. A score never reorders the board."
+          },
           "id": {
             "format": "uuid",
             "type": "string"
@@ -10051,6 +10196,7 @@
           "stage_entered_at",
           "created_at",
           "scorecards",
+          "fit",
           "unconfirmed",
           "confirmed_after_move",
           "authenticity_warning"
@@ -14397,17 +14543,19 @@
       },
       "StaffExportRequest": {
         "additionalProperties": false,
-        "description": "Names the open export request this export completes.",
+        "description": "Names the open export request this export completes, and the share whose holder staff\nidentified.",
         "properties": {
           "privacy_request_id": {
             "description": "A request of this candidate that is `open`: staff recorded it, or an identity check\nreleased it. Without it, the export is stored as a new completed request.",
             "format": "uuid",
             "type": "string"
+          },
+          "share_grant_id": {
+            "description": "A share grant of this candidate, issued under the contact they have now. The export then\nlists the answers and signature evidence given through that share; without it, none that\nwas given through any share.",
+            "format": "uuid",
+            "type": "string"
           }
         },
-        "required": [
-          "privacy_request_id"
-        ],
         "type": "object"
       },
       "StageEntryAutomation": {
@@ -16322,7 +16470,16 @@
       "WeightedCriterionBody": {
         "description": "One criterion of an evaluation and its relative weight.",
         "properties": {
+          "criterion_id": {
+            "description": "The criterion's ID on an entry that records it by ID; null on one that recorded only a\nname.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "name": {
+            "description": "The job's name for the criterion. The ID once the evaluation was erased.",
             "type": "string"
           },
           "weight": {
@@ -18049,7 +18206,7 @@
     },
     "/v1/business-units/{business_unit_id}/applications/{application_id}/fit": {
       "get": {
-        "description": "Resume matching contract preview. Requires applications.read.",
+        "description": "The fit of one application. Requires applications.read.",
         "operationId": "getApplicationFit",
         "parameters": [
           {
@@ -18121,17 +18278,26 @@
               }
             },
             "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Retryable: service unavailable."
           }
         },
         "tags": [
           "pipeline"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/applications/{application_id}/fit/evaluate": {
       "post": {
-        "description": "Resume matching contract preview. Requires applications.manage.",
+        "description": "Ask for an application to be scored. Requires applications.manage.",
         "operationId": "evaluateApplicationFit",
         "parameters": [
           {
@@ -18220,8 +18386,7 @@
         },
         "tags": [
           "pipeline"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/applications/{application_id}/move-stage": {
@@ -20780,7 +20945,7 @@
               }
             }
           },
-          "description": "Optional: the open request this export completes."
+          "description": "Optional: the open request this export completes, and a share grant."
         },
         "responses": {
           "200": {
@@ -20850,6 +21015,16 @@
               }
             },
             "description": "The candidate's personal data has been erased."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed: `share_grant_id` is not a share of this candidate under their current contact. Nothing was written."
           },
           "500": {
             "content": {
@@ -31776,7 +31951,7 @@
     },
     "/v1/offers/current/accept": {
       "post": {
-        "description": "Candidate offer page contract preview. Public, with the link's token. Requires Origin. An identical retry of an accepted offer answers 200.",
+        "description": "Accepts the offer of the link's token. Public. Requires Origin. An identical retry of an accepted offer answers 200.",
         "operationId": "acceptCurrentOffer",
         "parameters": [
           {
@@ -31820,7 +31995,15 @@
                 }
               }
             },
-            "description": "Accepted."
+            "description": "Accepted.",
+            "headers": {
+              "Cache-Control": {
+                "description": "no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "400": {
             "content": {
@@ -31901,15 +32084,17 @@
             "description": "Retryable: service unavailable."
           }
         },
+        "security": [
+          {}
+        ],
         "tags": [
           "offers"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/offers/current/decline": {
       "post": {
-        "description": "Candidate offer page contract preview. Public, with the link's token. Requires Origin.",
+        "description": "Declines the offer of the link's token. Public. Requires Origin.",
         "operationId": "declineCurrentOffer",
         "parameters": [
           {
@@ -31953,7 +32138,15 @@
                 }
               }
             },
-            "description": "Declined."
+            "description": "Declined.",
+            "headers": {
+              "Cache-Control": {
+                "description": "no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "400": {
             "content": {
@@ -32034,10 +32227,12 @@
             "description": "Retryable: service unavailable."
           }
         },
+        "security": [
+          {}
+        ],
         "tags": [
           "offers"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/offers/current/proof": {

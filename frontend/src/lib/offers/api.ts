@@ -1,6 +1,6 @@
 import { infiniteQueryOptions, type QueryClient, queryOptions } from "@tanstack/react-query";
 
-import { apiClient } from "@/lib/api-client";
+import { apiClient, isApiError } from "@/lib/api-client";
 import type { components } from "@/lib/api-types.gen";
 
 type Schema = components["schemas"];
@@ -31,11 +31,20 @@ export const OFFERS_QUERY_KEY = ["offers"] as const;
 export function applicationOffersQuery(unit: string, application: string) {
   return queryOptions({
     queryKey: [...OFFERS_QUERY_KEY, unit, "application", application],
-    queryFn: ({ signal }) =>
-      apiClient.GET("/v1/business-units/{business_unit_id}/applications/{application_id}/offers", {
-        params: { path: { business_unit_id: unit, application_id: application } },
-        signal,
-      }),
+    queryFn: async ({ signal, client, queryKey }) => {
+      try {
+        return await apiClient.GET("/v1/business-units/{business_unit_id}/applications/{application_id}/offers", {
+          params: { path: { business_unit_id: unit, application_id: application } },
+          signal,
+        });
+      } catch (error) {
+        // A refusal drops what was read before, so that a later failure cannot put it back on screen.
+        if (isApiError(error) && [401, 403, 404].includes(error.status)) {
+          client.getQueryCache().find({ queryKey, exact: true })?.setState({ data: undefined });
+        }
+        throw error;
+      }
+    },
   });
 }
 

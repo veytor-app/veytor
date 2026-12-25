@@ -3,10 +3,15 @@
 
 mod common;
 
-use std::sync::Arc;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
+use ats_core::ai::ManualClock;
 use ats_core::auth::OrgRole;
 use ats_core::auth::permissions::{ApiKeyGrant, BusinessUnitRole};
+use ats_core::db::DbError;
 use ats_core::email::{
     BoxFuture, EmailError, EmailSender, Mailbox, OutboundEmail, RecordingEmailSender, SentEmail,
     SmtpSender,
@@ -18,15 +23,17 @@ use ats_core::ids::{
 use ats_core::jobs::workflow;
 use ats_core::offers::delivery::{self, Outcome, Settings};
 use ats_core::offers::links::{OfferLink, OfferLinkKey};
+use ats_core::offers::recovery;
 use ats_core::offers::{self, Context, OfferError};
 use ats_core::pipeline::applications::{ApplicationError, Move, MoveItem, move_stage};
-use ats_core::queue::OfferEmailInput;
+use ats_core::queue::{OfferEmailInput, OfferEmailQueue};
 use ats_core::repo::candidates::CreatedBy;
 use ats_core::tenancy::TenantTx;
 use ats_core::testing;
 use ats_core::testing::mailpit::Mailpit;
 use ats_workers::offers::OfferEmailProducer;
 use ats_workers::stage_entry::{StageEntryJob, StageEntrySettings};
+use jiff::SignedDuration;
 use proptest::prelude::*;
 use proptest::test_runner::{Config, TestRunner};
 use serde_json::{Value, json};
@@ -1008,6 +1015,61 @@ async fn an_approver_loses_a_unit_with_its_membership_or_its_permission() {
     );
 }
 
+/// ADR 0003 §1: a list across units leaves an archived unit out unless the caller manages units.
+#[tokio::test]
+async fn an_archived_units_offers_leave_the_approvals_of_a_member() {
+    let mut world = World::new().await;
+    let first_unit = world.unit;
+    let other_unit = testing::create_business_unit(&world.app.pool, world.org, "Other").await;
+    testing::system_execute(
+        &world.app.pool,
+        &format!("UPDATE business_units SET country_code = 'US' WHERE id = '{other_unit}'"),
+    )
+    .await;
+    for (user, role) in [
+        (world.manager.id, BusinessUnitRole::HiringManager),
+        (world.recruiter.id, BusinessUnitRole::Recruiter),
+    ] {
+        testing::insert_membership(&world.app.pool, world.org, user, other_unit, role).await;
+    }
+    let approvers = [world.manager.id, world.owner.id];
+    let applied = world.apply().await;
+    let first = world.pending(&applied, 0, &approvers).await;
+    world.unit = other_unit;
+    world.job = world.open_job(1).await;
+    let applied = world.apply().await;
+    let second = world.pending(&applied, 0, &approvers).await;
+    world.unit = first_unit;
+
+    let listed = async |token: &str| {
+        let response = world
+            .call(token, "GET", "/v1/me/offer-approvals", None)
+            .await;
+        let mut ids: Vec<String> = assert_status(&response, 200)["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .map(|item| text(&item["id"]))
+            .collect();
+        ids.sort();
+        ids
+    };
+    let mut both = vec![text(&first["id"]), text(&second["id"])];
+    both.sort();
+    let unit = format!("/v1/business-units/{other_unit}");
+    let (member, owner) = (&world.manager.token, &world.owner.token);
+    assert_eq!(listed(member).await, both);
+
+    let archive = format!("{unit}/archive");
+    assert_status(&world.call(owner, "POST", &archive, None).await, 200);
+    assert_eq!(listed(member).await, [text(&first["id"])]);
+    assert_eq!(listed(owner).await, both);
+
+    let unarchive = format!("{unit}/unarchive");
+    assert_status(&world.call(owner, "POST", &unarchive, None).await, 200);
+    assert_eq!(listed(member).await, both);
+}
+
 /// Spec §7.5: the letter names the unit as public job pages do, never by its internal name.
 #[tokio::test]
 async fn the_letter_shows_the_public_name_of_the_unit() {
@@ -1327,6 +1389,7 @@ impl Race {
             moved_by: CreatedBy::User(world.owner.id),
             trace_id: None,
             at: common::start_time(),
+            candidate_message_provenance: None,
         };
         match move_stage(tx, world.unit, movement, &queue).await {
             Ok(_) => true,
@@ -1743,6 +1806,9 @@ enum Step {
     Reopen,
     Withdraw,
     Send,
+    /// Through the emailed link.
+    Accept,
+    Decline,
 }
 
 fn step() -> impl Strategy<Value = Step> {
@@ -1755,6 +1821,8 @@ fn step() -> impl Strategy<Value = Step> {
         1 => Just(Step::Reopen),
         1 => Just(Step::Withdraw),
         3 => Just(Step::Send),
+        2 => Just(Step::Accept),
+        1 => Just(Step::Decline),
     ]
 }
 
@@ -1835,6 +1903,27 @@ fn no_interleaving_sends_an_offer_its_approvers_did_not_approve() {
                         Step::Withdraw => {
                             world.op(recruiter, &offer, "withdraw", None).await;
                         }
+                        Step::Accept | Step::Decline => {
+                            let version = world.column(&offer, "link_version").await.unwrap();
+                            let link = link_of(&offer, version.parse().unwrap());
+                            let token = link.token(&OfferLinkKey::new(LINK_KEY));
+                            let read = world.read_offer(&token).await;
+                            let response = if matches!(step, Step::Accept) {
+                                let state = read.json();
+                                world.answer(&token, "accept", &signature(&state)).await
+                            } else {
+                                world.answer(&token, "decline", &refusal()).await
+                            };
+                            // A retried accept also answers 200 and changes nothing.
+                            let retried =
+                                matches!(step, Step::Accept) && current["status"] == "accepted";
+                            prop_assert_eq!(
+                                response.status == 200,
+                                current["status"] == "sent_to_candidate" || retried,
+                                "{}",
+                                response.text
+                            );
+                        }
                         Step::Send => {
                             let sent = world
                                 .send(&offer, CreatedBy::User(world.recruiter.id))
@@ -1844,7 +1933,7 @@ fn no_interleaving_sends_an_offer_its_approvers_did_not_approve() {
                         }
                     }
                     let after = world.get(&offer).await;
-                    if ["approved", "sent_to_candidate"]
+                    if ["approved", "sent_to_candidate", "accepted", "declined"]
                         .contains(&after["status"].as_str().unwrap())
                     {
                         let approvers = after["approvers"].as_array().unwrap();
@@ -1868,6 +1957,11 @@ fn no_interleaving_sends_an_offer_its_approvers_did_not_approve() {
                     }
                 }
                 // Free the opening for the next case.
+                testing::system_execute(
+                    &world.app.pool,
+                    "UPDATE job_openings SET status = 'open' WHERE status = 'filled'",
+                )
+                .await;
                 world
                     .op(&world.recruiter.token, &offer, "withdraw", None)
                     .await;
@@ -1902,12 +1996,22 @@ impl Mail {
 
 impl World {
     async fn deliver_with(&self, sender: Arc<dyn EmailSender>, email: &str) -> Outcome {
+        self.deliver_on(sender, email, Arc::new(Instant::now)).await
+    }
+
+    async fn deliver_on(
+        &self,
+        sender: Arc<dyn EmailSender>,
+        email: &str,
+        monotonic: Arc<dyn Fn() -> Instant + Send + Sync>,
+    ) -> Outcome {
         let settings = Settings {
             sender,
             public_origin: common::ORIGIN.to_owned(),
             link_key: OfferLinkKey::new(LINK_KEY),
             digest_keys: testing::digest_keys(),
             lock_timeout: std::time::Duration::from_secs(5),
+            monotonic,
         };
         let input = OfferEmailInput {
             organization_id: self.org.as_uuid(),
@@ -2231,6 +2335,90 @@ async fn an_approval_request_skips_an_approver_who_lost_the_unit() {
     assert!(mail.sender.sent().is_empty());
 }
 
+/// The rows of the offer's approval requests, oldest first.
+async fn approval_requests(world: &World, offer: &Value) -> Vec<String> {
+    let id = text(&offer["id"]);
+    world
+        .scalar(&format!(
+            "SELECT string_agg(id::text, ',' ORDER BY created_at) FROM offer_emails
+             WHERE offer_id = '{id}' AND kind = 'approval_request'"
+        ))
+        .await
+        .expect("an approval request")
+        .split(',')
+        .map(str::to_owned)
+        .collect()
+}
+
+#[tokio::test]
+async fn an_approval_request_of_a_decided_or_recalled_offer_is_not_sent() {
+    let mail = Mail::new().await;
+    let world = &mail.world;
+    let applied = world.apply().await;
+
+    let decided = world.pending(&applied, 0, &[world.manager.id]).await;
+    let request = approval_requests(world, &decided).await.remove(0);
+    assert_status(&world.approve(&world.manager.token, &decided).await, 200);
+    assert_eq!(mail.deliver(&request).await, Outcome::Skipped);
+    assert_eq!(
+        world.email_state(&request).await,
+        "skipped:recipient_no_access"
+    );
+
+    let other = world.apply().await;
+    let recalled = world.pending(&other, 1, &[world.manager.id]).await;
+    let request = approval_requests(world, &recalled).await.remove(0);
+    let recruiter = &world.recruiter.token;
+    assert_status(&world.op(recruiter, &recalled, "recall", None).await, 200);
+    assert_eq!(mail.deliver(&request).await, Outcome::Skipped);
+    assert!(mail.sender.sent().is_empty());
+}
+
+#[tokio::test]
+async fn a_resubmitted_offer_asks_its_approver_once() {
+    let mail = Mail::new().await;
+    let world = &mail.world;
+    let applied = world.apply().await;
+    let pending = world.pending(&applied, 0, &[world.manager.id]).await;
+    let recruiter = &world.recruiter.token;
+    let recalled = assert_status(&world.op(recruiter, &pending, "recall", None).await, 200);
+    world.app.clock.advance(Duration::from_secs(1));
+    let resubmitted = world.submit(&recalled).await;
+
+    let requests = approval_requests(world, &resubmitted).await;
+    let [stale, current] = requests.as_slice() else {
+        panic!("{requests:?}");
+    };
+    assert_eq!(mail.deliver(stale).await, Outcome::Skipped);
+    assert_eq!(mail.deliver(current).await, Outcome::Sent);
+    assert_eq!(mail.sender.sent().len(), 1);
+}
+
+#[tokio::test]
+async fn a_delivery_that_outran_its_claim_sends_nothing() {
+    let mail = Mail::new().await;
+    let world = &mail.world;
+    let email = world.sent_email(0).await;
+    // The claim lasts 45 seconds and a send may take 15: 31 seconds after the claim is too late.
+    let start = Instant::now();
+    let reads = std::sync::atomic::AtomicU64::new(0);
+    let late = Arc::new(move || {
+        let read = reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        start + Duration::from_secs(31 * read.min(1))
+    });
+
+    let outcome = world.deliver_on(mail.sender.clone(), &email, late).await;
+
+    assert_eq!(outcome, Outcome::Retry);
+    assert!(mail.sender.sent().is_empty());
+    assert_eq!(world.email_state(&email).await, "sending");
+
+    world.leave_sending(&email, 1, "-1 second").await;
+    assert_eq!(mail.deliver(&email).await, Outcome::Sent);
+    assert_eq!(mail.sender.sent().len(), 1);
+    assert_eq!(world.email_state(&email).await, "sent");
+}
+
 #[tokio::test]
 async fn a_candidate_without_an_email_is_sent_to_and_told_nothing() {
     let world = World::new().await;
@@ -2446,19 +2634,37 @@ async fn both_kinds_of_offer_email_arrive_in_mailpit() {
     let smtp = Arc::new(SmtpSender::new(&mailpit.smtp_settings(), from).unwrap());
     let world = World::new().await;
     let applied = world.apply().await;
-    let approved = world.approved(&applied, 0).await;
+    let pending = world.pending(&applied, 0, &[world.manager.id]).await;
+    // An approval request is sent only while the offer waits for that decision.
+    let request = world.email(&pending, "approval_request").await;
+    assert_eq!(
+        world.deliver_with(smtp.clone(), &request).await,
+        Outcome::Sent
+    );
+    let approved = assert_status(&world.approve(&world.manager.token, &pending).await, 200);
     let recruiter = &world.recruiter.token;
     let sent = assert_status(&world.dispatch(recruiter, &approved, "send").await, 200);
+
+    let token = link_of(&sent, 1).token(&OfferLinkKey::new(LINK_KEY));
+    let state = world.state(&token).await;
+    assert_status(
+        &world.answer(&token, "accept", &signature(&state)).await,
+        200,
+    );
 
     for (kind, to) in [
         ("approval_request", "manager@example.com"),
         ("offer_sent", "c0@example.com"),
+        ("offer_accepted_receipt", "c0@example.com"),
+        ("offer_answered", ""),
     ] {
         let email = world.email(&sent, kind).await;
-        assert_eq!(
-            world.deliver_with(smtp.clone(), &email).await,
-            Outcome::Sent
-        );
+        if kind != "approval_request" {
+            assert_eq!(
+                world.deliver_with(smtp.clone(), &email).await,
+                Outcome::Sent
+            );
+        }
         let message_id = world
             .scalar(&format!(
                 "SELECT message_id FROM offer_emails WHERE id = '{email}'"
@@ -2468,7 +2674,10 @@ async fn both_kinds_of_offer_email_arrive_in_mailpit() {
         let message = mailpit
             .find_by_message_id(&message_id, std::time::Duration::from_secs(10))
             .await;
-        assert_eq!(message.to[0].address, to, "{kind}");
+        // The submitter or the approver, whichever row is newest.
+        if !to.is_empty() {
+            assert_eq!(message.to[0].address, to, "{kind}");
+        }
         assert!(
             message.text.contains("Backend Engineer"),
             "{}",
@@ -2828,6 +3037,64 @@ async fn a_read_that_waits_past_the_expiry_shows_no_content() {
     assert!(world.audit("offer.viewed").await.is_empty());
 }
 
+/// Spec §7.7: an accept reads the clock after its last lock, here the job's.
+#[tokio::test]
+async fn an_accept_that_waits_past_the_expiry_changes_nothing() {
+    let world = World::new().await;
+    let applied = world.apply().await;
+    let (offer, token, state) = world.open_offer(&applied, 0).await;
+    let before = testing::snapshot(&world.app.pool, "applications").await;
+    let mut blocker = world.app.pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+        .bind(world.org.as_uuid().to_string())
+        .execute(&mut *blocker)
+        .await
+        .unwrap();
+    let locked = sqlx::query(
+        "SELECT 1 FROM jobs WHERE id = (SELECT job_id FROM job_offers WHERE id = $1) FOR UPDATE",
+    )
+    .bind(link_of(&offer, 1).offer_id.as_uuid())
+    .execute(&mut *blocker)
+    .await
+    .unwrap();
+    assert_eq!(locked.rows_affected(), 1);
+    let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *blocker)
+        .await
+        .unwrap();
+
+    let release = async {
+        let waiting = "SELECT EXISTS (SELECT 1 FROM pg_stat_activity \
+                       WHERE $1 = ANY(pg_blocking_pids(pid)))";
+        while !sqlx::query_scalar::<_, bool>(waiting)
+            .bind(pid)
+            .fetch_one(&world.app.pool)
+            .await
+            .unwrap()
+        {
+            tokio::task::yield_now().await;
+        }
+        world
+            .app
+            .clock
+            .advance(std::time::Duration::from_secs(31 * 24 * 3600));
+        blocker.commit().await.unwrap();
+    };
+    let body = signature(&state);
+    let (response, ()) = tokio::join!(world.answer(&token, "accept", &body), release);
+
+    assert_problem(&response, 409, "offer-expired");
+    assert_eq!(
+        world.column(&offer, "status").await.unwrap(),
+        "sent_to_candidate"
+    );
+    assert_eq!(
+        testing::snapshot(&world.app.pool, "applications").await,
+        before
+    );
+    assert!(world.audit("offer.accepted").await.is_empty());
+}
+
 #[tokio::test]
 async fn reads_of_one_offer_stop_at_the_hourly_limit() {
     let world = World::new().await;
@@ -2878,6 +3145,22 @@ async fn a_forged_token_writes_no_counter() {
     let forged = link.token(&OfferLinkKey::new([7; 32]));
     let before = testing::snapshot(&world.app.pool, "password_reset_windows").await;
     assert_problem(&world.read_offer(&forged).await, 400, "invalid-token");
+    for (operation, body) in [
+        (
+            "accept",
+            json!({
+                "signature_name": "Ada Lovelace",
+                "letter_sha256": "00",
+                "disclosure_version": 1,
+                "disclosure_sha256": "00",
+                "agree_to_electronic_signature": true,
+            }),
+        ),
+        ("decline", refusal()),
+    ] {
+        let response = world.answer(&forged, operation, &body).await;
+        assert_problem(&response, 400, "invalid-token");
+    }
     let after = testing::snapshot(&world.app.pool, "password_reset_windows").await;
     assert_eq!(after, before);
 }
@@ -2969,4 +3252,1239 @@ async fn an_offer_resent_to_another_address_stays_with_the_first_one() {
             assert_eq!(body["offers_status"], status, "{body}");
         }
     }
+}
+
+// The candidate's answer (spec §7.7).
+
+/// The body that signs what `state` shows.
+fn signature(state: &Value) -> Value {
+    json!({
+        "signature_name": "  Ada Lovelace ",
+        "letter_sha256": state["letter"]["sha256"],
+        "disclosure_version": state["disclosure"]["version"],
+        "disclosure_sha256": state["disclosure"]["sha256"],
+        "agree_to_electronic_signature": true,
+    })
+}
+
+fn refusal() -> Value {
+    json!({ "reason": "compensation", "note": "note-canary" })
+}
+
+impl World {
+    async fn answer(&self, token: &str, operation: &str, body: &Value) -> TestResponse {
+        let uri = format!("/v1/offers/current/{operation}");
+        let mut request = common::session_request("POST", &uri, None, Some(body));
+        request.headers_mut().insert(
+            "authorization",
+            axum::http::HeaderValue::from_str(&format!("Offer {token}")).unwrap(),
+        );
+        request
+            .headers_mut()
+            .insert("user-agent", "agent-canary".parse().unwrap());
+        common::send(&self.app.router, request).await
+    }
+
+    async fn state(&self, token: &str) -> Value {
+        assert_status(&self.read_offer(token).await, 200)
+    }
+
+    /// A sent offer on `opening`, with its emailed link and what the page shows.
+    async fn open_offer(&self, applied: &Applied, opening: usize) -> (Value, String, Value) {
+        let offer = self.sent(applied, opening).await;
+        let token = link_of(&offer, 1).token(&OfferLinkKey::new(LINK_KEY));
+        let state = self.state(&token).await;
+        (offer, token, state)
+    }
+
+    /// Past the read window, no answer may tell that the offer was answered.
+    async fn assert_answers_refused_as_the_read(&self, token: &str, state: &Value) {
+        // The request's own path and trace aside, the body is the read's.
+        let refusal_of = |response: &TestResponse| {
+            let mut problem = assert_problem(response, 400, "invalid-token");
+            let fields = problem.as_object_mut().unwrap();
+            fields.remove("instance");
+            fields.remove("trace_id");
+            problem
+        };
+        let read = refusal_of(&self.read_offer(token).await);
+        let mut other = signature(state);
+        other["signature_name"] = json!("Someone Else");
+        for (operation, body) in [
+            ("accept", signature(state)),
+            ("accept", other),
+            ("decline", refusal()),
+        ] {
+            let response = self.answer(token, operation, &body).await;
+            assert_eq!(refusal_of(&response), read, "{operation}");
+        }
+    }
+
+    /// Everything an answer writes.
+    async fn answer_state(&self) -> Vec<String> {
+        let mut rows = self.dispatch_state().await;
+        for table in [
+            "applications",
+            "job_openings",
+            "jobs",
+            "stage_transitions",
+            "stage_automation_runs",
+        ] {
+            rows.extend(testing::snapshot(&self.app.pool, table).await);
+        }
+        // A read of the link may add its one view; an answer writes none.
+        rows.retain(|row| !row.contains("\"offer.viewed\""));
+        rows
+    }
+
+    /// Runs the erasures that waited for the unit's legal hold.
+    async fn sweep_after_the_hold(&self) {
+        self.app
+            .clock
+            .advance(std::time::Duration::from_secs(366 * 24 * 3600));
+        let erasure =
+            ats_core::privacy::erasure::Erasure::new(self.app.pool.clone(), testing::digest_keys());
+        let swept = ats_core::privacy::sweep::sweep_organization(
+            &erasure,
+            self.org,
+            ats_core::ai::Clock::now(self.app.clock.as_ref()),
+        )
+        .await
+        .expect("sweep");
+        assert!(swept.scheduled_erasures > 0);
+    }
+
+    async fn column(&self, offer: &Value, column: &str) -> Option<String> {
+        let id = text(&offer["id"]);
+        self.scalar(&format!(
+            "SELECT ({column})::text FROM job_offers WHERE id = '{id}'"
+        ))
+        .await
+    }
+
+    async fn opening_status(&self, offer: &Value) -> Option<String> {
+        let id = text(&offer["job_opening_id"]);
+        self.scalar(&format!(
+            "SELECT status FROM job_openings WHERE id = '{id}'"
+        ))
+        .await
+    }
+
+    async fn email_rows(&self, offer: &Value, kind: &str) -> Vec<String> {
+        let id = text(&offer["id"]);
+        let rows = self
+            .scalar(&format!(
+                "SELECT string_agg(status || ':' || COALESCE(skip_reason, ''), ',')
+                 FROM offer_emails WHERE offer_id = '{id}' AND kind = '{kind}'"
+            ))
+            .await;
+        rows.map(|rows| rows.split(',').map(str::to_owned).collect())
+            .unwrap_or_default()
+    }
+}
+
+#[tokio::test]
+async fn an_accept_signs_fills_hires_and_tells_everyone_once() {
+    let mail = Mail::new().await;
+    let world = &mail.world;
+    let applied = world.apply().await;
+    let (offer, token, state) = world.open_offer(&applied, 0).await;
+    let before = world.application(&applied).await;
+
+    let response = world.answer(&token, "accept", &signature(&state)).await;
+    let accepted = assert_status(&response, 200);
+    assert_eq!(response.headers["cache-control"], "no-store");
+    assert_eq!(accepted["status"], "accepted");
+    assert_eq!(accepted["answer"]["status"], "accepted");
+    assert_eq!(accepted["answer"]["signature_name"], "Ada Lovelace");
+    assert_eq!(accepted["terms"], state["terms"]);
+    assert_eq!(accepted["disclosure"], state["disclosure"]);
+
+    assert_eq!(world.opening_status(&offer).await.unwrap(), "filled");
+    let hired = world.application(&applied).await;
+    assert_eq!(hired["stage_id"], world.stage("hired").await);
+    assert_eq!(
+        hired["revision"].as_i64(),
+        before["revision"].as_i64().map(|revision| revision + 1)
+    );
+    let actor = world
+        .scalar("SELECT moved_by::text FROM stage_transitions WHERE from_stage_id IS NOT NULL")
+        .await
+        .unwrap();
+    assert!(actor.contains("candidate"), "{actor}");
+    assert!(actor.contains(&applied.candidate), "{actor}");
+
+    let digest = world.column(&offer, "letter_sha256").await;
+    assert_eq!(world.column(&offer, "signed_letter_sha256").await, digest);
+    for (column, expected) in [
+        ("answer_proof", "email_link"),
+        ("signed_disclosure_pack", "us"),
+        ("signed_disclosure_locale", "en-US"),
+        ("signature_user_agent", "agent-canary"),
+    ] {
+        assert_eq!(
+            world.column(&offer, column).await.unwrap(),
+            expected,
+            "{column}"
+        );
+    }
+    assert!(world.column(&offer, "signature_ip").await.is_some());
+    assert_eq!(
+        world.column(&offer, "answered_email_sha256").await,
+        world.column(&offer, "recipient_email_sha256").await
+    );
+    assert_eq!(
+        world.email_rows(&offer, "offer_accepted_receipt").await,
+        ["pending:"]
+    );
+    assert_eq!(
+        world.email_rows(&offer, "offer_answered").await,
+        ["pending:", "pending:"]
+    );
+    assert_eq!(world.audit("offer.accepted").await.len(), 1);
+    let read = world.get(&offer).await;
+    assert_eq!(read["answer"]["signature_name"], "Ada Lovelace");
+    assert_eq!(read["answer"]["signed_at"], read["answer"]["answered_at"]);
+
+    // The identical retry writes nothing; anything else conflicts.
+    let written = world.answer_state().await;
+    let again = assert_status(
+        &world.answer(&token, "accept", &signature(&state)).await,
+        200,
+    );
+    assert_eq!(again["answer"], accepted["answer"]);
+    let mut other = signature(&state);
+    other["signature_name"] = json!("Someone Else");
+    for (operation, body) in [("accept", other), ("decline", refusal())] {
+        let response = world.answer(&token, operation, &body).await;
+        assert_problem(&response, 409, "offer-state-conflict");
+    }
+    assert_eq!(world.answer_state().await, written);
+    assert_eq!(world.state(&token).await["status"], "accepted");
+
+    // The receipt is a short confirmation whose link opens the signed copy.
+    let receipt = world.email(&offer, "offer_accepted_receipt").await;
+    assert_eq!(
+        world.deliver_with(mail.sender.clone(), &receipt).await,
+        Outcome::Sent
+    );
+    let sent = mail.sender.sent();
+    let message = &sent.last().unwrap().email;
+    for absent in [
+        state["letter"]["text"].as_str().unwrap(),
+        state["disclosure"]["text"].as_str().unwrap(),
+        "120,000",
+        "Ada Lovelace",
+    ] {
+        assert!(
+            !message.text_body().contains(absent),
+            "{}",
+            message.text_body()
+        );
+    }
+    let copy = world.state(link_token(message.text_body())).await;
+    assert_eq!(copy["status"], "accepted");
+    assert_eq!(copy["letter"], state["letter"]);
+
+    // Past 30 days the copy is gone.
+    world
+        .app
+        .clock
+        .advance(std::time::Duration::from_secs(30 * 24 * 3600 + 1));
+    world
+        .assert_answers_refused_as_the_read(&token, &state)
+        .await;
+}
+
+#[tokio::test]
+async fn two_identical_accepts_at_once_both_answer_with_one_set_of_rows() {
+    let world = World::new().await;
+    let applied = world.apply().await;
+    let (offer, token, state) = world.open_offer(&applied, 0).await;
+    let body = signature(&state);
+    let (first, second) = tokio::join!(
+        world.answer(&token, "accept", &body),
+        world.answer(&token, "accept", &body)
+    );
+    assert_status(&first, 200);
+    assert_status(&second, 200);
+    assert_eq!(world.audit("offer.accepted").await.len(), 1);
+    assert_eq!(
+        world
+            .email_rows(&offer, "offer_accepted_receipt")
+            .await
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn an_answer_that_may_not_be_given_changes_nothing() {
+    let world = World::new().await;
+    let applied = world.apply().await;
+    let (_, token, state) = world.open_offer(&applied, 0).await;
+    let before = world.answer_state().await;
+
+    for (field, value) in [
+        ("signature_name", json!(" A ")),
+        ("signature_name", json!("a".repeat(201))),
+        ("signature_name", json!("Ada\u{0}Lovelace")),
+        ("letter_sha256", json!("00")),
+        ("disclosure_version", json!(2)),
+        ("disclosure_sha256", json!("00")),
+        ("agree_to_electronic_signature", json!(false)),
+    ] {
+        let mut body = signature(&state);
+        body[field] = value;
+        let response = world.answer(&token, "accept", &body).await;
+        assert_problem(&response, 422, "validation-failed");
+    }
+    let long = json!({ "reason": "other", "note": "n".repeat(1_001) });
+    assert_status(&world.answer(&token, "decline", &long).await, 422);
+    let nul = json!({ "reason": "other", "note": "a\u{0}b" });
+    assert_status(&world.answer(&token, "decline", &nul).await, 422);
+
+    // Expiry is checked on the request: no worker or sweep runs.
+    world
+        .app
+        .clock
+        .advance(std::time::Duration::from_secs(8 * 24 * 3600));
+    for (operation, body) in [("accept", signature(&state)), ("decline", refusal())] {
+        let response = world.answer(&token, operation, &body).await;
+        assert_problem(&response, 409, "offer-expired");
+    }
+    assert_eq!(world.answer_state().await, before);
+
+    let forged = world.answer("forged", "accept", &signature(&state)).await;
+    assert_problem(&forged, 400, "invalid-token");
+    for operation in ["proof", "proof/request", "proof/verify"] {
+        let response = world.answer(&token, operation, &json!({})).await;
+        assert_eq!(response.status.as_u16(), 404, "{operation}");
+    }
+}
+
+#[tokio::test]
+async fn a_withdrawn_offer_conflicts_and_a_corrected_contact_ends_the_link() {
+    let world = World::new().await;
+    let applied = world.apply().await;
+    let (offer, token, state) = world.open_offer(&applied, 0).await;
+    let recruiter = &world.recruiter.token;
+    assert_status(&world.op(recruiter, &offer, "withdraw", None).await, 200);
+    let before = world.answer_state().await;
+    for (operation, body) in [("accept", signature(&state)), ("decline", refusal())] {
+        let response = world.answer(&token, operation, &body).await;
+        assert_problem(&response, 409, "offer-state-conflict");
+    }
+    assert_eq!(world.answer_state().await, before);
+
+    // After an accept, a correction of the address ends the signed copy too.
+    let other = world.apply().await;
+    let (_, token, state) = world.open_offer(&other, 1).await;
+    assert_status(
+        &world.answer(&token, "accept", &signature(&state)).await,
+        200,
+    );
+    let body = json!({ "email": "corrected@example.com" });
+    world.change_contact(&world.owner.token, &other, body).await;
+    let unknown = world.read_offer("forged").await;
+    let read = world.read_offer(&token).await;
+    let retry = world.answer(&token, "accept", &signature(&state)).await;
+    for response in [read, retry] {
+        assert_eq!(response.status, unknown.status);
+        assert_eq!(response.json()["type"], unknown.json()["type"]);
+        assert_eq!(response.json()["detail"], unknown.json()["detail"]);
+    }
+}
+
+#[tokio::test]
+async fn a_decline_records_the_reason_and_moves_nothing() {
+    let mail = Mail::new().await;
+    let world = &mail.world;
+    let applied = world.apply().await;
+    let (offer, token, state) = world.open_offer(&applied, 0).await;
+    let before = world.application(&applied).await;
+
+    let declined = assert_status(&world.answer(&token, "decline", &refusal()).await, 200);
+    assert_eq!(declined["status"], "declined");
+    assert_eq!(declined["answer"]["signature_name"], Value::Null);
+    assert_eq!(world.application(&applied).await, before);
+    assert_eq!(world.opening_status(&offer).await.unwrap(), "open");
+    assert_eq!(
+        world.column(&offer, "decline_reason").await.unwrap(),
+        "compensation"
+    );
+    assert_eq!(
+        world.column(&offer, "answer_proof").await.unwrap(),
+        "email_link"
+    );
+    assert!(
+        world
+            .email_rows(&offer, "offer_accepted_receipt")
+            .await
+            .is_empty()
+    );
+    assert_eq!(world.audit("offer.declined").await.len(), 1);
+    assert!(!world.audit("offer.declined").await[0].contains("note-canary"));
+    let again = world.answer(&token, "decline", &refusal()).await;
+    assert_problem(&again, 409, "offer-state-conflict");
+
+    let told = world.email(&offer, "offer_answered").await;
+    assert_eq!(
+        world.deliver_with(mail.sender.clone(), &told).await,
+        Outcome::Sent
+    );
+    let sent = mail.sender.sent();
+    let text_body = sent.last().unwrap().email.text_body().to_owned();
+    assert!(text_body.contains("compensation"), "{text_body}");
+    assert!(!text_body.contains("note-canary"), "{text_body}");
+
+    for export in world.exports(&applied.candidate, true).await {
+        assert!(export.text.contains("note-canary"), "{}", export.text);
+    }
+
+    world
+        .app
+        .clock
+        .advance(std::time::Duration::from_secs(30 * 24 * 3600 + 1));
+    world
+        .assert_answers_refused_as_the_read(&token, &state)
+        .await;
+}
+
+/// Each step of the accept is made to fail in the database; nothing of the accept stays.
+#[tokio::test]
+async fn an_accept_that_fails_at_any_step_leaves_nothing() {
+    let world = World::new().await;
+    let applied = world.apply().await;
+    let (_, token, state) = world.open_offer(&applied, 0).await;
+    let before = world.answer_state().await;
+    testing::system_execute(
+        &world.app.pool,
+        "CREATE FUNCTION refuse_step() RETURNS trigger LANGUAGE plpgsql AS
+         'BEGIN RAISE EXCEPTION ''injected''; END'",
+    )
+    .await;
+    for (event, table, condition) in [
+        ("UPDATE", "job_offers", "true"),
+        ("UPDATE", "job_openings", "true"),
+        ("INSERT", "stage_transitions", "true"),
+        (
+            "INSERT",
+            "offer_emails",
+            "NEW.kind = 'offer_accepted_receipt'",
+        ),
+        ("INSERT", "offer_emails", "NEW.kind = 'offer_answered'"),
+        ("INSERT", "audit_logs", "NEW.action = 'offer.accepted'"),
+    ] {
+        testing::system_execute(
+            &world.app.pool,
+            &format!(
+                "CREATE TRIGGER injected BEFORE {event} ON {table} FOR EACH ROW
+                 WHEN ({condition}) EXECUTE FUNCTION refuse_step()"
+            ),
+        )
+        .await;
+        let response = world.answer(&token, "accept", &signature(&state)).await;
+        assert!(
+            response.status.is_server_error(),
+            "{table}: {}",
+            response.text
+        );
+        testing::system_execute(
+            &world.app.pool,
+            &format!("DROP TRIGGER injected ON {table}"),
+        )
+        .await;
+        assert_eq!(world.answer_state().await, before, "{table}");
+    }
+    assert_status(
+        &world.answer(&token, "accept", &signature(&state)).await,
+        200,
+    );
+}
+
+#[tokio::test]
+async fn an_accept_of_a_hired_application_only_makes_a_prepared_move_stale() {
+    let world = World::new().await;
+    let applied = world.apply().await;
+    let (offer, token, state) = world.open_offer(&applied, 0).await;
+    assert_status(&world.move_to(&applied, "hired").await, 200);
+    let read = world.application(&applied).await;
+    let to_rejected = json!({
+        "from_stage_id": read["stage_id"],
+        "to_stage_id": world.stage("rejected").await,
+        "expected_revision": read["revision"],
+    });
+    let uri = format!(
+        "{}/applications/{}/move-stage",
+        world.base(),
+        applied.application
+    );
+    let live = world
+        .call(&world.owner.token, "POST", &uri, Some(to_rejected.clone()))
+        .await;
+    assert_problem(&live, 409, "offer-live");
+
+    assert_status(
+        &world.answer(&token, "accept", &signature(&state)).await,
+        200,
+    );
+    let stale = world
+        .call(&world.owner.token, "POST", &uri, Some(to_rejected))
+        .await;
+    let problem = assert_problem(&stale, 409, "stage-conflict");
+    let revision = read["revision"].as_i64().unwrap() + 1;
+    assert!(
+        problem
+            .to_string()
+            .contains(&format!("\"revision\":{revision}")),
+        "{problem}"
+    );
+    assert_eq!(
+        world.application(&applied).await["stage_id"],
+        read["stage_id"]
+    );
+    assert_eq!(world.column(&offer, "status").await.unwrap(), "accepted");
+
+    // The last open opening fills the job.
+    for (index, expected) in [(1, "open"), (2, "filled")] {
+        let applied = world.apply().await;
+        let (_, token, state) = world.open_offer(&applied, index).await;
+        assert_status(
+            &world.answer(&token, "accept", &signature(&state)).await,
+            200,
+        );
+        let job = world.scalar("SELECT status FROM jobs").await;
+        assert_eq!(job.as_deref(), Some(expected));
+    }
+}
+
+#[tokio::test]
+async fn an_accept_refuses_a_rejected_application() {
+    let world = World::new().await;
+    let applied = world.apply().await;
+    let (_, token, state) = world.open_offer(&applied, 0).await;
+    // The move guard forbids this; the accept does not rely on it.
+    let rejected = world.stage("rejected").await;
+    testing::system_execute(
+        &world.app.pool,
+        &format!(
+            "UPDATE applications SET current_stage_id = '{rejected}' WHERE id = '{}'",
+            applied.application
+        ),
+    )
+    .await;
+    let before = world.answer_state().await;
+    let response = world.answer(&token, "accept", &signature(&state)).await;
+    assert_problem(&response, 409, "offer-state-conflict");
+    assert_eq!(world.answer_state().await, before);
+}
+
+#[tokio::test]
+async fn of_an_accept_and_a_withdrawal_exactly_one_commits() {
+    let world = World::new().await;
+    for opening in 0..3 {
+        let applied = world.apply().await;
+        let (offer, token, state) = world.open_offer(&applied, opening).await;
+        let body = signature(&state);
+        let (accept, withdraw) = tokio::join!(
+            world.answer(&token, "accept", &body),
+            world.op(&world.recruiter.token, &offer, "withdraw", None)
+        );
+        let status = world.column(&offer, "status").await.unwrap();
+        match status.as_str() {
+            "accepted" => {
+                assert_status(&accept, 200);
+                assert_eq!(withdraw.status.as_u16(), 409, "{}", withdraw.text);
+            }
+            "withdrawn" => {
+                assert_status(&withdraw, 200);
+                assert_problem(&accept, 409, "offer-state-conflict");
+            }
+            other => panic!("{other}"),
+        }
+    }
+}
+
+/// The offer was signed through a link a user handed over: nothing about it reaches the mailbox.
+#[tokio::test]
+async fn a_shared_link_signs_on_a_staff_statement_and_mails_the_candidate_nothing() {
+    let world = World::new().await;
+    let hired = world.stage("hired").await;
+    let uri = format!("{}/stages/{hired}", world.job_uri());
+    let automations = json!({ "entry_automations": [
+        { "type": "send_candidate_email", "subject": "Welcome", "body": "Welcome." },
+        { "type": "notify_users", "user_ids": [world.owner.id] },
+    ] });
+    assert_status(
+        &world
+            .call(&world.owner.token, "PATCH", &uri, Some(automations))
+            .await,
+        200,
+    );
+    let applied = world.apply().await;
+    let offer = world.sent(&applied, 0).await;
+    let token = world.share_token(&offer).await;
+    let state = world.state(&token).await;
+    let accepted = assert_status(
+        &world.answer(&token, "accept", &signature(&state)).await,
+        200,
+    );
+    assert_eq!(accepted["notified_by_email"], false);
+
+    assert_eq!(
+        world.column(&offer, "answer_proof").await.unwrap(),
+        "staff_statement"
+    );
+    let grant = world.column(&offer, "share_grant_id").await.unwrap();
+    assert_eq!(
+        world.column(&offer, "answered_email_sha256").await.unwrap(),
+        format!("shared:{grant}")
+    );
+    assert_eq!(
+        world.email_rows(&offer, "offer_accepted_receipt").await,
+        ["skipped:shared_record"]
+    );
+    let runs = world
+        .scalar(
+            "SELECT string_agg((automation_json ->> 'type') || ':' || status || ':'
+                 || COALESCE(outcome_code, ''), ',' ORDER BY automation_json ->> 'type')
+             FROM stage_automation_runs",
+        )
+        .await;
+    assert_eq!(
+        runs.as_deref(),
+        Some("notify_users:pending:,send_candidate_email:skipped:shared_record")
+    );
+    // The mailbox holder is not shown to be the signer.
+    let exports = world.exports(&applied.candidate, true).await;
+    let own = &exports[1].text;
+    assert!(
+        !own.contains("Ada Lovelace") && !own.contains("agent-canary"),
+        "{own}"
+    );
+    assert!(own.contains("partial"), "{own}");
+}
+
+/// Spec §7.13: the answer follows the address it was made under.
+#[tokio::test]
+async fn the_export_lists_an_answer_only_to_the_address_that_made_it() {
+    let world = World::new().await;
+    let applied = world.apply().await;
+    let offer = world.sent(&applied, 0).await;
+    let email = world
+        .scalar(&format!(
+            "SELECT email FROM candidates WHERE id = '{}'",
+            applied.candidate
+        ))
+        .await
+        .unwrap();
+    let change = |to: String| json!({ "email": to });
+    let owner = &world.owner.token;
+    world
+        .change_contact(owner, &applied, change("b@example.com".into()))
+        .await;
+    let recruiter = &world.recruiter.token;
+    assert_status(&world.dispatch(recruiter, &offer, "resend").await, 200);
+    let version = world.column(&offer, "link_version").await.unwrap();
+    let token = link_of(&offer, version.parse().unwrap()).token(&OfferLinkKey::new(LINK_KEY));
+    let state = world.state(&token).await;
+    assert_status(
+        &world.answer(&token, "accept", &signature(&state)).await,
+        200,
+    );
+    world.change_contact(owner, &applied, change(email)).await;
+    for export in world.exports(&applied.candidate, true).await {
+        let text = &export.text;
+        assert!(text.contains("12000000"), "{text}");
+        assert!(
+            !text.contains("Ada Lovelace") && !text.contains("agent-canary"),
+            "{text}"
+        );
+        assert!(text.contains("partial"), "{text}");
+    }
+    assert_eq!(
+        world.get(&offer).await["answer"]["signature_name"],
+        "Ada Lovelace"
+    );
+}
+
+/// Spec §7.16: a plain share signs for a candidate with no email and any one other key.
+#[tokio::test]
+async fn a_candidate_without_an_email_signs_through_a_share() {
+    let world = World::new().await;
+    for (opening, key) in [
+        json!({ "phone": "+15125550100" }),
+        json!({ "tax_id": { "kind": "ssn", "value": "536-22-8765" } }),
+        json!({ "linkedin_url": "https://www.linkedin.com/in/only-a-profile" }),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let applied = world.apply_with(key.clone()).await;
+        let offer = world.sent(&applied, opening).await;
+        let token = world.share_token(&offer).await;
+        let state = world.state(&token).await;
+        assert_eq!(state["notified_by_email"], false, "{key}");
+        let response = world.answer(&token, "accept", &signature(&state)).await;
+        assert_status(&response, 200);
+        assert_eq!(
+            world.column(&offer, "answer_proof").await.unwrap(),
+            "staff_statement"
+        );
+        assert_eq!(
+            world.email_rows(&offer, "offer_accepted_receipt").await,
+            ["skipped:no_email"]
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_signed_copy_keeps_the_signed_disclosure_and_fails_closed() {
+    let mail = Mail::new().await;
+    let world = &mail.world;
+    let applied = world.apply().await;
+    let (offer, token, state) = world.open_offer(&applied, 0).await;
+    assert_status(
+        &world.answer(&token, "accept", &signature(&state)).await,
+        200,
+    );
+    world
+        .change_contact(&world.owner.token, &applied, json!({ "locale": "pt-BR" }))
+        .await;
+    // The released job may move to another country, with another pack.
+    testing::system_execute(
+        &world.app.pool,
+        "UPDATE jobs SET location_country_code = 'BR', location_subdivision_code = 'BR-SP'",
+    )
+    .await;
+    assert_eq!(world.state(&token).await["disclosure"], state["disclosure"]);
+
+    testing::system_execute(
+        &world.app.pool,
+        "UPDATE job_offers SET signed_disclosure_sha256 = decode(repeat('00', 32), 'hex')",
+    )
+    .await;
+    assert_eq!(world.read_offer(&token).await.status.as_u16(), 500);
+    let receipt = world.email(&offer, "offer_accepted_receipt").await;
+    assert_eq!(
+        world.deliver_with(mail.sender.clone(), &receipt).await,
+        Outcome::Failed
+    );
+}
+
+#[tokio::test]
+async fn erasure_clears_the_answer_and_its_evidence() {
+    let world = World::new().await;
+    let accepted = world.apply().await;
+    let (signed, token, state) = world.open_offer(&accepted, 0).await;
+    assert_status(
+        &world.answer(&token, "accept", &signature(&state)).await,
+        200,
+    );
+    let declined = world.apply().await;
+    let (refused, other, _) = world.open_offer(&declined, 1).await;
+    assert_status(&world.answer(&other, "decline", &refusal()).await, 200);
+    for applied in [&accepted, &declined] {
+        let uri = format!("{}/candidates/{}/erasure", world.base(), applied.candidate);
+        let body = json!({ "confirm": true });
+        let response = world
+            .call(&world.owner.token, "POST", &uri, Some(body))
+            .await;
+        assert_status(&response, 200);
+    }
+    // The Country Pack's legal hold keeps the evidence until it ends.
+    for column in ["signature_name", "signature_ip", "answered_email_sha256"] {
+        assert!(world.column(&signed, column).await.is_some(), "{column}");
+    }
+    world.sweep_after_the_hold().await;
+    for offer in [&signed, &refused] {
+        for column in [
+            "signature_name",
+            "signature_ip",
+            "signature_user_agent",
+            "signed_letter_sha256",
+            "signed_disclosure_locale",
+            "answered_email_sha256",
+            "decline_note",
+        ] {
+            assert_eq!(world.column(offer, column).await, None, "{column}");
+        }
+    }
+    assert!(
+        world
+            .column(&signed, "signed_disclosure_sha256")
+            .await
+            .is_some()
+    );
+    assert!(world.column(&signed, "base_salary_cents").await.is_some());
+    assert_eq!(world.column(&refused, "decline_reason").await, None);
+    assert_problem(&world.read_offer(&token).await, 400, "invalid-token");
+}
+
+#[tokio::test]
+async fn an_answer_in_one_organization_leaves_another_unchanged() {
+    let world = World::new().await;
+    let other = World::organization(world.app.clone(), "other").await;
+    let applied = world.apply().await;
+    let (_, token, state) = world.open_offer(&applied, 0).await;
+    let theirs = other.apply().await;
+    let (offer, _, _) = other.open_offer(&theirs, 0).await;
+    let org = other.org.as_uuid();
+    let rows = |world: &World| {
+        let pool = world.app.pool.clone();
+        async move {
+            let mut rows = Vec::new();
+            for table in ["job_offers", "offer_emails", "applications", "audit_logs"] {
+                rows.extend(testing::snapshot(&pool, table).await);
+            }
+            rows.retain(|row| row.contains(&org.to_string()));
+            rows
+        }
+    };
+    let before = rows(&other).await;
+    assert!(!before.is_empty());
+    assert_status(
+        &world.answer(&token, "accept", &signature(&state)).await,
+        200,
+    );
+    assert_eq!(rows(&other).await, before);
+    assert_eq!(
+        other.column(&offer, "status").await.unwrap(),
+        "sent_to_candidate"
+    );
+}
+
+/// Spec §7.15, test (b): the two serialize on the application row.
+#[tokio::test]
+async fn of_an_accept_and_a_move_to_rejected_exactly_one_commits() {
+    let world = World::new().await;
+    for opening in 0..3 {
+        let applied = world.apply().await;
+        let (offer, token, state) = world.open_offer(&applied, opening).await;
+        let body = signature(&state);
+        // Prepared before either runs, as a staff page would hold it.
+        let read = world.application(&applied).await;
+        let rejection = json!({
+            "from_stage_id": read["stage_id"],
+            "to_stage_id": world.stage("rejected").await,
+            "expected_revision": read["revision"],
+        });
+        let uri = format!(
+            "{}/applications/{}/move-stage",
+            world.base(),
+            applied.application
+        );
+        let (accept, moved) = tokio::join!(
+            world.answer(&token, "accept", &body),
+            world.call(&world.owner.token, "POST", &uri, Some(rejection))
+        );
+        assert_status(&accept, 200);
+        assert_eq!(moved.status.as_u16(), 409, "{}", moved.text);
+        assert_eq!(world.column(&offer, "status").await.unwrap(), "accepted");
+        assert_eq!(
+            world.application(&applied).await["stage_id"],
+            world.stage("hired").await
+        );
+    }
+}
+
+/// Spec §9 S2, criterion 4: the signature covers the terms as last approved.
+#[tokio::test]
+async fn an_accept_of_the_digest_before_a_changed_term_is_refused() {
+    let world = World::new().await;
+    let applied = world.apply().await;
+    let mut body = world.draft_body(0, &[world.manager.id]);
+    body["sign_on_bonus_cents"] = json!(1_000);
+    let recruiter = &world.recruiter.token;
+    let uri = world.offers_of(&applied);
+    let draft = assert_status(&world.call(recruiter, "POST", &uri, Some(body)).await, 201);
+    let first = world.submit(&draft).await;
+    assert_status(&world.approve(&world.manager.token, &first).await, 200);
+    assert_status(&world.op(recruiter, &first, "reopen", None).await, 200);
+    let change = json!({ "sign_on_bonus_cents": 2_000 });
+    let uri = world.offer_uri(&draft);
+    assert_status(
+        &world.call(recruiter, "PATCH", &uri, Some(change)).await,
+        200,
+    );
+    let second = world.submit(&draft).await;
+    let approved = assert_status(&world.approve(&world.manager.token, &second).await, 200);
+    let sent = assert_status(&world.dispatch(recruiter, &approved, "send").await, 200);
+    let token = link_of(&sent, 1).token(&OfferLinkKey::new(LINK_KEY));
+    let state = world.state(&token).await;
+    assert_eq!(state["terms"]["sign_on_bonus_cents"], 2_000);
+
+    let letter = state["letter"]["text"].as_str().unwrap();
+    let of_the_letter_alone = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(letter));
+    for stale in [text(&first["letter_sha256"]), of_the_letter_alone] {
+        let mut body = signature(&state);
+        body["letter_sha256"] = json!(stale);
+        let response = world.answer(&token, "accept", &body).await;
+        assert_problem(&response, 422, "validation-failed");
+    }
+    assert_status(
+        &world.answer(&token, "accept", &signature(&state)).await,
+        200,
+    );
+    assert_eq!(
+        world.column(&sent, "signed_letter_sha256").await.unwrap(),
+        format!("\\x{}", text(&second["letter_sha256"]))
+    );
+}
+
+/// Spec §9 S2, criterion 4: a receipt handed to the sender before a correction or an erasure
+/// opens nothing after it.
+#[tokio::test]
+async fn a_delivered_receipt_link_ends_with_a_correction_or_an_erasure() {
+    let mail = Mail::new().await;
+    let world = &mail.world;
+    let mut bodies = Vec::new();
+    for (opening, erase) in [(0, false), (1, true)] {
+        let applied = world.apply().await;
+        let (offer, token, state) = world.open_offer(&applied, opening).await;
+        assert_status(
+            &world.answer(&token, "accept", &signature(&state)).await,
+            200,
+        );
+        let receipt = world.email(&offer, "offer_accepted_receipt").await;
+        assert_eq!(
+            world.deliver_with(mail.sender.clone(), &receipt).await,
+            Outcome::Sent
+        );
+        let sent = mail.sender.sent();
+        let link = link_token(sent.last().unwrap().email.text_body()).to_owned();
+        if erase {
+            // A committed erasure: a request made under the legal hold is only scheduled.
+            testing::anonymize_candidate(
+                &world.app.pool,
+                ats_core::ids::CandidateId::from_uuid(applied.candidate.parse().unwrap()),
+                common::start_time(),
+            )
+            .await;
+        } else {
+            let change = json!({ "email": "corrected@example.com" });
+            world
+                .change_contact(&world.owner.token, &applied, change)
+                .await;
+        }
+        let response = world.read_offer(&link).await;
+        let mut body = assert_problem(&response, 400, "invalid-token");
+        body.as_object_mut().unwrap().remove("trace_id");
+        bodies.push(body);
+    }
+    assert_eq!(bodies[0], bodies[1]);
+}
+
+/// Spec §9 S2, criterion 9: no phone-bound dispatch in v1, also for an enrolled, solely held
+/// phone with a code channel that could deliver.
+#[tokio::test]
+async fn an_enrolled_phone_is_refused_a_phone_share_and_signs_a_plain_one() {
+    let world = World::new().await;
+    let applied = world.apply_with(json!({ "phone": "+15125550100" })).await;
+    let offer = world.sent(&applied, 0).await;
+    testing::system_execute(
+        &world.app.pool,
+        &format!(
+            "UPDATE candidates SET phone_enrolled_at = now(), \
+             phone_enrollment_seq = nextval('identity_order_seq') WHERE id = '{}'",
+            applied.candidate
+        ),
+    )
+    .await;
+    let channel = std::sync::Arc::new(ats_core::identity::RecordingCodeChannel::new());
+    let router = world.app.router_with_code_channel(channel.clone());
+    let before = world.dispatch_state().await;
+    let counters = testing::snapshot(&world.app.pool, "password_reset_windows").await;
+
+    let uri = format!("{}/share", world.offer_uri(&offer));
+    let body = json!({ "contact": "phone" });
+    let response = call(&router, "POST", &uri, &world.recruiter.token, Some(body)).await;
+    assert_problem(&response, 409, "offer-contact-unavailable");
+    assert_eq!(world.dispatch_state().await, before);
+    assert_eq!(
+        testing::snapshot(&world.app.pool, "password_reset_windows").await,
+        counters
+    );
+    assert!(channel.sent().is_empty());
+
+    let token = world.share_token(&offer).await;
+    let state = world.state(&token).await;
+    assert_status(
+        &world.answer(&token, "accept", &signature(&state)).await,
+        200,
+    );
+    assert_eq!(
+        world.column(&offer, "answer_proof").await.unwrap(),
+        "staff_statement"
+    );
+}
+
+#[tokio::test]
+async fn an_answer_through_a_share_is_exported_only_for_its_grant() {
+    let world = World::new().await;
+    let applied = world.apply_with(json!({ "phone": "+15125550101" })).await;
+    let offer = world.sent(&applied, 0).await;
+    world.share_token(&offer).await;
+    let first = world.column(&offer, "share_grant_id").await.unwrap();
+    let token = world.share_token(&offer).await;
+    let second = world.column(&offer, "share_grant_id").await.unwrap();
+    let state = world.state(&token).await;
+    let mut body = signature(&state);
+    body["signature_name"] = json!("Signer Canary");
+    assert_status(&world.answer(&token, "accept", &body).await, 200);
+
+    let other = world.apply_with(json!({ "phone": "+15125550102" })).await;
+    let other_offer = world.sent(&other, 1).await;
+    world.share_token(&other_offer).await;
+    let foreign = world.column(&other_offer, "share_grant_id").await.unwrap();
+
+    let path = format!("{}/candidates/{}/export", world.base(), applied.candidate);
+    let owner = &world.owner.token;
+    let export = |body: Option<Value>| world.call(owner, "POST", &path, body);
+
+    let granted = export(Some(json!({ "share_grant_id": second }))).await;
+    assert_status(&granted, 200);
+    for present in ["Signer Canary", "agent-canary"] {
+        assert!(granted.text.contains(present), "{}", granted.text);
+    }
+    for body in [Some(json!({ "share_grant_id": first })), None] {
+        let withheld = export(body).await;
+        let document = assert_status(&withheld, 200);
+        assert_eq!(document["offers_status"], "partial");
+        assert_eq!(document["offers"][0]["answer"], Value::Null);
+        for absent in ["Signer Canary", "agent-canary"] {
+            assert!(!withheld.text.contains(absent), "{}", withheld.text);
+        }
+    }
+
+    let requests = "SELECT count(*)::text FROM privacy_requests";
+    let before = world.scalar(requests).await;
+    let refused = export(Some(json!({ "share_grant_id": foreign }))).await;
+    assert_problem(&refused, 422, "validation-failed");
+    assert!(refused.text.contains("/share_grant_id"), "{}", refused.text);
+    assert_eq!(world.scalar(requests).await, before);
+
+    world
+        .change_contact(owner, &applied, json!({ "phone": "+15125550103" }))
+        .await;
+    let stale = export(Some(json!({ "share_grant_id": second }))).await;
+    assert_problem(&stale, 422, "validation-failed");
+    assert_eq!(world.scalar(requests).await, before);
+}
+
+// Recovery of lost offer emails (spec §7.8).
+
+/// A clock `minutes` after the one that dates the rows.
+fn after(world: &World, minutes: i64) -> ManualClock {
+    let now = ats_core::ai::Clock::now(world.app.clock.as_ref());
+    ManualClock::new(now + SignedDuration::from_mins(minutes))
+}
+
+async fn recover(world: &World, clock: &ManualClock, queue: &dyn OfferEmailQueue) -> bool {
+    recovery::recover(&world.app.pool, clock, queue, Duration::from_secs(5))
+        .await
+        .is_ok()
+}
+
+impl World {
+    /// An offer of the job's `opening` sent to its candidate, and the row of its email. That is
+    /// the organization's only undelivered row.
+    async fn sent_email(&self, opening: usize) -> String {
+        let applied = self.apply().await;
+        let approved = self.approved(&applied, opening).await;
+        assert_status(
+            &self
+                .dispatch(&self.recruiter.token, &approved, "send")
+                .await,
+            200,
+        );
+        self.execute(&format!(
+            "UPDATE offer_emails SET status = 'sent', completed_at = now()
+             WHERE organization_id = '{}' AND kind = 'approval_request'",
+            self.org.as_uuid()
+        ))
+        .await;
+        self.email(&approved, "offer_sent").await
+    }
+
+    /// The tasks of the row that can still run.
+    async fn live_tasks(&self, email: &str) -> i64 {
+        self.scalar(&format!(
+            "SELECT count(*)::text FROM underway.task
+             WHERE task_queue_name = 'offers.email' AND state = 'pending'
+               AND input -> 'step_input' ->> 'email_id' = '{email}'"
+        ))
+        .await
+        .expect("a count")
+        .parse()
+        .expect("a number")
+    }
+
+    async fn execute(&self, sql: &str) {
+        testing::system_execute(&self.app.pool, sql).await;
+    }
+
+    /// Every attempt of every task is used up, as by lock timeouts.
+    async fn lose_tasks(&self) {
+        self.execute(
+            "UPDATE underway.task SET state = 'failed' WHERE task_queue_name = 'offers.email'",
+        )
+        .await;
+    }
+
+    async fn leave_sending(&self, email: &str, attempts: i32, claim: &str) {
+        self.execute(&format!(
+            "UPDATE offer_emails SET status = 'sending', attempts = {attempts},
+                    claim_token = gen_random_uuid(), claimed_until = now() + interval '{claim}'
+             WHERE id = '{email}'"
+        ))
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn an_email_whose_task_is_lost_is_enqueued_again_and_delivered_once() {
+    let Mail { world, sender } = &Mail::new().await;
+    let pending = world.sent_email(0).await;
+    let abandoned = world.sent_email(1).await;
+    world.leave_sending(&abandoned, 1, "-1 second").await;
+    world.lose_tasks().await;
+    let queue = emails(&world.app.pool).await;
+    let clock = after(world, 16);
+
+    let (first, second) = tokio::join!(
+        recover(world, &clock, &queue),
+        recover(world, &clock, &queue)
+    );
+    assert!(first && second);
+
+    for email in [&pending, &abandoned] {
+        let tasks = world.live_tasks(email).await;
+        assert!((1..=2).contains(&tasks), "{tasks} tasks");
+        assert_eq!(
+            world.deliver_with(sender.clone(), email).await,
+            Outcome::Sent
+        );
+        // What a second task of an overlapping recovery would find.
+        assert_eq!(
+            world.deliver_with(sender.clone(), email).await,
+            Outcome::Nothing
+        );
+    }
+    assert_eq!(sender.sent().len(), 2);
+}
+
+#[tokio::test]
+async fn the_recovery_leaves_every_row_that_needs_no_new_task() {
+    let world = World::new().await;
+    let queue = emails(&world.app.pool).await;
+    let email = world.sent_email(0).await;
+
+    // A live task.
+    assert!(recover(&world, &after(&world, 16), &queue).await);
+    assert_eq!(world.live_tasks(&email).await, 1);
+
+    world.lose_tasks().await;
+    // A row younger than 15 minutes.
+    let now = after(&world, 14);
+    assert!(recover(&world, &now, &queue).await);
+    assert_eq!(world.live_tasks(&email).await, 0);
+
+    // A live claim.
+    world.leave_sending(&email, 1, "40 seconds").await;
+    assert!(recover(&world, &after(&world, 16), &queue).await);
+    assert_eq!(world.live_tasks(&email).await, 0);
+
+    for done in [
+        "status = 'sent', completed_at = now()",
+        "status = 'failed', completed_at = now()",
+        "status = 'skipped', skip_reason = 'no_email', completed_at = now()",
+    ] {
+        world
+            .execute(&format!(
+                "UPDATE offer_emails SET claim_token = NULL, claimed_until = NULL,
+                        {done} WHERE id = '{email}'"
+            ))
+            .await;
+        assert!(recover(&world, &after(&world, 16), &queue).await);
+        assert_eq!(world.live_tasks(&email).await, 0, "{done}");
+    }
+}
+
+#[tokio::test]
+async fn a_recovered_row_with_no_send_left_ends_failed_and_sends_nothing() {
+    let Mail { world, sender } = &Mail::new().await;
+    let email = world.sent_email(0).await;
+    world.leave_sending(&email, 5, "-1 second").await;
+    world.lose_tasks().await;
+    let queue = emails(&world.app.pool).await;
+
+    assert!(recover(world, &after(world, 16), &queue).await);
+
+    assert_eq!(world.live_tasks(&email).await, 1);
+    assert_eq!(
+        world.deliver_with(sender.clone(), &email).await,
+        Outcome::Failed
+    );
+    assert_eq!(world.email_state(&email).await, "failed");
+    assert!(sender.sent().is_empty());
+}
+
+/// Refuses the tasks of one organization, and records every one it is asked for.
+struct FailingFor {
+    organization: uuid::Uuid,
+    inner: OfferEmailProducer,
+    asked: Mutex<Vec<OfferEmailInput>>,
+}
+
+impl OfferEmailQueue for FailingFor {
+    fn enqueue<'a>(
+        &'a self,
+        connection: &'a mut sqlx::PgConnection,
+        input: &'a OfferEmailInput,
+    ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>> {
+        self.asked.lock().unwrap().push(*input);
+        if input.organization_id == self.organization {
+            return Box::pin(async { Err(DbError::Query("refused".into())) });
+        }
+        self.inner.enqueue(connection, input)
+    }
+}
+
+#[tokio::test]
+async fn each_row_is_enqueued_under_its_organization_and_one_failure_holds_no_other() {
+    let first = World::new().await;
+    let second = World::organization(first.app.clone(), "second").await;
+    let mut worlds = [&first, &second];
+    // The failing organization is the one the recovery reads first.
+    worlds.sort_by_key(|world| world.org.as_uuid());
+    let [failing, other] = worlds;
+    let kept = failing.sent_email(0).await;
+    let recovered = other.sent_email(0).await;
+    first.lose_tasks().await;
+    let queue = FailingFor {
+        organization: failing.org.as_uuid(),
+        inner: emails(&first.app.pool).await,
+        asked: Mutex::default(),
+    };
+
+    assert!(!recover(&first, &after(&first, 16), &queue).await);
+
+    let asked: Vec<_> = queue
+        .asked
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|input| (input.organization_id, input.email_id.to_string()))
+        .collect();
+    assert_eq!(
+        asked,
+        vec![
+            (failing.org.as_uuid(), kept.clone()),
+            (other.org.as_uuid(), recovered.clone())
+        ]
+    );
+    assert_eq!(failing.live_tasks(&kept).await, 0);
+    assert_eq!(other.live_tasks(&recovered).await, 1);
 }

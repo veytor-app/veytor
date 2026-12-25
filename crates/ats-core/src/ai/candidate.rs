@@ -1,4 +1,4 @@
-//! Completions over candidate data (consent and privacy spec §7.2; ADR 0004 §2).
+//! Completions and embeddings over candidate data (consent and privacy spec §7.2; ADR 0004 §2).
 //!
 //! [`crate::ai::LlmGateway::complete_for_candidate`] is the only way a
 //! [`CandidateAiInput`] reaches a provider. It takes the [`ConsentTicket`] of the consent that
@@ -11,7 +11,9 @@ use std::fmt;
 
 use uuid::Uuid;
 
-use crate::ai::{BoxFuture, JsonSchema, LlmError, ProviderKind, TokenUsage};
+use crate::ai::{
+    BoxFuture, Embeddings, JsonSchema, LlmError, ProviderKind, TokenUsage, UntrustedImage,
+};
 use crate::db::DbError;
 use crate::privacy::ai_inputs::CandidateAiInput;
 use crate::privacy::guard::{ConsentProof, ConsentTicket};
@@ -24,6 +26,8 @@ pub struct CandidateRequest {
     pub instructions: String,
     /// The candidate data, each read with a proof of the ticket's consent.
     pub inputs: Vec<CandidateAiInput>,
+    /// At most one image of the candidate, with the document the call reads it from.
+    pub image: Option<CandidateImage>,
     /// The JSON Schema the answer must satisfy.
     pub schema: JsonSchema,
     pub max_output_tokens: u32,
@@ -34,9 +38,18 @@ impl fmt::Debug for CandidateRequest {
         f.debug_struct("CandidateRequest")
             .field("instructions_chars", &self.instructions.chars().count())
             .field("inputs", &self.inputs)
+            .field("image", &self.image)
             .field("max_output_tokens", &self.max_output_tokens)
             .finish_non_exhaustive()
     }
+}
+
+/// The image input of a call, and the document the caller means to read. The gateway refuses an
+/// image of another document, candidate, organization, or consent than the call's.
+#[derive(Debug, Clone)]
+pub struct CandidateImage {
+    pub image: UntrustedImage,
+    pub source_document: Uuid,
 }
 
 /// Why a completion over candidate data failed.
@@ -46,6 +59,9 @@ pub enum CandidateCallError {
     /// candidate or organization than the ticket's. Nothing was sent and no usage was recorded.
     #[error("the consent ticket does not cover this call")]
     TicketMismatch,
+    /// An embedding call with nothing to embed. Nothing was sent.
+    #[error("there is nothing to embed")]
+    NoInputs,
     /// An outbound attempt was refused by its authorization (ADR 0004 §2, every outbound
     /// attempt is authorized again). Nothing was sent by the refused attempt. `sent` lists the
     /// usage IDs of the attempts already sent, in dispatch order: empty when the call refused
@@ -75,6 +91,40 @@ pub enum CandidateCallError {
     },
     #[error(transparent)]
     Llm(#[from] LlmError),
+}
+
+/// Vectors over candidate data, one per input in order, with what their audit row records.
+#[derive(Clone)]
+pub struct CandidateEmbeddings {
+    pub embeddings: Embeddings,
+    /// The usage record of the last request of the call.
+    pub usage_record_id: Uuid,
+    /// The committed usage record IDs of all dispatched requests, in dispatch order.
+    pub sent: Vec<Uuid>,
+    pub(crate) ticket: ConsentTicket,
+    pub(crate) llm_purpose: &'static str,
+    pub(crate) request_id: String,
+    pub(crate) inputs: CanonicalInputs,
+}
+
+impl CandidateEmbeddings {
+    /// The consent the call began under.
+    pub fn ticket(&self) -> &ConsentTicket {
+        &self.ticket
+    }
+}
+
+/// `Debug` never shows the vectors, which are derived from candidate data.
+impl fmt::Debug for CandidateEmbeddings {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CandidateEmbeddings")
+            .field("vectors", &self.embeddings.vectors.len())
+            .field("model", &self.embeddings.model)
+            .field("dimensions", &self.embeddings.dimensions)
+            .field("usage_record_id", &self.usage_record_id)
+            .field("ticket", &self.ticket)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Why an attempt was refused.

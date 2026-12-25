@@ -64,6 +64,17 @@ macro_rules! row_columns {
     };
 }
 
+/// The erasable names of a `fit.score` entry `l`'s criteria, by ID, as stored JSON. Every read
+/// that shows weights selects it, for [`crate::privacy::ai_audit::AiAuditEntry`].
+macro_rules! criterion_names {
+    () => {
+        "(SELECT (p.outcome::jsonb -> 'criteria')::text FROM ai_audit_payloads p
+        WHERE p.organization_id = l.organization_id AND p.entry_id = l.id
+          AND l.feature = 'fit.score') AS criterion_names"
+    };
+}
+pub(crate) use criterion_names;
+
 /// One batch of the chain in `chain_seq` order, with what verification needs to know about each
 /// row's payload.
 const CHAIN_BATCH: &str = concat!(
@@ -92,7 +103,10 @@ const LIST: &str = concat!(
     row_columns!(),
     ",
        EXISTS (SELECT 1 FROM ai_audit_payloads p
-               WHERE p.organization_id = l.organization_id AND p.entry_id = l.id) AS has_payload
+               WHERE p.organization_id = l.organization_id AND p.entry_id = l.id) AS has_payload,
+       ",
+    criterion_names!(),
+    "
 FROM ai_scoring_audit_logs l
 WHERE /*tenant*/l.organization_id = $1
   AND ($2::uuid IS NULL OR l.business_unit_id = $2)
@@ -344,6 +358,8 @@ pub struct ListedRow {
     pub row: ChainRow,
     /// `false` once the payload was erased with the candidate.
     pub has_payload: bool,
+    /// The erasable names of a score's criteria, by ID, as stored JSON.
+    pub criterion_names: Option<String>,
 }
 
 /// Up to `limit` rows of the organization, newest first, optionally of one unit and one
@@ -369,6 +385,7 @@ pub async fn list(
             Ok(ListedRow {
                 row: read_row(row)?,
                 has_payload: row.try_get("has_payload")?,
+                criterion_names: row.try_get("criterion_names")?,
             })
         })
         .collect()

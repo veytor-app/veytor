@@ -181,6 +181,7 @@ async fn deliver_transition(maximum: bool) {
             moved_by: CreatedBy::User(owner),
             trace_id: None,
             at: now,
+            candidate_message_provenance: None,
         },
         queue,
     )
