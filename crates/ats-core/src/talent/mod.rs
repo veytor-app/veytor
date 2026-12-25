@@ -12,6 +12,7 @@ pub mod jobs;
 pub(crate) mod privacy;
 pub mod queue;
 pub mod sanitize;
+pub mod search;
 mod skills;
 mod text;
 
