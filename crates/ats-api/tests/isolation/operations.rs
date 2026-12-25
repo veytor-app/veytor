@@ -1666,6 +1666,9 @@ fn plans(
         )],
         // A staff session is not a portal session: `401`, whatever the IDs.
         ("get", "/v1/portal/me") => vec![Plan::own("GET", "/v1/portal/me", None)],
+        ("get", "/v1/portal/applications") => {
+            vec![Plan::own("GET", "/v1/portal/applications", None)]
+        }
         ("put", "/v1/portal/consents/{purpose}") => vec![Plan::own(
             "PUT",
             "/v1/portal/consents/ai_scoring",
@@ -2118,6 +2121,9 @@ fn portal_plans(
             vec![Plan::own("DELETE", "/v1/portal/sessions/current", None)]
         }
         ("get", "/v1/portal/me") => vec![Plan::own("GET", "/v1/portal/me", None)],
+        ("get", "/v1/portal/applications") => {
+            vec![Plan::own("GET", "/v1/portal/applications", None)]
+        }
         // A grant, a withdrawal, and a stale notice: only the caller's ledger changes.
         ("put", "/v1/portal/consents/{purpose}") => ["grant", "withdraw"]
             .into_iter()
@@ -2555,6 +2561,7 @@ fn key_open(method: &str, path: &str) -> bool {
             | ("get", "/v1/portal/capabilities")
             | ("delete", "/v1/portal/sessions/current")
             | ("get", "/v1/portal/me")
+            | ("get", "/v1/portal/applications")
             | ("put", "/v1/portal/consents/{purpose}")
             | ("get", "/v1/portal/consents/receipts/{consent_id}")
             | ("get", "/v1/portal/export")

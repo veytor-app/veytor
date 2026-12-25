@@ -1,4 +1,4 @@
-import { onlineManager, useMutation } from "@tanstack/react-query";
+import { useMutation } from "@tanstack/react-query";
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
 import { requestPasswordReset } from "@/lib/account-links";
+import { assertOnline } from "@/lib/not-sent";
 import { readPreference, resolveLocale, STORAGE_KEYS } from "@/lib/preferences";
 
 import { AuthCard, AuthNotice } from "./auth-card";
@@ -29,7 +30,7 @@ export function ForgotPasswordPage() {
   const mutation = useMutation({
     // The request never rejects, so offline it would show the confirmation for a request never sent.
     mutationFn: async (values: ForgotPasswordValues) => {
-      if (!onlineManager.isOnline()) throw new Error("Offline: nothing was sent");
+      assertOnline();
       await requestPasswordReset({
         organization_slug: values.organization,
         email: values.email,

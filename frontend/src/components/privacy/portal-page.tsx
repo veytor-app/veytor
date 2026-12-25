@@ -106,11 +106,15 @@ function PortalOverview({ notice }: { notice?: PortalRequestReason }) {
   const phoneReceipts = usePhoneReceipts(
     erased || signedOut || me.current?.signed_in_with === "email_link" ? null : me.current?.session_reference,
   );
+  // A signed-out overview that is read again (on reconnect or focus) stays signed out until the
+  // answer, so the request form keeps what the person typed.
+  const [wasSignedOut, setWasSignedOut] = useState(false);
+  if ((me.isError || me.current) && wasSignedOut !== signedOut) setWasSignedOut(signedOut);
   if (erased)
     return <ErasureReceiptView erased={erased} organizationSlug={organizationSlug} onBack={() => setErased(null)} />;
 
   // The error comes first: a failed read hides the data of the read before it.
-  if (signedOut) {
+  if (signedOut || (wasSignedOut && !me.isError && !me.current)) {
     return <PortalRequestCard organizationSlug={organizationSlug} reason={notice ?? "visit"} />;
   }
   if (me.isError) {

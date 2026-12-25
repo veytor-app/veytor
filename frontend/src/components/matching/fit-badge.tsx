@@ -1,3 +1,5 @@
+import { useState } from "react";
+
 import { useTranslation } from "react-i18next";
 
 import { Badge } from "@/components/ui/badge";
@@ -25,6 +27,7 @@ export function useScoreText() {
 export function FitBadge({ fit, testId, className }: { fit: FitSummary; testId: string; className?: string }) {
   const { t } = useTranslation();
   const scoreText = useScoreText();
+  const [reasonOpen, setReasonOpen] = useState(false);
   const reason = fit.reason ? t(`jobs.matching.reasons.${fit.reason}`) : null;
   if (fit.status === "scored" && fit.score !== null && fit.tier) {
     return (
@@ -52,15 +55,21 @@ export function FitBadge({ fit, testId, className }: { fit: FitSummary; testId: 
         {label}
       </Badge>
       {reason ? (
-        // A card row cuts a long reason: focus or hover shows all of it.
+        // A card row cuts a long reason: focus, hover or a tap shows all of it.
         <TooltipProvider>
-          <Tooltip>
+          <Tooltip open={reasonOpen} onOpenChange={setReasonOpen}>
             <TooltipTrigger asChild>
               <button
                 type="button"
                 className="text-muted-foreground focus-visible:outline-ring min-w-0 truncate rounded-md text-start text-xs focus-visible:outline-2 focus-visible:-outline-offset-2"
                 data-testid={`${testId}-reason`}
                 data-reason={fit.reason}
+                // The tooltip closes on a press by default, so a tap would never show it.
+                onPointerDown={(event) => event.preventDefault()}
+                onClick={(event) => {
+                  event.preventDefault();
+                  setReasonOpen(true);
+                }}
               >
                 {reason}
               </button>

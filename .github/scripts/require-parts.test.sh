@@ -64,7 +64,8 @@ archive_parts() { # archive_parts <parts id> <build id>
 }
 
 final_job rust-ce-check "Rust Community Edition (--no-default-features)" \
-  rust-ce-build:BUILD_RESULT rust-ce-lint:LINT_RESULT rust-ce-part:PARTS_RESULT
+  rust-ce-build:BUILD_RESULT rust-ce-lint:LINT_RESULT rust-ce-part:PARTS_RESULT \
+  talent-index-role:INDEX_ROLE_RESULT
 final_job rust-ee-check "Rust Enterprise Edition (--all-features)" \
   rust-ee-build:BUILD_RESULT rust-ee-lint:LINT_RESULT rust-ee-part:PARTS_RESULT
 final_job frontend-e2e "Frontend Lint & E2E (Playwright)" frontend-e2e-part:PARTS_RESULT

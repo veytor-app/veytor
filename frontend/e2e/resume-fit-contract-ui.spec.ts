@@ -109,6 +109,13 @@ scenario("shows the fit on cards and its breakdown in the drawer", async ({ page
     translate(appLocale, "jobs.matching.reasons.no_consent"),
   );
   await unscored.blur();
+  await expect(page.getByTestId(/^pipeline-fit-.*-reason-full$/)).toHaveCount(0);
+  // A press, as a tap makes, shows it too.
+  await unscored.click();
+  await expect(page.getByTestId(/^pipeline-fit-.*-reason-full$/)).toContainText(
+    translate(appLocale, "jobs.matching.reasons.no_consent"),
+  );
+  await page.keyboard.press("Escape");
   const cards = page.getByTestId(/^pipeline-card-/);
   await expect(cards).toHaveCount(boardOrder.length);
   for (const [index, id] of boardOrder.entries()) {
@@ -239,4 +246,66 @@ scenario("keeps the fit mounted while the board reads the application again", as
   await expect(page.getByTestId("application-fit-score")).toBeVisible();
   await readsAgain();
   expect(marks.slice(1)).not.toContain(undefined);
+});
+
+/** A stream that stays open and names nothing, so the board does not poll. */
+const quietStream = () => {
+  window.EventSource = class extends EventTarget {
+    onopen: (() => void) | null = null;
+    onerror = null;
+    readyState = 1;
+    constructor() {
+      super();
+      setTimeout(() => this.onopen?.(), 0);
+    }
+    close() {}
+  } as unknown as typeof EventSource;
+};
+
+scenario("reads the board again while a card is Pending, and stops after", async ({ page }) => {
+  await page.clock.install();
+  await page.addInitScript(quietStream);
+  const pending: Schema["FitSummary"] = { ...pendingCard, status: "pending", reason: "parse_pending" };
+  let stored = false;
+  await openBoard(page, evaluation, () => (stored ? scored : pending));
+  const marks: (string | undefined)[] = [];
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname.endsWith("/pipeline")) marks.push(request.headers()["x-talvoro-background"]);
+  });
+  const card = page.getByTestId(`pipeline-fit-${ids.application}`);
+  await expect(card).toHaveAttribute("data-status", "pending");
+
+  stored = true;
+  await page.clock.runFor(31_000);
+  await expect(card).toHaveAttribute("data-status", "scored");
+  expect(marks).toEqual(["1"]);
+  await page.clock.runFor(95_000);
+  expect(marks).toEqual(["1"]);
+});
+
+scenario("gives the button back when a new scoring changes nothing", async ({ page }) => {
+  await page.clock.install();
+  await openBoard(page, failed, () => pendingCard);
+  await page.route(
+    (url) => url.pathname.endsWith(`/applications/${ids.application}/fit/evaluate`),
+    (route) => route.fulfill({ status: 202, json: {} }),
+  );
+  await followFit(page, () => failed);
+  await page.getByTestId(`application-open-${ids.application}`).click();
+  const button = page.getByTestId("application-fit-evaluate");
+  await button.click();
+  await expect(page.getByTestId("application-fit-requested")).toBeVisible();
+  // The fixture ends the event stream, so the board polls and resets the fit between the drawer's reads.
+  // A reset hides the line for a moment too: only a shown fit without it says the wait is over.
+  await expect
+    .poll(
+      async () => {
+        await page.clock.runFor(3_000);
+        const shown = await page.getByTestId("application-fit-score").isVisible();
+        const waiting = await page.getByTestId("application-fit-requested").isVisible();
+        return shown && !waiting && (await button.isEnabled());
+      },
+      { timeout: 45_000 },
+    )
+    .toBe(true);
 });

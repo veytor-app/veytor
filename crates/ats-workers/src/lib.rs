@@ -462,6 +462,7 @@ impl std::fmt::Debug for Workers {
                     fast_apply_jobs::CONFIRMATION_EMAIL_JOB,
                     ats_core::queue::PARSE_RESUME_QUEUE,
                     ats_core::queue::PURGE_AI_DERIVED_QUEUE,
+                    ats_core::queue::RECOVER_RESUMES_QUEUE,
                 ],
             )
             .field("running", &self.supervisor.jobs().len())

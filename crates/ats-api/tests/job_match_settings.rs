@@ -6,6 +6,7 @@ mod common;
 use std::sync::Arc;
 use std::time::Duration;
 
+use ats_api::app::{AppState, LayerConfig};
 use ats_core::ai::{
     EndpointSource, FakeProvider, GatewaySettings, InMemoryUsageStore, LlmGateway, ProviderConfig,
     ProviderKind, StaticCredentialResolver,
@@ -24,6 +25,7 @@ use ats_core::testing::pipeline::insert_application;
 use ats_core::testing::resumes::RecordingResumeQueue;
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use sqlx::postgres::PgPoolOptions;
 use uuid::Uuid;
 
 use common::{AuthApp, TestResponse, call};
@@ -148,6 +150,39 @@ async fn the_ranking_of_a_job_without_applications_and_its_refusals() {
         let refused = org.call("GET", &format!("ranking?{query}"), None).await;
         assert_eq!(refused.status, status, "{query}: {}", refused.text);
     }
+}
+
+#[tokio::test]
+async fn a_ranking_past_its_statement_limit_is_retryable_and_frees_its_connection() {
+    let org = Org::new("ms-h").await;
+    // One connection, so a later request proves the cancelled one was given back.
+    let pool = PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with(org.app.test_db.connect_options())
+        .await
+        .expect("connect on one connection");
+    let state = AppState::new(pool, testing::digest_keys())
+        .with_clock(org.app.clock.clone())
+        .with_ranking_statement_timeout(Duration::from_secs(1));
+    let router = ats_api::app::router(state, LayerConfig::default());
+    let base = format!("/v1/business-units/{}/jobs/{}", org.unit, org.job);
+    let ranking = format!("{base}/ranking");
+
+    let mut blocker = org.app.pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE applications IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *blocker)
+        .await
+        .unwrap();
+    let refused = call(&router, "GET", &ranking, &org.owner, None).await;
+    assert_eq!(refused.status, 503, "{}", refused.text);
+    assert_eq!(refused.headers["retry-after"], "5");
+    let settings = format!("{base}/match-settings");
+    let read = call(&router, "GET", &settings, &org.owner, None).await;
+    assert_eq!(read.status, 200, "{}", read.text);
+
+    blocker.rollback().await.unwrap();
+    let ranked = call(&router, "GET", &ranking, &org.owner, None).await;
+    assert_eq!(ranked.status, 200, "{}", ranked.text);
 }
 
 #[tokio::test]
@@ -360,6 +395,106 @@ async fn a_save_scores_the_job_again_from_the_stored_vectors() {
     assert_eq!(f.number(&at(before + 2)).await, 2);
     assert_eq!(f.number(audits).await, 6);
     assert_eq!(f.fake.embed_requests().len(), requests);
+}
+
+#[tokio::test]
+async fn candidate_visibility_is_stored_kept_when_left_out_and_recorded() {
+    let org = Org::new("ms-f").await;
+    let mut body = settings(50, 30, 20, json!("senior"));
+    org.call("PUT", "match-settings", Some(body.clone())).await;
+
+    body["candidate_explanation_visible"] = json!(true);
+    for _ in 0..2 {
+        let saved = org.call("PUT", "match-settings", Some(body.clone())).await;
+        assert_eq!(saved.status, 200, "{}", saved.text);
+        assert_eq!(saved.json()["candidate_explanation_visible"], true);
+    }
+    // Only the first of the two changed something.
+    assert_eq!(org.saves().await, 2);
+
+    // A client that does not know the setting, or sends null, never turns it off.
+    for left_out in [None, Some(Value::Null)] {
+        let mut kept = settings(60, 40, 0, Value::Null);
+        if let Some(null) = left_out {
+            kept["candidate_explanation_visible"] = null;
+        }
+        let saved = org.call("PUT", "match-settings", Some(kept)).await;
+        assert_eq!(saved.status, 200, "{}", saved.text);
+        assert_eq!(saved.json()["candidate_explanation_visible"], true);
+    }
+    let read = org.call("GET", "match-settings", None).await.json();
+    assert_eq!(read["candidate_explanation_visible"], true);
+
+    let audit = testing::snapshot(&org.app.pool, "audit_logs")
+        .await
+        .iter()
+        .map(|row| serde_json::from_str::<Value>(row).unwrap())
+        .filter(|row| row["action"] == "job.match_settings_updated")
+        .map(|row| {
+            let details = &row["details"];
+            (
+                details["old"]["candidate_explanation_visible"].clone(),
+                details["new"]["candidate_explanation_visible"].clone(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert!(audit.contains(&(json!(false), json!(true))), "{audit:?}");
+}
+
+#[tokio::test]
+async fn the_settings_of_another_units_job_are_neither_read_nor_changed() {
+    let org = Org::new("ms-g").await;
+    let other = testing::create_business_unit(&org.app.pool, org.id, "Other").await;
+    let uri = format!("/v1/business-units/{other}/jobs/{}/match-settings", org.job);
+    let mut body = settings(50, 30, 20, Value::Null);
+    body["candidate_explanation_visible"] = json!(true);
+    for (method, body) in [("GET", None), ("PUT", Some(body))] {
+        let refused = call(&org.app.router, method, &uri, &org.owner, body).await;
+        assert_eq!(refused.status, 404, "{method}: {}", refused.text);
+    }
+    let read = org.call("GET", "match-settings", None).await.json();
+    assert_eq!(read["candidate_explanation_visible"], false);
+    assert_eq!(org.saves().await, 0);
+}
+
+#[tokio::test]
+async fn a_change_of_candidate_visibility_alone_scores_nothing_again() {
+    let f = Scored::new().await;
+    let version = "SELECT match_settings_version::bigint FROM jobs WHERE status = 'open'";
+    let before = f.number(version).await;
+    let evaluations = testing::snapshot(&f.app.pool, "application_fit_evaluations").await;
+    let explanations = testing::snapshot(&f.app.pool, "fit_explanations").await;
+    let ai_audits = testing::snapshot(&f.app.pool, "ai_scoring_audit_logs").await;
+
+    let mut body = f.call("GET", "match-settings", None).await;
+    let body = body.as_object_mut().expect("the settings");
+    body.remove("similarity");
+    body.remove("seniority_levels");
+    for visible in [true, false] {
+        body.insert("candidate_explanation_visible".to_owned(), json!(visible));
+        let saved = f
+            .call("PUT", "match-settings", Some(Value::Object(body.clone())))
+            .await;
+        assert_eq!(saved["candidate_explanation_visible"], visible);
+    }
+
+    assert_eq!(f.number(version).await, before);
+    assert_eq!(f.tasks().await.len(), 0);
+    assert_eq!(f.counts().await, (2, 0));
+    assert_eq!(
+        testing::snapshot(&f.app.pool, "application_fit_evaluations").await,
+        evaluations
+    );
+    assert_eq!(
+        testing::snapshot(&f.app.pool, "fit_explanations").await,
+        explanations
+    );
+    assert_eq!(
+        testing::snapshot(&f.app.pool, "ai_scoring_audit_logs").await,
+        ai_audits
+    );
+    let saves = "SELECT count(*) FROM audit_logs WHERE action = 'job.match_settings_updated'";
+    assert_eq!(f.number(saves).await, 2);
 }
 
 /// An open job with two criteria and two applications, each with a consented, parsed resume.

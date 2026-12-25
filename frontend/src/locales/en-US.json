@@ -1139,6 +1139,65 @@
         "notFound": "Not found in the resume",
         "cite": "Show in the resume, page {{page}}: {{criterion}}",
         "source": "Written by AI:"
+      },
+      "pageTitle": "Matches",
+      "title": "Matches",
+      "description": "Applications ranked by match score. The pipeline board keeps its own order.",
+      "back": "Back to job",
+      "stage": "Stage",
+      "allStages": "All stages",
+      "preview": "Preview. Nothing is saved.",
+      "pendingCount_one": "{{count}} score pending",
+      "pendingCount_other": "{{count}} scores pending",
+      "loading": "Loading matches",
+      "loadFailed": "The matches could not be loaded.",
+      "empty": "No scored applications.",
+      "notScoredNote": "These applications have no score. They are not ranked low.",
+      "columns": {
+        "candidate": "Candidate",
+        "stage": "Stage",
+        "score": "Score"
+      },
+      "pages": {
+        "label": "Result pages",
+        "first": "First page",
+        "next": "Next page",
+        "nextNotScored": "More not scored"
+      },
+      "levels": {
+        "none": "Not set",
+        "entry": "Entry",
+        "junior": "Junior",
+        "mid": "Mid-level",
+        "senior": "Senior",
+        "lead": "Lead"
+      },
+      "settings": {
+        "title": "Match settings",
+        "loading": "Loading match settings",
+        "loadFailed": "The match settings could not be loaded.",
+        "readOnly": "You can view these settings but not change them.",
+        "total": "Total",
+        "normalize": "Normalize to 100",
+        "noActiveComponent": "Give a skill weight above 0, or set a seniority level. Otherwise nothing can be scored.",
+        "previewNeedsSavedLevel": "Save to see the order with this seniority level.",
+        "previewNormalized": "Weights must total 100 to save. Previewing as {{weights}}.",
+        "recency": "Recency window (months)",
+        "recencyRange": "Enter a whole number from {{min}} to {{max}}.",
+        "seniority": "Seniority level",
+        "save": "Save",
+        "reset": "Reset",
+        "saved": "Saved. Scores are updating.",
+        "saveFailed": "The settings could not be saved."
+      },
+      "help": {
+        "title": "How this score works",
+        "formula": "The score is the weighted average of overall skills, recent skills, and seniority, shown from 0.0 to 5.0 in steps of 0.5. A component that does not apply is left out.",
+        "recency": "A skill used within the recency window counts in full for recent skills; after it, its value declines.",
+        "similarity": "A criterion and a skill match by meaning. A similarity of {{floor}} or less is no match; {{ceiling}} or more is a full match.",
+        "seniority": "Seniority compares years of experience with the minimum for the chosen level. More experience never lowers it.",
+        "level": "Level",
+        "minYears": "Minimum years"
       }
     }
   },
@@ -2637,6 +2696,7 @@
     }
   },
   "errors": {
+    "notSent": "You are offline, so nothing was sent. Try again when you are back online.",
     "notFound": {
       "title": "Page not found",
       "description": "This page does not exist or was moved.",

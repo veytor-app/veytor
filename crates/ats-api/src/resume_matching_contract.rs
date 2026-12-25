@@ -1,5 +1,5 @@
 //! Resume parsing and match scoring contracts (resume-parsing-matching-and-explainability spec
-//! §§7.1, 7.4–7.6). The operations listed in `ResumeMatchingContract` are published for clients
+//! §§7.1, 7.4–7.6, 7.10). The operations listed in `ResumeMatchingContract` are published for clients
 //! before their handlers ship and are not served; the types of the served ones live here too,
 //! among them the fit detail and the manual evaluation, served by `routes::fit`.
 //! The fit explanation types are the final shape of §§7.7–7.9, attached to `GET …/fit` now and
@@ -12,6 +12,7 @@ use uuid::Uuid;
 use crate::error::ProblemDetails;
 use crate::fast_apply_contract::CandidateDocumentItem;
 use crate::pipeline_contract::PipelineCandidate;
+use crate::routes::candidate_exports::ExportOmission;
 
 macro_rules! names {
     ($($(#[$meta:meta])* $name:ident { $($variant:ident,)* })*) => {$(
@@ -66,6 +67,7 @@ names! {
     ExplanationDimension { SkillRelevance, ExperienceRelevance, }
     ExplanationPolarity { Supporting, Contradicting, Missing, Unverified, }
     ExplanationEvidence { Verified, Relocated, Unverified, None, }
+    PortalApplicationsStatus { Complete, Partial, }
 }
 
 /// The closed list of constructs the hidden text rules do not judge.
@@ -307,6 +309,10 @@ pub struct MatchSettings {
     #[serde(deserialize_with = "Option::deserialize")]
     #[schema(required = true)]
     pub seniority_level: Option<MatchSeniorityLevel>,
+    /// Whether candidates see their AI evaluation. A write that leaves it out, or sends null,
+    /// keeps the stored value. The ranking does not send it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub candidate_explanation_visible: Option<bool>,
 }
 
 #[derive(Clone, Deserialize, Serialize, ToSchema)]
@@ -489,6 +495,65 @@ pub struct JobRanking {
     pub next_cursor: Option<String>,
     #[schema(required = true)]
     pub not_scored_next_cursor: Option<String>,
+}
+
+#[derive(Clone, Deserialize, Serialize, ToSchema)]
+pub struct PortalApplicationJob {
+    pub title: String,
+}
+
+/// One criterion in plain language. Never a score, a weight, or a rank.
+#[derive(Clone, Deserialize, Serialize, ToSchema)]
+pub struct PortalEvaluationCriterion {
+    pub name: String,
+    pub dimension: ExplanationDimension,
+    /// `unverified` marks a downgraded item: the statement was not found in the resume.
+    pub polarity: ExplanationPolarity,
+    pub statement: String,
+    /// The resume's own words, only when the quote is verified or relocated.
+    #[schema(required = true)]
+    pub quote: Option<String>,
+}
+
+/// The human review request filed on an evaluation.
+#[derive(Clone, Deserialize, Serialize, ToSchema)]
+pub struct PortalEvaluationReview {
+    #[schema(value_type = String, format = "uuid")]
+    pub request_id: Uuid,
+    /// Awaiting identity check, open, scheduled, completed, or rejected.
+    pub status: String,
+}
+
+#[derive(Clone, Deserialize, Serialize, ToSchema)]
+pub struct PortalEvaluation {
+    #[schema(value_type = String, format = "uuid")]
+    pub ai_audit_entry_id: Uuid,
+    #[schema(format = DateTime)]
+    pub evaluated_at: String,
+    pub criteria: Vec<PortalEvaluationCriterion>,
+    #[schema(required = true)]
+    pub human_review: Option<PortalEvaluationReview>,
+}
+
+#[derive(Clone, Deserialize, Serialize, ToSchema)]
+pub struct PortalApplication {
+    #[schema(value_type = String, format = "uuid")]
+    pub id: Uuid,
+    pub job: PortalApplicationJob,
+    pub business_unit_name: String,
+    #[schema(format = DateTime)]
+    pub created_at: String,
+    /// Null in every phone session, and unless a current explanation may be shown.
+    #[schema(required = true)]
+    pub evaluation: Option<PortalEvaluation>,
+}
+
+#[derive(Clone, Deserialize, Serialize, ToSchema)]
+pub struct PortalApplicationList {
+    pub items: Vec<PortalApplication>,
+    /// `partial` when `omitted` says that an evaluation was left out.
+    pub status: PortalApplicationsStatus,
+    pub omitted: Vec<ExportOmission>,
 }
 
 #[utoipa::path(

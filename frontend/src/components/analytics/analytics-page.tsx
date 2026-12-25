@@ -52,17 +52,18 @@ export function AnalyticsPage({ search, changeSearch }: { search: AnalyticsSearc
     return () => clearInterval(timer);
   }, [client]);
 
-  // When access to the shown tab is lost, the page moves on by itself: that first read is
-  // marked too. A layout effect runs before the new tab's query subscribes.
+  // When access changes, the page can move to another tab by itself: that first read is marked
+  // too. A layout effect runs before the new tab's query subscribes.
   const user = me?.user?.id;
-  const shownTab = useRef(tab);
+  const shown = useRef({ user, tab, asked: search.tab });
   useLayoutEffect(() => {
-    const previous = shownTab.current;
-    shownTab.current = tab;
-    if (user && tab && previous && previous !== tab && !readableDashboards(me).includes(previous)) {
+    const previous = shown.current;
+    shown.current = { user, tab, asked: search.tab };
+    // The person did not ask for it: the same user, the same tab in the URL, another tab shown.
+    if (user && tab && previous.user === user && previous.asked === search.tab && previous.tab !== tab) {
       readInBackground(client, dashboardQuery(user, tab, search));
     }
-  }, [client, me, user, tab, search]);
+  }, [client, user, tab, search]);
 
   if (!me?.user || !tab) return <ForbiddenContent />;
 

@@ -384,6 +384,73 @@ async fn a_staff_erasure_needs_privacy_manage_and_waits_for_a_legal_hold() {
     );
 }
 
+/// A held erasure enqueues the purge inside the request's transaction, so the request needs no
+/// second connection. Each request is the first of its process, when no producer exists yet.
+#[tokio::test]
+async fn a_held_erasure_needs_only_one_database_connection() {
+    let app = AuthApp::new().await;
+    let org = org(&app, "erase-one-connection").await;
+    for (name, by_staff) in [("portal", false), ("staff", true)] {
+        let id = candidate(
+            &app,
+            &org,
+            json!({ "full_name": "One Line", "email": format!("{name}@example.com"), "country_code": "US" }),
+        )
+        .await;
+        append_consent(
+            &app.pool,
+            org.id,
+            org.unit,
+            id,
+            Purpose::AiScoring,
+            ConsentAction::Granted,
+            1,
+            None,
+            app.clock.now(),
+        )
+        .await;
+        let session = portal_session(&app, &org, id).await;
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .max_connections(1)
+            .acquire_timeout(std::time::Duration::from_secs(5))
+            .connect_with(app.test_db.connect_options())
+            .await
+            .unwrap();
+        let state = ats_api::app::AppState::new(pool, ats_core::testing::digest_keys())
+            .with_clock(app.clock.clone())
+            .with_auth(ats_api::app::AuthConfig {
+                public_origin: Some(common::ORIGIN.to_owned()),
+                sessions: ats_core::auth::SessionSettings::default(),
+                trusted_proxies: Vec::new(),
+            });
+        let router = ats_api::app::router(state, ats_api::app::LayerConfig::default());
+
+        let erased = if by_staff {
+            let uri = format!("/v1/business-units/{}/candidates/{id}/erasure", org.unit);
+            call(
+                &router,
+                "POST",
+                &uri,
+                &org.owner_token,
+                Some(json!({ "confirm": true })),
+            )
+            .await
+        } else {
+            portal_call(
+                &router,
+                "POST",
+                "/v1/portal/erasure",
+                &session,
+                Some(json!({ "confirm": true })),
+            )
+            .await
+        };
+
+        assert_eq!(erased.status, 200, "{name}: {}", erased.text);
+        assert_eq!(erased.json()["status"], "scheduled", "{name}");
+    }
+}
+
 /// Spec §7.6: under a legal hold no AI processing happens. While the candidate's erasure is
 /// `scheduled`, the portal refuses a grant (`409 erasure-scheduled`), the consent guard refuses
 /// even a grant that reached the ledger, and a withdrawal still works.

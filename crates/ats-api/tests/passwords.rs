@@ -893,3 +893,54 @@ async fn a_held_session_row_makes_the_change_answer_a_retryable_503() {
     assert!(!password_matches(&app, acme.owner, NEW_PASSWORD).await);
     assert_eq!(throttle_counts(&app).await, (2, 2));
 }
+
+/// On a database whose default is repeatable read, a reset confirmation that waits for the
+/// authorization lock still ends what its holder committed during the wait: the reset reads
+/// after the lock is granted, not from a snapshot taken before it.
+#[tokio::test]
+async fn a_reset_on_a_repeatable_read_database_ends_what_committed_while_it_waited() {
+    let app = Arc::new(AuthApp::with_repeatable_read(None).await);
+    let acme = org(&app, "acme").await;
+    let reset =
+        testing::insert_password_reset(&app.pool, acme.id, acme.owner, common::start_time()).await;
+
+    let mut holder = testing::guarded_tenant_tx(&app.pool, acme.id, Duration::from_secs(10)).await;
+    ats_core::repo::authorization::lock_user(&mut holder, acme.owner)
+        .await
+        .unwrap();
+    let holder_pid = testing::backend_pid(&mut holder).await;
+
+    let confirming = tokio::spawn({
+        let app = app.clone();
+        async move { confirm(&app, reset.expose(), RESET_PASSWORD).await }
+    });
+    testing::until_waiters_on(&app.pool, holder_pid, 1).await;
+
+    let session = common::session_for(&app.pool, acme.id, acme.owner).await;
+    ats_core::repo::mcp_keys::create(
+        &mut holder,
+        ats_core::ids::ApiKeyId::new(),
+        &ats_core::auth::api_keys::ApiKeyToken::generate(),
+        "Created during the wait",
+        acme.owner,
+        common::start_time(),
+        common::start_time() + jiff::SignedDuration::from_hours(24),
+    )
+    .await
+    .unwrap();
+    holder.commit().await.unwrap();
+
+    let confirmed = confirming.await.unwrap();
+    assert_eq!(confirmed.status, 204, "{}", confirmed.text);
+    assert_problem(
+        &common::me(&app.router, &session).await,
+        401,
+        "unauthenticated",
+    );
+    let mut tx = testing::tenant_tx(&app.pool, acme.id).await;
+    let keys = ats_core::repo::mcp_keys::list_for_user(&mut tx, acme.owner)
+        .await
+        .unwrap();
+    assert_eq!(keys.len(), 1);
+    assert!(keys[0].revoked_at.is_some(), "the MCP key is revoked");
+}
