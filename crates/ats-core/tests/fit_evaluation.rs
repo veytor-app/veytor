@@ -5,6 +5,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use ats_core::ai::{BoxFuture, ImageFailure, ImageFormat, ImageSanitizer};
 use ats_core::ai::{
     EmbedStep, EndpointSource, FakeProvider, GatewaySettings, InMemoryUsageStore, LlmError,
     LlmGateway, ManualClock, ProviderConfig, ProviderKind, StaticCredentialResolver,
@@ -701,6 +702,19 @@ async fn replies_of_two_sizes_in_one_run_end_it_as_failed() {
     );
 }
 
+/// The purge reads no image.
+struct NoImage;
+
+impl ImageSanitizer for NoImage {
+    fn sanitize<'a>(
+        &'a self,
+        _format: ImageFormat,
+        _image: &'a [u8],
+    ) -> BoxFuture<'a, Result<Vec<u8>, ImageFailure>> {
+        Box::pin(async { Err(ImageFailure::Operator) })
+    }
+}
+
 /// Reads a resume's bytes as nothing: the purge reads no document.
 struct NoText;
 
@@ -733,6 +747,7 @@ async fn a_new_grant_shows_no_earlier_score_and_the_purge_scores_again() {
         gateway: f.jobs.gateway.clone(),
         store: None,
         extractor: Arc::new(NoText),
+        images: Arc::new(NoImage),
         queue: f.jobs.queue.clone(),
         clock: f.jobs.clock.clone(),
         lock_timeout: f.jobs.lock_timeout,

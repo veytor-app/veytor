@@ -65,6 +65,9 @@ export function AnswerForm({
   const sending = useRef(false);
   // What to say if the request fails because the browser was offline when it was sent.
   const offline = useRef<AnswerProblem | null>(null);
+  // An answer may be recorded from the moment its response is lost. No later refusal, offline
+  // send or switch between accept and decline takes that back, so the message stays.
+  const unconfirmed = useRef(problem === "unconfirmed");
 
   const mutation = useMutation({
     mutationFn: async (answer: Answer) => {
@@ -82,7 +85,10 @@ export function AnswerForm({
     },
     // Offline, fail at once: a paused answer would send the signature by itself on reconnect.
     networkMode: "always",
-    retry: (count, error) => onlineManager.isOnline() && count < 2 && isLostAnswer(error),
+    retry: (count, error) => {
+      if (!offline.current && isLostAnswer(error)) unconfirmed.current = true;
+      return onlineManager.isOnline() && count < 2 && isLostAnswer(error);
+    },
     retryDelay: (attempt) => 500 * (attempt + 1),
     onSettled: () => {
       sending.current = false;
@@ -92,7 +98,7 @@ export function AnswerForm({
       const status = isApiError(error) ? error.status : undefined;
       if (isRefusedLink(error)) {
         show({ kind: "invalid" });
-      } else if (status === 429) {
+      } else if (status === 429 && !unconfirmed.current) {
         onProblem("rateLimited");
       } else if (isApiError(error) && status === 422 && error.errors?.some((f) => f.pointer === "/signature_name")) {
         setNameRefused(true);
@@ -106,7 +112,10 @@ export function AnswerForm({
           (next.offer.letter.sha256 !== offer.letter.sha256 ||
             next.offer.disclosure.sha256 !== offer.disclosure.sha256);
         if (changed) onChanged();
-        else onProblem("unconfirmed");
+        else {
+          unconfirmed.current = true;
+          onProblem("unconfirmed");
+        }
       }
     },
   });
@@ -118,7 +127,7 @@ export function AnswerForm({
   function send(answer: Answer) {
     sending.current = true;
     // An earlier answer that may be recorded stays the thing to say.
-    offline.current = onlineManager.isOnline() ? null : problem === "unconfirmed" ? problem : "offline";
+    offline.current = onlineManager.isOnline() ? null : unconfirmed.current ? "unconfirmed" : "offline";
     onProblem(null);
     mutation.mutate(answer);
   }
@@ -241,7 +250,7 @@ export function AnswerForm({
           onClick={() => {
             setDeclining(!declining);
             setSubmitted(false);
-            onProblem(null);
+            if (!unconfirmed.current) onProblem(null);
           }}
           data-testid="offer-decline-toggle"
         >

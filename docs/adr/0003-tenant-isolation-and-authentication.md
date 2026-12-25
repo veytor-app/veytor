@@ -52,6 +52,7 @@ This ADR owns the architecture contracts of identity and tenancy: isolation, ses
 - Business-unit-owned resources live under `/v1/business-units/{business_unit_id}/…`. The `BusinessUnitScope` extractor resolves that path ID inside the caller's organization (`404` if it is not there) and checks the caller may read it (`403` if not). There is no business-unit request header: the active business unit is a choice in the UI, and every request names its unit in the path.
 - A resource read, changed, or deleted by its own ID is loaded in the caller's organization (`404` otherwise), and the permission is checked in the resource's own unit (`403` otherwise).
 - Repository functions for business-unit-owned data take `(&mut TenantTx, BusinessUnitId, …)` and filter on both `organization_id` and `business_unit_id`. List functions that span units take the `BusinessUnitFilter`.
+- A route that reads several units without naming one in its path applies the same rule as `BusinessUnitScope`: an archived unit is left out unless the caller holds `business_units.manage`, and naming one answers `404`.
 
 **Errors.** These problem types (RFC 7807, `urn:talvoro:problem:<slug>`) are the identity and tenancy error contract. Each slug has exactly one status code.
 

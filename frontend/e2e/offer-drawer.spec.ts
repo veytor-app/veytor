@@ -1,0 +1,208 @@
+// The application drawer's offer section over board reloads. The HTTP responses are synthetic:
+// the test decides when a reload answers, and with what.
+
+import { expect, type Page, test } from "@playwright/test";
+
+import type { components } from "../src/lib/api-types.gen";
+import { pipelineFixtureIds as ids, installPipelineFixture, pipelineFixture } from "./support/pipeline";
+
+type Schema = components["schemas"];
+type Offer = Schema["Offer"];
+/** How the application read answers: as it is, or as a reload that the test controls. */
+type Reload = "current" | "held" | "failing" | "erased" | "gone";
+
+const unit = ids.businessUnit;
+const user = "10000000-0000-4000-8000-000000000011";
+const offerId = "10000000-0000-4000-8000-000000000012";
+const link = "https://careers.example.test/offer#token=synthetic";
+const at = "2026-01-01T00:00:00Z";
+
+function offer(status: Offer["status"]): Offer {
+  return {
+    id: offerId,
+    application_id: ids.application,
+    job_id: ids.job,
+    job_opening_id: "10000000-0000-4000-8000-000000000013",
+    status,
+    revision: 1,
+    additional_terms: null,
+    answer: null,
+    approvals_history: [],
+    approved_at: null,
+    approvers: [],
+    base_salary_cents: 10_000_000,
+    candidate: { id: ids.candidate, full_name: "Example Candidate" } as Offer["candidate"],
+    contract_type: { id: "permanent", label: "Permanent" } as Offer["contract_type"],
+    created_at: at,
+    created_by: { kind: "user", id: user } as unknown as Offer["created_by"],
+    currency: "USD",
+    deliveries: [],
+    expires_at: null,
+    expires_in_days: 7,
+    letter_body: "Synthetic letter",
+    letter_sha256: null,
+    link_delivery: null,
+    pay_findings: [],
+    recipient: { has_email: true, email: "candidate@example.test", changed_since_submission: false, tag: null },
+    rendered_letter: null,
+    salary_period: "year",
+    sent_at: null,
+    sign_on_bonus_cents: null,
+    start_date: "2026-03-01",
+    submitted_at: null,
+    submitted_by: null,
+    updated_at: at,
+    variable_pay_target_cents: null,
+  };
+}
+
+async function openDrawer(page: Page, status: Offer["status"]) {
+  const state: { reload: Reload; held: (() => void)[]; reads: number } = { reload: "current", held: [], reads: 0 };
+  const me: Schema["Me"] = {
+    business_units: [
+      {
+        id: unit,
+        name: "Engineering",
+        archived: false,
+        country_code: "US",
+        currency_code: "USD",
+        distance_unit: "mi",
+        is_external_client: false,
+      },
+    ],
+    organization: { id: unit, name: "Example", slug: "example" },
+    edition: "community",
+    enterprise_modules: [],
+    permissions: {
+      organization: ["organization.read"],
+      business_units: { [unit]: ["applications.read", "jobs.read", "offers.read", "offers.manage"] },
+    },
+    user: { id: user, org_role: "owner", display_name: "Example Recruiter", email: "recruiter@example.test" },
+  };
+  // The first route is the last resort: nothing here may reach a real API.
+  await page.route("**/v1/**", (route) => route.fulfill({ status: 404, json: { status: 404 } }));
+  await page.route("**/v1/me", (route) => route.fulfill({ json: me }));
+  await page.route("**/readyz", (route) => route.fulfill({ json: { status: "ready", checks: [] } }));
+  const fetch = pipelineFixture();
+  await installPipelineFixture(page, async (request) => {
+    if (!new URL(request.url).pathname.endsWith(`/applications/${ids.application}`)) return fetch(request);
+    state.reads += 1;
+    if (state.reload === "held") await new Promise<void>((resolve) => state.held.push(resolve));
+    if (state.reload === "failing") return Response.json({ status: 500 }, { status: 500 });
+    if (state.reload === "gone") return Response.json({ status: 404 }, { status: 404 });
+    const response = await fetch(request);
+    if (state.reload !== "erased") return response;
+    const application: Schema["PipelineApplication"] = await response.json();
+    return Response.json({
+      ...application,
+      candidate: { id: ids.candidate, full_name: null, email: null, anonymized: true },
+    });
+  });
+  await page.route(`**/applications/${ids.application}/offers`, (route) =>
+    // After an erasure the offers cannot be read again, so anything still shown comes from before it.
+    state.reload === "erased"
+      ? route.fulfill({ status: 500, json: { status: 500 } })
+      : route.fulfill({ json: { items: [offer(status)] } }),
+  );
+  await page.route(`**/offers/${offerId}/share`, (route) => route.fulfill({ json: { url: link } }));
+  await page.clock.install();
+  await page.goto(`/jobs/${ids.job}/pipeline?application=${ids.application}`);
+  await expect(page.getByTestId("offer-summary")).toBeVisible();
+  // The fixture ends the stream, so only the 15-second poll reads the board again.
+  await expect(page.getByTestId("pipeline-live-status")).toHaveAttribute("data-live", "false");
+
+  /** Comes to the next poll, whose reload of the application answers as `reload` says. */
+  async function poll(reload: Reload) {
+    state.reload = reload;
+    const before = state.reads;
+    await expect
+      .poll(async () => {
+        await page.clock.fastForward(16_000);
+        return state.reads;
+      })
+      .toBeGreaterThan(before);
+  }
+
+  function release(reload: Reload) {
+    state.reload = reload;
+    for (const resolve of state.held.splice(0)) resolve();
+  }
+
+  /** The reload stays unanswered, then fails with its retries, then succeeds; `check` holds throughout. */
+  async function surviveReload(check: () => Promise<void>) {
+    await poll("held");
+    await expect(page.getByTestId("pipeline-application-loading")).toBeAttached();
+    await check();
+    release("failing");
+    await expect
+      .poll(async () => {
+        await page.clock.fastForward(5_000);
+        return page.getByTestId("pipeline-application-error").count();
+      })
+      .toBe(1);
+    await check();
+    await poll("current");
+    await expect(page.getByTestId("pipeline-application-stage")).toBeAttached();
+    await check();
+  }
+
+  return { poll, surviveReload };
+}
+
+test("a reload of the application keeps the confirm dialog", async ({ page }) => {
+  const drawer = await openDrawer(page, "approved");
+  await page.getByTestId("offer-send").click();
+  await drawer.surviveReload(() => expect(page.getByTestId("offer-confirm")).toBeVisible());
+});
+
+test("a reload of the application keeps what was typed in the offer editor", async ({ page }) => {
+  const drawer = await openDrawer(page, "draft");
+  await page.getByTestId("offer-edit").click();
+  await page.getByTestId("field-offer-additional_terms").fill("Unsaved terms");
+  await drawer.surviveReload(() =>
+    expect(page.getByTestId("field-offer-additional_terms")).toHaveValue("Unsaved terms"),
+  );
+});
+
+test("a reload of the application keeps the share link", async ({ page }) => {
+  const drawer = await openDrawer(page, "sent_to_candidate");
+  await page.getByTestId("offer-share").click();
+  await page.getByTestId("offer-confirm-submit").click();
+  await drawer.surviveReload(() => expect(page.getByTestId("offer-share-url")).toHaveValue(link));
+});
+
+test("the offer is not shown while the application cannot be read again", async ({ page }) => {
+  const drawer = await openDrawer(page, "sent_to_candidate");
+  // The candidate may have been erased since the last read, so the letter must not stay up.
+  await drawer.poll("failing");
+  await expect
+    .poll(async () => {
+      await page.clock.fastForward(5_000);
+      return page.getByTestId("pipeline-application-error").count();
+    })
+    .toBe(1);
+  await expect(page.getByTestId("offer-summary")).toBeHidden();
+  await drawer.poll("current");
+  await expect(page.getByTestId("offer-summary")).toBeVisible();
+});
+
+for (const reload of ["erased", "gone"] as const) {
+  test(`a reload that finds the candidate ${reload} closes the share link and drops the offer`, async ({ page }) => {
+    const drawer = await openDrawer(page, "sent_to_candidate");
+    await page.getByTestId("offer-share").click();
+    await page.getByTestId("offer-confirm-submit").click();
+    await expect(page.getByTestId("offer-share-url")).toHaveValue(link);
+    await drawer.poll(reload);
+    await expect(page.getByTestId("offer-share-dialog")).toHaveCount(0);
+    await expect(page.getByTestId("offer-summary")).toHaveCount(0);
+  });
+
+  test(`a reload that finds the candidate ${reload} closes the editor and drops the offer`, async ({ page }) => {
+    const drawer = await openDrawer(page, "draft");
+    await page.getByTestId("offer-edit").click();
+    await page.getByTestId("field-offer-additional_terms").fill("Unsaved terms");
+    await drawer.poll(reload);
+    await expect(page.getByTestId("offer-editor")).toHaveCount(0);
+    await expect(page.getByTestId("offer-summary")).toHaveCount(0);
+  });
+}
