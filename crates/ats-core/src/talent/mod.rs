@@ -9,6 +9,7 @@ pub mod audit_budget;
 mod embedding_config;
 mod identity_runs;
 pub mod jobs;
+pub mod page;
 pub(crate) mod privacy;
 pub mod query;
 pub mod query_embedding;
