@@ -24,8 +24,9 @@ import { fieldErrorKey } from "@/lib/server-errors";
 import type { Me } from "@/lib/session";
 
 import { EditorSection } from "./form-controls";
-import { complianceFindingLabel, JobCompliance, jobFieldSource, revealJobField } from "./job-compliance";
+import { JobCompliance, revealJobField } from "./job-compliance";
 import { useJobLabels } from "./job-labels";
+import { JobNotReady } from "./job-not-ready";
 import { USER_CONTENT } from "./user-content";
 
 export type WorkflowActions = {
@@ -269,46 +270,30 @@ function ApprovalHistory({ items }: { items: Approval[] }) {
 }
 
 function WorkflowError({ error, job, editable }: { error: unknown; job: Job; editable: boolean }) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   if (!error) {
     return null;
   }
   const type = isApiError(error) ? error.type : "";
   if (isApiError(error) && type === JOB_NOT_READY_TYPE) {
-    const issues = new Map((error.errors ?? []).map((issue) => [JSON.stringify([issue.pointer, issue.code]), issue]));
     return (
-      <div role="alert" className="rounded-md border p-3 text-sm" data-testid="job-not-ready">
-        <p className="font-semibold">{t("jobs.workflow.notReady")}</p>
-        <ul className="list-disc space-y-1 ps-5">
-          {Array.from(issues, ([key, { code, pointer }]) => {
-            const finding = job.compliance.findings.find(
-              (candidate) => candidate.code === code && candidate.pointer === pointer,
-            );
-            const target = jobFieldSource(job, pointer, editable);
-            const message = finding
-              ? complianceFindingLabel(t, finding)
-              : code?.startsWith("compliance.")
-                ? t("jobs.workflow.checkCompliance")
-                : t(fieldErrorKey(i18n, code));
-            return (
-              <li key={key}>
-                {message}
-                {target ? (
-                  <Button
-                    type="button"
-                    variant="link"
-                    size="sm"
-                    className="ms-2 h-auto max-w-full p-0 text-start break-words whitespace-normal"
-                    onClick={(event) => revealJobField(event.currentTarget, target.id, finding, target.savedText)}
-                  >
-                    {t(target.label, { number: target.number })}
-                  </Button>
-                ) : null}
-              </li>
-            );
-          })}
-        </ul>
-      </div>
+      <JobNotReady
+        error={error}
+        job={job}
+        editable={editable}
+        title={t("jobs.workflow.notReady")}
+        renderTarget={(target, finding) => (
+          <Button
+            type="button"
+            variant="link"
+            size="sm"
+            className="ms-2 h-auto max-w-full p-0 text-start break-words whitespace-normal"
+            onClick={(event) => revealJobField(event.currentTarget, target.id, finding, target.savedText)}
+          >
+            {t(target.label, { number: target.number })}
+          </Button>
+        )}
+      />
     );
   }
   return (

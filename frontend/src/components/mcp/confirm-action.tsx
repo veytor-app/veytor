@@ -28,6 +28,8 @@ export type ConfirmRequest = {
   run: () => Promise<unknown>;
   /** The translated message for a refusal; the dialog stays open and shows it. */
   errorMessage: (error: unknown) => string;
+  /** A refusal that needs more than one line: shown in place of the message. */
+  errorDetail?: (error: unknown) => ReactNode;
 };
 
 export function ConfirmAction({ request, onClose }: { request: ConfirmRequest | null; onClose: () => void }) {
@@ -49,13 +51,16 @@ function Content({ request, onClose }: { request: ConfirmRequest; onClose: () =>
     networkMode: "always",
   });
 
+  const detail = mutation.isError ? request.errorDetail?.(mutation.error) : null;
+
   return (
     <AlertDialogContent data-testid={request.testId}>
       <AlertDialogHeader>
         <AlertDialogTitle>{request.title}</AlertDialogTitle>
         <AlertDialogDescription>{request.description}</AlertDialogDescription>
       </AlertDialogHeader>
-      {mutation.isError ? (
+      {detail}
+      {mutation.isError && !detail ? (
         <ErrorText testId={`${request.testId}-error`}>
           {isNotSent(mutation.error) ? t("errors.notSent") : request.errorMessage(mutation.error)}
         </ErrorText>

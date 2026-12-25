@@ -88,3 +88,30 @@ export async function confirmGateProposal(id: string, client: ApiClient = apiCli
 export async function cancelGateProposal(id: string, client: ApiClient = apiClient) {
   await client.DELETE("/v1/me/gate-proposals/{proposal_id}", { params: { path: { proposal_id: id } } });
 }
+
+/** The longest delay a browser timer takes. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
+const MAX_OVERDUE_DELAY_MS = 60_000;
+
+/**
+ * When to read the list again: at the next expiry. This computer's clock may be ahead of the
+ * server's, so a listed proposal can look expired; then the list is read again, less often each
+ * time, until the server drops it.
+ */
+export function nextReadDelay(expiries: number[], now: number, overdueReads: number): number | undefined {
+  const delays = expiries.map((at) => (at > now ? at - now : Math.min(1000 * 2 ** overdueReads, MAX_OVERDUE_DELAY_MS)));
+  return delays.length > 0 ? Math.min(...delays, MAX_TIMER_MS) : undefined;
+}
+
+/**
+ * The shown proposals that the list no longer holds. The list is newest first and read a page at a
+ * time, so while more pages exist, a new proposal moves the last ones off the loaded pages: those
+ * have not left.
+ */
+export function leftProposals<T extends { id: string }>(shown: T[], current: T[], hasMore: boolean): T[] {
+  const ids = new Set(current.map((item) => item.id));
+  const known = new Set(shown.map((item) => item.id));
+  const lastKept = shown.findLastIndex((item) => ids.has(item.id));
+  const pushed = hasMore && current.some((item) => !known.has(item.id));
+  return shown.filter((item, index) => !ids.has(item.id) && !(pushed && index > lastKept));
+}

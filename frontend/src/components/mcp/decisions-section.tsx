@@ -5,9 +5,11 @@ import { type QueryClient, useInfiniteQuery, useMutation, useQuery, useQueryClie
 import { Check, Info, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import { JobNotReady } from "@/components/jobs/job-not-ready";
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { isApiError } from "@/lib/api-client";
 import { refreshActive } from "@/lib/background-reads";
 import {
   cancelGateProposal,
@@ -17,10 +19,13 @@ import {
   type GateProposal,
   gateProposalsQueryOptions,
   isKnownGate,
+  leftProposals,
+  nextReadDelay,
   type ProposalRefusal,
   proposalFailure,
   refreshAfterDecision,
 } from "@/lib/gate-proposals";
+import { JOB_NOT_READY_TYPE } from "@/lib/jobs/workflow";
 import { assertOnline, isNotSent } from "@/lib/not-sent";
 
 import { ConfirmAction, type ConfirmRequest } from "./confirm-action";
@@ -29,10 +34,13 @@ import { Section } from "./shared";
 import { CODE_CLASSES, USER_CONTENT } from "./user-content";
 
 /** What happened to a proposal. It stays on screen after the list no longer has the row. */
-type Notice = { id: string; text: string; problem: boolean };
-
-/** The longest delay a browser timer takes. */
-const MAX_TIMER_MS = 2 ** 31 - 1;
+type Notice = {
+  id: string;
+  text: string;
+  problem: boolean;
+  /** It says why the row may be gone, so the row leaving adds nothing. */
+  explains: boolean;
+};
 
 /** The refusals after which the server no longer holds the proposal as pending. */
 const CLOSING_REFUSALS: ReadonlySet<ProposalRefusal> = new Set(["stale", "expired", "used", "gone"]);
@@ -62,18 +70,21 @@ function useRefusalText() {
 export function DecisionsSection() {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const refusalText = useRefusalText();
   const proposals = useInfiniteQuery(gateProposalsQueryOptions());
   const [notices, setNotices] = useState<Notice[]>([]);
   const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
   const items = proposals.data?.pages.flatMap((page) => page.items) ?? [];
-  // Proposals this view decided itself: their leaving the list says nothing about expiry.
+  // Proposals this view decided itself, or was told are closed: their leaving needs no message.
   const decided = useRef(new Set<string>());
   const shown = useRef<GateProposal[]>([]);
 
+  // The row this view last answered, and where it was: focus moves on from there once it is gone.
+  const answered = useRef<{ id: string; index: number } | null>(null);
+  const list = useRef<HTMLUListElement>(null);
+
   const notify = useCallback(
-    (id: string, text: string, problem = true) =>
-      setNotices((current) => [...current.filter((notice) => notice.id !== id), { id, text, problem }]),
+    (id: string, text: string, problem = true, explains = false) =>
+      setNotices((current) => [...current.filter((notice) => notice.id !== id), { id, text, problem, explains }]),
     [],
   );
 
@@ -82,31 +93,67 @@ export function DecisionsSection() {
     [],
   );
 
-  // An expired proposal is missing from the next read: say what left the list.
+  // A row that left the list without this view deciding it. The list does not say why.
   useEffect(() => {
     if (!proposals.data) return;
     const current = proposals.data.pages.flatMap((page) => page.items);
-    const ids = new Set(current.map((item) => item.id));
-    for (const gone of shown.current) {
-      if (!ids.has(gone.id) && !decided.current.has(gone.id) && Date.parse(gone.expires_at) <= Date.now()) {
-        notify(gone.id, refusalText("expired", gone, subjectName(queryClient, gone)));
-      }
+    for (const gone of leftProposals(shown.current, current, proposals.hasNextPage)) {
+      if (decided.current.has(gone.id)) continue;
+      const text = t("settings.mcp.decisions.left", {
+        proposal: t(`settings.mcp.decisions.proposal.${gone.decision === "reject" ? "reject" : "approve"}`, {
+          name: subjectName(queryClient, gone),
+        }),
+      });
+      setNotices((notices) =>
+        notices.some((notice) => notice.id === gone.id && notice.explains)
+          ? notices
+          : [
+              ...notices.filter((notice) => notice.id !== gone.id),
+              { id: gone.id, text, problem: false, explains: true },
+            ],
+      );
     }
     shown.current = current;
-  }, [proposals.data, queryClient, refusalText, notify]);
+  }, [proposals.data, proposals.hasNextPage, queryClient, t]);
 
-  // Reads again when the next proposal on screen expires.
-  const nextExpiry = Math.min(...items.map((item) => Date.parse(item.expires_at)).filter((at) => at > Date.now()));
-  // Nobody asked for this read, so it must not extend the session. Its failure shows with the query.
+  // Reads again when a proposal on screen expires. Nobody asked for this read, so it must not
+  // extend the session. Its failure shows with the query.
+  const overdueReads = useRef({ ids: "", count: 0 });
   useEffect(() => {
-    if (!Number.isFinite(nextExpiry)) return;
-    const read = () => void refreshActive(queryClient, GATE_PROPOSALS_QUERY_KEY).catch(() => undefined);
-    const timer = setTimeout(read, Math.min(nextExpiry - Date.now(), MAX_TIMER_MS));
+    // An unchanged list keeps its data, so the time of the read is what sets the next one.
+    if (!proposals.dataUpdatedAt || !proposals.data) return;
+    const listed = proposals.data.pages.flatMap((page) => page.items);
+    const now = Date.now();
+    const overdue = listed.filter((item) => Date.parse(item.expires_at) <= now);
+    const ids = overdue.map((item) => item.id).join();
+    if (overdueReads.current.ids !== ids) overdueReads.current = { ids, count: 0 };
+    const delay = nextReadDelay(
+      listed.map((item) => Date.parse(item.expires_at)),
+      now,
+      overdueReads.current.count,
+    );
+    if (delay === undefined) return;
+    const timer = setTimeout(() => {
+      overdueReads.current.count += 1;
+      void refreshActive(queryClient, GATE_PROPOSALS_QUERY_KEY).catch(() => undefined);
+    }, delay);
     return () => clearTimeout(timer);
-  }, [nextExpiry, queryClient]);
+  }, [proposals.data, proposals.dataUpdatedAt, queryClient]);
+
+  // An answered row takes keyboard focus with it: put it on the row now in its place, else on the
+  // section. Focus that the person has moved elsewhere stays there.
+  useEffect(() => {
+    const target = answered.current;
+    if (!target || confirm || items.some((item) => item.id === target.id)) return;
+    answered.current = null;
+    if (document.activeElement && document.activeElement !== document.body) return;
+    const rows = list.current?.querySelectorAll<HTMLElement>("[data-proposal]");
+    const next = rows?.[Math.min(target.index, rows.length - 1)];
+    (next ?? document.getElementById(DECISIONS_SECTION_ID))?.focus();
+  });
 
   return (
-    <Section id={DECISIONS_SECTION_ID} testId="mcp-decisions" title={t("settings.mcp.decisions.title")}>
+    <Section id={DECISIONS_SECTION_ID} testId="mcp-decisions" title={t("settings.mcp.decisions.title")} tabIndex={-1}>
       {/* Mounted while empty: a live region that arrives with its content is often not announced. */}
       <ul
         className={notices.length > 0 ? "flex flex-col gap-2" : "sr-only"}
@@ -149,15 +196,17 @@ export function DecisionsSection() {
         </p>
       ) : null}
       {items.length > 0 ? (
-        <ul className="bg-card divide-y rounded-md border">
-          {items.map((proposal) => (
+        <ul ref={list} className="bg-card divide-y rounded-md border">
+          {items.map((proposal, index) => (
             <ProposalRow
               key={proposal.id}
               proposal={proposal}
               ask={setConfirm}
               notify={notify}
-              dismiss={dismiss}
               decided={decided.current}
+              answering={() => {
+                answered.current = { id: proposal.id, index };
+              }}
             />
           ))}
         </ul>
@@ -183,14 +232,14 @@ function ProposalRow({
   proposal,
   ask,
   notify,
-  dismiss,
   decided,
+  answering,
 }: {
   proposal: GateProposal;
   ask: (request: ConfirmRequest) => void;
-  notify: (id: string, text: string, problem?: boolean) => void;
-  dismiss: (id: string) => void;
+  notify: (id: string, text: string, problem?: boolean, explains?: boolean) => void;
   decided: Set<string>;
+  answering: () => void;
 }) {
   const refusalText = useRefusalText();
   const { t, i18n } = useTranslation();
@@ -205,34 +254,34 @@ function ProposalRow({
    * Sends the person's answer. A refusal that no retry can change, and a lost answer, become a
    * notice and read the list again; anything else is thrown to the caller.
    */
-  const send = async (write: () => Promise<void>, done: string | null) => {
+  const send = async (write: () => Promise<void>, done: string) => {
     try {
       assertOnline();
       await write();
     } catch (error) {
       const failure = isNotSent(error) ? "retry" : proposalFailure(error);
       if (failure === "retry") throw error;
-      // A lost confirmation may have decided it, so a later expiry must not say that nothing was.
-      const closed = failure === "unknown" ? done !== null : CLOSING_REFUSALS.has(failure);
-      if (closed) decided.add(proposal.id);
+      if (failure !== "unknown" && CLOSING_REFUSALS.has(failure)) decided.add(proposal.id);
+      answering();
       notify(
         proposal.id,
         failure === "unknown"
           ? t("settings.mcp.decisions.unconfirmed", { name })
           : refusalText(failure, proposal, name),
+        true,
+        true,
       );
       void refreshAfterDecision(queryClient, proposal);
       return;
     }
     decided.add(proposal.id);
-    // An earlier failure of this proposal no longer holds.
-    if (done) notify(proposal.id, done, false);
-    else dismiss(proposal.id);
+    answering();
+    notify(proposal.id, done, false, true);
     await refreshAfterDecision(queryClient, proposal);
   };
 
   const cancel = useMutation({
-    mutationFn: () => send(() => cancelGateProposal(proposal.id), null),
+    mutationFn: () => send(() => cancelGateProposal(proposal.id), t("settings.mcp.decisions.cancelled", { name })),
     onError: (error) =>
       notify(proposal.id, t(isNotSent(error) ? "errors.notSent" : "settings.mcp.decisions.cancelFailed")),
     networkMode: "always",
@@ -245,7 +294,12 @@ function ProposalRow({
   const busy = cancel.isPending || confirming.isPending;
 
   return (
-    <li className="flex flex-wrap items-start gap-3 p-3" data-testid="mcp-decision-row" data-proposal={proposal.id}>
+    <li
+      className="focus-visible:ring-ring flex flex-wrap items-start gap-3 p-3 outline-none focus-visible:ring-2 focus-visible:ring-inset"
+      data-testid="mcp-decision-row"
+      data-proposal={proposal.id}
+      tabIndex={-1}
+    >
       <div className="flex min-w-0 flex-1 basis-64 flex-col gap-1">
         <div className="flex flex-wrap items-center gap-2">
           <Badge variant={decision === "reject" ? "secondary" : "outline"} className="font-normal">
@@ -312,6 +366,11 @@ function ProposalRow({
               destructive: decision === "reject",
               run: () => confirming.mutateAsync(),
               errorMessage: () => t("settings.mcp.decisions.confirmFailed"),
+              errorDetail: (error) => {
+                if (!isApiError(error) || error.type !== JOB_NOT_READY_TYPE) return null;
+                const job = queryClient.getQueryData(GATE_SUBJECTS.job_approval(proposal).queryKey);
+                return <JobNotReady error={error} job={job} title={t("settings.mcp.decisions.notReady")} />;
+              },
             })
           }
         >
