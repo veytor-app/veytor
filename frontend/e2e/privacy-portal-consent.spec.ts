@@ -318,12 +318,22 @@ test.describe("Privacy portal consent", () => {
       },
       { times: 1 },
     );
+    // The read is held, so that the unconfirmed answer is on screen before it settles.
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(meUrl, async (route) => {
+      await held;
+      await route.continue();
+    });
     await lostWithdraw();
     await expect(consentError).toContainText(app.t("privacy.consents.unconfirmed"));
-    // Reconnecting reads the overview again, which shows the withdrawal the server applied.
-    await page.context().setOffline(true);
-    await page.context().setOffline(false);
+    // The read shows the withdrawal the server applied: nothing is left to send again.
+    release();
     await expect(aiCard).toHaveAttribute("data-status", "withdrawn");
+    await expect(consentError).toHaveCount(0);
+    await page.unroute(meUrl);
     const grantAgain = aiCard.getByTestId("consent-grant-ai_scoring");
     expect(await answerTo(page, "PUT", consentUrl, () => grantAgain.click())).toBe(200);
     await expect(aiCard.getByTestId("consent-status-ai_scoring")).toHaveText(app.t("privacy.consents.status.active"));

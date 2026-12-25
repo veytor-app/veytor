@@ -74,7 +74,7 @@ export function ConsentCard({
   const leavePortal = useLeavePortal(organizationSlug);
   const grants = useContext(PhoneReceipts);
   // A decision whose answer was lost stays unknown, whatever a later offline attempt does,
-  // until a decision succeeds: that settles the state of the consent.
+  // until a decision succeeds or a read shows it: that settles the state of the consent.
   const [writes, setWrites] = useState(decisionWrites);
   // The decision whose answer was lost, and the read that was on screen then: the next decision
   // needs a newer one.
@@ -83,7 +83,10 @@ export function ConsentCard({
   // A read can finish before a slow decision commits. Until one shows that decision, or a later
   // decision succeeds, the status it gives is not shown as current.
   const unsettled = lost !== null && (state.status === "active") !== (lost.action === "grant");
-  if (lost && !unread && !unsettled) setLost(null);
+  if (lost && !unread && !unsettled) {
+    setLost(null);
+    setWrites(decisionWrites());
+  }
   const mutation = useMutation({
     mutationFn: (action: ConsentDecisionAction) =>
       writes[action](() => decideConsent(purpose, action, notice, sessionReference)),
@@ -163,8 +166,10 @@ export function ConsentCard({
     if (isErasureScheduled(mutation.error)) {
       return { testId: `consent-erasure-scheduled-${purpose}`, text: t("privacy.consents.erasureScheduled") };
     }
-    const key = isCandidateWriteOutcomeUnknown(mutation.error) ? "unconfirmed" : "failed";
-    return { testId: `consent-error-${purpose}`, text: t(`privacy.consents.${key}`) };
+    const unknown = isCandidateWriteOutcomeUnknown(mutation.error);
+    // Once a read shows the lost decision, "send it again" would name the opposite action.
+    if (unknown && !lost) return null;
+    return { testId: `consent-error-${purpose}`, text: t(`privacy.consents.${unknown ? "unconfirmed" : "failed"}`) };
   })();
 
   return (
