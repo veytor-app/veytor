@@ -211,3 +211,150 @@ test("a recruiter creates an MCP key and runs the job tools in the playground", 
     await owner.dispose();
   }
 });
+
+test("a proposed job approval waits for the person, who confirms or cancels it", async ({
+  account,
+  app,
+  page,
+}, testInfo) => {
+  test.setTimeout(180_000);
+  const origin = app.monitor.appOrigin;
+  const owner = await OwnerApi.signIn(origin, account);
+  try {
+    const unit = await owner.createUnit(`MCP gate ${randomUUID().slice(0, 8)}`);
+    const member = (name: string, role: "recruiter" | "hiring_manager") =>
+      owner.createUser(name, "member", [{ business_unit_id: unit, role }]);
+    const recruiter = await member("gate-recruiter", "recruiter");
+    const manager = await member("gate-manager", "hiring_manager");
+    const headers = { Origin: origin };
+    const jobs = new URL(`v1/business-units/${unit}/jobs`, app.monitor.apiBase).toString();
+
+    await signInAs(page, origin, recruiter);
+    app.signedIn();
+    const submit = async (title: string) => {
+      const created = await page.request.post(jobs, {
+        headers,
+        data: {
+          title,
+          contract_type: "clt",
+          location_city: "Campinas",
+          location_subdivision_code: "BR-SP",
+          description: "Build reliable software for the recruiting team.",
+          requirements_json: { criteria: [{ name: "Software development", weight: 100 }] },
+        },
+      });
+      expect(created.status()).toBe(201);
+      const url = `${jobs}/${(await created.json()).id}`;
+      const submitted = await page.request.post(`${url}/submit`, { headers });
+      expect(submitted.status()).toBe(200);
+      const job = await submitted.json();
+      return { title, url, id: job.id as string, approvalId: job.pending_approval.id as string };
+    };
+    const confirmed = await submit(`Confirmed role ${randomUUID().slice(0, 8)}`);
+    const cancelled = await submit(`Cancelled role ${randomUUID().slice(0, 8)}`);
+    const withdrawn = await submit(`Withdrawn role ${randomUUID().slice(0, 8)}`);
+
+    await signInAs(page, origin, manager);
+    await app.open("/settings/mcp-and-webhooks");
+    const section = page.getByTestId("mcp-decisions");
+    const rows = section.getByTestId("mcp-decision-row");
+    const row = (title: string) => rows.filter({ hasText: title });
+    const status = async (url: string) => (await (await page.request.get(url)).json()).status as string;
+    const comment = "<b>Plain text</b> from an agent";
+
+    await test.step("nothing waits at first", async () => {
+      await expect(page.getByTestId("mcp-decisions-empty")).toHaveText(app.t("settings.mcp.decisions.empty"));
+    });
+
+    await test.step("a playground call proposes and decides nothing", async () => {
+      await page.getByTestId("mcp-tool-ats_submit_human_gate_decision").click();
+      await page.getByTestId("mcp-raw-toggle").click();
+      for (const job of [confirmed, cancelled, withdrawn]) {
+        await page.getByTestId("mcp-raw").fill(
+          JSON.stringify({
+            business_unit_id: unit,
+            gate: "job_approval",
+            job_id: job.id,
+            approval_id: job.approvalId,
+            decision: "approve",
+            comment,
+          }),
+        );
+        await page.getByTestId("mcp-run").click();
+        await page.getByTestId("mcp-run-dialog-confirm").click();
+        await expect(row(job.title)).toBeVisible();
+      }
+      await expect(page.getByTestId("mcp-result")).toContainText("pending_confirmation");
+      await expect(row(confirmed.title)).toContainText(app.t("settings.mcp.decisions.playground"));
+      await expect(row(confirmed.title).getByTestId("mcp-decision-comment")).toHaveText(comment);
+      expect(await status(confirmed.url)).toBe("pending_approval");
+      await section.screenshot({ path: testInfo.outputPath("decisions.png") });
+      for (const width of [1024, 768, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+        await section.screenshot({ path: testInfo.outputPath(`decisions-${width}.png`) });
+      }
+      await page.setViewportSize({ width: 1440, height: 900 });
+    });
+
+    await test.step("cancel removes the proposal and leaves the job pending", async () => {
+      await row(cancelled.title).getByTestId("mcp-decision-cancel").click();
+      await expect(rows).toHaveCount(2);
+      expect(await status(cancelled.url)).toBe("pending_approval");
+    });
+
+    await test.step("a confirmation with no answer is not confirmed", async () => {
+      const url = `**/v1/me/gate-proposals/*/confirm`;
+      const id = await row(confirmed.title).getAttribute("data-proposal");
+      app.monitor.expectFailedRequest(new URL(`v1/me/gate-proposals/${id}/confirm`, app.monitor.apiBase).toString());
+      await page.route(url, (route) => route.abort("connectionreset"), { times: 1 });
+      await row(confirmed.title).getByTestId("mcp-decision-confirm").click();
+      await page.getByTestId("mcp-decision-dialog-confirm").click();
+      await expect(page.getByTestId("mcp-decision-notice")).toHaveText(
+        app.t("settings.mcp.decisions.unconfirmed", { name: confirmed.title }),
+      );
+      await expect(rows).toHaveCount(2);
+    });
+
+    await test.step("confirm asks first, then approves the job", async () => {
+      await row(confirmed.title).getByTestId("mcp-decision-confirm").focus();
+      await page.keyboard.press("Enter");
+      const dialog = page.getByTestId("mcp-decision-dialog");
+      await expect(dialog).toContainText(
+        app.t("settings.mcp.decisions.dialog.approve.description", { name: confirmed.title }),
+      );
+      await page.screenshot({ path: testInfo.outputPath("decision-dialog.png") });
+      await page.getByTestId("mcp-decision-dialog-confirm").click();
+      await expect(dialog).toHaveCount(0);
+      await expect(
+        page.getByText(app.t("settings.mcp.decisions.done.approve", { name: confirmed.title })),
+      ).toBeVisible();
+      await expect(rows).toHaveCount(1);
+      expect(await status(confirmed.url)).toBe("open");
+    });
+
+    await test.step("a stale proposal says so after it leaves the list", async () => {
+      const id = await row(withdrawn.title).getAttribute("data-proposal");
+      await signInAs(page, origin, recruiter);
+      const result = await page.request.post(`${withdrawn.url}/withdraw`, {
+        headers,
+        data: { approval_id: withdrawn.approvalId },
+      });
+      expect(result.status()).toBe(200);
+      await signInAs(page, origin, manager);
+      app.monitor.expectErrorResponse({
+        url: new URL(`v1/me/gate-proposals/${id}/confirm`, app.monitor.apiBase).toString(),
+        status: 409,
+      });
+      await row(withdrawn.title).getByTestId("mcp-decision-confirm").click();
+      await page.getByTestId("mcp-decision-dialog-confirm").click();
+      await expect(rows).toHaveCount(0);
+      await expect(
+        page.getByTestId("mcp-decision-notice").filter({ hasText: app.t("settings.mcp.decisions.refusals.stale") }),
+      ).toBeVisible();
+      await section.screenshot({ path: testInfo.outputPath("decisions-stale.png") });
+    });
+  } finally {
+    await owner.dispose();
+  }
+});

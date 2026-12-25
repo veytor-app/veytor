@@ -1,0 +1,278 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+
+import { Check, Info, X } from "lucide-react";
+import { useTranslation } from "react-i18next";
+
+import { QueryError, QueryLoading } from "@/components/shell/query-status";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  cancelGateProposal,
+  confirmGateProposal,
+  GATE_SUBJECTS,
+  type GateProposal,
+  gateProposalsQueryOptions,
+  isKnownGate,
+  proposalFailure,
+  refreshAfterDecision,
+} from "@/lib/gate-proposals";
+import { assertOnline, isNotSent } from "@/lib/not-sent";
+
+import { ConfirmAction, type ConfirmRequest } from "./confirm-action";
+import { DECISIONS_SECTION_ID } from "./playground";
+import { Section } from "./shared";
+import { CODE_CLASSES, USER_CONTENT } from "./user-content";
+
+/** What happened to a proposal. It stays on screen after the list no longer has the row. */
+type Notice = { id: string; text: string; problem: boolean };
+
+/** The longest delay a browser timer takes. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
+/** "Decisions waiting for you" (spec §9 S5 item 6). */
+export function DecisionsSection() {
+  const { t } = useTranslation();
+  const proposals = useInfiniteQuery(gateProposalsQueryOptions());
+  const [notices, setNotices] = useState<Notice[]>([]);
+  const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
+  const items = proposals.data?.pages.flatMap((page) => page.items) ?? [];
+  // Proposals this view decided itself: their leaving the list says nothing about expiry.
+  const decided = useRef(new Set<string>());
+  const shown = useRef<GateProposal[]>([]);
+
+  const notify = useCallback(
+    (id: string, text: string, problem = true) =>
+      setNotices((current) => [...current.filter((notice) => notice.id !== id), { id, text, problem }]),
+    [],
+  );
+
+  // An expired proposal is missing from the next read: say what left the list.
+  useEffect(() => {
+    if (!proposals.data) return;
+    const current = proposals.data.pages.flatMap((page) => page.items);
+    const ids = new Set(current.map((item) => item.id));
+    for (const gone of shown.current) {
+      if (!ids.has(gone.id) && !decided.current.has(gone.id) && Date.parse(gone.expires_at) <= Date.now()) {
+        notify(gone.id, t("settings.mcp.decisions.refusals.expired"));
+      }
+    }
+    shown.current = current;
+  }, [proposals.data, t, notify]);
+
+  // Reads again when the next proposal on screen expires.
+  const nextExpiry = Math.min(...items.map((item) => Date.parse(item.expires_at)).filter((at) => at > Date.now()));
+  const { refetch } = proposals;
+  useEffect(() => {
+    if (!Number.isFinite(nextExpiry)) return;
+    const timer = setTimeout(() => void refetch(), Math.min(nextExpiry - Date.now(), MAX_TIMER_MS));
+    return () => clearTimeout(timer);
+  }, [nextExpiry, refetch]);
+
+  return (
+    <Section id={DECISIONS_SECTION_ID} testId="mcp-decisions" title={t("settings.mcp.decisions.title")}>
+      {notices.length > 0 ? (
+        <ul className="flex flex-col gap-2" aria-live="polite">
+          {notices.map((notice) => (
+            <li
+              key={notice.id}
+              data-testid="mcp-decision-notice"
+              className={`bg-card flex items-start gap-2 rounded-md border p-3 text-sm ${notice.problem ? "border-destructive" : ""}`}
+            >
+              <Info size={16} strokeWidth={1.75} aria-hidden="true" className="mt-0.5 shrink-0" />
+              <span className="min-w-0 flex-1">{notice.text}</span>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="-my-1 size-7 shrink-0"
+                aria-label={t("settings.mcp.decisions.dismiss")}
+                onClick={() => setNotices((current) => current.filter((entry) => entry.id !== notice.id))}
+              >
+                <X size={16} strokeWidth={1.75} aria-hidden="true" />
+              </Button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {proposals.isPending ? <QueryLoading testId="mcp-decisions-loading" label={t("settings.mcp.loading")} /> : null}
+      {proposals.isError ? (
+        <QueryError
+          error={proposals.error}
+          testId="mcp-decisions-error"
+          message={t("settings.mcp.decisions.loadFailed")}
+          retryLabel={t("settings.mcp.retry")}
+          onRetry={() => void proposals.refetch()}
+        />
+      ) : null}
+      {proposals.data && items.length === 0 && !proposals.hasNextPage ? (
+        <p className="text-muted-foreground text-sm" data-testid="mcp-decisions-empty">
+          {t("settings.mcp.decisions.empty")}
+        </p>
+      ) : null}
+      {items.length > 0 ? (
+        <ul className="bg-card divide-y rounded-md border">
+          {items.map((proposal) => (
+            <ProposalRow
+              key={proposal.id}
+              proposal={proposal}
+              ask={setConfirm}
+              notify={notify}
+              decided={decided.current}
+            />
+          ))}
+        </ul>
+      ) : null}
+      {proposals.hasNextPage ? (
+        <Button
+          variant="outline"
+          size="sm"
+          className="self-start"
+          data-testid="mcp-decisions-more"
+          disabled={proposals.isFetchingNextPage}
+          onClick={() => void proposals.fetchNextPage()}
+        >
+          {t("settings.mcp.decisions.more")}
+        </Button>
+      ) : null}
+      <ConfirmAction request={confirm} onClose={() => setConfirm(null)} />
+    </Section>
+  );
+}
+
+function ProposalRow({
+  proposal,
+  ask,
+  notify,
+  decided,
+}: {
+  proposal: GateProposal;
+  ask: (request: ConfirmRequest) => void;
+  notify: (id: string, text: string, problem?: boolean) => void;
+  decided: Set<string>;
+}) {
+  const { t, i18n } = useTranslation();
+  const queryClient = useQueryClient();
+  const known = isKnownGate(proposal.gate);
+  const subject = useQuery({ ...GATE_SUBJECTS.job_approval(proposal), enabled: known });
+  const name = subject.data ?? proposal.subject_id;
+  const decision = proposal.decision === "reject" ? "reject" : "approve";
+  const expires = new Intl.DateTimeFormat(i18n.language, { dateStyle: "short", timeStyle: "short" });
+
+  /**
+   * Sends the person's answer. A refusal that no retry can change, and a lost answer, become a
+   * notice and read the list again; anything else is thrown to the caller.
+   */
+  const send = async (write: () => Promise<void>, done: string | null) => {
+    try {
+      assertOnline();
+      await write();
+    } catch (error) {
+      const failure = isNotSent(error) ? "retry" : proposalFailure(error);
+      if (failure === "retry") throw error;
+      decided.add(proposal.id);
+      notify(
+        proposal.id,
+        failure === "unknown"
+          ? t("settings.mcp.decisions.unconfirmed", { name })
+          : t(`settings.mcp.decisions.refusals.${failure}`),
+      );
+      void refreshAfterDecision(queryClient, proposal);
+      return;
+    }
+    decided.add(proposal.id);
+    if (done) notify(proposal.id, done, false);
+    await refreshAfterDecision(queryClient, proposal);
+  };
+
+  const cancel = useMutation({
+    mutationFn: () => send(() => cancelGateProposal(proposal.id), null),
+    onError: (error) =>
+      notify(proposal.id, t(isNotSent(error) ? "errors.notSent" : "settings.mcp.decisions.cancelFailed")),
+    networkMode: "always",
+  });
+  const confirming = useMutation({
+    mutationFn: () =>
+      send(() => confirmGateProposal(proposal.id), t(`settings.mcp.decisions.done.${decision}`, { name })),
+    networkMode: "always",
+  });
+  const busy = cancel.isPending || confirming.isPending;
+
+  return (
+    <li className="flex flex-wrap items-start gap-3 p-3" data-testid="mcp-decision-row" data-proposal={proposal.id}>
+      <div className="flex min-w-0 flex-1 basis-64 flex-col gap-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge variant={decision === "reject" ? "secondary" : "outline"} className="font-normal">
+            {t(`settings.mcp.decisions.decision.${decision}`)}
+          </Badge>
+          <span className="font-medium break-words" data-testid="mcp-decision-subject" {...USER_CONTENT}>
+            {name}
+          </span>
+        </div>
+        <dl className="text-muted-foreground flex flex-wrap gap-x-4 gap-y-1 text-xs">
+          <div className="flex gap-1">
+            <dt className="sr-only">{t("settings.mcp.decisions.gate")}</dt>
+            <dd>{known ? t(`settings.mcp.decisions.gates.${proposal.gate as "job_approval"}`) : proposal.gate}</dd>
+          </div>
+          <div className="flex gap-1">
+            <dt>{t("settings.mcp.decisions.proposedBy")}</dt>
+            <dd data-testid="mcp-decision-key">
+              {proposal.via_key_prefix ? (
+                <span className={CODE_CLASSES} {...USER_CONTENT}>
+                  {proposal.via_key_prefix}
+                </span>
+              ) : (
+                t("settings.mcp.decisions.playground")
+              )}
+            </dd>
+          </div>
+          <div className="flex gap-1">
+            <dt>{t("settings.mcp.decisions.expires")}</dt>
+            <dd>
+              <time dateTime={proposal.expires_at} className={CODE_CLASSES} {...USER_CONTENT}>
+                {expires.format(new Date(proposal.expires_at))}
+              </time>
+            </dd>
+          </div>
+        </dl>
+        {proposal.comment ? (
+          <p className="text-sm break-words whitespace-pre-wrap" data-testid="mcp-decision-comment" {...USER_CONTENT}>
+            {proposal.comment}
+          </p>
+        ) : null}
+      </div>
+      <div className="flex gap-2">
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={busy}
+          data-testid="mcp-decision-cancel"
+          aria-label={t("settings.mcp.decisions.cancelLabel", { name })}
+          onClick={() => cancel.mutate()}
+        >
+          {t("settings.mcp.decisions.cancel")}
+        </Button>
+        <Button
+          size="sm"
+          disabled={busy}
+          data-testid="mcp-decision-confirm"
+          aria-label={t("settings.mcp.decisions.confirmLabel", { name })}
+          onClick={() =>
+            ask({
+              testId: "mcp-decision-dialog",
+              title: t(`settings.mcp.decisions.dialog.${decision}.title`, { name }),
+              description: t(`settings.mcp.decisions.dialog.${decision}.description`, { name }),
+              confirm: t(`settings.mcp.decisions.dialog.${decision}.confirm`),
+              destructive: decision === "reject",
+              run: () => confirming.mutateAsync(),
+              errorMessage: () => t("settings.mcp.decisions.confirmFailed"),
+            })
+          }
+        >
+          <Check size={16} strokeWidth={1.75} aria-hidden="true" />
+          {t("settings.mcp.decisions.confirm")}
+        </Button>
+      </div>
+    </li>
+  );
+}
