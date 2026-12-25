@@ -7663,6 +7663,11 @@
           "similarity": {
             "$ref": "#/components/schemas/SimilarityBounds"
           },
+          "version": {
+            "description": "Grows with each change of the weights, the window or the level.",
+            "format": "int32",
+            "type": "integer"
+          },
           "weights": {
             "$ref": "#/components/schemas/MatchWeightsBody"
           }
@@ -7673,7 +7678,8 @@
           "seniority_level",
           "similarity",
           "seniority_levels",
-          "candidate_explanation_visible"
+          "candidate_explanation_visible",
+          "version"
         ],
         "type": "object"
       },
@@ -8143,12 +8149,17 @@
             "description": "The user who saved it.",
             "format": "uuid",
             "type": "string"
+          },
+          "version": {
+            "description": "Opaque. Send it back as `expected_version` to save over this state only.",
+            "type": "string"
           }
         },
         "required": [
           "provider",
           "model",
           "api_key_set",
+          "version",
           "updated_at",
           "updated_by"
         ],
@@ -8284,6 +8295,54 @@
             "description": "Whether candidates see their AI evaluation. A write that leaves it out, or sends null,\nkeeps the stored value. The ranking does not send it.",
             "type": [
               "boolean",
+              "null"
+            ]
+          },
+          "recency_window_months": {
+            "format": "int32",
+            "maximum": 60,
+            "minimum": 12,
+            "type": "integer"
+          },
+          "seniority_level": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MatchSeniorityLevel",
+                "description": "Null leaves seniority out of the score. The member is required, so that a write without\nit does not clear the level."
+              }
+            ]
+          },
+          "weights": {
+            "$ref": "#/components/schemas/MatchWeightsBody"
+          }
+        },
+        "required": [
+          "weights",
+          "recency_window_months",
+          "seniority_level"
+        ],
+        "type": "object"
+      },
+      "MatchSettingsUpdate": {
+        "additionalProperties": false,
+        "description": "A save of the settings: `MatchSettings`, and the version of the form it was made from.",
+        "properties": {
+          "candidate_explanation_visible": {
+            "description": "Whether candidates see their AI evaluation. A write that leaves it out, or sends null,\nkeeps the stored value.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "expected_version": {
+            "description": "The `version` that was read. When it is no longer the stored one and the write would change\nthe scoring settings, it is refused. Left out or null, the write replaces what is stored.",
+            "format": "int32",
+            "minimum": 1,
+            "type": [
+              "integer",
               "null"
             ]
           },
@@ -11119,6 +11178,28 @@
         ],
         "type": "object"
       },
+      "PortalAiEvaluationList": {
+        "properties": {
+          "items": {
+            "description": "Newest first.",
+            "items": {
+              "$ref": "#/components/schemas/PortalAiEvaluation"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "description": "`null` on the last page.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "PortalApplication": {
         "properties": {
           "business_unit_name": {
@@ -11606,6 +11687,13 @@
             },
             "type": [
               "array",
+              "null"
+            ]
+          },
+          "ai_evaluations_next_cursor": {
+            "description": "Passed to `GET /v1/portal/ai-evaluations` to read the evaluations older than the latest\n50 above. `null` when there are none, and in a phone session.",
+            "type": [
+              "string",
               "null"
             ]
           },
@@ -12569,6 +12657,13 @@
               "null"
             ]
           },
+          "expected_version": {
+            "description": "The `version` the caller read, or `null` when it saw no configuration. Leave it out to\nreplace whatever is stored.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "model": {
             "description": "1 to 200 characters.",
             "type": "string"
@@ -12622,6 +12717,13 @@
           },
           "enabled": {
             "type": "boolean"
+          },
+          "expected_version": {
+            "description": "The `version` the caller read, or `null` when it saw no configuration. Leave it out to\nreplace whatever is stored.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "issuer": {
             "type": "string"
@@ -15174,6 +15276,10 @@
           "updated_by": {
             "format": "uuid",
             "type": "string"
+          },
+          "version": {
+            "description": "Opaque. Send it back as `expected_version` to save over this state only.",
+            "type": "string"
           }
         },
         "required": [
@@ -15183,6 +15289,7 @@
           "allowed_email_domains",
           "enabled",
           "redirect_uri",
+          "version",
           "updated_at",
           "updated_by"
         ],
@@ -16724,6 +16831,10 @@
             "description": "1 to 120 characters after trimming.",
             "type": "string"
           },
+          "expected_access_version": {
+            "description": "The `access_version` the caller saw. When the user's stored access has another version,\nthe answer is `409 user-access-changed` and nothing changes, also when the requested\nrole is already stored.",
+            "type": "string"
+          },
           "org_role": {
             "$ref": "#/components/schemas/OrgRoleName",
             "description": "Making or changing an owner needs `owners.manage`. Promoting a member to `admin` or\n`owner` removes their memberships."
@@ -16769,6 +16880,13 @@
       "UserBody": {
         "description": "A user of the caller's organization.",
         "properties": {
+          "access_version": {
+            "description": "The version of the stored organization role and memberships. Send it back as\n`expected_access_version` to refuse a change made since this read. Opaque. `null` for a\ncaller without `users.manage`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "created_at": {
             "format": "date-time",
             "type": "string"
@@ -22868,7 +22986,7 @@
                 }
               }
             },
-            "description": "A new pending parse."
+            "description": "A new pending parse, or the newest one when it already waits for consent."
           },
           "400": {
             "content": {
@@ -25434,7 +25552,7 @@
         ]
       },
       "put": {
-        "description": "Replace the job's match settings. A change to the scoring settings scores its applications again; candidate_explanation_visible alone does not, and stays as stored when left out. Requires jobs.manage.",
+        "description": "Replace the job's match settings. A change to the scoring settings scores its applications again, and is refused when expected_version is no longer the stored version; candidate_explanation_visible alone does not, and stays as stored when left out. Requires jobs.manage.",
         "operationId": "updateMatchSettings",
         "parameters": [
           {
@@ -25460,7 +25578,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/MatchSettings"
+                "$ref": "#/components/schemas/MatchSettingsUpdate"
               }
             }
           },
@@ -25506,6 +25624,16 @@
               }
             },
             "description": "Not found."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "`match-settings-changed`. Nothing was stored."
           },
           "422": {
             "content": {
@@ -31970,7 +32098,7 @@
         ]
       },
       "put": {
-        "description": "Replaces the whole configuration. `api_key` is encrypted for this organization before it is\nstored. A stored key is only ever sent to the endpoint it was saved for: omit `api_key` to\nkeep the stored key only when `provider` and `base_url` both stay the same (`base_url` is\ncompared after trimming spaces and a trailing slash; adding, removing, or changing it counts as\na change). When either changes and `api_key` is omitted, a provider that needs a key fails with\n`422 validation-failed` (pointer `/api_key`, code `api_key.required`) and nothing is stored,\nand `ollama`, which needs no key, is saved with the stored key removed. Without\n`SECRETS_ENCRYPTION_KEYS` on the server, a request with a key fails with\n`503 encryption-not-configured` and stores nothing. Needs `llm_credentials.manage`.",
+        "description": "Replaces the whole configuration. `api_key` is encrypted for this organization before it is\nstored. A stored key is only ever sent to the endpoint it was saved for: omit `api_key` to\nkeep the stored key only when `provider` and `base_url` both stay the same (`base_url` is\ncompared after trimming spaces and a trailing slash; adding, removing, or changing it counts as\na change). When either changes and `api_key` is omitted, a provider that needs a key fails with\n`422 validation-failed` (pointer `/api_key`, code `api_key.required`) and nothing is stored,\nand `ollama`, which needs no key, is saved with the stored key removed. Without\n`SECRETS_ENCRYPTION_KEYS` on the server, a request with a key fails with\n`503 encryption-not-configured` and stores nothing. With `expected_version`, a save over\nanother state fails with `409 llm-credentials-changed` and stores nothing, unless the request\nhas no `api_key` and every member equals the stored one. Needs `llm_credentials.manage`.",
         "operationId": "putLlmCredentials",
         "requestBody": {
           "content": {
@@ -32013,6 +32141,16 @@
             },
             "description": "Forbidden: the role lacks `llm_credentials.manage`; or CSRF Rejected: `Origin` is missing or not the public origin."
           },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "LLM Credentials Changed: the stored configuration is not the `expected_version`. Nothing was stored."
+          },
           "422": {
             "content": {
               "application/problem+json": {
@@ -32021,7 +32159,7 @@
                 }
               }
             },
-            "description": "Validation Failed. Codes: `base_url.invalid`, `model.invalid_length`, `api_key.invalid_length`, `api_key.required` (the provider needs a key and none is submitted, and none is stored for the same `provider` and `base_url`); or a field is missing, unknown, or of the wrong type."
+            "description": "Validation Failed. Codes: `expected_version.invalid`, `base_url.invalid`, `model.invalid_length`, `api_key.invalid_length`, `api_key.required` (the provider needs a key and none is submitted, and none is stored for the same `provider` and `base_url`); or a field is missing, unknown, or of the wrong type."
           },
           "500": {
             "content": {
@@ -33845,6 +33983,100 @@
         ]
       }
     },
+    "/v1/portal/ai-evaluations": {
+      "get": {
+        "description": "Needs a portal session opened by an email link: a phone session reads no evaluation.",
+        "operationId": "listPortalAiEvaluations",
+        "parameters": [
+          {
+            "description": "`next_cursor` of the page before, or `ai_evaluations_next_cursor` of the overview.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "1 to 100; 50 without it.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortalAiEvaluationList"
+                }
+              }
+            },
+            "description": "One page of the candidate's AI evaluations."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed Request: the cursor or the limit is not valid."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A valid portal session is required."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Identity Check Required: the session was opened by a phone code."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable: the candidate's record stayed locked by another change, or too many portal requests are in progress. Nothing was done; retry the request."
+          }
+        },
+        "summary": "List the signed-in candidate's AI evaluations, newest first.",
+        "tags": [
+          "portal"
+        ]
+      }
+    },
     "/v1/portal/application-confirmations": {
       "post": {
         "operationId": "redeemApplicationConfirmation",
@@ -34838,6 +35070,7 @@
     },
     "/v1/portal/export": {
       "get": {
+        "description": "The document is streamed: when the session ends or the candidate is erased on the way, the\nbody stops unclosed and is not valid JSON. A repeat in the same session is the same request.",
         "operationId": "downloadPortalExport",
         "parameters": [
           {
@@ -35320,7 +35553,7 @@
     },
     "/v1/portal/requests/{id}/confirm": {
       "post": {
-        "description": "Needs a portal session opened by an email link of the same candidate. An export downloads in\nthis session as `GET /v1/portal/export` does; an erasure runs under the 15-minute rule of\n`POST /v1/portal/erasure` and answers its receipt. Writes `privacy_request.identity_checked`\nwith `identity_confirmed_via: email_link`.",
+        "description": "Needs a portal session opened by an email link of the same candidate. An export downloads in\nthis session as `GET /v1/portal/export` does, and this session may repeat it for 24 hours after it\ncompleted; an erasure runs under the 15-minute rule of\n`POST /v1/portal/erasure` and answers its receipt. Writes `privacy_request.identity_checked`\nwith `identity_confirmed_via: email_link`.",
         "operationId": "confirmPortalPrivacyRequest",
         "parameters": [
           {
@@ -35393,7 +35626,7 @@
                 }
               }
             },
-            "description": "Portal Session Changed; or Conflict: the request is not waiting for an identity check."
+            "description": "Portal Session Changed; or Conflict: the request is not waiting for an identity check, or its export is no longer open to this session."
           },
           "422": {
             "content": {
@@ -37007,6 +37240,16 @@
             },
             "description": "Forbidden, CSRF Rejected, or Enterprise Feature."
           },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "SSO Configuration Changed: the stored configuration is not the `expected_version`. Nothing was stored."
+          },
           "422": {
             "content": {
               "application/problem+json": {
@@ -37038,7 +37281,7 @@
             "description": "Encryption Not Configured."
           }
         },
-        "summary": "Save the organization's OIDC configuration. A new issuer or client ID requires a client\nsecret, even when a secret is already stored for the previous provider identity.",
+        "summary": "Save the organization's OIDC configuration. A new issuer or client ID requires a client\nsecret, even when a secret is already stored for the previous provider identity. With\n`expected_version`, a save over another state fails with `409 sso-configuration-changed` and\nstores nothing, unless the request has no `client_secret` and every member equals the stored\none.",
         "tags": [
           "auth"
         ],
@@ -37120,7 +37363,7 @@
     },
     "/v1/users/{user_id}": {
       "patch": {
-        "description": "The display name and the organization role. Needs `users.manage`, and `owners.manage` when\nthe user is or becomes an owner. Promoting a member to `admin` or `owner` removes their\nmemberships; demoting to `member` leaves them with none until they are set.\n\nOnly a user session issues or manages an `owner` or `admin` invitation, or changes or ends an owner or an admin: an API key acts on `member` users and `member` invitations only (spec §6.2).",
+        "description": "The display name and the organization role. Needs `users.manage`, and `owners.manage` when\nthe user is or becomes an owner. Promoting a member to `admin` or `owner` removes their\nmemberships; demoting to `member` leaves them with none until they are set. With\n`expected_access_version`, a user whose access changed since that read is left as it is.\n\nOnly a user session issues or manages an `owner` or `admin` invitation, or changes or ends an owner or an admin: an API key acts on `member` users and `member` invitations only (spec §6.2).",
         "operationId": "updateUser",
         "parameters": [
           {
@@ -37193,7 +37436,7 @@
                 }
               }
             },
-            "description": "Conflict: the change would leave the organization without an active owner."
+            "description": "Conflict: the change would leave the organization without an active owner; or User Access Changed: `expected_access_version` is out of date."
           },
           "422": {
             "content": {
@@ -37203,7 +37446,7 @@
                 }
               }
             },
-            "description": "Validation Failed. Codes: `display_name.invalid_length`, `display_name.control_characters`; or a field is unknown or of the wrong type."
+            "description": "Validation Failed. Codes: `display_name.invalid_length`, `display_name.control_characters`, `expected_access_version.invalid_format`; or a field is unknown or of the wrong type."
           },
           "500": {
             "content": {
@@ -37328,7 +37571,7 @@
     },
     "/v1/users/{user_id}/memberships": {
       "put": {
-        "description": "The body is the complete new set: one role per business unit. Only `member` users have\nmemberships. Needs `users.manage`. Every business unit is looked up in the caller's\norganization first: a unit of another organization is `404`. At most 100 entries, one per unit.\n\nOnly a user session issues or manages an `owner` or `admin` invitation, or changes or ends an owner or an admin: an API key acts on `member` users and `member` invitations only (spec §6.2).",
+        "description": "The body is the complete new set: one role per business unit. Only `member` users have\nmemberships. Needs `users.manage`. Every business unit is looked up in the caller's\norganization first: a unit of another organization is `404`. At most 100 entries, one per unit.\nWith `expected_access_version`, a set chosen from an out-of-date read is refused.\n\nOnly a user session issues or manages an `owner` or `admin` invitation, or changes or ends an owner or an admin: an API key acts on `member` users and `member` invitations only (spec §6.2).",
         "operationId": "replaceUserMemberships",
         "parameters": [
           {
@@ -37338,6 +37581,15 @@
             "required": true,
             "schema": {
               "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `access_version` the caller saw. When the user's stored access has another version,\nthe answer is `409 user-access-changed` and nothing is written, unless the requested set\nis already the stored one of a `member`.",
+            "in": "query",
+            "name": "expected_access_version",
+            "required": false,
+            "schema": {
               "type": "string"
             }
           }
@@ -37366,6 +37618,16 @@
               }
             },
             "description": "The user with the new memberships."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed Request: a query parameter has the wrong value."
           },
           "401": {
             "content": {
@@ -37397,6 +37659,16 @@
             },
             "description": "Not Found: the user or a business unit is not in the caller's organization."
           },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "User Access Changed: `expected_access_version` is out of date. Nothing changed."
+          },
           "422": {
             "content": {
               "application/problem+json": {
@@ -37405,7 +37677,7 @@
                 }
               }
             },
-            "description": "Validation Failed. Codes: `memberships.not_member` (an owner or admin), `memberships.duplicate_unit`, `memberships.archived_unit`, `memberships.client_reviewer_not_external`; a list above 100 entries is `memberships.too_many`; or the body is not an array of memberships."
+            "description": "Validation Failed. Codes: `expected_access_version.invalid_format`, `memberships.not_member` (an owner or admin), `memberships.duplicate_unit`, `memberships.archived_unit`, `memberships.client_reviewer_not_external`; a list above 100 entries is `memberships.too_many`; or the body is not an array of memberships."
           },
           "500": {
             "content": {

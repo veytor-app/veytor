@@ -16,8 +16,8 @@ use ats_core::extensions::pii::{FieldView, PiiField, PiiMasker, Viewer};
 use ats_core::ids::{BusinessUnitId, CandidateId};
 use ats_core::privacy::ExportAudience;
 use ats_core::privacy::audit::Actor;
+use ats_core::privacy::export;
 use ats_core::privacy::registry::{self, CandidateRef};
-use ats_core::privacy::requests::RequestedBy;
 use ats_core::storage::{
     ContentKind, DEFAULT_MAX_OBJECT_BYTES, ErasureReceipt, LocalFsObjectStore, ObjectContent,
     ObjectKey, ObjectStore, SignedUrl, StorageError, StoredObject,
@@ -725,6 +725,8 @@ async fn a_mailed_file_leaves_the_export_with_its_address() {
         before["inbound_email_receipts"][0]["sender_authentication"]["header_from_domain"],
         "example.com"
     );
+    assert!(before["inbound_email_receipts"][0]["content_digest"].is_null());
+    assert!(!before.to_string().contains("content_digest"), "{before}");
 
     let correct = json!({ "email": "ana@new.example.org" });
     ok(&call(&f.router, "PATCH", &base, &f.owner, Some(correct)).await);
@@ -782,6 +784,108 @@ async fn erasure_removes_the_receipts_and_no_trail_row_names_the_sender() {
         )
         .await;
     assert_eq!(leaks, 0);
+}
+
+/// A message from `from` under one `Message-ID`, with one PDF for each marker.
+fn with_files(from: &str, markers: &[&str]) -> String {
+    let parts: String = markers
+        .iter()
+        .map(|marker| {
+            format!(
+                "--b\r\nContent-Type: application/pdf\r\n\
+                 Content-Disposition: attachment; filename=\"{marker}.pdf\"\r\n\r\n\
+                 %PDF-1.7\n% {marker}\n\r\n"
+            )
+        })
+        .collect();
+    format!(
+        "{}From: <{from}>\r\nMessage-ID: <1@x>\r\nMIME-Version: 1.0\r\n\
+         Content-Type: multipart/mixed; boundary=b\r\n\r\n{parts}--b--\r\n",
+        pass("example.com")
+    )
+}
+
+async fn reject(f: &Fixture, received: &Value, index: usize) {
+    let uri = f.review_path(&received["candidate_id"], &received["document_ids"][index]);
+    let body = json!({ "decision": "reject" });
+    let response = call(&f.router, "POST", &uri, &f.owner, Some(body)).await;
+    assert!(response.status.is_success(), "{}", response.text);
+}
+
+/// Delivers each of `others` and expects a collision that stores nothing, then `same` again and
+/// expects `first`.
+async fn assert_only_the_same_is_a_retry(
+    f: &Fixture,
+    relay: &str,
+    first: &Value,
+    same: String,
+    others: [String; 2],
+) {
+    let documents = f.count("candidate_documents").await;
+    for other in others {
+        let response = f.deliver(relay, None, other).await;
+        assert_eq!(response.status, 409, "{}", response.text);
+    }
+    let again = f.deliver(relay, None, same).await;
+    assert_eq!(again.status, 200, "{}", again.text);
+    assert_eq!(again.json()["candidate_id"], first["candidate_id"]);
+    assert_eq!(again.json()["document_ids"], first["document_ids"]);
+    assert_eq!(f.count("candidate_documents").await, documents);
+}
+
+#[tokio::test]
+async fn a_message_whose_documents_were_all_rejected_is_still_told_from_another() {
+    let f = fixture().await;
+    let relay = f.key("relay", true).await;
+    let same = || with_files("ana@example.com", &["one"]);
+    let first = ok(&f.deliver(&relay, None, same()).await);
+    reject(&f, &first, 0).await;
+
+    let others = [
+        with_files("ana@example.com", &["two"]),
+        with_files("bia@example.com", &["one"]),
+    ];
+    assert_only_the_same_is_a_retry(&f, &relay, &first, same(), others).await;
+}
+
+#[tokio::test]
+async fn an_extra_file_is_not_ignored_after_a_document_was_rejected() {
+    let f = fixture().await;
+    let relay = f.key("relay", true).await;
+    let same = || with_files("ana@example.com", &["one", "two"]);
+    let first = ok(&f.deliver(&relay, None, same()).await);
+    reject(&f, &first, 0).await;
+
+    let others = [
+        with_files("ana@example.com", &["one", "two", "three"]),
+        with_files("ana@example.com", &["two"]),
+    ];
+    assert_only_the_same_is_a_retry(&f, &relay, &first, same(), others).await;
+}
+
+#[tokio::test]
+async fn a_receipt_without_a_content_digest_compares_the_stored_documents() {
+    let f = fixture().await;
+    let relay = f.key("relay", true).await;
+    let first = ok(&f
+        .deliver(&relay, None, with_files("ana@example.com", &["one"]))
+        .await);
+    f.scalar(
+        "WITH old AS (UPDATE inbound_email_receipts SET content_digest = NULL RETURNING 1)
+         SELECT count(*) FROM old",
+    )
+    .await;
+
+    let other = || with_files("ana@example.com", &["two"]);
+    let collision = f.deliver(&relay, None, other()).await;
+    assert_eq!(collision.status, 409, "{}", collision.text);
+    reject(&f, &first, 0).await;
+    let nothing_to_compare = f.deliver(&relay, None, other()).await;
+    assert_eq!(
+        nothing_to_compare.status, 200,
+        "{}",
+        nothing_to_compare.text
+    );
 }
 
 /// An object store that records what it is asked to sign.
@@ -853,11 +957,7 @@ async fn exports(f: &Fixture, candidate: &str, email: Option<&str>) -> (Vec<Stri
         .1
         .unwrap();
     let user = staff.user_id();
-    let mut audiences = vec![(
-        ExportAudience::Staff(staff),
-        RequestedBy::Staff,
-        Actor::User(user),
-    )];
+    let mut audiences = vec![(ExportAudience::Staff(staff), Actor::User(user))];
     if let Some(email) = email {
         let (_, token) = ats_core::testing::insert_portal_session(
             &f.app.pool,
@@ -873,28 +973,26 @@ async fn exports(f: &Fixture, candidate: &str, email: Option<&str>) -> (Vec<Stri
                 .await
                 .unwrap()
                 .expect("a portal session");
-        audiences.push((
-            ExportAudience::Candidate(principal),
-            RequestedBy::Candidate,
-            Actor::Candidate(id),
-        ));
+        audiences.push((ExportAudience::Candidate(principal), Actor::Candidate(id)));
     }
     let mut texts = Vec::new();
-    for (audience, requester, actor) in audiences {
+    for (audience, actor) in audiences {
         let mut tx = testing::tenant_tx(&f.app.pool, f.organization).await;
-        let exported = registry::export(
+        let exported = testing::export_document(
             &mut tx,
             &CandidateRef {
                 business_unit_id: unit,
                 candidate_id: id,
                 at: f.app.clock.now(),
             },
-            &audience,
-            requester,
-            actor,
-            registry::ExportFor::NewRequest,
-            None,
+            &export::Caller {
+                audience: &audience,
+                actor,
+                trace_id: None,
+            },
+            export::ExportFor::NewRequest,
             &registry::ExportContext {
+                white_label_rpo: false,
                 keys: &keys,
                 store: Some(&store),
                 clock: f.app.clock.as_ref(),

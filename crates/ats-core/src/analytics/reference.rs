@@ -98,6 +98,7 @@ pub struct PrivacyRequest {
     pub created_at: Timestamp,
     pub due_at: Timestamp,
     pub completed_at: Option<Timestamp>,
+    pub origin: Option<&'static str>,
 }
 
 /// The rows of one organization.
@@ -625,6 +626,8 @@ impl<'a> Fold<'a> {
             .requests
             .iter()
             .filter(|r| self.units.contains(&self.candidate(r.candidate).unit))
+            // An unfinished self-service download is no request of the organization.
+            .filter(|r| r.status != "open" || r.origin != Some("portal_export"))
             .collect();
         let by_kind = KINDS
             .iter()
@@ -975,10 +978,10 @@ pub async fn seed(pool: &PgPool, input: &FoldInput) -> Result<TenantScope, DbErr
     for request in &input.requests {
         sqlx::query(
             "INSERT INTO privacy_requests (id, organization_id, business_unit_id, candidate_id, \
-             kind, status, requested_by, due_at, execute_after, created_at, completed_at) \
+             kind, status, requested_by, due_at, execute_after, created_at, completed_at, origin) \
              VALUES ($1, $2, $3, $4, $5, $6, 'candidate', $7::text::timestamptz, \
              CASE WHEN $6 = 'scheduled' THEN $7::text::timestamptz END, $8::text::timestamptz, \
-             $9::text::timestamptz)",
+             $9::text::timestamptz, $10)",
         )
         .bind(request.id)
         .bind(organization)
@@ -989,6 +992,7 @@ pub async fn seed(pool: &PgPool, input: &FoldInput) -> Result<TenantScope, DbErr
         .bind(text(request.due_at))
         .bind(text(request.created_at))
         .bind(optional(request.completed_at))
+        .bind(request.origin)
         .execute(tx.conn())
         .await?;
     }

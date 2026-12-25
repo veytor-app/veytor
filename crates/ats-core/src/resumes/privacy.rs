@@ -190,11 +190,11 @@ LEFT JOIN application_submissions s
   ON s.organization_id = d.organization_id AND s.business_unit_id = d.business_unit_id
   AND s.document_id = d.id
 WHERE /*tenant*/f.organization_id = $1 AND p.business_unit_id = $2 AND p.candidate_id = $3
-  AND f.subject_kind = 'resume_parse' AND f.ai_audit_entry_id IS NOT NULL";
+  AND f.subject_kind = 'resume_parse' AND f.ai_audit_entry_id = ANY($4)";
 
 /// The AI audit entries of the candidate's scores, which name their parse in the erasable
 /// payload: a score from stored vectors has no finalization row (resume matching spec A6).
-const SCORE_ENTRIES: &str = "\
+pub(crate) const SCORE_ENTRIES: &str = "\
 SELECT y.entry_id AS ai_audit_entry_id, d.channel, d.sender_key_digest, s.contact_key_kind,
     s.contact_key_digest
 FROM ai_audit_payloads y
@@ -207,14 +207,15 @@ LEFT JOIN application_submissions s
   ON s.organization_id = d.organization_id AND s.business_unit_id = d.business_unit_id
   AND s.document_id = d.id
 WHERE /*tenant*/y.organization_id = $1 AND y.business_unit_id = $2 AND y.candidate_id = $3
-  AND p.candidate_id = y.candidate_id";
+  AND p.candidate_id = y.candidate_id AND y.entry_id = ANY($4)";
 
-/// The AI audit entries an export leaves out: what a parse found in a document that came under an
+/// Those of `page` that an export leaves out: what a parse found in a document that came under an
 /// address the candidate no longer holds.
 pub(crate) async fn previous_address_entries(
     tx: &mut TenantTx,
     candidate: &CandidateRef,
     current: &CurrentKeys,
+    page: &[Uuid],
 ) -> Result<HashSet<Uuid>, DbError> {
     let mut entries = HashSet::new();
     for sql in [PARSE_ENTRIES, SCORE_ENTRIES] {
@@ -222,6 +223,7 @@ pub(crate) async fn previous_address_entries(
             .bind(tx.organization_id().as_uuid())
             .bind(candidate.business_unit_id.as_uuid())
             .bind(candidate.candidate_id.as_uuid())
+            .bind(page)
             .fetch_all(tx.conn())
             .await?;
         for row in &rows {

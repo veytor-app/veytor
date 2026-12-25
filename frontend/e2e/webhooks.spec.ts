@@ -199,11 +199,13 @@ test("an admin receives signed webhook events and reads the delivery log", async
     await test.step("a 503 leaves the delivery pending with one attempt", async () => {
       receiver.reply.status = 503;
       await sendTest();
+      // The attempt is counted when the worker claims the delivery, before the answer is recorded,
+      // so the log is read again until the answer shows.
       await refreshUntil(async () => {
         await expect(deliveries.first()).toHaveAttribute("data-status", "pending", { timeout: 1000 });
         await expect(deliveries.first().getByTestId("webhook-delivery-attempts")).toHaveText("1", { timeout: 1000 });
+        await expect(deliveries.first().getByTestId("webhook-delivery-code")).toHaveText("503", { timeout: 1000 });
       });
-      await expect(deliveries.first().getByTestId("webhook-delivery-code")).toHaveText("503");
       await expect(deliveries.first().getByTestId("webhook-delivery-nextAttempt")).toBeVisible();
     });
 

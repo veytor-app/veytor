@@ -6,6 +6,8 @@ mod common;
 mod job_gate;
 #[path = "job_match_settings/rescore_races.rs"]
 mod rescore_races;
+#[path = "job_match_settings/stale_save.rs"]
+mod stale_save;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -77,6 +79,27 @@ impl Org {
     async fn call(&self, method: &str, rest: &str, body: Option<Value>) -> TestResponse {
         let uri = format!("/v1/business-units/{}/jobs/{}/{rest}", self.unit, self.job);
         call(&self.app.router, method, &uri, &self.owner, body).await
+    }
+
+    /// A session of a member who reads the unit's jobs and changes none.
+    async fn interviewer(&self) -> String {
+        let user = testing::insert_user(
+            &self.app.pool,
+            self.id,
+            "interviewer@example.com",
+            OrgRole::Member,
+            None,
+        )
+        .await;
+        testing::insert_membership(
+            &self.app.pool,
+            self.id,
+            user,
+            self.unit,
+            BusinessUnitRole::Interviewer,
+        )
+        .await;
+        common::session_for(&self.app.pool, self.id, user).await
     }
 
     async fn saves(&self) -> usize {
@@ -198,23 +221,7 @@ async fn a_ranking_past_its_statement_limit_is_retryable_and_frees_its_connectio
 #[tokio::test]
 async fn a_job_outside_the_unit_is_not_found_before_the_permission_is_checked() {
     let org = Org::new("ms-e").await;
-    let user = testing::insert_user(
-        &org.app.pool,
-        org.id,
-        "interviewer@example.com",
-        OrgRole::Member,
-        None,
-    )
-    .await;
-    testing::insert_membership(
-        &org.app.pool,
-        org.id,
-        user,
-        org.unit,
-        BusinessUnitRole::Interviewer,
-    )
-    .await;
-    let interviewer = common::session_for(&org.app.pool, org.id, user).await;
+    let interviewer = org.interviewer().await;
     for (job, status) in [(org.job.clone(), 403), (Uuid::new_v4().to_string(), 404)] {
         let uri = format!("/v1/business-units/{}/jobs/{job}/ranking", org.unit);
         let refused = call(&org.app.router, "GET", &uri, &interviewer, None).await;
@@ -1116,6 +1123,7 @@ async fn a_change_of_candidate_visibility_alone_scores_nothing_again() {
     let body = body.as_object_mut().expect("the settings");
     body.remove("similarity");
     body.remove("seniority_levels");
+    body.remove("version");
     for visible in [true, false] {
         body.insert("candidate_explanation_visible".to_owned(), json!(visible));
         let saved = f

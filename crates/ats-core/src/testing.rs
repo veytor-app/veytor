@@ -322,6 +322,60 @@ fn replace_database(url: &str, database: &str) -> String {
     }
 }
 
+/// A whole export in one transaction, for tests that assert on its content rather than on how it
+/// is streamed.
+pub async fn export_document(
+    tx: &mut crate::tenancy::TenantTx,
+    reference: &crate::privacy::registry::CandidateRef,
+    caller: &crate::privacy::export::Caller<'_>,
+    target: crate::privacy::export::ExportFor,
+    context: &crate::privacy::registry::ExportContext<'_>,
+) -> Result<serde_json::Value, crate::privacy::export::ExportError> {
+    use crate::privacy::export;
+
+    let (export, mut document) = export::begin(tx, reference, caller, target, context).await?;
+    let mut evaluations = Vec::new();
+    let mut omitted = 0;
+    let mut after = Some(0);
+    while let Some(from) = after {
+        let page = export::page(tx, &export, caller.audience, from, context).await?;
+        evaluations.extend(page.evaluations);
+        omitted += page.omitted;
+        after = page.next_after;
+    }
+    document.insert("ai_evaluations".into(), evaluations.into());
+    document.extend(export::finish(tx, &export, caller, omitted, context).await?);
+    Ok(document.into())
+}
+
+/// The export's read of the score entries under a previous address, for its plan.
+pub const SCORE_ENTRIES: &str = crate::resumes::privacy::SCORE_ENTRIES;
+
+/// The plan of `query`, run with the organization, the unit, the candidate and then `numbers` as
+/// its parameters, as JSON text.
+pub async fn explain_candidate_read(
+    tx: &mut crate::tenancy::TenantTx,
+    query: &str,
+    unit: crate::ids::BusinessUnitId,
+    candidate: crate::ids::CandidateId,
+    numbers: &[i64],
+) -> String {
+    let sql = format!("EXPLAIN (ANALYZE, FORMAT JSON) {query}");
+    let organization = tx.organization_id();
+    let mut statement = sqlx::query_scalar::<_, serde_json::Value>(&sql)
+        .bind(organization.as_uuid())
+        .bind(unit.as_uuid())
+        .bind(candidate.as_uuid());
+    for number in numbers {
+        statement = statement.bind(*number);
+    }
+    statement
+        .fetch_one(tx.conn())
+        .await
+        .expect("explain the query")
+        .to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use sqlx::postgres::PgConnectOptions;

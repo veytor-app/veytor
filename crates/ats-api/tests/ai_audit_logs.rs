@@ -275,6 +275,62 @@ async fn the_log_lists_entries_and_an_intact_chain_verifies() {
     assert_eq!(evaluations[0]["model"], ai_feature::FAKE_MODEL);
 }
 
+#[tokio::test]
+async fn the_overview_holds_the_latest_fifty_and_the_older_ones_are_paged() {
+    let app = AuthApp::new().await;
+    let acme = org(&app, "acme").await;
+    let s = scorer(&app);
+    let ana = consenting_candidate(&app, &acme, "ana@example.com").await;
+    let mut newest_first = score(&app, &s, &acme, ana, 53).await;
+    newest_first.reverse();
+    let (_, token) = common::portal::insert_portal_session(
+        &app.pool,
+        acme.id,
+        acme.unit,
+        ana,
+        "evidence@ats.veytor.test",
+        app.clock.now(),
+    )
+    .await;
+    let get = async |path: &str| {
+        common::portal::portal_call(&app.router, "GET", path, token.cookie_value(), None).await
+    };
+    let ids = |items: &Value| -> Vec<String> {
+        items
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+
+    let me = get("/v1/portal/me").await;
+    assert_eq!(me.status, 200, "{}", me.text);
+    assert_eq!(ids(&me.json()["ai_evaluations"]), newest_first[..50]);
+    let mut cursor = me.json()["ai_evaluations_next_cursor"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let page = get(&format!(
+        "/v1/portal/ai-evaluations?limit=2&cursor={cursor}"
+    ))
+    .await;
+    assert_eq!(page.status, 200, "{}", page.text);
+    assert_eq!(ids(&page.json()["items"]), newest_first[50..52]);
+    cursor = page.json()["next_cursor"].as_str().unwrap().to_owned();
+    let last = get(&format!(
+        "/v1/portal/ai-evaluations?limit=2&cursor={cursor}"
+    ))
+    .await;
+    assert_eq!(ids(&last.json()["items"]), newest_first[52..]);
+    assert_eq!(last.json()["next_cursor"], Value::Null);
+
+    for bad in ["limit=0", "limit=101", "cursor=nope"] {
+        let refused = get(&format!("/v1/portal/ai-evaluations?{bad}")).await;
+        assert_eq!(refused.status, 400, "{bad}: {}", refused.text);
+    }
+}
+
 /// Builds an organization with five entries, applies `tamper`, and returns the verification.
 async fn verify_after(
     app: &AuthApp,

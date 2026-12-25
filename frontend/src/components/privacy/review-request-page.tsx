@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
@@ -30,6 +30,7 @@ import {
 } from "@/lib/portal";
 import { serverFieldErrors } from "@/lib/server-errors";
 
+import { OlderEvaluationsControl, useOlderEvaluations } from "./older-evaluations";
 import { MONO_CLASSES, USER_CONTENT, useFormatDateTime } from "./portal-format";
 import { PortalMeGate } from "./portal-me-gate";
 import { PortalBackLink, PortalPageHeader } from "./portal-section";
@@ -92,7 +93,17 @@ function ReviewRequestForm({ organizationSlug, me }: { organizationSlug: string;
   // Set when a reply is lost and cleared only by leaving the page: the submission it holds is the
   // only one the form can send again.
   const [locked, setLocked] = useState(false);
-  const evaluations = me.ai_evaluations;
+  // The list is the one of the overview the form opened with, so a choice stays in it.
+  const [opened] = useState({ latest: me.ai_evaluations, olderCursor: me.ai_evaluations_next_cursor ?? null });
+  const older = useOlderEvaluations(sessionReference, opened.olderCursor);
+  const evaluations = [...opened.latest, ...older.items];
+  const evaluationSelect = useRef<HTMLButtonElement | null>(null);
+  // The last page removes the button that had the focus: it goes to the list the page added to.
+  useEffect(() => {
+    if (older.loaded > 0 && !older.hasMore && document.activeElement === document.body) {
+      evaluationSelect.current?.focus();
+    }
+  }, [older.loaded, older.hasMore]);
   const { evaluation: asked } = useSearch({ from: "/privacy/$organizationSlug/requests/new" });
   // An application's evaluation that the overview does not list is still offered, so it stays named.
   const unlisted = asked && !evaluations.some((evaluation) => evaluation.id === asked) ? asked : undefined;
@@ -226,7 +237,10 @@ function ReviewRequestForm({ organizationSlug, me }: { organizationSlug: string;
                     <Select value={field.value} onValueChange={field.onChange} disabled={frozen}>
                       <SelectTrigger
                         {...control}
-                        ref={field.ref}
+                        ref={(element) => {
+                          field.ref(element);
+                          evaluationSelect.current = element;
+                        }}
                         className={`w-full ${LOCKED_CLASSES}`}
                         data-testid="field-review-evaluation"
                       >
@@ -260,6 +274,7 @@ function ReviewRequestForm({ organizationSlug, me }: { organizationSlug: string;
               )}
             </FieldShell>
           ) : null}
+          {kind === "human_review" && opened.olderCursor ? <OlderEvaluationsControl older={older} /> : null}
           {kind === "human_review" && evaluations.length === 0 && !unlisted ? (
             <p className="text-muted-foreground text-sm" data-testid="privacy-review-no-evaluations">
               {t("privacy.review.noEvaluations")}

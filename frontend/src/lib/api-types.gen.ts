@@ -1304,7 +1304,7 @@ export interface paths {
         };
         /** @description The job's match settings. Requires jobs.read. */
         get: operations["getMatchSettings"];
-        /** @description Replace the job's match settings. A change to the scoring settings scores its applications again; candidate_explanation_visible alone does not, and stays as stored when left out. Requires jobs.manage. */
+        /** @description Replace the job's match settings. A change to the scoring settings scores its applications again, and is refused when expected_version is no longer the stored version; candidate_explanation_visible alone does not, and stays as stored when left out. Requires jobs.manage. */
         put: operations["updateMatchSettings"];
         post?: never;
         delete?: never;
@@ -2404,7 +2404,9 @@ export interface paths {
          *     `422 validation-failed` (pointer `/api_key`, code `api_key.required`) and nothing is stored,
          *     and `ollama`, which needs no key, is saved with the stored key removed. Without
          *     `SECRETS_ENCRYPTION_KEYS` on the server, a request with a key fails with
-         *     `503 encryption-not-configured` and stores nothing. Needs `llm_credentials.manage`.
+         *     `503 encryption-not-configured` and stores nothing. With `expected_version`, a save over
+         *     another state fails with `409 llm-credentials-changed` and stores nothing, unless the request
+         *     has no `api_key` and every member equals the stored one. Needs `llm_credentials.manage`.
          */
         put: operations["putLlmCredentials"];
         post?: never;
@@ -2767,6 +2769,26 @@ export interface paths {
         patch: operations["updateOrganization"];
         trace?: never;
     };
+    "/v1/portal/ai-evaluations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the signed-in candidate's AI evaluations, newest first.
+         * @description Needs a portal session opened by an email link: a phone session reads no evaluation.
+         */
+        get: operations["listPortalAiEvaluations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/portal/application-confirmations": {
         parameters: {
             query?: never;
@@ -3031,7 +3053,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Download the signed-in candidate's own data as JSON. */
+        /**
+         * Download the signed-in candidate's own data as JSON.
+         * @description The document is streamed: when the session ends or the candidate is erased on the way, the
+         *     body stops unclosed and is not valid JSON. A repeat in the same session is the same request.
+         */
         get: operations["downloadPortalExport"];
         put?: never;
         post?: never;
@@ -3137,7 +3163,8 @@ export interface paths {
         /**
          * Confirm a request that was filed in a phone session.
          * @description Needs a portal session opened by an email link of the same candidate. An export downloads in
-         *     this session as `GET /v1/portal/export` does; an erasure runs under the 15-minute rule of
+         *     this session as `GET /v1/portal/export` does, and this session may repeat it for 24 hours after it
+         *     completed; an erasure runs under the 15-minute rule of
          *     `POST /v1/portal/erasure` and answers its receipt. Writes `privacy_request.identity_checked`
          *     with `identity_confirmed_via: email_link`.
          */
@@ -3503,7 +3530,10 @@ export interface paths {
         get: operations["getSsoConfiguration"];
         /**
          * Save the organization's OIDC configuration. A new issuer or client ID requires a client
-         *     secret, even when a secret is already stored for the previous provider identity.
+         *     secret, even when a secret is already stored for the previous provider identity. With
+         *     `expected_version`, a save over another state fails with `409 sso-configuration-changed` and
+         *     stores nothing, unless the request has no `client_secret` and every member equals the stored
+         *     one.
          */
         put: operations["putSsoConfiguration"];
         post?: never;
@@ -3552,7 +3582,8 @@ export interface paths {
          * Change a user.
          * @description The display name and the organization role. Needs `users.manage`, and `owners.manage` when
          *     the user is or becomes an owner. Promoting a member to `admin` or `owner` removes their
-         *     memberships; demoting to `member` leaves them with none until they are set.
+         *     memberships; demoting to `member` leaves them with none until they are set. With
+         *     `expected_access_version`, a user whose access changed since that read is left as it is.
          *
          *     Only a user session issues or manages an `owner` or `admin` invitation, or changes or ends an owner or an admin: an API key acts on `member` users and `member` invitations only (spec §6.2).
          */
@@ -3596,6 +3627,7 @@ export interface paths {
          * @description The body is the complete new set: one role per business unit. Only `member` users have
          *     memberships. Needs `users.manage`. Every business unit is looked up in the caller's
          *     organization first: a unit of another organization is `404`. At most 100 entries, one per unit.
+         *     With `expected_access_version`, a set chosen from an out-of-date read is refused.
          *
          *     Only a user session issues or manages an `owner` or `admin` invitation, or changes or ends an owner or an admin: an API key acts on `member` users and `member` invitations only (spec §6.2).
          */
@@ -6269,6 +6301,11 @@ export interface components {
             seniority_level: null | components["schemas"]["MatchSeniorityLevel"];
             seniority_levels: components["schemas"]["SeniorityLevelYears"][];
             similarity: components["schemas"]["SimilarityBounds"];
+            /**
+             * Format: int32
+             * @description Grows with each change of the weights, the window or the level.
+             */
+            version: number;
             weights: components["schemas"]["MatchWeightsBody"];
         };
         JobPreferences: {
@@ -6419,6 +6456,8 @@ export interface components {
              * @description The user who saved it.
              */
             updated_by: string;
+            /** @description Opaque. Send it back as `expected_version` to save over this state only. */
+            version: string;
         };
         /**
          * @description An LLM provider an organization can use.
@@ -6453,6 +6492,24 @@ export interface components {
              *     keeps the stored value. The ranking does not send it.
              */
             candidate_explanation_visible?: boolean | null;
+            /** Format: int32 */
+            recency_window_months: number;
+            seniority_level: null | components["schemas"]["MatchSeniorityLevel"];
+            weights: components["schemas"]["MatchWeightsBody"];
+        };
+        /** @description A save of the settings: `MatchSettings`, and the version of the form it was made from. */
+        MatchSettingsUpdate: {
+            /**
+             * @description Whether candidates see their AI evaluation. A write that leaves it out, or sends null,
+             *     keeps the stored value.
+             */
+            candidate_explanation_visible?: boolean | null;
+            /**
+             * Format: int32
+             * @description The `version` that was read. When it is no longer the stored one and the write would change
+             *     the scoring settings, it is refused. Left out or null, the write replaces what is stored.
+             */
+            expected_version?: number | null;
             /** Format: int32 */
             recency_window_months: number;
             seniority_level: null | components["schemas"]["MatchSeniorityLevel"];
@@ -7360,6 +7417,12 @@ export interface components {
             provider: string;
             purpose: components["schemas"]["PurposeBody"];
         };
+        PortalAiEvaluationList: {
+            /** @description Newest first. */
+            items: components["schemas"]["PortalAiEvaluation"][];
+            /** @description `null` on the last page. */
+            next_cursor?: string | null;
+        };
         PortalApplication: {
             business_unit_name: string;
             /** Format: date-time */
@@ -7519,6 +7582,11 @@ export interface components {
         PortalMe: {
             /** @description The AI evaluations of the candidate's data, newest first. `null` in a phone session. */
             ai_evaluations?: components["schemas"]["PortalAiEvaluation"][] | null;
+            /**
+             * @description Passed to `GET /v1/portal/ai-evaluations` to read the evaluations older than the latest
+             *     50 above. `null` when there are none, and in a phone session.
+             */
+            ai_evaluations_next_cursor?: string | null;
             /** @description Whether the portal should offer the consent grant now. */
             can_grant_consent: boolean;
             candidate?: null | components["schemas"]["PortalCandidateBody"];
@@ -7860,6 +7928,11 @@ export interface components {
             base_url?: string | null;
             /** @description 1 to 200 characters; `null` or absent for none. */
             embedding_model?: string | null;
+            /**
+             * @description The `version` the caller read, or `null` when it saw no configuration. Leave it out to
+             *     replace whatever is stored.
+             */
+            expected_version?: string | null;
             /** @description 1 to 200 characters. */
             model: string;
             provider: components["schemas"]["LlmProviderName"];
@@ -7878,6 +7951,11 @@ export interface components {
             client_id: string;
             client_secret?: string | null;
             enabled: boolean;
+            /**
+             * @description The `version` the caller read, or `null` when it saw no configuration. Leave it out to
+             *     replace whatever is stored.
+             */
+            expected_version?: string | null;
             issuer: string;
         };
         /** @description A new ceiling for today. */
@@ -8709,6 +8787,8 @@ export interface components {
             updated_at: string;
             /** Format: uuid */
             updated_by: string;
+            /** @description Opaque. Send it back as `expected_version` to save over this state only. */
+            version: string;
         };
         /**
          * @description Names the open export request this export completes, and the share whose holder staff
@@ -9193,6 +9273,12 @@ export interface components {
             /** @description 1 to 120 characters after trimming. */
             display_name?: string;
             /**
+             * @description The `access_version` the caller saw. When the user's stored access has another version,
+             *     the answer is `409 user-access-changed` and nothing changes, also when the requested
+             *     role is already stored.
+             */
+            expected_access_version?: string;
+            /**
              * @description Making or changing an owner needs `owners.manage`. Promoting a member to `admin` or
              *     `owner` removes their memberships.
              */
@@ -9208,6 +9294,12 @@ export interface components {
         };
         /** @description A user of the caller's organization. */
         UserBody: {
+            /**
+             * @description The version of the stored organization role and memberships. Send it back as
+             *     `expected_access_version` to refuse a change made since this read. Opaque. `null` for a
+             *     caller without `users.manage`.
+             */
+            access_version?: string | null;
             /** Format: date-time */
             created_at: string;
             display_name: string;
@@ -13468,7 +13560,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description A new pending parse. */
+            /** @description A new pending parse, or the newest one when it already waits for consent. */
             202: {
                 headers: {
                     [name: string]: unknown;
@@ -15379,7 +15471,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["MatchSettings"];
+                "application/json": components["schemas"]["MatchSettingsUpdate"];
             };
         };
         responses: {
@@ -15412,6 +15504,15 @@ export interface operations {
             };
             /** @description Not found. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `match-settings-changed`. Nothing was stored. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -20250,7 +20351,16 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Validation Failed. Codes: `base_url.invalid`, `model.invalid_length`, `api_key.invalid_length`, `api_key.required` (the provider needs a key and none is submitted, and none is stored for the same `provider` and `base_url`); or a field is missing, unknown, or of the wrong type. */
+            /** @description LLM Credentials Changed: the stored configuration is not the `expected_version`. Nothing was stored. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed. Codes: `expected_version.invalid`, `base_url.invalid`, `model.invalid_length`, `api_key.invalid_length`, `api_key.required` (the provider needs a key and none is submitted, and none is stored for the same `provider` and `base_url`); or a field is missing, unknown, or of the wrong type. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -21693,6 +21803,76 @@ export interface operations {
             };
         };
     };
+    listPortalAiEvaluations: {
+        parameters: {
+            query?: {
+                /** @description `next_cursor` of the page before, or `ai_evaluations_next_cursor` of the overview. */
+                cursor?: string;
+                /** @description 1 to 100; 50 without it. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the candidate's AI evaluations. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PortalAiEvaluationList"];
+                };
+            };
+            /** @description Malformed Request: the cursor or the limit is not valid. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A valid portal session is required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Identity Check Required: the session was opened by a phone code. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable: the candidate's record stayed locked by another change, or too many portal requests are in progress. Nothing was done; retry the request. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     redeemApplicationConfirmation: {
         parameters: {
             query?: never;
@@ -22941,7 +23121,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Portal Session Changed; or Conflict: the request is not waiting for an identity check. */
+            /** @description Portal Session Changed; or Conflict: the request is not waiting for an identity check, or its export is no longer open to this session. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -24162,6 +24342,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
+            /** @description SSO Configuration Changed: the stored configuration is not the `expected_version`. Nothing was stored. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
             /** @description The configuration or the issuer's discovery document is invalid. */
             422: {
                 headers: {
@@ -24347,7 +24536,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Conflict: the change would leave the organization without an active owner. */
+            /** @description Conflict: the change would leave the organization without an active owner; or User Access Changed: `expected_access_version` is out of date. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -24356,7 +24545,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Validation Failed. Codes: `display_name.invalid_length`, `display_name.control_characters`; or a field is unknown or of the wrong type. */
+            /** @description Validation Failed. Codes: `display_name.invalid_length`, `display_name.control_characters`, `expected_access_version.invalid_format`; or a field is unknown or of the wrong type. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -24464,7 +24653,14 @@ export interface operations {
     };
     replaceUserMemberships: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description The `access_version` the caller saw. When the user's stored access has another version,
+                 *     the answer is `409 user-access-changed` and nothing is written, unless the requested set
+                 *     is already the stored one of a `member`.
+                 */
+                expected_access_version?: string;
+            };
             header?: never;
             path: {
                 /** @description The user's ID. */
@@ -24485,6 +24681,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UserBody"];
+                };
+            };
+            /** @description Malformed Request: a query parameter has the wrong value. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
             /** @description Unauthenticated: no session or API key, or it expired or ended. */
@@ -24514,7 +24719,16 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Validation Failed. Codes: `memberships.not_member` (an owner or admin), `memberships.duplicate_unit`, `memberships.archived_unit`, `memberships.client_reviewer_not_external`; a list above 100 entries is `memberships.too_many`; or the body is not an array of memberships. */
+            /** @description User Access Changed: `expected_access_version` is out of date. Nothing changed. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed. Codes: `expected_access_version.invalid_format`, `memberships.not_member` (an owner or admin), `memberships.duplicate_unit`, `memberships.archived_unit`, `memberships.client_reviewer_not_external`; a list above 100 entries is `memberships.too_many`; or the body is not an array of memberships. */
             422: {
                 headers: {
                     [name: string]: unknown;

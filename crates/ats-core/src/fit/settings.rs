@@ -135,6 +135,19 @@ pub async fn stored(
         .map(|facts| facts.settings))
 }
 
+/// The stored settings of the job and their version, read together, or `None` when the unit holds
+/// no such job.
+pub async fn stored_versioned(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    job: JobId,
+) -> Result<Option<(MatchSettings, i32)>, DbError> {
+    Ok(super::read::jobs(tx, unit, &[job.as_uuid()])
+        .await?
+        .remove(&job.as_uuid())
+        .map(|facts| (facts.settings, facts.settings_version)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
