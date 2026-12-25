@@ -210,3 +210,40 @@ scenario("follows a new scoring after a failed one, in the drawer and on the car
   await expect(card).toHaveAttribute("data-status", "scored");
   expect(marks.at(-1)).toBe("1");
 });
+
+scenario("keeps the fit mounted while the board reads the application again", async ({ page }) => {
+  await page.clock.install();
+  await openBoard(page);
+  const marks = await followFit(page, () => evaluation);
+  let held: Promise<void> | undefined;
+  let release = () => {};
+  await page.route(
+    (url) => url.pathname.endsWith(`/applications/${ids.application}`),
+    async (route) => {
+      await held;
+      await route.fallback();
+    },
+  );
+  await page.getByTestId(`application-open-${ids.application}`).click();
+  await expect(page.getByTestId("application-fit-score")).toBeVisible();
+
+  // The fixture ends the event stream, so the board polls. The fit answers before the application.
+  const readsAgain = async () => {
+    const before = marks.length;
+    await expect
+      .poll(async () => {
+        await page.clock.runFor(5_000);
+        return marks.length;
+      })
+      .toBeGreaterThan(before);
+  };
+  held = new Promise((resolve) => {
+    release = resolve;
+  });
+  await readsAgain();
+  await expect(page.getByTestId("pipeline-application-loading")).toBeVisible();
+  release();
+  await expect(page.getByTestId("application-fit-score")).toBeVisible();
+  await readsAgain();
+  expect(marks.slice(1)).not.toContain(undefined);
+});

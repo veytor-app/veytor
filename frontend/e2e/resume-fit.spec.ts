@@ -1,5 +1,5 @@
-// ATS-006 S5: the match score on the board against the real API, with the deterministic fake
-// provider reading a text resume and scoring it.
+// ATS-006 S5: the match score on the board and in the application drawer against the real API,
+// with the deterministic fake provider reading a text resume and scoring it.
 
 import type { Page } from "@playwright/test";
 
@@ -71,6 +71,19 @@ test("a consented application shows its score on the card and one without consen
     await expect(scores.nth(0)).toHaveAttribute("data-status", "not_scored");
     await expect(app.page.getByTestId(/^pipeline-fit-.+-reason$/)).toHaveAttribute("data-reason", "no_consent");
     await app.page.screenshot({ path: testInfo.outputPath("resume-fit-board.png") });
+
+    // The breakdown of the same application, as the API serves it.
+    const cardScore = (await scores.nth(1).textContent())?.match(/\d[.,]\d$/)?.[0] ?? "";
+    await names.nth(1).click();
+    const score = app.page.getByTestId("application-fit-score");
+    await expect(score).toHaveAttribute("data-status", "scored");
+    await expect(score).toContainText(cardScore);
+    await expect(app.page.getByTestId("application-fit-consent")).toHaveAttribute("data-status", "active");
+    for (const component of ["overall_skill", "recent_skill", "seniority"]) {
+      await expect(app.page.getByTestId(`application-fit-${component}`)).toBeVisible();
+    }
+    await expect(app.page.getByTestId(/^application-fit-criterion-/)).toContainText("Engineering");
+    await app.page.screenshot({ path: testInfo.outputPath("resume-fit-drawer.png") });
     expect(visitor.errors).toEqual([]);
   } finally {
     await visitor.close();

@@ -39,7 +39,7 @@ export async function createOpenJob(
   app: AppDriver,
   unit: string,
   title: string,
-  criteria = [{ name: "Engineering", weight: 100 }],
+  criteria: { name: string; weight: number }[] = [{ name: "Engineering", weight: 100 }],
 ): Promise<OpenJob> {
   const headers = { Origin: app.monitor.appOrigin };
   const jobs = api(app, `v1/business-units/${unit}/jobs`);
