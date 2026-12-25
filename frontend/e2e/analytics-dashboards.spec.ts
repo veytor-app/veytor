@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 
 import type { components } from "../src/lib/api-types.gen";
 import { analyticsAccountFor } from "./support/accounts";
@@ -27,6 +27,108 @@ async function expectText(page: Page, expected: Record<string, string>) {
   for (const [testId, text] of Object.entries(expected)) {
     await expect(page.getByTestId(testId), testId).toHaveText(text);
   }
+}
+
+/**
+ * Every next page of an open list that loads by itself carries the background mark; only the one
+ * the button asks for does not. The list is made up here: pages of one row, or of enough rows to hide the list's end.
+ */
+async function expectDrilldownMarks(page: Page, opener: Locator) {
+  const url = /\/v1\/analytics\/drilldown/;
+  const list = { rows: 1, more: false, total: 1 };
+  let reads: [string, string | undefined][] = [];
+  let held: Promise<void> | undefined;
+  await page.route(url, async (route) => {
+    const request = new URL(route.request().url());
+    const cursor = request.searchParams.get("cursor");
+    reads.push([cursor ? "next" : "first", route.request().headers()["x-talvoro-background"]]);
+    const answer = { ...list };
+    await held;
+    request.searchParams.delete("cursor");
+    const response = await route.fetch({ url: request.toString() });
+    const body: Schema["AnalyticsDrilldown"] = await response.json();
+    const [row] = body.items;
+    const items = Array.from({ length: cursor ? 1 : answer.rows }, (_, index) => ({
+      ...row,
+      application_id: `0190f5a0-0000-7000-8000-${String((cursor ? 1000 : 0) + index).padStart(12, "0")}`,
+    }));
+    const next_cursor = !cursor && answer.more ? "second" : null;
+    await route.fulfill({ response, json: { ...body, total: answer.total, items, next_cursor } });
+  });
+  const total = page.getByTestId("analytics-drilldown-total");
+  const close = page.getByTestId("analytics-drilldown-close");
+  const more = page.getByTestId("analytics-drilldown-more");
+  const scrollToEnd = () =>
+    page.getByTestId("analytics-drilldown-list").evaluate((element) => element.scrollTo(0, element.scrollHeight));
+  const readAgain = async () => {
+    list.total += 1;
+    await page.clock.runFor(61_000);
+    await expect(total).toHaveText(String(list.total));
+  };
+
+  // A short list is opened: the next page loads by itself after the person's read.
+  list.more = true;
+  await opener.click();
+  await expect
+    .poll(() => reads)
+    .toEqual([
+      ["first", undefined],
+      ["next", "1"],
+    ]);
+  await close.click();
+
+  // The list grows while its end is in view: the next page follows the background read.
+  list.more = false;
+  reads = [];
+  await opener.click();
+  await expect(total).toHaveText("1");
+  list.more = true;
+  await readAgain();
+  await expect
+    .poll(() => reads)
+    .toEqual([
+      ["first", undefined],
+      ["first", "1"],
+      ["next", "1"],
+    ]);
+  await close.click();
+
+  // The reader scrolls to the end of a long list after a background read: that page loads by itself.
+  list.rows = 40;
+  await opener.click();
+  await expect(more).toBeVisible();
+  await readAgain();
+  reads = [];
+  await scrollToEnd();
+  await expect.poll(() => reads).toEqual([["next", "1"]]);
+  await close.click();
+
+  // A repeated read leaves "Load more" enabled and focused, and a click meanwhile is ignored.
+  await opener.click();
+  await expect(more).toBeVisible();
+  await more.evaluate((button) => button.focus({ preventScroll: true }));
+  let release = () => {};
+  held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  reads = [];
+  list.total += 1;
+  await page.clock.runFor(61_000);
+  await expect.poll(() => reads).toEqual([["first", "1"]]);
+  await expect(more).toBeEnabled();
+  await expect(more).toBeFocused();
+  await more.press("Enter");
+  held = undefined;
+  release();
+  await expect(total).toHaveText(String(list.total));
+  expect(reads).toEqual([["first", "1"]]);
+  // The click after it asks for the page, without the mark. The keyboard does not scroll the
+  // button into view, which would load the page by itself first.
+  reads = [];
+  await page.keyboard.press("Enter");
+  await expect.poll(() => reads).toEqual([["next", undefined]]);
+  await close.click();
+  await page.unroute(url);
 }
 
 test("dashboards show the exact numbers of a known history, list the applications behind a bar, and refresh", async ({
@@ -310,6 +412,7 @@ test("dashboards show the exact numbers of a known history, list the application
     await expect(page.getByTestId("analytics-drilldown-error")).toBeHidden();
     await listed(["caio", "dora"]);
     await page.getByTestId("analytics-drilldown-close").click();
+    await expectDrilldownMarks(page, referrals);
     await page.screenshot({ path: info.outputPath("analytics-sourcing.png"), fullPage: true });
 
     // A list that is refused closes, while its dashboard still answers.
@@ -481,7 +584,12 @@ test("dashboards show the exact numbers of a known history, list the application
     await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
     expect((await movedTo).headers()["x-talvoro-background"]).toBe("1");
     await expect(page.getByTestId("analytics-reached-applied")).toBeVisible();
+    // Access comes back: the page returns to the tab in the URL by itself, and marks that read too.
     await page.unroute("**/v1/me");
+    const movedBack = page.waitForRequest((request) => privacy.test(request.url()));
+    await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+    expect((await movedBack).headers()["x-talvoro-background"]).toBe("1");
+    await expect(page.getByTestId("analytics-value-talent_pool_size")).toBeVisible();
   } finally {
     await owner.dispose();
   }
