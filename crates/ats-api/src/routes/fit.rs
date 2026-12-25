@@ -126,6 +126,7 @@ pub(crate) async fn get_application_fit(
         unit,
         application,
         standing,
+        scored.as_ref(),
         state.clock.now(),
     )
     .await?;

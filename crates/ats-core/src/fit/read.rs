@@ -676,16 +676,30 @@ pub struct Explanation {
     pub model: Option<String>,
 }
 
+impl Explanation {
+    fn without_content(status: ExplanationStatus) -> Self {
+        Self {
+            status,
+            items: Vec::new(),
+            downgraded_count: 0,
+            generated_at: None,
+            provider: None,
+            model: None,
+        }
+    }
+}
+
 /// The explanation of the application's current inputs, under the active grant (§§7.7, 7.9).
 /// With none stored, a scored application's is `pending`, or `failed` when its call ended with no
 /// result. A stale one is never returned. Call it in the transaction of [`detail`], whose
-/// candidate lock keeps one grant for both.
+/// candidate lock keeps one grant for both, and give it the `scored` evaluation that call returned.
 pub async fn explanation(
     tx: &mut TenantTx,
     keys: &DigestKeys,
     unit: BusinessUnitId,
     application: Uuid,
     standing: Standing,
+    scored: Option<&Scored>,
     now: Timestamp,
 ) -> Result<Option<Explanation>, DbError> {
     let Some(subject) = subjects(tx, keys, unit, &[application], now).await?.pop() else {
@@ -694,6 +708,13 @@ pub async fn explanation(
     let Some((parse, _)) = subject.eligible() else {
         return Ok(None);
     };
+    // A parse published since the scores were read: the reader reads again, and never sees one
+    // parse's quotes beside another's ID.
+    if scored.is_some_and(|scored| scored.resume_parse_id != parse) {
+        return Ok(Some(Explanation::without_content(
+            ExplanationStatus::Pending,
+        )));
+    }
     let Some(current) = current_explanation_input(tx, keys, unit, application).await? else {
         return Ok(None);
     };
@@ -735,16 +756,9 @@ pub async fn explanation(
         .bind(hex::encode(current.input_hash))
         .fetch_one(tx.conn())
         .await?;
-    Ok(Some(Explanation {
-        status: if failed {
-            ExplanationStatus::Failed
-        } else {
-            ExplanationStatus::Pending
-        },
-        items: Vec::new(),
-        downgraded_count: 0,
-        generated_at: None,
-        provider: None,
-        model: None,
-    }))
+    Ok(Some(Explanation::without_content(if failed {
+        ExplanationStatus::Failed
+    } else {
+        ExplanationStatus::Pending
+    })))
 }

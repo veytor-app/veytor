@@ -4,7 +4,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use ats_core::ai::FakeStep;
-use ats_core::fit::read::{Explanation, explanation};
+use ats_core::fit::read::{self, Explanation, explanation};
 use ats_core::fit::{ExplanationEvidence, ExplanationPolarity, ExplanationStatus};
 use ats_core::queue::ExplainFitInput;
 
@@ -93,6 +93,7 @@ impl Fixture {
             self.unit,
             self.application,
             standing,
+            None,
             self.now,
         )
         .await
@@ -594,4 +595,65 @@ async fn before_the_late_purge_a_new_grant_reads_and_sends_nothing_of_the_old_on
     assert!(f.read_explanation().await.is_none());
     f.explain().await;
     assert_eq!(f.explain_requests(), 1);
+}
+
+/// The fit detail reads the scores and the explanation in separate `READ COMMITTED` statements. A
+/// resume that was explained before can be published again between them: here a resume held for
+/// review is accepted.
+#[tokio::test]
+async fn a_parse_published_between_the_two_reads_shows_no_explanation_beside_the_older_one() {
+    let f = fixture().await;
+    f.criteria(&[("Rust", 100)]).await;
+    let (grant, _, scored_parse) = f.ready(&["Rust"]).await;
+    let newer = f.document(f.application, None).await;
+    let parse = f.parse(newer, grant, &["Rust"]).await;
+    f.text(parse, RESUME).await;
+    f.evaluate().await;
+    f.fake.script(FakeStep::Respond(one_real_quote()));
+    f.explain().await;
+    let review = |status: &str| {
+        format!("UPDATE candidate_documents SET review_status = '{status}' WHERE id = '{newer}'")
+    };
+    f.run(&review("pending_review")).await;
+    f.evaluate().await;
+
+    let mut tx = testing::tenant_tx(&f.pool, f.org).await;
+    let support = f
+        .jobs
+        .gateway
+        .embedding_support(&mut tx, false)
+        .await
+        .unwrap();
+    let (standing, scored) = read::detail(
+        &mut tx,
+        &f.jobs.keys,
+        &support,
+        f.unit,
+        f.candidate,
+        f.application,
+        f.now,
+    )
+    .await
+    .unwrap()
+    .expect("the application");
+    let scored = scored.expect("scored");
+    assert_eq!(scored.resume_parse_id, scored_parse);
+
+    f.run(&review("accepted")).await;
+
+    let found = explanation(
+        &mut tx,
+        &f.jobs.keys,
+        f.unit,
+        f.application,
+        standing,
+        Some(&scored),
+        f.now,
+    )
+    .await
+    .unwrap()
+    .expect("an explanation");
+    assert_eq!(found.status, ExplanationStatus::Pending);
+    assert!(found.items.is_empty());
+    assert!(found.generated_at.is_none() && found.provider.is_none() && found.model.is_none());
 }
