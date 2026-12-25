@@ -270,6 +270,7 @@ async fn serve_runs_the_job_workers_with_the_documented_two_role_grants() {
         "IDENTITY_DIGEST_KEY" => Some(testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
         "PIPELINE_CURSOR_KEY" => Some(testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
         "OFFER_LINK_KEY" => Some(testing::TEST_OFFER_LINK_KEY.to_owned()),
+        "TALENT_SEARCH_CURSOR_KEY" => Some(testing::TEST_TALENT_SEARCH_CURSOR_KEY.to_owned()),
         "VEYTOR_MIGRATE_ON_START" => Some("false".to_owned()),
         "PUBLIC_ORIGIN" => Some(ORIGIN.to_owned()),
         "EMAIL_BACKEND" => Some("smtp".to_owned()),

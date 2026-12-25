@@ -9,7 +9,6 @@ use std::time::Duration;
 use ats_core::ai::ManualClock;
 use ats_core::country_packs::CountryCode;
 use ats_core::cursor::Sealer;
-use ats_core::talent::settings::SearchSettings;
 use ats_core::geo::FixturePostalGeocoder;
 use ats_core::ids::CandidateId;
 use ats_core::privacy::audit::Actor;
@@ -17,6 +16,7 @@ use ats_core::talent::page::{
     LocationFilter, Page, PageRequest, SearchError, SearchFilter, SemanticUse, TalentSearch,
 };
 use ats_core::talent::query_embedding::QueryEmbeddings;
+use ats_core::talent::settings::SearchSettings;
 use serde_json::Value;
 use sqlx::Row;
 use talent_world::{Profile, World, now, world};

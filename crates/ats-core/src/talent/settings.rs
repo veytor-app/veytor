@@ -126,10 +126,7 @@ mod tests {
         ])
         .expect("settings");
         let sealed = before.sealer.seal(b"key", b"search").expect("sealed");
-        assert_eq!(
-            after.sealer.open(&sealed, b"search"),
-            Some(b"key".to_vec())
-        );
+        assert_eq!(after.sealer.open(&sealed, b"search"), Some(b"key".to_vec()));
         let sealed = after.sealer.seal(b"key", b"search").expect("sealed");
         assert_eq!(before.sealer.open(&sealed, b"search"), None);
     }
@@ -149,7 +146,11 @@ mod tests {
             ("1000000", true),
             ("1000001", false),
         ] {
-            assert_eq!(with(AUDIT_ENTRIES_VARIABLE, value).is_ok(), accepted, "{value}");
+            assert_eq!(
+                with(AUDIT_ENTRIES_VARIABLE, value).is_ok(),
+                accepted,
+                "{value}"
+            );
         }
         for (value, accepted) in [("0", false), ("1", true), ("2147483648", false)] {
             assert_eq!(

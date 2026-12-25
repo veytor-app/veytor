@@ -59,6 +59,9 @@ fn the_override_is_parsed_strictly() {
             "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
             "PIPELINE_CURSOR_KEY" => Some(ats_core::testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
             "OFFER_LINK_KEY" => Some(ats_core::testing::TEST_OFFER_LINK_KEY.to_owned()),
+            "TALENT_SEARCH_CURSOR_KEY" => {
+                Some(ats_core::testing::TEST_TALENT_SEARCH_CURSOR_KEY.to_owned())
+            }
             "DATABASE_URL" => Some("postgres://u:p@127.0.0.1:9/db".to_owned()),
             "DATABASE_ALLOW_RLS_BYPASS" => value.map(str::to_owned),
             _ => None,
@@ -79,6 +82,9 @@ async fn the_api_starts_as_a_role_without_superuser_or_bypassrls() {
         "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
         "PIPELINE_CURSOR_KEY" => Some(ats_core::testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
         "OFFER_LINK_KEY" => Some(ats_core::testing::TEST_OFFER_LINK_KEY.to_owned()),
+        "TALENT_SEARCH_CURSOR_KEY" => {
+            Some(ats_core::testing::TEST_TALENT_SEARCH_CURSOR_KEY.to_owned())
+        }
         "DATABASE_URL" => Some(test_db.url()),
         _ => None,
     })

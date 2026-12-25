@@ -379,7 +379,10 @@ impl TalentSearch {
             candidate: key.candidate_id.as_uuid(),
         })
         .to_string();
-        Ok(self.settings.sealer.seal(plaintext.as_bytes(), associated)?)
+        Ok(self
+            .settings
+            .sealer
+            .seal(plaintext.as_bytes(), associated)?)
     }
 
     /// One guarded transaction. `None` when its guard dropped a row: it wrote nothing.
