@@ -120,6 +120,7 @@ async fn every_tenant_table_has_forced_row_level_security_and_the_policy() {
             "confirmation_email_days",
             "confirmation_email_outbox",
             "confirmation_email_windows",
+            "fit_explanations",
             "identity_challenges",
             "identity_deliveries",
             "identity_delivery_holders",

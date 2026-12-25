@@ -273,6 +273,10 @@ impl LlmProvider for FakeProvider {
         })
     }
 
+    fn supports_images(&self) -> bool {
+        true
+    }
+
     fn supports_embeddings(&self) -> bool {
         self.embeddings
     }

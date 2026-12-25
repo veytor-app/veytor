@@ -20,6 +20,8 @@ use crate::fast_apply::stored_names;
 
 /// The gateway purpose of the call that reads a profile from a resume's text.
 pub const PURPOSE_EXTRACT: &str = "resume.extract";
+/// The gateway purpose of the call that transcribes a photo of a resume.
+pub const PURPOSE_OCR: &str = "resume.ocr";
 
 stored_names! {
     /// `resume_parses.status` (§5.1).

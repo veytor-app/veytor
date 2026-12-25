@@ -40,8 +40,8 @@ use crate::ai::provider::{
 use crate::ai::sanitize::{self, Nonce};
 use crate::ai::usage::{self, Operation, UsageOutcome, UsageRecord, UsageStore};
 use crate::ai::{
-    AiCallContext, EmbedRequest, Embeddings, JsonSchema, LlmError, StructuredRequest,
-    StructuredResponse, TokenUsage, UntrustedInput,
+    AiCallContext, EmbedRequest, Embeddings, IMAGE_TOKEN_ESTIMATE, ImagePayload, JsonSchema, Label,
+    LlmError, StructuredRequest, StructuredResponse, TokenUsage, UntrustedInput,
 };
 use crate::config::{ConfigError, env_lookup, parse_var};
 use crate::db::DbError;
@@ -373,6 +373,9 @@ impl Stop {
     }
 }
 
+/// The label of the image input (spec §7.2).
+const IMAGE_LABEL: &str = "untrusted_candidate_data";
+
 impl Stop {
     /// The error of a candidate call that sent `sent` before it stopped.
     fn for_candidate(self, sent: Vec<Uuid>) -> CandidateCallError {
@@ -478,7 +481,7 @@ impl LlmGateway {
         let mut tally = self.tally(Operation::Structured);
         tally.record_id = id;
         let result = self
-            .run_complete(ctx, &request, &mut tally, None)
+            .run_complete(ctx, &request, None, &mut tally, None)
             .await
             .map_err(Stop::without_gate);
         let tracked = TrackedCall {
@@ -514,21 +517,48 @@ impl LlmGateway {
         request: CandidateRequest,
         check: &dyn AttemptCheck,
     ) -> Result<CandidateCompletion<T>, CandidateCallError> {
+        let organization = ticket.organization_id();
+        let image_covered = request.image.as_ref().is_none_or(|candidate| {
+            let image = &candidate.image;
+            image.organization_id() == organization
+                && image.candidate_id() == ticket.candidate_id()
+                && image.consent_id() == ticket.consent_id()
+                && image.document_id() == candidate.source_document
+        });
+        if !image_covered {
+            return Err(CandidateCallError::TicketMismatch);
+        }
         let gate = self.gate(ctx, ticket, &request.inputs, check)?;
-        let inputs = canonical(&request.inputs);
-        let structured = StructuredRequest {
-            instructions: request.instructions,
-            untrusted: request
+        let image = request.image.as_ref().map(|c| c.image.payload());
+        let image_digest = request.image.as_ref().map(|c| c.image.digest_text());
+        let inputs = CanonicalInputs(canonical_inputs(
+            request
                 .inputs
                 .iter()
-                .map(|input| UntrustedInput::new(input.label(), input.text()))
-                .collect(),
+                .map(|input| (input.label().as_str(), input.text()))
+                .chain(image_digest.as_deref().map(|digest| (IMAGE_LABEL, digest))),
+        ));
+        let mut untrusted: Vec<UntrustedInput> = request
+            .inputs
+            .iter()
+            .map(|input| UntrustedInput::new(input.label(), input.text()))
+            .collect();
+        if image.is_some() {
+            // The image is untrusted input too: the prompt names it inside the delimiter.
+            untrusted.push(UntrustedInput::new(
+                Label::new(IMAGE_LABEL).expect("a valid label"),
+                "The attached image is the document.",
+            ));
+        }
+        let structured = StructuredRequest {
+            instructions: request.instructions,
+            untrusted,
             schema: request.schema,
             max_output_tokens: request.max_output_tokens,
         };
         let mut tally = self.tally(Operation::Structured);
         let result = self
-            .run_complete(ctx, &structured, &mut tally, Some(&gate))
+            .run_complete(ctx, &structured, image.as_ref(), &mut tally, Some(&gate))
             .await;
         let sent = tally.sent;
         let response: StructuredResponse<T> = match result {
@@ -669,10 +699,19 @@ impl LlmGateway {
         &self,
         ctx: &AiCallContext,
         request: &StructuredRequest,
+        image: Option<&ImagePayload>,
         tally: &mut Tally,
         gate: Option<&Gate<'_>>,
     ) -> Result<StructuredResponse<T>, Stop> {
         let (config, provider) = self.resolve(ctx, tally).await?;
+        // Capability first: a refusal costs no rate slot and no reservation.
+        if image.is_some() && !provider.supports_images() {
+            return Err(LlmError::Unsupported {
+                capability: "vision",
+            }
+            .into());
+        }
+        let image_tokens = image.map_or(0, |_| IMAGE_TOKEN_ESTIMATE);
         let nonce = Nonce::random();
         let max_chars = self.settings.max_untrusted_input_chars;
         let mut prompt = sanitize::render(
@@ -683,7 +722,7 @@ impl LlmGateway {
             max_chars,
         );
         tally.truncated_inputs = prompt.truncated_inputs;
-        self.check_input_size(&prompt.instructions, &prompt.content)?;
+        self.check_input_size(&prompt.instructions, &prompt.content, image_tokens)?;
         self.take_rate_slot(ctx).await?;
 
         let mut repaired = false;
@@ -693,6 +732,7 @@ impl LlmGateway {
                 model: config.model.clone(),
                 instructions: prompt.instructions.clone(),
                 content: prompt.content.clone(),
+                image: image.cloned(),
                 schema: request.schema.value().clone(),
                 max_output_tokens: request.max_output_tokens,
             };
@@ -700,7 +740,8 @@ impl LlmGateway {
                 provider_request.instructions.chars().count()
                     + provider_request.content.chars().count(),
             )
-            .saturating_add(u64::from(request.max_output_tokens));
+            .saturating_add(u64::from(request.max_output_tokens))
+            .saturating_add(image_tokens);
             let (decoded, model) = self
                 .with_retries(
                     ctx,
@@ -748,7 +789,7 @@ impl LlmGateway {
                 &nonce,
                 max_chars,
             );
-            self.check_input_size(&prompt.instructions, &prompt.content)?;
+            self.check_input_size(&prompt.instructions, &prompt.content, image_tokens)?;
         }
     }
 
@@ -859,8 +900,14 @@ impl LlmGateway {
         Ok((config, provider))
     }
 
-    fn check_input_size(&self, instructions: &str, content: &str) -> Result<(), LlmError> {
-        let tokens = estimate_tokens(instructions.chars().count() + content.chars().count());
+    fn check_input_size(
+        &self,
+        instructions: &str,
+        content: &str,
+        image_tokens: u64,
+    ) -> Result<(), LlmError> {
+        let tokens = estimate_tokens(instructions.chars().count() + content.chars().count())
+            .saturating_add(image_tokens);
         if tokens > self.settings.max_input_tokens {
             return Err(LlmError::InputTooLarge {
                 limit: self.settings.max_input_tokens,

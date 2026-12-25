@@ -343,6 +343,11 @@ pub const SWITCH_STEPS: [(&str, &str); 108] = [
 pub const SWITCH_EXCLUSIONS: &[(&str, &str, &str)] = &[
     (
         "post",
+        "/v1/business-units/{business_unit_id}/applications/{application_id}/fit/evaluate",
+        "Needs an AI-scoring consent the pass's candidate does not hold: the operations pass covers foreign IDs, fit_routes its write.",
+    ),
+    (
+        "post",
         "/v1/offers/current/accept",
         "Public, scoped by the offer link alone: the offers tests cover its tenant rows.",
     ),

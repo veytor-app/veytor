@@ -983,6 +983,8 @@ fn live_board_write_inventory_tracks_the_openapi_contract() {
             "erasePortalCandidate",
             // A screening session changes nothing a card shows, so it publishes no event.
             "startScreening",
+            // Only queues the evaluation: the request itself changes nothing a card shows.
+            "evaluateApplicationFit",
         ])
     );
 }

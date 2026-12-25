@@ -639,6 +639,7 @@ impl Workers {
                             gateway: resumes.gateway,
                             store,
                             extractor: resumes.extractor,
+                            images: resumes.images,
                             queue,
                             clock,
                             lock_timeout: resumes.lock_timeout,
@@ -660,6 +661,13 @@ impl Workers {
             fast_apply_jobs::add_confirmation_email(&mut supervisor, pool.clone(), mail).await?;
         }
         if let Some(mail) = settings.offer_mail {
+            offers::add_recovery(
+                &mut supervisor,
+                pool.clone(),
+                settings.clock.clone(),
+                mail.lock_timeout,
+            )
+            .await?;
             offers::add(&mut supervisor, pool.clone(), mail).await?;
         }
         let webhook_queue = webhooks::DispatchQueue::build(pool.clone()).await?;
