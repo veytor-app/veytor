@@ -22,6 +22,7 @@ import {
   matchSettingsScope,
   saveCandidateVisibility,
 } from "@/lib/match-ranking";
+import { isNotSent } from "@/lib/not-sent";
 
 /** Whether candidates see the criteria of their evaluation (spec §7.10), saved on its own. */
 export function CandidateVisibilitySetting({
@@ -82,7 +83,7 @@ export function CandidateVisibilitySetting({
       ) : null}
       {save.isError ? (
         <p role="alert" className="text-destructive text-sm" data-testid="match-candidate-visibility-error">
-          {t("jobs.matching.visibility.failed")}
+          {t(isNotSent(save.error) ? "errors.notSent" : "jobs.matching.visibility.failed")}
         </p>
       ) : null}
       <AlertDialog open={confirming} onOpenChange={setConfirming}>

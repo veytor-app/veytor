@@ -317,6 +317,8 @@ scenario("keeps every unsaved setting when an automatic read fails", async ({ pa
   await page.getByTestId("match-recency").fill("24");
   await page.getByTestId("match-seniority").click();
   await page.getByTestId("match-seniority-senior").click();
+  // A visibility change that still waits for its confirmation is unsaved too.
+  await page.getByTestId("match-candidate-visibility").click();
   // A read that starts after the last try of the first one proves that its failure was taken in.
   await expect
     .poll(
@@ -327,6 +329,8 @@ scenario("keeps every unsaved setting when an automatic read fails", async ({ pa
       { timeout: 30_000 },
     )
     .toBeGreaterThan(RETRIES + 1);
+  await expect(page.getByTestId("match-candidate-visibility-dialog")).toBeVisible();
+  await page.getByTestId("match-candidate-visibility-cancel").click();
   await expect(page.getByTestId("match-weight-recent_skill")).toHaveValue("70");
   await expect(page.getByTestId("match-recency")).toHaveValue("24");
   await expect(page.getByTestId("match-seniority")).toContainText(translate(appLocale, "jobs.matching.levels.senior"));
@@ -419,6 +423,12 @@ scenario(
     // The unsaved weights are still being previewed.
     await expect(page.getByTestId("match-weight-recent_skill")).toHaveValue("70");
     await expect(page.getByTestId("matches-preview")).toBeVisible();
+
+    // A save of the scoring settings leaves the visibility out, so it stays as stored.
+    await page.getByTestId("match-weight-normalize").click();
+    await page.getByTestId("match-settings-save").click();
+    await expect.poll(() => sent.length).toBe(3);
+    expect(sent[2]).not.toHaveProperty("candidate_explanation_visible");
   },
 );
 
@@ -437,7 +447,7 @@ for (const failure of ["offline", "refused"] as const) {
     if (failure === "offline") await context.setOffline(true);
     await page.getByTestId("match-candidate-visibility-confirm").click();
     await expect(page.getByTestId("match-candidate-visibility-error")).toHaveText(
-      translate(appLocale, "jobs.matching.visibility.failed"),
+      translate(appLocale, failure === "offline" ? "errors.notSent" : "jobs.matching.visibility.failed"),
     );
     await expect(toggle).not.toBeChecked();
     await expect(toggle).toBeEnabled();
