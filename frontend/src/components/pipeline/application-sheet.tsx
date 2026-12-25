@@ -5,6 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 
 import { USER_CONTENT } from "@/components/jobs/user-content";
+import { FitBreakdown } from "@/components/matching/fit-breakdown";
 import { OfferSection } from "@/components/offers/offer-section";
 import { useFormatDateTime } from "@/components/privacy/portal-format";
 import { ResumeSection } from "@/components/resumes/resume-section";
@@ -193,6 +194,26 @@ function ApplicationDetails({ unit, job, id }: { unit: string; job: string; id: 
               {t("pipeline.currentStage", { stage: name(ready.stage_id) })}
             </p>
           </div>
+        </>
+      )}
+      {/*
+        The fit is derived from the candidate's data: an anonymized candidate has none. It stays
+        mounted while the application is loaded again, as the resume below does: mounting it again
+        would read without the background marker and forget a requested scoring.
+      */}
+      {!gone && kept && (
+        <div hidden={!ready}>
+          <FitBreakdown
+            key={id}
+            unit={unit}
+            candidateId={kept}
+            applicationId={id}
+            canManage={hasUnitPermission(me, unit, "applications.manage")}
+          />
+        </div>
+      )}
+      {ready && (
+        <>
           {ready.intake && (
             <ApplicationIntakeSection intake={ready.intake} unit={unit} candidate={ready.candidate.id} />
           )}

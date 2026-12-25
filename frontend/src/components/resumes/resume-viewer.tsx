@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { type RefObject, useCallback, useEffect, useRef } from "react";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -21,16 +21,25 @@ import {
   resumeParseQuery,
 } from "@/lib/resume-matching";
 
+/** A cited span of the source text, in UTF-16 code units (spec §4). */
+export type CitationSpan = { page: number; start: number; end: number };
+
 export function ResumeViewer({
   unit,
   candidateId,
   parseId,
+  citation,
+  returnFocus,
   open,
   onOpenChange,
 }: {
   unit: string;
   candidateId: string;
   parseId: string;
+  /** The span to scroll to, highlight and focus. */
+  citation?: CitationSpan;
+  /** What gets the focus back when the viewer closes. */
+  returnFocus?: RefObject<HTMLElement | null>;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
@@ -42,18 +51,41 @@ export function ResumeViewer({
         closeTestId="resume-viewer-close"
         className="w-full overflow-y-auto sm:max-w-4xl"
         data-testid="resume-viewer"
+        // A parse that is already cached mounts its mark before this sheet takes the focus over
+        // from the drawer under it, which would take the focus back.
+        onOpenAutoFocus={(event) => {
+          const mark = (event.currentTarget as HTMLElement).querySelector<HTMLElement>("[data-citation]");
+          if (!mark) return;
+          event.preventDefault();
+          mark.focus({ preventScroll: true });
+        }}
+        onCloseAutoFocus={(event) => {
+          if (!returnFocus?.current) return;
+          event.preventDefault();
+          returnFocus.current.focus();
+        }}
       >
         <SheetHeader>
           <SheetTitle className="font-display">{t("candidates.resume.viewer.title")}</SheetTitle>
           <SheetDescription>{t("candidates.resume.viewer.description")}</SheetDescription>
         </SheetHeader>
-        {open ? <ViewerBody unit={unit} candidateId={candidateId} parseId={parseId} /> : null}
+        {open ? <ViewerBody unit={unit} candidateId={candidateId} parseId={parseId} citation={citation} /> : null}
       </SheetContent>
     </Sheet>
   );
 }
 
-function ViewerBody({ unit, candidateId, parseId }: { unit: string; candidateId: string; parseId: string }) {
+function ViewerBody({
+  unit,
+  candidateId,
+  parseId,
+  citation,
+}: {
+  unit: string;
+  candidateId: string;
+  parseId: string;
+  citation: CitationSpan | undefined;
+}) {
   const { t } = useTranslation();
   const client = useQueryClient();
   const parse = useQuery(resumeParseQuery(unit, candidateId, parseId));
@@ -81,13 +113,23 @@ function ViewerBody({ unit, candidateId, parseId }: { unit: string; candidateId:
       </div>
     );
   }
-  return <ParseContent unit={unit} candidateId={candidateId} parse={parse.data} />;
+  return <ParseContent unit={unit} candidateId={candidateId} parse={parse.data} citation={citation} />;
 }
 
 const spanOf = ({ start, end }: ResumeWarning) =>
   start !== null && end !== null && end > start ? { start, end } : null;
 
-function ParseContent({ unit, candidateId, parse }: { unit: string; candidateId: string; parse: ResumeParse }) {
+function ParseContent({
+  unit,
+  candidateId,
+  parse,
+  citation,
+}: {
+  unit: string;
+  candidateId: string;
+  parse: ResumeParse;
+  citation: CitationSpan | undefined;
+}) {
   const { t } = useTranslation();
   const targets = useRef(new Map<string, HTMLElement>());
   const register = (key: string) => (element: HTMLElement | null) => {
@@ -100,6 +142,14 @@ function ParseContent({ unit, candidateId, parse }: { unit: string; candidateId:
     target?.focus({ preventScroll: true });
   };
   const { warnings, hidden_text_removed } = parse.authenticity;
+  const showCitation = useCallback((behavior: ScrollBehavior) => {
+    targets.current.get("citation")?.scrollIntoView({ block: "center", behavior });
+  }, []);
+  useEffect(() => {
+    if (!citation) return;
+    targets.current.get("citation")?.focus({ preventScroll: true });
+    showCitation(window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth");
+  }, [citation, showCitation]);
 
   return (
     <div className="flex flex-col gap-4 px-4 pb-4">
@@ -170,8 +220,14 @@ function ParseContent({ unit, candidateId, parse }: { unit: string; candidateId:
       ) : null}
       <div className="grid gap-4 md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <div className="flex min-w-0 flex-col gap-3">
-          <ResumeFile unit={unit} candidateId={candidateId} parse={parse} />
-          <SourceText parse={parse} register={register} />
+          <ResumeFile
+            unit={unit}
+            candidateId={candidateId}
+            parse={parse}
+            // A photo loads above the text and pushes the cited span away.
+            onImageLoad={citation ? () => showCitation("instant") : undefined}
+          />
+          <SourceText parse={parse} register={register} citation={citation} />
         </div>
         <Profile parse={parse} />
       </div>
@@ -180,7 +236,17 @@ function ParseContent({ unit, candidateId, parse }: { unit: string; candidateId:
 }
 
 /** The stored file: its download, and a photo's image. Both only when the API would allow them. */
-function ResumeFile({ unit, candidateId, parse }: { unit: string; candidateId: string; parse: ResumeParse }) {
+function ResumeFile({
+  unit,
+  candidateId,
+  parse,
+  onImageLoad,
+}: {
+  unit: string;
+  candidateId: string;
+  parse: ResumeParse;
+  onImageLoad: (() => void) | undefined;
+}) {
   const { t } = useTranslation();
   const documents = useQuery(candidateDocumentsQueryOptions(unit, candidateId));
   if (documents.isError && !keepsContent(documents)) {
@@ -203,13 +269,23 @@ function ResumeFile({ unit, candidateId, parse }: { unit: string; candidateId: s
         <DocumentDownload unit={unit} candidate={candidateId} document={file.id} />
       </div>
       {parse.extractor === "vision_ocr" ? (
-        <ResumeImage unit={unit} candidateId={candidateId} documentId={parse.document_id} />
+        <ResumeImage unit={unit} candidateId={candidateId} documentId={parse.document_id} onLoad={onImageLoad} />
       ) : null}
     </>
   );
 }
 
-function ResumeImage({ unit, candidateId, documentId }: { unit: string; candidateId: string; documentId: string }) {
+function ResumeImage({
+  unit,
+  candidateId,
+  documentId,
+  onLoad,
+}: {
+  unit: string;
+  candidateId: string;
+  documentId: string;
+  onLoad: (() => void) | undefined;
+}) {
   const { t } = useTranslation();
   const image = useQuery(resumeImageQuery(unit, candidateId, documentId));
   if (image.isPending)
@@ -231,17 +307,20 @@ function ResumeImage({ unit, candidateId, documentId }: { unit: string; candidat
       alt={t("candidates.resume.viewer.imageAlt")}
       className="w-full rounded-md border"
       data-testid="resume-viewer-image"
+      onLoad={onLoad}
     />
   );
 }
 
-/** The extracted text, as text only, page by page; each warning's span is marked. */
+/** The extracted text, as text only, page by page; each warning's span and the cited one are marked. */
 function SourceText({
   parse,
   register,
+  citation,
 }: {
   parse: ResumeParse;
   register: (key: string) => (element: HTMLElement | null) => void;
+  citation: CitationSpan | undefined;
 }) {
   const { t } = useTranslation();
   const text = parse.source_text;
@@ -252,34 +331,46 @@ function SourceText({
       </p>
     );
   }
-  return parse.pages.map((page) => {
-    const spans = parse.authenticity.warnings
-      .map((warning, index) => ({ span: spanOf(warning), index }))
-      .flatMap(({ span, index }) =>
-        span && span.start >= page.start && span.start < page.end ? [{ ...span, index }] : [],
-      )
-      .sort((left, right) => left.start - right.start);
-    // Offsets are UTF-16 code units, which `slice` counts.
-    let at = page.start;
-    const parts = spans.map((span) => {
+  const warned = parse.authenticity.warnings
+    .map((warning, index) => ({ span: spanOf(warning), index }))
+    .flatMap(({ span, index }) => (span ? [{ ...span, index }] : []))
+    .sort((left, right) => left.start - right.start);
+  // Offsets are UTF-16 code units, which `slice` counts.
+  const marked = (first: number, last: number) => {
+    let at = first;
+    const parts = warned.map((span) => {
       const from = Math.max(at, span.start);
-      const to = Math.max(from, Math.min(span.end, page.end));
+      const to = Math.min(span.end, last);
+      if (to <= from) return null;
       const before = text.slice(at, from);
       at = to;
+      // A span that the citation cuts in two is one target: its first piece.
+      const head = span.start >= first;
       return (
         <span key={span.index}>
           {before}
           <mark
-            ref={register(`span-${span.index}`)}
+            ref={head ? register(`span-${span.index}`) : undefined}
             tabIndex={-1}
             className="bg-warning-subtle text-foreground"
-            data-testid={`resume-viewer-span-${span.index}`}
+            data-testid={head ? `resume-viewer-span-${span.index}` : undefined}
           >
             {text.slice(from, to)}
           </mark>
         </span>
       );
     });
+    return (
+      <>
+        {parts}
+        {text.slice(at, last)}
+      </>
+    );
+  };
+
+  return parse.pages.map((page) => {
+    const from = Math.max(page.start, citation?.start ?? page.end);
+    const to = Math.min(page.end, citation?.end ?? page.end);
     return (
       <section
         key={page.page}
@@ -293,8 +384,23 @@ function SourceText({
           {t("candidates.resume.viewer.page", { page: page.page })}
         </p>
         <p className="text-sm break-words whitespace-pre-wrap" {...USER_CONTENT}>
-          {parts}
-          {text.slice(at, page.end)}
+          {to > from ? (
+            <>
+              {marked(page.start, from)}
+              <mark
+                ref={from === citation?.start ? register("citation") : undefined}
+                tabIndex={-1}
+                className="bg-info-subtle text-foreground border-info focus-visible:ring-ring rounded-sm border-b-2 outline-none focus-visible:ring-2"
+                data-citation=""
+                data-testid="resume-viewer-citation"
+              >
+                {marked(from, to)}
+              </mark>
+              {marked(to, page.end)}
+            </>
+          ) : (
+            marked(page.start, page.end)
+          )}
         </p>
       </section>
     );

@@ -958,6 +958,27 @@ fn requirement(
             "/v1/messaging/accounts/{account}/disable",
             None,
         ),
+        ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/match-settings") => (
+            Unit(UnitPermission::JobsRead),
+            "GET",
+            "/v1/business-units/{u}/jobs/{j}/match-settings",
+            None,
+        ),
+        ("put", "/v1/business-units/{business_unit_id}/jobs/{job_id}/match-settings") => (
+            Unit(UnitPermission::JobsManage),
+            "PUT",
+            "/v1/business-units/{u}/jobs/{j}/match-settings",
+            Some(json!({
+                "weights": { "overall_skill": 50, "recent_skill": 30, "seniority": 20 },
+                "recency_window_months": 24, "seniority_level": null,
+            })),
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/ranking") => (
+            Unit(UnitPermission::ApplicationsRead),
+            "GET",
+            "/v1/business-units/{u}/jobs/{j}/ranking",
+            None,
+        ),
         ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/screening-questions") => (
             Unit(UnitPermission::JobsRead),
             "GET",

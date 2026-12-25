@@ -24,6 +24,7 @@ pub mod jobs;
 pub mod license;
 pub mod llm_credentials;
 pub(crate) mod masking;
+pub mod match_settings;
 pub mod mcp_keys;
 pub mod messaging_accounts;
 pub mod offer_page;

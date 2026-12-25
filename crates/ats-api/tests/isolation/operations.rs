@@ -1795,6 +1795,22 @@ fn plans(
             ));
             plans
         }
+        // The match settings and the ranked list (resume matching spec §§7.5, 7.6) of the foreign
+        // job IDs of every kind.
+        ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/match-settings") => {
+            per_job("GET", "/match-settings", None)
+        }
+        ("put", "/v1/business-units/{business_unit_id}/jobs/{job_id}/match-settings") => per_job(
+            "PUT",
+            "/match-settings",
+            Some(json!({
+                "weights": { "overall_skill": 50, "recent_skill": 30, "seniority": 20 },
+                "recency_window_months": 24, "seniority_level": null,
+            })),
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/ranking") => {
+            per_job("GET", "/ranking", None)
+        }
         // Screening sessions (spec §7.5): foreign units, and under a unit where the caller holds
         // the permission, the other organization's application or session.
         (
