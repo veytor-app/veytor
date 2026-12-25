@@ -1,8 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { InfiniteQueryObserver, onlineManager, QueryClient, QueryObserver } from "@tanstack/react-query";
 
-import { ApiError } from "@/lib/api-client";
+import { describe, expect, it, vi } from "vitest";
+
+import { ApiError, apiClient } from "@/lib/api-client";
 import ptBR from "@/locales/pt-BR.json";
 
+import { applicationOffersQuery, membersQuery, myApprovalsQuery, unitOffersQuery } from "./api";
 import { offerErrorKey } from "./errors";
 import { type OfferForm, offerBody, offerPatch } from "./form";
 import { letterBlocks, missingTerms, previewLetter } from "./letter";
@@ -130,5 +133,31 @@ describe("letter preview", () => {
       { kind: "paragraph", text: "Hi\nthere" },
       { kind: "list", items: ["one", "two"] },
     ]);
+  });
+});
+
+describe("the offer reads", () => {
+  it.each([
+    ["an application's offers", QueryObserver, applicationOffersQuery("unit", "application")],
+    ["a unit's offers", InfiniteQueryObserver, unitOffersQuery("unit", undefined)],
+    ["the approvals", InfiniteQueryObserver, myApprovalsQuery("user")],
+    ["the members", QueryObserver, membersQuery("unit")],
+  ])("marks %s read on reconnect as background, so it keeps no session alive", async (_name, Observer, options) => {
+    const get = vi.spyOn(apiClient, "GET").mockResolvedValue({ items: [] } as never);
+    const client = new QueryClient();
+    client.mount();
+    const stop = new (Observer as typeof QueryObserver)(client, { ...options, staleTime: 0 } as never).subscribe(
+      () => {},
+    );
+    await vi.waitFor(() => expect(client.isFetching()).toBe(0));
+    onlineManager.setOnline(false);
+    onlineManager.setOnline(true);
+    await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+    const headers = get.mock.calls.map((call) => (call[1] as { headers?: unknown }).headers);
+    expect(headers).toEqual([undefined, { "X-Talvoro-Background": "1" }]);
+    stop();
+    client.unmount();
+    client.clear();
+    get.mockRestore();
   });
 });
