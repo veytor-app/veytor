@@ -145,6 +145,30 @@ export async function refreshPhoneOverview(client: QueryClient) {
   await client.invalidateQueries(filters);
 }
 
+/**
+ * Writes a decision's result into the email-link overview on screen. It is not a read of the
+ * server, so the overview keeps the time of its last read, which a card with a lost answer waits
+ * to pass. A failed read is left alone: the page shows it, and only a new read replaces it.
+ * Returns whether the overview of that session took the write.
+ */
+export function recordPortalConsent(
+  client: QueryClient,
+  sessionReference: string,
+  purpose: ConsentPurpose,
+  consent: PortalConsentState,
+): boolean {
+  const read = client.getQueryState<ApiPortalMe>(PORTAL_ME_QUERY_KEY);
+  if (read?.status !== "success" || read.data?.session_reference !== sessionReference) {
+    return false;
+  }
+  client.setQueryData<ApiPortalMe>(
+    PORTAL_ME_QUERY_KEY,
+    (me) => (me ? { ...me, consents: { ...me.consents, [purpose]: consent } } : me),
+    { updatedAt: read.dataUpdatedAt },
+  );
+  return true;
+}
+
 export function portalRequestQueryKey(requestId: string) {
   return ["portal", "request", requestId] as const;
 }

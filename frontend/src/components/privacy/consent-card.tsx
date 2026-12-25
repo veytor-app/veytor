@@ -11,7 +11,6 @@ import { Button } from "@/components/ui/button";
 import { isCandidateWriteOutcomeUnknown } from "@/lib/candidates";
 import { isNotSent, onlineWrites } from "@/lib/not-sent";
 import {
-  type ApiPortalMe,
   type ConsentDecisionAction,
   type ConsentPurpose,
   type ConsentReceipt,
@@ -25,6 +24,7 @@ import {
   type PortalConsentState,
   type PortalNotice,
   portalReceiptQueryKey,
+  recordPortalConsent,
   refreshPhoneOverview,
 } from "@/lib/portal";
 
@@ -94,29 +94,16 @@ export function ConsentCard({
         );
         return refreshPhoneOverview(queryClient);
       }
-      if (queryClient.getQueryData<ApiPortalMe>(PORTAL_ME_QUERY_KEY)?.session_reference !== sessionReference) {
-        return;
-      }
       const receipt = result.receipt ?? null;
-      if (receipt) {
+      const written = recordPortalConsent(queryClient, sessionReference, purpose, {
+        status: result.status,
+        since: result.since ?? null,
+        expires_at: result.expires_at ?? null,
+        receipt_id: receipt?.consent_id ?? state.receipt_id ?? null,
+      });
+      if (written && receipt) {
         queryClient.setQueryData<ConsentReceipt>(portalReceiptQueryKey(receipt.consent_id), receipt);
       }
-      queryClient.setQueryData<ApiPortalMe>(PORTAL_ME_QUERY_KEY, (me) =>
-        me
-          ? {
-              ...me,
-              consents: {
-                ...me.consents,
-                [purpose]: {
-                  status: result.status,
-                  since: result.since ?? null,
-                  expires_at: result.expires_at ?? null,
-                  receipt_id: receipt?.consent_id ?? state.receipt_id ?? null,
-                },
-              },
-            }
-          : me,
-      );
     },
     onError: (error, action) => {
       if (isNotSent(error)) {

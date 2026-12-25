@@ -23,6 +23,7 @@ import {
   PORTAL_APPLICATIONS_QUERY_KEY,
   PORTAL_ME_QUERY_KEY,
   type PortalMe,
+  recordPortalConsent,
   refreshPhoneOverview,
 } from "./portal";
 
@@ -323,4 +324,38 @@ it("drops the applications list at the end of a session, without reading it agai
     unsubscribe();
     client.clear();
   }
+});
+
+describe("a consent decision written into the overview", () => {
+  const overview = { session_reference: "shown", consents: {} };
+  const granted = { status: "active", since: null, expires_at: null, receipt_id: null } as const;
+  const loaded = () => {
+    const client = new QueryClient();
+    client.setQueryData(PORTAL_ME_QUERY_KEY, overview, { updatedAt: 1 });
+    return client;
+  };
+
+  it("keeps the time of the last read", () => {
+    const client = loaded();
+    expect(recordPortalConsent(client, "shown", "talent_pool", granted)).toBe(true);
+    expect(client.getQueryState(PORTAL_ME_QUERY_KEY)).toMatchObject({
+      dataUpdatedAt: 1,
+      data: { consents: { talent_pool: granted } },
+    });
+  });
+
+  it("leaves a failed read alone", async () => {
+    const client = loaded();
+    await client
+      .fetchQuery({ queryKey: PORTAL_ME_QUERY_KEY, queryFn: () => Promise.reject(new Error("down")), retry: false })
+      .catch(() => {});
+    expect(recordPortalConsent(client, "shown", "talent_pool", granted)).toBe(false);
+    expect(client.getQueryState(PORTAL_ME_QUERY_KEY)).toMatchObject({ status: "error", data: overview });
+  });
+
+  it("leaves the overview of another session alone", () => {
+    const client = loaded();
+    expect(recordPortalConsent(client, "replaced", "talent_pool", granted)).toBe(false);
+    expect(client.getQueryData(PORTAL_ME_QUERY_KEY)).toBe(overview);
+  });
 });
