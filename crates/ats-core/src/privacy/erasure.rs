@@ -19,13 +19,14 @@ use std::sync::{Arc, Mutex};
 
 use jiff::Timestamp;
 use sqlx::PgPool;
+use underway::{Job, To};
 use uuid::Uuid;
 
 use crate::candidates;
 use crate::candidates::identity::DigestKeys;
 use crate::country_packs::{CountryCode, CountryPackRegistry, PrivacyProfile, Purpose};
 use crate::db::DbError;
-use crate::ids::{CandidateId, ConsentId, PortalSessionId, UserId};
+use crate::ids::{BusinessUnitId, CandidateId, ConsentId, PortalSessionId, UserId};
 use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject, TraceId};
 use crate::privacy::consents::{ConsentAction, ConsentRecord, next_occurred_at};
 use crate::privacy::jobs::{self, DeleteObjects, DeleteObjectsJob};
@@ -33,6 +34,7 @@ use crate::privacy::registry::{
     CandidateDataProvider, CandidateRef, CurrentKeys, PROVIDERS, PrivacyError,
 };
 use crate::privacy::requests::{PrivacyRequest, RequestKind, RequestStatus, RequestedBy};
+use crate::queue::{PURGE_AI_DERIVED_QUEUE, PurgeAiDerivedInput, purge_retry_policy};
 use crate::repo;
 use crate::repo::candidates::Candidate;
 use crate::storage::ObjectKey;
@@ -136,7 +138,11 @@ pub struct Erasure {
     providers: &'static [&'static dyn CandidateDataProvider],
     profile: fn(CountryCode) -> PrivacyProfile,
     deletions: Arc<Mutex<Option<DeleteObjectsJob>>>,
+    purges: Arc<Mutex<Option<PurgeJob>>>,
 }
+
+/// The producer of the purge of AI-derived resume data. Only the workers run that queue.
+type PurgeJob = Job<PurgeAiDerivedInput, ()>;
 
 impl std::fmt::Debug for Erasure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -179,6 +185,7 @@ impl Erasure {
             providers,
             profile: CountryPackRegistry::privacy_profile,
             deletions: Arc::new(Mutex::new(None)),
+            purges: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -190,6 +197,14 @@ impl Erasure {
     /// The pool this erasure enqueues on.
     pub(crate) fn pool(&self) -> &PgPool {
         &self.pool
+    }
+
+    /// Builds the job producers of an erasure, once. Building one takes a connection of the
+    /// pool, so every caller does it before it opens the transaction that enqueues.
+    pub async fn prepare(&self) -> Result<(), DbError> {
+        self.deletions().await?;
+        self.purges().await?;
+        Ok(())
     }
 
     async fn deletions(&self) -> Result<DeleteObjectsJob, DbError> {
@@ -205,6 +220,46 @@ impl Erasure {
             .expect("deletion job lock")
             .get_or_insert(job)
             .clone())
+    }
+
+    async fn purges(&self) -> Result<PurgeJob, DbError> {
+        if let Some(job) = self.purges.lock().expect("purge job lock").clone() {
+            return Ok(job);
+        }
+        let job = Job::builder()
+            .step(|_, _: PurgeAiDerivedInput| async move { To::done() })
+            .retry_policy(purge_retry_policy())
+            .name(PURGE_AI_DERIVED_QUEUE)
+            .pool(self.pool.clone())
+            .build()
+            .await
+            .map_err(|error| DbError::Query(Box::new(error)))?;
+        Ok(self
+            .purges
+            .lock()
+            .expect("purge job lock")
+            .get_or_insert(job)
+            .clone())
+    }
+
+    /// Enqueues the purge of `candidate`'s AI-derived resume data in `tx` (resume matching spec
+    /// §7.11).
+    pub(crate) async fn enqueue_purge(
+        &self,
+        tx: &mut TenantTx,
+        unit: BusinessUnitId,
+        candidate: CandidateId,
+    ) -> Result<(), DbError> {
+        let job = self.purges().await?;
+        let input = PurgeAiDerivedInput {
+            organization_id: tx.organization_id().as_uuid(),
+            business_unit_id: unit.as_uuid(),
+            candidate_id: candidate.as_uuid(),
+        };
+        job.enqueue_using(tx.conn(), &input)
+            .await
+            .map_err(|error| DbError::Query(Box::new(error)))?;
+        Ok(())
     }
 
     /// Enqueues `privacy.delete_objects` for `request_id` in `tx`, so the job exists exactly when
@@ -353,7 +408,8 @@ impl Erasure {
                             DbError::Query("an open erasure changed under its lock".into())
                         })?;
                 note_phone_submissions(tx, reference, request.id).await?;
-                withdraw_active_consents(tx, reference, &requester, trace_id.clone()).await?;
+                self.withdraw_under_hold(tx, reference, &requester, trace_id.clone())
+                    .await?;
                 audit(
                     tx,
                     reference,
@@ -399,7 +455,8 @@ impl Erasure {
         repo::privacy_requests::insert(tx, &request).await?;
         if let Some(hold_until) = hold {
             note_phone_submissions(tx, reference, request.id).await?;
-            withdraw_active_consents(tx, reference, &requester, trace_id.clone()).await?;
+            self.withdraw_under_hold(tx, reference, &requester, trace_id.clone())
+                .await?;
             audit(
                 tx,
                 reference,
@@ -418,6 +475,25 @@ impl Erasure {
             .execute(tx, reference, &request, &requester, &candidate, trace_id)
             .await?;
         Ok(ErasureReceipt::of(&completed)?)
+    }
+
+    /// The withdrawals of an erasure that waits for a legal hold. The data stays until then,
+    /// except what the `ai_scoring` consent covered: that is purged, and open boards read again,
+    /// as after any withdrawal.
+    async fn withdraw_under_hold(
+        &self,
+        tx: &mut TenantTx,
+        reference: &CandidateRef,
+        requester: &Requester,
+        trace_id: Option<TraceId>,
+    ) -> Result<(), PrivacyError> {
+        let withdrawn = withdraw_active_consents(tx, reference, requester, trace_id).await?;
+        if withdrawn.contains(&Purpose::AiScoring) {
+            let (unit, candidate) = (reference.business_unit_id, reference.candidate_id);
+            self.enqueue_purge(tx, unit, candidate).await?;
+            crate::pipeline::events::record_candidates_changed(tx, unit, candidate).await?;
+        }
+        Ok(())
     }
 
     /// Steps 2 to 5 of ADR 0004 §7 for a request that exists: the providers' erase, the
@@ -519,16 +595,18 @@ async fn note_phone_submissions(
 }
 
 /// Writes a `withdrawn` row for every pair whose latest row is a grant that has not expired, with
-/// the grant's notice and source (ADR 0004 §7 step 3). The caller holds the candidate's row.
+/// the grant's notice and source (ADR 0004 §7 step 3), and returns those purposes. The caller
+/// holds the candidate's row.
 async fn withdraw_active_consents(
     tx: &mut TenantTx,
     reference: &CandidateRef,
     requester: &Requester,
     trace_id: Option<TraceId>,
-) -> Result<(), DbError> {
+) -> Result<Vec<Purpose>, DbError> {
     let unit = reference.business_unit_id;
     let candidate = reference.candidate_id;
     let now = reference.at;
+    let mut withdrawn = Vec::new();
     let (session, evidence) = match requester {
         Requester::Candidate {
             session_id,
@@ -576,8 +654,9 @@ async fn withdraw_active_consents(
             },
         )
         .await?;
+        withdrawn.push(purpose);
     }
-    Ok(())
+    Ok(withdrawn)
 }
 
 async fn audit(

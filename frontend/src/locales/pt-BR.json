@@ -1139,6 +1139,65 @@
         "notFound": "Não encontrado no currículo",
         "cite": "Mostrar no currículo, página {{page}}: {{criterion}}",
         "source": "Escrito por IA:"
+      },
+      "pageTitle": "Aderência",
+      "title": "Aderência",
+      "description": "Candidaturas ordenadas pela nota de aderência. O quadro do funil mantém a própria ordem.",
+      "back": "Voltar à vaga",
+      "stage": "Etapa",
+      "allStages": "Todas as etapas",
+      "preview": "Prévia. Nada foi salvo.",
+      "pendingCount_one": "{{count}} nota pendente",
+      "pendingCount_other": "{{count}} notas pendentes",
+      "loading": "Carregando resultados",
+      "loadFailed": "Não foi possível carregar os resultados.",
+      "empty": "Nenhuma candidatura com nota.",
+      "notScoredNote": "Estas candidaturas não têm nota. Elas não são classificadas como baixas.",
+      "columns": {
+        "candidate": "Candidato",
+        "stage": "Etapa",
+        "score": "Nota"
+      },
+      "pages": {
+        "label": "Páginas de resultados",
+        "first": "Primeira página",
+        "next": "Próxima página",
+        "nextNotScored": "Mais sem nota"
+      },
+      "levels": {
+        "none": "Não definido",
+        "entry": "Iniciante",
+        "junior": "Júnior",
+        "mid": "Pleno",
+        "senior": "Sênior",
+        "lead": "Liderança"
+      },
+      "settings": {
+        "title": "Configurações de aderência",
+        "loading": "Carregando configurações",
+        "loadFailed": "Não foi possível carregar as configurações.",
+        "readOnly": "Você pode ver estas configurações, mas não alterá-las.",
+        "total": "Soma",
+        "normalize": "Normalizar para 100",
+        "noActiveComponent": "Dê um peso maior que 0 às competências ou defina um nível de senioridade. Caso contrário, nada pode ser pontuado.",
+        "previewNeedsSavedLevel": "Salve para ver a ordem com este nível de senioridade.",
+        "previewNormalized": "Os pesos precisam somar 100 para salvar. Prévia calculada como {{weights}}.",
+        "recency": "Janela de recência (meses)",
+        "recencyRange": "Informe um número inteiro de {{min}} a {{max}}.",
+        "seniority": "Nível de senioridade",
+        "save": "Salvar",
+        "reset": "Redefinir",
+        "saved": "Salvo. As notas estão sendo atualizadas.",
+        "saveFailed": "Não foi possível salvar as configurações."
+      },
+      "help": {
+        "title": "Como a nota funciona",
+        "formula": "A nota é a média ponderada de competências gerais, competências recentes e senioridade, de 0,0 a 5,0 em passos de 0,5. Um componente que não se aplica fica de fora.",
+        "recency": "Uma competência usada dentro da janela de recência vale integralmente nas competências recentes; depois disso, o valor diminui.",
+        "similarity": "Critérios e competências são comparados pelo significado. Similaridade de {{floor}} ou menos não é correspondência; {{ceiling}} ou mais é correspondência total.",
+        "seniority": "A senioridade compara os anos de experiência com o mínimo do nível escolhido. Mais experiência nunca reduz o valor.",
+        "level": "Nível",
+        "minYears": "Anos mínimos"
       }
     }
   },

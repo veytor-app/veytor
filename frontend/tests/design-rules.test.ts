@@ -228,6 +228,7 @@ const USER_CONTENT_FILES = [
   "src/components/license/license-page.tsx",
   "src/components/matching/fit-breakdown.tsx",
   "src/components/matching/fit-explanation.tsx",
+  "src/components/matching/matches-page.tsx",
   "src/components/mcp/connect-panel.tsx",
   "src/components/mcp/create-key-dialog.tsx",
   "src/components/mcp/keys-section.tsx",
