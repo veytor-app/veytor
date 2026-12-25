@@ -38,7 +38,7 @@ JOIN jobs j ON j.organization_id = r.organization_id
   AND j.business_unit_id = r.business_unit_id AND j.id = r.job_id
   AND j.match_settings_version = r.match_settings_version
 WHERE r.calibration_version = 0
-  AND (r.completed_at IS NULL
+  AND ((r.completed_at IS NULL AND r.created_at <= to_timestamp($1::float8 / 1000000))
     OR (j.status = 'open' AND r.incomplete_at IS NULL
       AND (r.outstanding_count IS NULL OR r.outstanding_count > 0)
       AND coalesce(greatest(r.last_recovery_at, r.last_recovery_started_at), r.completed_at)

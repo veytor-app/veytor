@@ -507,15 +507,10 @@ impl FitJobs {
         let same_evidence = plan.evidence == (stored.resume_parse_id, stored.consent_grant_id)
             && stored.criteria_digest == plan.job.criteria_digest;
         if !same_evidence {
-            // While the job is not open, its next opening asks.
-            return if plan.job.open {
-                self.hand_off(target).await
-            } else {
-                Ok(())
-            };
+            return self.hand_off(target, &plan.job).await;
         }
         if !plan.missing.is_empty() {
-            return self.hand_off(target).await;
+            return self.hand_off(target, &plan.job).await;
         }
         let Some(scoring) = self.authorize(target, &plan).await? else {
             return Ok(());
@@ -525,7 +520,7 @@ impl FitJobs {
             .iter()
             .any(|skill| !scoring.reused.contains_key(&skill_index(skill)))
         {
-            return self.hand_off(target).await;
+            return self.hand_off(target, &plan.job).await;
         }
         let call = Call {
             target,
@@ -538,8 +533,12 @@ impl FitJobs {
         self.finish(&call, &End::Vectors(None)).await
     }
 
-    /// Asks for a full evaluation of the application.
-    async fn hand_off(&self, target: Target) -> Result<(), Retry> {
+    /// Asks for a full evaluation of the application. While the job is not open this asks for
+    /// nothing, since an evaluation can call the provider: the next opening asks.
+    async fn hand_off(&self, target: Target, job: &JobFacts) -> Result<(), Retry> {
+        if !job.open {
+            return Ok(());
+        }
         let mut tx = self.begin(target.organization).await?;
         self.enqueue(&mut tx, &target).await?;
         tx.commit().await?;

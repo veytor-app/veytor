@@ -15,6 +15,7 @@ use crate::fit::read::{self, Standing};
 use crate::ids::{BusinessUnitId, OrganizationId};
 use crate::queue::{EvaluateFitInput, RescoreOrganizationInput, ResumeQueue};
 use crate::repo::tenant_sql;
+use crate::talent::EmbeddingConfiguration;
 use crate::tenancy::{SystemTx, TenantScope, TenantTx};
 
 /// The jobs of `$2` with a re-score run of their current settings. The run recovery owns their
@@ -39,10 +40,14 @@ ORDER BY a.id LIMIT $3";
 
 /// Asks, in the transaction that stored another embedding configuration, for the organization's
 /// one scan.
-pub async fn request_rescore(queue: &dyn ResumeQueue, tx: &mut TenantTx) -> Result<(), DbError> {
+pub async fn request_rescore(
+    queue: &dyn ResumeQueue,
+    tx: &mut TenantTx,
+    stored: &EmbeddingConfiguration,
+) -> Result<(), DbError> {
     let input = RescoreOrganizationInput {
         organization_id: tx.organization_id().as_uuid(),
-        changed: true,
+        target: Some(stored.digest(0)),
     };
     queue.rescore_organization(tx.conn(), &input, None).await
 }
@@ -61,7 +66,7 @@ pub async fn reconcile_embedding_digests(
     for organization_id in organizations {
         let input = RescoreOrganizationInput {
             organization_id,
-            changed: false,
+            target: None,
         };
         queue
             .rescore_organization(tx.conn(), &input, Some(&organization_id.to_string()))
@@ -70,17 +75,16 @@ pub async fn reconcile_embedding_digests(
     tx.commit().await
 }
 
-/// The one task of an organization. After a stored change it asks for every eligible application
-/// without a current evaluation. From the sweep it asks for one that is `pending` with no task
-/// under way, and in a job with a current run only for one of another configuration. A recorded
-/// `evaluation_failed` is not `pending`: that call was paid. It stops when a newer configuration
-/// takes effect.
+/// The one task of an organization. It asks for the eligible applications that are `pending`: a
+/// recorded `evaluation_failed` is not, since that call was paid. The sweep also leaves out one
+/// with a task under way, and in a job with a current run takes only one of another
+/// configuration. The task stops when the configuration is no longer the one it is for.
 pub async fn rescore_organization(
     jobs: &FitJobs,
     input: RescoreOrganizationInput,
 ) -> Result<(), Retry> {
     let organization = OrganizationId::from_uuid(input.organization_id);
-    let mut target = None;
+    let mut target = input.target.clone();
     let mut after = Uuid::nil();
     loop {
         let mut tx = TenantTx::begin_guarded(
@@ -97,7 +101,8 @@ pub async fn rescore_organization(
         let EmbeddingSupport::Configured(configuration) = &support else {
             return Ok(());
         };
-        if target.get_or_insert_with(|| configuration.clone()) != configuration {
+        let digest = configuration.digest(0);
+        if *target.get_or_insert_with(|| digest.clone()) != digest {
             return Ok(());
         }
         let rows = sqlx::query(&tenant_sql(OPEN_APPLICATIONS))
@@ -123,14 +128,12 @@ pub async fn rescore_organization(
             let unit = BusinessUnitId::from_uuid(unit_id);
             let ids: Vec<Uuid> = applications.iter().map(|(id, _)| *id).collect();
             let job_ids: Vec<Uuid> = applications.iter().map(|(_, job)| *job).collect();
-            let facts = read::jobs(&mut tx, unit, &job_ids).await?;
             let subjects = read::subjects(&mut tx, &jobs.keys, unit, &ids, now).await?;
             let evaluations = read::evaluations(&mut tx, unit, &ids).await?;
-            let sweep = if input.changed {
+            let standings = read::standings(&mut tx, &jobs.keys, &support, unit, &ids, now).await?;
+            let sweep = if input.target.is_some() {
                 None
             } else {
-                let standings =
-                    read::standings(&mut tx, &jobs.keys, &support, unit, &ids, now).await?;
                 let runs: HashSet<Uuid> = sqlx::query_scalar(&tenant_sql(CURRENT_RUNS))
                     .bind(input.organization_id)
                     .bind(&job_ids)
@@ -139,28 +142,23 @@ pub async fn rescore_organization(
                     .into_iter()
                     .collect();
                 let running = live(&mut tx, input.organization_id, &ids).await?;
-                Some((standings, runs, running))
+                Some((runs, running))
             };
             for subject in subjects {
-                let Some(job) = facts.get(&subject.job) else {
-                    continue;
-                };
-                let stored = evaluations.get(&subject.application);
-                let asks = match &sweep {
-                    None => !stored.is_some_and(|s| s.is_current(&subject, job, &support)),
-                    Some((standings, runs, running)) => {
-                        matches!(
-                            standings.get(&subject.application),
-                            Some(Standing::Pending(_))
-                        ) && !running.contains(&subject.application)
+                let pending = matches!(
+                    standings.get(&subject.application),
+                    Some(Standing::Pending(_))
+                );
+                let asks = pending
+                    && sweep.as_ref().is_none_or(|(runs, running)| {
+                        !running.contains(&subject.application)
                             && (!runs.contains(&subject.job)
-                                || stored.is_some_and(|stored| {
+                                || evaluations.get(&subject.application).is_some_and(|stored| {
                                     stored.dimensions.is_none_or(|dimensions| {
                                         configuration.digest(dimensions) != stored.config_digest
                                     })
                                 }))
-                    }
-                };
+                    });
                 if !asks || subject.eligible().is_none() {
                     continue;
                 }
@@ -169,7 +167,7 @@ pub async fn rescore_organization(
                     business_unit_id: unit_id,
                     application_id: subject.application,
                 };
-                let key = format!("{}:{}", subject.application, configuration.digest(0));
+                let key = format!("{}:{digest}", subject.application);
                 jobs.queue
                     .evaluate_fit_if_absent(tx.conn(), &evaluation, &key)
                     .await?;

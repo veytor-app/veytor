@@ -181,7 +181,7 @@ impl ResumeQueue for RecordingResumeQueue {
             self.organizations
                 .lock()
                 .expect("the organizations")
-                .push(*input);
+                .push(input.clone());
             Ok(())
         })
     }

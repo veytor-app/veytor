@@ -9,6 +9,7 @@ use ats_core::ai::ProviderKind;
 use ats_core::auth::permissions::OrgPermission;
 use ats_core::calibration::configuration::request_rescore;
 use ats_core::llm_credentials::{self, CredentialsInput, SaveError};
+use ats_core::queue::ResumeQueue;
 use ats_core::repo;
 use ats_core::repo::llm_credentials::StoredLlmCredentials;
 use ats_core::secret::Secret;
@@ -186,6 +187,8 @@ pub async fn put_llm_credentials(
     .map_err(|issues| ApiError::Validation(issues.into_iter().map(FieldError::from).collect()))?;
     // The permission above is users-only, so a key never reaches this line.
     let user_id = ctx.user_id().ok_or(ApiError::Forbidden)?;
+    // Built on first use from the pool, so before the transaction holds a connection.
+    let queue = state.resume_queue().await?;
     let mut tx = ctx.tenant_tx().await?;
     let before = embedding_configuration(&state, &mut tx).await?;
     let saved = llm_credentials::save(
@@ -204,7 +207,7 @@ pub async fn put_llm_credentials(
         SaveError::Encrypt(err) => ApiError::internal(err),
         SaveError::Db(err) => err.into(),
     })?;
-    rescore_on_change(&state, &mut tx, before).await?;
+    rescore_on_change(&state, queue, &mut tx, before).await?;
     tx.commit().await?;
     tracing::info!(
         event = "llm_credentials.saved",
@@ -245,14 +248,17 @@ async fn embedding_configuration(
 /// (ADR 0016 A4).
 async fn rescore_on_change(
     state: &AppState,
+    queue: &dyn ResumeQueue,
     tx: &mut TenantTx,
     before: Option<EmbeddingConfiguration>,
 ) -> Result<(), ApiError> {
     let after = embedding_configuration(state, tx).await?;
-    if after.is_none() || after == before {
-        return Ok(());
+    match after {
+        Some(after) if before.as_ref() != Some(&after) => {
+            Ok(request_rescore(queue, tx, &after).await?)
+        }
+        _ => Ok(()),
     }
-    Ok(request_rescore(state.resume_queue().await?, tx).await?)
 }
 
 /// Remove the LLM provider configuration.
@@ -278,10 +284,12 @@ pub async fn delete_llm_credentials(
     ctx.require(OrgPermission::LlmCredentialsManage)?;
     // The permission above is users-only, so a key never reaches this line.
     let user_id = ctx.user_id().ok_or(ApiError::Forbidden)?;
+    // Built on first use from the pool, so before the transaction holds a connection.
+    let queue = state.resume_queue().await?;
     let mut tx = ctx.tenant_tx().await?;
     let before = embedding_configuration(&state, &mut tx).await?;
     let removed = repo::llm_credentials::delete(&mut tx).await?;
-    rescore_on_change(&state, &mut tx, before).await?;
+    rescore_on_change(&state, queue, &mut tx, before).await?;
     tx.commit().await?;
     if removed {
         tracing::info!(

@@ -2,6 +2,8 @@
 //! matching spec §§6.6, 6.8, 7.5, 7.6). The scores behind a ranking are covered in `ats-core`.
 
 mod common;
+#[path = "job_match_settings/rescore_races.rs"]
+mod rescore_races;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -21,6 +23,7 @@ use ats_core::privacy::consents::ConsentAction;
 use ats_core::queue::RescoreOrganizationInput;
 use ats_core::queue::{EvaluateFitInput, ReevaluateFitInput, RescoreJobInput, ResumeQueue};
 use ats_core::secret::Secret;
+use ats_core::talent::EmbeddingConfiguration;
 use ats_core::testing;
 use ats_core::testing::ai_feature::append_consent;
 use ats_core::testing::pipeline::insert_application;
@@ -649,11 +652,18 @@ async fn new_evidence_and_the_job_status_reopen_a_settled_run() {
     let settled = f.run_row().await;
     assert_eq!(settled["outstanding_count"], 0);
 
-    // A purge deletes an evaluation: the run is settled again.
+    // A purge reopens nothing. New evidence of a candidate without a score does.
     execute(
         &f.app.pool,
         "DELETE FROM application_fit_evaluations WHERE application_id =
              (SELECT application_id FROM application_fit_evaluations LIMIT 1)",
+    )
+    .await;
+    assert_eq!(f.run_row().await, settled);
+    execute(
+        &f.app.pool,
+        "UPDATE candidates SET email = 'new-' || email WHERE id NOT IN
+             (SELECT candidate_id FROM application_fit_evaluations)",
     )
     .await;
     let reopened = f.run_row().await;
@@ -688,13 +698,14 @@ async fn a_pass_whose_evidence_changed_neither_settles_nor_charges_a_failure() {
 async fn another_embedding_configuration_evaluates_the_scores_of_the_organization_again() {
     let f = Scored::new().await;
     let organization: Uuid = scalar(&f.app.pool, "SELECT organization_id FROM jobs").await;
-    let scan = |changed| RescoreOrganizationInput {
+    let scan = |target| RescoreOrganizationInput {
         organization_id: organization,
-        changed,
+        target,
     };
     // Under the configuration that scored them, neither scan asks.
-    for changed in [false, true] {
-        rescore_organization(&f.jobs, scan(changed))
+    let current = Some(current_digest());
+    for target in [None, current.clone()] {
+        rescore_organization(&f.jobs, scan(target))
             .await
             .expect("the scan");
     }
@@ -708,8 +719,8 @@ async fn another_embedding_configuration_evaluates_the_scores_of_the_organizatio
     reconcile_embedding_digests(&f.app.pool, &f.queue)
         .await
         .expect("the sweep");
-    assert_eq!(f.queue.take_organization_scans(), [scan(false)]);
-    rescore_organization(&f.jobs, scan(false))
+    assert_eq!(f.queue.take_organization_scans(), [scan(None)]);
+    rescore_organization(&f.jobs, scan(None))
         .await
         .expect("the scan");
     assert_eq!(f.queue.take_evaluations().len(), 2);
@@ -778,12 +789,19 @@ async fn an_evaluation_commit_a_settings_save_and_a_move_finish_together() {
     assert_eq!(moved.status, 200, "{}", moved.text);
 }
 
+/// The `digest(0)` of the configuration the worker embeds with.
+fn current_digest() -> String {
+    EmbeddingConfiguration::of(&rescore_races::provider("fake-embed"))
+        .expect("a configuration")
+        .digest(0)
+}
+
 /// What the hourly scan asks for.
 async fn swept(f: &Scored) -> Vec<EvaluateFitInput> {
     let organization_id = scalar(&f.app.pool, "SELECT organization_id FROM jobs").await;
     let scan = RescoreOrganizationInput {
         organization_id,
-        changed: false,
+        target: None,
     };
     rescore_organization(&f.jobs, scan).await.expect("the scan");
     f.queue.take_evaluations()

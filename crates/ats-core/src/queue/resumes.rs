@@ -64,11 +64,12 @@ pub const RECOVER_RESCORE_QUEUE: &str = "fit.recover_rescore_run";
 pub const RESCORE_ORGANIZATION_QUEUE: &str = "fit.rescore_organization";
 
 /// The organization to look through.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RescoreOrganizationInput {
     pub organization_id: Uuid,
-    /// A stored configuration change asks, not the sweep.
-    pub changed: bool,
+    /// The `digest(0)` of the configuration that a stored change asks the scan for (ADR 0016
+    /// A4). `None` for the sweep.
+    pub target: Option<String>,
 }
 
 /// One run of the re-score: a job and its pair of versions.
