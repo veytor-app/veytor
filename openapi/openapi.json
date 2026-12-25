@@ -8292,7 +8292,7 @@
               },
               {
                 "$ref": "#/components/schemas/MatchSeniorityLevel",
-                "description": "Null leaves seniority out of the score."
+                "description": "Null leaves seniority out of the score. The member is required, so that a write without\nit does not clear the level."
               }
             ]
           },
@@ -25180,7 +25180,7 @@
     },
     "/v1/business-units/{business_unit_id}/jobs/{job_id}/match-settings": {
       "get": {
-        "description": "Resume matching contract preview. Requires jobs.read.",
+        "description": "The job's match settings. Requires jobs.read.",
         "operationId": "getMatchSettings",
         "parameters": [
           {
@@ -25256,11 +25256,10 @@
         },
         "tags": [
           "jobs"
-        ],
-        "x-contract-only": true
+        ]
       },
       "put": {
-        "description": "Resume matching contract preview. Requires jobs.manage.",
+        "description": "Replace the job's match settings. A change scores its applications again. Requires jobs.manage.",
         "operationId": "updateMatchSettings",
         "parameters": [
           {
@@ -25366,8 +25365,7 @@
         },
         "tags": [
           "jobs"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings": {
@@ -26094,7 +26092,7 @@
     },
     "/v1/business-units/{business_unit_id}/jobs/{job_id}/ranking": {
       "get": {
-        "description": "Resume matching contract preview. Requires applications.read.",
+        "description": "The job's applications ranked by score, with those not scored listed apart. `weights` previews a ranking and stores nothing. Requires applications.read.",
         "operationId": "getJobRanking",
         "parameters": [
           {
@@ -26173,6 +26171,16 @@
             },
             "description": "Success."
           },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed cursor or identifier."
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -26211,7 +26219,7 @@
                 }
               }
             },
-            "description": "Invalid preview weights."
+            "description": "Invalid preview weights or page size."
           },
           "500": {
             "content": {
@@ -26226,8 +26234,7 @@
         },
         "tags": [
           "jobs"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/jobs/{job_id}/referral-links": {

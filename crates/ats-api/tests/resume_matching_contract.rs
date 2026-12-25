@@ -29,24 +29,34 @@ fn the_fit_detail_and_the_manual_evaluation_are_served() {
 }
 
 #[test]
-fn matching_operations_are_documented_without_being_served() {
-    let doc = document();
+fn matching_and_intake_operations_are_served() {
     let served = serde_json::to_value(openapi::served_document()).unwrap();
     let unit = "/v1/business-units/{business_unit_id}";
     let job = format!("{unit}/jobs/{{job_id}}");
+    let candidate = format!("{unit}/candidates/{{candidate_id}}");
     for (path, method, status) in [
         (format!("{job}/match-settings"), "get", "200"),
         (format!("{job}/match-settings"), "put", "200"),
         (format!("{job}/ranking"), "get", "200"),
+        (
+            format!("{candidate}/documents/{{document_id}}/review"),
+            "post",
+            "200",
+        ),
+        (format!("{unit}/inbound-email"), "post", "201"),
     ] {
-        let operation = &doc["paths"][&path][method];
+        let operation = &served["paths"][&path][method];
         assert!(
             operation["responses"][status].is_object(),
             "{method} {path}"
         );
-        assert_eq!(operation["x-contract-only"], true, "{method} {path}");
-        assert!(served["paths"][&path][method].is_null(), "{method} {path}");
+        assert!(operation["x-contract-only"].is_null(), "{method} {path}");
     }
+}
+
+#[test]
+fn the_shared_schemas_are_published() {
+    let doc = document();
     for schema in [
         "ParsedProfile",
         "FitSummary",

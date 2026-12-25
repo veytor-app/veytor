@@ -1,4 +1,10 @@
-import { isCancelledError, type Query, type QueryClient, type QueryKey } from "@tanstack/react-query";
+import {
+  type FetchQueryOptions,
+  isCancelledError,
+  type Query,
+  type QueryClient,
+  type QueryKey,
+} from "@tanstack/react-query";
 
 // TanStack stores this object by identity for one fetch, including its retries
 // and every page of an infinite refetch. A user fetch gets its own metadata.
@@ -33,6 +39,18 @@ export function refreshActive(client: QueryClient, queryKey: QueryKey, clear = f
         return query.fetch(undefined, { meta: automatic, cancelRefetch: true });
       }),
   );
+}
+
+/**
+ * Starts the first read of a view that nobody asked for, such as the one the app moves to when
+ * access to the shown one is lost. The view's observer joins this read instead of sending its own.
+ */
+export function readInBackground<T, E, D, K extends QueryKey>(
+  client: QueryClient,
+  options: FetchQueryOptions<T, E, D, K>,
+) {
+  const query = client.getQueryCache().build(client, options);
+  void query.fetch(undefined, { meta: automatic }).catch(() => undefined);
 }
 
 // Keyed by the fetch in flight, so a read that replaces it can still be followed up.
