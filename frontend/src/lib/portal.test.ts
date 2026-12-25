@@ -212,6 +212,7 @@ describe("email-link confirmation", () => {
     screenings: [],
     application_submissions: [{ reference: "A1B2C3" }],
     resume_parses: [{ status: "awaiting_consent" }],
+    inbound_email_receipts: [],
     application_fit_evaluations: [{ score_100: 70 }],
     fit_explanations: [{ downgraded_count: 0 }],
     status: "partial",

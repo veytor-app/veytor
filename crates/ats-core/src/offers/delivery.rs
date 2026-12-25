@@ -14,8 +14,9 @@ use sqlx::PgPool;
 use subtle::ConstantTimeEq as _;
 use uuid::Uuid;
 
+use crate::ai::Clock;
 use crate::auth::UserStatus;
-use crate::auth::permissions::{Permissions, UnitPermission};
+use crate::auth::permissions::{OrgPermission, Permissions, UnitPermission};
 use crate::candidates::identity::DigestKeys;
 use crate::country_packs::NoticeLocale;
 use crate::db::DbError;
@@ -91,6 +92,8 @@ pub struct Settings {
     pub lock_timeout: Duration,
     /// Measures how much of a claim is left when the send starts.
     pub monotonic: Arc<dyn Fn() -> Instant + Send + Sync>,
+    /// The application clock, which decides an offer's expiry.
+    pub clock: Arc<dyn Clock>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -304,6 +307,15 @@ async fn claim(
             if !bound {
                 return skip(tx, id, SkipReason::RecipientChanged).await;
             }
+            // Read after the last lock, as the offer page does, and inclusive like it.
+            if kind == EmailKind::OfferSent
+                && offer.status()? == OfferStatus::SentToCandidate
+                && offer
+                    .expires_at
+                    .is_some_and(|at| settings.clock.now() >= repo::from_micros(at))
+            {
+                return fail(tx, id).await;
+            }
             To {
                 address: email,
                 user: None,
@@ -410,9 +422,18 @@ async fn user_to(
     } else {
         UnitPermission::OffersRead
     };
+    // An archived unit's offers are shown only to who manages units (ADR 0003 §1).
+    let archived = repo::business_units::get(tx, unit)
+        .await?
+        .ok_or_else(|| invalid("unit"))?
+        .is_archived();
     let holds = [about_offers, UnitPermission::CandidatesPiiRead]
         .into_iter()
-        .all(|permission| permissions.require_in(unit, permission).is_ok());
+        .all(|permission| permissions.require_in(unit, permission).is_ok())
+        && (!archived
+            || permissions
+                .require(OrgPermission::BusinessUnitsManage)
+                .is_ok());
     Ok(if holds {
         Ok(To {
             address: user.email,

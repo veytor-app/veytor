@@ -498,7 +498,10 @@ pub async fn archive_pipeline_stage(
     Ok(Json(body))
 }
 
-fn application_error(error: ApplicationError, lock_timeout: std::time::Duration) -> ApiError {
+pub(crate) fn application_error(
+    error: ApplicationError,
+    lock_timeout: std::time::Duration,
+) -> ApiError {
     match error {
         ApplicationError::Database(error) => database_error(error, lock_timeout),
         ApplicationError::NotFound => ApiError::NotFound,
@@ -657,8 +660,17 @@ pub(crate) async fn application_body(
         masked_fields.push("distance".to_owned());
         None
     };
+    let source = repo::applications::source(tx, unit, application.as_uuid())
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    let resume_document_id =
+        resumes::application_documents(tx, &state.digest_keys, unit, &[application.as_uuid()])
+            .await?
+            .remove(&application.as_uuid());
     let fits = Fits::read(tx, state, unit, &[card.id]).await?;
     Ok(PipelineApplication {
+        source: decode(Value::String(source))?,
+        resume_document_id,
         automation_runs,
         card: {
             let warned = warned(tx, state, unit, [&card]).await?;
