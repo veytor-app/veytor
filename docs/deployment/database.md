@@ -154,6 +154,8 @@ all**: every search then uses the exact form, which is correct and slower.
 Before the first `ats-api migrate` that includes the talent pool, run as a superuser, connected to
 the `veytor` database:
 
+<!-- talent-index-role -->
+
 ```sql
 CREATE ROLE talvoro_index LOGIN PASSWORD 'change-me-as-well' NOSUPERUSER NOBYPASSRLS;
 GRANT talvoro_index TO talvoro_owner;
