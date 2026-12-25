@@ -303,12 +303,15 @@ scenario(
     await expect(toggle).not.toBeChecked();
     expect(sent).toEqual([]);
 
-    await toggle.click();
-    await page.getByTestId("match-candidate-visibility-confirm").click();
+    // By keyboard: the focus stays on the switch through each save.
+    await toggle.press("Space");
+    await page.getByTestId("match-candidate-visibility-confirm").press("Enter");
     await expect(toggle).toBeChecked();
+    await expect(toggle).toBeFocused();
     // Off needs no confirmation.
-    await toggle.click();
+    await toggle.press("Space");
     await expect(toggle).not.toBeChecked();
+    await expect(toggle).toBeFocused();
     await expect(dialog).toHaveCount(0);
 
     const stored = rankingFixture.settings;
