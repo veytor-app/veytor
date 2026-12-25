@@ -288,6 +288,7 @@ impl FitJobs {
             ],
             schema: JsonSchema::new(explain::schema()).map_err(|_| Retry)?,
             max_output_tokens: explain::MAX_OUTPUT_TOKENS,
+            image: None,
         };
         let ticket = proof.ticket();
         tx.commit().await?;

@@ -18,6 +18,8 @@ use ats_core::extensions::pii::{FieldView, PiiField, PiiMasker, Viewer};
 use ats_core::fit::job::FitJobs;
 use ats_core::ids::{BusinessUnitId, CandidateId};
 use ats_core::privacy::consents::ConsentAction;
+use ats_core::privacy::erasure::Erasure;
+use ats_core::privacy::sweep::sweep_organization;
 use ats_core::queue::{EvaluateFitInput, ExplainFitInput};
 use ats_core::secret::Secret;
 use ats_core::testing::resumes::RecordingResumeQueue;
@@ -66,6 +68,11 @@ struct Fixture {
 }
 
 async fn fixture() -> Fixture {
+    expiring_fixture(None).await
+}
+
+/// [`fixture`], with a grant that expires after `lifetime`.
+async fn expiring_fixture(lifetime: Option<Duration>) -> Fixture {
     let app = AuthApp::new().await;
     let org = org(&app, "acme").await;
     let fake = Arc::new(FakeProvider::new());
@@ -114,7 +121,10 @@ async fn fixture() -> Fixture {
     fixture
         .criteria(&[("Rust", 60, true), ("Postgres", 40, false)])
         .await;
-    fixture.grant = fixture.consent(ConsentAction::Granted).await;
+    let expires = lifetime.map(|lifetime| fixture.app.clock.now() + lifetime);
+    fixture.grant = fixture
+        .decision(Purpose::AiScoring, ConsentAction::Granted, expires)
+        .await;
     fixture.parse = fixture.resume(&["Rust", "Cooking"]).await;
     fixture
 }
@@ -161,15 +171,24 @@ impl Fixture {
     }
 
     async fn consent(&self, action: ConsentAction) -> Uuid {
+        self.decision(Purpose::AiScoring, action, None).await
+    }
+
+    async fn decision(
+        &self,
+        purpose: Purpose,
+        action: ConsentAction,
+        expires: Option<jiff::Timestamp>,
+    ) -> Uuid {
         append_consent(
             &self.app.pool,
             self.org.id,
             self.org.unit,
             CandidateId::from_uuid(self.candidate),
-            Purpose::AiScoring,
+            purpose,
             action,
             1,
-            None,
+            expires,
             self.app.clock.now(),
         )
         .await
@@ -551,4 +570,235 @@ async fn another_unit_and_organization_reach_no_application() {
         assert_eq!(response.status, 404, "{post}: {}", response.text);
     }
     assert_eq!(f.tasks().await, 0);
+}
+
+/// How a grant ends.
+#[derive(Debug, Clone, Copy)]
+enum End {
+    Portal,
+    Staff,
+    Expiry,
+    /// An erasure that a legal hold defers.
+    HeldErasure,
+}
+
+const ENDS: [End; 4] = [End::Portal, End::Staff, End::Expiry, End::HeldErasure];
+
+/// The grant of an expiring fixture.
+const LIFETIME: Duration = Duration::from_secs(60);
+
+impl Fixture {
+    /// A portal decision of the candidate; its status.
+    async fn portal_decision(&self, purpose: Purpose, action: &str) -> u16 {
+        let (_, token) = common::portal::insert_portal_session(
+            &self.app.pool,
+            self.org.id,
+            self.org.unit,
+            CandidateId::from_uuid(self.candidate),
+            "evidence-fit@ats.veytor.test",
+            self.app.clock.now(),
+        )
+        .await;
+        let cookie = token.cookie_value();
+        let me =
+            common::portal::portal_call(&self.router, "GET", "/v1/portal/me", cookie, None).await;
+        assert_eq!(me.status, 200, "{}", me.text);
+        let notice = me.json()["notices"][purpose.as_str()].clone();
+        common::portal::portal_call(
+            &self.router,
+            "PUT",
+            &format!("/v1/portal/consents/{}", purpose.as_str()),
+            cookie,
+            Some(
+                json!({ "action": action, "notice_version": notice["version"],
+                "notice_sha256": notice["sha256"] }),
+            ),
+        )
+        .await
+        .status
+        .as_u16()
+    }
+
+    /// Ends the grant of `purpose`. Returns whether the change was written.
+    async fn end(&self, end: End, purpose: Purpose) -> bool {
+        match end {
+            End::Portal => self.portal_decision(purpose, "withdraw").await == 200,
+            End::Staff => {
+                let uri = format!(
+                    "/v1/business-units/{}/candidates/{}/consents/{}/withdrawal",
+                    self.org.unit,
+                    self.candidate,
+                    purpose.as_str()
+                );
+                let today = self.app.clock.now().to_string()[..10].to_owned();
+                let body = json!({ "received_via": "in_person", "received_on": today,
+                    "identity_checked": true });
+                call(
+                    &self.router,
+                    "POST",
+                    &uri,
+                    &self.org.owner_token,
+                    Some(body),
+                )
+                .await
+                .status
+                    == 200
+            }
+            End::Expiry => {
+                self.app.clock.advance(LIFETIME * 2);
+                let erasure = Erasure::new(self.app.pool.clone(), testing::digest_keys());
+                sweep_organization(&erasure, self.org.id, self.app.clock.now())
+                    .await
+                    .is_ok()
+            }
+            End::HeldErasure => {
+                let uri = format!(
+                    "/v1/business-units/{}/candidates/{}/erasure",
+                    self.org.unit, self.candidate
+                );
+                let response = call(
+                    &self.router,
+                    "POST",
+                    &uri,
+                    &self.org.owner_token,
+                    Some(json!({ "confirm": true })),
+                )
+                .await;
+                response.status.is_success() && response.json()["status"] == "scheduled"
+            }
+        }
+    }
+
+    async fn queued_purges(&self) -> i64 {
+        self.count("underway.task WHERE task_queue_name = 'resumes.purge_ai_derived'")
+            .await
+    }
+
+    /// A second job with an application of the candidate.
+    async fn second_application(&self) -> (Uuid, Uuid) {
+        let unit = format!("/v1/business-units/{}", self.org.unit);
+        let post = async |path: String, body: Value| -> Uuid {
+            let token = &self.org.owner_token;
+            let response = call(&self.router, "POST", &path, token, Some(body)).await;
+            assert_eq!(response.status, 201, "{path}: {}", response.text);
+            response.json()["id"].as_str().unwrap().parse().unwrap()
+        };
+        let job = post(
+            format!("{unit}/jobs"),
+            json!({"title": "Designer", "location_country_code": "US",
+                "location_postal_code": "10001"}),
+        )
+        .await;
+        ats_core::jobs::testing::set_job_status(
+            &self.app.pool,
+            ats_core::ids::JobId::from_uuid(job),
+            ats_core::jobs::JobStatus::Open,
+            self.app.clock.now(),
+        )
+        .await;
+        let application = post(
+            format!("{unit}/jobs/{job}/applications"),
+            json!({"candidate_id": self.candidate}),
+        )
+        .await;
+        (job, application)
+    }
+
+    /// The `fit` of the only card on the board of the first job.
+    async fn card_fit(&self) -> Value {
+        let uri = format!(
+            "/v1/business-units/{}/jobs/{}/pipeline",
+            self.org.unit, self.job
+        );
+        let response = call(&self.router, "GET", &uri, &self.org.owner_token, None).await;
+        assert_eq!(response.status, 200, "{}", response.text);
+        response.json()["stages"][0]["items"][0]["fit"].clone()
+    }
+
+    /// The `candidates_changed` events that name `application` of `job` and no stage.
+    async fn changed(&self, job: Uuid, application: Uuid) -> i64 {
+        self.count(&format!(
+            "pipeline_events WHERE kind = 'candidates_changed' AND job_id = '{job}'
+                 AND application_ids = ARRAY['{application}']::uuid[] AND stage_ids = '{{}}'"
+        ))
+        .await
+    }
+
+    async fn all_changed(&self) -> i64 {
+        self.count("pipeline_events WHERE kind = 'candidates_changed'")
+            .await
+    }
+}
+
+#[tokio::test]
+async fn the_end_of_the_scoring_consent_tells_every_open_board() {
+    for end in ENDS {
+        let f = expiring_fixture(Some(LIFETIME)).await;
+        let (job, application) = f.second_application().await;
+        f.evaluate().await;
+        assert!(f.card_fit().await["score"].is_string(), "{end:?}");
+        assert_eq!(f.all_changed().await, 0);
+
+        assert!(f.end(end, Purpose::AiScoring).await, "{end:?}");
+
+        assert_eq!(f.changed(f.job, f.application).await, 1, "{end:?}");
+        assert_eq!(f.changed(job, application).await, 1, "{end:?}");
+        assert_eq!(f.all_changed().await, 2, "{end:?}");
+        assert!(f.card_fit().await["score"].is_null(), "{end:?}");
+        if matches!(end, End::HeldErasure) {
+            assert_eq!(f.queued_purges().await, 1);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_held_erasure_without_a_scoring_grant_queues_no_purge_and_writes_no_event() {
+    let f = fixture().await;
+    f.consent(ConsentAction::Withdrawn).await;
+
+    assert!(f.end(End::HeldErasure, Purpose::AiScoring).await);
+
+    assert_eq!(f.queued_purges().await, 0);
+    assert_eq!(f.all_changed().await, 0);
+}
+
+#[tokio::test]
+async fn a_rolled_back_end_of_consent_leaves_no_event() {
+    for end in ENDS {
+        let f = expiring_fixture(Some(LIFETIME)).await;
+        // Fails at the commit, after everything the transaction wrote.
+        for sql in [
+            "CREATE FUNCTION refuse_end() RETURNS trigger LANGUAGE plpgsql AS $$
+             BEGIN RAISE EXCEPTION 'refused'; END $$",
+            "CREATE CONSTRAINT TRIGGER refuse_end AFTER INSERT ON privacy_consents
+             DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION refuse_end()",
+        ] {
+            sqlx::query(sql).execute(&f.app.pool).await.unwrap();
+        }
+        let ledger = f.count("privacy_consents").await;
+        f.end(end, Purpose::AiScoring).await;
+        assert_eq!(f.count("privacy_consents").await, ledger, "{end:?}");
+        assert_eq!(f.all_changed().await, 0, "{end:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_grant_and_the_end_of_another_purpose_write_no_event() {
+    // An erasure withdraws every purpose, so it has its own test below.
+    for end in [End::Portal, End::Staff, End::Expiry] {
+        let f = fixture().await;
+        let expires = f.app.clock.now() + LIFETIME;
+        f.decision(Purpose::TalentPool, ConsentAction::Granted, Some(expires))
+            .await;
+        let ledger = f.count("privacy_consents").await;
+        assert!(f.end(end, Purpose::TalentPool).await, "{end:?}");
+        assert_eq!(f.count("privacy_consents").await, ledger + 1, "{end:?}");
+        assert_eq!(f.all_changed().await, 0, "{end:?}");
+    }
+    let f = fixture().await;
+    f.consent(ConsentAction::Withdrawn).await;
+    let ledger = f.count("privacy_consents").await;
+    assert_eq!(f.portal_decision(Purpose::AiScoring, "grant").await, 200);
+    assert_eq!(f.count("privacy_consents").await, ledger + 1);
+    assert_eq!(f.all_changed().await, 0);
 }

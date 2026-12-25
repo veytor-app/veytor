@@ -2274,21 +2274,21 @@ short transactions, never while the lock is held (ADR 0007). Three rules follow 
 One API process opens three connection pools with the same `DATABASE_URL`:
 
 - the API's own, of `VEYTOR_DB_MAX_CONNECTIONS` (default 10);
-- the job workers', of 67;
+- the job workers', of 70;
 - one connection that polls for the live pipeline boards.
 
-The workers' pool keeps up to 51 connections while idle: one notification listener for each job
-worker (up to 27 workers), and an advisory lock and a listener for each scheduler of a scheduled
-job (up to 12 schedulers). The other 16 serve the jobs that run, and 6 of them are sized for the
+The workers' pool keeps up to 54 connections while idle: one notification listener for each job
+worker (up to 28 workers), and an advisory lock and a listener for each scheduler of a scheduled
+job (up to 13 schedulers). The other 16 serve the jobs that run, and 6 of them are sized for the
 match score jobs. The workers have their own pool, so they never take a connection that the API's
 requests need, and its size does not follow `VEYTOR_DB_MAX_CONNECTIONS`.
 
-One API process therefore opens up to `VEYTOR_DB_MAX_CONNECTIONS` + 68 connections: 78 with the
+One API process therefore opens up to `VEYTOR_DB_MAX_CONNECTIONS` + 71 connections: 81 with the
 default. Size the server's `max_connections` for that per API process, counting the old and the
 new processes together during a rolling deploy, plus your other clients (the owner role that
 migrates, backups, monitoring), plus the connections the server reserves
 (`superuser_reserved_connections`, 3 by default, and `reserved_connections`). For example, two
-API processes with the default pool, deployed one at a time, need 3 × 78 = 234 connections, plus
+API processes with the default pool, deployed one at a time, need 3 × 81 = 243 connections, plus
 the other clients, plus 3. That is more than PostgreSQL's usual `max_connections` of 100. A
 process whose pools can open more than the server gives an ordinary role logs one warning when it
 starts, with both numbers; it counts only itself.
