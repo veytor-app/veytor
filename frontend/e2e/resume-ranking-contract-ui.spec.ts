@@ -653,8 +653,7 @@ for (const storedSave of [1, 2]) {
       const request = route.request();
       if (request.method() !== "PUT") return readable ? route.fallback() : route.abort();
       // Both answers are lost, and so is every read for now.
-      if (++saves === storedSave)
-        await fixture(new Request(settingsUrl, { method: "PUT", body: request.postData() }));
+      if (++saves === storedSave) await fixture(new Request(settingsUrl, { method: "PUT", body: request.postData() }));
       readable = false;
       return route.abort();
     });
