@@ -100,7 +100,8 @@ erasure limit plus the reserved connections.
 
 A public application that finds no free upload permit waits up to 5 seconds for one. At most 8
 wait in a process, 4 of them for one organization. Past that, the answer is a retryable `503`.
-Staff resume uploads, inbound email and submission erasures answer `503` without a wait.
+Staff resume uploads and inbound email wait the same way in places of their own: at most 4 in a
+process, 2 of them for one organization. Submission erasures answer `503` without a wait.
 
 ### Email
 
