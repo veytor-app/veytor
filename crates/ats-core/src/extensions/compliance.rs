@@ -86,6 +86,9 @@ pub enum ComplianceError {
     /// This build does not export packs (`403 enterprise-feature`).
     #[error("compliance export packs are an Enterprise feature")]
     EnterpriseFeature,
+    /// The server has no export volume: a setting of it is missing or invalid.
+    #[error("compliance export storage is not configured")]
+    NotConfigured,
     /// The configured spool volume cannot accommodate this export.
     #[error("compliance export storage capacity is unavailable")]
     Capacity,
@@ -99,6 +102,9 @@ pub enum ComplianceError {
 
 /// Exports a compliance pack from the data the transaction's organization holds.
 pub trait ComplianceExporter: Send + Sync + fmt::Debug {
+    /// Logs the warnings this exporter wants at API start, such as a missing setting.
+    fn log_startup_warnings(&self) {}
+
     /// Whether this build exports packs for `organization` at `now`. The route checks it before
     /// it counts a run toward the verification limit.
     fn available(&self, organization: OrganizationId, now: jiff::Timestamp) -> bool;

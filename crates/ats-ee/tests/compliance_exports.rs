@@ -715,10 +715,17 @@ async fn unavailable_export_storage_preserves_all_five_standalone_verifications(
     let mut w = world().await;
     let directory = tempfile::tempdir().unwrap();
     let deadline = std::time::Duration::from_secs(60);
-    for exporter in [
-        EnterpriseExporter::default(),
-        EnterpriseExporter::new(directory.path().join("missing"), 1024, deadline),
-        EnterpriseExporter::new(directory.path().to_path_buf(), 1, deadline),
+    const NOT_CONFIGURED: &str = "Compliance export storage is not configured on this server.";
+    for (exporter, not_configured) in [
+        (EnterpriseExporter::default(), true),
+        (
+            EnterpriseExporter::new(directory.path().join("missing"), 1024, deadline),
+            false,
+        ),
+        (
+            EnterpriseExporter::new(directory.path().to_path_buf(), 1, deadline),
+            false,
+        ),
     ] {
         let mut extensions = ats_ee::extensions(&ats_ee::license::keys::production())
             .expect("the Enterprise extensions are configured");
@@ -727,6 +734,17 @@ async fn unavailable_export_storage_preserves_all_five_standalone_verifications(
 
         let unavailable = export(&w, &w.owner, body("eu_ai_act")).await;
         assert_problem(&unavailable, 503, "service-unavailable");
+        assert_eq!(
+            unavailable.json["detail"] == NOT_CONFIGURED,
+            not_configured,
+            "{}",
+            unavailable.text
+        );
+        assert!(
+            !unavailable.text.contains("VEYTOR_"),
+            "{}",
+            unavailable.text
+        );
     }
 
     for run in 1..=5 {

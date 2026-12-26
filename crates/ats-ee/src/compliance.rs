@@ -33,6 +33,8 @@ use spool::{ExportWriter, Volume};
 #[derive(Debug, Clone, Default)]
 pub struct EnterpriseExporter {
     volume: Option<Arc<Volume>>,
+    /// The variables that are missing or invalid, when they left the server without a volume.
+    unset: Vec<&'static str>,
 }
 
 impl EnterpriseExporter {
@@ -40,31 +42,60 @@ impl EnterpriseExporter {
     pub fn new(directory: PathBuf, bytes: u64, download_timeout: Duration) -> Self {
         Self {
             volume: Some(Volume::new(directory, bytes, download_timeout)),
+            unset: Vec::new(),
         }
     }
 
     pub(crate) fn from_env() -> Self {
-        let lookup = |name: &str| std::env::var(name).ok();
-        let directory = ats_core::config::lookup_var(&lookup, "VEYTOR_COMPLIANCE_EXPORT_DIR");
-        let bytes = ats_core::config::lookup_var(&lookup, "VEYTOR_COMPLIANCE_EXPORT_MAX_BYTES");
-        let seconds =
-            ats_core::config::lookup_var(&lookup, "VEYTOR_COMPLIANCE_EXPORT_TIMEOUT_SECS");
-        match (
-            directory
-                .map(PathBuf::from)
-                .filter(|path| path.is_absolute()),
-            bytes.and_then(|value| value.parse::<u64>().ok()),
-            seconds.map_or(Some(300), |value| value.parse::<u32>().ok()),
-        ) {
-            (Some(directory), Some(bytes), Some(seconds)) if bytes > 0 && seconds > 0 => {
+        Self::from_lookup(|name| std::env::var(name).ok())
+    }
+
+    /// Configure the volume from the `VEYTOR_COMPLIANCE_EXPORT_*` variables that `lookup` reads.
+    /// A missing or invalid one leaves the exporter without a volume.
+    pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Self {
+        const DIR: &str = "VEYTOR_COMPLIANCE_EXPORT_DIR";
+        const MAX_BYTES: &str = "VEYTOR_COMPLIANCE_EXPORT_MAX_BYTES";
+        const TIMEOUT_SECS: &str = "VEYTOR_COMPLIANCE_EXPORT_TIMEOUT_SECS";
+        let var = |name| ats_core::config::lookup_var(&lookup, name);
+        let directory = var(DIR)
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute());
+        let bytes = var(MAX_BYTES)
+            .and_then(|value| value.parse::<u64>().ok())
+            .filter(|bytes| *bytes > 0);
+        let seconds = var(TIMEOUT_SECS)
+            .map_or(Some(300), |value| value.parse::<u32>().ok())
+            .filter(|seconds| *seconds > 0);
+        let unset = [
+            (DIR, directory.is_none()),
+            (MAX_BYTES, bytes.is_none()),
+            (TIMEOUT_SECS, seconds.is_none()),
+        ]
+        .into_iter()
+        .filter_map(|(name, unset)| unset.then_some(name))
+        .collect();
+        match (directory, bytes, seconds) {
+            (Some(directory), Some(bytes), Some(seconds)) => {
                 Self::new(directory, bytes, Duration::from_secs(u64::from(seconds)))
             }
-            _ => Self::default(),
+            _ => Self {
+                volume: None,
+                unset,
+            },
         }
     }
 }
 
 impl ComplianceExporter for EnterpriseExporter {
+    fn log_startup_warnings(&self) {
+        if !self.unset.is_empty() {
+            tracing::warn!(
+                variables = %self.unset.join(", "),
+                "compliance export storage is not configured: exports answer 503 until these variables are set to valid values"
+            );
+        }
+    }
+
     fn available(&self, _organization: OrganizationId, _now: Timestamp) -> bool {
         true
     }
@@ -74,7 +105,7 @@ impl ComplianceExporter for EnterpriseExporter {
         request: ComplianceExportRequest,
     ) -> BoxFuture<'_, Result<Box<dyn PreparedComplianceExport + '_>, ComplianceError>> {
         Box::pin(async move {
-            let volume = self.volume.clone().ok_or(ComplianceError::Capacity)?;
+            let volume = self.volume.clone().ok_or(ComplianceError::NotConfigured)?;
             let mut spool = ExportWriter::open(volume).await?;
             let meta = metadata(request.pack, request.window, request.now);
             spool.write_all(b"{\"pack\":").await?;

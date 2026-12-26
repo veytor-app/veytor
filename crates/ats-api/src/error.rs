@@ -381,6 +381,10 @@ pub enum ApiError {
     /// rounded up, at least one.
     #[error("lock timeout")]
     LockTimeout { retry_after: Duration },
+    /// The server has no volume for compliance export packs. A `service-unavailable` with its
+    /// own detail, as a retry cannot succeed until an operator configures it.
+    #[error("compliance export storage not configured")]
+    ComplianceExportNotConfigured,
     /// A dependency (such as the database) is temporarily unavailable.
     #[error("service unavailable")]
     ServiceUnavailable(#[source] BoxError),
@@ -506,7 +510,9 @@ impl ApiError {
             Self::EncryptionNotConfigured => &ENCRYPTION_NOT_CONFIGURED,
             Self::WebhookUrlRejected { .. } => &WEBHOOK_URL_REJECTED,
             Self::WebhookLimit | Self::WebhookEndpointDisabled => &CONFLICT,
-            Self::ServiceUnavailable(_) | Self::LockTimeout { .. } => &SERVICE_UNAVAILABLE,
+            Self::ServiceUnavailable(_)
+            | Self::LockTimeout { .. }
+            | Self::ComplianceExportNotConfigured => &SERVICE_UNAVAILABLE,
             Self::PortalLinkConsumed(_) => &PORTAL_LINK_CONSUMED,
             Self::OutcomeUnknown(_) => &OUTCOME_UNKNOWN,
             Self::UpstreamFailed(_) => &UPSTREAM_FAILED,
@@ -538,6 +544,9 @@ impl ApiError {
             },
             Self::McpKeyLimit => "You already have 5 live MCP keys. Revoke one first.",
             Self::WebhookEndpointDisabled => "The webhook endpoint is disabled.",
+            Self::ComplianceExportNotConfigured => {
+                "Compliance export storage is not configured on this server."
+            }
             _ => self.kind().detail,
         }
     }

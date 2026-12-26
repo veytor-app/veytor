@@ -65,6 +65,10 @@ impl<T: fmt::Debug> fmt::Debug for Licensed<T> {
 }
 
 impl<T: ComplianceExporter> ComplianceExporter for Licensed<T> {
+    fn log_startup_warnings(&self) {
+        self.inner.log_startup_warnings();
+    }
+
     fn available(&self, organization: OrganizationId, now: Timestamp) -> bool {
         self.allows(
             EnterpriseModule::AdvancedComplianceExports,

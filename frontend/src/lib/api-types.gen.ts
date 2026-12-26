@@ -19678,7 +19678,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Service Unavailable: export admission or spool storage is unavailable. Retry later or request a smaller export. */
+            /** @description Service Unavailable, in one of two cases that `detail` tells apart. Export storage is not configured on this server: only an operator can fix it. Or export admission or spool storage is unavailable: retry later or request a smaller export. */
             503: {
                 headers: {
                     [name: string]: unknown;
