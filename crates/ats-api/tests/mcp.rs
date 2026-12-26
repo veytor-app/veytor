@@ -203,6 +203,54 @@ async fn a_correct_password_refused_by_a_lock_timeout_is_not_a_failed_sign_in() 
 }
 
 #[tokio::test]
+async fn a_key_creation_that_ends_before_the_password_comparison_keeps_earlier_failures() {
+    let app = AuthApp::new().await;
+    let acme = org(&app, "acme-early-throttle").await;
+    let router = ats_api::app::router(
+        common::state(app.pool.clone())
+            .with_clock(app.clock.clone())
+            .with_auth(ats_api::app::AuthConfig {
+                public_origin: Some(ORIGIN.to_owned()),
+                ..ats_api::app::AuthConfig::default()
+            })
+            .with_passwords(app.passwords.clone())
+            .with_lock_timeout(Duration::from_millis(200)),
+        ats_api::app::LayerConfig::default(),
+    );
+    let create = async |password: &str| {
+        let body = json!({
+            "name": "early",
+            "expires_at": in_days(&app, 30),
+            "current_password": password,
+        });
+        call(
+            &router,
+            "POST",
+            "/v1/me/mcp-keys",
+            &acme.session,
+            Some(body),
+        )
+        .await
+    };
+    for _ in 1..ATTEMPTS {
+        let refused = create("not this one at all").await;
+        assert_eq!(refused.status, 401, "{}", refused.text);
+    }
+    let counted = rows(&app, "login_throttle_windows").await;
+
+    let mut blocker = testing::tenant_tx(&app.pool, acme.id).await;
+    repo::organizations::lock(&mut blocker).await.unwrap();
+    let refused = create(PASSWORD).await;
+    assert_eq!(refused.status, 503, "{}", refused.text);
+    blocker.commit().await.unwrap();
+
+    assert_eq!(rows(&app, "login_throttle_windows").await, counted);
+    let refused = create("not this one at all").await;
+    assert_eq!(refused.status, 401, "{}", refused.text);
+    assert_eq!(owner_sign_in(&app, "acme-early-throttle").await, 429);
+}
+
+#[tokio::test]
 async fn a_wrong_password_on_key_creation_is_a_failed_sign_in() {
     let app = AuthApp::new().await;
     let acme = org(&app, "acme-wrong-throttle").await;
