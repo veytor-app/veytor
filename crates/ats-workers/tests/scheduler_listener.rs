@@ -20,6 +20,8 @@ const QUEUE: &str = "test.scheduled";
 const WAIT: Duration = Duration::from_secs(60);
 
 struct Running {
+    /// The next run of the schedule.
+    tick: Timestamp,
     /// Reaches the database directly.
     pool: PgPool,
     proxy: Proxy,
@@ -29,9 +31,9 @@ struct Running {
     _database: TestDatabase,
 }
 
-/// Starts a daily scheduler with its next tick at `tick`, behind the proxy, and returns once it
-/// listens for the shutdown.
-async fn start(tick: Timestamp) -> Running {
+/// Starts a daily scheduler behind the proxy, with its next tick `seconds` after the database is
+/// ready, so that the time the database takes does not count against the tick.
+async fn start(seconds: i64) -> Running {
     let database = TestDatabase::create().await;
     let pool = db::connect(&database.settings()).await.expect("connect");
     db::migrate(&pool).await.expect("migrate");
@@ -55,6 +57,7 @@ async fn start(tick: Timestamp) -> Running {
         .build()
         .await
         .expect("build the job");
+    let tick = tick_in(seconds);
     let at = tick.to_zoned(TimeZone::UTC);
     let daily = format!("{} {} {} * * *[UTC]", at.second(), at.minute(), at.hour());
     job.schedule(&daily.parse().expect("schedule"), &())
@@ -64,6 +67,7 @@ async fn start(tick: Timestamp) -> Running {
     let running = scheduler.clone();
     let run = tokio::spawn(async move { running.run().await.expect("scheduler") });
     Running {
+        tick,
         pool,
         proxy,
         scheduler,
@@ -110,12 +114,12 @@ async fn lose_the_listener(running: &Running) {
     .expect("terminate");
 }
 
+/// When the proxy refused the next connection.
 async fn refused(running: &mut Running) -> Instant {
     tokio::time::timeout(WAIT, running.proxy.refused.recv())
         .await
         .expect("the scheduler tries to listen again")
-        .expect("proxy thread");
-    Instant::now()
+        .expect("proxy thread")
 }
 
 /// A tick `seconds` from now, on a whole second.
@@ -127,8 +131,7 @@ fn tick_in(seconds: i64) -> Timestamp {
 async fn a_tick_is_enqueued_once_on_time_while_the_listener_keeps_failing() {
     // Tries fail after about 0, 1, 3 and 7 seconds, and the next is at about 15: the database
     // comes back and the tick falls inside that pause.
-    let tick = tick_in(11);
-    let mut running = start(tick).await;
+    let mut running = start(11).await;
     lose_the_listener(&running).await;
     for _ in 0..4 {
         refused(&mut running).await;
@@ -150,7 +153,7 @@ async fn a_tick_is_enqueued_once_on_time_while_the_listener_keeps_failing() {
     assert_eq!(stamped.len(), 1);
     let late = Timestamp::from_microsecond(stamped[0])
         .expect("time")
-        .duration_since(tick);
+        .duration_since(running.tick);
     assert!(
         late < SignedDuration::from_secs(2),
         "the pause delayed the tick by {late:?}"
@@ -165,7 +168,7 @@ async fn a_tick_is_enqueued_once_on_time_while_the_listener_keeps_failing() {
 
 #[tokio::test]
 async fn repeated_listener_errors_pause_and_a_shutdown_ends_the_pause_at_once() {
-    let mut running = start(tick_in(12 * 60 * 60)).await;
+    let mut running = start(12 * 60 * 60).await;
     lose_the_listener(&running).await;
 
     let first = refused(&mut running).await;

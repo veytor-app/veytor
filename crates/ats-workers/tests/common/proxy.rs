@@ -11,6 +11,7 @@ use ats_core::testing::TestDatabase;
 use sqlx::PgPool;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions, PgSslMode};
 use tokio::sync::mpsc;
+use tokio::time::Instant;
 
 use super::DONE_WAIT as WAIT;
 
@@ -19,7 +20,8 @@ use super::DONE_WAIT as WAIT;
 pub struct Proxy {
     directory: PathBuf,
     state: Arc<Mutex<ProxyState>>,
-    pub refused: mpsc::UnboundedReceiver<()>,
+    /// The time of each refused connection.
+    pub refused: mpsc::UnboundedReceiver<Instant>,
 }
 
 #[derive(Default)]
@@ -111,8 +113,9 @@ impl Proxy {
                 let mut state = shared.lock().expect("proxy state");
                 if state.down {
                     drop(state);
+                    let at = Instant::now();
                     refuse_connection(&mut client);
-                    let _ = refuse.send(());
+                    let _ = refuse.send(at);
                     continue;
                 }
                 let server = Stream::upstream(&upstream);
