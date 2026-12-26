@@ -676,6 +676,8 @@ async fn the_transport_answers_its_own_errors() {
             json!("ats_list_open_jobs"),
             json!("ats_create_job_draft"),
             json!("ats_submit_human_gate_decision"),
+            json!("ats_get_candidate_dossier"),
+            json!("ats_move_application_stage"),
         ]
     );
 

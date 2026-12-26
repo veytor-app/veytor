@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use crate::db::DbError;
 use crate::ids::ReferralLinkId;
-use crate::ids::{BusinessUnitId, CandidateId, JobId, StageTransitionId};
+use crate::ids::{BusinessUnitId, CandidateId, JobId, PipelineStageId, StageTransitionId};
 use crate::repo::{micros, record_query, tenant_sql};
 use crate::tenancy::TenantTx;
 
@@ -660,6 +660,26 @@ const STAGE_IS_REJECTED: &str = "
 SELECT EXISTS (SELECT 1 FROM pipeline_stages
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
   AND category = 'rejected')";
+
+const STAGE_IS_DECIDED: &str = "
+SELECT EXISTS (SELECT 1 FROM pipeline_stages
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+  AND category IN ('rejected', 'hired'))";
+
+/// Whether entering `stage` decides about a candidate: its category is `rejected` or `hired`,
+/// whatever its name. `false` for a stage the unit does not have.
+pub async fn is_decision_stage(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    stage: PipelineStageId,
+) -> Result<bool, DbError> {
+    Ok(sqlx::query_scalar(&tenant_sql(STAGE_IS_DECIDED))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(stage.as_uuid())
+        .fetch_one(tx.conn())
+        .await?)
+}
 
 /// A stage's category never changes, so this read takes no lock.
 pub(crate) async fn is_rejected_stage(

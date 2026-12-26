@@ -36,6 +36,10 @@ each statement.
 After the phases, the API runs once more, takes one new save, and runs until the fan-out of the last save has paged all 120,000
 applications (240 batches of at most 500). The run fails when that takes more than 10 minutes.
 
+The workers then go on for five minutes. For each minute, and for the five together, the output gives how many re-score
+tasks of that save they finished per second, with the tasks pending at the start and at the end. It is information only:
+no budget judges it.
+
 ## Run
 
 ```sh
