@@ -365,3 +365,76 @@ async fn a_run_with_spent_attempts_does_not_give_up_while_a_child_waits() {
     recover(&f.jobs, due).await.expect("the pass");
     assert_eq!(f.run_row().await["incomplete_at"], Value::Null);
 }
+
+const INCOMPLETE: &str = "SELECT count(*) FROM job_rescore_runs WHERE incomplete_at IS NOT NULL";
+
+/// Runs the next due pass and returns the re-score children and the evaluations it asked for.
+async fn pass(f: &Scored) -> (Vec<EvaluateFitInput>, Vec<EvaluateFitInput>) {
+    let due = f.due().await;
+    assert_eq!(due.len(), 1, "the run is still due");
+    recover(&f.jobs, due[0]).await.expect("the pass");
+    (
+        f.queue.take_rescored_applications(),
+        f.queue.take_evaluations(),
+    )
+}
+
+#[tokio::test]
+async fn a_pass_under_an_unusable_key_charges_only_what_the_stored_vectors_can_score() {
+    let mut f = lost_children().await;
+    execute(
+        &f.app.pool,
+        "DELETE FROM candidate_skill_embeddings WHERE candidate_id =
+             (SELECT candidate_id FROM candidate_skill_embeddings ORDER BY candidate_id LIMIT 1)",
+    )
+    .await;
+    let readable = f.jobs.gateway.clone();
+    f.jobs.gateway = gateway(&f, Undecryptable("fake-embed"));
+    let requests = f.fake.embed_requests().len();
+
+    let (children, evaluations) = pass(&f).await;
+    assert_eq!((children.len(), evaluations.len()), (1, 0));
+    assert_eq!(f.number(SPENT).await, 1);
+    run(&f, &children).await;
+    assert_eq!(f.number(AT_NEW_SETTINGS).await, 1);
+
+    // More passes than there are attempts.
+    for _ in 0..4 {
+        let (children, evaluations) = pass(&f).await;
+        assert!(children.is_empty() && evaluations.is_empty());
+    }
+    assert_eq!(f.number(SPENT).await, 1);
+    assert_eq!(f.run_row().await["outstanding_count"], 1);
+    assert_eq!(f.number(INCOMPLETE).await, 0);
+    assert_eq!(f.fake.embed_requests().len(), requests);
+
+    // The key is repaired.
+    f.jobs.gateway = readable;
+    let (children, evaluations) = pass(&f).await;
+    assert_eq!((children.len(), evaluations.len()), (0, 1));
+    f.jobs.evaluate(evaluations[0]).await.expect("the job");
+    assert_eq!(f.number(AT_NEW_SETTINGS).await, 2);
+}
+
+#[tokio::test]
+async fn a_pass_under_an_unusable_key_enqueues_nothing_that_needs_a_call() {
+    for (model, table) in [
+        ("fake-embed", Some("candidate_skill_embeddings")),
+        ("fake-embed", Some("job_criterion_embeddings")),
+        ("fake-embed", Some("application_fit_evaluations")),
+        ("another-embed", None),
+    ] {
+        let mut f = lost_children().await;
+        if let Some(table) = table {
+            execute(&f.app.pool, &format!("DELETE FROM {table}")).await;
+        }
+        f.jobs.gateway = gateway(&f, Undecryptable(model));
+
+        for _ in 0..4 {
+            let (children, evaluations) = pass(&f).await;
+            assert!(children.is_empty() && evaluations.is_empty(), "{table:?}");
+        }
+        assert_eq!(f.number(SPENT).await, 0, "{table:?}");
+        assert_eq!(f.number(INCOMPLETE).await, 0, "{table:?}");
+    }
+}

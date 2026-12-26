@@ -11,7 +11,7 @@ use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
 use super::rescore::{child_key, run_key};
-use crate::ai::Clock;
+use crate::ai::{Clock, EmbeddingSupport};
 use crate::db::DbError;
 use crate::fit::job::{FitJobs, Retry};
 use crate::fit::read;
@@ -240,12 +240,20 @@ fn scope(input: &RescoreJobInput) -> TenantScope {
     TenantScope::new(OrganizationId::from_uuid(input.organization_id))
 }
 
+async fn embedding_support(tx: &mut TenantTx, jobs: &FitJobs) -> Result<EmbeddingSupport, Retry> {
+    jobs.gateway
+        .embedding_support(tx, false)
+        .await
+        .map_err(|_| Retry)
+}
+
 /// The outstanding applications among `applications`: eligible for scoring, with no current
 /// evaluation. Both rules are those of every read.
 async fn outstanding(
     tx: &mut TenantTx,
     jobs: &FitJobs,
     input: &RescoreJobInput,
+    support: &EmbeddingSupport,
     applications: &[Uuid],
 ) -> Result<Vec<Outstanding>, Retry> {
     let unit = BusinessUnitId::from_uuid(input.business_unit_id);
@@ -255,11 +263,6 @@ async fn outstanding(
     else {
         return Ok(Vec::new());
     };
-    let support = jobs
-        .gateway
-        .embedding_support(tx, false)
-        .await
-        .map_err(|_| Retry)?;
     let subjects = read::subjects(tx, &jobs.keys, unit, applications, jobs.clock.now()).await?;
     let evaluations = read::evaluations(tx, unit, applications).await?;
     Ok(subjects
@@ -268,7 +271,7 @@ async fn outstanding(
             let (parse, grant) = subject.eligible()?;
             let current = evaluations
                 .get(&subject.application)
-                .is_some_and(|stored| stored.is_current(subject, &job, &support));
+                .is_some_and(|stored| stored.is_current(subject, &job, support));
             let mut evidence = Sha256::new();
             evidence.update(b"talvoro.rescore-evidence.v1\0");
             evidence.update(parse.as_bytes());
@@ -421,7 +424,8 @@ async fn enqueue_outstanding(
             return Ok(());
         };
         after = last;
-        let found = outstanding(&mut read, jobs, input, &page).await?;
+        let support = embedding_support(&mut read, jobs).await?;
+        let found = outstanding(&mut read, jobs, input, &support, &page).await?;
         drop(read);
         if !found.is_empty() && !charge_page(jobs, input, pass, &found).await? {
             return Ok(());
@@ -456,9 +460,23 @@ async fn charge_page(
         return Ok(false);
     }
     let discovered: Vec<Uuid> = found.iter().map(|one| one.application).collect();
-    let still = outstanding(&mut tx, jobs, input, &discovered).await?;
+    let support = embedding_support(&mut tx, jobs).await?;
+    let still = outstanding(&mut tx, jobs, input, &support, &discovered).await?;
     let running = covered(&mut tx, input, &discovered).await?;
+    // Under a key that cannot be read an evaluation ends without a call (§6.7).
+    let unreadable = match &support {
+        EmbeddingSupport::Unusable(configuration) => Some(configuration),
+        _ => None,
+    };
+    let unit = BusinessUnitId::from_uuid(input.business_unit_id);
     for one in still.iter().filter(|one| locked.contains(&one.candidate)) {
+        if let Some(configuration) = &unreadable
+            && !jobs
+                .scores_from_vectors(&mut tx, unit, one.application, configuration)
+                .await?
+        {
+            continue;
+        }
         sqlx::query(
             "INSERT INTO job_rescore_recovery_attempts (organization_id, business_unit_id,
                  job_id, calibration_version, match_settings_version, application_id,
@@ -498,11 +516,19 @@ async fn charge_page(
             in_bulk: true,
         };
         let key = child_key(one.application, input);
-        if !jobs
-            .queue
-            .evaluate_fit_if_absent(tx.conn(), &task, &key)
-            .await?
-        {
+        let enqueued = if unreadable.is_some() {
+            // Only a re-score scores from stored vectors. No task of its key is live: `running`
+            // holds those.
+            jobs.queue
+                .rescore_applications(tx.conn(), &[(task, key)])
+                .await?;
+            true
+        } else {
+            jobs.queue
+                .evaluate_fit_if_absent(tx.conn(), &task, &key)
+                .await?
+        };
+        if !enqueued {
             continue;
         }
         sqlx::query(&tenant_sql(
@@ -545,7 +571,8 @@ async fn cohort(jobs: &FitJobs, input: &RescoreJobInput) -> Result<Snapshot, Ret
             return Ok(snapshot);
         };
         after = last;
-        let found = outstanding(&mut tx, jobs, input, &page).await?;
+        let support = embedding_support(&mut tx, jobs).await?;
+        let found = outstanding(&mut tx, jobs, input, &support, &page).await?;
         if found.is_empty() {
             continue;
         }
