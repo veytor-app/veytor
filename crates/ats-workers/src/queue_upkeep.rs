@@ -1,4 +1,4 @@
-//! Upkeep of the job queue: a task whose worker stopped beating and that has no attempts left is
+//! Upkeep of the job queue: a task whose worker is gone and that has no attempts left is
 //! marked failed, and finished tasks past their time to live are deleted.
 //!
 //! The queue's tables are fleet-wide and hold no tenant data but IDs, so nothing here is scoped to
@@ -26,19 +26,25 @@ pub struct UpkeepQueue {}
 /// The [`QUEUE_UPKEEP_JOB`] job: [`fail_stalled`], then [`delete_finished`].
 pub type QueueUpkeepJob = Job<UpkeepQueue, ()>;
 
-/// The stalled heartbeat is the fence: a row another process changed is read again under its lock,
-/// so a task whose worker beats is never touched. The attempts are counted as the dequeue counts
-/// them.
+/// A stale heartbeat alone does not prove the worker dead: it beats once per interval, and a beat
+/// can be late or fail. So the statement also takes the advisory lock the worker holds while it
+/// runs the task (the key of `vendor/underway`'s `try_acquire_lock`), which is free only when the
+/// worker or its connection is gone. The lock is tried on candidates only, and the limit counts
+/// those it was taken for, so a live task never takes a dead one's place. The attempts are counted
+/// as the dequeue counts them.
 const FAIL_STALLED: &str = "\
-WITH stalled AS (
-    SELECT task_queue_name, id FROM underway.task t
+WITH candidates AS MATERIALIZED (
+    SELECT task_queue_name, id, concurrency_key FROM underway.task t
     WHERE state = 'in_progress'
       AND last_heartbeat_at < now() - heartbeat
       AND (retry_policy).max_attempts <= (
           SELECT count(*) FROM underway.task_attempt a
           WHERE a.task_queue_name = t.task_queue_name AND a.task_id = t.id)
-    LIMIT $1
     FOR UPDATE SKIP LOCKED
+), stalled AS MATERIALIZED (
+    SELECT task_queue_name, id FROM candidates
+    WHERE pg_try_advisory_xact_lock(hashtext(coalesce(concurrency_key, id::text)))
+    LIMIT $1
 ), attempts AS (
     UPDATE underway.task_attempt a
     SET state = 'failed', updated_at = now(), completed_at = now()

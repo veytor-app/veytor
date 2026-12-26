@@ -266,3 +266,44 @@ async fn a_stalled_task_without_attempts_left_fails_and_frees_its_concurrency_ke
         .await
         .expect("use the key again");
 }
+
+#[tokio::test]
+async fn a_stale_heartbeat_does_not_fail_a_task_whose_worker_still_holds_its_lock() {
+    let (_db, pool) = database().await;
+    let keyed = running_task(&pool, "keyed", 2, 60).await;
+    let unkeyed = running_task(&pool, "unkeyed", 2, 60).await;
+    sqlx::query("UPDATE underway.task SET concurrency_key = NULL WHERE id = $1")
+        .bind(unkeyed)
+        .execute(&pool)
+        .await
+        .expect("drop the key");
+    let dead = running_task(&pool, "dead", 2, 60).await;
+    // What a worker holds while it runs a task: the key, or else the task ID.
+    let mut worker = pool.begin().await.expect("begin");
+    for key in ["keyed".to_owned(), unkeyed.to_string()] {
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
+            .bind(key)
+            .execute(&mut *worker)
+            .await
+            .expect("lock as the worker does");
+    }
+
+    // One per transaction, so a live task must not take the place of the dead one.
+    assert_eq!(fail_stalled(&pool, 1).await.expect("upkeep"), 1);
+    assert_eq!(states(&pool, dead).await.0, "failed");
+    for id in [keyed, unkeyed] {
+        assert_eq!(
+            states(&pool, id).await,
+            (
+                "in_progress".into(),
+                vec!["failed".into(), "in_progress".into()]
+            )
+        );
+    }
+
+    worker.rollback().await.expect("the worker dies");
+    assert_eq!(fail_stalled(&pool, 100).await.expect("upkeep"), 2);
+    for id in [keyed, unkeyed] {
+        assert_eq!(states(&pool, id).await.0, "failed");
+    }
+}
