@@ -278,7 +278,8 @@ impl LiveHub {
             state.by_key.clear();
             state.counts = Counts::default();
         }
-        let _ = self.shutdown.send(true);
+        // Kept even when nobody listens yet: a later subscriber must see it.
+        self.shutdown.send_replace(true);
         self.notify();
     }
 

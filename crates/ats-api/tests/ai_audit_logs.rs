@@ -15,6 +15,8 @@
 
 mod common;
 
+use ats_core::privacy::ai_audit::EvaluationCursor;
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -325,7 +327,20 @@ async fn the_overview_holds_the_latest_fifty_and_the_older_ones_are_paged() {
     assert_eq!(ids(&last.json()["items"]), newest_first[52..]);
     assert_eq!(last.json()["next_cursor"], Value::Null);
 
-    for bad in ["limit=0", "limit=101", "cursor=nope"] {
+    // A crafted position: PostgreSQL's earliest time is the last one the query can hold.
+    let at = |micros: i64| {
+        let cursor = EvaluationCursor {
+            occurred_at_micros: micros,
+            id: uuid::Uuid::nil(),
+        };
+        format!("cursor={}", cursor.encode())
+    };
+    let earliest = -210_866_803_200_000_000;
+    let page = get(&format!("/v1/portal/ai-evaluations?{}", at(earliest))).await;
+    assert_eq!(page.status, 200, "{}", page.text);
+    assert_eq!(page.json()["items"], serde_json::json!([]));
+
+    for bad in ["limit=0", "limit=101", "cursor=nope", &at(earliest - 1)] {
         let refused = get(&format!("/v1/portal/ai-evaluations?{bad}")).await;
         assert_eq!(refused.status, 400, "{bad}: {}", refused.text);
     }
