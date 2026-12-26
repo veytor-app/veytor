@@ -124,6 +124,8 @@ export function leftProposals<T extends { id: string }>(shown: T[], current: T[]
   const ids = new Set(current.map((item) => item.id));
   const known = new Set(shown.map((item) => item.id));
   const lastKept = shown.findLastIndex((item) => ids.has(item.id));
-  const pushed = hasMore && current.some((item) => !known.has(item.id));
+  // Only an unknown row ahead of every known one is new. One after them moved in from the next page.
+  const newest = current.at(0);
+  const pushed = hasMore && newest !== undefined && !known.has(newest.id);
   return shown.filter((item, index) => !ids.has(item.id) && !(pushed && index > lastKept));
 }

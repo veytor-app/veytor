@@ -84,8 +84,9 @@ export function DecisionsSection() {
   const decided = useRef(new Set<string>());
   const shown = useRef<GateProposal[]>([]);
 
-  // The row this view last answered, and where it was: focus moves on from there once it is gone.
-  const answered = useRef<{ id: string; index: number } | null>(null);
+  // The row this view last answered, where it was, and when the list had last been read: focus moves
+  // on from there once the row is gone.
+  const answered = useRef<{ id: string; index: number; readAt: number } | null>(null);
   const list = useRef<HTMLUListElement>(null);
 
   const notify = useCallback(
@@ -138,9 +139,11 @@ export function DecisionsSection() {
   // Reads again when a proposal on screen expires. Nobody asked for this read, so it must not
   // extend the session. Its failure shows with the query.
   const overdueReads = useRef({ ids: "", count: 0 });
+  // An unchanged list keeps its data, so the time of the last read is what sets the next one. A
+  // failed read changes only the time of the error.
+  const lastReadAt = Math.max(proposals.dataUpdatedAt, proposals.errorUpdatedAt);
   useEffect(() => {
-    // An unchanged list keeps its data, so the time of the read is what sets the next one.
-    if (!proposals.dataUpdatedAt || !proposals.data) return;
+    if (!lastReadAt || !proposals.data) return;
     const listed = proposals.data.pages.flatMap((page) => page.items);
     const now = Date.now();
     const overdue = listed.filter((item) => Date.parse(item.expires_at) <= now);
@@ -157,13 +160,20 @@ export function DecisionsSection() {
       void refreshActive(queryClient, GATE_PROPOSALS_QUERY_KEY).catch(() => undefined);
     }, delay);
     return () => clearTimeout(timer);
-  }, [proposals.data, proposals.dataUpdatedAt, queryClient]);
+  }, [proposals.data, lastReadAt, queryClient]);
 
   // An answered row takes keyboard focus with it: put it on the row now in its place, else on the
   // section. Focus that the person has moved elsewhere stays there.
   useEffect(() => {
     const target = answered.current;
-    if (!target || confirm || items.some((item) => item.id === target.id)) return;
+    if (!target) return;
+    if (items.some((item) => item.id === target.id)) {
+      // A read that succeeded since the answer kept the row: a later departure must not move focus.
+      // A read that failed or never ran says nothing about the row.
+      if (proposals.dataUpdatedAt > target.readAt) answered.current = null;
+      return;
+    }
+    if (confirm) return;
     answered.current = null;
     if (document.activeElement && document.activeElement !== document.body) return;
     const rows = list.current?.querySelectorAll<HTMLElement>("[data-proposal]");
@@ -224,7 +234,8 @@ export function DecisionsSection() {
               notify={notify}
               decided={decided.current}
               answering={() => {
-                answered.current = { id: proposal.id, index };
+                const read = queryClient.getQueryState(gateProposalsQueryOptions().queryKey);
+                answered.current = { id: proposal.id, index, readAt: read?.dataUpdatedAt ?? 0 };
               }}
             />
           ))}
@@ -455,6 +466,16 @@ function JobReview({ proposal, onReady }: { proposal: GateProposal; onReady: (re
 
   return (
     <div className="flex flex-col gap-4">
+      {/* Above the comment: a long comment must not push the title out of view. */}
+      {read ? (
+        <h3
+          className="font-heading text-base font-semibold break-words"
+          data-testid="mcp-decision-dialog-job-title"
+          {...USER_CONTENT}
+        >
+          {read.title}
+        </h3>
+      ) : null}
       {proposal.comment ? (
         <div className="flex flex-col gap-1">
           <span className="text-muted-foreground text-xs">{t("settings.mcp.decisions.comment")}</span>
@@ -468,16 +489,7 @@ function JobReview({ proposal, onReady }: { proposal: GateProposal; onReady: (re
         </div>
       ) : null}
       {read ? (
-        <>
-          <h3
-            className="font-heading text-base font-semibold break-words"
-            data-testid="mcp-decision-dialog-job-title"
-            {...USER_CONTENT}
-          >
-            {read.title}
-          </h3>
-          <JobDetails job={read} />
-        </>
+        <JobDetails job={read} />
       ) : job.isError && !job.isFetching ? (
         <QueryError
           error={job.error}

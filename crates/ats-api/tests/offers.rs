@@ -1255,6 +1255,34 @@ async fn a_live_offer_holds_its_opening_and_its_job() {
     assert_status(&world.call(owner, "POST", &held[1], None).await, 200);
 }
 
+/// Withdrawing frees an opening for the job's transitions, but its row stays with the offer.
+#[tokio::test]
+async fn an_opening_named_by_a_withdrawn_offer_cannot_be_removed_and_says_so() {
+    let world = World::new().await;
+    let applied = world.apply().await;
+    let draft = world.draft(&applied, 0, &[]).await;
+    assert_status(
+        &world
+            .op(&world.recruiter.token, &draft, "withdraw", None)
+            .await,
+        200,
+    );
+    testing::system_execute(&world.app.pool, "UPDATE jobs SET status = 'draft'").await;
+    let response = world
+        .call(
+            &world.owner.token,
+            "PUT",
+            &format!("{}/openings", world.job_uri()),
+            Some(json!([{ "id": world.opening(1) }])),
+        )
+        .await;
+    let problem = assert_problem(&response, 409, "job-state-conflict");
+    assert_eq!(
+        problem["detail"],
+        "An offer names the opening, so it cannot be removed."
+    );
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum OfferOp {
     Submit,
@@ -4085,6 +4113,20 @@ async fn the_signed_copy_keeps_the_signed_disclosure_and_fails_closed() {
     )
     .await;
     assert_eq!(world.state(&token).await["disclosure"], state["disclosure"]);
+    let receipt = world.email(&offer, "offer_accepted_receipt").await;
+    assert_eq!(
+        world.deliver_with(mail.sender.clone(), &receipt).await,
+        Outcome::Sent
+    );
+    let sent = mail.sender.sent();
+    let link = link_token(sent.last().unwrap().email.text_body());
+    assert_eq!(world.state(link).await["disclosure"], state["disclosure"]);
+    testing::system_execute(
+        &world.app.pool,
+        "UPDATE offer_emails SET status = 'pending', completed_at = NULL, message_id = NULL
+         WHERE kind = 'offer_accepted_receipt'",
+    )
+    .await;
 
     testing::system_execute(
         &world.app.pool,
@@ -4092,7 +4134,6 @@ async fn the_signed_copy_keeps_the_signed_disclosure_and_fails_closed() {
     )
     .await;
     assert_eq!(world.read_offer(&token).await.status.as_u16(), 500);
-    let receipt = world.email(&offer, "offer_accepted_receipt").await;
     assert_eq!(
         world.deliver_with(mail.sender.clone(), &receipt).await,
         Outcome::Failed
@@ -4511,6 +4552,18 @@ async fn the_recovery_leaves_every_row_that_needs_no_new_task() {
     assert!(recover(&world, &after(&world, 16), &queue).await);
     assert_eq!(world.live_tasks(&email).await, 1);
 
+    // A running task, with a heartbeat that is fresh, or expired with attempts left.
+    for heartbeat in ["now()", "now() - interval '1 day'"] {
+        world
+            .execute(&format!(
+                "UPDATE underway.task SET state = 'in_progress', last_heartbeat_at = {heartbeat}
+                 WHERE task_queue_name = 'offers.email'"
+            ))
+            .await;
+        assert!(recover(&world, &after(&world, 16), &queue).await);
+        assert_eq!(world.live_tasks(&email).await, 0, "{heartbeat}");
+    }
+
     world.lose_tasks().await;
     // A row younger than 15 minutes.
     let now = after(&world, 14);
@@ -4555,6 +4608,82 @@ async fn a_recovered_row_with_no_send_left_ends_failed_and_sends_nothing() {
     );
     assert_eq!(world.email_state(&email).await, "failed");
     assert!(sender.sent().is_empty());
+}
+
+#[tokio::test]
+async fn an_email_that_is_lost_again_and_again_is_reported_as_overdue() {
+    let world = World::new().await;
+    let queue = emails(&world.app.pool).await;
+    let email = world.sent_email(0).await;
+    let overdue = async |minutes| {
+        world.lose_tasks().await;
+        recovery::recover(
+            &world.app.pool,
+            &after(&world, minutes),
+            &queue,
+            Duration::from_secs(5),
+        )
+        .await
+        .expect("a recovery")
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+    };
+
+    assert!(overdue(16).await.is_empty());
+    assert_eq!(overdue(61).await, vec![email.clone()]);
+    // Overdue is not the end: the row is enqueued all the same.
+    assert_eq!(world.live_tasks(&email).await, 1);
+}
+
+/// Accepts a number of tasks, and refuses every one after them.
+struct FailingAfter {
+    left: Mutex<usize>,
+    inner: OfferEmailProducer,
+}
+
+impl OfferEmailQueue for FailingAfter {
+    fn enqueue<'a>(
+        &'a self,
+        connection: &'a mut sqlx::PgConnection,
+        input: &'a OfferEmailInput,
+    ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>> {
+        let mut left = self.left.lock().unwrap();
+        let Some(rest) = left.checked_sub(1) else {
+            return Box::pin(async { Err(DbError::Query("refused".into())) });
+        };
+        *left = rest;
+        self.inner.enqueue(connection, input)
+    }
+}
+
+#[tokio::test]
+async fn the_recovery_commits_its_rows_in_batches() {
+    let world = World::new().await;
+    let email = world.sent_email(0).await;
+    // 101 rows created at the same instant, so the second batch starts inside a tie.
+    world
+        .execute(&format!(
+            "INSERT INTO offer_emails (id, organization_id, business_unit_id, offer_id, kind,
+                    recipient, link_version, recipient_email_sha256, status, created_at)
+             SELECT gen_random_uuid(), organization_id, business_unit_id, offer_id, kind,
+                    recipient, link_version, recipient_email_sha256, status, created_at
+             FROM offer_emails, generate_series(1, 100) WHERE id = '{email}'"
+        ))
+        .await;
+    world.lose_tasks().await;
+    let live = "SELECT count(DISTINCT input -> 'step_input' ->> 'email_id')::text
+                FROM underway.task WHERE task_queue_name = 'offers.email' AND state = 'pending'";
+    let queue = FailingAfter {
+        left: Mutex::new(100),
+        inner: emails(&world.app.pool).await,
+    };
+
+    assert!(!recover(&world, &after(&world, 16), &queue).await);
+    assert_eq!(world.scalar(live).await.as_deref(), Some("100"));
+
+    assert!(recover(&world, &after(&world, 16), &queue.inner).await);
+    assert_eq!(world.scalar(live).await.as_deref(), Some("101"));
 }
 
 /// Refuses the tasks of one organization, and records every one it is asked for.
@@ -4613,4 +4742,67 @@ async fn each_row_is_enqueued_under_its_organization_and_one_failure_holds_no_ot
     );
     assert_eq!(failing.live_tasks(&kept).await, 0);
     assert_eq!(other.live_tasks(&recovered).await, 1);
+}
+
+/// jiff reads dates and times that PostgreSQL cannot hold.
+#[tokio::test]
+async fn a_start_date_or_a_cursor_out_of_range_is_refused_as_malformed_input() {
+    use base64::Engine as _;
+    let world = World::new().await;
+    let applied = world.apply().await;
+    let token = &world.recruiter.token;
+    let mut body = world.draft_body(0, &[]);
+    body["start_date"] = json!("-009999-01-01");
+    let created = world
+        .call(token, "POST", &world.offers_of(&applied), Some(body))
+        .await;
+    let draft = world.draft(&applied, 0, &[]).await;
+    let updated = world
+        .call(
+            token,
+            "PATCH",
+            &world.offer_uri(&draft),
+            Some(json!({ "start_date": "0000-12-31" })),
+        )
+        .await;
+    for response in [created, updated] {
+        let problem = assert_problem(&response, 422, "validation-failed");
+        assert_eq!(problem["errors"][0]["pointer"], "/start_date", "{problem}");
+    }
+
+    let id = draft["id"].as_str().unwrap();
+    for at in [i64::MIN, -300_000_000_000_000_000, -1, i64::MAX] {
+        let cursor = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(format!("{at}.{id}"));
+        for uri in [
+            format!("{}/offers?cursor={cursor}", world.base()),
+            format!("/v1/me/offer-approvals?cursor={cursor}"),
+        ] {
+            let response = world.call(&world.owner.token, "GET", &uri, None).await;
+            assert_problem(&response, 400, "malformed-request");
+        }
+    }
+}
+
+/// The candidate export's schema is written by hand, apart from the providers that fill the
+/// document. The frontend typecheck compares the schema with the portal's envelope.
+#[tokio::test]
+async fn the_export_has_exactly_the_members_of_its_schema() {
+    let world = World::new().await;
+    let applied = world.apply().await;
+    let document: Value = serde_json::from_str(&ats_api::openapi::to_json()).expect("JSON");
+    let schema = &document["components"]["schemas"]["CandidateExport"];
+    // Present only on a partial export.
+    let mut expected: Vec<&String> = schema["properties"]
+        .as_object()
+        .expect("properties")
+        .keys()
+        .filter(|name| *name != "offers_note")
+        .collect();
+    expected.sort();
+    for export in world.exports(&applied.candidate, true).await {
+        let body = export.json();
+        let mut members: Vec<&String> = body.as_object().expect("a document").keys().collect();
+        members.sort();
+        assert_eq!(members, expected);
+    }
 }

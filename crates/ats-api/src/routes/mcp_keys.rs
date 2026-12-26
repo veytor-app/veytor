@@ -322,11 +322,15 @@ pub async fn create_mcp_key(
             lock_timeout: state.lock_timeout,
         },
     )
-    .await
-    .map_err(|error| write_error(error, state.lock_timeout))?;
-    LoginThrottle::new(state.pool.clone())
-        .succeeded(reservation)
-        .await?;
+    .await;
+    // A write refused for any other reason leaves the password proven: only a hash that is no
+    // longer the stored one stays counted.
+    if !matches!(issued, Err(McpKeyError::PasswordChanged)) {
+        LoginThrottle::new(state.pool.clone())
+            .succeeded(reservation)
+            .await?;
+    }
+    let issued = issued.map_err(|error| write_error(error, state.lock_timeout))?;
     tracing::info!(
         event = "mcp_key.created",
         outcome = "success",
