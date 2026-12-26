@@ -83,10 +83,8 @@ export function useVersionedForm<Stored extends { version: string }, Values exte
       latest = await read();
     } catch {
       const secretTyped = form.getValues()[secret] !== "";
-      if (outdated) {
-        // Nobody knows where the stored configuration sends a secret now.
-        form.resetField(secret as never);
-      }
+      // Nobody knows what is stored now, or where it sends a secret: the notice asks for it again.
+      form.resetField(secret as never, { defaultValue: "" as never });
       setNotice({ kind: outdated ? "changedUnread" : "unconfirmedUnread", secretTyped });
       return;
     }

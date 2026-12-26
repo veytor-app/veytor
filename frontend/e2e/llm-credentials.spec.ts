@@ -448,12 +448,16 @@ test.describe("AI provider settings", () => {
       await app.open("/settings/ai");
       await expect(page.getByTestId("field-model")).toHaveValue("model-e2e-a");
       await page.getByTestId("field-model").fill("model-e2e-offline");
+      await page.getByTestId("field-api-key").fill(fakeKey());
       await loseNextAnswer(app, url, { offline: true });
       await page.getByTestId("ai-settings-save").click();
 
       await expect(page.getByTestId("ai-settings-save-notice")).toContainText(
         app.t("settings.ai.notice.unconfirmedUnread"),
       );
+      // The notice asks for the key again, so the field must not still hold it.
+      await expect(page.getByTestId("ai-settings-save-notice")).toContainText(app.t("settings.ai.notice.keyUnchecked"));
+      await expect(page.getByTestId("field-api-key")).toHaveValue("");
       await expect(page.getByTestId("ai-settings-save")).toBeEnabled();
       await expect(page.getByTestId("field-model")).toHaveValue("model-e2e-offline");
     } finally {
