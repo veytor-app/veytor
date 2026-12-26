@@ -218,6 +218,7 @@ describe("email-link confirmation", () => {
     inbound_email_receipts: [],
     application_fit_evaluations: [{ score_100: 70 }],
     fit_explanations: [{ downgraded_count: 0 }],
+    talent_pool: { in_talent_pool: false, desired_pay: null, desired_contract_types: [] },
     status: "partial",
     omitted: [{ section: "application_submissions", count: 1, reason: "confirmed_under_previous_address" }],
   };

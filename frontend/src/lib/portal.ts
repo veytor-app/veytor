@@ -556,6 +556,11 @@ const exportMembers = {
   inbound_email_receipts: rows,
   application_fit_evaluations: rows,
   fit_explanations: rows,
+  talent_pool: z.object({
+    in_talent_pool: z.boolean(),
+    desired_pay: z.record(z.string(), z.unknown()).nullable(),
+    desired_contract_types: z.array(z.string()),
+  }),
   status: z.enum(["complete", "partial"]),
   omitted: rows,
 } satisfies Record<keyof CandidateExport, z.ZodType>;

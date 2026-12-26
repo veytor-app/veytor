@@ -4552,6 +4552,7 @@ export interface components {
             screenings: components["schemas"]["ExportScreening"][];
             /** @description `complete`, or `partial` when `omitted` or `offers_status` says that something was left out. */
             status: string;
+            talent_pool: components["schemas"]["ExportTalentPool"];
             /** Format: int32 */
             version: number;
         };
@@ -5889,6 +5890,13 @@ export interface components {
             full_name: string;
             linkedin_url?: string | null;
             phone?: string | null;
+        };
+        /** @description The candidate's job preferences, and whether they are in the talent pool. */
+        ExportTalentPool: {
+            desired_contract_types: string[];
+            desired_pay: null | components["schemas"]["DesiredPay"];
+            /** @description Both consents that the pool needs are active. */
+            in_talent_pool: boolean;
         };
         ExportTaxId: {
             /** @description The kind of the country pack, such as `cpf`. */
