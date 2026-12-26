@@ -327,7 +327,7 @@ mod tests {
             .iter()
             .map(|a| JobId::from_uuid(a.job_id))
             .collect();
-        testing::system_execute(&pool, "UPDATE jobs SET status = 'open'").await;
+        testing::system_execute(&pool, "UPDATE jobs SET status = 'open', opened_at = now()").await;
 
         let mut tx = testing::tenant_tx_without_row_level_security(&pool, org).await;
         let own = create(&mut tx, first, jobs[0], referrer, now)
