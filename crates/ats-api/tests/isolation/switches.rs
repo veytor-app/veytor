@@ -2475,6 +2475,13 @@ async fn switch(
             assert_eq!(json["items"], json!([]), "{what}");
             stored = Some(("audit_logs", "business_unit_id", caller.unit()));
         }
+        ("post", "/v1/business-units/{business_unit_id}/talent-pool/natural-search") => {
+            // As for the structured search: the unit's pool is empty.
+            assert_eq!(json["result"]["total"], 0, "{what}");
+            assert_eq!(json["result"]["items"], json!([]), "{what}");
+            assert_eq!(json["result"]["next_cursor"], Value::Null, "{what}");
+            stored = Some(("audit_logs", "business_unit_id", caller.unit()));
+        }
         _ => unreachable!(),
     }
     let mut others: BTreeSet<String> = tenants
