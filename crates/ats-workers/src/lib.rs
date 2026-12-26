@@ -11,6 +11,7 @@
 pub mod extraction;
 pub mod fast_apply_jobs;
 pub mod offers;
+pub mod queue_upkeep;
 pub mod resume_jobs;
 pub mod screening;
 pub mod stage_entry;
@@ -398,10 +399,10 @@ impl WorkerSettings {
 }
 
 /// The jobs that start a worker when every setting of [`WorkerSettings`] is given.
-pub const JOB_WORKERS: u32 = 41;
+pub const JOB_WORKERS: u32 = 42;
 
 /// The jobs that also have a schedule, and so a running scheduler.
-pub const SCHEDULERS: u32 = 17;
+pub const SCHEDULERS: u32 = 18;
 
 /// The connections the started jobs hold while idle: one notification listener per job's
 /// worker, and an advisory lock and a listener per scheduler.
@@ -560,6 +561,13 @@ impl Workers {
             .map_err(|_| WorkerError::Schedule)?;
         record_addresses
             .schedule(&record_schedule, &RecordAddresses {})
+            .await?;
+        let queue_upkeep = queue_upkeep::queue_upkeep_job(pool.clone()).await?;
+        let upkeep_schedule: ZonedSchedule = queue_upkeep::QUEUE_UPKEEP_SCHEDULE
+            .parse()
+            .map_err(|_| WorkerError::Schedule)?;
+        queue_upkeep
+            .schedule(&upkeep_schedule, &queue_upkeep::UpkeepQueue {})
             .await?;
         let delete_objects =
             privacy_jobs::delete_objects_job(pool.clone(), settings.storage.clone()).await?;
@@ -728,6 +736,7 @@ impl Workers {
             .await?;
         }
         supervisor.add(NOOP_JOB, &noop);
+        supervisor.add(queue_upkeep::QUEUE_UPKEEP_JOB, &queue_upkeep);
         supervisor.add(PURGE_RATE_WINDOWS_JOB, &purge_rate_windows);
         supervisor.add(DELETE_OBJECTS_JOB, &delete_objects);
         supervisor.add(SWEEP_ORGANIZATION_JOB, &sweep_organization);
