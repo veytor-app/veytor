@@ -259,6 +259,51 @@ async fn a_warning_of_the_query_is_returned_with_the_result() {
 }
 
 #[tokio::test]
+async fn each_phrase_of_one_rule_is_warned_about_once() {
+    let setup = setup(0).await;
+    let youth = |body: &Value| -> Vec<(String, String)> {
+        body["result"]["findings"]
+            .as_array()
+            .expect("findings")
+            .iter()
+            .filter(|finding| finding["rule_id"] == "generic.age.youth_preference")
+            .map(|finding| {
+                let text = |name: &str| finding[name].as_str().expect("a text").to_owned();
+                (text("pointer"), text("excerpt"))
+            })
+            .collect()
+    };
+    let owned = |found: &[(&str, &str)]| -> Vec<(String, String)> {
+        found
+            .iter()
+            .map(|(pointer, words)| ((*pointer).to_owned(), (*words).to_owned()))
+            .collect()
+    };
+
+    // The translation keeps one of the two phrases, and repeats it.
+    setup.script(answer("developer, young team", json!({})));
+    let body = setup
+        .answered("developer for a young team with young blood")
+        .await;
+    assert_eq!(
+        youth(&body),
+        owned(&[("/semantic_text", "young team"), ("/query", "young blood")]),
+        "{body}"
+    );
+
+    // The translation keeps neither.
+    setup.script(answer("developer", json!({})));
+    let body = setup
+        .answered("developer for a young team with young blood, a young team")
+        .await;
+    assert_eq!(
+        youth(&body),
+        owned(&[("/query", "young team"), ("/query", "young blood")]),
+        "{body}"
+    );
+}
+
+#[tokio::test]
 async fn without_a_provider_the_search_is_not_configured() {
     let mut setup = setup(0).await;
     setup.router = router(&setup.app, None, None);

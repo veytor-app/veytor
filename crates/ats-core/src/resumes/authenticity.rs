@@ -222,34 +222,41 @@ fn offset(units: usize) -> u32 {
 
 /// The phrases in `text`, in text order, each place once. The matcher drops a character that does
 /// not show, so that it does not split a word; written in place of a space, it joins two. The
-/// text is therefore read a second time with each such character as a separator.
+/// text is therefore read again with each such character as a separator, and once more with only
+/// those that are not default-ignorable as separators, for a phrase that holds both kinds.
 fn injections(text: &str) -> Vec<Match> {
+    let separators: [fn(char) -> bool; 2] = [matcher::is_dropped, |c| {
+        matcher::is_dropped(c) && !matcher::is_default_ignorable(c)
+    }];
     let mut matches = phrases_in(text);
-    let spaced: String = text.chars().map(as_separator).collect();
-    if spaced != text {
-        matches.extend(phrases_in(&spaced));
-        matches.sort_unstable_by_key(|((start, end), _)| (*start, std::cmp::Reverse(*end)));
-        let mut listed_to = 0;
-        matches.retain(|((start, end), _)| {
-            let new = *start >= listed_to;
-            if new {
-                listed_to = *end;
-            }
-            new
-        });
+    for separates in separators {
+        let spaced: String = text
+            .chars()
+            .map(|c| if separates(c) { as_separator(c) } else { c })
+            .collect();
+        if spaced != text {
+            matches.extend(phrases_in(&spaced));
+        }
     }
+    matches.sort_unstable_by_key(|((start, end), _)| (*start, std::cmp::Reverse(*end)));
+    let mut listed_to = 0;
+    matches.retain(|((start, end), _)| {
+        let new = *start >= listed_to;
+        if new {
+            listed_to = *end;
+        }
+        new
+    });
     matches
 }
 
-/// A character the matcher drops as one that separates words, as long in bytes and in UTF-16
-/// units, so that the places in the text stay.
+/// A separator as long as `c` in bytes and in UTF-16 units, so that the places in the text stay.
 fn as_separator(c: char) -> char {
-    match (matcher::is_dropped(c), c.len_utf8()) {
-        (false, _) => c,
-        (true, 1) => ' ',
-        (true, 2) => '\u{A0}',
-        (true, 3) => '\u{2003}',
-        (true, _) => '\u{1F600}',
+    match c.len_utf8() {
+        1 => ' ',
+        2 => '\u{A0}',
+        3 => '\u{2003}',
+        _ => '\u{1F600}',
     }
 }
 
