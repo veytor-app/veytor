@@ -209,7 +209,7 @@ pub enum AuditAction {
 }
 
 impl AuditAction {
-    pub const ALL: [Self; 110] = [
+    pub const ALL: &'static [Self] = &[
         Self::ScreeningCancelled,
         Self::ScreeningRecipientConfirmed,
         Self::CandidateCreated,
@@ -440,7 +440,8 @@ impl AuditAction {
 
     pub fn parse(value: &str) -> Option<Self> {
         Self::ALL
-            .into_iter()
+            .iter()
+            .copied()
             .find(|action| action.as_str() == value)
     }
 }
@@ -2261,7 +2262,7 @@ mod tests {
     #[test]
     fn actions_have_unique_dotted_names_that_parse_back() {
         let mut names = std::collections::BTreeSet::new();
-        for action in AuditAction::ALL {
+        for &action in AuditAction::ALL {
             assert!(names.insert(action.as_str()), "{action}");
             assert!(action.as_str().contains('.'), "{action}");
             assert_eq!(AuditAction::parse(action.as_str()), Some(action));
