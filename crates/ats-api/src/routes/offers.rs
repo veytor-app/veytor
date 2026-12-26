@@ -80,9 +80,18 @@ impl OfferFields {
         let start_date = match self.start_date {
             None => None,
             Some(None) => Some(None),
-            Some(Some(text)) => Some(Some(text.parse::<Date>().map_err(|_| {
-                ApiError::Validation(vec![FieldError::new("/start_date", "Use YYYY-MM-DD.")])
-            })?)),
+            Some(Some(text)) => Some(Some(
+                text.parse::<Date>()
+                    .ok()
+                    // PostgreSQL holds no date as early as the earliest one this type does.
+                    .filter(|date| date.year() >= 1)
+                    .ok_or_else(|| {
+                        ApiError::Validation(vec![FieldError::new(
+                            "/start_date",
+                            "Use YYYY-MM-DD.",
+                        )])
+                    })?,
+            )),
         };
         Ok(OfferInput {
             job_opening_id: self.job_opening_id.map(JobOpeningId::from_uuid),
