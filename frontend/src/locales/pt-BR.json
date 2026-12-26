@@ -2601,6 +2601,8 @@
         "more": "Mostrar mais",
         "dismiss": "Dispensar mensagem",
         "gate": "Etapa",
+        "jobFailed": "A vaga não pôde ser carregada, por isso esta proposta ainda não pode ser confirmada.",
+        "jobContent": "Conteúdo da vaga “{{name}}”",
         "gates": {
           "job_approval": "Aprovação de vaga"
         },

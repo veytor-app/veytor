@@ -23,6 +23,8 @@ export type ConfirmRequest = {
   testId: string;
   title: string;
   description: ReactNode;
+  /** What the person is deciding on, read before they confirm; it scrolls when it is long. */
+  body?: { label: string; content: ReactNode };
   confirm: string;
   destructive?: boolean;
   run: () => Promise<unknown>;
@@ -54,11 +56,25 @@ function Content({ request, onClose }: { request: ConfirmRequest; onClose: () =>
   const detail = mutation.isError ? request.errorDetail?.(mutation.error) : null;
 
   return (
-    <AlertDialogContent data-testid={request.testId}>
+    <AlertDialogContent
+      data-testid={request.testId}
+      className={request.body ? "data-[size=default]:sm:max-w-3xl" : undefined}
+    >
       <AlertDialogHeader>
         <AlertDialogTitle>{request.title}</AlertDialogTitle>
         <AlertDialogDescription>{request.description}</AlertDialogDescription>
       </AlertDialogHeader>
+      {request.body ? (
+        <section
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be reachable by keyboard.
+          tabIndex={0}
+          aria-label={request.body.label}
+          data-testid={`${request.testId}-body`}
+          className="focus-visible:ring-ring max-h-[50vh] min-w-0 overflow-y-auto rounded-md border p-3 text-left outline-hidden focus-visible:ring-2"
+        >
+          {request.body.content}
+        </section>
+      ) : null}
       {detail}
       {mutation.isError && !detail ? (
         <ErrorText testId={`${request.testId}-error`}>

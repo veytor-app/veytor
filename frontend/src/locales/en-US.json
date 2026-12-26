@@ -2601,6 +2601,8 @@
         "more": "Show more",
         "dismiss": "Dismiss message",
         "gate": "Gate",
+        "jobFailed": "The job could not be loaded, so this proposal cannot be confirmed yet.",
+        "jobContent": "Content of the job “{{name}}”",
         "gates": {
           "job_approval": "Job approval"
         },

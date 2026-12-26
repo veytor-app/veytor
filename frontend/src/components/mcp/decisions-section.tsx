@@ -5,6 +5,7 @@ import { type QueryClient, useInfiniteQuery, useMutation, useQuery, useQueryClie
 import { Check, Info, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import { JobDetails } from "@/components/jobs/job-details";
 import { JobNotReady } from "@/components/jobs/job-not-ready";
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { Badge } from "@/components/ui/badge";
@@ -26,12 +27,13 @@ import {
   proposalFailure,
   refreshAfterDecision,
 } from "@/lib/gate-proposals";
+import { jobQueryOptions } from "@/lib/jobs/api";
 import { JOB_NOT_READY_TYPE } from "@/lib/jobs/workflow";
 import { assertOnline, isNotSent } from "@/lib/not-sent";
 
 import { ConfirmAction, type ConfirmRequest } from "./confirm-action";
 import { DECISIONS_SECTION_ID } from "./playground";
-import { Section } from "./shared";
+import { ErrorText, Section } from "./shared";
 import { CODE_CLASSES, USER_CONTENT } from "./user-content";
 
 /** What happened to a proposal. It stays on screen after the list no longer has the row. */
@@ -262,6 +264,8 @@ function ProposalRow({
   const known = isKnownGate(proposal.gate);
   const subject = useQuery({ ...GATE_SUBJECTS.job_approval(proposal), enabled: known });
   const name = subject.data ?? proposal.subject_id;
+  // Nobody confirms what they could not read.
+  const unread = known && subject.data === undefined;
   const decision = proposal.decision === "reject" ? "reject" : "approve";
   const expires = new Intl.DateTimeFormat(i18n.language, { dateStyle: "short", timeStyle: "short" });
 
@@ -355,6 +359,14 @@ function ProposalRow({
             {proposal.comment}
           </p>
         ) : null}
+        {unread && subject.isError ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <ErrorText testId="mcp-decision-job-error">{t("settings.mcp.decisions.jobFailed")}</ErrorText>
+            <Button variant="outline" size="sm" onClick={() => void subject.refetch()}>
+              {t("settings.mcp.retry")}
+            </Button>
+          </div>
+        ) : null}
       </div>
       <div className="flex gap-2">
         <Button
@@ -369,7 +381,7 @@ function ProposalRow({
         </Button>
         <Button
           size="sm"
-          disabled={busy}
+          disabled={busy || unread}
           data-testid="mcp-decision-confirm"
           aria-label={t("settings.mcp.decisions.confirmLabel", { name })}
           onClick={() =>
@@ -377,6 +389,14 @@ function ProposalRow({
               testId: "mcp-decision-dialog",
               title: t(`settings.mcp.decisions.dialog.${decision}.title`, { name }),
               description: t(`settings.mcp.decisions.dialog.${decision}.description`, { name }),
+              ...(known
+                ? {
+                    body: {
+                      label: t("settings.mcp.decisions.jobContent", { name }),
+                      content: <JobReview proposal={proposal} />,
+                    },
+                  }
+                : {}),
               confirm: t(`settings.mcp.decisions.dialog.${decision}.confirm`),
               destructive: decision === "reject",
               run: () => confirming.mutateAsync(),
@@ -395,4 +415,10 @@ function ProposalRow({
       </div>
     </li>
   );
+}
+
+/** The job a proposal decides, as its own page shows it: the list sends only its ID. */
+function JobReview({ proposal }: { proposal: GateProposal }) {
+  const job = useQuery(jobQueryOptions(proposal.business_unit_id, proposal.subject_id));
+  return job.data ? <JobDetails job={job.data} /> : null;
 }

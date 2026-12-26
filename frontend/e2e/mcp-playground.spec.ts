@@ -363,7 +363,19 @@ test("a proposed job approval waits for the person, who confirms or cancels it",
       await expect(dialog).toContainText(
         app.t("settings.mcp.decisions.dialog.approve.description", { name: confirmed.title }),
       );
+      // The person reads the job's content, not only its title, before confirming.
+      const content = dialog.getByTestId("mcp-decision-dialog-body");
+      await expect(content.getByTestId("job-details-description-text")).toHaveText(
+        "Build reliable software for the recruiting team.",
+      );
+      await expect(content.getByTestId("job-details-criterion-0-name")).toHaveText("Software development");
       await page.screenshot({ path: testInfo.outputPath("decision-dialog.png") });
+      for (const width of [1024, 768, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        await expect(page.getByTestId("mcp-decision-dialog-confirm")).toBeInViewport();
+        await page.screenshot({ path: testInfo.outputPath(`decision-dialog-${width}.png`) });
+      }
+      await page.setViewportSize({ width: 1440, height: 900 });
       await page.getByTestId("mcp-decision-dialog-confirm").click();
       await expect(dialog).toHaveCount(0);
       await expect(
