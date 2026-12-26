@@ -6,14 +6,19 @@ mod talent_world;
 use std::sync::Arc;
 use std::time::Duration;
 
-use ats_core::ai::ManualClock;
+use ats_core::ai::{
+    EnvCredentialResolver, FakeProvider, GatewaySettings, InMemoryUsageStore, LlmGateway,
+    ManualClock,
+};
 use ats_core::country_packs::{CountryCode, DistanceUnit, Purpose};
 use ats_core::cursor::Sealer;
 use ats_core::geo::FixturePostalGeocoder;
-use ats_core::ids::CandidateId;
+use ats_core::ids::{ApiKeyId, CandidateId, UserId};
+use ats_core::llm_credentials::{CredentialsFallback, DbCredentialResolver};
 use ats_core::privacy::audit::Actor;
 use ats_core::privacy::consents::ConsentAction;
 use ats_core::privacy::guard::{require_active_consent, require_active_consents_many};
+use ats_core::talent::jobs::TalentAi;
 use ats_core::talent::page::{
     LocationFilter, Page, PageRequest, SearchError, SearchFilter, SemanticUse, TalentSearch,
 };
@@ -204,6 +209,163 @@ async fn the_cursor_continues_its_own_search_and_opens_for_no_other() {
         .search(request(&w, "rust", &filter, Some(cursor), 2))
         .await;
     assert!(matches!(other, Err(SearchError::Cursor)));
+}
+
+#[tokio::test]
+async fn the_cursor_is_the_users_however_they_came() {
+    let w = world().await;
+    engineers(&w, 3).await;
+    let other_unit = ats_core::testing::create_business_unit(&w.pool, w.org, "other").await;
+    let first = page(&w, "engineer", None, 2).await;
+    let cursor = first.next_cursor.as_deref().expect("a next page");
+    let filter = SearchFilter::default();
+    let next = |actor, unit| {
+        let mut request = request(&w, "engineer", &filter, Some(cursor), 2);
+        request.actor = actor;
+        request.business_unit_id = unit;
+        let search = search(&w);
+        async move { search.search(request).await }
+    };
+
+    for api_key_id in [
+        Some(ApiKeyId::from_uuid(Uuid::new_v4())),
+        Some(ApiKeyId::from_uuid(Uuid::new_v4())),
+        None,
+    ] {
+        let via_mcp = Actor::UserViaMcp {
+            user: w.owner,
+            api_key_id,
+        };
+        let second = next(via_mcp, w.unit).await.expect("the same user's page");
+        assert_eq!(second.hits.len(), 1);
+    }
+    for (actor, unit) in [
+        (Actor::User(UserId::from_uuid(Uuid::new_v4())), w.unit),
+        (Actor::User(w.owner), other_unit),
+        (
+            Actor::ApiKey(ApiKeyId::from_uuid(w.owner.as_uuid())),
+            w.unit,
+        ),
+    ] {
+        assert!(matches!(next(actor, unit).await, Err(SearchError::Cursor)));
+    }
+}
+
+/// A search whose embedding calls the returned provider counts.
+fn search_with_provider(w: &World) -> (TalentSearch, Arc<FakeProvider>) {
+    let env = EnvCredentialResolver::from_lookup(|name| match name {
+        "LLM_PROVIDER" => Some("fake".to_owned()),
+        "LLM_MODEL" => Some("fake-model".to_owned()),
+        "LLM_EMBEDDING_MODEL" => Some("fake-embed".to_owned()),
+        _ => None,
+    })
+    .expect("a fake provider");
+    let credentials = Arc::new(
+        DbCredentialResolver::new(w.pool.clone(), None)
+            .with_fallback(CredentialsFallback::Env, env),
+    );
+    let fake = Arc::new(FakeProvider::new());
+    let gateway = LlmGateway::new(
+        GatewaySettings::default(),
+        credentials.clone(),
+        Arc::new(InMemoryUsageStore::default()),
+        Arc::new(ManualClock::new(now())),
+    )
+    .with_provider(fake.clone())
+    .with_authorization_pool(w.pool.clone());
+    let mut search = search(w);
+    search.embeddings.ai = Some(TalentAi {
+        gateway,
+        credentials,
+    });
+    (search, fake)
+}
+
+#[tokio::test]
+async fn a_text_with_nothing_to_search_is_empty() {
+    let w = world().await;
+    engineers(&w, 1).await;
+    let (search, fake) = search_with_provider(&w);
+    let none = SearchFilter::default();
+    let years = SearchFilter {
+        min_years: Some(1),
+        ..SearchFilter::default()
+    };
+
+    for (searches, text) in (1..).zip(["2019", "\u{200B}", "!!!"]) {
+        let refused = search.search(request(&w, text, &none, None, 25)).await;
+        assert!(matches!(refused, Err(SearchError::EmptyQuery)), "{text:?}");
+        assert_eq!(written(&w).await, (searches - 1, searches - 1), "{text:?}");
+
+        let found = search
+            .search(request(&w, text, &years, None, 25))
+            .await
+            .expect("a filtered page");
+        assert_eq!(found.semantic, SemanticUse::NotRequested, "{text:?}");
+        assert_eq!(found.hits.len(), 1);
+        assert_eq!(found.hits[0].justification.text_rank, None);
+        assert_eq!(written(&w).await, (searches, searches), "{text:?}");
+    }
+    assert!(fake.embed_requests().is_empty());
+
+    search
+        .search(request(&w, "C++", &none, None, 25))
+        .await
+        .expect("a page");
+    assert_eq!(fake.embed_requests().len(), 1);
+}
+
+/// A profile weighted as the refresh builds it: its skills are `A`, its resume text is `D`.
+async fn resume(w: &World, skills: &str, body: &str) -> CandidateId {
+    let candidate = w.profile(Profile::default()).await;
+    let mut tx = w.raw().await;
+    sqlx::query(
+        "UPDATE talent_profiles
+         SET search_document = setweight(to_tsvector('english', $2), 'A')
+             || setweight(to_tsvector('english', $3), 'D')
+         WHERE candidate_id = $1",
+    )
+    .bind(candidate.as_uuid())
+    .bind(skills)
+    .bind(body)
+    .execute(&mut *tx)
+    .await
+    .expect("a search document");
+    tx.commit().await.expect("commit");
+    candidate
+}
+
+/// ADR 0012 section 3: the weights and the length normalization of the text rank.
+#[tokio::test]
+async fn a_short_resume_with_the_skills_outranks_a_long_one_with_the_words_in_its_body() {
+    let w = world().await;
+    let filler = |words: usize| "delivered reliable services for customers ".repeat(words / 5);
+    let short = resume(&w, "kubernetes terraform", "platform engineer").await;
+    let long = resume(
+        &w,
+        "",
+        &("operated kubernetes with terraform ".repeat(15) + &filler(600)),
+    )
+    .await;
+    for (skills, body) in [
+        ("java", filler(20)),
+        ("", "kubernetes ".to_owned() + &filler(80)),
+        ("", "terraform ".to_owned() + &filler(200)),
+        ("python", filler(400)),
+    ] {
+        resume(&w, skills, &body).await;
+    }
+
+    let found = page(&w, "kubernetes terraform", None, 25).await;
+
+    let ranked = shown(&found);
+    assert_eq!(
+        ranked.len(),
+        4,
+        "the resumes with neither word do not match"
+    );
+    assert_eq!(ranked[0], short);
+    assert!(ranked.contains(&long));
 }
 
 #[tokio::test]

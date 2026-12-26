@@ -364,7 +364,7 @@ impl TalentSearch {
                     Refusal::Blocked(findings) => SearchError::Blocked(findings),
                 }
             })?;
-        if request.semantic_text.trim().is_empty() && request.filter.is_empty() {
+        if screened.text_query.is_none() && request.filter.is_empty() {
             return Err(SearchError::EmptyQuery);
         }
         let centre = self.centre(request.filter)?;
@@ -376,7 +376,9 @@ impl TalentSearch {
         .to_string();
         let mut associated = request.organization_id.as_uuid().as_bytes().to_vec();
         associated.extend_from_slice(request.business_unit_id.as_uuid().as_bytes());
-        associated.extend_from_slice(request.actor.to_json().to_string().as_bytes());
+        // The user, however they came: `/mcp` and either of their keys open the same cursor.
+        associated.extend_from_slice(request.actor.kind().as_bytes());
+        associated.extend_from_slice(request.actor.to_json()["id"].to_string().as_bytes());
         associated.extend_from_slice(&Sha256::digest(canonical.as_bytes()));
         let after = match request.cursor {
             None => None,

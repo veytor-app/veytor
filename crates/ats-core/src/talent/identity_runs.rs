@@ -110,8 +110,9 @@ fn number_kind(number: &str, country: CountryCode) -> Option<KeyKind> {
         return Some(KeyKind::TaxId);
     }
     let digits = number.chars().filter(char::is_ascii_digit).count();
-    let written_as_phone = number.starts_with('+')
-        || number.starts_with("00")
+    let prefixed = number.trim_start_matches('(');
+    let written_as_phone = prefixed.starts_with('+')
+        || prefixed.starts_with("00")
         || digits >= 7 && CountryPackRegistry::normalize_postal_code(country, number).is_none();
     (written_as_phone && normalize_phone(number, Some(country)).is_ok()).then_some(KeyKind::Phone)
 }
@@ -220,6 +221,18 @@ mod tests {
         ] {
             let text = format!("java 😀 {key} senior");
             assert_eq!(read(&text), [(kind, key.to_owned())], "{key}");
+        }
+    }
+
+    /// The run ends at its last digit.
+    #[test]
+    fn a_short_phone_in_parentheses_is_a_key() {
+        for text in ["(+29012)", "(+29012) java"] {
+            assert_eq!(
+                read(text),
+                [(KeyKind::Phone, "(+29012".to_owned())],
+                "{text}"
+            );
         }
     }
 
