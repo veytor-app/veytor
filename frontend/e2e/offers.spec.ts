@@ -147,8 +147,25 @@ test("an offer needs the approver's decision on the revision they read", async (
 
     await test.step("a recruiter creates, edits and submits an offer", async () => {
       await openDrawer();
+      const create = new URL(
+        `v1/business-units/${unit}/applications/${application}/offers`,
+        app.monitor.apiBase,
+      ).toString();
+      await page.route(create, async (route) => {
+        if (route.request().method() !== "POST") return route.fallback();
+        // The offer is stored and its response never arrives.
+        expect((await route.fetch()).status()).toBe(201);
+        await route.abort("connectionreset");
+      });
+      app.monitor.expectFailedRequest(create);
       await page.getByTestId("offer-create").click();
+      // The read shows the stored offer in place of the form, and the failure stays beside it.
+      const createError = page.getByTestId("offer-create-error");
       await expect(status(page)).toHaveAttribute("data-status", "draft");
+      await expect(createError).toHaveText(app.t("offers.errors.outcomeUnknown"));
+      await expect(page.getByTestId("offer-create")).toHaveCount(0);
+      await page.screenshot({ path: testInfo.outputPath("create-answer-lost.png") });
+      await page.unroute(create);
       const members = new URL(`v1/business-units/${unit}/members`, app.monitor.apiBase).toString();
       let release = () => {};
       const held = new Promise<void>((resolve) => {
@@ -184,8 +201,10 @@ test("an offer needs the approver's decision on the revision they read", async (
       await page.getByTestId(`offer-approver-${manager.id}`).click();
       await expect(page.getByTestId("offer-preview")).toContainText(candidate);
       await captureLayouts(page, "editor");
+      await expect(createError).toBeVisible();
       await page.getByTestId("offer-editor-save").click();
       await expect(page.getByTestId("offer-editor")).toHaveCount(0);
+      await expect(createError).toHaveCount(0);
       const salary = new Intl.NumberFormat(app.locale, { style: "currency", currency: "BRL" }).format(12000.5);
       await expect(page.getByTestId("offer-term-base-salary")).toContainText(salary);
 

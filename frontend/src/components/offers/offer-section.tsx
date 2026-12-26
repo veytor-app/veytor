@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -55,10 +55,15 @@ function Offers({ unit, job, applicationId }: { unit: string; job: string; appli
     onSuccess: (offer) => setRead({ offer: offer.id, revision: offer.revision }),
     onSettled: () => refreshOffers(client),
   });
-  // Once that offer is no longer live, the failure is history.
-  const liveId = live?.id;
-  const { reset } = create;
-  useEffect(() => (liveId ? reset : undefined), [liveId, reset]);
+  // Once the offer read after the failure moves on (a new revision or status), the failure is history.
+  const offerState = live && `${live.id} ${live.revision} ${live.status}`;
+  const failedState = useRef<string>(undefined);
+  const { isError: createFailed, reset } = create;
+  useEffect(() => {
+    if (!createFailed) failedState.current = undefined;
+    else if (!failedState.current) failedState.current = offerState;
+    else if (offerState !== failedState.current) reset();
+  }, [createFailed, offerState, reset]);
   return (
     <section aria-labelledby="offer-section-heading" data-testid="offer-section" className="space-y-3">
       <h3 id="offer-section-heading" className="font-display text-sm font-semibold">
