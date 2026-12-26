@@ -8,9 +8,11 @@ use crate::jobs::JobLanguage;
 use crate::jobs::guardrail::{Finding, JobGuardrail};
 
 use super::identity_runs::{IdentityRun, identity_runs};
-use super::protected::{ProtectedTerm, protected_terms, without_protected_terms};
+use super::protected::{
+    ProtectedTerm, blank_protected_terms, protected_terms, without_protected_terms,
+};
 use super::skills::skill_key;
-use super::text::{canonical_text, number_runs, without};
+use super::text::{blank, canonical_text, number_runs, without};
 
 /// One identity key in the query: where it is, never what it says.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,39 +45,114 @@ pub struct ScreenedQuery {
 }
 
 /// Canonical, without any number run, a comma decimal included (spec §6.2), and without single
-/// words for sex or age (spec §7.2).
+/// words for sex or age (spec §7.2). Taking a word out can join two digits into a run, so both
+/// are taken out until nothing changes.
 fn reduced(text: &str) -> String {
-    let canonical = canonical_text(text);
-    let numberless = without(&canonical, &number_runs(&canonical, true));
-    without_protected_terms(&numberless).trim().to_owned()
+    until_stable(canonical_text(text), |text| {
+        without_protected_terms(&without(text, &number_runs(text, true)))
+            .trim()
+            .to_owned()
+    })
 }
 
-/// The guardrail's findings on one field, those both languages or readings report listed once.
+/// [`reduced`] with every removed character left as a space, so that a place in it is a place in
+/// the canonical text: the same words, at their UTF-16 offsets.
+fn blanked(canonical: &str) -> String {
+    until_stable(canonical.to_owned(), |text| {
+        blank_protected_terms(&blank(text, &number_runs(text, true)))
+    })
+}
+
+fn until_stable(mut text: String, step: impl Fn(&str) -> String) -> String {
+    loop {
+        let next = step(&text);
+        if next == text {
+            return text;
+        }
+        text = next;
+    }
+}
+
+/// The guardrail's findings on one field, those several languages or readings report listed once.
 ///
 /// [`canonical_text`] removes the white space controls vertical tab, form feed and next line,
 /// which joins the words around them, while the guardrail reads them as white space. A field
 /// that holds one is therefore read a second time with each of them replaced by a zero-width
 /// space, which the guardrail drops. Both are one UTF-16 unit, so offsets stay those of `text`.
+///
+/// The field is also read as it will be used ([`blanked`]): taking out a number or a word can
+/// leave a phrase that the submitted text does not hold. Those places are mapped back to `text`.
 fn check(text: &str, country: CountryCode, pointer: &str) -> Vec<Finding> {
+    let read = |reading: &str| {
+        [JobLanguage::EnUs, JobLanguage::PtBr]
+            .into_iter()
+            .flat_map(|language| {
+                JobGuardrail::check_text(reading, country, FieldKind::Text, language)
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut found = read(text);
     let joined = text.replace(['\u{B}', '\u{C}', '\u{85}'], "\u{200B}");
-    let mut readings = vec![text];
     if joined != text {
-        readings.push(&joined);
+        found.extend(read(&joined));
     }
-    let mut findings: Vec<Finding> = Vec::new();
-    for (reading, language) in readings
-        .into_iter()
-        .flat_map(|r| [(r, JobLanguage::EnUs), (r, JobLanguage::PtBr)])
-    {
-        for mut finding in JobGuardrail::check_text(reading, country, FieldKind::Text, language) {
-            if let Some(found) = finding.text.as_mut() {
-                found.excerpt = utf16_slice(text, found.start, found.end);
+    let used = blanked(&canonical_text(text));
+    if used != text {
+        let mut of_used = read(&used);
+        if !of_used.is_empty() {
+            let places = Places::of(text);
+            for place in of_used.iter_mut().filter_map(|f| f.text.as_mut()) {
+                (place.start, place.end) = places.submitted(place.start, place.end);
             }
-            finding.pointer = pointer.to_owned();
-            list_once(&mut findings, finding);
         }
+        found.extend(of_used);
+    }
+
+    let mut findings: Vec<Finding> = Vec::new();
+    for mut finding in found {
+        if let Some(place) = finding.text.as_mut() {
+            place.excerpt = utf16_slice(text, place.start, place.end);
+        }
+        finding.pointer = pointer.to_owned();
+        list_once(&mut findings, finding);
     }
     findings
+}
+
+/// For each character boundary of a submitted text, its UTF-16 offset there and in the canonical
+/// form of what stands before it.
+struct Places(Vec<(usize, usize)>);
+
+impl Places {
+    fn of(text: &str) -> Self {
+        let units = |text: &str| text.encode_utf16().count();
+        Self(
+            text.char_indices()
+                .map(|(at, _)| at)
+                .chain([text.len()])
+                .map(|at| (units(&text[..at]), units(&canonical_text(&text[..at]))))
+                .collect(),
+        )
+    }
+
+    /// The span of the submitted text that gives the canonical span from `start` to `end`. It
+    /// ends after the characters that do not show and follow the last word, as the guardrail's
+    /// own spans do.
+    fn submitted(&self, start: usize, end: usize) -> (usize, usize) {
+        let last_at_most = |canonical: usize| {
+            self.0
+                .iter()
+                .rev()
+                .find(|(_, at)| *at <= canonical)
+                .map_or(0, |(submitted, _)| *submitted)
+        };
+        let reached = self
+            .0
+            .iter()
+            .find(|(_, at)| *at >= end)
+            .map_or(end, |(_, at)| *at);
+        (last_at_most(start), last_at_most(reached))
+    }
 }
 
 /// Adds `finding` unless its rule already holds a place that overlaps and is as long; the
@@ -351,6 +428,131 @@ mod tests {
             rules.sort_unstable();
             rules.dedup();
             assert_eq!(rules.len(), found, "{c:?}: {findings:?}");
+        }
+    }
+
+    /// What the reduction takes out stands between the words of a blocked phrase.
+    #[test]
+    fn a_phrase_that_is_blocked_once_reduced_is_refused_at_its_place() {
+        for (submitted, excerpt, start) in [
+            ("christians only", "christians only", 0),
+            ("christians 12 only", "christians 12 only", 0),
+            ("christians young only", "christians young only", 0),
+            ("\u{1F600} christians 12 only", "christians 12 only", 3),
+            (
+                "dev, chris\u{200B}tians 1\u{200B}2 on\u{AD}ly",
+                "chris\u{200B}tians 1\u{200B}2 on\u{AD}ly",
+                5,
+            ),
+            ("christians 1 male 2 only", "christians 1 male 2 only", 0),
+        ] {
+            for (text, chips, pointer) in [
+                (submitted, &[][..], "/semantic_text"),
+                ("developer", &[submitted][..], "/filter/skills/0/name"),
+            ] {
+                let Err(Refusal::Blocked(findings)) = screen(text, chips, br()) else {
+                    panic!("accepted: {submitted:?} at {pointer}");
+                };
+                let mut rules: Vec<_> = findings.iter().map(|f| f.rule_id).collect();
+                for finding in findings {
+                    assert_eq!(finding.pointer, pointer);
+                    let found = finding.text.expect("a place");
+                    assert_eq!(
+                        (found.start, found.end, found.excerpt.as_str()),
+                        (start, start + excerpt.encode_utf16().count(), excerpt),
+                        "{submitted:?}"
+                    );
+                }
+                let count = rules.len();
+                rules.sort_unstable();
+                rules.dedup();
+                assert_eq!(
+                    rules.len(),
+                    count,
+                    "{submitted:?}: one rule at one place once"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_plain_word_query_that_is_blocked_once_reduced_is_refused() {
+        let Err(Refusal::Blocked(findings)) = screen_plain_words("christians 12 only", br()) else {
+            panic!("accepted");
+        };
+        assert!(findings.iter().all(|f| f.pointer == "/query"));
+    }
+
+    #[test]
+    fn the_apprentice_program_keeps_its_words_in_every_form() {
+        for text in [
+            "jovem aprendiz",
+            "Jovens Aprendizes",
+            "jovem aprendiza",
+            "jovens aprendizas",
+        ] {
+            let query = accepted(text, &[]);
+            assert_eq!(query.embed_text.as_deref(), Some(text), "{text}");
+            assert!(query.protected.is_empty(), "{text}");
+        }
+        assert_eq!(accepted("jovens", &[]).protected.len(), 1);
+    }
+
+    fn reducible_text() -> impl Strategy<Value = String> {
+        prop::collection::vec(
+            prop::sample::select(vec![
+                "christians",
+                "only",
+                "somente",
+                "homens",
+                "male",
+                "young",
+                "jovem",
+                "1",
+                "2",
+                "12",
+                "30",
+                "under",
+                "women's",
+                "health",
+                "cristãos",
+                "apenas",
+                " ",
+                " ",
+                " ",
+                ",",
+                ".",
+                "\u{B}",
+                "\u{85}",
+                "\u{200B}",
+                "\u{1F600}",
+            ]),
+            0..12,
+        )
+        .prop_map(|pieces| pieces.concat())
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            cases: 2048,
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn nothing_that_is_blocked_is_accepted_for_use(
+            text in reducible_text(),
+            chip in reducible_text(),
+        ) {
+            if let Ok(query) = screen(&text, &[&chip], br()) {
+                for used in [query.embed_text.unwrap_or_default(), reduced(&chip)] {
+                    let blocked = [JobLanguage::EnUs, JobLanguage::PtBr]
+                        .into_iter()
+                        .flat_map(|l| JobGuardrail::check_text(&used, br(), FieldKind::Text, l))
+                        .find(|f| f.severity == Severity::Block);
+                    prop_assert!(blocked.is_none(), "{text:?} {chip:?} {used:?}");
+                }
+            }
         }
     }
 

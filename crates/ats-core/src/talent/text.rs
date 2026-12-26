@@ -98,6 +98,20 @@ pub(super) fn without(text: &str, ranges: &[Range<usize>]) -> String {
     out
 }
 
+/// `text` with every range replaced by as many spaces as it has UTF-16 units, so that what
+/// follows keeps its offsets. The ranges are in order and do not overlap.
+pub(super) fn blank(text: &str, ranges: &[Range<usize>]) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut kept_to = 0;
+    for range in ranges {
+        out.push_str(&text[kept_to..range.start]);
+        out.extend(text[range.clone()].encode_utf16().map(|_| ' '));
+        kept_to = range.end;
+    }
+    out.push_str(&text[kept_to..]);
+    out
+}
+
 /// A canonical text with every number run removed, rule (b) of the sanitized profile.
 pub(super) fn without_numbers(text: &str) -> String {
     without(text, &number_runs(text, false))

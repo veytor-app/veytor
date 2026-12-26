@@ -106,6 +106,15 @@ pub fn without_protected_terms(text: &str) -> String {
     }
 }
 
+/// `text` with those words left as spaces, its offsets kept.
+pub(super) fn blank_protected_terms(text: &str) -> String {
+    let ranges: Vec<Range<usize>> = protected_terms(text)
+        .into_iter()
+        .map(|term| term.bytes)
+        .collect();
+    super::text::blank(text, &ranges)
+}
+
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;

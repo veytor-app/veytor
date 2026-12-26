@@ -220,8 +220,40 @@ fn offset(units: usize) -> u32 {
     u32::try_from(units).unwrap_or(u32::MAX)
 }
 
-/// The phrases in `text`, in text order, each place once.
+/// The phrases in `text`, in text order, each place once. The matcher drops a character that does
+/// not show, so that it does not split a word; written in place of a space, it joins two. The
+/// text is therefore read a second time with each such character as a separator.
 fn injections(text: &str) -> Vec<Match> {
+    let mut matches = phrases_in(text);
+    let spaced: String = text.chars().map(as_separator).collect();
+    if spaced != text {
+        matches.extend(phrases_in(&spaced));
+        matches.sort_unstable_by_key(|((start, end), _)| (*start, std::cmp::Reverse(*end)));
+        let mut listed_to = 0;
+        matches.retain(|((start, end), _)| {
+            let new = *start >= listed_to;
+            if new {
+                listed_to = *end;
+            }
+            new
+        });
+    }
+    matches
+}
+
+/// A character the matcher drops as one that separates words, as long in bytes and in UTF-16
+/// units, so that the places in the text stay.
+fn as_separator(c: char) -> char {
+    match (matcher::is_dropped(c), c.len_utf8()) {
+        (false, _) => c,
+        (true, 1) => ' ',
+        (true, 2) => '\u{A0}',
+        (true, 3) => '\u{2003}',
+        (true, _) => '\u{1F600}',
+    }
+}
+
+fn phrases_in(text: &str) -> Vec<Match> {
     let words = matcher::words(text);
     let mut matches = Vec::new();
     let mut past = 0;

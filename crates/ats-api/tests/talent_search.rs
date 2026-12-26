@@ -401,6 +401,39 @@ async fn a_hidden_character_does_not_pass_a_blocked_phrase_to_a_provider() {
     assert_eq!(fake.embed_requests().len(), 1);
 }
 
+/// Spec §7.2: the text is also checked as it will be used, without numbers and words for sex or
+/// age.
+#[tokio::test]
+async fn a_phrase_that_is_blocked_once_reduced_reaches_no_provider() {
+    let (app, acme) = pool_of(1).await;
+    let fake = Arc::new(FakeProvider::new());
+    let router = router_with_embeddings(&app, fake.clone());
+    let refused = |text: &str, chip: bool| {
+        if chip {
+            json!({ "semantic_text": "rust", "filter": { "skills": [{ "name": text }] } })
+        } else {
+            json!({ "semantic_text": text, "filter": {} })
+        }
+    };
+
+    for chip in [false, true] {
+        let plain = search_on(&router, &acme, refused("christians only", chip)).await;
+        assert_eq!(plain.status, 422, "{}", plain.text);
+        for text in ["christians 12 only", "christians young only"] {
+            let response = search_on(&router, &acme, refused(text, chip)).await;
+            assert_eq!(response.status, 422, "{}", response.text);
+            assert_eq!(error_codes(&response), ["talent_search.query_blocked"]);
+            assert_eq!(
+                response.json()["errors"][0]["rule_id"],
+                plain.json()["errors"][0]["rule_id"],
+                "{text}"
+            );
+        }
+    }
+
+    assert!(fake.embed_requests().is_empty());
+}
+
 #[tokio::test]
 async fn the_sixty_first_search_of_a_minute_is_rate_limited() {
     let (app, acme) = pool_of(0).await;
