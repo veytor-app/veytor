@@ -75,9 +75,15 @@ export function pollPending(client: QueryClient, queryKey: QueryKey) {
  * Reads what a mounted resume shows again, as background reads. The photo's image is left out: its
  * URL is an audited `POST`.
  */
-export function rereadResume(client: QueryClient, unit: string, candidate: string) {
+export function rereadResume(
+  client: QueryClient,
+  unit: string,
+  candidate: string,
+  /** A wider key that holds the document list, when the caller reads it too: the list is read once. */
+  documents: QueryKey = candidateDocumentsQueryOptions(unit, candidate).queryKey,
+) {
   const resume = resumeKey(unit, candidate);
-  const keys = [[...resume, "list"], [...resume, "parse"], candidateDocumentsQueryOptions(unit, candidate).queryKey];
+  const keys = [[...resume, "list"], [...resume, "parse"], documents];
   return Promise.all(keys.map((key) => refreshActive(client, key)));
 }
 
