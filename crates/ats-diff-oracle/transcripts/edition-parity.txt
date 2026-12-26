@@ -5247,6 +5247,187 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <       },
 <       {
 <         "annotations": {
+<           "readOnlyHint": true
+<         },
+<         "description": "Search the candidates of a business unit who agreed to be in its talent pool. Give a text, a filter, or both. Each candidate returned is recorded in the audit trail.",
+<         "inputSchema": {
+<           "$schema": "https://json-schema.org/draft/2020-12/schema",
+<           "additionalProperties": false,
+<           "description": "The arguments of `ats_search_talent_pool`, without `business_unit_id`.",
+<           "properties": {
+<             "business_unit_id": {
+<               "description": "The business unit to search.",
+<               "format": "uuid",
+<               "type": "string"
+<             },
+<             "cursor": {
+<               "description": "The `next_cursor` of the previous page.",
+<               "type": [
+<                 "string",
+<                 "null"
+<               ]
+<             },
+<             "filter": {
+<               "additionalProperties": false,
+<               "properties": {
+<                 "compensation": {
+<                   "oneOf": [
+<                     {
+<                       "type": "null"
+<                     },
+<                     {
+<                       "additionalProperties": false,
+<                       "properties": {
+<                         "currency": {
+<                           "type": "string"
+<                         },
+<                         "max_cents": {
+<                           "description": "Minor units of `currency`.",
+<                           "format": "int64",
+<                           "maximum": 100000000000,
+<                           "minimum": 0,
+<                           "type": "integer"
+<                         },
+<                         "period": {
+<                           "description": "The period a salary is stated for.",
+<                           "enum": [
+<                             "year",
+<                             "month",
+<                             "week",
+<                             "day",
+<                             "hour"
+<                           ],
+<                           "type": "string"
+<                         }
+<                       },
+<                       "required": [
+<                         "max_cents",
+<                         "currency",
+<                         "period"
+<                       ],
+<                       "type": "object"
+<                     }
+<                   ]
+<                 },
+<                 "contract_types": {
+<                   "items": {
+<                     "type": "string"
+<                   },
+<                   "maxItems": 10,
+<                   "type": "array"
+<                 },
+<                 "experience": {
+<                   "oneOf": [
+<                     {
+<                       "type": "null"
+<                     },
+<                     {
+<                       "additionalProperties": false,
+<                       "properties": {
+<                         "max_years": {
+<                           "format": "int32",
+<                           "maximum": 50,
+<                           "minimum": 0,
+<                           "type": [
+<                             "integer",
+<                             "null"
+<                           ]
+<                         },
+<                         "min_years": {
+<                           "format": "int32",
+<                           "maximum": 50,
+<                           "minimum": 0,
+<                           "type": [
+<                             "integer",
+<                             "null"
+<                           ]
+<                         }
+<                       },
+<                       "type": "object"
+<                     }
+<                   ]
+<                 },
+<                 "location": {
+<                   "oneOf": [
+<                     {
+<                       "type": "null"
+<                     },
+<                     {
+<                       "additionalProperties": false,
+<                       "properties": {
+<                         "country_code": {
+<                           "type": "string"
+<                         },
+<                         "postal_code": {
+<                           "type": [
+<                             "string",
+<                             "null"
+<                           ]
+<                         },
+<                         "radius": {
+<                           "description": "In the unit's distance unit. Only with a postal code.",
+<                           "format": "int32",
+<                           "maximum": 500,
+<                           "minimum": 1,
+<                           "type": [
+<                             "integer",
+<                             "null"
+<                           ]
+<                         }
+<                       },
+<                       "required": [
+<                         "country_code"
+<                       ],
+<                       "type": "object"
+<                     }
+<                   ]
+<                 },
+<                 "skills": {
+<                   "items": {
+<                     "additionalProperties": false,
+<                     "properties": {
+<                       "name": {
+<                         "maxLength": 120,
+<                         "minLength": 1,
+<                         "type": "string"
+<                       }
+<                     },
+<                     "required": [
+<                       "name"
+<                     ],
+<                     "type": "object"
+<                   },
+<                   "maxItems": 10,
+<                   "type": "array"
+<                 }
+<               },
+<               "type": "object"
+<             },
+<             "limit": {
+<               "description": "1 to 50. Default 25.",
+<               "format": "int32",
+<               "maximum": 50,
+<               "minimum": 1,
+<               "type": [
+<                 "integer",
+<                 "null"
+<               ]
+<             },
+<             "semantic_text": {
+<               "description": "What to look for, in words: at most 500 characters.",
+<               "maxLength": 500,
+<               "type": "string"
+<             }
+<           },
+<           "required": [
+<             "business_unit_id"
+<           ],
+<           "type": "object"
+<         },
+<         "name": "ats_search_talent_pool"
+<       },
+<       {
+<         "annotations": {
 <           "destructiveHint": false,
 <           "idempotentHint": false,
 <           "readOnlyHint": false

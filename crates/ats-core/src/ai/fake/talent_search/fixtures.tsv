@@ -1,0 +1,13 @@
+# query_sha256	locale	used_by	json
+# query: Brazilian backend engineers
+7be6af8476f92abcdb4c04d393e75c62041cf560ea5b5e066487a3471c5df507	en-US	talent-pool-search.spec.ts	{"semantic_text":"backend engineers","filter":{"location":{"country_code":"BR","source_text":"Brazilian"}},"unparsed":[]}
+# query: engenheiros de backend brasileiros
+0e583816558b726802f5176a0e7b16dc5249cea215c6806609160b0485e3e677	pt-BR	talent-pool-search.spec.ts	{"semantic_text":"engenheiros de backend","filter":{"location":{"country_code":"BR","source_text":"brasileiros"}},"unparsed":[]}
+# query: backend engineers within 30 km of 01310-100
+ab3bc047e513e3c2096f18b849b5243bd4b8dc6a403cb07f8899ec09e03a77a6	en-US	talent-pool-search.spec.ts	{"semantic_text":"backend engineers","filter":{"location":{"country_code":"BR","postal_code":{"ref":"n2","times":1},"radius":{"ref":"n1","times":1}}},"unparsed":[]}
+# query: rust developers with at most 5 years of experience
+f5b4212da81fe792073d53d76ac075ddb451cf7beb3046849a4de6656649c8f3	en-US	talent-pool-search.spec.ts	{"semantic_text":"rust developers","filter":{"skills":[{"name":"Rust"}],"experience":{"max_years":5}},"unparsed":[]}
+# query: senior rust engineers with at least 10 years
+0051742c360532a57b13e845b6095bdb4b3a4af9d3de2218a3c50e5eebdc2890	en-US	talent-pool-search.spec.ts	{"semantic_text":"senior engineers","filter":{"skills":[{"name":"Rust"}],"experience":{"min_years":{"ref":"n1","times":1}}},"unparsed":[]}
+# query: pessoas engenheiras de rust com pelo menos 10 anos
+323e9a1ac306d8bfa0b4d1e9f567873ffbabc1cb4ad5504f9d084e9275c3115b	pt-BR	talent-pool-search.spec.ts	{"semantic_text":"pessoas engenheiras","filter":{"skills":[{"name":"Rust"}],"experience":{"min_years":{"ref":"n1","times":1}}},"unparsed":[]}

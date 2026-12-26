@@ -2058,7 +2058,13 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Talent pool contract preview. User session only. Requires candidates.pii.read. */
+        /**
+         * Searches the talent pool of one business unit with a query in plain words.
+         * @description Needs a user session and `candidates.pii.read` in the unit. The unit's LLM provider translates
+         *     the words into the filter of the structured search; it receives no candidate data and no run
+         *     of two or more digits. The server validates the answer, then runs the structured search, so
+         *     every candidate returned gets an AI audit entry. At most 20 searches per user per minute.
+         */
         post: operations["searchTalentPoolInPlainWords"];
         delete?: never;
         options?: never;
@@ -9130,7 +9136,8 @@ export interface components {
             excerpt?: string;
             /**
              * @description Absent for the findings that follow no single law, such as
-             *     `talent_search.experience_cap`.
+             *     `talent_search.experience_cap` and `talent_search.protected_term`, a single word for sex
+             *     or age that the search did not rank by.
              */
             legal_reference?: string;
             /** @description Such as `/semantic_text` or `/filter/skills/0/name`. */
@@ -12303,7 +12310,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Validation Failed. Codes: `candidate.identity_required` (no email, phone, tax ID, or LinkedIn profile URL), `full_name.invalid_length`, `full_name.control_characters`, `email.invalid`, `phone.invalid_format`, `phone.country_required`, `phone_country_code.unknown`, `linkedin_url.invalid`, `tax_id.unsupported_kind`, `tax_id.invalid_format`, `tax_id.invalid_checksum`, `tax_id.invalid_value`, `country_code.unknown`, `locale.unsupported`; or a field is missing, unknown, or of the wrong type. */
+            /** @description Validation Failed. Codes: `candidate.identity_required` (no email, phone, tax ID, or LinkedIn profile URL), `full_name.invalid_length`, `full_name.control_characters`, `email.invalid`, `phone.invalid_format`, `phone.country_required`, `phone_country_code.unknown`, `linkedin_url.invalid`, `tax_id.unsupported_kind`, `tax_id.invalid_format`, `tax_id.invalid_checksum`, `tax_id.invalid_value`, `country_code.unknown`, `locale.unsupported`, `job_preferences.pay_invalid`, `job_preferences.contract_type_not_in_pack`; or a field is missing, unknown, or of the wrong type. `updateCandidate` also answers `job_preferences.contract_types_too_many`. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -19383,7 +19390,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Forbidden. */
+            /** @description Forbidden: an API key, or no `candidates.pii.read` in the unit. */
             403: {
                 headers: {
                     [name: string]: unknown;
