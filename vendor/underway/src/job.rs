@@ -952,6 +952,7 @@ where
     steps: Arc<Vec<StepConfig<S>>>,
     state: S,
     current_index: Arc<AtomicUsize>,
+    priority: i32,
     _marker: PhantomData<I>,
 }
 
@@ -1141,6 +1142,14 @@ where
             .queue
             .enqueue_unless_unstarted_multi(executor, self, &job_inputs)
             .await?)
+    }
+
+    /// The same job, whose enqueued tasks carry `priority`. The queue takes a higher
+    /// priority first; the default is `0`.
+    #[must_use]
+    pub fn with_priority(mut self, priority: i32) -> Self {
+        self.priority = priority;
+        self
     }
 
     /// Enqueue the job after the given delay using a connection from the
@@ -1679,6 +1688,10 @@ where
     type Input = JobState;
     type Output = ();
 
+    fn priority(&self) -> i32 {
+        self.priority
+    }
+
     #[instrument(
         skip_all,
         fields(
@@ -1787,6 +1800,7 @@ where
             state: self.state.clone(),
             steps: self.steps.clone(),
             current_index: self.current_index.clone(),
+            priority: self.priority,
             _marker: PhantomData,
         }
     }
@@ -2329,6 +2343,7 @@ where
             steps: Arc::new(self.steps),
             state,
             current_index: Arc::new(AtomicUsize::new(0)),
+            priority: 0,
             _marker: PhantomData,
         })
     }
@@ -2421,6 +2436,7 @@ where
             steps: Arc::new(self.steps),
             state,
             current_index: Arc::new(AtomicUsize::new(0)),
+            priority: 0,
             _marker: PhantomData,
         }
     }

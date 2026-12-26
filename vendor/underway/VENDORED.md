@@ -25,6 +25,8 @@ Two return type annotations make the borrow from `&self` explicit and resolve Ru
 
 These annotations preserve the existing lifetime inference. The crate is excluded from the workspace, so `cargo fmt --all` and `cargo clippy --workspace` do not check it as a workspace member.
 
+`src/job.rs` adds `Job::with_priority`, and `Job`'s `Task` implementation returns that priority (default `0`, as before). The webhook dispatch queue enqueues its delayed tasks behind the others with it.
+
 `src/worker.rs` exposes `current_task_id()` through a Tokio task-local scoped to the execution future. The scheduler reuses its serialized job ID across firings. Privacy sweeps need the queue row ID to persist one cutoff per firing across retries without changing payloads.
 
 `src/worker.rs` also holds the heartbeat of `Worker::process_next_task` in a guard that aborts it on drop. Upstream aborts it only on the straight path, so after a database error, a panic in the handler, or a drop of the processing future the heartbeat went on, and the task was not dequeued again while the process lived. `crates/ats-workers/tests/abandoned_tasks.rs` covers it. Keep this change until an upstream release stops the heartbeat on every exit.

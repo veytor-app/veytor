@@ -15,19 +15,21 @@ use ats_core::ids::{ApiKeyId, BusinessUnitId, JobId, OrganizationId};
 use ats_core::jobs::workflow;
 use ats_core::repo::candidates::CreatedBy;
 use ats_core::testing;
-use ats_core::webhooks::DispatchInput;
 use ats_core::webhooks::dispatch::{self, ATTEMPT_BUDGET, CLAIM, Dispatcher};
 use ats_core::webhooks::places::{PER_ENDPOINT, PER_ORGANIZATION, Places};
 use ats_core::webhooks::settings::WebhookSettings;
 use ats_core::webhooks::transport::{
     Admission, Attempt, Outcome, RecordingWebhookTransport, SendError, WebhookTransport,
 };
-use ats_workers::webhooks::DispatchQueue;
+use ats_core::webhooks::{DISPATCH_QUEUE, DispatchInput};
+use ats_workers::webhooks::{DispatchQueue, WebhookWorkerSettings};
+use ats_workers::{WorkerSettings, Workers};
 use axum::Router;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use tokio::sync::mpsc;
+use tokio::sync::{Semaphore, mpsc};
 use tokio::task::JoinSet;
+use underway::{Job, To};
 use uuid::Uuid;
 
 use common::{AuthApp, ORIGIN, TestResponse, call};
@@ -1051,10 +1053,12 @@ async fn the_delivery_log_pages_newest_first_and_keeps_its_status_filter() {
     );
 }
 
-/// Never answers a URL that names `hang`, panics on one that names `panic`, and answers `200` to
+/// Holds a URL that names `hang` until released, panics on one that names `panic`, and answers `200` to
 /// any other.
 struct StuckTransport {
     hanging: mpsc::UnboundedSender<()>,
+    /// Opened, it lets every hanging attempt, and each later one, answer.
+    release: Arc<Semaphore>,
 }
 
 impl WebhookTransport for StuckTransport {
@@ -1069,7 +1073,8 @@ impl WebhookTransport for StuckTransport {
             assert!(!url.contains("panic"), "the transport panics");
             if url.contains("hang") {
                 self.hanging.send(()).unwrap();
-                std::future::pending::<()>().await;
+                // A closed semaphore lets every waiter through.
+                let _ = self.release.acquire().await;
             }
             Outcome::Response {
                 status: 200,
@@ -1090,7 +1095,10 @@ impl Stuck {
     async fn new(world: &World) -> Self {
         let (sender, hanging) = mpsc::unbounded_channel();
         let mut dispatcher = world.dispatcher().await;
-        dispatcher.transport = Arc::new(StuckTransport { hanging: sender });
+        dispatcher.transport = Arc::new(StuckTransport {
+            hanging: sender,
+            release: Arc::new(Semaphore::new(0)),
+        });
         Self {
             dispatcher,
             hanging,
@@ -1145,6 +1153,13 @@ impl World {
         let delivery = self.delivery(endpoint, id).await;
         assert_eq!(delivery["status"], "pending", "{delivery}");
         assert_eq!(delivery["attempts"], 0, "{delivery}");
+        let due: jiff::Timestamp = delivery["next_attempt_at"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        let now = Clock::now(self.app.clock.as_ref());
+        assert!(due > now && due <= now + dispatch::PUT_BACK, "{delivery}");
         assert_eq!(self.queued().await, queued_before + 1);
         let delayed: bool = sqlx::query_scalar(
             "SELECT delay = interval '5 seconds' FROM underway.task
@@ -1176,6 +1191,7 @@ async fn a_hanging_endpoint_holds_a_bounded_number_of_places() {
 
     // The places come back when the attempts are cancelled, and the delivery is then sent.
     stuck.attempts.shutdown().await;
+    world.app.clock.advance(dispatch::PUT_BACK);
     let attempt = stuck.dispatcher.attempt(world.input(&waiting));
     tokio::select! {
         result = attempt => panic!("the attempt ended: {result:?}"),
@@ -1233,4 +1249,144 @@ async fn a_place_comes_back_after_an_error_and_after_a_panic() {
         result = attempt => panic!("the attempt ended: {result:?}"),
         Some(()) = stuck.hanging.recv() => {}
     }
+}
+
+impl World {
+    /// The queued dispatch tasks of one delivery.
+    async fn tasks_of(&self, delivery: &str) -> i64 {
+        sqlx::query_scalar(
+            "SELECT count(*) FROM underway.task
+             WHERE task_queue_name = 'webhooks.dispatch' AND strpos(input::text, $1) > 0",
+        )
+        .bind(delivery)
+        .fetch_one(&self.app.pool)
+        .await
+        .unwrap()
+    }
+}
+
+#[tokio::test]
+async fn a_worker_takes_a_new_delivery_before_an_older_put_back_one() {
+    let world = World::new().await;
+    let mut stuck = Stuck::new(&world).await;
+    let endpoint = stuck
+        .hang(&world, "https://hang.example.com/a", PER_ENDPOINT)
+        .await;
+    let waiting = world.another_test(&endpoint).await;
+    stuck.attempt(&world, &waiting).await;
+    // Only the put-back task stays. It is made due, and stays the oldest.
+    for sql in [
+        "DELETE FROM underway.task WHERE delay = interval '0'",
+        "UPDATE underway.task SET created_at = created_at - interval '1 minute'",
+    ] {
+        sqlx::query(sql).execute(&world.app.pool).await.unwrap();
+    }
+    let other = world.other_organization().await;
+    let (_, sent) = other.test_delivery().await;
+
+    let (taken, mut inputs) = mpsc::unbounded_channel();
+    let job = Job::builder()
+        .step(move |_, input: DispatchInput| {
+            let taken = taken.clone();
+            async move {
+                taken.send(input.delivery_id).unwrap();
+                To::done()
+            }
+        })
+        .name(DISPATCH_QUEUE)
+        .pool(world.app.pool.clone())
+        .build()
+        .await
+        .unwrap();
+    let worker = job.worker();
+    for expected in [&sent, &waiting] {
+        worker.process_next_task().await.unwrap().expect("a task");
+        assert_eq!(inputs.recv().await.unwrap().to_string(), *expected);
+    }
+}
+
+#[tokio::test]
+async fn the_running_worker_sends_a_put_back_delivery_once_it_is_due() {
+    let world = World::new().await;
+    let (hanging, mut hung) = mpsc::unbounded_channel();
+    let release = Arc::new(Semaphore::new(0));
+    let workers = Workers::start_with(
+        world.app.pool.clone(),
+        WorkerSettings {
+            clock: world.app.clock.clone(),
+            webhooks: Some(WebhookWorkerSettings {
+                keys: Some(common::test_secret_keys()),
+                settings: Arc::new(WebhookSettings::default()),
+                lock_timeout: LOCK,
+                transport: Arc::new(StuckTransport {
+                    hanging,
+                    release: release.clone(),
+                }),
+            }),
+            ..WorkerSettings::new(testing::digest_keys())
+        },
+    )
+    .await
+    .unwrap();
+    let endpoint = world.endpoint("https://hang.example.com/a").await;
+    for _ in 0..PER_ENDPOINT {
+        world.another_test(&endpoint).await;
+        hung.recv().await.unwrap();
+    }
+    let waiting = world.another_test(&endpoint).await;
+    tokio::time::timeout(Duration::from_secs(30), async {
+        // Its second task is the put-back one.
+        while world.tasks_of(&waiting).await < 2 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the delivery is put back");
+    world.app.clock.advance(dispatch::PUT_BACK * 2);
+    release.close();
+
+    // The task is due after 5 seconds. A worker that looks only every minute is too late.
+    tokio::time::timeout(Duration::from_secs(30), hung.recv())
+        .await
+        .expect("the put-back delivery is sent");
+    workers.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn recovery_leaves_a_put_back_delivery_until_its_task_is_lost() {
+    let world = World::new().await;
+    let mut stuck = Stuck::new(&world).await;
+    let endpoint = world.endpoint("https://hang.example.com/a").await;
+    let waiting = world.another_test(&endpoint).await;
+    // Overdue by more than 15 minutes, and then put back.
+    world.app.clock.advance(Duration::from_secs(16 * 60));
+    for _ in 0..PER_ENDPOINT {
+        let delivery = world.another_test(&endpoint).await;
+        let (dispatcher, input) = (stuck.dispatcher.clone(), world.input(&delivery));
+        stuck
+            .attempts
+            .spawn(async move { dispatcher.attempt(input).await.unwrap() });
+        stuck.hanging.recv().await.unwrap();
+    }
+    stuck.attempt(&world, &waiting).await;
+    let queued = world.tasks_of(&waiting).await;
+
+    let recover = || {
+        dispatch::recover(
+            &world.app.pool,
+            world.app.clock.as_ref(),
+            stuck.dispatcher.queue.as_ref(),
+            LOCK,
+        )
+    };
+    recover().await.unwrap();
+    assert_eq!(world.tasks_of(&waiting).await, queued);
+
+    // Nothing ran its task for 15 minutes after its new time: it is lost.
+    world
+        .app
+        .clock
+        .advance(dispatch::PUT_BACK + Duration::from_secs(15 * 60 + 1));
+    recover().await.unwrap();
+    assert_eq!(world.tasks_of(&waiting).await, queued + 1);
 }

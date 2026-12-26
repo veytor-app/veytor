@@ -312,12 +312,14 @@ impl Dispatcher {
             return Ok(None);
         }
         let endpoint_id = WebhookEndpointId::from_uuid(delivery.endpoint_id);
-        // Before the claim: a delivery with no place is as it was, and only its task is new.
+        // Before the claim: a delivery with no place only gets a new task and its time, so that
+        // recovery does not take it for lost.
         let Some(place) = self.places.take(scope.organization_id(), endpoint_id) else {
             let input = DispatchInput {
                 organization_id: scope.organization_id().as_uuid(),
                 delivery_id: id.as_uuid(),
             };
+            repository::postpone(&mut tx, id, after(now, PUT_BACK)).await?;
             self.queue.enqueue(tx.conn(), &input, PUT_BACK).await?;
             tx.commit().await?;
             return Ok(None);
