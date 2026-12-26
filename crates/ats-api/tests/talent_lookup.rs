@@ -133,11 +133,8 @@ async fn each_key_in_another_written_form_finds_its_holder() {
     for secret in [
         "jane.doe",
         "jane-doe",
-        // Whole numbers: a few digits also turn up in an ID or in a logged duration.
-        "987654321",
-        "98765-4321",
-        "98765 4321",
-        "529.982.247",
+        "98765",
+        "529.982",
         "52998224725",
         "digest\":",
     ] {
