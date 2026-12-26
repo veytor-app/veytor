@@ -130,6 +130,27 @@ test("an admin receives signed webhook events and reads the delivery log", async
       await refreshUntil(() => expect(deliveries.first()).toHaveAttribute("data-status", "succeeded"));
     });
 
+    await test.step("the log that the test event opened stays open over a rotation, and its button says so", async () => {
+      const toggle = endpoint.getByTestId("webhook-log-toggle");
+      const refresh = endpoint.getByTestId("webhook-log-refresh");
+      await endpoint.getByTestId("webhook-rotate").click();
+      await page.getByTestId("webhook-rotate-dialog-confirm").click();
+      await page.getByTestId("webhook-secret-done").click();
+      await expect(page.getByTestId("webhook-secret-value")).toHaveCount(0);
+      await expect(refresh).toBeVisible();
+      await expect(toggle).toHaveAttribute("aria-expanded", "true");
+      await expect(toggle).toHaveAttribute("data-variant", "secondary");
+      await endpoint.screenshot({ path: test.info().outputPath("webhook-log-open.png"), animations: "disabled" });
+      await toggle.click();
+      await expect(refresh).toHaveCount(0);
+      await expect(toggle).toHaveAttribute("aria-expanded", "false");
+      await expect(toggle).toHaveAttribute("data-variant", "outline");
+      await page.mouse.move(0, 0);
+      await endpoint.screenshot({ path: test.info().outputPath("webhook-log-closed.png"), animations: "disabled" });
+      await toggle.click();
+      await expect(refresh).toBeVisible();
+    });
+
     await test.step("starting one row action clears the error of the other", async () => {
       const rowError = endpoint.getByTestId("webhook-action-error");
       const toggle = endpoint.getByTestId("webhook-enabled");
