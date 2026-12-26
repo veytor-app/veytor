@@ -771,3 +771,49 @@ async fn a_page_beside_a_bulk_move_does_not_deadlock() {
     assert_eq!(response.status, 200, "{}", response.text);
     assert_eq!(response.json()["total"], 2);
 }
+
+#[tokio::test]
+async fn a_word_for_sex_or_age_does_not_search() {
+    let (app, acme) = pool_of(1).await;
+
+    let ignored = search(
+        &app,
+        &acme,
+        &acme.owner_token,
+        json!({ "semantic_text": "engineer male", "filter": {} }),
+    )
+    .await;
+
+    assert_eq!(ignored.status, 200, "{}", ignored.text);
+    let finding = ignored.json()["findings"][0].clone();
+    assert_eq!(finding["code"], "talent_search.protected_term");
+    assert_eq!(finding["category"], "sex_or_gender");
+    assert_eq!(finding["pointer"], "/semantic_text");
+    assert_eq!(finding["excerpt"], "male");
+
+    let alone = search(
+        &app,
+        &acme,
+        &acme.owner_token,
+        json!({ "semantic_text": "mulheres, 2019", "filter": {} }),
+    )
+    .await;
+
+    assert_eq!(alone.status, 422, "{}", alone.text);
+    assert_eq!(
+        alone.json()["errors"][0]["code"],
+        "talent_search.query_blocked"
+    );
+
+    // A chip stays a filter: the words leave the ranked text only.
+    let chip = search(
+        &app,
+        &acme,
+        &acme.owner_token,
+        json!({ "semantic_text": "", "filter": { "skills": [{ "name": "female" }] } }),
+    )
+    .await;
+
+    assert_eq!(chip.status, 200, "{}", chip.text);
+    assert_eq!(chip.json()["total"], 0);
+}

@@ -17,6 +17,9 @@
 //!
 //! Adding a pack is adding a directory and one line in [`PACKS`].
 
+/// The words for sex or age that a talent search does not rank by, in every country.
+pub(crate) const PROTECTED_SEARCH_TERMS: &str = include_str!("generic/protected_search_terms.tsv");
+
 mod br;
 mod currencies;
 mod disclosures;

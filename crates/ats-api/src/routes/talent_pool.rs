@@ -22,6 +22,9 @@ use ats_core::talent::page::{
     Contact, Hit, LocationFilter, Page, PageRequest, PayFilter, SearchError, SearchFilter,
     SemanticUse, TalentSearch, take_natural_search,
 };
+use ats_core::talent::protected::{
+    PROTECTED_TERM, ProtectedTerm, protected_terms, without_protected_terms,
+};
 use ats_core::talent::query::{Refusal, screen_plain_words};
 use ats_core::talent::query_embedding::QueryEmbeddings;
 
@@ -220,7 +223,16 @@ pub async fn search_talent_pool_in_plain_words(
     }
 
     let held = Arc::new(HeldQuery::new(canonical));
-    let interpretation = translate(&state, &scope, country, gateway, held, &request_id).await?;
+    let mut interpretation = translate(&state, &scope, country, gateway, held, &request_id).await?;
+    // Found in the words as typed, so the recruiter is told also of one the model left out.
+    let typed: Vec<ProtectedTerm> = protected_terms(&request.query)
+        .into_iter()
+        .map(|term| term.in_field("/query"))
+        .collect();
+    // A chip of only such words is dropped (spec §7.3 step 4).
+    interpretation
+        .skills
+        .retain(|name| !without_protected_terms(name).is_empty());
 
     let structured = TalentSearchRequest {
         semantic_text: interpretation.semantic_text.clone(),
@@ -229,6 +241,10 @@ pub async fn search_talent_pool_in_plain_words(
         limit: request.limit,
     };
     let filter = normalized(&structured, country, scope.business_unit.distance_unit)?;
+    if !typed.is_empty() && without_protected_terms(&request.query).is_empty() && filter.is_empty()
+    {
+        return Err(refusal(SearchError::OnlyProtectedTerms(typed), &state));
+    }
     let page = service(&state)
         .run(
             page_request(&scope, country, &structured, &filter, trace_id(&request_id)),
@@ -244,6 +260,9 @@ pub async fn search_talent_pool_in_plain_words(
             answer.findings.push(warning);
         }
     }
+    answer
+        .findings
+        .extend(typed.into_iter().map(protected_finding));
     if let Some(proxy) = answer
         .findings
         .iter_mut()
@@ -552,6 +571,22 @@ fn refusal(error: SearchError, state: &AppState) -> ApiError {
                 })
                 .collect(),
         ),
+        SearchError::OnlyProtectedTerms(terms) => ApiError::Validation(
+            terms
+                .into_iter()
+                .map(|term| {
+                    let mut error = FieldError::with_code(
+                        term.pointer,
+                        "talent_search.query_blocked",
+                        "A search cannot be only words for sex or age.",
+                    );
+                    error.rule_id = Some(PROTECTED_TERM.to_owned());
+                    error.start = Some(offset(term.start));
+                    error.end = Some(offset(term.end));
+                    error
+                })
+                .collect(),
+        ),
         SearchError::EmptyQuery => invalid(
             "",
             "talent_search.empty_query",
@@ -604,6 +639,21 @@ fn finding(finding: Finding) -> TalentSearchFinding {
     }
 }
 
+fn protected_finding(term: ProtectedTerm) -> TalentSearchFinding {
+    TalentSearchFinding {
+        rule_id: PROTECTED_TERM.to_owned(),
+        severity: SeverityName::Warn,
+        category: term.category.into(),
+        code: PROTECTED_TERM.to_owned(),
+        legal_reference: None,
+        pointer: term.pointer,
+        start: Some(offset(term.start)),
+        end: Some(offset(term.end)),
+        excerpt: Some(term.excerpt),
+        source_text: None,
+    }
+}
+
 fn result(
     scope: &BusinessUnitScope,
     state: &AppState,
@@ -616,6 +666,7 @@ fn result(
         business_unit: scope.business_unit.id,
     };
     let mut findings: Vec<TalentSearchFinding> = page.warnings.into_iter().map(finding).collect();
+    findings.extend(page.protected.into_iter().map(protected_finding));
     // Proxies for a protected characteristic, which follow no single law (spec §7.2).
     let proxy = |code: &str, category, pointer: &str| TalentSearchFinding {
         rule_id: code.to_owned(),

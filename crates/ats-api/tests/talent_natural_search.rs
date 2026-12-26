@@ -443,3 +443,63 @@ async fn the_twenty_first_search_of_a_minute_is_rate_limited() {
         .await;
     assert_eq!(structured.status, 200, "{}", structured.text);
 }
+
+#[tokio::test]
+async fn a_word_for_sex_or_age_is_ignored_and_the_recruiter_is_told() {
+    let setup = setup(1).await;
+    setup.script(answer("rust jovem", json!({})));
+
+    let body = setup.answered("rust jovem").await;
+
+    let findings = body["result"]["findings"].as_array().expect("findings");
+    for pointer in ["/query", "/semantic_text"] {
+        let finding = findings
+            .iter()
+            .find(|f| f["code"] == "talent_search.protected_term" && f["pointer"] == pointer)
+            .unwrap_or_else(|| panic!("no finding on {pointer}: {body}"));
+        assert_eq!(finding["category"], "age");
+        assert_eq!(finding["severity"], "warn");
+        assert_eq!(
+            (&finding["start"], &finding["end"]),
+            (&json!(5), &json!(10))
+        );
+    }
+    assert_eq!(setup.embedded(), ["rust"]);
+}
+
+#[tokio::test]
+async fn a_chip_of_only_such_words_is_dropped() {
+    let setup = setup(1).await;
+    setup.script(answer(
+        "rust",
+        json!({ "skills": [{ "name": "female" }, { "name": "rust" }] }),
+    ));
+
+    let body = setup.answered("female rust developer").await;
+
+    assert_eq!(
+        body["interpretation"]["filter"]["skills"],
+        json!([{ "name": "rust" }])
+    );
+    assert_eq!(body["result"]["total"], 1, "{body}");
+    assert!(
+        codes_of(&body["result"]["findings"]).contains(&"talent_search.protected_term"),
+        "{body}"
+    );
+}
+
+#[tokio::test]
+async fn a_query_of_only_such_words_is_blocked() {
+    let setup = setup(1).await;
+    setup.script(answer("", json!({ "skills": [{ "name": "male" }] })));
+
+    let response = setup.ask("male").await;
+
+    assert_eq!(error_codes(&response), ["talent_search.query_blocked"]);
+    let error = response.json()["errors"][0].clone();
+    assert_eq!(error["pointer"], "/query");
+    assert_eq!(error["rule_id"], "talent_search.protected_term");
+    assert_eq!((&error["start"], &error["end"]), (&json!(0), &json!(4)));
+    assert!(setup.embedded().is_empty());
+    assert_eq!(setup.audit_rows().await, 0);
+}

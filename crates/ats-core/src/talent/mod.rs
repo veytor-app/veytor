@@ -13,6 +13,7 @@ pub mod lookup;
 pub mod natural;
 pub mod page;
 pub(crate) mod privacy;
+pub mod protected;
 pub mod query;
 pub mod query_embedding;
 pub mod queue;

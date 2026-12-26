@@ -217,7 +217,8 @@ pub struct TalentSearchFinding {
     /// `compliance.<rule_id>`.
     pub code: String,
     /// Absent for the findings that follow no single law, such as
-    /// `talent_search.experience_cap`.
+    /// `talent_search.experience_cap` and `talent_search.protected_term`, a single word for sex
+    /// or age that the search did not rank by.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub legal_reference: Option<String>,

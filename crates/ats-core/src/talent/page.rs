@@ -16,6 +16,7 @@ use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
 use super::audit_budget;
+use super::protected::ProtectedTerm;
 use super::query::{self, KeyInQuery, Refusal, ScreenedQuery};
 use super::query_embedding::{QueryEmbedding, QueryEmbeddings, QueryRequest};
 use super::search::{
@@ -76,7 +77,7 @@ pub struct PayFilter {
 }
 
 impl SearchFilter {
-    fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.skills.is_empty()
             && self.min_years.is_none()
             && self.max_years.is_none()
@@ -111,6 +112,8 @@ pub enum SearchError {
     IdentityKey(Vec<KeyInQuery>),
     #[error("the query holds a blocked phrase")]
     Blocked(Vec<Finding>),
+    #[error("the query holds only words for sex or age")]
+    OnlyProtectedTerms(Vec<ProtectedTerm>),
     #[error("the search has neither text nor a filter")]
     EmptyQuery,
     #[error("the postal code is not known")]
@@ -299,6 +302,8 @@ pub struct Page {
     pub semantic: SemanticUse,
     /// The guardrail's `warn` findings.
     pub warnings: Vec<Finding>,
+    /// The words for sex or age the search did not rank by.
+    pub protected: Vec<ProtectedTerm>,
     pub total: u32,
     pub hits: Vec<Hit>,
     pub next_cursor: Option<String>,
@@ -417,6 +422,12 @@ impl TalentSearch {
             })?;
         if request.semantic_text.trim().is_empty() && request.filter.is_empty() {
             return Err(SearchError::EmptyQuery);
+        }
+        if !screened.protected.is_empty()
+            && screened.text_query.is_none()
+            && request.filter.is_empty()
+        {
+            return Err(SearchError::OnlyProtectedTerms(screened.protected));
         }
         let centre = self.centre(request.filter)?;
 
@@ -619,6 +630,7 @@ impl TalentSearch {
         Ok(Some(Page {
             semantic,
             warnings: prepared.screened.warnings.clone(),
+            protected: prepared.screened.protected.clone(),
             total: ranked.total,
             hits,
             next_cursor,
