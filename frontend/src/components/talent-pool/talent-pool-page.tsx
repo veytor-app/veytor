@@ -1,7 +1,9 @@
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 
+import { Link } from "@tanstack/react-router";
+
 import { Search, UserSearch } from "lucide-react";
-import { useTranslation } from "react-i18next";
+import { Trans, useTranslation } from "react-i18next";
 
 import { EmptyState } from "@/components/shell/empty-state";
 import { PageHeader } from "@/components/shell/page-header";
@@ -224,6 +226,7 @@ function UnitTalentPool({ unit }: { unit: MeBusinessUnit }) {
             onChange={(event) => setQuery(event.target.value)}
             maxLength={QUERY_MAX_LENGTH}
             aria-label={t("talentPool.queryLabel")}
+            aria-describedby="talent-query-hint"
             placeholder={t("talentPool.queryPlaceholder")}
             className="min-w-0 flex-1 basis-64"
             data-testid="talent-query"
@@ -243,6 +246,12 @@ function UnitTalentPool({ unit }: { unit: MeBusinessUnit }) {
             {t("talentPool.lookup.action")}
           </Button>
         </form>
+        <p id="talent-query-hint" className="mt-2 text-muted-foreground text-sm" data-testid="talent-query-hint">
+          <Trans
+            i18nKey="talentPool.queryHint"
+            components={{ candidates: <Link to="/candidates" className="underline underline-offset-4" /> }}
+          />
+        </p>
       </search>
       {lookups.query ? <LookupResult id="query" lookup={lookups.query} /> : null}
       {pending ? (

@@ -3079,6 +3079,7 @@
     "searchLink": "Search the talent pool",
     "queryLabel": "Who are you looking for?",
     "queryPlaceholder": "Senior Rust engineers within 30 miles of Austin",
+    "queryHint": "Describe skills and experience, not a person. To find someone by name, use <candidates>Candidates</candidates>.",
     "submit": "Search",
     "translating": "Reading your search…",
     "searching": "Searching…",

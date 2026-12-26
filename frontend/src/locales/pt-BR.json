@@ -3079,6 +3079,7 @@
     "searchLink": "Buscar no banco de talentos",
     "queryLabel": "Quem você procura?",
     "queryPlaceholder": "Engenheiros Rust seniores a até 30 km de Campinas",
+    "queryHint": "Descreva competências e experiência, não uma pessoa. Para encontrar alguém pelo nome, use <candidates>Candidatos</candidates>.",
     "submit": "Buscar",
     "translating": "Lendo sua busca…",
     "searching": "Buscando…",

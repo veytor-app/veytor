@@ -85,6 +85,9 @@ async function search(page: Page, query: string) {
 scenario("reads a search as chips, edits them, and reloads without a translation", async ({ page, appLocale }) => {
   const requests = record(page);
   await open(page, appLocale);
+  const hint = translate(appLocale, "talentPool.queryHint").replace(/<\/?candidates>/g, "");
+  await expect(page.getByTestId("talent-query")).toHaveAccessibleDescription(hint);
+  await expect(page.getByTestId("talent-query-hint").getByRole("link")).toHaveAttribute("href", "/candidates");
   await search(page, "senior payments engineers");
 
   await expect(page.getByTestId("talent-chip-skill-0")).toContainText("Rust");
