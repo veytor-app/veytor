@@ -252,6 +252,29 @@ async fn only_a_user_with_the_pii_permission_looks_up_a_key_of_a_bounded_length(
     let response = lookup_on(&app.router, &acme, &token, EMAIL).await;
     assert_problem(&response, 403, "forbidden");
 
+    // A lookup needs a user principal, like a search: an API key is refused, not unknown.
+    let key = call(
+        &app.router,
+        "POST",
+        "/v1/api-keys",
+        &acme.owner_token,
+        Some(json!({ "name": "CI", "grant": { "role": "admin" } })),
+    )
+    .await;
+    assert_eq!(key.status, 201, "{}", key.text);
+    let request = axum::http::Request::post(format!(
+        "/v1/business-units/{}/talent-pool/lookup",
+        acme.unit.as_uuid()
+    ))
+    .header(
+        "authorization",
+        format!("Bearer {}", key.json()["key"].as_str().expect("a key")),
+    )
+    .header("content-type", "application/json")
+    .body(axum::body::Body::from(json!({ "key": EMAIL }).to_string()))
+    .expect("a request");
+    assert_problem(&common::send(&app.router, request).await, 403, "forbidden");
+
     for key in [String::new(), "a".repeat(321)] {
         let response = lookup_on(&app.router, &acme, &acme.owner_token, &key).await;
         assert_problem(&response, 422, "validation-failed");
