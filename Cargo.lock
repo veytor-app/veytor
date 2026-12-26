@@ -226,6 +226,7 @@ name = "ats-diff-oracle"
 version = "0.1.0"
 dependencies = [
  "ats-channel-inspector",
+ "ats-core",
  "axum",
  "jiff 0.1.29",
  "proptest",

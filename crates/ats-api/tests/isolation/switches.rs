@@ -61,7 +61,7 @@ use crate::common::{self, AuthApp, TestResponse};
 
 /// The steps of the pass, in order: one documented operation each, its path as documented. A
 /// step's request fills the path's parameters from what the caller's earlier steps created.
-pub const SWITCH_STEPS: [(&str, &str); 109] = [
+pub const SWITCH_STEPS: [(&str, &str); 110] = [
     ("get", "/v1/organization"),
     ("patch", "/v1/organization"),
     ("get", "/v1/me"),
@@ -2462,6 +2462,12 @@ async fn switch(
             assert_eq!(json["next_cursor"], Value::Null, "{what}");
             stored = Some(("audit_logs", "business_unit_id", caller.unit()));
         }
+        ("post", "/v1/business-units/{business_unit_id}/talent-pool/lookup") => {
+            // Nobody holds the key, and the unit's pool is empty.
+            assert_eq!(json["key_kinds"], json!(["email"]), "{what}");
+            assert_eq!(json["items"], json!([]), "{what}");
+            stored = Some(("audit_logs", "business_unit_id", caller.unit()));
+        }
         _ => unreachable!(),
     }
     let mut others: BTreeSet<String> = tenants
@@ -2490,11 +2496,21 @@ async fn switch(
     // longer authenticating. A step that only returned the right status fails here.
     match (method, path) {
         ("post", "/v1/business-units/{business_unit_id}/talent-pool/lookup") => {
-            let logged = rows_where(&app.pool, "audit_logs", "organization_id", &own_id)
-                .await
-                .iter()
-                .any(|row| row["action"] == "talent_pool.key_looked_up");
-            assert!(logged, "{what}");
+            let unit = caller.unit();
+            let looked_up: Vec<Value> =
+                rows_where(&app.pool, "audit_logs", "business_unit_id", &unit)
+                    .await
+                    .into_iter()
+                    .filter(|row| row["action"] == "talent_pool.key_looked_up")
+                    .collect();
+            assert_eq!(looked_up.len(), 1, "{what}");
+            assert_eq!(looked_up[0]["organization_id"], own_id.as_str(), "{what}");
+            assert_eq!(looked_up[0]["subject"]["id"], unit.as_str(), "{what}");
+            assert_eq!(
+                looked_up[0]["details"]["candidate_ids"],
+                json!([]),
+                "{what}"
+            );
         }
         ("post", "/v1/business-units/{business_unit_id}/talent-pool/search") => {
             let unit = caller.unit();
