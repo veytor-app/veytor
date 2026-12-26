@@ -125,7 +125,10 @@ async fn the_tool_answers_what_the_rest_search_answers() {
     let mut next = search;
     next["cursor"] = first["next_cursor"].clone();
     let result = acme.search(&app, next).await;
-    assert_eq!(result["structuredContent"]["items"][0]["rank"], 3, "{result}");
+    assert_eq!(
+        result["structuredContent"]["items"][0]["rank"], 3,
+        "{result}"
+    );
 }
 
 #[tokio::test]
@@ -157,7 +160,11 @@ async fn a_candidate_who_withdrew_is_not_found() {
         .await;
 
     assert_eq!(result["structuredContent"]["total"], 1, "{result}");
-    assert!(!result.to_string().contains(&withdrawn.as_uuid().to_string()));
+    assert!(
+        !result
+            .to_string()
+            .contains(&withdrawn.as_uuid().to_string())
+    );
 }
 
 #[tokio::test]
@@ -316,7 +323,7 @@ fn the_search_tool_reaches_no_other_organization() {
     let rows = || {
         runtime.block_on(async {
             let mut all = testing::snapshot(&app.pool, "audit_logs").await;
-            all.extend(testing::snapshot(&app.pool, "ai_audit_logs").await);
+            all.extend(testing::snapshot(&app.pool, "ai_scoring_audit_logs").await);
             all
         })
     };
