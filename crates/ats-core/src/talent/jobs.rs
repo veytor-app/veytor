@@ -44,6 +44,10 @@ pub const INDEX_VERSION: i16 = 1;
 /// The refreshes of one candidate that may discard their result before the chain ends and leaves
 /// the candidate to the repair sweep.
 const MAX_DISCARDS: u8 = 3;
+/// The refusals by the rate limit that end a chain of retries. The repair sweep takes the candidate
+/// up again: it does not see pending retries, so a chain that outlived a day would get a second one
+/// beside it.
+const MAX_REFUSALS: u8 = 8;
 /// The candidates one backfill batch enqueues, and the shortest pause before the next one.
 pub const BACKFILL_BATCH: i64 = 200;
 pub const BACKFILL_DELAY: Duration = Duration::from_secs(30);
@@ -793,10 +797,12 @@ impl TalentJobs {
         if let Some(event) = unused {
             record(&mut tx, unit, candidate, event, now).await?;
         }
-        if let Answer::RateLimited(retry_after) = answer {
+        if let Answer::RateLimited(retry_after) = answer
+            && input.refused < MAX_REFUSALS - 1
+        {
             let delay = rate_retry_delay(*retry_after, input.refused, Uuid::new_v4().as_u128());
             let next = RefreshInput {
-                refused: input.refused.saturating_add(1),
+                refused: input.refused + 1,
                 ..input
             };
             queue::enqueue(tx.conn(), REFRESH_QUEUE, &next, delay).await?;

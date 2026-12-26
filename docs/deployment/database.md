@@ -2464,9 +2464,9 @@ With `TALENT_INDEX_EXECUTOR=inprocess`, a process that builds or drops a talent 
 more connection outside these pools for as long as that takes.
 
 One API process therefore opens up to `VEYTOR_DB_MAX_CONNECTIONS` + 178 connections: 188 with the
-default. When you upgrade, note that a release with the talent pool index needs 14 more
-connections per API process than the one before it. Size the server's `max_connections` for that per API process, counting the old and the
-new processes together during a rolling deploy, plus your other clients (the owner role that
+default. Builds of `main` before commit bedfa6c3 opened up to `VEYTOR_DB_MAX_CONNECTIONS` + 97.
+Size the server's `max_connections` for that per API process, counting the old and the new
+processes together during a rolling deploy, plus your other clients (the owner role that
 migrates, backups, monitoring), plus the connections the server reserves
 (`superuser_reserved_connections`, 3 by default, and `reserved_connections`). For example, two
 API processes with the default pool, deployed one at a time, need 3 × 188 = 564 connections, plus

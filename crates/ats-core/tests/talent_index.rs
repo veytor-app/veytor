@@ -1808,3 +1808,94 @@ fn a_task_of_an_older_release_counts_no_refusal() {
     .expect("an input");
     assert_eq!((input.attempt, input.refused), (2, 0));
 }
+
+#[tokio::test]
+async fn the_eighth_refusal_of_a_chain_leaves_the_candidate_to_the_repair() {
+    let (w, usage) = world_limited(FakeProvider::new(), None, 1, u64::MAX / 4).await;
+    w.join_pool().await;
+    w.finish_backfill().await;
+    use ats_core::ai::UsageStore as _;
+    let (window, _) = ats_core::ai::usage::rate_window(w.clock.now());
+    assert!(
+        usage
+            .take_rate_slot(w.org.as_uuid(), window, 1)
+            .await
+            .expect("a slot")
+    );
+    let refused = |refused| RefreshInput {
+        organization_id: w.org.as_uuid(),
+        business_unit_id: w.unit.as_uuid(),
+        candidate_id: w.candidate.as_uuid(),
+        attempt: 0,
+        refused,
+    };
+    take_tasks(&w).await;
+
+    w.jobs.refresh(refused(6)).await.expect("the seventh");
+
+    let inputs = pending_inputs(&w, REFRESH_QUEUE).await;
+    assert_eq!(inputs.len(), 1);
+    assert_eq!(inputs[0]["refused"], serde_json::json!(7));
+    take_tasks(&w).await;
+
+    w.jobs.refresh(refused(7)).await.expect("the eighth");
+
+    assert_eq!(w.tasks(REFRESH_QUEUE).await, 0);
+    assert_eq!((w.profiles().await, w.embeddings().await), (1, 0));
+
+    w.maintain().await;
+
+    assert_eq!(
+        due_candidates(&w, REFRESH_QUEUE).await,
+        vec![w.candidate.as_uuid()]
+    );
+}
+
+/// The first backfill refreshes every profile the repair of that day would have.
+#[tokio::test]
+async fn a_first_backfill_of_the_sweep_takes_the_place_of_that_days_refreshes() {
+    let mut w = world().await;
+    w.join_pool().await;
+    w.refresh().await;
+    let missing = w.candidate;
+    w.candidate = testing::insert_candidate(
+        &w.pool,
+        w.org,
+        w.unit,
+        w.owner,
+        "Bo Lima",
+        "bo@acme.test",
+        start(),
+    )
+    .await;
+    let ended = w.candidate;
+    w.parse().await;
+    w.join_pool().await;
+    w.refresh().await;
+    w.consent(Purpose::TalentPool, ConsentAction::Withdrawn)
+        .await;
+    let mut raw = w.raw().await;
+    sqlx::query(
+        "DELETE FROM talent_profile_embeddings WHERE talent_profile_id IN
+             (SELECT id FROM talent_profiles WHERE candidate_id = $1)",
+    )
+    .bind(missing.as_uuid())
+    .execute(&mut *raw)
+    .await
+    .expect("lose the embedding");
+    raw.commit().await.expect("commit");
+    assert_eq!(w.count("SELECT count(*) FROM talent_index_state").await, 0);
+    take_tasks(&w).await;
+
+    w.jobs.sweep().await.expect("sweep");
+    w.maintain().await;
+    w.backfill().await;
+
+    assert_eq!(
+        due_candidates(&w, REFRESH_QUEUE).await,
+        vec![missing.as_uuid()]
+    );
+    assert_eq!(due_candidates(&w, PURGE_QUEUE).await, vec![ended.as_uuid()]);
+    w.purge().await;
+    assert_eq!(w.profiles().await, 1);
+}
