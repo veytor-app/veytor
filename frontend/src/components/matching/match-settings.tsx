@@ -106,12 +106,14 @@ export function MatchSettingsPanel({
       const unknown = isCandidateWriteOutcomeUnknown(error);
       const refused = isApiError(error) && error.type === MATCH_SETTINGS_CHANGED;
       // Offline after a lost answer, the same error is thrown again and nothing left: the earlier send stays.
-      // A `409` keeps it too: the version may have moved by that very save, which the next read shows.
-      if (error !== lost?.error && (unknown || !refused))
-        setLost(unknown ? { sent: [...(lost?.sent ?? []), sent], error } : null);
-      if (unknown || refused) await client.refetchQueries({ queryKey: matchSettingsKey(unit, job), exact: true });
+      // A refusal keeps it too: it says nothing about the earlier save, which only a read can settle.
+      if (unknown && error !== lost?.error) setLost({ sent: [...(lost?.sent ?? []), sent], error });
+      if (unknown || refused || lost)
+        await client.refetchQueries({ queryKey: matchSettingsKey(unit, job), exact: true });
     },
   });
+
+  const conflict = isApiError(save.error) && save.error.type === MATCH_SETTINGS_CHANGED;
 
   // Before the paint, so that the notice, the merged values and the version to send change at once.
   // A pending save waits: its own write must not read as somebody else's.
@@ -130,7 +132,10 @@ export function MatchSettingsPanel({
     const stuck = lost && lost.sent.length > 1 && base.current?.version === stored.version;
     if (!stuck && lost?.sent.some((sent) => sameScoring(stored, sent))) {
       base.current = stored;
-      save.reset();
+      // A later save keeps its failure: one refused, or one lost and not stored, which names a version
+      // that the server can no longer accept.
+      const latest = lost.sent.at(-1);
+      if (conflict || (save.error === lost.error && latest && sameScoring(stored, latest))) save.reset();
       setLost(null);
       setMovedOn(false);
       // The stored save re-scored the ranking, also when a newer edit is open.
@@ -157,10 +162,9 @@ export function MatchSettingsPanel({
       if (WEIGHT_KEYS.some((key) => merged[key] !== draft[key])) onDraft(merged);
     }
   });
-  const conflict = isApiError(save.error) && save.error.type === MATCH_SETTINGS_CHANGED;
   const failure = isNotSent(save.error)
     ? "errors.notSent"
-    : lost
+    : lost && (conflict || save.error === lost.error)
       ? "jobs.matching.settings.saveUnconfirmed"
       : "jobs.matching.settings.saveFailed";
   const decimal = new Intl.NumberFormat(i18n.language, { minimumFractionDigits: 2 });

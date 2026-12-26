@@ -228,6 +228,7 @@ pub fn audit_weights(criteria: &[Criterion]) -> Weights {
             })
             .collect(),
         components: None,
+        talent_search: None,
     }
 }
 

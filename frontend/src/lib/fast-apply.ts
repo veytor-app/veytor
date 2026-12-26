@@ -18,7 +18,7 @@ import {
 import type { components } from "./api-types.gen";
 import { backgroundHeaders, liveReads } from "./background-reads";
 import { pipelineKey } from "./pipeline/api";
-import { portalClient } from "./portal";
+import { PORTAL_SUBMISSIONS_QUERY_KEY, portalClient } from "./portal";
 
 export type ApplicationForm = components["schemas"]["ApplicationForm"];
 export type ApplicationInput = components["schemas"]["ApplicationInput"];
@@ -76,7 +76,7 @@ export async function submitApplication(
  */
 export function unconfirmedSubmissionsQueryOptions(sessionKey: string, client: ApiClient = portalClient) {
   return queryOptions({
-    queryKey: ["portal", "application-submissions", sessionKey],
+    queryKey: [...PORTAL_SUBMISSIONS_QUERY_KEY, sessionKey],
     queryFn: ({ signal }) => client.GET("/v1/portal/application-submissions", { signal }),
     gcTime: 0,
     staleTime: 0,
