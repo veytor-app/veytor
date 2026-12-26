@@ -596,6 +596,7 @@ async fn statement(
             }),
             after: None,
             rows: 200,
+            exact_only: true,
         },
     )
     .await

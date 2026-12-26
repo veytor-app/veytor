@@ -487,8 +487,10 @@ impl TalentSearch {
             associated,
             after,
         };
+        // At most one repair of a short indexed branch per request (ADR 0012 section 3).
+        let mut exact_only = false;
         for _ in 0..ATTEMPTS {
-            if let Some(page) = self.attempt(&prepared).await? {
+            if let Some(page) = self.attempt(&prepared, &mut exact_only).await? {
                 return Ok(page);
             }
         }
@@ -536,7 +538,11 @@ impl TalentSearch {
     }
 
     /// One guarded transaction. `None` when its guard dropped a row: it wrote nothing.
-    async fn attempt(&self, prepared: &Prepared<'_>) -> Result<Option<Page>, SearchError> {
+    async fn attempt(
+        &self,
+        prepared: &Prepared<'_>,
+        exact_only: &mut bool,
+    ) -> Result<Option<Page>, SearchError> {
         let request = prepared.request;
         let unit = request.business_unit_id;
         let filter = request.filter;
@@ -586,9 +592,11 @@ impl TalentSearch {
                 after: prepared.after,
                 // The lookahead row says whether a next page exists.
                 rows: request.limit + 1,
+                exact_only: *exact_only,
             },
         )
         .await?;
+        *exact_only |= ranked.repaired;
 
         // Every selected candidate, the lookahead included.
         let Some(proofs) = guard(&mut tx, unit, &ranked.candidates, now).await? else {
