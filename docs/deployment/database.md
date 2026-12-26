@@ -2368,7 +2368,8 @@ so they never take a connection that the API's
 requests need, and its size does not follow `VEYTOR_DB_MAX_CONNECTIONS`.
 
 One API process therefore opens up to `VEYTOR_DB_MAX_CONNECTIONS` + 111 connections: 121 with the
-default. Size the server's `max_connections` for that per API process, counting the old and the
+default. When you upgrade, note that a release with the talent pool index needs 11 more
+connections per API process than the one before it. Size the server's `max_connections` for that per API process, counting the old and the
 new processes together during a rolling deploy, plus your other clients (the owner role that
 migrates, backups, monitoring), plus the connections the server reserves
 (`superuser_reserved_connections`, 3 by default, and `reserved_connections`). For example, two
