@@ -1,17 +1,26 @@
 //! The talent pool search (talent-pool-search-and-rediscovery spec §§6.3 and 7.2). The request
 //! is validated and normalized here; `ats_core::talent::page` runs it.
 
+use std::sync::Arc;
+
 use axum::Json;
 use axum::extract::{Extension, State};
+use jiff::tz::TimeZone;
 
+use ats_core::ai::{AiCallContext, LlmError, LlmGateway};
 use ats_core::auth::permissions::UnitPermission;
 use ats_core::country_packs::{CountryCode, CountryPackRegistry, DistanceUnit, Severity};
 use ats_core::extensions::pii::PiiField;
+use ats_core::jobs::guardrail::Finding;
+use ats_core::privacy::ai_audit::TalentSearchKind;
 use ats_core::privacy::audit::TraceId;
+use ats_core::talent::canonical_text;
+use ats_core::talent::natural::{self, HeldQuery, Interpretation, NoteCode, PayPeriod};
 use ats_core::talent::page::{
     Hit, LocationFilter, Page, PageRequest, PayFilter, SearchError, SearchFilter, SemanticUse,
-    TalentSearch,
+    TalentSearch, take_natural_search,
 };
+use ats_core::talent::query::{Refusal, screen_plain_words};
 use ats_core::talent::query_embedding::QueryEmbeddings;
 
 use crate::app::AppState;
@@ -23,10 +32,12 @@ use crate::routes::auth::trace_id;
 use crate::routes::jobs::{RuleCategoryName, SalaryPeriodName, SeverityName};
 use crate::routes::masking::PersonMasker;
 use crate::talent_pool_contract::{
-    CandidateContact, MatchJustification, StructuredSearchFilter, TalentDistance, TalentKeyKind,
-    TalentMatchedSkill, TalentPosition, TalentPreferenceMatch, TalentPreferences,
-    TalentSearchFinding, TalentSearchItem, TalentSearchRequest, TalentSearchResult,
-    TalentSemanticMatch, TalentSemanticUse, TalentTextMatch,
+    CandidateContact, MatchJustification, NaturalSearchRequest, NaturalSearchResult,
+    SearchInterpretation, StructuredSearchFilter, TalentCompensationFilter, TalentDistance,
+    TalentExperienceFilter, TalentKeyKind, TalentLocationFilter, TalentMatchedSkill,
+    TalentNoteCode, TalentPosition, TalentPreferenceMatch, TalentPreferences, TalentSearchFinding,
+    TalentSearchItem, TalentSearchNote, TalentSearchRequest, TalentSearchResult,
+    TalentSemanticMatch, TalentSemanticUse, TalentSkillChip, TalentTextMatch,
 };
 
 const DEFAULT_LIMIT: u32 = 25;
@@ -81,7 +92,21 @@ pub async fn search_talent_pool(
         .ok_or_else(|| ApiError::internal("a business unit holds an unknown country code"))?;
     let filter = normalized(&request, country, scope.business_unit.distance_unit)?;
 
-    let service = TalentSearch {
+    let page = service(&state)
+        .search(page_request(
+            &scope,
+            country,
+            &request,
+            &filter,
+            &request_id,
+        ))
+        .await
+        .map_err(|error| refusal(error, &state))?;
+    Ok(Json(result(&scope, &state, &filter, page)))
+}
+
+fn service(state: &AppState) -> TalentSearch {
+    TalentSearch {
         pool: state.pool.clone(),
         embeddings: QueryEmbeddings {
             pool: state.pool.clone(),
@@ -92,24 +117,254 @@ pub async fn search_talent_pool(
         settings: state.talent_search.clone(),
         clock: state.clock.clone(),
         lock_timeout: state.lock_timeout,
+    }
+}
+
+fn page_request<'a>(
+    scope: &BusinessUnitScope,
+    country: CountryCode,
+    request: &'a TalentSearchRequest,
+    filter: &'a SearchFilter,
+    request_id: &Option<Extension<RequestId>>,
+) -> PageRequest<'a> {
+    PageRequest {
+        organization_id: scope.ctx.organization_id,
+        business_unit_id: scope.business_unit.id,
+        country,
+        distance_unit: scope.business_unit.distance_unit,
+        actor: scope.ctx.actor(),
+        semantic_text: &request.semantic_text,
+        filter,
+        cursor: request.cursor.as_deref(),
+        limit: request.limit.unwrap_or(DEFAULT_LIMIT),
+        request_id: trace_id(request_id).to_owned(),
+        trace_id: TraceId::parse(trace_id(request_id)),
+    }
+}
+
+/// Searches the talent pool of one business unit with a query in plain words.
+///
+/// Needs a user session and `candidates.pii.read` in the unit. The unit's LLM provider translates
+/// the words into the filter of the structured search; it receives no candidate data and no run
+/// of two or more digits. The server validates the answer, then runs the structured search, so
+/// every candidate returned gets an AI audit entry. At most 20 searches per user per minute.
+#[utoipa::path(
+    post,
+    path = "/v1/business-units/{business_unit_id}/talent-pool/natural-search",
+    tag = "talent-pool",
+    operation_id = "searchTalentPoolInPlainWords",
+    params(("business_unit_id" = String, Path, format = "uuid")),
+    request_body = NaturalSearchRequest,
+    responses(
+        (status = 200, description = "Success.", body = NaturalSearchResult),
+        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "Forbidden: an API key, or no `candidates.pii.read` in the unit.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "Not found.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "Ai-not-configured.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 413, description = "Payload too large.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Validation failed.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 429, description = "Rate limited.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 500, description = "Internal error.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 502, description = "The AI provider failed.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Retryable: service unavailable.", body = ProblemDetails, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn search_talent_pool_in_plain_words(
+    State(state): State<AppState>,
+    scope: BusinessUnitScope,
+    request_id: Option<Extension<RequestId>>,
+    ApiJson(request): ApiJson<NaturalSearchRequest>,
+) -> Result<Json<NaturalSearchResult>, ApiError> {
+    scope.ctx.require_user_session()?;
+    let unit = scope.business_unit.id;
+    scope
+        .ctx
+        .require_in(unit, UnitPermission::CandidatesPiiRead)?;
+    let country = CountryCode::parse(&scope.business_unit.country_code)
+        .ok_or_else(|| ApiError::internal("a business unit holds an unknown country code"))?;
+    check_fields(&request)?;
+    take_natural_search(
+        &state.pool,
+        scope.ctx.organization_id,
+        scope.ctx.actor(),
+        state.clock.now(),
+    )
+    .await?
+    .map_err(|retry_after| ApiError::RateLimited { retry_after })?;
+
+    // The key check and the guardrail come before anything is sent (spec §7.3 step 1).
+    let warnings =
+        screen_plain_words(&request.query, country).map_err(|refused| match refused {
+            Refusal::IdentityKey(keys) => refusal(SearchError::IdentityKey(keys), &state),
+            Refusal::Blocked(findings) => refusal(SearchError::Blocked(findings), &state),
+        })?;
+    let gateway = state.llm_gateway.clone().ok_or(ApiError::AiNotConfigured)?;
+    let canonical = canonical_text(&request.query);
+    // The gateway must never cut the text after the scan (spec §6.2).
+    if canonical.chars().count() > gateway.settings().max_untrusted_input_chars {
+        return Err(ApiError::Validation(vec![FieldError::new(
+            "/query",
+            "This query is too long.",
+        )]));
+    }
+
+    let held = Arc::new(HeldQuery::new(canonical));
+    let interpretation = translate(&state, &scope, country, gateway, held, &request_id).await?;
+
+    let structured = TalentSearchRequest {
+        semantic_text: interpretation.semantic_text.clone(),
+        filter: structured_filter(&interpretation),
+        cursor: None,
+        limit: request.limit,
     };
-    let page = service
-        .search(PageRequest {
-            organization_id: scope.ctx.organization_id,
-            business_unit_id: unit,
-            country,
-            distance_unit: scope.business_unit.distance_unit,
-            actor: scope.ctx.actor(),
-            semantic_text: &request.semantic_text,
-            filter: &filter,
-            cursor: request.cursor.as_deref(),
-            limit: request.limit.unwrap_or(DEFAULT_LIMIT),
-            request_id: trace_id(&request_id).to_owned(),
-            trace_id: TraceId::parse(trace_id(&request_id)),
-        })
+    let filter = normalized(&structured, country, scope.business_unit.distance_unit)?;
+    let page = service(&state)
+        .run(
+            page_request(&scope, country, &structured, &filter, &request_id),
+            TalentSearchKind::Natural,
+        )
         .await
         .map_err(|error| refusal(error, &state))?;
-    Ok(Json(result(&scope, &state, &filter, page)))
+
+    let mut answer = result(&scope, &state, &filter, page);
+    for warning in warnings {
+        let warning = finding(warning);
+        if !answer.findings.iter().any(|f| f.rule_id == warning.rule_id) {
+            answer.findings.push(warning);
+        }
+    }
+    if let Some(proxy) = answer
+        .findings
+        .iter_mut()
+        .find(|f| f.code == COUNTRY_WITHOUT_PLACE)
+    {
+        proxy.source_text = interpretation.location_source_text;
+    }
+    Ok(Json(NaturalSearchResult {
+        interpretation: SearchInterpretation {
+            semantic_text: structured.semantic_text,
+            filter: structured.filter,
+            unparsed: interpretation.unparsed,
+            notes: interpretation
+                .notes
+                .into_iter()
+                .map(|note| TalentSearchNote {
+                    code: note_code(note.code),
+                    pointer: note.pointer,
+                })
+                .collect(),
+        },
+        result: answer,
+    }))
+}
+
+fn check_fields(request: &NaturalSearchRequest) -> Result<(), ApiError> {
+    let mut errors = Vec::new();
+    if request.query.trim().is_empty() || request.query.chars().count() > MAX_TEXT_CHARS {
+        errors.push(FieldError::new("/query", "Use 1 to 500 characters."));
+    }
+    if request
+        .limit
+        .is_some_and(|limit| !(1..=MAX_LIMIT).contains(&limit))
+    {
+        errors.push(FieldError::new("/limit", "Use a number from 1 to 50."));
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(ApiError::Validation(errors))
+    }
+}
+
+/// One call of the provider, then the server's validation of its answer.
+async fn translate(
+    state: &AppState,
+    scope: &BusinessUnitScope,
+    country: CountryCode,
+    gateway: LlmGateway,
+    held: Arc<HeldQuery>,
+    request_id: &Option<Extension<RequestId>>,
+) -> Result<Interpretation, ApiError> {
+    let ctx = AiCallContext {
+        organization_id: scope.ctx.organization_id.as_uuid(),
+        purpose: natural::PURPOSE,
+        request_id: trace_id(request_id).to_owned(),
+    };
+    let unit = natural::UnitContext {
+        country,
+        currency: scope.business_unit.currency_code.clone(),
+        distance_unit: scope.business_unit.distance_unit,
+        today: state.clock.now().to_zoned(TimeZone::UTC).date(),
+    };
+    let call = natural::request(&held, &unit);
+    // Detached, so a dropped request still records what the gateway spent.
+    let answer = tokio::spawn(async move { gateway.complete(&ctx, call).await })
+        .await
+        .map_err(ApiError::service_unavailable)?
+        .map_err(|error| match error {
+            LlmError::NotConfigured => ApiError::AiNotConfigured,
+            LlmError::SchemaViolation => ApiError::Validation(vec![FieldError::with_code(
+                "/query",
+                "talent_search.translation_invalid",
+                "This query could not be read. Try other words.",
+            )]),
+            error => error.into(),
+        })?;
+    let geocoder = state.geocoder.clone();
+    Ok(natural::resolve(
+        &held,
+        answer.value,
+        country,
+        |country, code| geocoder.locate(country, code).is_some(),
+    ))
+}
+
+fn structured_filter(found: &Interpretation) -> StructuredSearchFilter {
+    StructuredSearchFilter {
+        skills: found
+            .skills
+            .iter()
+            .map(|name| TalentSkillChip { name: name.clone() })
+            .collect(),
+        experience: (found.min_years.is_some() || found.max_years.is_some()).then_some(
+            TalentExperienceFilter {
+                min_years: found.min_years,
+                max_years: found.max_years,
+            },
+        ),
+        location: found.location.as_ref().map(|place| TalentLocationFilter {
+            country_code: place.country_code.clone(),
+            postal_code: place.postal_code.clone(),
+            radius: place.radius,
+        }),
+        compensation: found
+            .compensation
+            .as_ref()
+            .map(|pay| TalentCompensationFilter {
+                max_cents: pay.max_cents,
+                currency: pay.currency.clone(),
+                period: match pay.period {
+                    PayPeriod::Year => SalaryPeriodName::Year,
+                    PayPeriod::Month => SalaryPeriodName::Month,
+                    PayPeriod::Week => SalaryPeriodName::Week,
+                    PayPeriod::Day => SalaryPeriodName::Day,
+                    PayPeriod::Hour => SalaryPeriodName::Hour,
+                },
+            }),
+        contract_types: found.contract_types.clone(),
+    }
+}
+
+fn note_code(code: NoteCode) -> TalentNoteCode {
+    match code {
+        NoteCode::ContractTypeUnknown => TalentNoteCode::ContractTypeUnknown,
+        NoteCode::CurrencyUnknown => TalentNoteCode::CurrencyUnknown,
+        NoteCode::PostalCodeInvalid => TalentNoteCode::PostalCodeInvalid,
+        NoteCode::RadiusWithoutPostalCode => TalentNoteCode::RadiusWithoutPostalCode,
+        NoteCode::RadiusClamped => TalentNoteCode::RadiusClamped,
+        NoteCode::ExperienceRangeInvalid => TalentNoteCode::ExperienceRangeInvalid,
+        NoteCode::NumberReferenceUnknown => TalentNoteCode::NumberReferenceUnknown,
+    }
 }
 
 /// The filter in the form the statement, the cursor and the audit digest read.
@@ -314,6 +569,30 @@ fn offset(value: usize) -> u32 {
     u32::try_from(value).unwrap_or(u32::MAX)
 }
 
+fn finding(finding: Finding) -> TalentSearchFinding {
+    let code = finding.code();
+    let (start, end, excerpt) = match finding.text {
+        Some(text) => (
+            Some(offset(text.start)),
+            Some(offset(text.end)),
+            Some(text.excerpt),
+        ),
+        None => (None, None, None),
+    };
+    TalentSearchFinding {
+        rule_id: finding.rule_id.to_owned(),
+        severity: finding.severity.into(),
+        category: finding.category.into(),
+        code,
+        legal_reference: Some(finding.legal_reference.to_owned()),
+        pointer: finding.pointer,
+        start,
+        end,
+        excerpt,
+        source_text: None,
+    }
+}
+
 fn result(
     scope: &BusinessUnitScope,
     state: &AppState,
@@ -325,33 +604,7 @@ fn result(
         viewer: scope.ctx.viewer(),
         business_unit: scope.business_unit.id,
     };
-    let mut findings: Vec<TalentSearchFinding> = page
-        .warnings
-        .into_iter()
-        .map(|finding| {
-            let code = finding.code();
-            let (start, end, excerpt) = match finding.text {
-                Some(text) => (
-                    Some(offset(text.start)),
-                    Some(offset(text.end)),
-                    Some(text.excerpt),
-                ),
-                None => (None, None, None),
-            };
-            TalentSearchFinding {
-                rule_id: finding.rule_id.to_owned(),
-                severity: finding.severity.into(),
-                category: finding.category.into(),
-                code,
-                legal_reference: Some(finding.legal_reference.to_owned()),
-                pointer: finding.pointer,
-                start,
-                end,
-                excerpt,
-                source_text: None,
-            }
-        })
-        .collect();
+    let mut findings: Vec<TalentSearchFinding> = page.warnings.into_iter().map(finding).collect();
     // Proxies for a protected characteristic, which follow no single law (spec §7.2).
     let proxy = |code: &str, category, pointer: &str| TalentSearchFinding {
         rule_id: code.to_owned(),

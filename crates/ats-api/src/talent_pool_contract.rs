@@ -375,32 +375,9 @@ pub struct RediscoverySuggestion {
 #[allow(dead_code)] // OpenAPI declaration only.
 fn lookup_talent_by_key() {}
 
-#[utoipa::path(
-    post, path = "/v1/business-units/{business_unit_id}/talent-pool/natural-search", tag = "talent-pool",
-    operation_id = "searchTalentPoolInPlainWords",
-    description = "Talent pool contract preview. User session only. Requires candidates.pii.read.",
-    params(("business_unit_id" = String, Path, format = "uuid")),
-    request_body = NaturalSearchRequest,
-    responses(
-        (status = 200, description = "Success.", body = NaturalSearchResult),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "Not found.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "Ai-not-configured.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 413, description = "Payload too large.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Validation failed.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 429, description = "Rate limited.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 500, description = "Internal error.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 502, description = "The AI provider failed.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 503, description = "Retryable: service unavailable.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn search_talent_pool_in_plain_words() {}
-
 #[derive(OpenApi)]
 #[openapi(
-    paths(lookup_talent_by_key, search_talent_pool_in_plain_words),
+    paths(lookup_talent_by_key),
     components(schemas(
         StructuredSearchFilter,
         TalentSearchResult,

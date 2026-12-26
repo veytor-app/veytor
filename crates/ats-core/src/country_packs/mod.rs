@@ -378,6 +378,16 @@ impl CountryPackRegistry {
     }
 }
 
+/// The decimal places of the minor unit of an ISO 4217 currency.
+pub fn currency_exponent(code: &str) -> u32 {
+    match code {
+        "BIF" | "CLP" | "DJF" | "GNF" | "ISK" | "JPY" | "KMF" | "KRW" | "PYG" | "RWF" | "UGX"
+        | "UYI" | "VND" | "VUV" | "XAF" | "XOF" | "XPF" => 0,
+        "BHD" | "IQD" | "JOD" | "KWD" | "LYD" | "OMR" | "TND" => 3,
+        _ => 2,
+    }
+}
+
 /// Whether `code` is the ISO 4217 currency of at least one country in the committed table. A
 /// business unit may use any of them, whatever its country (spec §5.2).
 pub fn is_known_currency(code: &str) -> bool {
