@@ -123,6 +123,9 @@ pub type Enqueued<'a> = Pin<Box<dyn Future<Output = Result<(), DbError>> + Send 
 /// The result of an enqueue that a live task can absorb: whether it wrote one.
 pub type EnqueuedIfAbsent<'a> = Pin<Box<dyn Future<Output = Result<bool, DbError>> + Send + 'a>>;
 
+/// The result of an enqueue of many that live tasks can absorb: the applications it wrote for.
+pub type EnqueuedOfMany<'a> = Pin<Box<dyn Future<Output = Result<Vec<Uuid>, DbError>> + Send + 'a>>;
+
 /// The answer of [`ResumeQueue::parse_is_live`].
 pub type Liveness<'a> = Pin<Box<dyn Future<Output = Result<bool, DbError>> + Send + 'a>>;
 
@@ -195,6 +198,14 @@ pub trait ResumeQueue: Send + Sync {
         input: &'a EvaluateFitInput,
         key: &'a str,
     ) -> EnqueuedIfAbsent<'a>;
+
+    /// [`Self::evaluate_fit_if_absent`] for many tasks, each under its own key, in a number of
+    /// statements that does not depend on them. Returns the applications whose task it wrote.
+    fn evaluate_fits_if_absent<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        tasks: &'a [(EvaluateFitInput, String)],
+    ) -> EnqueuedOfMany<'a>;
 
     /// The children of one batch of a fan-out, each with its key, in one statement: the batch
     /// holds the job gate. A live task with the same key absorbs its child, and so does a child of
