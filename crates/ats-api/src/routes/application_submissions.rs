@@ -5,6 +5,7 @@
 //! under the email it proved.
 
 use ats_core::auth::link_token::LinkToken;
+use ats_core::country_packs::CountryPackRegistry;
 use ats_core::country_packs::privacy::Purpose;
 use ats_core::fast_apply::DocumentContentKind;
 use ats_core::fast_apply::confirmation::{ConfirmError, Confirmation, Confirming, ConsentResult};
@@ -225,6 +226,7 @@ pub async fn confirm_application_submission(
         resumes: state.resume_queue().await?,
         clock: state.clock.as_ref(),
         trace_id: TraceId::parse(trace_id(&request_id)),
+        privacy_profile: CountryPackRegistry::privacy_profile,
     };
     let mut refusal = ApiError::Unauthenticated;
     for proof in proofs(&headers) {

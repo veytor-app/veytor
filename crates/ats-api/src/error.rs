@@ -6,7 +6,7 @@
 //! request path) and `trace_id` (the request ID), converts framework errors (unknown route, wrong
 //! method, oversized body, panic) that are not Problem Details yet, and logs the cause of every
 //! `5xx` once, at `error` level, without putting it in the response. The log line carries a
-//! [`SafeCause`], never the driver or client message.
+//! [`SafeCause`](crate::safe_cause::SafeCause), never the driver or client message.
 
 use std::fmt;
 use std::sync::Arc;
@@ -28,7 +28,7 @@ use ats_core::storage::{BackendFailure, StorageError};
 
 use crate::health::Check;
 use crate::request_id::RequestId;
-use crate::safe_cause::SafeCause;
+use crate::safe_cause;
 use crate::talent_pool_contract::TalentKeyKind;
 
 /// The media type of every error response.
@@ -1090,7 +1090,7 @@ pub async fn problem_details(request: Request, next: Next) -> Response {
     };
 
     if error.status().is_server_error() {
-        let cause = SafeCause::of(error.as_ref());
+        let cause = safe_cause::of(error.as_ref());
         tracing::error!(
             trace_id = trace_id.as_deref().unwrap_or("-"),
             status = error.status().as_u16(),

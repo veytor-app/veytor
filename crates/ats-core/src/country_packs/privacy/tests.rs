@@ -755,3 +755,40 @@ fn a_neutral_notice_without_a_contact_names_the_organization_only() {
         }
     }
 }
+
+/// The talent pool notices state the months in fixed words, and a grant under them expires by the
+/// shorter pack of unit and candidate country: while that holds, every pack and every notice
+/// must say the same number.
+#[test]
+fn every_talent_pool_notice_states_the_months_of_every_pack() {
+    const SPEC: &str = "see docs/specs/consent-privacy-and-ai-audit.md section 6.3: before a \
+                        pack goes below 24 months, the notice must state the months that apply";
+    let months = profile("US").talent_pool_validity_months;
+    for code in CountryCode::all() {
+        let profile = profile(code.as_str());
+        assert_eq!(
+            profile.talent_pool_validity_months, months,
+            "{code}; {SPEC}"
+        );
+        for (locale, unit) in [
+            (NoticeLocale::EnUs, "months"),
+            (NoticeLocale::PtBr, "meses"),
+        ] {
+            let notice = profile
+                .notices
+                .get(NoticeKind::Purpose(Purpose::TalentPool), locale);
+            let words: Vec<&str> = notice.template().split_whitespace().collect();
+            let stated: Vec<&str> = words
+                .windows(2)
+                .filter(|pair| pair[1].trim_end_matches([',', '.']) == unit)
+                .map(|pair| pair[0])
+                .collect();
+            assert_eq!(stated, [months.to_string()], "{code} {unit}; {SPEC}");
+        }
+    }
+    assert_eq!(
+        NoticeLocale::ALL.len(),
+        2,
+        "add the new locale here; {SPEC}"
+    );
+}

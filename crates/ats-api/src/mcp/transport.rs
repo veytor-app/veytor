@@ -26,7 +26,7 @@ use crate::mcp::envelope::{self, Message};
 use crate::mcp::registry;
 use crate::request_id::RequestId;
 use crate::routes::auth::trace_id;
-use crate::safe_cause::SafeCause;
+use crate::safe_cause;
 
 /// The protocol versions the server speaks, oldest first. A request without an
 /// `MCP-Protocol-Version` header is taken as the oldest: the MCP default, `2025-03-26`, is not
@@ -110,7 +110,7 @@ impl FromRequestParts<AppState> for McpPrincipal {
                     ats_core::auth::mcp_keys::record_use(&state.pool, &key, state.clock.now()).await
                 {
                     tracing::warn!(
-                        error = ?SafeCause::of(&err),
+                        error = ?safe_cause::of(&err),
                         api_key_id = %key.api_key_id,
                         "the key's use was not recorded"
                     );
@@ -342,7 +342,7 @@ async fn call_tool(
             (error.problem_value("/mcp", Some(trace_id)), true)
         }
         Err(error) => {
-            let cause = SafeCause::of(&error);
+            let cause = safe_cause::of(&error);
             tracing::error!(
                 trace_id,
                 cause = %cause.summary,

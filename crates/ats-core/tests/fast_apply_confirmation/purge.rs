@@ -1,5 +1,9 @@
 //! The purge of expired submissions (§5.7), on the injectable clock.
 
+use std::cell::RefCell;
+use std::sync::Once;
+
+use ats_core::ai::PgUsageStore;
 use ats_core::auth::cleanup;
 use ats_core::fast_apply::purge;
 
@@ -245,4 +249,224 @@ async fn a_failed_delete_of_ended_records_does_not_keep_an_expired_submission() 
 
     assert_eq!(fixture.count("application_submissions").await, 0);
     assert_eq!(fixture.count("confirmation_email_days").await, 0);
+}
+
+/// Adds expired submissions until the organization has `count`, and returns their IDs in order.
+async fn expired_submissions(fixture: &Fixture, count: usize) -> Vec<Uuid> {
+    fixture.submit("New Person", 'a').await;
+    let org = fixture.org.as_uuid();
+    fixture
+        .run(&format!(
+            "INSERT INTO application_submissions
+             SELECT (jsonb_populate_record(s, jsonb_build_object(
+                 'id', gen_random_uuid(),
+                 'upload', jsonb_set(s.upload, '{{object_key}}',
+                     to_jsonb((s.upload ->> 'object_key') || '-' || n))))).*
+             FROM application_submissions s, generate_series(2, {count}) n
+             WHERE s.organization_id = '{org}'"
+        ))
+        .await;
+    fixture.clock.advance(HOUR * 49);
+    let ids: Vec<Uuid> = fixture
+        .scalar(&format!(
+            "SELECT array_agg(id ORDER BY id) FROM application_submissions
+             WHERE organization_id = '{org}'"
+        ))
+        .await;
+    assert_eq!(ids.len(), count);
+    ids
+}
+
+/// One run deletes every submission but the `broken` ones, each counted and audited once, and
+/// fails; the run after the repair deletes those.
+async fn assert_only_the_broken_stay(fixture: &Fixture, ids: &[Uuid], broken: &[Uuid]) {
+    let listed: Vec<String> = broken.iter().map(|id| format!("'{id}'")).collect();
+    let condition = format!("FOR EACH ROW WHEN (OLD.id IN ({}))", listed.join(","));
+    break_deletes(fixture, "application_submissions", &condition).await;
+
+    assert!(
+        purge::expired(&fixture.pool, fixture.clock_now())
+            .await
+            .is_err()
+    );
+
+    let left: Vec<Uuid> = fixture
+        .scalar("SELECT array_agg(id ORDER BY id) FROM application_submissions")
+        .await;
+    assert_eq!(left, broken);
+    assert_dropped(fixture, ids.len() - broken.len()).await;
+
+    repair(fixture, "application_submissions").await;
+    assert_eq!(fixture.purge().await, broken.len() as u64);
+    assert_eq!(fixture.count("application_submissions").await, 0);
+    assert_dropped(fixture, ids.len()).await;
+}
+
+async fn assert_dropped(fixture: &Fixture, count: usize) {
+    let counted: i64 = fixture
+        .scalar("SELECT dropped_count::bigint FROM job_intake_drops WHERE reason = 'expired'")
+        .await;
+    let audited: i64 = fixture
+        .scalar("SELECT count(*) FROM audit_logs WHERE action = 'application.submission_dropped'")
+        .await;
+    assert_eq!((counted, audited), (count as i64, count as i64));
+}
+
+#[tokio::test]
+async fn a_submission_that_cannot_be_deleted_does_not_keep_the_others() {
+    let fixture = fixture().await;
+    let ids = expired_submissions(&fixture, 53).await;
+    assert_only_the_broken_stay(&fixture, &ids, &ids[..1]).await;
+}
+
+#[tokio::test]
+async fn failures_in_two_batches_do_not_keep_the_others() {
+    let fixture = fixture().await;
+    let ids = expired_submissions(&fixture, 103).await;
+    assert_only_the_broken_stay(&fixture, &ids, &[ids[3], ids[60]]).await;
+}
+
+/// A lost connection and a lock timeout are no single row's fault: the organization waits for
+/// the next run after one attempt, and the other organizations go on.
+#[tokio::test]
+async fn a_lost_connection_or_a_lock_timeout_stops_only_that_organization() {
+    for fault in [
+        "PERFORM pg_terminate_backend(pg_backend_pid());",
+        "RAISE EXCEPTION USING ERRCODE = 'lock_not_available';",
+    ] {
+        let fixture = fixture().await;
+        let neighbor = fixture.neighbor().await;
+        expired_submissions(&fixture, 3).await;
+        neighbor.submit("Other Person", 'b').await;
+        neighbor.clock.advance(HOUR * 49);
+        // A sequence keeps its value when the transaction rolls back.
+        fixture.run("CREATE SEQUENCE test_attempts").await;
+        fixture
+            .run(&format!(
+                "CREATE FUNCTION test_fault() RETURNS trigger LANGUAGE plpgsql AS $$
+                 BEGIN PERFORM nextval('test_attempts'); {fault} RETURN OLD; END $$"
+            ))
+            .await;
+        fixture
+            .run(&format!(
+                "CREATE TRIGGER test_fault BEFORE DELETE ON application_submissions
+                 FOR EACH ROW WHEN (OLD.organization_id = '{}')
+                 EXECUTE FUNCTION test_fault()",
+                fixture.org.as_uuid()
+            ))
+            .await;
+
+        assert!(
+            purge::expired(&fixture.pool, fixture.clock_now())
+                .await
+                .is_err(),
+            "{fault}"
+        );
+
+        let attempts: i64 = fixture.scalar("SELECT last_value FROM test_attempts").await;
+        assert_eq!(attempts, 1, "{fault}");
+        assert_eq!(fixture.count("application_submissions").await, 3, "{fault}");
+    }
+}
+
+thread_local! {
+    static LOG: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Writes to the log of the thread that logs, which is the thread of its test.
+struct ThreadLog;
+
+impl std::io::Write for ThreadLog {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        LOG.with_borrow_mut(|log| log.extend_from_slice(bytes));
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Starts to record the warnings of this thread. The subscriber is global, so that no test on
+/// another thread can switch a callsite off for this one.
+fn record_warnings() {
+    static SUBSCRIBER: Once = Once::new();
+    SUBSCRIBER.call_once(|| {
+        tracing_subscriber::fmt()
+            .with_writer(|| ThreadLog)
+            .with_max_level(tracing::Level::WARN)
+            .with_ansi(false)
+            .init();
+    });
+    LOG.with_borrow_mut(Vec::clear);
+}
+
+fn warnings() -> String {
+    LOG.with_borrow(|log| String::from_utf8(log.clone()).unwrap())
+}
+
+#[tokio::test]
+async fn a_failed_submission_logs_the_purge_whose_row_it_is_and_the_sqlstate() {
+    let fixture = fixture().await;
+    let ids = expired_submissions(&fixture, 2).await;
+    let condition = format!("FOR EACH ROW WHEN (OLD.id = '{}')", ids[0]);
+    break_deletes(&fixture, "application_submissions", &condition).await;
+    record_warnings();
+
+    assert!(
+        purge::expired(&fixture.pool, fixture.clock_now())
+            .await
+            .is_err()
+    );
+
+    let log = warnings();
+    let line = log
+        .lines()
+        .find(|line| line.contains(&format!("submission_id={}", ids[0])))
+        .unwrap_or_else(|| panic!("{log}"));
+    for part in [
+        "purge=\"expired_applications\"".to_owned(),
+        format!("organization_id={}", fixture.org.as_uuid()),
+        "sqlstate=\"P0001\"".to_owned(),
+    ] {
+        assert!(line.contains(&part), "{part}: {line}");
+    }
+    // The text of the database's error, which the trigger raises.
+    assert!(!log.contains("refused by the test"), "{log}");
+}
+
+#[tokio::test]
+async fn every_other_purge_that_fails_logs_its_cause() {
+    let fixture = fixture().await;
+    for table in ["sessions", "identity_phone_sends", "llm_rate_windows"] {
+        fixture
+            .run(&format!("ALTER TABLE {table} RENAME TO {table}_moved"))
+            .await;
+    }
+    record_warnings();
+
+    assert!(
+        cleanup::purge_expired(&fixture.pool, fixture.clock_now())
+            .await
+            .is_err()
+    );
+    assert!(
+        PgUsageStore::new(fixture.pool.clone())
+            .purge_expired_rate_windows(fixture.clock_now())
+            .await
+            .is_err()
+    );
+
+    let log = warnings();
+    for purge in ["sessions", "identity_rows", "llm_rate_windows"] {
+        let line = log
+            .lines()
+            .find(|line| line.contains(&format!("purge=\"{purge}\"")))
+            .unwrap_or_else(|| panic!("{purge}: {log}"));
+        assert!(line.contains("sqlstate=\"42P01\""), "{line}");
+    }
+    assert!(
+        !log.contains("_moved") && !log.contains("does not exist"),
+        "{log}"
+    );
 }

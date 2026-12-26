@@ -10,6 +10,7 @@ use crate::auth::sessions;
 use crate::auth::throttle::LoginThrottle;
 use crate::db::DbError;
 use crate::repo::micros;
+use crate::safe_cause::purge_failed;
 use crate::tenancy::SystemTx;
 
 /// What one [`purge_expired`] call deleted.
@@ -46,17 +47,35 @@ pub struct PurgeFailed {
 /// phone-proof rows that aged out ([`crate::identity::cleanup::purge_expired`]), and every
 /// expired unconfirmed application ([`crate::fast_apply::purge::expired`]).
 ///
-/// Every purge runs, also when an earlier one failed.
+/// Every purge runs, also when an earlier one failed, and each failure is logged.
 pub async fn purge_expired(pool: &PgPool, now: Timestamp) -> Result<PurgeReport, PurgeFailed> {
-    let sessions = sessions::purge_expired(pool, now).await;
-    let throttle_windows = LoginThrottle::new(pool.clone()).purge_expired(now).await;
-    let reset_tokens = password_reset::purge_expired_tokens(pool, now).await;
-    let reset_windows = ResetThrottle::new(pool.clone()).purge_expired(now).await;
-    let portal_links = crate::portal::links::purge_expired(pool, now).await;
-    let portal_sessions = crate::portal::sessions::purge_expired(pool, now).await;
-    let sso_flows = purge_sso_flows(pool, now).await;
+    let sessions = logged("sessions", sessions::purge_expired(pool, now).await);
+    let throttle_windows = logged(
+        "login_throttle_windows",
+        LoginThrottle::new(pool.clone()).purge_expired(now).await,
+    );
+    let reset_tokens = logged(
+        "password_reset_tokens",
+        password_reset::purge_expired_tokens(pool, now).await,
+    );
+    let reset_windows = logged(
+        "password_reset_windows",
+        ResetThrottle::new(pool.clone()).purge_expired(now).await,
+    );
+    let portal_links = logged(
+        "portal_links",
+        crate::portal::links::purge_expired(pool, now).await,
+    );
+    let portal_sessions = logged(
+        "portal_sessions",
+        crate::portal::sessions::purge_expired(pool, now).await,
+    );
+    let sso_flows = logged("sso_sign_in_flows", purge_sso_flows(pool, now).await);
     let submissions = crate::fast_apply::purge::expired(pool, now).await;
-    let identity = crate::identity::cleanup::purge_expired(pool, now).await;
+    let identity = logged(
+        "identity_rows",
+        crate::identity::cleanup::purge_expired(pool, now).await,
+    );
 
     let applications_failed = submissions.is_err();
     let others_failed = [
@@ -89,6 +108,11 @@ pub async fn purge_expired(pool: &PgPool, now: Timestamp) -> Result<PurgeReport,
         others: others_failed,
         source,
     })
+}
+
+/// Logs the failure of one purge. The submission purge logs its own, with the organization.
+fn logged<T>(purge: &'static str, result: Result<T, DbError>) -> Result<T, DbError> {
+    result.inspect_err(|error| purge_failed(purge, None, None, error))
 }
 
 async fn purge_sso_flows(pool: &PgPool, now: Timestamp) -> Result<u64, DbError> {
