@@ -12,6 +12,7 @@
 //! example `111.111.111-11`).
 
 mod privacy;
+pub(super) mod stages;
 
 use super::{Disclosure, disclosure_version};
 use std::sync::LazyLock;

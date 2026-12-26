@@ -196,6 +196,32 @@ async fn applications_export_includes_only_the_candidates_stage_history_and_surv
         assert_eq!(section["applications"], json!([]));
     }
 
+    // Default stages are named in the candidate's language; a stage someone named keeps its name.
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+        .bind(org.as_uuid().to_string())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let updated = sqlx::query("UPDATE candidates SET locale = 'pt-BR' WHERE id = $1")
+        .bind(reference.candidate_id.as_uuid())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(updated.rows_affected(), 1);
+    tx.commit().await.unwrap();
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    let section = provider
+        .export(&mut tx, &reference, &audience, &Default::default())
+        .await
+        .unwrap();
+    drop(tx);
+    let history = &section["applications"][0]["stage_history"];
+    assert_eq!(history[0]["from_stage"], json!(null));
+    assert_eq!(history[0]["to_stage"], "Inscrição");
+    assert_eq!(history[1]["from_stage"], "Inscrição");
+    assert_eq!(history[1]["to_stage"], "Onsite interview");
+
     let before_applications = testing::snapshot(&pool, "applications").await;
     let before_transitions = testing::snapshot(&pool, "stage_transitions").await;
     let mut tx = testing::tenant_tx(&pool, org).await;

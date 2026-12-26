@@ -4,12 +4,12 @@ use jiff::Timestamp;
 use uuid::Uuid;
 
 use crate::candidates::identity::Digest;
+use crate::country_packs::{NoticeLocale, default_stage_label};
 use crate::db::DbError;
 use crate::ids::{BusinessUnitId, CandidateId};
 use crate::repo::{micros, phone_state, tenant_sql};
 use crate::tenancy::TenantTx;
 
-#[derive(sqlx::FromRow)]
 pub(crate) struct ApplicationHistoryRow {
     pub id: Uuid,
     pub job_title: String,
@@ -18,20 +18,35 @@ pub(crate) struct ApplicationHistoryRow {
     pub moved_at_micros: Option<i64>,
 }
 
+#[derive(sqlx::FromRow)]
+struct StoredHistoryRow {
+    id: Uuid,
+    job_title: String,
+    locale: String,
+    from_name: Option<String>,
+    from_key: Option<String>,
+    to_name: Option<String>,
+    to_key: Option<String>,
+    moved_at_micros: Option<i64>,
+}
+
 /// Reads the candidate's applications with complete stage history, including archived stages.
-/// The caller holds the candidate lock for the export transaction.
+/// A default stage is named in the candidate's stored locale, `en-US` when that is not one the
+/// product is written in. The caller holds the candidate lock for the export transaction.
 pub(crate) async fn application_history(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     candidate: CandidateId,
 ) -> Result<Vec<ApplicationHistoryRow>, DbError> {
-    const HISTORY: &str = "SELECT a.id, j.title AS job_title,
-    COALESCE(src.name, initcap(src.default_key COLLATE \"C\")) AS from_stage,
-    COALESCE(dst.name, initcap(dst.default_key COLLATE \"C\")) AS to_stage,
+    const HISTORY: &str = "SELECT a.id, j.title AS job_title, c.locale,
+    src.name AS from_name, src.default_key AS from_key,
+    dst.name AS to_name, dst.default_key AS to_key,
     (EXTRACT(EPOCH FROM t.moved_at) * 1000000)::bigint AS moved_at_micros
 FROM applications a
 JOIN jobs j ON (j.organization_id, j.business_unit_id, j.id) =
     (a.organization_id, a.business_unit_id, a.job_id)
+JOIN candidates c ON (c.organization_id, c.business_unit_id, c.id) =
+    (a.organization_id, a.business_unit_id, a.candidate_id)
 LEFT JOIN stage_transitions t ON (t.organization_id, t.business_unit_id, t.job_id, t.application_id) =
     (a.organization_id, a.business_unit_id, a.job_id, a.id)
 LEFT JOIN pipeline_stages src ON (src.organization_id, src.business_unit_id, src.job_id, src.id) =
@@ -40,12 +55,28 @@ LEFT JOIN pipeline_stages dst ON (dst.organization_id, dst.business_unit_id, dst
     (t.organization_id, t.business_unit_id, t.job_id, t.to_stage_id)
 WHERE /*tenant*/a.organization_id = $1 AND a.business_unit_id = $2 AND a.candidate_id = $3
 ORDER BY a.created_at, a.id, t.moved_at, t.id";
-    Ok(sqlx::query_as(&tenant_sql(HISTORY))
+    let rows: Vec<StoredHistoryRow> = sqlx::query_as(&tenant_sql(HISTORY))
         .bind(tx.organization_id().as_uuid())
         .bind(unit.as_uuid())
         .bind(candidate.as_uuid())
         .fetch_all(tx.conn())
-        .await?)
+        .await?;
+    Ok(rows.into_iter().map(named).collect())
+}
+
+/// A stage someone named keeps its name; a default stage takes the label of its key.
+fn named(row: StoredHistoryRow) -> ApplicationHistoryRow {
+    let locale = NoticeLocale::parse(&row.locale).unwrap_or(NoticeLocale::EnUs);
+    let stage = |name: Option<String>, key: Option<String>| {
+        name.or_else(|| key.map(|key| default_stage_label(locale, &key).map_or(key, str::to_owned)))
+    };
+    ApplicationHistoryRow {
+        id: row.id,
+        job_title: row.job_title,
+        from_stage: stage(row.from_name, row.from_key),
+        to_stage: stage(row.to_name, row.to_key),
+        moved_at_micros: row.moved_at_micros,
+    }
 }
 
 /// Clears the identifying fields, keeping the candidate for funnel counts. The caller holds the

@@ -12,6 +12,7 @@ use ats_core::auth::{OrgRole, sessions};
 
 use ats_core::ai::LlmError;
 use ats_core::candidates::ValidCandidate;
+use ats_core::candidates::identity::ProofKind;
 use ats_core::country_packs::Purpose;
 use ats_core::country_packs::{CountryCode, NoticeLocale};
 use ats_core::db;
@@ -20,14 +21,18 @@ use ats_core::ids::{BusinessUnitId, CandidateId, OrganizationId, UserId};
 use ats_core::llm_credentials::{
     self, CredentialsFallback, CredentialsInput, DbCredentialResolver,
 };
+use ats_core::portal::{self, overview};
 use ats_core::privacy::ExportAudience;
 use ats_core::privacy::ai_audit;
+use ats_core::privacy::audit::Actor;
 use ats_core::privacy::consents::ConsentAction;
-use ats_core::privacy::registry::{CandidateRef, CurrentKeys, PROVIDERS};
+use ats_core::privacy::export;
+use ats_core::privacy::registry::{CandidateRef, CurrentKeys, ExportContext, PROVIDERS};
 use ats_core::repo;
 use ats_core::resumes::hooks::Hooks;
 use ats_core::secret::Secret;
 use ats_core::secrets::{SecretKeys, test_key_entry};
+use ats_core::storage::{ContentKind, LocalFsObjectStore, ObjectKey, ObjectStore};
 use ats_core::talent::jobs::{
     BACKFILL_BATCH, BACKFILL_DELAY, DEFAULT_REPAIR_BATCH, INDEX_VERSION, TalentAi, TalentJobs,
 };
@@ -533,6 +538,26 @@ async fn the_export_says_whether_the_candidate_is_in_the_pool_and_what_they_pref
     );
 }
 
+/// An entry of a profile built from a document that came under an address the candidate no longer
+/// holds is read neither in the export nor in the portal; one under the current address is.
+#[tokio::test]
+async fn the_embedding_entry_of_a_previous_address_is_withheld() {
+    let w = world().await;
+    // The parsed document arrived by mail from the candidate's address.
+    w.sent_from("ana@acme.test").await;
+    w.join_pool().await;
+    w.refresh().await;
+
+    assert_eq!(w.embedding_entries_read().await, (1, 1, 0));
+
+    w.update_candidate(
+        |candidate| candidate.email = Some("new@acme.test".into()),
+        true,
+    )
+    .await;
+    assert_eq!(w.embedding_entries_read().await, (0, 0, 1));
+}
+
 /// The section the talent provider writes, through the registry that owns the tables.
 async fn talent_export(tx: &mut ats_core::tenancy::TenantTx, w: &World) -> serde_json::Value {
     let audience = w.staff().await;
@@ -830,6 +855,108 @@ impl World {
         } else {
             drop(tx);
         }
+    }
+}
+
+impl World {
+    /// Where the mailed resume is stored.
+    fn mailed_key(&self) -> ObjectKey {
+        ObjectKey::for_organization(self.org.as_uuid(), "resumes", "mailed").expect("a key")
+    }
+
+    /// Records that the candidate's one document arrived by mail from `email`.
+    async fn sent_from(&self, email: &str) {
+        let digest = testing::digest_keys()
+            .proof_key_digest(self.org, ProofKind::Email, email)
+            .to_array();
+        let mut tx = self.raw().await;
+        sqlx::query(
+            "UPDATE candidate_documents SET channel = 'inbound_email', review_status = 'accepted',
+                 sender_key_digest = $1, object_key = $3
+             WHERE candidate_id = $2",
+        )
+        .bind(&digest[..])
+        .bind(self.candidate.as_uuid())
+        .bind(self.mailed_key().to_string())
+        .execute(&mut *tx)
+        .await
+        .expect("the sender");
+        tx.commit().await.expect("commit");
+    }
+
+    /// The profile embedding entries the export lists and the portal lists, and how many the
+    /// export says it left out.
+    async fn embedding_entries_read(&self) -> (usize, usize, u64) {
+        let (_, token) = testing::insert_portal_session(
+            &self.pool,
+            self.org,
+            self.unit,
+            self.candidate,
+            "session@acme.test",
+            self.clock.now(),
+        )
+        .await;
+        let clock = self.clock.as_ref();
+        let principal =
+            portal::sessions::authenticate(&self.pool, &testing::digest_keys(), &token, clock)
+                .await
+                .expect("authenticate")
+                .expect("a portal session");
+        let mut tx = testing::tenant_tx(&self.pool, self.org).await;
+        let listed = overview::evaluations(&mut tx, &principal, self.clock.now(), None, 10)
+            .await
+            .expect("the evaluations");
+        let audience = self.staff().await;
+        // The export signs a link to each mailed file, so the file must be in the store.
+        let files = tempfile::tempdir().expect("a directory");
+        let store = LocalFsObjectStore::new(
+            files.path().to_owned(),
+            Secret::new(vec![7; 32]),
+            1 << 20,
+            self.clock.clone(),
+        );
+        store
+            .put(&self.mailed_key(), b"%PDF-1.7\n%%EOF\n", ContentKind::Pdf)
+            .await
+            .expect("stored");
+        let exported = testing::export_document(
+            &mut tx,
+            &self.reference(),
+            &export::Caller {
+                audience: &audience,
+                actor: Actor::User(self.owner),
+                trace_id: None,
+            },
+            export::ExportFor::NewRequest,
+            &ExportContext {
+                keys: &testing::digest_keys(),
+                store: Some(&store as &dyn ObjectStore),
+                clock,
+                white_label_rpo: false,
+                share_grant: None,
+            },
+        )
+        .await
+        .expect("export");
+        let exported_entries = exported["ai_evaluations"]
+            .as_array()
+            .expect("the AI evaluations")
+            .iter()
+            .filter(|entry| entry["feature"] == "talent.profile")
+            .count();
+        let omitted = exported["omitted"]
+            .as_array()
+            .expect("the omissions")
+            .iter()
+            .filter(|omission| omission["section"] == "ai_audit_entries")
+            .filter_map(|omission| omission["count"].as_u64())
+            .sum();
+        let listed = listed
+            .items
+            .iter()
+            .filter(|item| item.feature == "talent.profile")
+            .count();
+        (exported_entries, listed, omitted)
     }
 }
 

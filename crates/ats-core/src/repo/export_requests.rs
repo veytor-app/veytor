@@ -9,6 +9,7 @@ use uuid::Uuid;
 use crate::db::DbError;
 use crate::ids::{BusinessUnitId, CandidateId, PortalSessionId, UserId};
 use crate::privacy::ai_audit::chain::ChainRow;
+use crate::repo::ai_audit::criterion_names;
 use crate::repo::{micros, tenant_sql};
 use crate::tenancy::TenantTx;
 
@@ -58,19 +59,24 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id 
 ORDER BY chain_seq DESC
 LIMIT 1";
 
-const PAGE: &str = "\
+const PAGE: &str = concat!(
+    "\
 SELECT l.id, l.organization_id, l.business_unit_id, l.candidate_id, l.purpose, l.consent_id,
        l.feature, l.llm_purpose, l.provider, l.model, l.prompt_version, l.weights,
        l.input_digest, l.payload_digest, l.usage_record_id, l.request_id,
        (extract(epoch FROM l.occurred_at) * 1000000)::bigint AS occurred_at_micros,
-       l.chain_version, l.chain_seq, l.prev_hash, l.row_hash, p.outcome
+       l.chain_version, l.chain_seq, l.prev_hash, l.row_hash, p.outcome,
+       ",
+    criterion_names!(),
+    "
 FROM ai_scoring_audit_logs l
 LEFT JOIN ai_audit_payloads p ON p.entry_id = l.id AND p.organization_id = l.organization_id
      AND p.business_unit_id = l.business_unit_id AND p.candidate_id = l.candidate_id
 WHERE /*tenant*/l.organization_id = $1 AND l.business_unit_id = $2 AND l.candidate_id = $3
   AND l.chain_seq > $4 AND l.chain_seq <= $5
 ORDER BY l.chain_seq
-LIMIT $6";
+LIMIT $6"
+);
 
 /// The queries of this module, for the REL-01 test.
 pub const QUERIES: [&str; 8] = [
@@ -200,6 +206,15 @@ pub async fn high_water(
         .unwrap_or(0))
 }
 
+/// One entry of an export page.
+pub struct PageRow {
+    pub entry: ChainRow,
+    /// The evaluation, while it exists.
+    pub outcome: Option<String>,
+    /// What `criterion_names!` selects.
+    pub criterion_names: Option<String>,
+}
+
 /// Up to `limit` entries of the candidate after `after_seq` and up to `up_to_seq`, oldest first,
 /// each with its outcome while it exists.
 pub async fn page(
@@ -209,7 +224,7 @@ pub async fn page(
     after_seq: i64,
     up_to_seq: i64,
     limit: i64,
-) -> Result<Vec<(ChainRow, Option<String>)>, DbError> {
+) -> Result<Vec<PageRow>, DbError> {
     let organization_id = tx.organization_id();
     let rows = sqlx::query(&tenant_sql(PAGE))
         .bind(organization_id.as_uuid())
@@ -222,10 +237,11 @@ pub async fn page(
         .await?;
     rows.iter()
         .map(|row| {
-            Ok((
-                crate::repo::ai_audit::read_row(row)?,
-                row.try_get("outcome")?,
-            ))
+            Ok(PageRow {
+                entry: crate::repo::ai_audit::read_row(row)?,
+                outcome: row.try_get("outcome")?,
+                criterion_names: row.try_get("criterion_names")?,
+            })
         })
         .collect()
 }

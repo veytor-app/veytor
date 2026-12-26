@@ -744,14 +744,27 @@ impl TalentJobs {
         if let Some(event) = unused {
             record(&mut tx, unit, candidate, event, now).await?;
         }
-        if let Answer::Embedded(embeddings, digest) = answer {
+        if let (Answer::Embedded(embeddings, digest), Some((claim, _))) = (answer, called) {
             store_embedding(
                 &mut tx, unit, candidate, profile, &grants, embeddings, digest,
             )
             .await?;
-            ai_audit::append_profile_embedding(&mut tx, &grants.ai, embeddings, digest, now)
-                .await
-                .map_err(|_| Retry)?;
+            let entry =
+                ai_audit::append_profile_embedding(&mut tx, &grants.ai, embeddings, digest, now)
+                    .await
+                    .map_err(|_| Retry)?;
+            // What ties the entry to the document it was built from (`previous_address_entries`).
+            sqlx::query(&tenant_sql(
+                "UPDATE ai_call_finalizations SET ai_audit_entry_id = $4
+                 WHERE /*tenant*/organization_id = $1 AND subject_id = $2
+                   AND call_attempt_key = $3",
+            ))
+            .bind(organization.as_uuid())
+            .bind(prepared.parse)
+            .bind(call_key(claim))
+            .bind(entry.as_uuid())
+            .execute(tx.conn())
+            .await?;
         }
         tx.commit().await?;
         Ok(())

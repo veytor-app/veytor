@@ -918,15 +918,9 @@ async fn reevaluation_and_the_hooks_ask_only_for_open_jobs() {
 }
 
 impl Fixture {
-    /// The staff export as text. The providers of this epic give both audiences the same.
-    async fn export(&self) -> String {
-        let token = testing::insert_session(&self.pool, self.org, self.owner, self.now).await;
-        let staff = sessions::resolve(&self.pool, &token, self.now)
-            .await
-            .unwrap()
-            .unwrap()
-            .1
-            .unwrap();
+    /// A store holding each mailed file, which an export signs a link to. The directory lives
+    /// as long as the store is read.
+    async fn mailed_files(&self) -> (tempfile::TempDir, LocalFsObjectStore) {
         let files = tempfile::tempdir().expect("a directory");
         let store = LocalFsObjectStore::new(
             files.path().to_owned(),
@@ -951,6 +945,19 @@ impl Fixture {
                 .await
                 .expect("stored");
         }
+        (files, store)
+    }
+
+    /// The staff export as text.
+    async fn export(&self) -> String {
+        let token = testing::insert_session(&self.pool, self.org, self.owner, self.now).await;
+        let staff = sessions::resolve(&self.pool, &token, self.now)
+            .await
+            .unwrap()
+            .unwrap()
+            .1
+            .unwrap();
+        let (_files, store) = self.mailed_files().await;
         let mut tx = testing::tenant_tx(&self.pool, self.org).await;
         let exported = testing::export_document(
             &mut tx,
@@ -978,6 +985,103 @@ impl Fixture {
         tx.commit().await.unwrap();
         exported.to_string()
     }
+
+    /// The export the candidate downloads in the portal, as text.
+    async fn candidate_export(&self) -> String {
+        let (_files, store) = self.mailed_files().await;
+        let (_, token) = testing::insert_portal_session(
+            &self.pool,
+            self.org,
+            self.unit,
+            self.candidate,
+            "ana@acme.test",
+            self.now,
+        )
+        .await;
+        let clock = self.jobs.clock.as_ref();
+        let principal = ats_core::portal::sessions::authenticate(
+            &self.pool,
+            &testing::digest_keys(),
+            &token,
+            clock,
+        )
+        .await
+        .unwrap()
+        .expect("a portal session");
+        let mut tx = principal
+            .begin(&self.pool, ats_core::portal::PortalAccess::Write, clock)
+            .await
+            .unwrap()
+            .expect("a live session");
+        let exported = testing::export_document(
+            &mut tx,
+            &CandidateRef {
+                business_unit_id: self.unit,
+                candidate_id: self.candidate,
+                at: self.now,
+            },
+            &export::Caller {
+                audience: &ExportAudience::Candidate(principal),
+                actor: Actor::Candidate(self.candidate),
+                trace_id: None,
+            },
+            export::ExportFor::NewRequest,
+            &registry::ExportContext {
+                white_label_rpo: false,
+                share_grant: None,
+                keys: &testing::digest_keys(),
+                store: Some(&store as &dyn ObjectStore),
+                clock,
+            },
+        )
+        .await
+        .expect("export");
+        tx.commit().await.unwrap();
+        exported.to_string()
+    }
+}
+
+/// The `fit.score` and `fit.explain` entries name their criteria in both exports (ADR 0016 A6),
+/// by ID once the payload is gone.
+#[tokio::test]
+async fn both_exports_name_the_criteria_of_scores_and_explanations() {
+    let f = fixture().await;
+    // A mailed resume: the export signs a link to it, and `export` stores the file.
+    let grant = f.grant(ConsentAction::Granted).await;
+    let document = f.document(f.application, Some("ana@acme.test")).await;
+    f.parse(document, grant, &["Rust"]).await;
+    f.evaluate().await;
+    f.explain().await;
+
+    let named = [json!("Rust"), json!(CANARY)];
+    for export in [f.export().await, f.candidate_export().await] {
+        assert_eq!(criterion_names(&export, "fit.score"), named, "{export}");
+        assert_eq!(criterion_names(&export, "fit.explain"), named, "{export}");
+    }
+
+    f.run("DELETE FROM ai_audit_payloads").await;
+    let ids = [1_u128, 2].map(|id| json!(Uuid::from_u128(id).to_string()));
+    for export in [f.export().await, f.candidate_export().await] {
+        assert_eq!(criterion_names(&export, "fit.score"), ids, "{export}");
+        assert_eq!(criterion_names(&export, "fit.explain"), ids, "{export}");
+    }
+}
+
+/// The criterion names of the export's one entry of `feature`.
+fn criterion_names(export: &str, feature: &str) -> Vec<Value> {
+    let export: Value = serde_json::from_str(export).expect("a JSON document");
+    let entry = export["ai_evaluations"]
+        .as_array()
+        .expect("the AI evaluations")
+        .iter()
+        .find(|entry| entry["feature"] == feature)
+        .unwrap_or_else(|| panic!("no {feature} entry: {export}"));
+    entry["weights"]["criteria"]
+        .as_array()
+        .expect("criteria")
+        .iter()
+        .map(|criterion| criterion["name"].clone())
+        .collect()
 }
 
 #[tokio::test]

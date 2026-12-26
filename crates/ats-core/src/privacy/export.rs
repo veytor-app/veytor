@@ -23,8 +23,7 @@ use crate::fast_apply::ExportCompleteness;
 use crate::ids::CandidateId;
 use crate::portal::PortalPrincipal;
 use crate::privacy::ExportAudience;
-use crate::privacy::ai_audit::Weights;
-use crate::privacy::ai_audit::chain::ChainRow;
+use crate::privacy::ai_audit::{Weights, name_criteria};
 use crate::privacy::audit::{Actor, AuditEvent, TraceId};
 use crate::privacy::registry::{
     self, CandidateRef, CurrentKeys, ExportContext, PrivacyError, Recipient,
@@ -33,6 +32,7 @@ use crate::privacy::requests::{
     self, IdentityConfirmedVia, PrivacyRequest, RequestKind, RequestStatus, RequestedBy,
 };
 use crate::repo;
+use crate::repo::export_requests::PageRow;
 use crate::storage::ObjectKey;
 use crate::tenancy::TenantTx;
 
@@ -453,20 +453,20 @@ pub async fn page(
     )
     .await?;
     let current = keys_of(tx, context, &candidate);
-    let ids: Vec<Uuid> = rows.iter().map(|(row, _)| row.id).collect();
+    let ids: Vec<Uuid> = rows.iter().map(|row| row.entry.id).collect();
     let previous =
         crate::resumes::privacy::previous_address_entries(tx, reference, &current, &ids).await?;
     let next_after = rows
         .last()
-        .map(|(row, _)| row.chain_seq)
+        .map(|row| row.entry.chain_seq)
         .filter(|&last| last < export.high_water);
     let mut omitted = 0;
     let mut evaluations = Vec::with_capacity(rows.len());
-    for (row, outcome) in rows {
-        if previous.contains(&row.id) {
+    for row in rows {
+        if previous.contains(&row.entry.id) {
             omitted += 1;
         } else {
-            evaluations.push(evaluation(&row, outcome, audience)?);
+            evaluations.push(evaluation(row, audience)?);
         }
     }
     Ok(Page {
@@ -476,12 +476,14 @@ pub async fn page(
     })
 }
 
-fn evaluation(
-    row: &ChainRow,
-    outcome: Option<String>,
-    audience: &ExportAudience,
-) -> Result<Value, DbError> {
-    let stored = Weights::from_stored(&row.weights);
+fn evaluation(page_row: PageRow, audience: &ExportAudience) -> Result<Value, DbError> {
+    let PageRow {
+        entry: row,
+        outcome,
+        criterion_names,
+    } = page_row;
+    let mut stored = Weights::from_stored(&row.weights);
+    name_criteria(&mut stored, criterion_names.as_deref());
     let weights = match audience {
         ExportAudience::Candidate(_) => stored.candidate_view(),
         ExportAudience::Staff(_) => stored,

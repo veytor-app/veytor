@@ -28,6 +28,7 @@ mod phone;
 #[cfg(test)]
 mod postal_tests;
 pub mod privacy;
+mod stages;
 mod tax_id;
 #[cfg(test)]
 mod test_support;
@@ -46,6 +47,7 @@ pub use privacy::{
     Notice, NoticeKind, NoticeLocale, NoticeValues, Notices, PrivacyProfile, Purpose,
     RetentionRule, RightsDeadlines, notice_sha256,
 };
+pub(crate) use stages::default_stage_label;
 pub use tax_id::{TaxId, TaxIdError, TaxIdKind, TaxIdSubject, normalize_tax_id};
 
 use crate::messaging::ChannelKind;

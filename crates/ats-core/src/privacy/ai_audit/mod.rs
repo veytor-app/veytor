@@ -993,7 +993,7 @@ impl AiAuditCursor {
 
 /// A row that records its criteria by ID shows each name while the erasable payload holds it,
 /// and the ID after erasure (ADR 0016 A6). The stored bytes do not change.
-fn name_criteria(weights: &mut Weights, names: Option<&str>) {
+pub(crate) fn name_criteria(weights: &mut Weights, names: Option<&str>) {
     let names: BTreeMap<uuid::Uuid, String> = names
         .and_then(|names| serde_json::from_str(names).ok())
         .unwrap_or_default();
