@@ -88,8 +88,9 @@ export function DrilldownDialog({
     const target = sentinel.current;
     if (!scroller || !target || !hasNextPage || isFetching || isError) return;
     const observer = new IntersectionObserver(
-      ([entry]) => {
-        if (entry?.isIntersecting) loadNextInView();
+      (entries) => {
+        // One report can hold several changes, oldest first: only the newest is current.
+        if (entries.at(-1)?.isIntersecting) loadNextInView();
       },
       { root: scroller },
     );
