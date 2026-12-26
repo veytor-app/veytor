@@ -527,7 +527,7 @@ pub async fn create(pool: &PgPool, spec: &TenantSpec) -> Tenant {
     .bind(id.as_uuid())
     .bind(units[0].id.as_uuid())
     .bind(users[0].id.as_uuid())
-    .bind(jobs[0].id.as_uuid())
+    .bind(pending.as_uuid())
     .bind(pending_approval.as_uuid())
     .bind(now.as_second())
     .execute(&mut *system)
