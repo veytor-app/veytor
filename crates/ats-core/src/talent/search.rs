@@ -39,8 +39,16 @@ const INDEXED_SETTINGS: &str = "SELECT set_config('hnsw.ef_search', '200', true)
     set_config('hnsw.max_scan_tuples', '20000', true),
     set_config('enable_seqscan', 'off', true)";
 
+/// The consent predicate of ADR 0012 section 5 on both stored grants of a row.
+const CONSENTED: &str = "talvoro_consent_active($1, $2, candidate_id, 'talent_pool',
+              talent_pool_grant_id, $3::text::timestamptz)
+          AND talvoro_consent_active($1, $2, candidate_id, 'ai_scoring',
+              ai_scoring_grant_id, $3::text::timestamptz)";
+
 fn render(semantic: &str) -> String {
-    include_str!("search.sql").replace("{semantic}", semantic)
+    include_str!("search.sql")
+        .replace("{semantic}", semantic)
+        .replace("{consented}", CONSENTED)
 }
 
 static EXACT: LazyLock<String> = LazyLock::new(|| render(include_str!("search_exact.sql")));

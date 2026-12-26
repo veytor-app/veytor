@@ -8,7 +8,7 @@ sem AS (
         WHERE /*tenant*/e.organization_id = $1 AND e.business_unit_id = $2
           AND e.config_digest = $17 AND e.dimensions = {dimensions}
           AND COALESCE((SELECT true FROM eligible el
-                        WHERE el.profile_id = e.talent_profile_id), false)
+                        WHERE el.profile_id = e.talent_profile_id AND {consented}), false)
         ORDER BY distance
         LIMIT $25
     ) nearest

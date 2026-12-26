@@ -9,17 +9,16 @@
 -- $13 pay periods of the ceiling in a year, $14 contract types, $15 text query,
 -- $16 query vector, $17 configuration digest, $18 dimensions, $19 to $21 the cursor's key,
 -- $22 page rows, $23 whether a branch exists, $24 RRF_K, $25 BRANCH_DEPTH, $26 MAX_RESULTS.
+-- Consent is not part of `eligible`: each order ranks its rows first and then checks both stored
+-- grants in rank order until its limit is full, so a search checks the rows it
+-- can answer and not the whole pool.
 WITH eligible AS NOT MATERIALIZED (
     SELECT p.id AS profile_id, p.candidate_id, p.experience_months, p.text_config,
-           p.search_document
+           p.search_document, p.talent_pool_grant_id, p.ai_scoring_grant_id
     FROM talent_profiles p
     JOIN candidates c ON c.organization_id = p.organization_id
         AND c.business_unit_id = p.business_unit_id AND c.id = p.candidate_id
     WHERE /*tenant*/p.organization_id = $1 AND p.business_unit_id = $2
-      AND talvoro_consent_active(p.organization_id, p.business_unit_id, p.candidate_id,
-              'talent_pool', p.talent_pool_grant_id, $3::text::timestamptz)
-      AND talvoro_consent_active(p.organization_id, p.business_unit_id, p.candidate_id,
-              'ai_scoring', p.ai_scoring_grant_id, $3::text::timestamptz)
       AND p.skill_keys @> $4::text[]
       AND ($5::integer IS NULL OR p.experience_months >= 12 * $5)
       AND ($6::integer IS NULL OR p.experience_months < 12 * ($6 + 1))
@@ -39,18 +38,40 @@ WITH eligible AS NOT MATERIALIZED (
 {semantic}txt AS (
     SELECT candidate_id, row_number() OVER (ORDER BY score DESC, candidate_id) AS rnk
     FROM (
-        SELECT candidate_id,
-               ts_rank_cd('{0.1,0.2,0.4,1.0}'::real[], search_document,
-                   talvoro_or_tsquery(text_config::regconfig, $15), 33) AS score
-        FROM eligible
-        -- One arm per configuration, so the text index serves each.
-        WHERE (text_config = 'english' AND search_document @@ talvoro_or_tsquery('english', $15))
-           OR (text_config = 'portuguese'
-               AND search_document @@ talvoro_or_tsquery('portuguese', $15))
-           OR (text_config = 'simple' AND search_document @@ talvoro_or_tsquery('simple', $15))
+        SELECT candidate_id, score
+        FROM (
+            SELECT candidate_id, talent_pool_grant_id, ai_scoring_grant_id,
+                   ts_rank_cd('{0.1,0.2,0.4,1.0}'::real[], search_document,
+                       talvoro_or_tsquery(text_config::regconfig, $15), 33) AS score
+            FROM eligible
+            -- One arm per configuration.
+            WHERE (text_config = 'english'
+                   AND search_document @@ talvoro_or_tsquery('english', $15))
+               OR (text_config = 'portuguese'
+                   AND search_document @@ talvoro_or_tsquery('portuguese', $15))
+               OR (text_config = 'simple'
+                   AND search_document @@ talvoro_or_tsquery('simple', $15))
+            ORDER BY score DESC, candidate_id
+            OFFSET 0 -- keeps the consent check above the sort
+        ) ranked
+        WHERE {consented}
         ORDER BY score DESC, candidate_id
         LIMIT $25
     ) matching
+),
+-- The order of a search with no branch: experience.
+plain AS (
+    SELECT candidate_id, experience_months
+    FROM (
+        SELECT candidate_id, talent_pool_grant_id, ai_scoring_grant_id, experience_months
+        FROM eligible
+        WHERE NOT $23
+        ORDER BY experience_months DESC, candidate_id
+        OFFSET 0
+    ) ranked
+    WHERE {consented}
+    ORDER BY experience_months DESC, candidate_id
+    LIMIT $26
 ),
 ordered AS (
     SELECT keyed.*, row_number() OVER (ORDER BY k1 DESC, k2, candidate_id) AS pos
@@ -62,8 +83,7 @@ ordered AS (
         FROM sem FULL JOIN txt USING (candidate_id)
         UNION ALL
         SELECT candidate_id, experience_months::bigint, 0::bigint, NULL, NULL
-        FROM eligible
-        WHERE NOT $23
+        FROM plain
     ) keyed
     ORDER BY pos
     LIMIT $26
