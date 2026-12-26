@@ -2711,6 +2711,7 @@
         "confirm": "Trocar segredo"
       },
       "delete": {
+        "dismiss": "Dispensar mensagem",
         "title": "Excluir este endpoint?",
         "description": "O registro de entregas é excluído, e as entregas pendentes não serão enviadas.",
         "confirm": "Excluir"

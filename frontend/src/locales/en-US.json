@@ -2711,6 +2711,7 @@
         "confirm": "Rotate secret"
       },
       "delete": {
+        "dismiss": "Dismiss message",
         "title": "Delete this endpoint?",
         "description": "Its delivery log is deleted, and pending deliveries are never sent.",
         "confirm": "Delete"
