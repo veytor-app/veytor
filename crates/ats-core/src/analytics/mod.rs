@@ -20,7 +20,8 @@ mod widgets;
 pub use dashboards::{Dashboard, DashboardRequest, dashboard};
 pub use decimal::{Decimal2, InvalidDecimal};
 pub use drilldown::{
-    DrilldownItem, DrilldownPage, DrilldownRequest, Measure, decode_cursor, drilldown,
+    DrilldownItem, DrilldownPage, DrilldownRequest, Measure, check_drilldown, decode_cursor,
+    drilldown,
 };
 pub use period::{InvalidPeriod, Period};
 pub use snapshot::AnalyticsSnapshot;

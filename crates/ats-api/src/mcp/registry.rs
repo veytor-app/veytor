@@ -382,8 +382,9 @@ async fn get_candidate_dossier(
     let args: GetDossier = read(arguments)?;
     let id = CandidateId::from_uuid(args.candidate_id);
     let unit = scope.business_unit.id;
-    // The parts and the row that records their handover commit together.
-    let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
+    // The parts are of one moment, and commit with the row that records their handover. The row
+    // is a plain insert, so no concurrent commit can fail this transaction's serialization.
+    let mut tx = scope.ctx.guarded_snapshot_tx(state.lock_timeout).await?;
     let candidate = candidates::read(&mut tx, state, &scope, id).await?;
     let mut sections = vec!["candidate"];
     let applications = if scope

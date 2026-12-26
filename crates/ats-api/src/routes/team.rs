@@ -287,6 +287,7 @@ pub fn credential_accepted<T>(result: &Result<T, ApiError>) -> bool {
                 | ApiError::NotFound
                 | ApiError::Conflict { .. }
                 | ApiError::UserAccessChanged
+                | ApiError::SsoConfigurationChanged
                 | ApiError::Validation(_)
                 | ApiError::EnterpriseFeature
         ),

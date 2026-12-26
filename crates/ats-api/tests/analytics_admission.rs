@@ -166,6 +166,11 @@ async fn a_waiting_request_holds_no_pool_connection_and_is_refused_after_five_se
     );
     tokio::time::pause();
     tokio::time::advance(Duration::from_millis(4_999)).await;
+    // A wait that ended by now woke the request: let it run, so that it shows.
+    for _ in 0..10 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(gate.places.available_permits(), PLACES - 1, "still waiting");
     assert!(!request.is_finished());
     tokio::time::advance(Duration::from_millis(2)).await;
     let response = request.await.unwrap();
@@ -309,6 +314,37 @@ async fn a_refusal_that_needs_no_database_does_not_wait() {
         (
             member.as_str(),
             "/v1/analytics/drilldown?dashboard=executive",
+            400,
+        ),
+        // An unknown widget, then a bar or a measure that does not fit its widget.
+        (
+            member.as_str(),
+            "/v1/analytics/drilldown?dashboard=executive&widget=nothing&bar=applied",
+            400,
+        ),
+        (
+            member.as_str(),
+            "/v1/analytics/drilldown?dashboard=executive&widget=funnel&bar=nothing",
+            400,
+        ),
+        (
+            member.as_str(),
+            "/v1/analytics/drilldown?dashboard=executive&widget=funnel&bar=hired&measure=moved_on",
+            400,
+        ),
+        (
+            member.as_str(),
+            "/v1/analytics/drilldown?dashboard=executive&widget=funnel&bar=applied&measure=hires",
+            400,
+        ),
+        (
+            member.as_str(),
+            "/v1/analytics/drilldown?dashboard=sourcing&widget=sources&bar=nothing&measure=hires",
+            400,
+        ),
+        (
+            member.as_str(),
+            "/v1/analytics/drilldown?dashboard=jobs_funnel&widget=jobs&bar=nothing&measure=hires",
             400,
         ),
     ] {

@@ -6,8 +6,9 @@ use ats_core::calibration::recovery::recover;
 use ats_core::calibration::rescore::enqueue_fanout;
 use ats_core::ids::JobId;
 use ats_core::jobs::testing::{lock_job_gate, share_job, share_job_gate};
-use ats_core::queue::EvaluateFitInput;
+use ats_core::queue::{EvaluateFitInput, ExplainFitInput};
 use serde_json::{Value, json};
+use std::time::Duration;
 use uuid::Uuid;
 
 use super::common::call;
@@ -135,6 +136,7 @@ async fn first_application(f: &Scored) -> EvaluateFitInput {
         organization_id: task.organization_id,
         business_unit_id: task.business_unit_id,
         application_id: application,
+        in_bulk: false,
     }
 }
 
@@ -192,7 +194,36 @@ async fn no_scoring_transaction_asks_to_hold_the_gate_alone() {
     drop(gate);
 }
 
-/// The victim of a deadlock fails its request or its task here.
+/// The deadlocks the database broke. A scoring job retries the transaction it lost, so only this
+/// count shows one. A backend reports it at the latest when it ends, so this first ends every other
+/// one, also one that the closed pool left idle.
+async fn deadlocks(f: &Scored) -> i64 {
+    f.app.pool.close().await;
+    let mut settings = f.app.test_db.settings();
+    settings.max_connections = 1;
+    let pool = ats_core::db::connect(&settings).await.expect("a pool");
+    let mut own = pool.acquire().await.expect("a connection");
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while sqlx::query_scalar::<_, bool>(
+            "SELECT count(pg_terminate_backend(pid)) > 0 FROM pg_stat_activity
+             WHERE datname = current_database() AND backend_type = 'client backend'
+                 AND pid <> pg_backend_pid()",
+        )
+        .fetch_one(&mut *own)
+        .await
+        .expect("the backends")
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("every other backend ends");
+    sqlx::query_scalar("SELECT deadlocks FROM pg_stat_database WHERE datname = current_database()")
+        .fetch_one(&mut *own)
+        .await
+        .expect("the statistics")
+}
+
 #[tokio::test]
 async fn writers_scoring_and_an_erasure_at_once_end_without_a_deadlock() {
     let f = lost_children().await;
@@ -204,7 +235,13 @@ async fn writers_scoring_and_an_erasure_at_once_end_without_a_deadlock() {
         "SELECT candidate_id FROM applications ORDER BY id DESC LIMIT 1",
     )
     .await;
-    execute(&f.app.pool, "DELETE FROM application_fit_evaluations").await;
+    // The first application keeps its evaluation, stale since the save: the explanation reads it
+    // while the evaluation replaces it.
+    let explanation = ExplainFitInput {
+        organization_id: evaluation.organization_id,
+        business_unit_id: evaluation.business_unit_id,
+        application_id: evaluation.application_id,
+    };
     execute(
         &f.app.pool,
         "UPDATE job_rescore_runs SET cursor = NULL, completed_at = NULL",
@@ -212,13 +249,25 @@ async fn writers_scoring_and_an_erasure_at_once_end_without_a_deadlock() {
     .await;
     let erasure = format!("/v1/business-units/{}/candidates/{erased}/erasure", f.unit);
     let body = Some(json!({ "confirm": true }));
-    let (first_save, second_save, stage, closed, erasure, evaluated, fanned, recovered) = tokio::join!(
+    // A job that closes first is not explained, so the call goes out before the writers start:
+    // the explanation commits among them.
+    let jobs = f.jobs.clone();
+    let explaining = tokio::spawn(async move { jobs.explain(explanation).await });
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while f.fake.requests().is_empty() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the explanation's call");
+    let (first_save, second_save, stage, closed, erasure, evaluated, explained, fanned, recovered) = tokio::join!(
         save(&f, 60),
         save(&f, 70),
         new_stage(&f),
         close(&f),
         call(&f.app.router, "POST", &erasure, &f.owner, body),
         f.jobs.evaluate(evaluation),
+        explaining,
         enqueue_fanout(&f.jobs, fan_out),
         recover(&f.jobs, due),
     );
@@ -237,4 +286,6 @@ async fn writers_scoring_and_an_erasure_at_once_end_without_a_deadlock() {
     evaluated.expect("the evaluation");
     fanned.expect("the fan-out");
     recovered.expect("the pass");
+    explained.unwrap().expect("the explanation");
+    assert_eq!(deadlocks(&f).await, 0);
 }

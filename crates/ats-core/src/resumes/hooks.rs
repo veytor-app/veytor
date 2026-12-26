@@ -382,6 +382,7 @@ impl Hooks<'_> {
                 organization_id: organization,
                 business_unit_id: unit.as_uuid(),
                 application_id,
+                in_bulk: false,
             };
             self.queue.evaluate_fit(tx.conn(), &input).await?;
         }

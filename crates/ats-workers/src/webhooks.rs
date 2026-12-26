@@ -8,6 +8,7 @@ use ats_core::db::DbError;
 use ats_core::gate_proposals;
 use ats_core::secrets::SecretKeys;
 use ats_core::webhooks::dispatch::{self, Dispatcher};
+use ats_core::webhooks::places::{self, Places};
 use ats_core::webhooks::settings::WebhookSettings;
 use ats_core::webhooks::transport::WebhookTransport;
 use ats_core::webhooks::{DISPATCH_QUEUE, DispatchInput, QueueFuture, WebhookQueue};
@@ -16,6 +17,14 @@ use sqlx::{PgConnection, PgPool};
 use underway::{Job, To};
 
 use crate::{WorkerError, supervisor::Supervisor};
+
+/// The connections the dispatch tasks hold while all of them run, two for each: the task's own
+/// stays open for the whole attempt, and one serves the attempt's transactions.
+pub(crate) const CONNECTIONS: u32 = 2 * places::ATTEMPTS as u32;
+
+/// The queue priority of a task enqueued with a delay. It is behind a new delivery's, so tasks
+/// that wait (put back, or due for a retry) never stand in front of one.
+const DELAYED_PRIORITY: i32 = -1;
 
 pub const RECOVERY_JOB: &str = "webhooks.recovery";
 pub const RECOVERY_SCHEDULE: &str = "0 */5 * * * *[UTC]";
@@ -35,18 +44,21 @@ pub struct WebhookWorkerSettings {
 #[derive(Clone)]
 pub struct DispatchQueue {
     job: Job<DispatchInput, ()>,
+    delayed: Job<DispatchInput, ()>,
 }
 
 impl DispatchQueue {
     /// Registers the queue. The job built here is never started: it only enqueues.
     pub async fn build(pool: PgPool) -> Result<Self, underway::job::Error> {
+        let job = Job::builder()
+            .step(|_, _: DispatchInput| async move { To::done() })
+            .name(DISPATCH_QUEUE)
+            .pool(pool)
+            .build()
+            .await?;
         Ok(Self {
-            job: Job::builder()
-                .step(|_, _: DispatchInput| async move { To::done() })
-                .name(DISPATCH_QUEUE)
-                .pool(pool)
-                .build()
-                .await?,
+            delayed: job.clone().with_priority(DELAYED_PRIORITY),
+            job,
         })
     }
 }
@@ -59,12 +71,16 @@ impl WebhookQueue for DispatchQueue {
         delay: Duration,
     ) -> QueueFuture<'a> {
         Box::pin(async move {
+            let job = if delay.is_zero() {
+                &self.job
+            } else {
+                &self.delayed
+            };
             let delay = i64::try_from(delay.as_millis())
                 .ok()
                 .and_then(|millis| jiff::Span::new().try_milliseconds(millis).ok())
                 .ok_or_else(|| DbError::Query("a webhook retry delay is out of range".into()))?;
-            self.job
-                .enqueue_after_using(connection, input, delay)
+            job.enqueue_after_using(connection, input, delay)
                 .await
                 .map_err(|_| DbError::Query("enqueueing a webhook attempt failed".into()))?;
             Ok(())
@@ -93,6 +109,7 @@ pub(crate) async fn add(
         lock_timeout: settings.lock_timeout,
         monotonic: Arc::new(Instant::now),
         jitter: Arc::new(Dispatcher::random_jitter),
+        places: Places::default(),
     };
     let attempts = Job::builder()
         .step(move |_, input: DispatchInput| {
@@ -167,7 +184,13 @@ pub(crate) async fn add(
         )
         .await?;
 
-    supervisor.add(DISPATCH_QUEUE, &attempts);
+    // A task that was put back notifies nobody when it is due: the worker looks for it itself.
+    supervisor.add_polled(
+        DISPATCH_QUEUE,
+        &attempts,
+        places::ATTEMPTS,
+        dispatch::PUT_BACK,
+    );
     supervisor.add(RECOVERY_JOB, &recovery);
     supervisor.add(RETENTION_JOB, &retention);
     Ok(())

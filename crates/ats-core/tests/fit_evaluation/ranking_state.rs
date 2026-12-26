@@ -7,7 +7,7 @@ use ats_core::fit::MatchWeights;
 use ats_core::fit::ranking::{self, RankingQuery, UnscoredReason};
 use ats_core::ids::JobId;
 use ats_core::privacy::erasure::{Erasure, Requester};
-use ats_core::resumes::location::{record_addresses, record_unchecked_addresses};
+use ats_core::resumes::location::{AddressBackoff, record_addresses, record_unchecked_addresses};
 use proptest::prelude::*;
 
 use super::*;
@@ -711,17 +711,29 @@ async fn an_address_that_nothing_checked_ranks_nothing_until_the_task_fills_it()
         .await;
     assert!(f.state("document_id").await.contains("null"));
 
-    let filled = record_unchecked_addresses(&f.pool, &f.jobs.keys, 10)
-        .await
-        .expect("fill");
+    let filled = record_unchecked_addresses(
+        &f.pool,
+        &f.jobs.keys,
+        10,
+        &mut AddressBackoff::default(),
+        f.now,
+    )
+    .await
+    .expect("fill");
 
     assert_eq!(filled, 1);
     f.assert_stored_equals_full_rule(f.now, "after the task")
         .await;
     assert_eq!(
-        record_unchecked_addresses(&f.pool, &f.jobs.keys, 10)
-            .await
-            .expect("fill"),
+        record_unchecked_addresses(
+            &f.pool,
+            &f.jobs.keys,
+            10,
+            &mut AddressBackoff::default(),
+            f.now
+        )
+        .await
+        .expect("fill"),
         0
     );
 }
@@ -808,16 +820,15 @@ async fn until_a_lock_waits(f: &Fixture) {
 }
 
 #[tokio::test]
-async fn failing_candidates_that_fill_a_page_do_not_hold_back_the_next_one() {
+async fn failing_candidates_that_fill_a_run_do_not_hold_back_the_ones_after_them() {
     let f = fixture().await;
     let [first, _] = two_unchecked_candidates(&f).await;
     refuse_address(&f, &format!("NEW.candidate_id = '{first}'")).await;
+    let mut backoff = AddressBackoff::default();
 
-    let filled = record_unchecked_addresses(&f.pool, &f.jobs.keys, 1)
-        .await
-        .expect("the failure is passed");
-
-    assert_eq!(filled, 1);
+    assert_eq!(check_at(&f, &mut backoff, 1, 0).await, 0);
+    // The first is due again, and the run still goes on after it.
+    assert_eq!(check_at(&f, &mut backoff, 1, 1).await, 1);
     assert_eq!(unchecked(&f).await, 1);
 }
 
@@ -826,24 +837,37 @@ async fn a_run_stops_at_its_limit() {
     let f = fixture().await;
     two_unchecked_candidates(&f).await;
 
-    let filled = record_unchecked_addresses(&f.pool, &f.jobs.keys, 1)
-        .await
-        .expect("fill");
+    let filled = record_unchecked_addresses(
+        &f.pool,
+        &f.jobs.keys,
+        1,
+        &mut AddressBackoff::default(),
+        f.now,
+    )
+    .await
+    .expect("fill");
 
     assert_eq!(filled, 1);
     assert_eq!(unchecked(&f).await, 1);
 }
 
 #[tokio::test]
-async fn an_address_check_that_fills_no_candidate_is_an_error() {
+async fn an_address_check_that_fills_no_candidate_ends_as_done() {
     let f = fixture().await;
     two_unchecked_candidates(&f).await;
     refuse_address(&f, "true").await;
 
-    record_unchecked_addresses(&f.pool, &f.jobs.keys, 1)
-        .await
-        .expect_err("nothing was filled");
+    let filled = record_unchecked_addresses(
+        &f.pool,
+        &f.jobs.keys,
+        10,
+        &mut AddressBackoff::default(),
+        f.now,
+    )
+    .await
+    .expect("the schedule runs it again, so the queue need not");
 
+    assert_eq!(filled, 0);
     assert_eq!(unchecked(&f).await, 2);
 }
 
@@ -864,7 +888,11 @@ async fn an_address_check_that_loses_the_database_ends_with_that_error() {
         writer.commit().await.unwrap();
         closed.await;
     };
-    let (run, ()) = tokio::join!(record_unchecked_addresses(&pool, &f.jobs.keys, 10), close);
+    let mut backoff = AddressBackoff::default();
+    let (run, ()) = tokio::join!(
+        record_unchecked_addresses(&pool, &f.jobs.keys, 10, &mut backoff, f.now),
+        close
+    );
 
     assert!(matches!(run, Err(DbError::Unavailable(_))), "{run:?}");
     assert_eq!(unchecked(&f).await, 1);
@@ -899,7 +927,11 @@ async fn an_address_check_on_a_repeatable_read_database_waits_for_the_candidate(
         until_a_lock_waits(&f).await;
         writer.commit().await.unwrap();
     };
-    let (run, ()) = tokio::join!(record_unchecked_addresses(&pool, &f.jobs.keys, 10), commit);
+    let mut backoff = AddressBackoff::default();
+    let (run, ()) = tokio::join!(
+        record_unchecked_addresses(&pool, &f.jobs.keys, 10, &mut backoff, f.now),
+        commit
+    );
 
     assert_eq!(run.expect("fill"), 1);
     assert_eq!(unchecked(&f).await, 0);
@@ -911,12 +943,117 @@ async fn a_candidate_whose_address_check_fails_does_not_stop_the_others() {
     let [first, _] = two_unchecked_candidates(&f).await;
     refuse_address(&f, &format!("NEW.candidate_id = '{first}'")).await;
 
-    let filled = record_unchecked_addresses(&f.pool, &f.jobs.keys, 10)
-        .await
-        .expect("the failure is skipped");
+    let filled = record_unchecked_addresses(
+        &f.pool,
+        &f.jobs.keys,
+        10,
+        &mut AddressBackoff::default(),
+        f.now,
+    )
+    .await
+    .expect("the failure is skipped");
 
     assert_eq!(filled, 1);
     assert_eq!(unchecked(&f).await, 1);
+}
+
+#[derive(Clone, Default)]
+struct Logs(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Logs {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The attempts the refusing trigger saw. A sequence keeps its count through a rollback.
+async fn count_refusals(f: &Fixture, candidate: Uuid) {
+    sqlx::raw_sql(&format!(
+        "CREATE SEQUENCE address_tries;
+         CREATE FUNCTION refuse_address() RETURNS trigger LANGUAGE plpgsql AS
+             $$ BEGIN PERFORM nextval('address_tries'); RAISE EXCEPTION 'refused'; END $$;
+         CREATE TRIGGER refuse_address BEFORE UPDATE OF under_previous_address
+             ON candidate_documents FOR EACH ROW WHEN (NEW.candidate_id = '{candidate}')
+             EXECUTE FUNCTION refuse_address()"
+    ))
+    .execute(&f.pool)
+    .await
+    .unwrap();
+}
+
+async fn tries(f: &Fixture) -> i64 {
+    f.sql("SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM address_tries")
+        .await
+}
+
+async fn check_at(f: &Fixture, backoff: &mut AddressBackoff, limit: u16, minute: i64) -> usize {
+    let now = f.now + jiff::SignedDuration::from_mins(minute);
+    record_unchecked_addresses(&f.pool, &f.jobs.keys, limit, backoff, now)
+        .await
+        .expect("the run")
+}
+
+#[tokio::test]
+async fn a_failing_candidate_is_tried_ever_less_often_and_filled_once_its_cause_is_gone() {
+    let f = fixture().await;
+    let [first, _] = two_unchecked_candidates(&f).await;
+    count_refusals(&f, first).await;
+    let mut backoff = AddressBackoff::default();
+
+    let mut tried = Vec::new();
+    for minute in 0..=243 {
+        let before = tries(&f).await;
+        check_at(&f, &mut backoff, 10, minute).await;
+        if tries(&f).await > before {
+            tried.push(minute);
+        }
+    }
+    // The waits double from a minute and stop at an hour.
+    assert_eq!(tried, [0, 1, 3, 7, 15, 31, 63, 123, 183, 243]);
+
+    sqlx::raw_sql("DROP TRIGGER refuse_address ON candidate_documents")
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        check_at(&f, &mut backoff, 10, 302).await,
+        0,
+        "still waiting"
+    );
+    assert_eq!(check_at(&f, &mut backoff, 10, 303).await, 1);
+    assert_eq!(unchecked(&f).await, 0);
+}
+
+#[tokio::test]
+async fn a_run_with_failures_writes_one_error_line() {
+    let f = fixture().await;
+    two_unchecked_candidates(&f).await;
+    refuse_address(&f, "true").await;
+    let logs = Logs::default();
+    let writer = logs.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(move || writer.clone())
+        .with_ansi(false)
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+    let mut backoff = AddressBackoff::default();
+
+    check_at(&f, &mut backoff, 10, 0).await;
+    // Both wait, so this run tries nothing and says nothing.
+    check_at(&f, &mut backoff, 10, 0).await;
+
+    let contents = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
+    let errors: Vec<_> = contents
+        .lines()
+        .filter(|line| line.contains(" ERROR "))
+        .collect();
+    assert_eq!(errors.len(), 1, "{contents}");
+    assert!(errors[0].contains("failed=2"), "{contents}");
 }
 
 #[tokio::test]
