@@ -8,12 +8,17 @@ use ats_core::db::DbError;
 use ats_core::gate_proposals;
 use ats_core::secrets::SecretKeys;
 use ats_core::webhooks::dispatch::{self, Dispatcher};
+use ats_core::webhooks::places::{self, Places};
 use ats_core::webhooks::settings::WebhookSettings;
 use ats_core::webhooks::transport::WebhookTransport;
 use ats_core::webhooks::{DISPATCH_QUEUE, DispatchInput, QueueFuture, WebhookQueue};
 use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, PgPool};
 use underway::{Job, To};
+
+/// The connections the dispatch tasks hold while all of them run, two for each: the task's own
+/// stays open for the whole attempt, and one serves the attempt's transactions.
+pub(crate) const CONNECTIONS: u32 = 2 * places::ATTEMPTS as u32;
 
 use crate::{WorkerError, supervisor::Supervisor};
 
@@ -93,6 +98,7 @@ pub(crate) async fn add(
         lock_timeout: settings.lock_timeout,
         monotonic: Arc::new(Instant::now),
         jitter: Arc::new(Dispatcher::random_jitter),
+        places: Places::default(),
     };
     let attempts = Job::builder()
         .step(move |_, input: DispatchInput| {
@@ -167,7 +173,13 @@ pub(crate) async fn add(
         )
         .await?;
 
-    supervisor.add(DISPATCH_QUEUE, &attempts);
+    // A task that was put back notifies nobody when it is due: the worker looks for it itself.
+    supervisor.add_polled(
+        DISPATCH_QUEUE,
+        &attempts,
+        places::ATTEMPTS,
+        dispatch::PUT_BACK,
+    );
     supervisor.add(RECOVERY_JOB, &recovery);
     supervisor.add(RETENTION_JOB, &retention);
     Ok(())

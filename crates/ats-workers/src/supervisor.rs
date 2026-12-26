@@ -115,7 +115,7 @@ impl Supervisor {
         I: Serialize + DeserializeOwned + Send + Sync + 'static,
         S: Clone + Send + Sync + 'static,
     {
-        self.register(name, job, None);
+        self.register(name, job, None, None);
     }
 
     /// [`Self::add`], with a worker that runs at most `limit` tasks at a time. Underway's own
@@ -125,11 +125,31 @@ impl Supervisor {
         I: Serialize + DeserializeOwned + Send + Sync + 'static,
         S: Clone + Send + Sync + 'static,
     {
-        self.register(name, job, Some(limit));
+        self.register(name, job, Some(limit), None);
     }
 
-    fn register<I, S>(&mut self, name: &'static str, job: &Job<I, S>, limit: Option<usize>)
-    where
+    /// [`Self::add_capped`], with a worker that also looks for due tasks every `period`.
+    /// Underway's own period is a minute, and a delayed task notifies nobody when it is due.
+    pub(crate) fn add_polled<I, S>(
+        &mut self,
+        name: &'static str,
+        job: &Job<I, S>,
+        limit: usize,
+        period: Duration,
+    ) where
+        I: Serialize + DeserializeOwned + Send + Sync + 'static,
+        S: Clone + Send + Sync + 'static,
+    {
+        self.register(name, job, Some(limit), Some(period));
+    }
+
+    fn register<I, S>(
+        &mut self,
+        name: &'static str,
+        job: &Job<I, S>,
+        limit: Option<usize>,
+        period: Option<Duration>,
+    ) where
         I: Serialize + DeserializeOwned + Send + Sync + 'static,
         S: Clone + Send + Sync + 'static,
     {
@@ -148,7 +168,19 @@ impl Supervisor {
                     let worker = Arc::new(worker);
                     let running = worker.clone();
                     (
-                        async move { running.run().await.map_err(Error::from) },
+                        async move {
+                            match period {
+                                Some(period) => {
+                                    let millis =
+                                        i64::try_from(period.as_millis()).unwrap_or(i64::MAX);
+                                    running
+                                        .run_every(jiff::Span::new().milliseconds(millis))
+                                        .await
+                                }
+                                None => running.run().await,
+                            }
+                            .map_err(Error::from)
+                        },
                         move || worker.shutdown(),
                     )
                 },

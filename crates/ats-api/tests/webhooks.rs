@@ -3,6 +3,7 @@
 
 mod common;
 
+use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -16,12 +17,17 @@ use ats_core::repo::candidates::CreatedBy;
 use ats_core::testing;
 use ats_core::webhooks::DispatchInput;
 use ats_core::webhooks::dispatch::{self, ATTEMPT_BUDGET, CLAIM, Dispatcher};
+use ats_core::webhooks::places::{PER_ENDPOINT, PER_ORGANIZATION, Places};
 use ats_core::webhooks::settings::WebhookSettings;
-use ats_core::webhooks::transport::{Outcome, RecordingWebhookTransport, SendError};
+use ats_core::webhooks::transport::{
+    Admission, Attempt, Outcome, RecordingWebhookTransport, SendError, WebhookTransport,
+};
 use ats_workers::webhooks::DispatchQueue;
 use axum::Router;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use tokio::sync::mpsc;
+use tokio::task::JoinSet;
 use uuid::Uuid;
 
 use common::{AuthApp, ORIGIN, TestResponse, call};
@@ -30,7 +36,7 @@ const URL: &str = "https://hooks.example.com/veytor?token=canary-url";
 const LOCK: Duration = Duration::from_secs(5);
 
 struct World {
-    app: AuthApp,
+    app: Arc<AuthApp>,
     router: Router,
     organization: OrganizationId,
     unit: BusinessUnitId,
@@ -59,7 +65,7 @@ fn router(app: &AuthApp, keys: bool) -> Router {
 
 impl World {
     async fn new() -> Self {
-        let app = AuthApp::new().await;
+        let app = Arc::new(AuthApp::new().await);
         let (organization, unit) = testing::create_organization(&app.pool, "acme").await;
         let owner = testing::insert_user(
             &app.pool,
@@ -77,6 +83,27 @@ impl World {
             unit,
             owner,
             transport: Arc::default(),
+        }
+    }
+
+    /// A second organization of the same deployment.
+    async fn other_organization(&self) -> World {
+        let (organization, unit) = testing::create_organization(&self.app.pool, "globex").await;
+        let owner = testing::insert_user(
+            &self.app.pool,
+            organization,
+            "owner@globex.example.com",
+            OrgRole::Owner,
+            None,
+        )
+        .await;
+        World {
+            router: self.router.clone(),
+            app: self.app.clone(),
+            organization,
+            unit,
+            owner: common::session_for(&self.app.pool, organization, owner).await,
+            transport: self.transport.clone(),
         }
     }
 
@@ -154,6 +181,7 @@ impl World {
             lock_timeout: LOCK,
             monotonic: Arc::new(Instant::now),
             jitter: Arc::new(|| 0),
+            places: Places::default(),
         }
     }
 
@@ -1021,4 +1049,188 @@ async fn the_delivery_log_pages_newest_first_and_keeps_its_status_filter() {
             .len(),
         10
     );
+}
+
+/// Never answers a URL that names `hang`, panics on one that names `panic`, and answers `200` to
+/// any other.
+struct StuckTransport {
+    hanging: mpsc::UnboundedSender<()>,
+}
+
+impl WebhookTransport for StuckTransport {
+    fn send<'a>(
+        &'a self,
+        attempt: &'a Attempt,
+        admission: &'a dyn Admission,
+    ) -> Pin<Box<dyn Future<Output = Outcome> + Send + 'a>> {
+        Box::pin(async move {
+            assert!(admission.admit().await);
+            let url = attempt.target.as_str();
+            assert!(!url.contains("panic"), "the transport panics");
+            if url.contains("hang") {
+                self.hanging.send(()).unwrap();
+                std::future::pending::<()>().await;
+            }
+            Outcome::Response {
+                status: 200,
+                retry_after: None,
+            }
+        })
+    }
+}
+
+/// One process's dispatcher over a [`StuckTransport`], and the attempts it has left hanging.
+struct Stuck {
+    dispatcher: Dispatcher,
+    hanging: mpsc::UnboundedReceiver<()>,
+    attempts: JoinSet<()>,
+}
+
+impl Stuck {
+    async fn new(world: &World) -> Self {
+        let (sender, hanging) = mpsc::unbounded_channel();
+        let mut dispatcher = world.dispatcher().await;
+        dispatcher.transport = Arc::new(StuckTransport { hanging: sender });
+        Self {
+            dispatcher,
+            hanging,
+            attempts: JoinSet::new(),
+        }
+    }
+
+    /// Starts `count` attempts to a new endpoint at `url` and waits until each one hangs.
+    async fn hang(&mut self, world: &World, url: &str, count: usize) -> Value {
+        let endpoint = world.endpoint(url).await;
+        for _ in 0..count {
+            let delivery = world.another_test(&endpoint).await;
+            let (dispatcher, input) = (self.dispatcher.clone(), world.input(&delivery));
+            self.attempts
+                .spawn(async move { dispatcher.attempt(input).await.unwrap() });
+            tokio::select! {
+                Some(()) = self.hanging.recv() => {}
+                ended = self.attempts.join_next() => panic!("an attempt ended: {ended:?}"),
+            }
+        }
+        endpoint
+    }
+
+    /// Makes one attempt that must end without a hanging endpoint.
+    async fn attempt(&mut self, world: &World, delivery: &str) {
+        let attempt = self.dispatcher.attempt(world.input(delivery));
+        tokio::select! {
+            result = attempt => result.unwrap(),
+            Some(()) = self.hanging.recv() => panic!("the delivery was sent to a hanging endpoint"),
+        }
+    }
+}
+
+impl World {
+    async fn another_test(&self, endpoint: &Value) -> String {
+        let sent = self
+            .ok("POST", &format!("{}/test", path(endpoint)), None)
+            .await;
+        sent["delivery_id"].as_str().unwrap().to_owned()
+    }
+
+    async fn delivery(&self, endpoint: &Value, id: &str) -> Value {
+        let deliveries = self.deliveries(endpoint).await;
+        deliveries
+            .into_iter()
+            .find(|delivery| delivery["id"] == id)
+            .expect("the delivery")
+    }
+
+    /// The delivery was put back: it is as it was, and a task for it waits five seconds.
+    async fn assert_put_back(&self, endpoint: &Value, id: &str, queued_before: i64) {
+        let delivery = self.delivery(endpoint, id).await;
+        assert_eq!(delivery["status"], "pending", "{delivery}");
+        assert_eq!(delivery["attempts"], 0, "{delivery}");
+        assert_eq!(self.queued().await, queued_before + 1);
+        let delayed: bool = sqlx::query_scalar(
+            "SELECT delay = interval '5 seconds' FROM underway.task
+             WHERE task_queue_name = 'webhooks.dispatch' ORDER BY created_at DESC LIMIT 1",
+        )
+        .fetch_one(&self.app.pool)
+        .await
+        .unwrap();
+        assert!(delayed);
+    }
+}
+
+#[tokio::test]
+async fn a_hanging_endpoint_holds_a_bounded_number_of_places() {
+    let world = World::new().await;
+    let mut stuck = Stuck::new(&world).await;
+    let endpoint = stuck
+        .hang(&world, "https://hang.example.com/a", PER_ENDPOINT)
+        .await;
+
+    let waiting = world.another_test(&endpoint).await;
+    let queued = world.queued().await;
+    stuck.attempt(&world, &waiting).await;
+    world.assert_put_back(&endpoint, &waiting, queued).await;
+
+    let (healthy, sent) = world.test_delivery().await;
+    stuck.attempt(&world, &sent).await;
+    assert_eq!(world.delivery(&healthy, &sent).await["status"], "succeeded");
+
+    // The places come back when the attempts are cancelled, and the delivery is then sent.
+    stuck.attempts.shutdown().await;
+    let attempt = stuck.dispatcher.attempt(world.input(&waiting));
+    tokio::select! {
+        result = attempt => panic!("the attempt ended: {result:?}"),
+        Some(()) = stuck.hanging.recv() => {}
+    }
+}
+
+#[tokio::test]
+async fn one_organizations_hanging_endpoints_do_not_delay_another_organization() {
+    let world = World::new().await;
+    let mut stuck = Stuck::new(&world).await;
+    for name in ["a", "b"] {
+        let url = format!("https://hang.example.com/{name}");
+        stuck.hang(&world, &url, PER_ORGANIZATION / 2).await;
+    }
+    let third = world.endpoint(URL).await;
+    let waiting = world.another_test(&third).await;
+    let queued = world.queued().await;
+    stuck.attempt(&world, &waiting).await;
+    world.assert_put_back(&third, &waiting, queued).await;
+
+    let other = world.other_organization().await;
+    let (endpoint, sent) = other.test_delivery().await;
+    stuck.attempt(&other, &sent).await;
+    assert_eq!(
+        other.delivery(&endpoint, &sent).await["status"],
+        "succeeded"
+    );
+}
+
+#[tokio::test]
+async fn a_place_comes_back_after_an_error_and_after_a_panic() {
+    let world = World::new().await;
+    let mut stuck = Stuck::new(&world).await;
+    let endpoint = world.endpoint("https://panic.example.com/").await;
+    let uri = path(&endpoint);
+    for _ in 0..=PER_ENDPOINT {
+        // Without the keys the attempt fails after its claim.
+        let delivery = world.another_test(&endpoint).await;
+        let mut keyless = stuck.dispatcher.clone();
+        keyless.keys = None;
+        assert!(keyless.attempt(world.input(&delivery)).await.is_err());
+    }
+    for _ in 0..=PER_ENDPOINT {
+        let delivery = world.another_test(&endpoint).await;
+        let (dispatcher, input) = (stuck.dispatcher.clone(), world.input(&delivery));
+        let ended = tokio::spawn(async move { dispatcher.attempt(input).await }).await;
+        assert!(ended.is_err_and(|err| err.is_panic()));
+    }
+    let change = json!({ "url": "https://hang.example.com/" });
+    world.ok("PATCH", &uri, Some(change)).await;
+    let delivery = world.another_test(&endpoint).await;
+    let attempt = stuck.dispatcher.attempt(world.input(&delivery));
+    tokio::select! {
+        result = attempt => panic!("the attempt ended: {result:?}"),
+        Some(()) = stuck.hanging.recv() => {}
+    }
 }

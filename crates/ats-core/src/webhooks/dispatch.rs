@@ -13,6 +13,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use super::endpoints::secret_context;
+use super::places::{Place, Places};
 use super::settings::{Target, WebhookSettings};
 use super::signing::{MAX_ATTEMPTS, retry_delay, signature};
 use super::transport::{Admission, Attempt, Outcome, SendError, WebhookTransport};
@@ -34,6 +35,8 @@ const OVERDUE_AFTER: Duration = Duration::from_secs(15 * 60);
 /// How long events and their deliveries are kept.
 pub const RETENTION: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 const BATCH: i64 = 500;
+/// How long a task waits that found no place.
+pub const PUT_BACK: Duration = Duration::from_secs(5);
 
 /// The body of spec §7.6. The same event always serializes to the same bytes.
 #[derive(Serialize)]
@@ -72,6 +75,8 @@ struct Claimed {
     attempt: i32,
     endpoint: EndpointRow,
     event: EventRow,
+    /// Held until the attempt ends.
+    _place: Place,
 }
 
 /// Why admission refused.
@@ -158,6 +163,8 @@ pub struct Dispatcher {
     pub monotonic: Arc<dyn Fn() -> Instant + Send + Sync>,
     /// The share of the 20% retry jitter: random, except in tests.
     pub jitter: Arc<dyn Fn() -> u16 + Send + Sync>,
+    /// The places of this process: every clone shares them.
+    pub places: Places,
 }
 
 impl Dispatcher {
@@ -304,11 +311,20 @@ impl Dispatcher {
             tx.commit().await?;
             return Ok(None);
         }
+        let endpoint_id = WebhookEndpointId::from_uuid(delivery.endpoint_id);
+        // Before the claim: a delivery with no place is as it was, and only its task is new.
+        let Some(place) = self.places.take(scope.organization_id(), endpoint_id) else {
+            let input = DispatchInput {
+                organization_id: scope.organization_id().as_uuid(),
+                delivery_id: id.as_uuid(),
+            };
+            self.queue.enqueue(tx.conn(), &input, PUT_BACK).await?;
+            tx.commit().await?;
+            return Ok(None);
+        };
         let token = Uuid::new_v4();
         let attempt = repository::claim(&mut tx, id, token, after(now, CLAIM), now).await?;
-        let endpoint =
-            repository::get_endpoint(&mut tx, WebhookEndpointId::from_uuid(delivery.endpoint_id))
-                .await?;
+        let endpoint = repository::get_endpoint(&mut tx, endpoint_id).await?;
         let event = repository::get_event(&mut tx, delivery.event_id).await?;
         let (Some(endpoint), Some(event)) = (endpoint, event) else {
             return Ok(None);
@@ -319,6 +335,7 @@ impl Dispatcher {
             attempt,
             endpoint,
             event,
+            _place: place,
         }))
     }
 

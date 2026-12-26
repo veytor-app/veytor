@@ -426,11 +426,12 @@ const TALENT_CONNECTIONS: u32 = 2 * talent_jobs::REFRESH_CONCURRENCY as u32;
 pub const POOL_CONNECTIONS: u32 = IDLE_CONNECTIONS
     + ats_core::config::DatabaseSettings::DEFAULT_MAX_CONNECTIONS
     + FIT_CONNECTIONS
-    + TALENT_CONNECTIONS;
+    + TALENT_CONNECTIONS
+    + webhooks::CONNECTIONS;
 
 // A running resume task holds two connections of the workers' pool. Some of the spare ones stay
-// for the other jobs. The fit jobs and the talent refreshes have their own
-// shares above.
+// for the other jobs. The fit jobs, the talent refreshes and the webhook
+// attempts have their own shares above.
 const _: () = assert!(
     2 * (resume_jobs::PARSE_CONCURRENCY + resume_jobs::PURGE_CONCURRENCY)
         < ats_core::config::DatabaseSettings::DEFAULT_MAX_CONNECTIONS as usize
