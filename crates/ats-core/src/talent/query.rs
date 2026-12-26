@@ -93,7 +93,7 @@ fn list_once(findings: &mut Vec<Finding>, finding: Finding) {
         overlaps(listed) && to - from >= end - start
     });
     if !longer_is_listed {
-        let at = findings.iter().position(|listed| overlaps(listed));
+        let at = findings.iter().position(overlaps);
         let at = at.unwrap_or(findings.len());
         findings.retain(|listed| !overlaps(listed));
         findings.insert(at, finding);
