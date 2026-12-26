@@ -204,7 +204,8 @@ Before you roll back to a version without inbound email, do these two steps in t
 
 First, point the jobs address at the review mailbox, so that no new message goes to the pipe
 script. With a mail provider, change the provider's route to that mailbox. Messages that already
-wait in the queue need the new route too: in Postfix, `postsuper -r ALL` queues them again. If you
+wait in the queue for a retry need the new route too: in Postfix, `postsuper -r ALL deferred`, run
+as root, queues them again and leaves the messages that you put on hold where they are. If you
 revoke the keys first, the script gets `401` and keeps every message. When the queue lifetime ends,
 the mail server returns the message to its sender, and it never reaches the review mailbox.
 
