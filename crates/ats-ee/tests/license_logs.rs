@@ -53,8 +53,8 @@ impl Write for Captured {
     }
 }
 
-/// Spec §6.6: one event per key, `license.expired` once, and nothing of a key or of a rejected
-/// payload in any line.
+/// Spec §6.6: one event per key, `license.expired` once, one `license.ignored` for the entries
+/// beyond the 64th, and nothing of a key or of a rejected payload in any line.
 #[test]
 fn startup_and_expiry_logs_carry_no_key_material() {
     let captured = Captured::default();
@@ -83,15 +83,28 @@ fn startup_and_expiry_logs_carry_no_key_material() {
         gate.status(organization(1), instant(BASE + 2 * DAY));
         gate.status(organization(1), instant(BASE + 3 * DAY));
         tracing::debug!(?gate);
+        // Sixty-four entries are read; the two after them are only counted.
+        let mut entries = vec![""; 1];
+        entries.extend(["unread-entry"; 66]);
+        EnterpriseLicenseGate::new(&entries.join(","), &[]).log_startup_events();
     });
 
     let logs =
         String::from_utf8(captured.0.lock().expect("the log buffer").clone()).expect("UTF-8 logs");
     let count = |needle: &str| logs.matches(needle).count();
     assert_eq!(count("license.loaded"), 1, "{logs}");
-    assert_eq!(count("license.rejected"), 3, "{logs}");
+    assert_eq!(count("license.rejected"), 3 + 64, "{logs}");
+    assert_eq!(count("license.ignored"), 1, "{logs}");
+    assert!(logs.contains("ignored=2"), "{logs}");
     assert_eq!(count("license.expired"), 1, "{logs}");
     assert_eq!(count("license.test_keys_trusted"), 1, "{logs}");
+    let expired = logs
+        .lines()
+        .find(|line| line.contains("license.expired"))
+        .expect("the expiry line");
+    let org_id = format!(" org_id={}", organization(1));
+    assert!(expired.contains(&org_id), "{expired}");
+    assert!(!expired.contains("organization_id"), "{expired}");
     for reason in ["bad_signature", "invalid_payload", "malformed"] {
         assert!(logs.contains(reason), "{logs}");
     }
@@ -101,5 +114,6 @@ fn startup_and_expiry_logs_carry_no_key_material() {
         }
     }
     assert!(!logs.contains("not-a-key"), "{logs}");
+    assert!(!logs.contains("unread-entry"), "{logs}");
     assert!(!logs.contains("Rejected Licensee"), "{logs}");
 }
