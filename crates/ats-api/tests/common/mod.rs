@@ -136,13 +136,14 @@ impl CapturedLogs {
         // subscriber is registered it asks the thread that reaches the call first. A test
         // thread without one would turn the call off for this capture too. A global
         // subscriber that writes nowhere keeps every thread interested.
+        // A binary that already has a global subscriber keeps it; it must cover DEBUG.
         static EVERY_THREAD: std::sync::Once = std::sync::Once::new();
         EVERY_THREAD.call_once(|| {
             let nowhere = tracing_subscriber::fmt()
                 .with_writer(std::io::sink)
                 .with_max_level(tracing::Level::DEBUG)
                 .finish();
-            tracing::subscriber::set_global_default(nowhere).expect("one global subscriber");
+            let _ = tracing::subscriber::set_global_default(nowhere);
         });
         let subscriber = tracing_subscriber::fmt()
             .with_writer(self.clone())
