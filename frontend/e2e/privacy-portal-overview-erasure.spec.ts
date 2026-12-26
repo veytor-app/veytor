@@ -312,10 +312,13 @@ test.describe("Privacy portal overview and erasure", () => {
       resumedRead.open();
       if (refusal) {
         await expect(page).toHaveURL(new RegExp(`notice=${refusal.notice}`));
-        return;
+      } else {
+        await expect(page.getByTestId(`privacy-evaluation-${oldest.id}`)).toBeFocused();
+        await expect(status).toHaveText(app.t("privacy.evaluations.older.loaded_one").replace("{{count}}", "1"));
       }
-      await expect(page.getByTestId(`privacy-evaluation-${oldest.id}`)).toBeFocused();
-      await expect(status).toHaveText(app.t("privacy.evaluations.older.loaded_one").replace("{{count}}", "1"));
+      // Leaving the portal reads the overview again. A handler that still holds that read finishes
+      // before the page closes, or its response is disposed under it.
+      await page.unrouteAll({ behavior: "wait" });
     });
   }
 
