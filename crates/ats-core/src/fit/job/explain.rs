@@ -173,6 +173,7 @@ impl FitJobs {
             organization: crate::ids::OrganizationId::from_uuid(input.organization_id),
             unit: BusinessUnitId::from_uuid(input.business_unit_id),
             application: input.application_id,
+            in_bulk: false,
         };
         let Some((inputs, ticket, request, claim)) = self.prepare(target).await? else {
             return Ok(());

@@ -36,6 +36,7 @@ use ats_core::privacy::jobs::{
 };
 use ats_core::privacy::notice::Dispatcher;
 use ats_core::repo::object_deletions::DueClock;
+use ats_core::resumes::location::AddressBackoff;
 use ats_core::storage::ObjectStore;
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
@@ -290,16 +291,22 @@ pub type RecordAddressesJob = Job<RecordAddresses, ()>;
 pub async fn record_addresses_job(
     pool: PgPool,
     keys: DigestKeys,
+    clock: Arc<dyn Clock>,
 ) -> Result<RecordAddressesJob, WorkerError> {
     let record_pool = pool.clone();
+    // The candidates that keep failing, remembered from one run to the next.
+    let backoff = Arc::new(tokio::sync::Mutex::new(AddressBackoff::default()));
     Ok(Job::builder()
         .step(move |_cx, RecordAddresses {}| {
             let (pool, keys) = (record_pool.clone(), keys.clone());
+            let (backoff, clock) = (backoff.clone(), clock.clone());
             async move {
                 ats_core::resumes::location::record_unchecked_addresses(
                     &pool,
                     &keys,
                     RECORD_ADDRESSES_BATCH,
+                    &mut *backoff.lock().await,
+                    clock.now(),
                 )
                 .await
                 .map_err(|_| {
@@ -451,11 +458,12 @@ const TALENT_CONNECTIONS: u32 = 2 * talent_jobs::REFRESH_CONCURRENCY as u32;
 pub const POOL_CONNECTIONS: u32 = IDLE_CONNECTIONS
     + ats_core::config::DatabaseSettings::DEFAULT_MAX_CONNECTIONS
     + FIT_CONNECTIONS
-    + TALENT_CONNECTIONS;
+    + TALENT_CONNECTIONS
+    + webhooks::CONNECTIONS;
 
 // A running resume task holds two connections of the workers' pool. Some of the spare ones stay
-// for the other jobs. The fit jobs and the talent refreshes have their own
-// shares above.
+// for the other jobs. The fit jobs, the talent refreshes and the webhook
+// attempts have their own shares above.
 const _: () = assert!(
     2 * (resume_jobs::PARSE_CONCURRENCY + resume_jobs::PURGE_CONCURRENCY)
         < ats_core::config::DatabaseSettings::DEFAULT_MAX_CONNECTIONS as usize
@@ -583,8 +591,12 @@ impl Workers {
         pipeline_counts_fold
             .schedule(&fold_schedule, &FoldPipelineCounts {})
             .await?;
-        let record_addresses =
-            record_addresses_job(pool.clone(), settings.digest_keys.clone()).await?;
+        let record_addresses = record_addresses_job(
+            pool.clone(),
+            settings.digest_keys.clone(),
+            settings.clock.clone(),
+        )
+        .await?;
         let record_schedule: ZonedSchedule = RECORD_ADDRESSES_SCHEDULE
             .parse()
             .map_err(|_| WorkerError::Schedule)?;
