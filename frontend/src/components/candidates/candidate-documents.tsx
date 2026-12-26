@@ -81,6 +81,8 @@ function CandidateDocuments({ unit, candidate }: { unit: string; candidate: stri
   // A decision removes its buttons, so focus moves to the section's heading once they are gone.
   const heading = useRef<HTMLHeadingElement>(null);
   const [decided, setDecided] = useState<string | null>(null);
+  /** The document somebody else decided first. */
+  const [decidedElsewhere, setDecidedElsewhere] = useState<string | null>(null);
   const waiting = documents.data?.items.some(
     ({ id, review_status }) => id === decided && review_status === "pending_review",
   );
@@ -99,6 +101,15 @@ function CandidateDocuments({ unit, candidate }: { unit: string; candidate: stri
       >
         {t("jobs.fastApply.documents.title")}
       </h2>
+      {/* Until its card goes, the card itself says it. */}
+      {decidedElsewhere !== null &&
+        !documents.data?.items.some(
+          ({ id, review_status }) => id === decidedElsewhere && review_status === "pending_review",
+        ) && (
+          <p role="alert" className="text-destructive text-sm" data-testid="candidate-documents-already-reviewed">
+            {t("candidates.documentReview.alreadyReviewed")}
+          </p>
+        )}
       {documents.isPending && (
         <QueryLoading testId="candidate-documents-loading" label={t("jobs.fastApply.documents.loading")} />
       )}
@@ -136,7 +147,15 @@ function CandidateDocuments({ unit, candidate }: { unit: string; candidate: stri
                     document={item}
                     canReview={canReview}
                     canCreateApplications={canCreateApplications}
-                    onDecided={() => setDecided(item.id)}
+                    onDecided={() => {
+                      setDecidedElsewhere(null);
+                      setDecided(item.id);
+                    }}
+                    onAlreadyDecided={() => {
+                      setDecidedElsewhere(item.id);
+                      // The card goes with the next read, so focus moves as after a decision.
+                      setDecided(item.id);
+                    }}
                   />
                 )}
               </li>

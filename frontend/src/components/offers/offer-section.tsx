@@ -18,7 +18,7 @@ import { jobProfileQueryOptions, jobQueryOptions } from "@/lib/jobs/api";
 import { applicationOffersQuery, createOffer, isLive, type Offer, refreshOffers } from "@/lib/offers/api";
 import { offerErrorKey, offerErrorWait } from "@/lib/offers/errors";
 
-import { OfferActions } from "./offer-actions";
+import { OfferActions, type ReadTerms } from "./offer-actions";
 import { OfferDeliveries } from "./offer-delivery";
 import { LetterText, OfferStatusBadge, useFormatAmount, useFormatDay } from "./offer-display";
 
@@ -26,7 +26,7 @@ import { LetterText, OfferStatusBadge, useFormatAmount, useFormatDay } from "./o
 export function OfferSection({ unit, job, applicationId }: { unit: string; job: string; applicationId: string }) {
   const me = useMe();
   return hasUnitPermission(me, unit, "offers.read") ? (
-    <Offers unit={unit} job={job} applicationId={applicationId} />
+    <Offers key={applicationId} unit={unit} job={job} applicationId={applicationId} />
   ) : null;
 }
 
@@ -41,6 +41,10 @@ function Offers({ unit, job, applicationId }: { unit: string; job: string; appli
   // taken its place, so that no typed text is lost.
   const [held, setHeld] = useState<string>();
   const shown = items.find((offer) => offer.id === held) ?? current;
+  // The offer and revision the user has read: the first one shown, or the one acknowledged since. It is
+  // kept here because the summary of another offer is mounted anew.
+  const [read, setRead] = useState<ReadTerms>();
+  if (shown && !read) setRead({ offer: shown.id, revision: shown.revision });
   return (
     <section aria-labelledby="offer-section-heading" data-testid="offer-section" className="space-y-3">
       <h3 id="offer-section-heading" className="font-display text-sm font-semibold">
@@ -68,6 +72,8 @@ function Offers({ unit, job, applicationId }: { unit: string; job: string; appli
               offer={shown}
               replaced={shown.id !== current?.id}
               hold={setHeld}
+              read={read}
+              acknowledge={() => setRead({ offer: shown.id, revision: shown.revision })}
             />
           ) : (
             <p className="text-muted-foreground text-sm" data-testid="offer-empty">
@@ -163,12 +169,16 @@ function OfferSummary({
   offer,
   replaced,
   hold,
+  read,
+  acknowledge,
 }: {
   unit: string;
   job: string;
   offer: Offer;
   replaced: boolean;
   hold: (offer: string | undefined) => void;
+  read: ReadTerms | undefined;
+  acknowledge: () => void;
 }) {
   const { t } = useTranslation();
   const labels = useJobLabels();
@@ -255,7 +265,15 @@ function OfferSummary({
       ) : null}
       <OfferDeliveries offer={offer} />
       <Approvers offer={offer} />
-      <OfferActions unit={unit} job={job} offer={offer} replaced={replaced} hold={hold} />
+      <OfferActions
+        unit={unit}
+        job={job}
+        offer={offer}
+        replaced={replaced}
+        hold={hold}
+        read={read}
+        acknowledge={acknowledge}
+      />
     </div>
   );
 }
