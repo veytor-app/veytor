@@ -234,8 +234,7 @@ The dashboards read the live tables. `ANALYTICS_STATEMENT_TIMEOUT_MS` (default `
 answers a retryable `503` with `Retry-After: 5`.
 
 Each analytics statement runs with `work_mem` set to `64MB`, whatever the server's setting.
-PostgreSQL allows that much to each sort or hash node of a statement, and again to each parallel
-worker, so one dashboard can use several times 64 MB. Allow for it when you size the memory of a
+PostgreSQL allows that much to each sort node of a statement, `hash_mem_multiplier` times that to each hash node (2 by default, so 128 MB), and again to each parallel worker, so one dashboard can use several times 64 MB. Allow for it when you size the memory of a
 small database server.
 
 An API process runs at most two dashboards and drill-downs at once. Up to 64 more wait, at most 32
