@@ -277,6 +277,10 @@ Check that both indexes are valid before you upgrade. The migration skips an ind
 even if it is invalid, so drop an invalid one with `DROP INDEX CONCURRENTLY underway.<index name>`
 and create it again.
 
+The migration that adds `webhook_deliveries_redelivery_idx` blocks writes to `webhook_deliveries`
+until its build ends. Do not create this index before the upgrade: the migration does not skip an
+existing one and would fail. With a large webhook history, upgrade at a quiet time.
+
 The migration login owns the Underway schema, tables, migration ledger, and
 queue routines. In the protected layout, the installer provisions fixed queue
 operations for registration, enqueue, scheduling, claim, lease renewal,
