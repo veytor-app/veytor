@@ -283,16 +283,20 @@ async fn a_stored_reviewer_takes_no_panel_seat_and_reads_and_writes_no_scorecard
     let body = json!({ "user_ids": [reviewer] });
     let refused = call(&app.router, "PUT", &panel, &owner, Some(body)).await;
     assert_eq!(refused.status, 422, "{}", refused.text);
-    assert!(
-        testing::snapshot(&app.pool, "scorecard_submissions")
-            .await
-            .is_empty()
-    );
+    let scorecards = format!("{application}/scorecards");
+    let stages = || async {
+        let response = call(&app.router, "GET", &scorecards, &owner, None).await;
+        assert_eq!(response.status, 200, "{}", response.text);
+        response.json()["stages"].clone()
+    };
+    for stage in stages().await.as_array().expect("stages") {
+        assert_eq!(stage["panel"], json!([]), "{stage}");
+    }
 
     let body = json!({ "user_ids": [interviewer] });
     let seated = call(&app.router, "PUT", &panel, &owner, Some(body)).await;
     assert_eq!(seated.status, 200, "{}", seated.text);
-    let before = testing::snapshot(&app.pool, "scorecard_submissions").await;
+    let before = stages().await;
     let scorecard = json!({
         "ratings": [{"attribute_id": attribute, "rating": "yes", "note": ""}],
         "recommendation": "strong_yes",
@@ -313,17 +317,13 @@ async fn a_stored_reviewer_takes_no_panel_seat_and_reads_and_writes_no_scorecard
     );
     let refused = demoted_while_waiting(&app, holder, interviewer, unit, request).await;
     assert_eq!(refused.status, 403, "{}", refused.text);
-    assert_eq!(
-        testing::snapshot(&app.pool, "scorecard_submissions").await,
-        before
-    );
+    assert_eq!(stages().await, before);
 
     let mut holder = testing::tenant_tx(&app.pool, org).await;
     repo::candidates::get_for_update(&mut holder, unit, candidate)
         .await
         .expect("lock");
-    let uri = format!("{application}/scorecards");
-    let request = call(&app.router, "GET", &uri, &manager_session, None);
+    let request = call(&app.router, "GET", &scorecards, &manager_session, None);
     let refused = demoted_while_waiting(&app, holder, manager, unit, request).await;
     assert_eq!(refused.status, 403, "{}", refused.text);
 }
