@@ -350,7 +350,14 @@ async fn named_request(
         }
         _ => return Err(ExportError::NotOpen),
     };
-    repo::export_requests::bind(tx, unit, id, new_origin, session).await?;
+    // A staff attempt leaves an open request that a confirmation released to the candidate's
+    // session; `finish` binds it to whoever completes it.
+    let kept = matches!(audience, ExportAudience::Staff(_))
+        && !redelivery
+        && origin.as_deref() == Some("identity_confirmation");
+    if !kept {
+        repo::export_requests::bind(tx, unit, id, new_origin, session).await?;
+    }
     Ok((id, redelivery))
 }
 
@@ -537,6 +544,12 @@ pub async fn finish(
             .is_some();
     if completed {
         repo::privacy_requests::set_completeness(tx, unit, id, completeness).await?;
+        // The redelivery window belongs to the session that completed the request.
+        let (origin, _) = repo::export_requests::binding(tx, unit, id).await?;
+        if let Some(origin) = origin.filter(|origin| origin == "identity_confirmation") {
+            let session = session_of(caller.audience);
+            repo::export_requests::bind(tx, unit, id, &origin, session).await?;
+        }
         audit(
             tx,
             reference,
