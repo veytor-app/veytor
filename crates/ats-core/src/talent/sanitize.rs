@@ -157,9 +157,10 @@ fn in_handle(c: char) -> bool {
     c.is_alphanumeric() || matches!(c, '-' | '_' | '%')
 }
 
-/// The query or fragment end that the path runs before it share, read once.
-#[derive(Default)]
+/// Where a URL ends, after its path or after its query or fragment.
+#[derive(Default, Clone, Copy)]
 struct UrlTail {
+    /// The end of the path, query or fragment, with its trailing punctuation.
     end: usize,
     /// Where a URL that ends here stops, without its trailing punctuation.
     url_end: usize,
@@ -178,6 +179,8 @@ struct PathRun {
     in_segment: Option<Option<usize>>,
     /// The `in` segment whose handle is already among the fragments.
     handle_added: Option<usize>,
+    /// Where the URL of every host in this run ends.
+    tail: UrlTail,
 }
 
 /// Where the first `in` segment of `path` begins.
@@ -199,7 +202,8 @@ pub(super) fn linkedin_urls(text: &str) -> Vec<Contact> {
     let lower = text.to_ascii_lowercase();
     let mut found = Vec::new();
     let mut path = PathRun::default();
-    let mut tail = UrlTail::default();
+    // The last query or fragment read, which the path runs inside it share.
+    let mut query = UrlTail::default();
     for (at, _) in lower.match_indices(HOST) {
         // The host's own start: subdomains and a scheme, but not a label glued before.
         let mut from = trailing_start(&text[..at], |c| {
@@ -214,33 +218,36 @@ pub(super) fn linkedin_urls(text: &str) -> Vec<Contact> {
                 + leading_len(&text[path_from..], |c| {
                     in_handle(c) || matches!(c, '/' | '.')
                 });
-            let mut end = path_end;
-            if text[end..].starts_with(['?', '#']) {
-                end = if end < tail.end {
-                    tail.end
-                } else {
-                    end + leading_len(&text[end..], |c| {
-                        !c.is_whitespace() && !",;|<>()\"'".contains(c)
-                    })
-                };
-            }
-            if end != tail.end {
+            let read = |end: usize| {
                 let url_end = text[..end]
                     .trim_end_matches(|c: char| !c.is_alphanumeric() && c != '/')
                     .len();
                 let rest = &text[path_end..url_end.max(path_end)];
-                tail = UrlTail {
+                UrlTail {
                     end,
                     url_end,
                     last_scheme: rest.rfind("://").map(|i| path_end + i),
                     last_control: rest.rfind(char::is_control).map(|i| path_end + i),
-                };
-            }
+                }
+            };
+            let tail = if !text[path_end..].starts_with(['?', '#']) {
+                read(path_end)
+            } else {
+                if path_end >= query.end {
+                    let end = path_end
+                        + leading_len(&text[path_end..], |c| {
+                            !c.is_whitespace() && !",;|<>()\"'".contains(c)
+                        });
+                    query = read(end);
+                }
+                query
+            };
             path = PathRun {
                 end: path_end,
                 head_end: text[..tail.url_end.min(path_end)]
                     .trim_end_matches('/')
                     .len(),
+                tail,
                 ..PathRun::default()
             };
         }
@@ -263,8 +270,8 @@ pub(super) fn linkedin_urls(text: &str) -> Vec<Contact> {
         let head = &text[from..path.head_end.max(from)];
         let has_scheme = text[from..at].contains("://");
         let after = |last: Option<usize>| last.is_some_and(|last| last >= path.end);
-        let canonical = if after(tail.last_control)
-            || (!has_scheme && after(tail.last_scheme))
+        let canonical = if after(path.tail.last_control)
+            || (!has_scheme && after(path.tail.last_scheme))
             || text[path_from..path.head_end.max(path_from)]
                 .split('/')
                 .nth(3)
@@ -290,7 +297,7 @@ pub(super) fn linkedin_urls(text: &str) -> Vec<Contact> {
         // The slug as written too, which a percent-encoded URL spells differently.
         let slug = canonical.as_deref().and_then(|url| url.rsplit('/').next());
         found.push(Contact {
-            range: from..tail.url_end,
+            range: from..path.tail.url_end,
             fragments: slug.into_iter().chain(written).map(fold).collect(),
         });
     }
@@ -614,6 +621,8 @@ mod tests {
             ("", "linkedin.com/in/x/"),
             ("", "linkedin.com/x/"),
             ("linkedin.com/in/x?", "linkedin.com/in/x?"),
+            // One query, in which a path with no query of its own sits between two with one.
+            ("linkedin.com/in/x?", "linkedin.com/&linkedin.com/?"),
         ] {
             let text = format!("{start}{}", repeated.repeat(200_000 / repeated.len()));
             let began = std::time::Instant::now();
