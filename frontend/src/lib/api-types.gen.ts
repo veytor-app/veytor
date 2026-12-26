@@ -2070,7 +2070,12 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Talent pool contract preview. User session only. Requires candidates.pii.read. */
+        /**
+         * Searches the talent pool of one business unit.
+         * @description Needs a user session and `candidates.pii.read` in the unit. Ranks the candidates who gave both
+         *     the talent pool and the AI scoring consent. Every candidate returned gets an AI audit entry.
+         *     At most 60 searches per user per minute.
+         */
         post: operations["searchTalentPool"];
         delete?: never;
         options?: never;
@@ -3955,7 +3960,8 @@ export interface components {
             row_hash: string;
             /**
              * Format: uuid
-             * @description The LLM gateway usage record of the call. Null on a score computed from stored embeddings.
+             * @description The LLM gateway usage record of the call. Null on a score computed from stored embeddings
+             *     and on a `talent.search` entry.
              */
             usage_record_id: string | null;
             weights: components["schemas"]["WeightsBody"];
@@ -4927,9 +4933,11 @@ export interface components {
             purpose: string | null;
             request_id: string | null;
             row_hash: string;
+            /** @description The ranking settings of a talent pool entry. */
+            talent_search?: components["schemas"]["TalentSearchWeightsBody"];
             /**
              * Format: uuid
-             * @description Null on a score computed from stored embeddings.
+             * @description Null on a score computed from stored embeddings and on a `talent.search` entry.
              */
             usage_record_id: string | null;
             weights: components["schemas"]["CriterionWeight"][];
@@ -9168,6 +9176,13 @@ export interface components {
             /** Format: int32 */
             total: number;
         };
+        /** @description The talent pool's ranking settings. Constants, so they link no entry to one search. */
+        TalentSearchWeightsBody: {
+            /** @description `structured` or `natural`. Absent on a profile embedding's entry. */
+            kind?: string;
+            /** Format: int32 */
+            rrf_k?: number;
+        };
         TalentSemanticMatch: {
             /** Format: int32 */
             rank: number;
@@ -9530,6 +9545,8 @@ export interface components {
         /** @description The criteria and weights an evaluation used. They describe the job, not the person. */
         WeightsBody: {
             criteria: components["schemas"]["WeightedCriterionBody"][];
+            /** @description The ranking settings of a talent pool entry. */
+            talent_search?: components["schemas"]["TalentSearchWeightsBody"];
         };
         /** @description One widget of a dashboard, identified by a stable `key` the frontend translates. */
         Widget: {
@@ -13173,6 +13190,15 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable. For `service-unavailable` the candidate's record stayed locked by another change: nothing was done; retry the request. For `outcome-unknown` the connection was lost while saving: the export may be recorded. Do not repeat the request blindly; read the privacy request register first. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -19432,7 +19458,7 @@ export interface operations {
                     "application/json": components["schemas"]["TalentSearchResult"];
                 };
             };
-            /** @description A cursor that does not open. */
+            /** @description Malformed Request: the body is not JSON, or the cursor does not open. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -19450,7 +19476,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Forbidden. */
+            /** @description Forbidden: an API key, or no `candidates.pii.read` in the unit. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -23081,7 +23107,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Service Unavailable: the candidate's record stayed locked by another change, or too many portal requests are in progress. Nothing was done; retry the request. */
+            /** @description Service Unavailable. For `service-unavailable` the candidate's record stayed locked by another change, or too many portal requests are in progress: nothing was done; retry the request. For `outcome-unknown` the connection was lost while saving: the export may be recorded. Do not repeat the request blindly; read the requests (`GET /v1/portal/me`) first. */
             503: {
                 headers: {
                     [name: string]: unknown;

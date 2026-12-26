@@ -35,7 +35,7 @@ use crate::routes::{
     offers, organization, password_reset, phone_enrollment, pipeline, portal, portal_applications,
     portal_codes, privacy_requests, public_jobs, recorded_requests, recovery_code, referral_links,
     resumes, roles, scorecards, screening_questions, screening_sessions, screening_webhooks, sso,
-    staff_intake, submission_erasure, users, webhooks,
+    staff_intake, submission_erasure, talent_pool, users, webhooks,
 };
 
 /// The fixed parts of the document. The version is the API contract's version, written here by
@@ -82,6 +82,7 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(health::readyz))
         .routes(routes!(openapi_json))
         .routes(routes!(files::download_file))
+        .routes(routes!(talent_pool::search_talent_pool))
         .routes(routes!(auth::create_session))
         .routes(routes!(auth::delete_current_session))
         .routes(routes!(auth::get_me))
