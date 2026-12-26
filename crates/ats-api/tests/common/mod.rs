@@ -132,6 +132,18 @@ impl CapturedLogs {
 
     /// Installs a subscriber for the current thread. Use with a current-thread runtime.
     pub fn install(&self) -> tracing::subscriber::DefaultGuard {
+        // `tracing` caches for the whole process whether a log call is enabled, and while one
+        // subscriber is registered it asks the thread that reaches the call first. A test
+        // thread without one would turn the call off for this capture too. A global
+        // subscriber that writes nowhere keeps every thread interested.
+        static EVERY_THREAD: std::sync::Once = std::sync::Once::new();
+        EVERY_THREAD.call_once(|| {
+            let nowhere = tracing_subscriber::fmt()
+                .with_writer(std::io::sink)
+                .with_max_level(tracing::Level::DEBUG)
+                .finish();
+            tracing::subscriber::set_global_default(nowhere).expect("one global subscriber");
+        });
         let subscriber = tracing_subscriber::fmt()
             .with_writer(self.clone())
             .with_ansi(false)
